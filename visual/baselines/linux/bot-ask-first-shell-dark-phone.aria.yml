@@ -92,7 +92,7 @@
     - paragraph: Otto asks each time, and your yes is for that one use. A routine waits until you answer.
     - list "What Otto asks about first":
       - listitem:
-        - text: Run programs on this computer Commands and scripts.
+        - text: Run programs on this computer Commands and scripts. Bypassable Holds once Otto has Only these files.
         - 'button "Remove Ask first: Run programs on this computer"': Remove
     - heading "Allowed without asking" [level=4]
     - paragraph: You answered Always allow for these. Remove one and Otto asks again.

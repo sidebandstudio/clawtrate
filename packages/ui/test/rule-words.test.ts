@@ -14,7 +14,9 @@ import {
   askRows,
   blockedWords,
   cantAskNote,
-  commandsAskedLine,
+  allowedAskedLine,
+  askFirstAround,
+  askHoldsLine,
   moveLine,
   neverAskWords,
   pageSummary,
@@ -574,16 +576,22 @@ describe("#4320: the tools a bot asks about first", () => {
     expect(pageSummary({ askFirst: list })).toBe("2 ask first");
   });
 
-  it("#5080: a command allowed for good asks anyway while running programs is on Ask first, and the page says so", () => {
+  it("#5080: what was allowed for good asks anyway while running programs or the web is on Ask first, and the page says so", () => {
     const allowed = [{ kind: "command", command: "git status" }] as const;
-    const said = (bot: Parameters<typeof commandsAskedLine>[0]) => commandsAskedLine(bot, "Ada");
-    expect(said({ askFirst: ["shell"], allowed: [...allowed] })).toBe(
-      "While Run programs on this computer is on Ask first, Ada asks before the commands here too. Remove that rule and they're allowed again.",
-    );
+    const search = { kind: "tool", tool: "WebSearch" } as const;
+    const said = (bot: Parameters<typeof allowedAskedLine>[0]) => allowedAskedLine(bot, "Ada");
+    const commands =
+      "While Run programs on this computer is on Ask first, Ada asks before the commands here too. Remove that rule and they're allowed again.";
+    const web =
+      "While Browse the web is on Ask first, Ada asks before the web searches and pages here too. Remove that rule and they're allowed again.";
+    expect(said({ askFirst: ["shell"], allowed: [...allowed] })).toBe(commands);
     expect(said({ askFirst: ["web"], allowed: [...allowed] })).toBeNull();
-    expect(
-      said({ askFirst: ["shell"], allowed: [{ kind: "tool", tool: "WebSearch" }] }),
-    ).toBeNull();
+    expect(said({ askFirst: ["shell"], allowed: [search] })).toBeNull();
+    expect(said({ askFirst: ["web"], allowed: [{ kind: "tool", tool: "WebFetch" }] })).toBe(web);
+    expect(said({ askFirst: ["web", "shell"], allowed: [search, ...allowed] })).toBe(
+      `${commands} ${web}`,
+    );
+    expect(said({ askFirst: ["web"], allowed: [{ kind: "tool", tool: "Read" }] })).toBeNull();
     // Turned off, it runs no command at all.
     expect(
       said({
@@ -592,6 +600,44 @@ describe("#4320: the tools a bot asks about first", () => {
         rules: { deny: ["shell"], status: { deny: {} } },
       }),
     ).toBeNull();
+  });
+
+  it("#5080: while a bot may change any file, running programs, the web and connected tools on Ask first are bypassable, and the page says what makes them hold", () => {
+    const holds = (pattern: string, bot: Parameters<typeof askHoldsLine>[1] = {}) =>
+      askHoldsLine(askRows([pattern])[0]!, bot, "Ada");
+    expect(holds("shell")).toBe("Holds once Ada has Only these files.");
+    for (const pattern of ["web", "mcp__mail__send", "mcp__mail"]) {
+      expect(holds(pattern)).toBe(
+        "Holds once Ada has Only these files and asks before running programs.",
+      );
+      expect(holds(pattern, { askFirst: [pattern, "shell"] })).toBe(
+        "Holds once Ada has Only these files.",
+      );
+      const off = { deny: ["shell"], status: { deny: {} } };
+      expect(holds(pattern, { rules: off })).toBe("Holds once Ada has Only these files.");
+    }
+    const files = { deny: [], writeOnly: ["notes.md"], status: { deny: {} } };
+    for (const pattern of ["shell", "web", "mcp__mail"])
+      expect(holds(pattern, { rules: files })).toBeNull();
+    expect(holds(own("message_bot"))).toBeNull();
+  });
+
+  it('#5080: behind the Ask first "i", that only the person answers on Claude Code, and what asking doesn\'t cover', () => {
+    const around = (askFirst: string[], agent = "claude", deny: string[] = []) =>
+      askFirstAround({ askFirst, rules: { deny, status: { deny: {} } } }, agent, "Ada");
+    const hooks =
+      "Hooks you set up in Claude Code don't run for Ada while it asks first, so only you can answer.";
+    const another =
+      "If Ada can run programs on this computer, it may do the same thing another way.";
+    expect(around(["web"])).toBe(`${hooks} ${another}`);
+    expect(around(["shell"])).toBe(
+      `${hooks} A connected tool that runs programs has a row of its own.`,
+    );
+    expect(around(["mcp__mail__send"], "claude", ["shell"])).toBe(hooks);
+    // The engine asks about its own, and Claude Code's hooks run as ever.
+    expect(around([own("message_bot")])).toBe(another);
+    expect(around([own("message_bot")], "codex")).toBe(another);
+    expect(around([own("message_bot")], "codex", ["shell"])).toBeNull();
   });
 
   it("#4320: a move to a program that can't be held to the list says so, and where to change it", () => {

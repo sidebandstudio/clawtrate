@@ -410,9 +410,31 @@ export type RuleChoiceKind = keyof typeof RULE_KINDS;
 
 export const askFirstLead = (name: string): string =>
   `${name} asks each time, and your yes is for that one use. A routine waits until you answer.`;
-/** Behind the group's "i": what asking about a tool doesn't cover. */
-export const askFirstAround = (name: string): string =>
-  `If ${name} can run programs on this computer, it may do the same thing another way.`;
+/**
+ * Behind the group's "i": that only the person answers on Claude Code, where its own hooks don't
+ * run while the bot asks first about a tool it asks about, and what asking doesn't cover. Null for
+ * neither.
+ */
+export function askFirstAround(
+  { rules, askFirst = [] }: Pick<Bot, "rules" | "askFirst">,
+  agent: string | null,
+  name: string,
+): string | null {
+  const deny = rules?.deny ?? [];
+  const hooksOff =
+    agent === "claude" &&
+    askRows(askFirst, deny).some(({ patterns }) => askKind(patterns[0]!) !== "own");
+  const lines = [
+    hooksOff &&
+      `Hooks you set up in Claude Code don't run for ${name} while it asks first, so only you can answer.`,
+    deny.includes("shell")
+      ? null
+      : askFirst.includes("shell")
+        ? "A connected tool that runs programs has a row of its own."
+        : `If ${name} can run programs on this computer, it may do the same thing another way.`,
+  ].filter((line) => typeof line === "string");
+  return lines.length === 0 ? null : lines.join(" ");
+}
 /** On a card that was asked because its tool is on the list. */
 export const askedByRule = (name: string): string => `${name} asks before each use of this.`;
 
@@ -629,6 +651,24 @@ export function stopsLine(
   return `${updateFirst(pattern, now, agent, bot, name)} ${name} won't run until you do, or remove this rule.`;
 }
 
+/**
+ * Under an Ask first row its program asks about, while the bot may change any file: what makes it
+ * hold, as `hintOf` says of a rule. Null once it holds, and for Clawtrate's own tools.
+ */
+export function askHoldsLine(
+  { patterns }: ToolLine,
+  { rules, askFirst = [] }: Pick<Bot, "rules" | "askFirst">,
+  name: string,
+): string | null {
+  const pattern = patterns[0]!;
+  const deny = rules?.deny ?? [];
+  const writesHeld =
+    rules?.writeOnly !== undefined || FILE_TOOLS.every((tool) => deny.includes(tool));
+  if (askKind(pattern) === "own" || writesHeld) return null;
+  const shellHeld = pattern === "shell" || deny.includes("shell") || askFirst.includes("shell");
+  return `Holds once ${name} has ${ONLY_FILES_LABEL}${shellHeld ? "" : " and asks before running programs"}.`;
+}
+
 /** What to update before `pattern` can be asked about, and where. */
 function updateFirst(
   pattern: string,
@@ -745,16 +785,31 @@ export function moveLine(
 }
 
 /**
- * Under the bot's Always allow list, while running programs is on its Ask first list: that wins, and
- * the commands on this one are kept for once it's off.
+ * Under the bot's Always allow list, while running programs or the web is on its Ask first list:
+ * that wins, and what is on this one is kept for once it's off. Null where neither takes any in.
  */
-export function commandsAskedLine(
-  { askFirst, allowed, rules }: Pick<Bot, "askFirst" | "allowed" | "rules">,
+export function allowedAskedLine(
+  { askFirst, allowed = [], rules }: Pick<Bot, "askFirst" | "allowed" | "rules">,
   name: string,
 ): string | null {
-  const shell = askRows(askFirst ?? [], rules?.deny).find(({ key }) => key === "shell");
-  if (!shell || !allowed?.some(({ kind }) => kind === "command")) return null;
-  return `While ${shell.title} is on ${ASK_FIRST_GROUP}, ${name} asks before the commands here too. Remove that rule and they're allowed again.`;
+  const rows = askRows(askFirst ?? [], rules?.deny);
+  const takes = (key: string, what: string, taken: (action: AllowedAction) => boolean) => {
+    const row = rows.find((each) => each.key === key);
+    return row && allowed.some(taken)
+      ? `While ${row.title} is on ${ASK_FIRST_GROUP}, ${name} asks before the ${what} here too. Remove that rule and they're allowed again.`
+      : [];
+  };
+  const lines = [
+    takes("shell", "commands", ({ kind }) => kind === "command"),
+    // shortcut: only searches and pages count, not another tool that goes online; have the engine
+    // mark those once one is allowed for good.
+    takes(
+      "web",
+      "web searches and pages",
+      (action) => action.kind === "tool" && Object.hasOwn(TOOL_REACH, action.tool),
+    ),
+  ].flat();
+  return lines.length === 0 ? null : lines.join(" ");
 }
 
 /** The Permissions row's value with the list counted too: "2 rules, enforced · 3 ask first". */

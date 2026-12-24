@@ -174,7 +174,9 @@ describe("#5004: what a bot asks about first, on iPhone", () => {
 
   it("#5004: Rules lists what the bot asks about first, each with Remove, and a new rule offers Can't use or Ask first where the bot can ask", async () => {
     await rules(PIP);
-    expect(found("profile-ask-first-mcp__mail__send").map(textOf)).toEqual(["Use mail to send"]);
+    expect(found("profile-ask-first-mcp__mail__send").map(textOf)).toEqual([
+      "Use mail to sendBypassable. Holds once Pip has Only these files and asks before running programs.",
+    ]);
     expect(found("profile-ask-first-mcp__clawtrate__message_bot").map(textOf)).toEqual([
       "Message another botStarts a task with that bot.",
     ]);
@@ -281,5 +283,30 @@ describe("#5080: Ask first for running programs and the web, on iPhone", () => {
     expect(textOf(view!.root)).toContain(
       "While Run programs on this computer is on Ask first, Pip asks before the commands here too.",
     );
+  });
+
+  it("#5080: while Pip may change any file, programs and the web on Ask first are bypassable, and Rules says what makes them hold and that only you answer", async () => {
+    const allowed = [{ kind: "tool", tool: "WebSearch" }];
+    await rules({ ...PIP, askFirst: ["shell", "web"], allowed } as Bot);
+    expect(found("profile-ask-first-shell").map(textOf)).toEqual([
+      "Run programs on this computerCommands and scripts.Bypassable. Holds once Pip has Only these files.",
+    ]);
+    expect(found("profile-ask-first-web").map(textOf)).toEqual([
+      "Browse the webSearches, pages and other online tools.Bypassable. Holds once Pip has Only these files.",
+    ]);
+    const page = textOf(view!.root);
+    expect(page).toContain(
+      "Hooks you set up in Claude Code don't run for Pip while it asks first, so only you can answer. A connected tool that runs programs has a row of its own.",
+    );
+    expect(page).toContain(
+      "While Browse the web is on Ask first, Pip asks before the web searches and pages here too. Remove that rule and they're allowed again.",
+    );
+
+    await act(async () => view?.unmount());
+    const onlyNotes = { deny: [], writeOnly: ["notes/"], status: { deny: {} } };
+    await rules({ ...PIP, askFirst: ["web"], rules: onlyNotes } as Bot);
+    expect(found("profile-ask-first-web").map(textOf)).toEqual([
+      "Browse the webSearches, pages and other online tools.",
+    ]);
   });
 });

@@ -19,14 +19,15 @@ import { AllowedList } from "./AllowedList.tsx";
 import { Select, StateDot } from "./parts.tsx";
 import {
   ALLOWED_LABEL,
+  allowedAskedLine,
   allowedLead,
   ASK_FIRST_GROUP,
   askFirstAround,
   askFirstLead,
+  askHoldsLine,
   type AskOffer,
   askRows,
   cantAskNote,
-  commandsAskedLine,
   ONLY_FILES_LABEL,
   ONLY_FILES_LINE,
   pageSummary,
@@ -38,6 +39,7 @@ import {
   ruleChoices,
   ruleRows,
   rulesLead,
+  statusWord,
   stopsLine,
   toolChoices,
   takenIn,
@@ -218,9 +220,9 @@ export function BotRules({
   // Neither shows for a program that can't be held to it, but files already set, to take off.
   const ruled = agent !== null && RULES_AGENTS.includes(agent);
   const filesShown = ruled || bot.rules?.writeOnly !== undefined;
-  const runs = bot.rules?.deny.includes("shell") !== true;
+  const around = askFirstAround(bot, agent, name);
   const cantAsk = ask ? cantAskNote(line, agent, bot, ask.offer, name) : null;
-  const commandsAsked = commandsAskedLine(bot, name);
+  const allowedAsked = allowedAskedLine(bot, name);
   const add = () => {
     if (!ask) return write(withRule(bot.rules, choice), "Rule added");
     if (!line) return;
@@ -287,10 +289,9 @@ export function BotRules({
         <>
           <div className="b-rule-ask">
             <h4 className="b-group">{ASK_FIRST_GROUP}</h4>
-            {/* Only where the bot can run programs is there another way. */}
-            {runs && <InfoTip id="rule-ask-around" about={ASK_FIRST_GROUP} />}
+            {around && <InfoTip id="rule-ask-around" about={ASK_FIRST_GROUP} />}
           </div>
-          {runs && <InfoCard id="rule-ask-around">{askFirstAround(name)}</InfoCard>}
+          {around && <InfoCard id="rule-ask-around">{around}</InfoCard>}
           <p className="b-hint">{askFirstLead(name)}</p>
           <ul
             className="facts b-rules"
@@ -299,12 +300,21 @@ export function BotRules({
           >
             {asked.map((row) => {
               const stops = stopsLine(row, agent, bot, ask.offer, name);
+              const holds = stops === null ? askHoldsLine(row, bot, name) : null;
               return (
                 <li key={row.key} className="b-row">
                   <span className="b-row-main">
                     <span>{row.title}</span>
                     {row.detail && <small>{row.detail}</small>}
                     {stops && <small>{stops}</small>}
+                    {holds && (
+                      <>
+                        <span className="b-rule-status">
+                          <StateDot tone={TONES.warn} word={statusWord("bypassable", agent)} />
+                        </span>
+                        <small>{holds}</small>
+                      </>
+                    )}
                   </span>
                   <button
                     type="button"
@@ -337,7 +347,7 @@ export function BotRules({
             off={off}
             onRemove={(action) => run(() => remove(action))}
           />
-          {commandsAsked && <p className="b-hint">{commandsAsked}</p>}
+          {allowedAsked && <p className="b-hint">{allowedAsked}</p>}
           {changed.allowed && <p className="b-hint">{changed.allowed}</p>}
         </>
       )}

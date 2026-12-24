@@ -36,16 +36,17 @@ import { useEffect, useState } from "react";
 import { AccessibilityInfo } from "react-native";
 import {
   ALLOWED_LABEL,
+  allowedAskedLine,
   allowedLead,
   allowedRemoved,
   allowedRow,
   ASK_FIRST_GROUP,
   askFirstAround,
   askFirstLead,
+  askHoldsLine,
   type AskOffer,
   askRows,
   cantAskNote,
-  commandsAskedLine,
   ONLY_FILES_LABEL,
   ONLY_FILES_LINE,
   RULE_KINDS,
@@ -55,6 +56,7 @@ import {
   ruleChoices,
   ruleRows,
   rulesLead,
+  statusWord,
   stopsLine,
   takenIn,
   toolChoices,
@@ -196,11 +198,8 @@ export function ProfileRules({
 
   const rows = ruleRows(bot.rules, agent, name);
   const asked = offer ? askRows(bot.askFirst ?? [], bot.rules?.deny, offer.held) : [];
-  // Only where the bot can run programs is there another way.
-  const askLead =
-    bot.rules?.deny.includes("shell") === true
-      ? askFirstLead(name)
-      : `${askFirstLead(name)} ${askFirstAround(name)}`;
+  const around = askFirstAround(bot, agent, name);
+  const askLead = around === null ? askFirstLead(name) : `${askFirstLead(name)} ${around}`;
   // Neither shows for a program that can't be held to it, but files already set, to take off.
   const ruled = agent !== null && RULES_AGENTS.includes(agent);
   const asks = bot.permissions !== "full";
@@ -302,6 +301,7 @@ export function ProfileRules({
           >
             {asked.map((row) => {
               const stops = stopsLine(row, agent, bot, offer, name);
+              const holds = stops === null ? askHoldsLine(row, bot, name) : null;
               return (
                 <SwipeActions key={row.key} modifiers={[surface]}>
                   <VStack
@@ -319,6 +319,11 @@ export function ProfileRules({
                     {stops !== null && (
                       <Words color="danger" sub>
                         {stops}
+                      </Words>
+                    )}
+                    {holds !== null && (
+                      <Words color="warn" sub>
+                        {`${statusWord("bypassable", agent)}. ${holds}`}
                       </Words>
                     )}
                   </VStack>
@@ -345,7 +350,7 @@ export function ProfileRules({
             title={ALLOWED_LABEL}
             footer={
               <Words color="text-muted" sub>
-                {[allowedLead(name, asks), commandsAskedLine(bot, name)].filter(Boolean).join(" ")}
+                {[allowedLead(name, asks), allowedAskedLine(bot, name)].filter(Boolean).join(" ")}
               </Words>
             }
             modifiers={[surface]}

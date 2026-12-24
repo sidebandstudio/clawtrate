@@ -319,6 +319,7 @@ describe("#3548: Claude Code's hook holds a bot's rules", () => {
     expect(asking).toMatchObject({ permissionMode: "bypassPermissions", resume: "s-1" });
     expect(asking.settings).toEqual({
       fastMode: false,
+      disableAllHooks: true,
       permissions: { ask: ["mcp__mail__send", "mcp__docs"] },
     });
     expect(asking.hooks?.PreToolUse?.[0]?.hooks).toEqual([callbacks.beforeTool]);
@@ -346,11 +347,16 @@ describe("#3548: Claude Code's hook holds a bot's rules", () => {
     const both = start(["shell", "mcp__mail__send", "web"]);
     expect(both.settings).toEqual({
       fastMode: false,
+      disableAllHooks: true,
       permissions: { ask: ["Bash", "PowerShell", "Monitor", "mcp__mail__send"] },
     });
     expect(both.hooks?.PreToolUse?.[0]?.hooks).toEqual([callbacks.beforeTool]);
     const web = start(["web"]);
-    expect(web.settings).toEqual({ fastMode: false, permissions: { ask: [] } });
+    expect(web.settings).toEqual({
+      fastMode: false,
+      disableAllHooks: true,
+      permissions: { ask: [] },
+    });
     expect(web.hooks?.PreToolUse?.[0]?.hooks).toEqual([callbacks.beforeTool]);
     expect(web.hooks?.PreSkillShellCommand?.[0]?.hooks).toEqual([callbacks.beforeTool]);
   });

@@ -596,7 +596,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Message another bot",
         "Change routines",
       ]);
-      // The "i" is beside the heading, not in its name, and only where programs can run.
+      // The "i" is beside the heading, not in its name.
       await expect(tab.getByRole("heading", { name: "Ask first", exact: true })).toBeVisible();
       await expect(tab.getByRole("button", { name: "About Ask first" })).toBeVisible();
       const kind = await pickRule(page, "Use mail to read inbox");
@@ -623,6 +623,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(
         tab.getByTestId("bot-ask-first-tools").locator("li > .b-row-main > span:first-child"),
       ).toHaveText(["Run programs on this computer"]);
+      await expect(
+        tab.getByTestId("bot-ask-first-tools").getByText("Holds once Otto has Only these files."),
+      ).toBeVisible();
       await expect(
         tab.getByText(
           "While Run programs on this computer is on Ask first, Otto asks before the commands here too. Remove that rule and they're allowed again.",
@@ -731,8 +734,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const tab = await openRules(page);
       const sent = () =>
         page.evaluate(() => (window as unknown as { rulesSent: unknown[] }).rulesSent.at(-1));
-      // Nothing it can do another way.
-      await expect(tab.getByRole("button", { name: "About Ask first" })).toHaveCount(0);
+      // Nothing it can do another way, so the "i" says only who answers.
+      await expect(tab.locator("#rule-ask-around")).toHaveText(
+        "Hooks you set up in Claude Code don't run for Otto while it asks first, so only you can answer.",
+      );
       const kind = await pickRule(page, "Change routines");
       await kind.click();
       await page.getByRole("menuitemradio", { name: "Ask first" }).click();
