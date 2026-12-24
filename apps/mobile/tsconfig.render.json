@@ -41,6 +41,7 @@
     "test/sent-picture-order.test.ts",
     "test/file-links.test.ts",
     "test/sideways-scroll.test.ts",
+    "test/streaming-caret.test.ts",
     "test/run-endings.test.ts",
     "test/messaged.test.ts",
     "test/swipe-back.test.ts",
