@@ -15,7 +15,12 @@ import {
   NO_SYSTEM_NOTIFICATIONS,
   startNotifications,
 } from "../apps/desktop/src/main/notifications.ts";
-import type { AppSettingAnswer, AppSettingAsk } from "../packages/core/src/index.ts";
+import { updateSettings } from "../apps/desktop/src/main/update/update-settings.ts";
+import type {
+  AppSettingAnswer,
+  AppSettingAsk,
+  DesktopUpdateSnapshot,
+} from "../packages/core/src/index.ts";
 import type { EngineClient } from "../packages/engine-client/src/index.ts";
 import { startAccountsEngine } from "./accounts-engine.ts";
 import { command } from "./seed.ts";
@@ -212,6 +217,67 @@ test("#3873: a bot turns this device's notifications off for another bot and set
     await quiet.getByRole("button", { name: `Undo: ${hours}` }).click();
     await expect(quiet.getByRole("status")).toHaveText("Quiet hours are off again on studio.");
     await expect(lines).toHaveCount(3);
+  } finally {
+    await engine.remove();
+  }
+});
+
+test("#3873: a bot sets this app's updates to Beta and back and downloads one when asked, each with its line, and the restart stays the person's", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    // A copy of the app that can update itself; no feed is read and nothing is downloaded.
+    let at: DesktopUpdateSnapshot = {
+      revision: 0,
+      runningVersion: "1.3.0",
+      runningTrack: "stable",
+      selectedTrack: "stable",
+      pendingTrack: null,
+      tracks: [
+        { track: "stable", source: "updates.example" },
+        { track: "nightly", source: "updates.example" },
+      ],
+      ...{ lastCheck: null, preferenceIssue: null, lastAttempt: null },
+      state: { kind: "not-checked" },
+      install: { kind: "unavailable-in-this-build", reason: "no-verified-download" },
+    };
+    const becomes = async (next: Partial<DesktopUpdateSnapshot>) => {
+      at = { ...at, ...next, revision: at.revision + 1 };
+      return { outcome: "accepted" as const, snapshot: at };
+    };
+    const version = "1.4.0";
+    const { send, lines } = await withPip(page, engine, () => [
+      updateSettings({
+        get: () => at,
+        chooseTrack: (track) => becomes({ selectedTrack: track }),
+        check: () =>
+          becomes({ state: { kind: "offered", version, releaseDate: "", offerId: "one" } }),
+        download: () =>
+          becomes({ state: { kind: "downloading", version, received: 0, expected: 9 } }),
+      }),
+    ]);
+
+    await send('#call change_app_setting {"setting":"update_channel","value":"beta"}');
+    const beta = "Pip set updates to Beta on studio.";
+    const channel = lines.nth(0);
+    await expect(channel.getByRole("status")).toHaveText(beta);
+    expect(at.selectedTrack).toBe("nightly");
+    await channel.getByRole("button", { name: `Undo: ${beta}` }).click();
+    await expect(channel.getByRole("status")).toHaveText(
+      "Updates are set to Stable again on studio.",
+    );
+    expect(at.selectedTrack).toBe("stable");
+
+    await send('#call check_app_update {"download":true}');
+    await expect(
+      page.getByText("Pip started downloading Clawtrate 1.4.0 on studio.", { exact: true }).first(),
+    ).toBeVisible();
+    await expect(page.getByText(/only the person can restart to update/).first()).toBeVisible();
+    expect(at.state.kind).toBe("downloading");
+    // It is only told: there is nothing to undo.
+    await expect(page.getByRole("button", { name: /^Undo/ })).toHaveCount(0);
   } finally {
     await engine.remove();
   }

@@ -6,6 +6,8 @@ import {
   PAGE_SETTINGS,
   type AppSettingAnswer,
   type AppSettingAsk,
+  type AppUpdateAct,
+  type AppUpdateAsk,
   type NoticeState,
   type PageSetting,
 } from "@clawtrate/core";
@@ -24,6 +26,8 @@ export interface AppSettingsPart {
   readonly settings: readonly string[];
   /** `ask` names only a setting of `settings`. A `read` is answered with all of them. */
   ask(ask: AppSettingAsk, home: AskingHome): AppSettingAnswer | Promise<AppSettingAnswer>;
+  /** Looks for an update of the app, or downloads it; only the part that keeps the updates. */
+  update?(act: AppUpdateAct): Promise<AppSettingAnswer>;
 }
 
 /** The most request ids the app keeps for each engine, so none is carried out twice; oldest go first. */
@@ -37,10 +41,12 @@ const isValue = (value: unknown): value is string =>
   typeof value === "string" && value !== "" && value.length <= MAX_VALUE_CHARS;
 
 /** What a request asks, with exactly the fields its kind has; undefined for anything else. */
-export function askOf(request: unknown): AppSettingAsk | undefined {
+export function askOf(request: unknown): AppSettingAsk | AppUpdateAsk | undefined {
   if (typeof request !== "object" || request === null) return undefined;
   const { requestId, do: act, ...rest } = request as Record<string, unknown>;
   if (typeof requestId !== "string" || !REQUEST_ID.test(requestId)) return undefined;
+  if (act === "check" || act === "download")
+    return Object.keys(rest).length === 0 ? { do: act } : undefined;
   const { setting, value, was, of: given, ...other } = rest;
   if (Object.keys(other).length > 0 || (Object.hasOwn(rest, "of") && !isValue(given)))
     return undefined;
@@ -67,6 +73,10 @@ export function carryOn(
 ): () => void {
   // Bound: at most MAX_KEPT_REQUESTS ids, the oldest dropped first.
   const kept: string[] = [];
+  const updated = async (act: AppUpdateAct): Promise<AppSettingAnswer> =>
+    (await parts.find(({ update }) => update !== undefined)?.update?.(act)) ?? {
+      refused: "not-allowed",
+    };
   const carriedOut = async (ask: AppSettingAsk): Promise<AppSettingAnswer> => {
     const home: AskingHome = { id, state: client.state };
     if (ask.do !== "read") {
@@ -87,7 +97,12 @@ export function carryOn(
       const ask = askOf(request);
       if (ask === undefined) return answer({ refused: "not-allowed" });
       // One that throws may have been half done: that isn't known, so it isn't said to be nothing.
-      void inTurn(() => carriedOut(ask))
+      // A look for an update can take a while, and holds up no change of a setting.
+      void (
+        ask.do === "check" || ask.do === "download"
+          ? updated(ask.do)
+          : inTurn(() => carriedOut(ask))
+      )
         .catch((): AppSettingAnswer => ({ refused: "no-answer" }))
         .then(answer);
     },

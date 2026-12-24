@@ -21,8 +21,8 @@ export interface AppSetting {
   /** What it is called where a sentence starts, and inside one where that differs. */
   readonly title: string;
   readonly inside?: string;
-  /** Whether a sentence says "are" of it. */
-  readonly plural?: true;
+  /** What a sentence says between it and its value; "is" where absent. */
+  readonly are?: string;
   /** The values a bot may give; absent where they are the app's own names. */
   readonly values?: readonly string[];
   /** Whose it is, where a device has one for each: a bot's or a chat's. */
@@ -33,6 +33,8 @@ const SWITCH = ["on", "off"] as const;
 const APPEARANCE = "Settings › Appearance";
 const ADVANCED = "Settings › Advanced";
 const NOTIFICATIONS = "Settings › Notifications";
+/** Where the app's own updates are, and its Restart to Update. */
+export const APP_UPDATES_PLACE = "Settings › Updates";
 
 /** Every setting of the app's a bot changes. The app keeps its own list of them. */
 export const APP_SETTINGS = {
@@ -48,18 +50,22 @@ export const APP_SETTINGS = {
   show_thinking: { place: ADVANCED, title: "Show thinking", values: SWITCH },
   notifications: {
     ...{ place: NOTIFICATIONS, title: "Notifications", inside: "notifications" },
-    ...{ plural: true, values: SWITCH },
+    ...{ are: "are", values: SWITCH },
   },
   bot_notifications: {
     ...{ place: NOTIFICATIONS, title: "Notifications", inside: "notifications" },
-    ...{ plural: true, values: SWITCH, of: "bot" },
+    ...{ are: "are", values: SWITCH, of: "bot" },
   },
   chat_notifications: {
     ...{ place: "the chat's Details", title: "Notifications", inside: "notifications" },
-    ...{ plural: true, values: ["on", "off", "bot"], of: "chat" },
+    ...{ are: "are", values: ["on", "off", "bot"], of: "chat" },
   },
   quiet_hours: {
-    ...{ place: NOTIFICATIONS, title: "Quiet hours", inside: "quiet hours", plural: true },
+    ...{ place: NOTIFICATIONS, title: "Quiet hours", inside: "quiet hours", are: "are" },
+  },
+  update_channel: {
+    ...{ place: APP_UPDATES_PLACE, title: "Updates", inside: "updates", are: "are set to" },
+    values: ["stable", "beta"],
   },
 } as const satisfies Record<string, AppSetting>;
 export type AppSettingName = keyof typeof APP_SETTINGS;
@@ -138,6 +144,8 @@ export type AppRefusal =
   | "notifications-off"
   /** The end an Undo would put back is over. */
   | "passed"
+  /** That copy of the app doesn't show the setting now. */
+  | "not-here"
   /** The device didn't keep it, so nothing was changed. */
   | "not-saved"
   /** The app has no window open, which holds this setting. */
@@ -151,16 +159,31 @@ const REFUSALS: readonly AppRefusal[] = [
   "busy",
   "notifications-off",
   "passed",
+  "not-here",
   "not-saved",
   "no-window",
   "no-answer",
 ];
 
+/** What the app says of its own update. */
+const UPDATE_STATES = ["none", "offered", "downloading", "ready", "failed", "busy"] as const;
+export interface AppUpdate {
+  state: (typeof UPDATE_STATES)[number];
+  /** The version it is of; with `none`, the one that is running. */
+  version?: string;
+  /** This request began the download. */
+  started?: true;
+  /** That Mac installs it by itself once it is idle, as the person set it. */
+  byItself?: true;
+}
+
 /** What an app answered, after the engine checked its shape. */
 export type AppAnswer =
   /** `time`: what that device's clock shows. */
   | { settings: { setting: AppSettingName; name: string; choices?: string[] }[]; time?: string }
-  | { set: { from: AppValue; to: AppValue } }
+  /** `stays`: the Beta version that goes on running until a newer Stable one is out. */
+  | { set: { from: AppValue; to: AppValue; stays?: string } }
+  | { update: AppUpdate }
   | { refused: AppRefusal; choices?: string[] };
 
 /** How a request ended, for the tool to word. */
@@ -269,8 +292,33 @@ export function checkedAppAnswer(
     const time = nameOf((clock as Record<string, unknown> | undefined)?.name);
     return { settings: settings.slice(0, MAX_CHOICES), ...(time !== undefined && { time }) };
   }
-  if (!keysAre(value, ["set"]) || !isRecord(value.set) || !keysAre(value.set, ["from", "to"]))
+  if (act === "check" || act === "download") {
+    const { update } = value;
+    if (!keysAre(value, ["update"]) || !isRecord(update)) return undefined;
+    const state = UPDATE_STATES.find((each) => each === update.state);
+    const version = nameOf(update.version);
+    const bare = state === "failed" || state === "busy";
+    if (state === undefined || !keysAre(update, ["state"], ["version", "started", "byItself"]))
+      return undefined;
+    if (!bare && version === undefined) return undefined;
+    const started = act === "download" && state === "downloading" && update.started === true;
+    const byItself = (started || state === "ready") && update.byItself === true;
+    return {
+      update: {
+        state,
+        ...(!bare && version !== undefined && { version }),
+        ...(started && { started }),
+        ...(byItself && { byItself }),
+      },
+    };
+  }
+  if (
+    !keysAre(value, ["set"]) ||
+    !isRecord(value.set) ||
+    !keysAre(value.set, ["from", "to"], ["stays"])
+  )
     return undefined;
+  const stays = nameOf(value.set.stays);
   const [from, to] = [valueOf(value.set.from), valueOf(value.set.to)];
   if (from === undefined || to === undefined || !isAppSettingName(setting)) return undefined;
   // A line goes by the value where the setting has fixed ones: anything else isn't one.
@@ -281,7 +329,7 @@ export function checkedAppAnswer(
       : values === undefined ||
         values.includes(each) ||
         (isNotifications(setting) && hasEnd({ value: each }));
-  return fits(from) && fits(to) ? { set: { from, to } } : undefined;
+  return fits(from) && fits(to) ? { set: { from, to, ...(stays && { stays }) } } : undefined;
 }
 
 export function createAppRequests(): AppRequests {
@@ -325,7 +373,10 @@ export function createAppRequests(): AppRequests {
       const carrier = carriers.findLast((each) => each.from === from && each.eligible());
       if (carrier === undefined)
         return Promise.resolve({ kind: look(from)?.open === true ? "older" : "closed" });
-      if (asked.setting !== undefined && !carrier.carries(asked.setting))
+      // An app that carries the channel its updates come from looks for one too.
+      const update = asked.do === "check" || asked.do === "download";
+      const setting = update ? "update_channel" : asked.setting;
+      if (setting !== undefined && !carrier.carries(setting))
         return Promise.resolve({ kind: "older" });
       const requestId = randomUUID();
       // The chat a read is asked in says nothing to an app that keeps nothing of a chat.
@@ -378,7 +429,7 @@ export const appSettingTitle = (setting: AppSettingName, about?: string): string
   if (of === undefined) return title;
   return of === "chat" ? `${title} for this chat` : `${title} from ${about ?? "that bot"}`;
 };
-export const isOrAre = (setting: AppSettingName) => (settingOf(setting).plural ? "are" : "is");
+export const isOrAre = (setting: AppSettingName): string => settingOf(setting).are ?? "is";
 
 /** What a person reads of a change and of its Undo. */
 export const APP_SETTING_WORDS = {
@@ -434,6 +485,9 @@ export const APP_SETTING_WORDS = {
   passed: "That time has passed, so nothing was changed.",
   notSaved: (device: string | undefined) =>
     `Clawtrate on ${device ?? "that device"} couldn't save it. Try again.`,
+  /** The line of a download a bot began. It has no Undo: the person restarts to it, or doesn't. */
+  downloading: (bot: string, version: string, device: string | undefined) =>
+    `${bot} started downloading Clawtrate ${version}${onDevice(device)}.`,
   notThere: (name: string) => `${name} isn't there any more, so nothing was changed.`,
 } as const;
 
@@ -489,6 +543,31 @@ export const APP_SETTING_DECIDERS: Record<string, Decider> = {
       effects: [],
     };
   },
+  /** The engine's, told of a download the app of `device` began for a bot; no client sends it. */
+  "app-update.downloading.bot"(state, { payload }, newId) {
+    const { botId, taskId, version, device } = payload;
+    const bot = typeof botId === "string" ? state.bot(botId) : undefined;
+    const task = typeof taskId === "string" ? state.task(taskId) : undefined;
+    if (bot === undefined || task === undefined || task.botId !== bot.id)
+      return { refused: "That task is not the bot's." };
+    const on = typeof device === "string" ? device : undefined;
+    return {
+      events: [
+        {
+          kind: "message.sent",
+          taskId: task.id,
+          payload: {
+            messageId: newId(),
+            role: "system",
+            text: APP_SETTING_WORDS.downloading(bot.name, String(version), on),
+            status: "whole",
+            ordinal: (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1,
+          },
+        },
+      ],
+      effects: [],
+    };
+  },
 };
 
 /**
@@ -532,6 +611,8 @@ export async function putAppSettingBack(
       return again(W.notSaved(device));
     case "not-allowed":
       return again(W.olderApp(device));
+    case "not-here":
+      return { reason: W.notThere("That setting") };
     case "not-found":
       return {
         reason: W.notThere(

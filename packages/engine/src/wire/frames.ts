@@ -4157,12 +4157,12 @@ export interface ComputersRequest {
  * What a bot asked of the settings the app keeps on its own device, sent to the one app the
  * person's message came from, when it said it carries them (`appSettings`, #3873): to `read` them,
  * to `set` one to the value the bot gave, or for an Undo to `put-back` its `value` while `was`, as
- * that app keeps both, still stands. The app decides what it does, and answers with
- * `app-settings.answer`.
+ * that app keeps both, still stands. Or to `check` for an update of the app itself, or `download`
+ * it. The app decides what it does, and answers with `app-settings.answer`.
  */
 export interface AppSettingsRequest {
   requestId: string;
-  do: "read" | "set" | "put-back";
+  do: "read" | "set" | "put-back" | "check" | "download";
   setting?: string;
   value?: string;
   was?: string;

@@ -33,6 +33,7 @@ export const ENGINE_INSIDE = [
   "change_app_setting",
   "change_routine_message",
   "change_routine_schedule",
+  "check_app_update",
   "check_for_update",
   "connect_computer_again",
   "copy_bot",

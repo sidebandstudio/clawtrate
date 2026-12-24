@@ -51,8 +51,8 @@ export const checkForUpdate = defineTool({
   description:
     "Looks for a newer version of Clawtrate for the computer you run on, as Settings › Updates " +
     "does. It changes nothing. Use it when the person asks whether Clawtrate there is up to date. " +
-    "It doesn't look for an update of the Clawtrate app on their Mac or iPhone. Returns the version " +
-    "it is on and the one that is out.",
+    "It doesn't look for an update of the Clawtrate app they are writing from: check_app_update " +
+    "does. Returns the version it is on and the one that is out.",
   input: {},
   async run(_input, context) {
     const found = await newer(context, held(context).updates);
@@ -70,7 +70,7 @@ export const updateClawtrate = defineTool({
     "for about a minute. when idle, the usual one, waits until no bot is at work, you included, so " +
     "finish your reply after it. when now stops every run at once, yours too, so it always asks the " +
     "person on a card; use it only when they said not to wait. It doesn't update the Clawtrate app " +
-    "on their Mac or iPhone: that is theirs, in Settings › Updates. The task shows a line now, and " +
+    "they are writing from: check_app_update downloads that. The task shows a line now, and " +
     "another after the restart that says whether it worked, so don't say yourself that it did. " +
     "cancel_update calls off one that still waits. Returns what was started, or why nothing was.",
   input: {

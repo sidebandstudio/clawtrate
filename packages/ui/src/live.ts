@@ -211,6 +211,10 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     ["change an app setting", "Changing an app setting", "Changed an app setting"],
   ],
   [
+    "check_app_update",
+    ["look for an app update", "Looking for an app update", "Looked for an app update"],
+  ],
+  [
     "list_devices",
     ["list your paired devices", "Listing your paired devices", "Listed your paired devices"],
   ],

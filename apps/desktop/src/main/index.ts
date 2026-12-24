@@ -87,6 +87,7 @@ import { sandboxSpeech } from "../setup/dictate.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
+import { updateSettings } from "./update/update-settings.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
 import { idleInstallHold, idleInstallQuit, restartHeld } from "./update/idle-install.ts";
@@ -1840,6 +1841,7 @@ async function startInterface(): Promise<void> {
   carryAppSettings(engine!, [
     pageSettingsHere,
     notificationSettings(notifications, clockHere, Date.now),
+    updateSettings(updates),
   ]);
   // A question a bot on another computer brings up, while no window is in use to open it in.
   void followAsks(asking, notifications, openWindow);

@@ -198,6 +198,12 @@ describe("the engine's own tool rows", () => {
       "Changed an app setting",
     ],
     [
+      "check_app_update",
+      "look for an app update",
+      "Looking for an app update",
+      "Looked for an app update",
+    ],
+    [
       "list_devices",
       "list your paired devices",
       "Listing your paired devices",
