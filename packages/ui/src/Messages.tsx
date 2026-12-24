@@ -86,9 +86,12 @@ type MessageEnv = {
   taskKey: string;
   transcript: Transcript;
   botName: string;
-  /** The connection may write: reacting and replying are offered. */
+  /** This person may write in the chat: reacting and replying are offered. */
   canOperate: boolean;
-  /** They may react though they can't write in it: its bot takes none of their messages. */
+  /**
+   * They may react though they can't write in it: the chat is another person's, or its bot takes
+   * none of their messages.
+   */
   canReact?: boolean | undefined;
   /** Connected and caught up: a reply on its way is not waiting for a reconnect. */
   connected: boolean;
@@ -1459,7 +1462,7 @@ export function ThreadView({
                 key={message.id}
                 message={message}
                 by={namedAfter(message, pending[index - 1])}
-                closed={env.canReact === true && !env.canOperate}
+                closed={!env.canOperate}
                 machines={workMachines}
                 taskKey={env.taskKey}
                 stopping={stopping}

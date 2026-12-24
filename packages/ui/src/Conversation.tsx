@@ -80,6 +80,7 @@ import {
 import { createPortal } from "react-dom";
 import { AccessBar } from "./AccessBar.tsx";
 import { ClosedChat, type StopThere } from "./ClosedChat.tsx";
+import { OthersChat } from "./OthersChat.tsx";
 import { onReadingSent, useReadingAsk } from "./work/reading-ask.ts";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { PageRequestContext, type PageRequest } from "./work/InteractivePage.tsx";
@@ -1917,8 +1918,13 @@ type LiveOptions = {
   /** What the task shows is this connection's (`statusLineFor`): otherwise live work is last seen. */
   current: boolean;
   interactive: boolean;
-  /** Reacting to a message, where it isn't `interactive` that says so: with a bot closed to them. */
+  /**
+   * Reacting to a message, where it isn't `interactive` that says so: in another person's chat, or
+   * with a bot closed to them.
+   */
   mayReact?: boolean;
+  /** Their name, in another person's chat. */
+  whose?: string | undefined;
   /** What this connection may act on: "Needs you" points only at a card it can answer. */
   may: { canApprove: boolean; canAnswer: boolean };
   /** Ask for the interactive tier; null where the host never asks (pinned read-only). */
@@ -2358,6 +2364,7 @@ export function Conversation({
   onBack,
   onReload,
   onDeleteBot,
+  onNewChat,
   toggleRef,
   strip,
   refreshNote,
@@ -2430,12 +2437,17 @@ export function Conversation({
   /** Reload the open task's transcript. */
   onReload: () => void;
   onDeleteBot?: (bot: Bot) => void;
+  /** Start and open a chat of one's own with the bot, from one that is another person's. */
+  onNewChat?: (bot: Bot) => Promise<void>;
   toggleRef?: RefObject<HTMLButtonElement | null>;
   /** The status strip, rendered first so it is centred on the conversation. */
   strip: ReactNode;
   /** The open task failed to refresh, and that is the conversation's news, not the strip's. */
   refreshNote: boolean;
-  /** This connection may send, stop and answer (`canOperate`), with a bot this person may use. */
+  /**
+   * This connection may send, stop and answer (`canOperate`), with a bot this person may use, in a
+   * chat that is theirs.
+   */
   interactive: boolean;
   connection: ConnectionState;
   /** The gateway is connected, so a task without a transcript can load. */
@@ -2618,7 +2630,12 @@ export function Conversation({
   const firstRun = !!onFirstBot && (!task || (task.isMain === true && taskCount === 0));
   // A bot that takes none of this person's messages: read here, with why in the composer's place.
   const closed = !!bot && !takesChats(bot);
-  const interactive = operates && !closed;
+  // Another person's chat on an engine several share: read here too, with whose it is there. On a
+  // device nobody marked that is every chat, a bot's first one too. The engine refuses what is
+  // written there anyway.
+  const { onlyReads } = connection;
+  const othersChat = task?.cantWrite === true || onlyReads === true;
+  const interactive = operates && !closed && !othersChat;
   // The bot's main conversation is the bot: its name alone. A task adds its title.
   // The view kept of the machine, shown while it answers: Send waits until this task's own read.
   const { saved } = connection;
@@ -2730,7 +2747,8 @@ export function Conversation({
         : undefined;
 
   const active = currentRun(transcript);
-  const { canApprove, canAnswer } = connection;
+  const { canApprove } = connection;
+  const canAnswer = connection.canAnswer && !othersChat;
   // What waits here from Slack and Discord, beside the run's own requests (#4187).
   const serviceLinks = useClawtrateSelector((s) => s.serviceLinks);
   const cantMakeBots = useClawtrateSelector((s) => s.cantMakeBots === true);
@@ -2810,7 +2828,8 @@ export function Conversation({
       connected: online,
       current,
       interactive,
-      mayReact: operates,
+      mayReact: operates && !onlyReads,
+      whose: othersChat ? task?.whose?.name : undefined,
       may: { canApprove, canAnswer },
       services,
       onRequestAccess: mayRequestAccess
@@ -2829,6 +2848,9 @@ export function Conversation({
       current,
       interactive,
       operates,
+      onlyReads,
+      othersChat,
+      task?.whose?.name,
       canApprove,
       canAnswer,
       services,
@@ -3220,7 +3242,7 @@ export function Conversation({
     );
   } else if (itemCount === 0 && !hasLive && openTeam && team) {
     body = <TeamStart team={team} chat={task.teamChat!} />;
-  } else if (itemCount === 0 && !hasLive && closed) {
+  } else if (itemCount === 0 && !hasLive && (closed || othersChat)) {
     body = <EmptyState under bot={bot} title="Nothing here yet" body={null} />;
   } else if (itemCount === 0 && !hasLive && task.isMain === true && !firstConversation) {
     body = <MainEmpty bot={bot} connection={connection} />;
@@ -3293,7 +3315,8 @@ export function Conversation({
 
   // As the composer offers it: what runs there now, or anyone still at work in a bot team's chat.
   const stopsThere = (): StopThere | null => {
-    if (!task || !bot || !closed || !operates || !online || held !== null) return null;
+    if (!task || !bot || !(closed || othersChat) || !operates || !online || held !== null)
+      return null;
     const { key } = task;
     if (team)
       return task.teamChat?.atWork
@@ -3302,7 +3325,27 @@ export function Conversation({
     const run = composerFor(transcript, { bot: bot.name, connected: true, chosen: null }).stoppable;
     return run && { name: `Stop ${bot.name}`, command: { type: "stopRun", key, runId: run.id } };
   };
-  const hasComposer = !firstRun && !closed && (interactive || saved || reconnecting !== null);
+  const hasComposer =
+    !firstRun && !closed && !othersChat && (interactive || saved || reconnecting !== null);
+  // What stands in the composer's place where it is away for good.
+  const inPlace = task &&
+    bot &&
+    (closed || othersChat) && {
+      bot: bot.name,
+      stop: stopsThere(),
+      waiting: {
+        messages: shelfMessages(transcript),
+        scope: draftScope,
+        place: {
+          gatewayId: connection.gatewayId,
+          taskKey: task.key,
+          sessionId: transcript?.sessionId || undefined,
+        },
+        offline: !online || held !== null,
+        takesBack: !othersChat,
+      },
+      onAnnounce,
+    };
   const notes = task && !firstRun && bot && (
     <>
       <UsageNotes bot={bot} />
@@ -3565,25 +3608,20 @@ export function Conversation({
       {task &&
         !firstRun &&
         bot &&
-        closed &&
-        (operates || saved || reconnecting !== null || awayFromOwn) && (
-          <ClosedChat
+        inPlace &&
+        (operates || saved || reconnecting !== null || awayFromOwn) &&
+        // Where both hold, only why the bot can't be used: a new chat with it couldn't be either.
+        (closed ? (
+          <ClosedChat key={task.key} {...inPlace} />
+        ) : (
+          <OthersChat
             key={task.key}
-            bot={bot.name}
-            stop={stopsThere()}
-            waiting={{
-              messages: shelfMessages(transcript),
-              scope: draftScope,
-              place: {
-                gatewayId: connection.gatewayId,
-                taskKey: task.key,
-                sessionId: transcript?.sessionId || undefined,
-              },
-              offline: !online || held !== null,
-            }}
-            onAnnounce={onAnnounce}
+            task={task}
+            connection={connection}
+            onNewChat={() => onNewChat?.(bot) ?? Promise.resolve()}
+            {...inPlace}
           />
-        )}
+        ))}
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
         {announcement}
       </p>

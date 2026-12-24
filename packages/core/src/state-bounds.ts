@@ -1731,6 +1731,7 @@ const connection = object<ConnectionState>()({
   }),
   ownersDevice: FLAG,
   cantSetTurnLimit: FLAG,
+  onlyReads: FLAG,
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
   join: joinWait,
   wait: object<MachineWait>()({
@@ -1999,6 +2000,8 @@ const task = flagged<Task>()({
   mayUseMac: FLAG,
   cantChange: FLAG,
   cantDelete: FLAG,
+  cantWrite: FLAG,
+  whose: object<NonNullable<Task["whose"]>>()({ name: NAME, owner: FLAG }),
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);
@@ -2628,6 +2631,8 @@ const routine = object<Routine>()({
   purpose: ENUM,
   reads: list(BRIEF_READS.length, object<BriefRead>()({ kind: ENUM })),
   deliver: object<BriefDelivery>()({ chat: FLAG, phone: FLAG }),
+  cantReword: FLAG,
+  whose: object<NonNullable<Routine["whose"]>>()({ name: NAME, owner: FLAG }),
   runningAt: NUMBER,
   deleteAfterRun: FLAG,
   gated: FLAG,

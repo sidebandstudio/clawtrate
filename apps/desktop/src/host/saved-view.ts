@@ -68,6 +68,8 @@ export type SavedView = {
    */
   draftsPerEngine?: true;
   bots: Bot[];
+  /** This person makes no bot there (`ClawtrateState.cantMakeBots`): with none, nothing else says so. */
+  cantMakeBots?: true;
   tasksByBot: Record<string, Task[]>;
   /** The task open when it was kept, and its text, when that was kept too. */
   selected: string | null;
@@ -540,7 +542,10 @@ export function savedViews(
         }),
       );
     let tasksByBot = tasksOf(perBot);
-    const sidebar = () => ({ engine, url: connection.gatewayUrl, bots, tasksByBot, selected });
+    const sidebar = () => ({
+      ...{ engine, url: connection.gatewayUrl, bots, tasksByBot, selected },
+      ...(state.cantMakeBots && { cantMakeBots: true }),
+    });
     while (JSON.stringify(sidebar()).length > SAVED_TASK_GUARD && perBot > 1)
       tasksByBot = tasksOf((perBot = Math.floor(perBot / 2)));
     const path = join(folder, SIDEBAR);
@@ -683,6 +688,7 @@ export function savedViews(
         url: (kept.url as string | null) ?? null,
         ...(kept.drafts === PER_ENGINE ? { draftsPerEngine: true as const } : {}),
         bots,
+        ...(kept.cantMakeBots === true && { cantMakeBots: true as const }),
         tasksByBot,
         selected,
         chat,

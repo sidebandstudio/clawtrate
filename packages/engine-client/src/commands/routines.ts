@@ -84,6 +84,9 @@ interface CheckIn {
   purpose?: "brief";
   reads?: BriefRead[];
   deliver?: BriefDelivery;
+  /** On an engine several people share: its words are another person's, and whose. */
+  cantReword?: true;
+  whose?: { name?: string; owner?: true };
 }
 /** The turn a run started, as the record has it now: null when it started none or it is gone. */
 type Turn = {
@@ -239,6 +242,8 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     ...(checkIn.pausedReason === "imported" ? { pausedReason: "imported" as const } : {}),
     ...(checkIn.importedFrom === undefined ? {} : { importedFrom: checkIn.importedFrom }),
     ...briefFieldsOf(checkIn),
+    ...(checkIn.cantReword === true && { cantReword: true as const }),
+    ...(checkIn.cantReword === true && checkIn.whose && { whose: checkIn.whose }),
     runningAt: null,
     deleteAfterRun: false,
     gated: false,

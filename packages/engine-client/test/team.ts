@@ -51,7 +51,7 @@ export async function team(asks = true, role: "member" | "manager" = "member", b
     ...(role === "manager" ? (["manage"] as const) : []),
   ]);
   /** One of the owner's kind of devices, from before the team, that nobody was given. */
-  const unmarked = addDevice(record, db, null, ["read", "operate"]);
+  const unmarked = addDevice(record, db, null, ["read", "operate", "manage"]);
   db.close();
   record.close();
   const agent = { clock: { sleep }, capabilities: { asksEveryTime: asks } };

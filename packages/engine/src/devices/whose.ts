@@ -314,7 +314,7 @@ export function hitsFor<T extends { messageId: string }>(
 
 /**
  * A chat as `viewer` is told of it, with a team: whose it is when they can't write there, and what a
- * Member can't do with it. `from` is who started each chat (`StateView.chatsFrom`).
+ * Member, or a device that is nobody's, can't do with it. `from` is who started each chat (`StateView.chatsFrom`).
  */
 export function chatFor<T extends Task>(
   state: StateView,
@@ -324,19 +324,20 @@ export function chatFor<T extends Task>(
 ): T {
   const person = stillHere(state, from.get(task.id));
   const own = isTheirs(viewer, person);
+  const nobodys = isNobodys(viewer);
   const member = viewer.standing === "member";
-  const whose = own || isNobodys(viewer) ? undefined : shownAs(state, person, viewer);
+  const whose = own || nobodys ? undefined : shownAs(state, person, viewer);
   return {
     ...task,
     ...(!own && { cantWrite: true as const, ...(whose && { whose }) }),
-    ...(member && !own && { cantChange: true as const }),
-    ...(member && { cantDelete: true as const }),
+    ...((member || nobodys) && !own && { cantChange: true as const }),
+    ...((member || nobodys) && { cantDelete: true as const }),
   };
 }
 
 /**
- * With a team, whose each of these messages of people is, by its id, and to a Member whether they
- * can't change it.
+ * With a team, whose each of these messages of people is, by its id, and to a Member, or a device
+ * that is nobody's, whether they can't change it.
  */
 export function whoseMessages(
   state: StateView,
@@ -354,7 +355,9 @@ export function whoseMessages(
     messageIds.map((id) => {
       const { person = null, sender } = writers.get(id) ?? {};
       const from = names.get(sender);
-      const cant = viewer.standing === "member" && (person === null || person !== viewer.person);
+      const cant =
+        isNobodys(viewer) ||
+        (viewer.standing === "member" && (person === null || person !== viewer.person));
       return [id, { ...(from && { from }), ...(cant && { cantChange: true }) }];
     }),
   );

@@ -675,6 +675,12 @@
   font-family: var(--font-mono);
 }
 
+/* Another person's words, to read. */
+.r-dialog .input[readonly] {
+  border-color: transparent;
+  background: var(--bg-bubble);
+}
+
 .r-dialog-more {
   display: grid;
   gap: var(--space-4);

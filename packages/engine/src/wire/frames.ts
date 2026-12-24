@@ -3806,8 +3806,13 @@ export interface Shell {
   membersCanChat?: boolean;
   /** With a team, whose device this connection's is; none for nobody's. */
   you?: PersonShown;
-  /** With a team, to a Member: they can't make a bot, also where there is none yet to say so. */
+  /** With a team, to a Member and a device that is nobody's: no bot is made from here. */
   cantMakeBots?: true;
+  /**
+   * With a team, to a device that is nobody's until it is marked: it reads, marks as read and stops
+   * runs, and is refused every other change. Its app offers none.
+   */
+  onlyReads?: true;
   /**
    * This connection may read `people.list`; absent from an engine that has the people of a shared
    * engine off, and to anyone who may not. Another number says that the list may read otherwise now.

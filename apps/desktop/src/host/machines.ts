@@ -404,6 +404,7 @@ export function withSaved(
     : withCarried(own, {
         ...own,
         bots: view.bots,
+        ...(view.cantMakeBots && { cantMakeBots: true }),
         tasksByBot: view.tasksByBot,
         transcripts,
         discovery: own.discovery,
@@ -912,7 +913,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (client && !revoked && !mismatch) homes.set(id, client);
     return homes;
   };
-  const sidebars = new Map<string, Pick<SavedView, "engineId" | "bots" | "tasksByBot">>();
+  const sidebars = new Map<
+    string,
+    Pick<SavedView, "engineId" | "bots" | "cantMakeBots" | "tasksByBot">
+  >();
   const marks = deviceMarks(() => refresh());
   let previous: BotHome[] | undefined;
   let work: ClawtrateState["workMachines"];
@@ -977,6 +981,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             ...(reading && { connecting: true as const }),
             gatewayId: view.engineId,
             bots: view.bots,
+            ...(view.cantMakeBots && { cantMakeBots: true as const }),
             tasksByBot: view.tasksByBot,
           }
         : entry;
@@ -2374,6 +2379,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       sidebars.set(home, {
         engineId: view.engineId,
         bots: view.bots,
+        ...(view.cantMakeBots && { cantMakeBots: true }),
         tasksByBot: view.tasksByBot,
       });
       selected = view.selected;
