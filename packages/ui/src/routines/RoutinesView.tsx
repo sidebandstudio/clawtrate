@@ -67,6 +67,7 @@ import { Note } from "../bots/parts.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { draftOf, MAX_NAME_CHARS, newDraft } from "./draft.ts";
 import { History } from "./History.tsx";
+import { failedRunOffer, RunNow } from "./RunNow.tsx";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
 import { runTask, useRunRefresh } from "./runHistory.ts";
@@ -534,7 +535,9 @@ function RunView({
   routine,
   run,
   on,
+  connected,
   taskStatus,
+  announce,
   onOpenTask,
   workLinks,
 }: {
@@ -543,7 +546,9 @@ function RunView({
   run: RoutineRun;
   /** The machine the routine runs on. */
   on: string;
+  connected: boolean;
   taskStatus: Task["status"] | undefined;
+  announce: (text: string) => void;
   onOpenTask: (botId: string, key: string) => void;
   workLinks: WorkLinks | undefined;
 }) {
@@ -600,15 +605,35 @@ function RunView({
             <strong>{run.status === "error" ? "Failed" : "Skipped"}</strong>
           </p>
           {run.error !== null && <p data-testid="run-summary">{run.error}</p>}
-          <div className="b-actions">
-            {chat}
-            {outcome.mark === "failed" && (
-              <GetHelpButton
-                quiet={false}
-                subject={{ botId: routine.botId, routine: routine.id }}
-              />
-            )}
-          </div>
+          {outcome.mark === "failed" ? (
+            <RunNow
+              routineId={routine.id}
+              offers={(routines, connection) =>
+                failedRunOffer(routine.id, run.runAt, routines, connection)
+              }
+              announce={announce}
+              taskKey={key}
+              connected={connected}
+              onOpenTask={onOpenTask}
+              look="plain"
+            >
+              {({ button, under }) => (
+                <>
+                  <div className="b-actions">
+                    {button}
+                    {chat}
+                    <GetHelpButton
+                      quiet={false}
+                      subject={{ botId: routine.botId, routine: routine.id }}
+                    />
+                  </div>
+                  {under}
+                </>
+              )}
+            </RunNow>
+          ) : (
+            <div className="b-actions">{chat}</div>
+          )}
         </Note>
       ) : key === null ? (
         <Note testId="run-not-kept">
@@ -1239,9 +1264,11 @@ export function RoutinesView({
                 routine={shown.routine}
                 run={run}
                 taskStatus={run.turn === "running" ? runTask(state, run)?.status : undefined}
+                announce={announce}
                 onOpenTask={onOpenTask}
                 workLinks={workLinks}
                 on={on}
+                connected={state.connection.status === "connected"}
               />
             ) : running ? (
               <p className="r-hint" role="status" data-testid="run-starting">

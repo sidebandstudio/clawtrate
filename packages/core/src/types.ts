@@ -1186,6 +1186,8 @@ export type TranscriptItem = {
    * check-in's (`check-in`). Present only then; a machine's kept view never takes it as theirs.
    */
   sender?: "bot" | "check-in";
+  /** With `sender` a check-in's: the routine whose message it is. */
+  routineId?: string;
   /** On the engine, a person's message that came from Slack or Discord, and which of them. */
   via?: ChatServiceName;
   /** On the engine, with a team, on a message a person sent: who. None when nobody is known to. */

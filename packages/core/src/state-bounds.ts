@@ -1404,6 +1404,7 @@ const item = flagged<TranscriptItem>()({
   sessionNotice: FLAG,
   sessionNoticeAfter: NUMBER,
   sender: ENUM,
+  routineId: ID,
   via: ENUM,
   from: person,
   cantChange: FLAG,
