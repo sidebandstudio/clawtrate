@@ -76,6 +76,28 @@ it("#4187: a run that fails in a channel is told of the same way", async () => {
   expect(service.cards()).toEqual([]);
 });
 
+it.each([
+  { what: "only answer", work: false, can: { answersOnly: undefined } },
+  // Its program went back to an older one.
+  { what: "do real work", work: true, can: { asksEveryTime: "needs-update" } },
+])(
+  "#4187: a bot whose agent can't $what there any more says to look in Clawtrate, not to ask again",
+  async ({ work, can }) => {
+    const service = await chatService();
+    let now: object = {};
+    const engine = await chatEngine(service, { can: () => now });
+    const linkId = await engine.link();
+    if (work) {
+      await engine.call("use", { linkId, on: true });
+      await soon(() => expect(engine.links()?.links[0]?.use).toBe("on"));
+    }
+    now = can;
+    service.deliver(linkId, { threadId: "100.1" });
+    await soon(() => expect(endings(service.sends)).toEqual([failed("look")]));
+    expect(service.texts()).toEqual([]);
+  },
+);
+
 it("#4187: a run that ends without a word is told of too", async () => {
   const { said } = await asked([{ type: "pause", ms: 1 }]);
   expect(said()).toEqual([failed("again")]);

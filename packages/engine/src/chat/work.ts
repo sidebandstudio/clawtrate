@@ -48,6 +48,20 @@ export const WORK_OFF = "Real work from this chat is off now, so this wasn't don
 export const CANT_WORK =
   "This bot's agent can't do real work from Slack or Discord on this computer. Updating it may help.";
 
+/** Why a message from Slack or Discord got no answer: the bot's agent can't be held to only that. */
+export const CANT_ONLY_ANSWER =
+  "This bot's agent can't be limited to answering on this computer, so it doesn't answer messages " +
+  "from Slack or Discord. Updating it may help.";
+/** The same, once the bot works on another computer. */
+export const ONLY_ANSWERS_HERE =
+  "This bot works on another computer now, so it doesn't answer messages from Slack or Discord.";
+/** Those of these that asking again doesn't mend: the task says what to change first. */
+export const NOT_AS_IT_IS: ReadonlySet<string | null> = new Set([
+  CANT_WORK,
+  CANT_ONLY_ANSWER,
+  ONLY_ANSWERS_HERE,
+]);
+
 /** What the chat says where a request wanted an account it is closed to. */
 export const CLOSED: Record<Outside, string> = {
   page: "This chat has read a web page, so it can't use your accounts any more.",

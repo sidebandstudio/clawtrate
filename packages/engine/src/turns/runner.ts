@@ -129,7 +129,7 @@ import { TaskAnswer } from "./task-result.ts";
 import type { ChatReadOf } from "@clawtrate/core/chat-service";
 import type { LimitedInput, LimitedTurn } from "../chat/limited.ts";
 import { withoutAsks } from "../chat/reading.ts";
-import { CANT_WORK, WORK_OFF } from "../chat/work.ts";
+import { CANT_ONLY_ANSWER, CANT_WORK, ONLY_ANSWERS_HERE, WORK_OFF } from "../chat/work.ts";
 import type { Live } from "./live.ts";
 import {
   cutOffLine,
@@ -170,13 +170,6 @@ const agentNames: Readonly<Record<string, string | undefined>> = AGENT_NAMES;
 /** Why a turn ended when its program didn't confirm a Stop. */
 export const STOP_UNCONFIRMED =
   "The bot's program didn't confirm the stop, so its session was closed.";
-/** Why a message from Slack or Discord got no answer: the bot's agent can't be held to only that. */
-export const CANT_ONLY_ANSWER =
-  "This bot's agent can't be limited to answering on this computer, so it doesn't answer messages " +
-  "from Slack or Discord. Updating it may help.";
-/** The same, once the bot works on another computer. */
-export const ONLY_ANSWERS_HERE =
-  "This bot works on another computer now, so it doesn't answer messages from Slack or Discord.";
 /** Why a turn on a machine ended when the machine didn't confirm a steer or an answer. */
 export const INPUT_UNCONFIRMED =
   "The machine this bot works on didn't confirm it took that, so the run was stopped. Nothing was sent again.";

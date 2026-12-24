@@ -78,6 +78,7 @@ import {
   type ChatReadyHeard,
 } from "./service-socket.ts";
 import { withoutTables } from "./service-tables.ts";
+import { NOT_AS_IT_IS } from "./work.ts";
 
 /** Longer than any answer's posts can take, waiting for the service included. */
 const POSTING_MS = 6 * CHAT_HOLD_MS;
@@ -220,7 +221,8 @@ const addressOf = ({ eventId, linkId, reply, threadId }: Sign) => ({
 });
 
 /** What the person of a run that ended with no answer can do, and nothing of what the program said. */
-function failedOf({ failureDetail, failureKind, resetsAt }: Turn, now: number): ChatFailed {
+function failedOf(turn: Turn, now: number): ChatFailed {
+  const { failureDetail, failureKind, failureMessage, resetsAt } = turn;
   switch (failureKind) {
     case "usage-limit":
       if (resetsAt === null) return { why: "limit" };
@@ -235,8 +237,14 @@ function failedOf({ failureDetail, failureKind, resetsAt }: Turn, now: number): 
     case "choice-needed":
       return { why: "look" };
     default:
-      // Only a line that says what to change has more beside it.
-      return { why: failureKind === "other" && failureDetail !== undefined ? "look" : "again" };
+      // Only a line that says what to change has more beside it, but for these.
+      return {
+        why:
+          failureKind === "other" &&
+          (failureDetail !== undefined || NOT_AS_IT_IS.has(failureMessage))
+            ? "look"
+            : "again",
+      };
   }
 }
 
