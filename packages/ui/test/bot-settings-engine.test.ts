@@ -241,6 +241,41 @@ describe("a bot's Settings on the engine", () => {
     expect(draw(true, "ready", unlisted)).not.toContain('data-testid="bot-fast-mode-switch"');
   });
 
+  it("#4240: a bot on an added subscription is shown that one's own models, not its agent's", () => {
+    const listed = (id: string, name: string, efforts: string[], fast: boolean) => ({
+      modelsListed: true,
+      models: [{ id, name, isDefault: true, efforts, defaultEffort: efforts[0] ?? null, fast }],
+    });
+    const { accounts } = foldAccounts(
+      { ...initialState, connection: connectionOf(true) },
+      {
+        ...SHELL,
+        agents: [{ agent: "codex", state: "ready", ...listed("gpt-a", "GPT A", [], false) }],
+        subscriptions: [
+          ...SHELL.subscriptions,
+          {
+            ...{
+              id: "w1",
+              agent: "codex",
+              name: "Work",
+              isDefault: false,
+              limits: null,
+              out: null,
+            },
+            ...listed("gpt-c", "GPT C", ["low", "high"], true),
+          },
+        ],
+        bots: [{ ...SHELL.bots[0]!, subscription: "w1", model: "gpt-c", effort: "high" }],
+      } as unknown as Parameters<typeof foldAccounts>[1],
+      { gatewayId: "gw", target: 1, connectedAt: 9 },
+      9,
+    );
+    const html = draw(true, "ready", accounts);
+    expect(html).toMatch(/aria-label="Model: GPT C"/);
+    expect(html).toMatch(/aria-label="How hard it thinks: High" data-testid="effort-select"/);
+    expect(html).toContain('data-testid="bot-fast-mode-switch"');
+  });
+
   it("draws no Effort control for a model that reports no levels: Model takes the row", () => {
     const models = (efforts: string[]) =>
       ({

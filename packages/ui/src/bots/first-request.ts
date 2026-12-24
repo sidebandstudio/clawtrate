@@ -14,6 +14,7 @@ import {
   MADE_THEN_REMOVED,
   MAX_MESSAGE_CHARS,
   randomId,
+  withModelsOf,
   type AccountsState,
   type Bot,
   type BotHome,
@@ -397,7 +398,7 @@ export function choicesUsable(
   const account = accounts.accounts.find((each) => each.id === choices.account);
   if (!account || account.provider !== choices.provider || engineState(account, computer) !== null)
     return false;
-  const models = modelsOf(accounts, choices.provider);
+  const models = modelsOf(withModelsOf(accounts, choices.account), choices.provider);
   return models.length === 0 || models.some((each) => each.id === choices.model);
 }
 

@@ -25,6 +25,8 @@ export const MAX_SIGNIN_METHODS = 32;
 export const MAX_KEY_PROVIDERS = 64;
 /** Models in the gateway's catalogue. */
 export const MAX_CATALOG_MODELS = 128;
+/** Models of a subscription's own list: the engine's most (`MODELS_MAX`), and its agent's own pick. */
+export const MAX_ACCOUNT_MODELS = 51;
 /**
  * Models of one provider in its full list (`view: "all"`), as kept. The gateway
  * sends the whole list in one answer, with no pages; a longer list is kept to
@@ -115,6 +117,11 @@ export type GatewayAccount = {
   ownLastSignInId?: string;
   /** On the engine, the engine's own id of the subscription, as a run names the one it ran on. */
   subscription?: string;
+  /**
+   * On the engine, on a named one whose program lists other models than its agent's own does: what
+   * a bot on it chooses from (`withModelsOf`), the agent's default first.
+   */
+  models?: CatalogModel[];
 };
 
 /**
@@ -704,6 +711,20 @@ export type AccountsState = {
   /** What the gateway's finder found on the connection it was asked on (`found-accounts.ts`). */
   found?: FoundAccounts | null;
 };
+
+/**
+ * The accounts as a bot on `accountId` chooses its model from them: with that account's own list
+ * (`GatewayAccount.models`) as its provider's, where it has one.
+ */
+export function withModelsOf(
+  accounts: AccountsState,
+  accountId: string | null | undefined,
+): AccountsState {
+  const account = accounts.accounts.find((each) => each.id === accountId);
+  if (account?.models === undefined) return accounts;
+  const others = accounts.models.filter((each) => each.provider !== account.provider);
+  return { ...accounts, models: [...others, ...account.models] };
+}
 
 /** A bot whose own model its model list refuses for the tasks it starts (#799). */
 export type RefusedBotModel = {

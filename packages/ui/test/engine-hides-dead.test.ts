@@ -47,6 +47,19 @@ vi.mock("react-dom", async (actual) => ({
 
 const TASK = "agent:ada:main";
 
+/** An added subscription that lists a model of its own, and the bot on it. */
+const OWN = {
+  accounts: [
+    {
+      ...{ id: "codex:w1", provider: "codex", subscription: "w1", title: "Work" },
+      models: [
+        { provider: "codex", id: "gpt-c", name: "GPT C", available: true, supportsFast: true },
+      ],
+    },
+  ],
+  bindings: [{ botId: "ada", provider: "codex", account: "codex:w1" }],
+} as unknown as Pick<ClawtrateState["accounts"], "accounts" | "bindings">;
+
 /** One bot on its main task, the Work pane open on the tab kept from before: Computer. */
 function stateOn(engine: boolean, may: { write: boolean }): ClawtrateState {
   return {
@@ -237,6 +250,24 @@ describe("the main window and a task on the engine", () => {
     expect(text(draw(false, undefined, listed))).toContain('aria-label="Model: default"');
   });
 
+  it("#4240: a task's Details names its bot's own subscription's model, with its fast mode", () => {
+    const html = text(
+      draw(true, undefined, (state) => ({
+        ...state,
+        accounts: { ...state.accounts, ...OWN },
+        tasksByBot: {
+          ada: state.tasksByBot.ada!.map((task) => ({
+            ...task,
+            inheritedModel: "codex/gpt-c",
+            fast: { mode: false, from: "none" as const },
+          })),
+        },
+      })),
+    );
+    expect(html).toContain('aria-label="Model: GPT C"');
+    expect(html).toContain('data-testid="task-fast-mode-switch"');
+  });
+
   it("offers Duplicate… and Export… in a bot's Settings on the engine, as on a gateway", () => {
     kept["clawtrate.workTab"] = "settings";
     try {
@@ -365,14 +396,17 @@ describe("a task's turn errors and file changes on the engine", () => {
 
   it("says the engine's words for a turn its agent wouldn't run on its model, once", () => {
     const words = "The agent would not run this model or effort. Pick another one and send again.";
-    const card = (engine: boolean) => {
+    const card = (engine: boolean, choice?: string) => {
       const run: Run = {
         ...newRun("run-1", { state: "running", origin: "local", bound: true }, 1_000),
         state: "failed",
         outcomeKnown: true,
         reportedStartAt: 1_000,
         endedAt: 1_300,
-        error: { message: words, kind: "model-refused" },
+        error: {
+          ...{ message: words, kind: "model-refused" },
+          ...(choice && { choice, subscription: "w1" }),
+        },
       };
       const transcript = {
         ...emptyActivity,
@@ -385,6 +419,7 @@ describe("a task's turn errors and file changes on the engine", () => {
       } as unknown as Transcript;
       const state = {
         ...initialState,
+        accounts: { ...initialState.accounts, ...(choice && OWN) },
         connection: {
           ...initialState.connection,
           status: "connected",
@@ -413,6 +448,8 @@ describe("a task's turn errors and file changes on the engine", () => {
     expect(engine).toContain(`<p class="turn-error-reason">${words}</p>`);
     expect(engine.split(words)).toHaveLength(2);
     expect(engine).not.toContain("refused the request");
+    // #4240: the model it asked for, by the name its own subscription's list gives it.
+    expect(card(true, "gpt-c")).toContain("The agent wouldn't run GPT C for this turn.");
     const gateway = card(false);
     expect(gateway).toContain("The model's provider refused the request.");
   });

@@ -21,6 +21,7 @@ import {
   chatsOwnModel,
   echoesRunError,
   gatewayStamp,
+  withModelsOf,
   type ComputerUseChange,
   isTerminal,
   refusedWeekLimit,
@@ -731,8 +732,10 @@ function RunEndingCard({
   const refused = connection?.engine === true && run.error?.kind === "model-refused";
   const refusedModel =
     refused && run.error?.choice !== undefined
-      ? (modelsOf(accounts, binding?.provider ?? "").find((m) => m.id === run.error?.choice)
-          ?.name ?? run.error.choice)
+      ? (modelsOf(
+          withModelsOf(accounts, ranOn(run, accounts.accounts)?.id ?? binding?.account),
+          binding?.provider ?? "",
+        ).find((m) => m.id === run.error?.choice)?.name ?? run.error.choice)
       : null;
   const { notRun, repeated, cause, title, reason, details, resentAway, ...planned } = refused
     ? {

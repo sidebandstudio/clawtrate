@@ -335,7 +335,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - Bots: 32 bots
   - Unrouted approvals: 16 approval cards
   - Task creations: 8 creations
-  - Accounts: 64 accounts, 32 sign-in methods, 64 key providers, 128 models and 64 providers' cut counts, the config's model list, 32 bots' bindings, one sign-in, one creation, one write
+  - Accounts: 64 accounts, each with at most 51 models of its own, 32 sign-in methods, 64 key providers, 128 models and 64 providers' cut counts, the config's model list, 32 bots' bindings, one sign-in, one creation, one write
   - Routines: 200 routines from `cron.list`, each instruction at most 65,536, and the last one removed; runs and conversations are not kept
   - Usage: 16 warning budgets and their counts, 16 providers' limits × 8 windows
   - Task list, connection and the rest: 500 listed tasks across 32 bots, the connection, field names

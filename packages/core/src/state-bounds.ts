@@ -72,6 +72,7 @@ import {
   type SkillNoteSkill,
 } from "./skill-notes.ts";
 import {
+  MAX_ACCOUNT_MODELS,
   MAX_ACCOUNTS,
   MAX_CATALOG_MODELS,
   MAX_EFFORT_LEVELS,
@@ -2044,6 +2045,17 @@ const retentionAlarm = object<ClawtrateState["retention"]>()({
 });
 
 // Provider accounts (accounts.ts). Nothing here holds a credential or anything typed.
+const catalogModel = object<CatalogModel>()({
+  alias: ID,
+  provider: ID,
+  id: ID,
+  name: NAME,
+  available: FLAG,
+  levels: list(MAX_EFFORT_LEVELS, ENUM),
+  defaultLevel: ENUM,
+  supportsFast: FLAG,
+  today: NAME,
+});
 const account = object<GatewayAccount>()({
   id: ID,
   provider: ID,
@@ -2070,6 +2082,7 @@ const account = object<GatewayAccount>()({
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
   subscription: ID,
+  models: list(MAX_ACCOUNT_MODELS, catalogModel),
 });
 const signInMethod = object<SignInMethod>()({
   id: ID,
@@ -2082,17 +2095,6 @@ const signInMethod = object<SignInMethod>()({
   billing: ENUM,
 });
 const keyProvider = object<KeyProvider>()({ provider: ID, hasKey: FLAG, method: ID });
-const catalogModel = object<CatalogModel>()({
-  alias: ID,
-  provider: ID,
-  id: ID,
-  name: NAME,
-  available: FLAG,
-  levels: list(MAX_EFFORT_LEVELS, ENUM),
-  defaultLevel: ENUM,
-  supportsFast: FLAG,
-  today: NAME,
-});
 const pickerCut = object<PickerCut>()({ provider: ID, total: NUMBER });
 const modelAllowlist = object<ModelAllowlist>()({
   whole: list(MAX_KEY_PROVIDERS, ID),

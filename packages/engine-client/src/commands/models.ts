@@ -8,9 +8,15 @@ import {
   type CatalogModel,
   type ModelRefresh,
 } from "@clawtrate/core";
-import type { Shell, ShellAgent, ShellBot } from "@clawtrate/engine/wire";
+import type { Shell, ShellAgent, ShellBot, ShellSubscription } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
-import { agentModels, DEFAULT_MODEL, needsModel, subscriptionModels } from "../fold/accounts.ts";
+import {
+  accountIdOf,
+  agentModels,
+  DEFAULT_MODEL,
+  needsModel,
+  subscriptionModels,
+} from "../fold/accounts.ts";
 import type { Handlers } from "../session.ts";
 import { agentOf, heldTo } from "./bots.ts";
 
@@ -21,6 +27,9 @@ const foldedModels = (client: EngineClient, agent: string): CatalogModel[] =>
 /** The models a bot's turns run on: its named subscription's own list, else its agent's. */
 const botModels = (client: EngineClient, bot: ShellBot): CatalogModel[] =>
   subscriptionModels(bot, client.subscriptions()) ?? foldedModels(client, bot.agent);
+
+/** A bot on that subscription, as its models are read for one. */
+const runsOn = ({ agent, id }: ShellSubscription) => ({ agent, subscription: id });
 
 /** The models a look found that the list before it did not have, by name, and how many. */
 function newIn(now: readonly CatalogModel[], before: readonly CatalogModel[]) {
@@ -45,9 +54,21 @@ export const MODEL_COMMANDS = {
   async refreshModels(command, { client }) {
     heldTo(client, command.stamp);
     const agent = agentOf(command.provider);
-    const before = foldedModels(client, agent);
-    const { agents } = (await client.call("agents.look", {})) as { agents: ShellAgent[] };
-    const now = agentModels(agent, { agents } as Shell);
+    // A named subscription's program is asked itself: its list is its own, or its agent's.
+    const named = client
+      .subscriptions()
+      ?.find((each) => !each.isDefault && accountIdOf(each) === command.account);
+    const agents = foldedModels(client, agent);
+    const before = (named && subscriptionModels(runsOn(named), [named])) ?? agents;
+    let now: CatalogModel[];
+    if (named) {
+      const look = await client.call("agents.look", { subscription: named.id });
+      const { models, modelsListed } = look as Pick<ShellSubscription, "models" | "modelsListed">;
+      now = subscriptionModels(runsOn(named), [{ ...named, models, modelsListed }]) ?? agents;
+    } else {
+      const look = (await client.call("agents.look", {})) as { agents: ShellAgent[] };
+      now = agentModels(agent, look as Shell);
+    }
     const added = newIn(now, before);
     const removed = newIn(before, now);
     const result: ModelRefresh = {

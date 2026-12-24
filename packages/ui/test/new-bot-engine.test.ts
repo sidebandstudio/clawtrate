@@ -436,6 +436,16 @@ describe("New bot on the engine", () => {
     expect(html).toContain('aria-label="How hard it thinks: High" data-testid="effort-select"');
     expect(html).not.toContain('data-testid="model-plain"');
     for (const line of GATEWAY_LINES) expect(html).not.toContain(line);
+
+    // #4240: an added subscription that lists its own offers those.
+    const own = [listed("default", "Codex picks", ["low"]), listed("gpt-c", "GPT C", ["low"])];
+    const onWork = draw(
+      { engine: true, chosen: "codex:w1" },
+      [CODEX, { ...WORK, status: "ok", models: own }],
+      { accounts: { models: [model("codex", "Codex picks")] } },
+    );
+    expect(onWork).toContain('data-testid="model-select"');
+    expect(onWork).toMatch(/aria-label="[^"]*: Low" data-testid="effort-select"/);
   });
 });
 
