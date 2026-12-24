@@ -1963,6 +1963,8 @@ describe("#3617: what each role may ask for", () => {
       "devices.list",
       "machines.list",
       "bot.file.write",
+      "bot.kept-always",
+      "bot.kept-always.remove",
       "bot.memory.item",
       "bot.memory.restore",
       "bot.memory.revert",

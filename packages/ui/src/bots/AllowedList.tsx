@@ -3,7 +3,7 @@
 
 import type { AllowedAction, Bot } from "@clawtrate/core";
 import { listDay } from "../format.ts";
-import { allowedRow } from "./rule-words.ts";
+import { allowedRow, keptRuleRow } from "./rule-words.ts";
 
 /** Said where the engine's record can't say when an action was allowed. */
 const EARLIER = "Earlier";
@@ -56,6 +56,42 @@ export function AllowedList({
               label={`${remove} ${row.title}: ${row.detail}`}
               off={off}
               onRemove={() => onRemove(action)}
+            />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** What a bot's program kept in the bot's folder (`KeptRules`), under the line `labelledBy` names. */
+export function KeptList({
+  rules,
+  labelledBy,
+  from,
+  onRemove,
+}: {
+  rules: readonly string[];
+  labelledBy: string;
+  from: string;
+  onRemove: (index: number) => void;
+}) {
+  return (
+    <ul className="facts settings-card b-rules" aria-labelledby={labelledBy}>
+      {rules.map((rule, index) => {
+        const row = keptRuleRow(rule);
+        // The file may hold the same one twice.
+        const before = rules.slice(0, index).filter((each) => each === rule).length;
+        return (
+          <li key={`${before} ${rule}`} className="b-row">
+            <span className="b-row-main">
+              <span>{row.title}</span>
+              <small className="b-allowed-call">{row.detail}</small>
+            </span>
+            <Remove
+              label={`Remove from ${from}: ${row.title}: ${row.detail}`}
+              off={false}
+              onRemove={() => onRemove(index)}
             />
           </li>
         );

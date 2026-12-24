@@ -182,6 +182,20 @@ describe("#4486: a change to a bot's list sends what the person changed", () => 
     ]);
   });
 
+  it("#4443: a file that changed since its entries were listed is told in words, and none listed is null", async () => {
+    const { phone, ada } = await twoDevices();
+    const apply = (command: Record<string, unknown>) => phone.apply(parseBridgeCommand(command));
+    expect(await apply({ type: "listKeptRules", botId: ada })).toBeNull();
+    const removal = { type: "removeKeptRule", botId: ada, stamp: stamp(phone.client) };
+    const hash = "a".repeat(64);
+    await expect(apply({ ...removal, index: 0, hash })).rejects.toThrow(
+      "That file has just changed. This is what's in it now.",
+    );
+    for (const wrong of [{ hash }, { index: -1, hash }, { index: 0 }, { index: 0, hash: "a" }]) {
+      expect(() => parseBridgeCommand({ ...removal, ...wrong })).toThrow("invalid");
+    }
+  });
+
   it.each([null, "low"])(
     "#4609: a Mac model menu showing %s keeps the effort received before the press",
     async (shown) => {

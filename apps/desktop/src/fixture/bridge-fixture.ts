@@ -1438,6 +1438,8 @@ export function createFixtureBridge(
     if (command.type === "readBotChanges" || command.type === "listBotChangers") return [];
     if (command.type === "listDeletedBots") return { bots: [] };
     if (command.type === "deletedBotsSaid") return;
+    // Nor can it tell what a bot's program kept: a test that can says so itself.
+    if (command.type === "listKeptRules") return null;
     if (SKILL_COMMANDS.includes(command.type)) {
       sent.push(command);
       const writes = command.type !== "listBotSkills" && command.type !== "readBotSkill";

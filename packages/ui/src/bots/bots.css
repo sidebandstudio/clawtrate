@@ -3706,6 +3706,11 @@ pre.instructions-text {
   height: 20px;
 }
 
+/* Over the card of what a program kept, as far from it as a bot's name is from its own. */
+.b-allowed-kept {
+  margin-bottom: 8px;
+}
+
 .b-allowed-never {
   margin-top: var(--space-4);
 }

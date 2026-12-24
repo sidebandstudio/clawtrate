@@ -523,6 +523,11 @@ export interface TurnRunner {
    */
   closeBot(botId: string): Promise<void>;
   /**
+   * Has each task's next turn of the bot open its session anew, going on with its conversation: a
+   * file its program reads as it starts has changed. A running turn goes on as it is.
+   */
+  reopen(botId: string): void;
+  /**
    * What the bot gets when its next turn starts in the task, built as a turn builds it, with the
    * setup it runs on: the text its session opens with, in parts, and the note ahead of the turn's
    * message. Starts nothing and records nothing. Undefined when the task or its bot is gone.
@@ -762,6 +767,8 @@ interface Held {
    * machine, which gets no skills from the engine, or when they could not be read.
    */
   readonly skills: SkillMarks | undefined;
+  /** How often its bot's sessions had been outdated (`TurnRunner.reopen`) as it began to open. */
+  readonly outdatings: number;
   /** Opened for a turn that asks for its words (`BotSetup.forWords`). */
   readonly forWords: boolean;
   readonly botId: string;
@@ -1067,6 +1074,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const opening = new Set<Promise<void>>();
   /** Each session closing, until it has closed: `close()` waits for them. */
   const ending = new Set<Promise<void>>();
+  /** By bot: how often its sessions were outdated (`TurnRunner.reopen`). */
+  const outdatings = new Map<string, number>();
   let closing = false;
   /**
    * A task deleted, by itself or with its purged bot, is gone from the record: nothing more is
@@ -2340,6 +2349,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       !drops(kept.choice, choice) &&
       !remodel &&
       !reskilled &&
+      kept.outdatings === (outdatings.get(kept.botId) ?? 0) &&
       kept.unconfirmed === 0
     );
   };
@@ -2476,6 +2486,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       before?.via !== undefined && record.view((state) => state.workOf(before.id)) === undefined;
     const ownFolder = onlyAnswers ? mkdtempSync(join(tmpdir(), "clawtrate-answer-")) : undefined;
     // Read last, so a change from here on, even while it opens, is one the next turn finds.
+    const outdated = outdatings.get(task.botId) ?? 0;
     const openedWith = onlyAnswers ? undefined : marksOf(machine, readSkills(task.botId));
     const account = limitReads?.account(subscription);
     const input: OpenSessionInput = {
@@ -2541,6 +2552,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           home: openedIn,
           key,
           skills: openedWith,
+          outdatings: outdated,
           forWords: bot.forWords === true,
           botId,
           agent: bot.agent,
@@ -3314,6 +3326,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         ? String(effect.payload.taskId)
         : undefined,
     closeBot,
+    reopen(botId) {
+      outdatings.set(botId, (outdatings.get(botId) ?? 0) + 1);
+    },
     async preview(taskId, title, profile = true) {
       const { task: found, messages } = record.snapshot(taskId);
       if (found === undefined) return undefined;

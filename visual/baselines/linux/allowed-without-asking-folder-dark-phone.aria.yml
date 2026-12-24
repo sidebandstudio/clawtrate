@@ -1,0 +1,29 @@
+- status
+- region "Allowed without asking":
+  - button "Back to settings"
+  - heading "Allowed without asking" [level=3]
+  - paragraph: Answered with Always allow in Clawtrate. Remove one and that bot asks again.
+  - heading "Otto" [level=4]
+  - list "Otto":
+    - listitem:
+      - text: Use this Mac
+      - 'button "Remove from Otto: Use this Mac"': Remove
+    - listitem:
+      - text: Run a command git status Nov 8
+      - 'button "Remove from Otto: Run a command: git status"': Remove
+    - listitem:
+      - text: Change notes.md /bots/otto/notes.md Oct 12, 2025
+      - 'button "Remove from Otto: Change notes.md: /bots/otto/notes.md"': Remove
+  - paragraph: Kept by Claude Code in Otto's folder, from an older Clawtrate or written there by hand.
+  - list "Kept by Claude Code in Otto's folder, from an older Clawtrate or written there by hand.":
+    - listitem:
+      - text: Run a command npm test
+      - 'button "Remove from Otto: Run a command: npm test"': Remove
+    - listitem:
+      - text: Open web pages Only on example.com.
+      - 'button "Remove from Otto: Open web pages: Only on example.com."': Remove
+    - listitem:
+      - text: Another rule Bash(npm run *)
+      - 'button "Remove from Otto: Another rule: Bash(npm run *)"': Remove
+  - status
+- status
