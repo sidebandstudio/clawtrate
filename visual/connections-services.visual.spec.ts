@@ -565,7 +565,10 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         page,
       }) => {
         const section = page.getByRole("region", { name: "Connections" });
-        const ended = section.getByText("Couldn't link. Nothing changed.");
+        // Beside what a screen reader is told.
+        const ended = section.locator(".cx-second, .cx-answer", {
+          hasText: "Couldn't link. Nothing changed.",
+        });
         const confirm = page.getByTestId("link-confirm");
         const link = confirm.getByRole("button", { name: "Link", exact: true });
         // With a link there already, its row says it.
