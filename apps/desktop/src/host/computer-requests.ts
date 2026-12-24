@@ -577,7 +577,7 @@ export function carryOn(
   };
 }
 
-/** Whether a try's failure needs the person: a password, or a key that is new or changed. */
+/** Whether a try's failure needs the person: a password, or a key that is new, changed or gone. */
 const needsPerson = (failed: MachineResult | MachineTries["failed"] | undefined): boolean => {
   if (!failed) return false;
   // Why the app stopped trying by itself: `ssh` can't get in until the person does something.
@@ -586,6 +586,7 @@ const needsPerson = (failed: MachineResult | MachineTries["failed"] | undefined)
     failed.state === "host-unknown" ||
     failed.state === "key-not-kept" ||
     failed.state === "sign-in-failed" ||
+    failed.state === "key" ||
     (failed as { hostKey?: unknown }).hostKey === true
   );
 };
@@ -694,7 +695,7 @@ export function computersHere(
       const home = homeOf(id);
       if (home === undefined) return { refused: "not-found" };
       if (home.connected) return { outcome: "connected", name };
-      if (home.ended) return { outcome: "needs-person", name };
+      if (home.ended || home.keyFound) return { outcome: "needs-person", name };
       // Its client dials no more by itself, so there is nothing to wait for.
       return status() === "error" || status() === "disconnected" ? away() : undefined;
     }, away);

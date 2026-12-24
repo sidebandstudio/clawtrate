@@ -582,6 +582,8 @@ export type ConnectResult =
       readonly expiresAt: string;
       /** The engine's id, checked as a UUID. */
       readonly engineId: string;
+      /** The pin of the engine's key, as `pair` said it with the code; none from an engine that has none. */
+      readonly key?: string;
       /** The engine's version, or null when it is not a release's. */
       readonly version: string | null;
     }

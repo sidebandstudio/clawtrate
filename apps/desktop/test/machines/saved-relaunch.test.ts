@@ -36,7 +36,15 @@ import {
   type SafeStorageLike,
 } from "../../src/main/secret-box.ts";
 import { resolveSetupLaunch } from "../../src/setup/sandbox.ts";
-import { agents, boxTransport, engineBox, PKG, seedBox, until } from "./engine-box.ts";
+import {
+  agents,
+  boxTransport,
+  engineBox,
+  PKG,
+  seedBox,
+  showingNoKey,
+  until,
+} from "./engine-box.ts";
 
 /**
  * The disk as Windows answers while another program holds a file open without sharing its
@@ -172,7 +180,7 @@ async function host(
     pkg: PKG,
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
-    open: (socketPath, url) => hold(throughSocket(socketPath, url)),
+    open: showingNoKey((socketPath, url) => hold(throughSocket(socketPath, url))),
     ...(joinWaitMs === undefined ? {} : { joinWaitMs }),
   });
   hosts.push(runtime);

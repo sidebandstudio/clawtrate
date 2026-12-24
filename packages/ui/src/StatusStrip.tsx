@@ -87,9 +87,10 @@ export type Strip = {
   detail?: string | null;
   /**
    * `tryAgain`: the host stopped trying, and a press starts it again; `restart`: this computer's
-   * own engine stopped responding, and a press starts it again at once.
+   * own engine stopped responding, and a press starts it again at once; `computer`: what to do is on
+   * the page of the computer in use, which a press opens.
    */
-  action: "retry" | "reload" | "reconnect" | "tryAgain" | "restart" | null;
+  action: "retry" | "reload" | "reconnect" | "tryAgain" | "restart" | "computer" | null;
   /** Show the host's retry countdown in the text. */
   countdown: boolean;
   /** The wait for the engine: its bot at work beside the line, in place of the dot. */
@@ -115,6 +116,14 @@ export function stripFor(
   if (connection.saved && connection.status === "connected") return null;
   // Another machine the host stopped trying: what stopped it, and the one thing that fixes it.
   const unreached = connection.engine ? unreachedWords(connection) : null;
+  if (unreached?.key)
+    return {
+      tone: "danger",
+      text: unreached.title,
+      more: null,
+      action: "computer",
+      countdown: false,
+    };
   if (unreached)
     return {
       tone: "danger",
@@ -271,6 +280,7 @@ export function StatusStrip({
   retryAt,
   onRetry,
   onReload,
+  onOpenComputer,
   detailOpen = false,
   figure = null,
 }: {
@@ -278,6 +288,8 @@ export function StatusStrip({
   retryAt: number | null;
   onRetry: () => void;
   onReload: () => void;
+  /** Opens the page of the computer in use (`computer`). */
+  onOpenComputer?: (() => void) | undefined;
   /** Whether the gateway's message starts open. */
   detailOpen?: boolean;
   /** For a wait (`scene`): the bot at work, in place of the dot. */
@@ -359,7 +371,13 @@ export function StatusStrip({
           <button
             type="button"
             className="button"
-            onClick={strip.action === "reload" ? onReload : onRetry}
+            onClick={
+              strip.action === "reload"
+                ? onReload
+                : strip.action === "computer"
+                  ? onOpenComputer
+                  : onRetry
+            }
           >
             {strip.action === "retry"
               ? "Retry now"
@@ -367,7 +385,9 @@ export function StatusStrip({
                 ? "Reconnect"
                 : strip.action === "restart"
                   ? OTHER_WORDS.restartEngine
-                  : OTHER_WORDS.tryAgain}
+                  : strip.action === "computer"
+                    ? OTHER_WORDS.openMachineSettings
+                    : OTHER_WORDS.tryAgain}
           </button>
         )}
       </div>

@@ -36,6 +36,7 @@ import {
   engineBox,
   PKG,
   seedBox,
+  showingNoKey,
   until,
   type Say,
 } from "./engine-box.ts";
@@ -539,6 +540,20 @@ describe("#3873: a computer brought back as its page does it, when a bot asks", 
     expect(code.presses).toEqual({ connectAgain: 0, cancel: 0, retry: 0 });
   });
 
+  it("#4551: a computer that didn't show its key needs the person, however it was added", async () => {
+    const keyFound = "other" as const;
+    const byCode = { ...home("home-2", "pi", "code"), keyFound };
+    const listed = { ...standRuntime(byCode).runtime, homeClients: () => new Map() };
+    expect(await computersHere(listed, 5_000).connectAgain(byCode, unheard)).toEqual({
+      outcome: "needs-person",
+      name: "pi",
+    });
+    const { runtime, triedOnce } = standRuntime(away);
+    const said = computersHere(runtime, 5_000).connectAgain(away, unheard);
+    triedOnce({ why: "key", found: "other" }, true);
+    expect(await said).toEqual({ outcome: "needs-person", name: "mini-2" });
+  });
+
   it("#3873: it says the app keeps trying only while it does, and that a computer didn't answer only when it didn't", async () => {
     for (const [failed, goOn, answered] of [
       [{ state: "unreachable" }, false, false],
@@ -684,6 +699,7 @@ async function besideBox(say: Say = {}, boxed?: Parameters<typeof engineBox>[0])
     pkg: PKG,
     deviceName: "Studio Mac",
     retryFirstMs: 50,
+    open: showingNoKey(),
   });
   onTestFinished(() => runtime.close());
   return { runtime, fake, box };
