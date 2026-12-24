@@ -168,6 +168,32 @@ test.describe("reader find behaviour", () => {
     expect(Math.abs((await below(false)) - first)).toBeLessThan(1);
   });
 
+  test("#1490: a selection copied by hand from a code file in the chat gives its text exactly", async ({
+    page,
+  }) => {
+    await open(page);
+    const code = page.getByTestId("transcript").getByTestId("handed-code").last();
+    await settleRow(code);
+    await expect(code).toHaveAttribute("data-state", "shown");
+    const lines = READ_SCRIPT.split("\n");
+    const blank = lines.findIndex((line, at) => at > 0 && line === "");
+    const drawn = await code.locator(".code-line").count();
+    expect(blank).toBeGreaterThan(0);
+    expect(drawn).toBeGreaterThan(blank + 1);
+    // Every line drawn, a blank one among them, with the file's end still behind Show all.
+    await code.locator(".code-view").evaluate((view) => getSelection()!.selectAllChildren(view));
+    await page.keyboard.press("ControlOrMeta+C");
+    const copied = await page.evaluate(async () => {
+      const [item] = await navigator.clipboard.read();
+      const text = await (await item!.getType("text/plain")).text();
+      return { types: item!.types, text: text.replace(/\r\n/g, "\n") };
+    });
+    expect(copied).toEqual({
+      types: ["text/plain"],
+      text: `${lines.slice(0, drawn).join("\n")}\n`,
+    });
+  });
+
   test("F-629: typing marks every match, letter case ignored, and shows the count", async ({
     page,
   }) => {
@@ -323,6 +349,56 @@ test.describe("reader find behaviour", () => {
     await reader(page).getByRole("button", { name: "Copy the text of trail_stats.py" }).click();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(READ_SCRIPT);
   });
+
+  for (const wrap of [false, true])
+    test(`#1490: a selection copied by hand gives the file's text exactly, blank lines too, ${wrap ? "wrapped" : "not wrapped"}`, async ({
+      page,
+    }) => {
+      await open(page);
+      await show(page, "trail_stats.py", "code", true);
+      if ((await wrapLines(page).getAttribute("aria-pressed")) !== String(wrap))
+        await wrapLines(page).click();
+      const code = reader(page).locator(".code-view");
+      await expect(code).toHaveAttribute("data-wrap", String(wrap));
+      const lines = READ_SCRIPT.split("\n");
+      const blank = lines.findIndex((line, at) => at > 0 && line === "" && lines[at + 1] === "");
+      expect(blank).toBeGreaterThan(0);
+      /** Copy from a place in one line to a place in another, each a line and a column. */
+      const byHand = async (from: [number, number], to: [number, number]) => {
+        await page.evaluate(() => navigator.clipboard.writeText("before the copy"));
+        await code.evaluate(
+          (view, [from, to]) => {
+            const place = ([row, column]: [number, number]): [Node, number] => {
+              const words = view.children[row]!.querySelector(".lc")!;
+              const walker = document.createTreeWalker(words, NodeFilter.SHOW_TEXT);
+              let left = column;
+              for (let text = walker.nextNode() as Text; ; text = walker.nextNode() as Text) {
+                if (left <= text.length) return [text, left];
+                left -= text.length;
+              }
+            };
+            getSelection()!.setBaseAndExtent(...place(from), ...place(to));
+          },
+          [from, to] as const,
+        );
+        await page.keyboard.press("ControlOrMeta+C");
+        return page.evaluate(() => navigator.clipboard.readText());
+      };
+      const before = lines[blank - 1]!;
+      const after = lines[blank + 2]!;
+      // From inside the line before two blank ones to inside the line after, and the other way.
+      const across = `${before.slice(2)}\n\n\n${after.slice(0, 5)}`;
+      expect(await byHand([blank - 1, 2], [blank + 2, 5])).toBe(across);
+      expect(await byHand([blank + 2, 5], [blank - 1, 2])).toBe(across);
+      // Ending on a blank line, past the space it is drawn with.
+      expect(await byHand([blank - 1, 0], [blank, 1])).toBe(`${before}\n`);
+      // Inside one line.
+      expect(await byHand([blank + 2, 1], [blank + 2, 4])).toBe(after.slice(1, 4));
+      // The whole view.
+      await code.evaluate((view) => getSelection()!.selectAllChildren(view));
+      await page.keyboard.press("ControlOrMeta+C");
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(READ_SCRIPT);
+    });
 
   test("F-629: coloured code keeps every one of its colouring nodes with marks on", async ({
     page,
