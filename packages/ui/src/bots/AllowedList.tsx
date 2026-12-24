@@ -8,6 +8,16 @@ import { allowedRow, keptRuleRow } from "./rule-words.ts";
 /** Said where the engine's record can't say when an action was allowed. */
 const EARLIER = "Earlier";
 
+/** A key for each row by its text, and by how many above it have the same. */
+function rowKeys(texts: readonly string[]): string[] {
+  const seen = new Map<string, number>();
+  return texts.map((text) => {
+    const before = seen.get(text) ?? 0;
+    seen.set(text, before + 1);
+    return `${before} ${text}`;
+  });
+}
+
 export function AllowedList({
   bot,
   label,
@@ -76,14 +86,14 @@ export function KeptList({
   from: string;
   onRemove: (index: number) => void;
 }) {
+  // The file may hold the same one twice.
+  const keys = rowKeys(rules);
   return (
     <ul className="facts settings-card b-rules" aria-labelledby={labelledBy}>
       {rules.map((rule, index) => {
         const row = keptRuleRow(rule);
-        // The file may hold the same one twice.
-        const before = rules.slice(0, index).filter((each) => each === rule).length;
         return (
-          <li key={`${before} ${rule}`} className="b-row">
+          <li key={keys[index]} className="b-row">
             <span className="b-row-main">
               <span>{row.title}</span>
               <small className="b-allowed-call">{row.detail}</small>
