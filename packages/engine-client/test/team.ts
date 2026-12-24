@@ -60,7 +60,7 @@ export async function team(asks = true, role: "member" | "manager" = "member", b
   await connected(owner.client);
   await connected(sam.client);
   const { key: own } = await sam.apply({ type: "newTask", botId, label: "Mine" });
-  await until(sam.client, (state) => row(state, own));
+  for (const { client } of [sam, owner]) await until(client, (state) => row(state, own));
   return { address: shared.address, owner, sam, credential, unmarked, botId, key, own };
 }
 
