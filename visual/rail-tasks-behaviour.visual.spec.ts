@@ -891,6 +891,12 @@ test("F-056: double-click or F2 renames in place; Enter renames, Escape keeps th
 
   // The menu's Rename; a taken name stays in the field with the gateway's reason.
   await taskMenu(page, "Router update");
+  // Its letters move in it and choose nothing, also to the row whose own key is F2 (#5148).
+  await page.keyboard.type("ma");
+  await expect(page.getByRole("menuitem", { name: /^Mark as / })).toBeFocused();
+  await page.keyboard.press("End");
+  await page.keyboard.type("ren");
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeFocused();
   await page.getByRole("menuitem", { name: "Rename" }).click();
   await page.getByRole("textbox", { name: "Rename Router update" }).fill("Taken");
   await page.keyboard.press("Enter");

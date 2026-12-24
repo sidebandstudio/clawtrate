@@ -350,15 +350,18 @@ button.b-job-text {
   margin: 14px 0 6px;
 }
 
-.b-job-label select.b-select {
+.b-job-label .b-select {
   min-height: 30px;
   max-width: 100%;
   padding-block: 4px;
-  font-size: var(--text-sm);
   border-radius: var(--radius-pill);
 }
 
-[data-input="touch"] .b-job-label select.b-select {
+.b-job-label .b-select span {
+  font-size: var(--text-sm);
+}
+
+[data-input="touch"] .b-job-label .b-select {
   min-height: 44px;
 }
 
