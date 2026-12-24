@@ -28,8 +28,15 @@ const ALLOWED: Record<string, string> = {
     "capped, the last MAX_KEPT_REQUESTS request ids of one engine, gone with its client",
   "apps/desktop/src/host/computer-requests.ts:carryOn>running":
     "at most one entry for each kind of change (TURN_OF), out again once it has ended",
-  "apps/desktop/src/host/computer-requests.ts:carryComputers>carrying":
+  "apps/desktop/src/host/home-clients.ts:onEachHome>attached":
     "one entry for each engine client the app holds, gone with that client",
+  // What the app keeps of its own settings a bot changes (#3873).
+  "apps/desktop/src/host/app-settings.ts:carryOn>kept":
+    "capped, the last MAX_KEPT_REQUESTS request ids of one engine, gone with its client",
+  "apps/desktop/src/host/app-settings.ts:pageSettings>waiting":
+    "one entry for each request the page was asked, gone once it answered or its time was over",
+  "packages/core/src/app-settings.ts:PAGE_SETTINGS":
+    "static, the settings the app's page changes for a bot",
   // Static: built once from constants, never grown.
   "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
     "static, the fields a request must have",
@@ -483,6 +490,8 @@ describe("the source keeps no collection outside the registry", () => {
   found.push(...scanFile(`${root}packages/engine/src/desktop-transfer.ts`, root));
   found.push(...scanFile(`${root}apps/desktop/src/host/computer-requests.ts`, root));
   found.push(...scanFile(`${root}apps/desktop/src/host/computer-asks.ts`, root));
+  found.push(...scanFile(`${root}apps/desktop/src/host/home-clients.ts`, root));
+  found.push(...scanFile(`${root}apps/desktop/src/host/app-settings.ts`, root));
   const fields = ownerClassFields();
 
   it("every class field holding a collection is one the registry names", () => {

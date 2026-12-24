@@ -5,6 +5,13 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 import { ASK_FIRST_TOOLS, ASKS_HELD, DECLINES } from "@clawtrate/agents";
 import { FOLLOW_LOOK_MS, type AgentWork } from "./agents/setup.ts";
 import {
+  appSettingChange,
+  isAppSettingKey,
+  putAppSettingBack,
+  type AppCarrier,
+  type AppRequests,
+} from "./app-settings.ts";
+import {
   type ComputerCarrier,
   type ComputerRequests,
   THIS_COMPUTER,
@@ -135,6 +142,7 @@ import {
   type ClientFrame,
   type RefusedReason,
   type RequestAction,
+  type SettingChange,
   type BotTeamAskedList,
   type BotTeamEntries,
   type WeekLimitRefused,
@@ -349,6 +357,12 @@ export interface EngineServerOptions {
    * `connection.understands { computers: true }` and answers with `computers.answer`.
    */
   computers?: ComputerRequests;
+  /**
+   * The settings the app keeps on its own device, for a bot the person asked from it (#3873): a
+   * connection joins with `connection.understands { appSettings }` and answers with
+   * `app-settings.answer`.
+   */
+  appSettings?: AppRequests;
 }
 
 type Answered =
@@ -435,7 +449,9 @@ const UNDERSTANDS = "connection.understands";
 const UNSEEN = "task.unseen";
 /** The call by which a carrier says what it did with a request the engine sent it (#3873). */
 const COMPUTERS_ANSWER = "computers.answer";
-/** The most actions an app may name with `computerActions`, and the longest name of one. */
+/** The same, for a request about the app's own settings. */
+const APP_SETTINGS_ANSWER = "app-settings.answer";
+/** The most an app may name with `computerActions` or `appSettings`, and the longest name of one. */
 const MAX_ACTIONS_NAMED = 32;
 const MAX_ACTION_CHARS = 64;
 
@@ -547,6 +563,10 @@ interface Connection {
   carrier?: ComputerCarrier;
   /** What of that its app carries, as it named it (`computerActions`); unnamed, the first two. */
   carries: ReadonlySet<string>;
+  /** It said its app changes settings of its own for a bot: the engine may ask it one. */
+  appCarrier?: AppCarrier;
+  /** The settings it named (`appSettings`). */
+  appSettings: ReadonlySet<string>;
 }
 
 /** The most agent kinds a connection may name, and the longest name of one. */
@@ -1449,10 +1469,23 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     );
     return { ...held, calls };
   };
+  /** A bot's change as the connection is sent it: of an app's own setting, whether it is `yours`. */
+  const changeFor = (change: SettingChange, to: Connection): SettingChange =>
+    isAppSettingKey(change.setting) ? { ...change, yours: isTheirApp(to, change) } : change;
   /** A snapshot or a page of history as the connection is sent it. */
   const heldFor = <T extends Parameters<typeof callsFor>[0]>(given: T, to: Connection): T => {
     const viewer = viewerOf(to);
-    const all = callsFor(given, to);
+    const called = callsFor(given, to);
+    const all = called.messages.some(({ change }) => change !== undefined)
+      ? {
+          ...called,
+          messages: called.messages.map((message) =>
+            message.change === undefined
+              ? message
+              : { ...message, change: changeFor(message.change, to) },
+          ),
+        }
+      : called;
     const held = viewer.owner
       ? all
       : { ...all, messages: all.messages.filter(({ line }) => !isOwnersLine(line)) };
@@ -1534,7 +1567,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     !isOwnersLine(payload.line) || viewerOf(to).owner;
   /** An event as the connection is sent it: a request's or a message's with its people now. */
   const eventFor = (given: StoredEvent, to: Connection, viewer = eventViewer(given, to)) => {
-    const event = viewEvent(given, to, isOwners(to.scopes ?? [], to.deviceId));
+    const seen = viewEvent(given, to, isOwners(to.scopes ?? [], to.deviceId));
+    const change = seen.kind === "message.sent" ? seen.payload.change : undefined;
+    const event =
+      change === undefined
+        ? seen
+        : { ...seen, payload: { ...seen.payload, change: changeFor(change as SettingChange, to) } };
     if (event.kind === "call.started") {
       const yours = isYours(to, given.payload.startedBy as string | null);
       return { ...event, payload: { ...event.payload, yours } };
@@ -1714,6 +1752,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     role: Standing | undefined,
     viewer: Viewer,
     putBack = false,
+    /** For the Undo of an app's own setting alone: whether it is this person's (`isTheirApp`). */
+    theirs?: boolean,
   ): ServerFrame => {
     const { id, kind, payload } = frame;
     if (id.startsWith(REPORT_ID_PREFIX))
@@ -1728,8 +1768,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "result", id, ok: false, reason: "reserved id" };
     const needs = commandScope(kind);
     if (needs === undefined) return { t: "result", id, ok: false, reason: "unknown command" };
-    if (!scopes.includes(needs)) return { t: "result", id, ok: false, reason: "not allowed" };
-    const refused = roleRefusal(role, kind, names.own());
+    if (!(theirs ?? scopes.includes(needs)))
+      return { t: "result", id, ok: false, reason: "not allowed" };
+    const refused = theirs === true ? undefined : roleRefusal(role, kind, names.own());
     if (refused !== undefined) return { t: "result", id, ok: false, reason: refused };
     // The rest of a call's commands still work, so one from before calls went off can be ended.
     if (kind === "call.start" && !callsOn) return { t: "result", id, ok: false, reason: CALLS_OFF };
@@ -1837,7 +1878,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         }
       }
       // A bot's change of a setting is undone with that setting's own right.
-      if (kind === "setting.undo" && typeof payload.changeId === "string") {
+      if (kind === "setting.undo" && !theirs && typeof payload.changeId === "string") {
         const { changeId } = payload;
         const key = record.view((state) => state.settingChange(changeId))?.change.setting;
         if (key !== undefined && !maySet(key, scopes))
@@ -2174,6 +2215,83 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const mac = app === THIS_COMPUTER ? names.own() : devices.name(app);
     return putNameBack(computerRequests, change, mac);
   };
+  const appRequests = options.appSettings;
+  /** Where a connection's messages come from, as `heard` keeps it; undefined where that isn't known. */
+  const appOf = (connection: Connection): string | undefined => {
+    const { scopes = [], deviceId } = connection;
+    return deviceId ?? (isLocalOwner(connection, scopes, deviceId) ? THIS_COMPUTER : undefined);
+  };
+  /** Whether the connection is one whose app may be asked of its own settings now: any person's. */
+  const mayAskApp = (connection: Connection): boolean => {
+    const { scopes, deviceId, refused, gone } = connection;
+    if (scopes === undefined || refused || gone.signal.aborted) return false;
+    return scopesFor(standing(scopes, deviceId), scopes).includes("operate");
+  };
+  // An app is known by where its messages come from, connected or not, carrying or not.
+  appRequests?.knows((from) => {
+    const here = from === THIS_COMPUTER;
+    const name = here ? names.own() : devices.name(from);
+    if (!here && name === undefined) return undefined;
+    // A stream of the owner's on this computer that follows no shell is no app.
+    const open = [...connections].some(
+      (each) => appOf(each) === from && mayAskApp(each) && (!here || each.shell),
+    );
+    return { name, phone: !here && devices.phone(from), open };
+  });
+  /** Makes `connection` one whose app the engine may ask, once, until it closes. */
+  const carriesAppSettings = (connection: Connection): void => {
+    const from = appOf(connection);
+    if (appRequests === undefined || connection.appCarrier !== undefined || from === undefined)
+      return;
+    connection.appCarrier = {
+      from,
+      eligible: () => mayAskApp(connection),
+      carries: (setting) => connection.appSettings.has(setting),
+      send: (request) => send(connection, { t: "app-settings.request", ...request }),
+    };
+    const leave = appRequests.join(connection.appCarrier);
+    if (connection.gone.signal.aborted) return leave();
+    connection.gone.signal.addEventListener("abort", leave, { once: true });
+  };
+  /** `app-settings.answer { requestId, answer }`, taken as `computers.answer` is. */
+  const appSettingsAnswer = (
+    connection: Connection,
+    { id, payload }: ClientFrame & { t: "call" },
+  ): ServerFrame => {
+    const { appCarrier: carrier } = connection;
+    const taken =
+      carrier !== undefined &&
+      appRequests?.answer(carrier, payload.requestId, payload.answer) === true;
+    return taken
+      ? { t: "answer", id, ok: true, value: null }
+      : { t: "answer", id, ok: false, reason: "not allowed" };
+  };
+  /** The change of an app's own setting that `setting.undo` names; undefined for any other. */
+  const appChange = ({ changeId }: Payload): SettingChange | undefined => {
+    if (typeof changeId !== "string") return undefined;
+    const change = record.view((state) => state.settingChange(changeId))?.change;
+    return change !== undefined && isAppSettingKey(change.setting) ? change : undefined;
+  };
+  /**
+   * Whether the app the change was made in is on a device of the same person as the connection, who
+   * alone may undo it: any device while one person uses the engine.
+   */
+  const isTheirApp = (connection: Connection, change: SettingChange): boolean => {
+    if (!mayAskApp(connection)) return false;
+    if (!record.view((state) => state.team())) return true;
+    const { scopes = [], deviceId } = connection;
+    const { app } = appSettingChange(change);
+    if (appOf(connection) === app) return true;
+    const owners = app === THIS_COMPUTER || isOwners([], app);
+    if (owners || isOwners(scopes, deviceId)) return owners && isOwners(scopes, deviceId);
+    const person = deviceId === undefined ? null : devices.person(deviceId);
+    return person !== null && person === devices.person(app);
+  };
+  /** Has the app put back what `setting.undo` names a change of, as `namePutBack` does. */
+  const appPutBack = (change: SettingChange): Promise<NotPutBack | undefined> | undefined =>
+    appRequests === undefined || change.undone || change.replacedBy !== undefined
+      ? undefined
+      : putAppSettingBack(appRequests, change);
   /**
    * `computers.answer { requestId, answer }`: what this connection did with a request the engine
    * sent it. Taken only from the connection it was sent to, and only once.
@@ -2238,14 +2356,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.computers !== undefined && typeof payload.computers !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
-    const actions = payload.computerActions;
+    const { computerActions: actions, appSettings } = payload;
+    const isNames = (value: unknown): value is string[] =>
+      Array.isArray(value) &&
+      value.length <= MAX_ACTIONS_NAMED &&
+      value.every((each) => typeof each === "string" && each.length <= MAX_ACTION_CHARS);
     if (
-      actions !== undefined &&
-      !(
-        Array.isArray(actions) &&
-        actions.length <= MAX_ACTIONS_NAMED &&
-        actions.every((each) => typeof each === "string" && each.length <= MAX_ACTION_CHARS)
-      )
+      (actions !== undefined && !isNames(actions)) ||
+      (appSettings !== undefined && !isNames(appSettings))
     ) {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
@@ -2296,8 +2414,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     if (payload.computers === true) {
       // The actions an app of a newer release names that this engine doesn't know are never asked.
-      if (actions !== undefined) connection.carries = new Set(actions as string[]);
+      if (actions !== undefined) connection.carries = new Set(actions);
       carries(connection);
+    }
+    if (appSettings !== undefined) {
+      connection.appSettings = new Set(appSettings);
+      carriesAppSettings(connection);
     }
     if (named !== undefined) {
       // Only kinds this engine knows: a newer app's others are never sent anyway.
@@ -2325,6 +2447,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(payload.computers === undefined || computerRequests === undefined
           ? {}
           : { computers: connection.carrier !== undefined && isCarrier(connection) }),
+        ...(appSettings === undefined || appRequests === undefined
+          ? {}
+          : { appSettings: connection.appCarrier !== undefined }),
         ...(named === undefined ? {} : { agents: [...connection.kinds] }),
       },
     };
@@ -2897,6 +3022,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       case "hello":
         return refuse(connection, "malformed");
       case "command": {
+        // The Undo of an app's own setting goes by whose device that app is on.
+        const own = frame.kind === "setting.undo" ? appChange(frame.payload) : undefined;
+        const theirs = own && isTheirApp(connection, own);
         const answer = (role: Standing | undefined, putBack = false): void => {
           if (role === "removed") return refuseRemoved(connection);
           const scopes = scopesFor(role, most);
@@ -2909,17 +3037,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             role,
             viewerOf(connection),
             putBack,
+            theirs,
           );
-          // Which app a message came from, a new task's first one too, so a bot's list of computers
-          // asks that one (#3873).
+          // Which app a message came from, a new task's first one and an answer to a bot's question
+          // too, so a bot's list of computers asks that one, and the app's own settings only that
+          // one (#3873).
           // A repeat under a command's id, from wherever, changes nothing of where it came from.
           if (
-            ["message.send", "task.create", "task.handTo"].includes(frame.kind) &&
+            ["message.send", "task.create", "task.handTo", "request.answer"].includes(frame.kind) &&
             result.t === "result" &&
             result.ok &&
             result.committed
           ) {
-            const from = deviceId ?? (local ? THIS_COMPUTER : undefined);
+            const from = appOf(connection);
             if (from !== undefined) computerRequests?.heard(result.made, from);
           }
           send(connection, result);
@@ -2938,7 +3068,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (back !== undefined)
           return send(connection, { t: "result", id: frame.id, ok: false, ...back });
         // The Undo of a computer's new name waits for the app that has the name to put it back.
-        const puts = may && frame.kind === "setting.undo" ? namePutBack(frame.payload) : undefined;
+        // So does the Undo of an app's own setting.
+        const puts =
+          own !== undefined
+            ? theirs === true
+              ? appPutBack(own)
+              : undefined
+            : may && frame.kind === "setting.undo"
+              ? namePutBack(frame.payload)
+              : undefined;
         if (puts !== undefined)
           return void puts.then((not) => {
             // The name is back, which the press had the right to: the line says so, whoever left.
@@ -2967,6 +3105,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         }
         if (frame.t === "call" && frame.kind === COMPUTERS_ANSWER) {
           return send(connection, computersAnswer(connection, frame));
+        }
+        if (frame.t === "call" && frame.kind === APP_SETTINGS_ANSWER) {
+          return send(connection, appSettingsAnswer(connection, frame));
         }
         if (frame.t === "call" && frame.kind === UNSEEN) {
           return send(connection, unseen(connection, scopes, frame));
@@ -3114,6 +3255,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       delivered: false,
       kinds: new Set(KINDS_READ_UNNAMED),
       carries: new Set(UNNAMED_ACTIONS),
+      appSettings: new Set(),
     };
     connections.add(connection);
     const cancelDeadline = clock.after(HELLO_DEADLINE_MS, () => {
@@ -3480,8 +3622,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const { scopes = [], deviceId } = connection;
       const addressed = event.payload.address !== undefined && isOwners(scopes, deviceId);
       const key = `${addressed}:${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}:${JSON.stringify(viewer)}`;
-      // A call's start says whether it is each person's own.
-      let text = event.kind === "call.started" ? undefined : texts.get(key);
+      // A call's start, and a change of an app's own setting, say whether it is each person's own.
+      const change = event.payload.change as SettingChange | undefined;
+      const own =
+        event.kind === "call.started" || (change !== undefined && isAppSettingKey(change.setting));
+      let text = own ? undefined : texts.get(key);
       if (text === undefined) {
         text = JSON.stringify({
           t: "task.events",

@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { INSTALL_CALL, isInstallKey } from "./agents/install-line.ts";
+import { appSettingUndone, isAppSettingKey } from "./app-settings.ts";
 import { ACCESS_SETTINGS, NAMES_SHOWN } from "./bots/access-settings.ts";
 import { MAC_ACCESS, macPermission } from "./bots/mac-access.ts";
 import { BOT_DECIDERS, BOT_DELETED, deletionUndone, type BotRow } from "./bots/record.ts";
@@ -268,11 +269,11 @@ const OTHER_CARDS: Readonly<Record<string, string>> = {
 
 /**
  * The command, or for an agent's install the call, whose right a change of the setting `key` and
- * its Undo need; none for one unknown. A computer's name is put back by the person's app, with the
- * right of the Undo itself.
+ * its Undo need; none for one unknown. A computer's name and an app's own setting are put back by
+ * the person's app, with the right of the Undo itself.
  */
 export function settingCommand(key: string): string | undefined {
-  if (isComputerName(key)) return "setting.undo";
+  if (isComputerName(key) || isAppSettingKey(key)) return "setting.undo";
   if (isInstallKey(key)) return INSTALL_CALL;
   if (key === UPDATE_KEY) return UPDATE_CALL;
   const setting = key.slice(0, key.indexOf(":"));
@@ -436,8 +437,8 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
    * Puts back what a bot's change `changeId` replaced, with the person's own command for it, and
    * marks its line undone in the same commit, with the sentence that says what is back. Refused for
    * a line that isn't there or is undone, once a newer write of the setting stands, and when the
-   * setting isn't what the change set. A computer's name is its app's, and a paired device's the
-   * server's: `putBack`, which only the server says, once the old one is back. One put back by work
+   * setting isn't what the change set. A computer's name and an app's own setting are its app's,
+   * and a paired device's name the server's: `putBack`, which only the server says, once the old one is back. One put back by work
    * is marked once that is done.
    */
   "setting.undo"(state, command, newId) {
@@ -449,7 +450,9 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
         ? renameUndone
         : isDeviceNameKey(found.change.setting)
           ? deviceRenameUndone
-          : undefined);
+          : isAppSettingKey(found.change.setting)
+            ? appSettingUndone
+            : undefined);
     if (found !== undefined && putElsewhere !== undefined) {
       const { change, messageId, taskId } = found;
       if (change.replacedBy !== undefined) return { refused: SETTING_CHANGE_CHANGED_SINCE };

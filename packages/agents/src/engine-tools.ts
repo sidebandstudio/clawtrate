@@ -135,6 +135,10 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "refresh_models",
   // Reads the person's other computers as their Mac app lists them; it changes nothing.
   "list_computers",
+  // Reads the settings of the app the person writes from, or changes one, with a line in the task
+  // they can undo.
+  "read_app_settings",
+  "change_app_setting",
   // Lists the devices paired with the bot's computer as Settings does; it changes nothing.
   "list_devices",
   // Asks the update feed whether a newer Clawtrate is out; it changes nothing.
@@ -361,6 +365,10 @@ export function engineToolPrompt(
       return "Open an agent's sign-in page on the bot's computer";
     case "list_computers":
       return "List your computers";
+    case "read_app_settings":
+      return "Read the app's settings";
+    case "change_app_setting":
+      return "Change one of the app's settings";
     case "list_devices":
       return "List your paired devices";
     case "check_for_update":

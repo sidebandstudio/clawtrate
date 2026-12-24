@@ -107,6 +107,11 @@ export interface SettingChange {
   undoneText?: string;
   /** The command of a newer write of the same setting, by anyone: the line's Undo is gone. */
   replacedBy?: string;
+  /**
+   * Only on a change of a setting an app keeps on its own device (`app-settings.ts`): whether that
+   * device is the person's this is sent to, who alone may undo it, whatever else they may change.
+   */
+  yours?: boolean;
 }
 
 export interface Message {
@@ -4117,6 +4122,21 @@ export interface ComputersRequest {
   kind?: string;
 }
 
+/**
+ * What a bot asked of the settings the app keeps on its own device, sent to the one app the
+ * person's message came from, when it said it carries them (`appSettings`, #3873): to `read` them,
+ * to `set` one to the value the bot gave, or for an Undo to `put-back` its `value` while `was`, as
+ * that app keeps both, still stands. The app decides what it does, and answers with
+ * `app-settings.answer`.
+ */
+export interface AppSettingsRequest {
+  requestId: string;
+  do: "read" | "set" | "put-back";
+  setting?: string;
+  value?: string;
+  was?: string;
+}
+
 /** The most characters of a device's name. */
 export const DEVICE_NAME_MAX_CHARS = 60;
 
@@ -4200,7 +4220,8 @@ export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
  * `undo-blocked`, an Undo on a bot's routine line that something made since is in the way of, which
  * works again once that is deleted, so the line keeps its Undo; `undo-unfinished`, an Undo of a
  * bot's own setting whose file or record failed, which may work when pressed again, so its line
- * keeps Undo too. A client reads this, never the sentence; one that knows no kind reads the
+ * keeps Undo too; `undo-unknown`, an Undo whose answer never came, so it may have gone through: its
+ * sentence stands by itself, and pressing again is safe. A client reads this, never the sentence; one that knows no kind reads the
  * sentence as before.
  */
 export type ConnectionRefusal =
@@ -4215,6 +4236,7 @@ export type RefusalKind =
   | "active-run"
   | "undo-blocked"
   | "undo-unfinished"
+  | "undo-unknown"
   // A bot has its own skill of a shared one's name: asked again with `archiveOwn`, it gives way.
   | "own-skill"
   // A bot's weekly limit is reached: the result carries `weekLimit` (`WeekLimitRefused`).
@@ -4478,6 +4500,8 @@ export type ServerFrame =
   | { t: "device.marked"; deviceId: string; name: string; app: boolean }
   /** Only to the one connection asked: never kept, never sent again (`computer-requests.ts`). */
   | ({ t: "computers.request" } & ComputersRequest)
+  /** The same way, to the one app the person's message came from (`app-settings.ts`). */
+  | ({ t: "app-settings.request" } & AppSettingsRequest)
   | { t: "pong" }
   /** Only to a machine's session: what the home asks of the turns it runs there (`work.ts`). */
   | { t: "work"; body: Payload };

@@ -35,6 +35,7 @@ import type { EngineRecord } from "../record.ts";
 import {
   ownerOnly as isOwnerOnly,
   ownersWords,
+  ownWords,
   readIn,
   turnAsks,
   wordsCount,
@@ -56,6 +57,7 @@ import type { GoogleUse } from "../connections/accounts.ts";
 import { googleTools, refusedAccess } from "./google.ts";
 import { NOT_MANAGING, RUN_READ_OTHERS } from "../devices/writes.ts";
 import { askQuestion } from "./ask-question.ts";
+import { APP_SETTINGS_TOOLS } from "./app-settings.ts";
 import { listBotTeams, proposeBotTeam } from "./bot-teams.ts";
 import { cutResult } from "./limits.ts";
 import { asksFirst, askPerson, NotAllowed } from "./asking.ts";
@@ -96,6 +98,7 @@ import { createTurnSignIns, signInAgent } from "./sign-in.ts";
 import { listComputers } from "./computers.ts";
 import { COMPUTERS_TOOLS } from "./remove-computer.ts";
 import { T3_CODE_CHANGES, T3_CODE_TOOLS, type T3CodeReach } from "./t3code.ts";
+import type { AppRequests } from "../app-settings.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { addSubscription, setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
 import { createTurnReads } from "./turn-reads.ts";
@@ -164,6 +167,7 @@ export const TOOLS: readonly Tool[] = [
   ...UPDATE_TOOLS,
   // Offered with or without an app open: the call says what to open or update (#3873).
   ...COMPUTERS_TOOLS,
+  ...APP_SETTINGS_TOOLS,
 ];
 
 /**
@@ -187,6 +191,7 @@ const TOOLS_ELSEWHERE: readonly Tool[] = [
       !(UPDATE_TOOLS as readonly Tool[]).includes(tool) &&
       !ACCESS_TOOLS.includes(tool) &&
       !(COMPUTERS_TOOLS as readonly Tool[]).includes(tool) &&
+      !(APP_SETTINGS_TOOLS as readonly Tool[]).includes(tool) &&
       ![rememberTool, forgetTool, replaceMemoryTool].includes(tool) &&
       !SETTINGS_TOOLS.includes(tool),
   ),
@@ -289,6 +294,8 @@ export interface ToolEndpointOptions {
   programs?: ToolPrograms;
   /** The owner's apps that carry out a change to their computers, for the Computers tools. */
   computers?: ComputerRequests;
+  /** The app a person's message came from, for the settings it keeps on its device. */
+  appSettings?: AppRequests;
   /** The devices paired with the engine and its sharing, once the engine server listens. */
   devices?: () => PairedDevices | undefined;
   /** The engine's own update, for its tools. */
@@ -628,6 +635,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     record,
     ...(options.programs === undefined ? {} : { programs: options.programs }),
     ...(options.computers === undefined ? {} : { computers: options.computers }),
+    ...(options.appSettings === undefined ? {} : { appSettings: options.appSettings }),
     ...(options.devices === undefined ? {} : { devices: options.devices() }),
     ...(options.updates === undefined ? {} : { updates: options.updates }),
     botsRoot,
@@ -705,6 +713,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     signInsOf: signIns.of,
     ownerOnly,
     ownersWords: (turnId) => record.view((state) => ownersWords(state, turnId)),
+    ownWords: (turnId) => record.view((state) => ownWords(state, turnId)),
     ...(options.computerName && { computerName: options.computerName }),
     ...(options.t3Code && { t3Code: options.t3Code }),
     stillAsks,

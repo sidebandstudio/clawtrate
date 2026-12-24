@@ -2,6 +2,8 @@
 // objects cross the bridge.
 
 import type {
+  AppSettingAnswer,
+  AppSettingAsk,
   DesktopUpdates,
   DesktopUpdateSnapshot,
   AttachmentInfo,
@@ -18,6 +20,7 @@ import type {
   NoticeTarget,
   NotificationsSnapshot,
   OpenPictureResult,
+  PageSetting,
   SaveResult,
   StatePatch,
   SpeechSource,
@@ -105,6 +108,8 @@ export type DesktopHostApi = {
   onThermalState(listener: (state: unknown) => void): () => void;
   /** Whether the Mac is in Low Power Mode, now and as it changes; the main process reads it. */
   onLowPower(listener: (on: unknown) => void): () => void;
+  /** Hears what a bot asks of the settings this page keeps, and answers each once. */
+  onAppSetting(answer: (ask: AppSettingAsk<PageSetting>) => Promise<AppSettingAnswer>): () => void;
   /** Whether macOS lets the app see and use the screen, and each one's page in System Settings. */
   macPermissions?: { read(): Promise<unknown>; open(permission: MacPermission): void };
   /**
@@ -364,6 +369,16 @@ const api: DesktopHostApi = {
       live = false;
       ipcRenderer.removeListener("clawtrate:low-power", handler);
     };
+  },
+  onAppSetting(answer) {
+    const handler = (_event: IpcRendererEvent, id: number, ask: AppSettingAsk<PageSetting>) =>
+      void answer(ask).then(
+        (given) => ipcRenderer.send("clawtrate:app-setting:answer", id, given),
+        // Whether it was changed isn't known: main says so once its wait is over.
+        () => {},
+      );
+    ipcRenderer.on("clawtrate:app-setting", handler);
+    return () => ipcRenderer.removeListener("clawtrate:app-setting", handler);
   },
   // Only the kind word crosses; the main process checks it, the window and the time since the last.
   ...(process.platform === "darwin"

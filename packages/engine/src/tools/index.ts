@@ -91,7 +91,11 @@ export const SETTINGS_RULES = settingsRules(
     "list_computers lists the person's other computers as Clawtrate on their Mac shows them, and " +
     "connect_computer_again connects one of them again, rename_computer gives one a name, and " +
     "add_computer adds one found on that Mac, and remove_computer removes one, after a card the " +
-    "person allows: that app does it, only when the owner asks.",
+    "person allows: that app does it, only when the owner asks. " +
+    "read_app_settings reads the settings of the Clawtrate app the person is writing from, and " +
+    "change_app_setting changes one there, only when they ask for it in the chat: light or dark, " +
+    "the theme, how their messages and the sidebar's pictures look, and whether the chat shows " +
+    "your commands and thinking.",
 );
 
 /**

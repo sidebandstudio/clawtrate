@@ -255,6 +255,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // `onDifferentiateColor` whether macOS asks for more than colour,
   // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
   // `notifications` keeps each bot's switch and hears the notification the person chose.
+  // `onAppSetting` hears what a bot asks of the settings this page keeps, and answers it.
   // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowMenu` asks
   // for the menu at a point, `onWindowMenuKey` hears F10 or Alt
   // alone and `onFullScreen` hears the window enter and leave full screen.
@@ -269,6 +270,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     ...(process.platform === "darwin" ? ["haptic"] : []),
     "hello",
     "notifications",
+    "onAppSetting",
     "onChatLink",
     "onDifferentiateColor",
     "onFullScreen",

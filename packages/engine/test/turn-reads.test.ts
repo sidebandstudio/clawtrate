@@ -28,6 +28,7 @@ import {
   SEVERAL,
   chatMayUseProfile,
   ownersTurn,
+  ownWords,
   turnAsks,
   wordsMayManage,
   wordsMayUse,
@@ -1112,6 +1113,24 @@ for (const team of [false, true]) {
     expect(await mine.calendar()).toMatchObject(OK);
     expect(e.record.view((state) => chatMayUseProfile(state, mine.taskId))).toBe(true);
     expect(e.record.view((state) => ownersTurn(state, mine.turnId))).toBe(true);
+  });
+
+  it(`#3873: ${when}, words from Slack or Discord in the chat, or read in another, count beside a person's own message`, async () => {
+    const e = await engineWith();
+    const own = (turnId: string) => e.record.view((state) => ownWords(state, turnId));
+    const chats = (["slack", "discord"] as const).map((via) => e.linked(via));
+    for (const taskId of chats) {
+      const here = e.begin(e.send(taskId, OWNERS));
+      expect(own(here)).toEqual({ ids: [expect.any(String)], others: "here" });
+      e.end(here);
+    }
+    for (const taskId of chats) {
+      const mine = await e.mine();
+      expect(own(mine.turnId)).toEqual({ ids: [expect.any(String)] });
+      expect(await mine.read(taskId)).toMatchObject(OK);
+      expect(own(mine.turnId)).toMatchObject({ others: "read" });
+      e.end(mine.turnId);
+    }
   });
 
   it(`#4187: ${when}, a routine of the owner's is told that words from Slack ended the use of their accounts in its chat`, async () => {
