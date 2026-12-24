@@ -776,6 +776,8 @@ async function withOwnEngine(sides: Sides = {}) {
       const schedule = { kind: "cron", expression: "30 7 * * *", timeZone: "UTC" };
       await own.me.done("checkin.create", { botId, name: "Morning", text: HELLO, schedule });
       writeFileSync(join(folder, "bots", botId, "notes.txt"), "Draft.");
+      mkdirSync(join(folder, "bots", botId, "memory"), { recursive: true });
+      writeFileSync(join(folder, "bots", botId, "memory", "2026-12-24.md"), DATED);
       return botId;
     },
     /** Asks its engine to move Pip, and has the home allow it. */
@@ -809,9 +811,18 @@ async function withOwnEngine(sides: Sides = {}) {
 }
 
 const MEMORY = "The launch is on Friday.";
+const DATED = "The tide turns at noon.";
+const READ_NOTE = "Read your note.";
 
-/** Pip lives at home, whole and once, and works on the other computer. */
-async function movedHome(at: Awaited<ReturnType<typeof withOwnEngine>>, from: string) {
+/**
+ * Pip lives at home, whole and once, and works on the other computer, where it opens its dated note
+ * unless a release on that computer is from before it kept one.
+ */
+async function movedHome(
+  at: Awaited<ReturnType<typeof withOwnEngine>>,
+  from: string,
+  keepsNote = true,
+) {
   const { me, saw } = at;
   // One deleted there is still listed, as deleted.
   const [pip, ...others] = (await at.pips()).filter(({ status }) => status !== "removed");
@@ -835,7 +846,8 @@ async function movedHome(at: Awaited<ReturnType<typeof withOwnEngine>>, from: st
   const taskId = String(plans[0]!.id);
   at.run(["work"]);
   await at.connected();
-  await me.done("message.send", { taskId, text: HELLO });
+  const [asked, said] = keepsNote ? [READ_NOTE, DATED] : [HELLO, HELLO_SAID];
+  await me.done("message.send", { taskId, text: asked });
   const chat = await waitFor(
     "Pip's reply at home",
     async () => {
@@ -847,8 +859,8 @@ async function movedHome(at: Awaited<ReturnType<typeof withOwnEngine>>, from: st
   expect(chat.messages.map(({ role, text }) => [role, text])).toEqual([
     ["person", HELLO],
     ["bot", HELLO_SAID],
-    ["person", HELLO],
-    ["bot", HELLO_SAID],
+    ["person", asked],
+    ["bot", said],
   ]);
   const folders = at.did(at.away).flatMap(({ did, folder }) => (did === "started" ? [folder] : []));
   expect(folders).toEqual([join(at.folder, "bots", from), place]);
@@ -874,7 +886,7 @@ describe("a bot moved from the other computer's own engine", { timeout: 300_000 
     const from = await at.pip(own);
     await at.move(own, from);
     expect(await at.ended(own)).toMatchObject({ state: "moved", moved: 1 });
-    await movedHome(at, from);
+    await movedHome(at, from, sides.there === undefined);
   });
 
   it.each(["kept", "deleted", "deleted for good"])(

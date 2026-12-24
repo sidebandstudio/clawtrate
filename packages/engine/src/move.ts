@@ -473,8 +473,8 @@ function settingsOf(row: BotRow, botsRoot: string, here: boolean): MovingBot | s
 }
 
 /**
- * The plain files of a bot's folder that the home keeps once it has moved: its own files at the
- * top, and its memory. Its skills, the files a person gave it and the rest stay where it works.
+ * The plain files of a bot's folder that the home has once it has moved: its own files at the top,
+ * and its memory.
  */
 function ownNames(folder: string): string[] {
   const own: readonly string[] = BOT_OWN_FILES;
@@ -634,9 +634,20 @@ export function ownBots(options: {
     };
   };
 
-  /** Takes out of a moved folder what the home now keeps, so its program never reads it stale. */
-  const forget = (folder: string): void => {
-    for (const name of [...BOT_ENGINE_FILES, ...ownNames(folder)]) {
+  /**
+   * Whether the home gives a moved bot this file itself, in the start text of its turns: one at the
+   * top but `IDENTITY.md`, or the notes of one of its own tasks. Its other files stay where it works.
+   */
+  const givenFromHome = (botId: string, name: string): boolean => {
+    if (!name.includes("/")) return name !== "IDENTITY.md";
+    const taskId = /^memory\/tasks\/([^/]+)\.md$/.exec(name)?.[1];
+    return taskId !== undefined && record.view((state) => state.task(taskId)?.botId === botId);
+  };
+
+  /** Takes out of a moved folder what the home gives the bot, so its program never reads it stale. */
+  const forget = (botId: string, folder: string): void => {
+    const given = ownNames(folder).filter((name) => givenFromHome(botId, name));
+    for (const name of [...BOT_ENGINE_FILES, ...given]) {
       rmSync(join(folder, name), { force: true });
     }
   };
@@ -666,7 +677,7 @@ export function ownBots(options: {
       const from = join(botsRoot, botId);
       if (record.view((state) => state.bot(botId))?.status === "removed") {
         if (!existsSync(to)) return FOLDER_GONE;
-        return void forget(to);
+        return void forget(botId, to);
       }
       if (!existsSync(from)) return FOLDER_GONE;
       if (existsSync(to)) return FOLDER_STAYED;
@@ -695,7 +706,7 @@ export function ownBots(options: {
         }
         return receipt.error ?? NOT_OURS;
       }
-      forget(to);
+      forget(botId, to);
       return undefined;
     },
 

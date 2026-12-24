@@ -1975,14 +1975,12 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(existsSync(big)).toBe(false);
   });
 
-  it("F-713 #2535: the folder a moved bot works in keeps none of the files the home now keeps for it", async () => {
+  it("F-713 #2535: the folder a moved bot works in has none of the files the home now gives it", async () => {
     const at = await thisComputerAndHome({ joined: true });
-    putFile(at, "memory/2026-12-01.md", "A day's notes.");
     const { folder } = await movedHome(at);
     for (const name of ["AGENTS.md", "CLAUDE.md", "MEMORY.md", "SOUL.md", "bot.json"]) {
       expect(existsSync(join(folder, name)), name).toBe(false);
     }
-    expect(existsSync(join(folder, "memory/2026-12-01.md"))).toBe(false);
     expect(readFileSync(join(folder, "notes.txt"), "utf8")).toBe("Draft.");
   });
 
@@ -2025,6 +2023,45 @@ describe("moving this computer's bots to the engine it joined", () => {
     const [moved] = await link.running.move([at.wren]);
     const main = await mainOf(at, moved!.botId);
     expect((await messagesOf(at.home.me, main.id))[2]).toEqual({ role: "person", text: long });
+  });
+
+  it("#2531: a moved bot keeps its memory files where it works and opens them there, and its home has a copy", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const dated = "memory/2026-12-24.md";
+    const further = "memory/trips/lisbon.md";
+    putFile(at, dated, "The tide turns at noon.");
+    putFile(at, further, "Fly on Monday.");
+    const notes = `memory/tasks/${at.mainId}.md`;
+    putFile(at, notes, "Ask about the boat.");
+    const kept = ["IDENTITY.md", "memory/tasks/ideas.md", `memory/tasks/old/${at.mainId}.md`];
+    for (const name of kept) putFile(at, name, `In ${name}.`);
+
+    const { botId, folder, tasks } = await movedHome(at);
+    const main = tasks.find((task) => task.isMain)!;
+    for (const [name, text] of [
+      [dated, "The tide turns at noon."],
+      [further, "Fly on Monday."],
+    ] as const) {
+      expect(readFileSync(join(folder, name), "utf8")).toBe(text);
+      expect((await ask(at.home.me, "read", "bot.file", { botId, name })).value).toMatchObject({
+        text,
+      });
+    }
+    // What the home gives it in each turn isn't there a second time.
+    for (const name of ["MEMORY.md", "SOUL.md", notes]) {
+      expect(existsSync(join(folder, name))).toBe(false);
+    }
+    // What it doesn't give stays.
+    for (const name of kept) {
+      expect(readFileSync(join(folder, name), "utf8"), name).toBe(`In ${name}.`);
+    }
+
+    await command(at.home.me, "message.send", { taskId: main.id, text: "When is the tide?" });
+    await settle(async () => expect(await messagesOf(at.home.me, main.id)).toHaveLength(4));
+    const { cwd, instructions } = at.atWork[0]!;
+    expect(readFileSync(join(cwd, dated), "utf8")).toBe("The tide turns at noon.");
+    expect(instructions).toContain("The launch is on Friday.");
+    expect(instructions).toContain("Ask about the boat.");
   });
 
   describe("two files whose names differ only in capitals", () => {
