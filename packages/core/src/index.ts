@@ -109,8 +109,6 @@ export * from "./connect-errors.ts";
 export * from "./connection-settings.ts";
 export * from "./failure-words.ts";
 export * from "./whole-reads.ts";
-export const OPENCLAW_PROFILE_LINE =
-  "Add --profile <name> after openclaw if the gateway doesn't use the default profile.";
 export type * from "./desktop-updates.ts";
 export * from "./desktop-update-shown.ts";
 export { noDesktopUpdates } from "./no-desktop-updates.ts";

@@ -73,39 +73,6 @@ export type ConnectionError = {
   removed?: boolean;
 };
 
-export type ScopeUpgradeStatus =
-  | "idle"
-  /** `device.scopes.requestUpgrade` is on its way. */
-  | "requesting"
-  /** The gateway holds a pending request; its owner has to approve it. */
-  | "pending"
-  /** Approved; the client reconnected with the new grant. */
-  | "approved"
-  | "rejected"
-  | "expired"
-  /** The request failed, or was approved without the scope it asked for. */
-  | "error";
-
-/** Stepping up from `operator.read` to `operator.write`, or to `operator.admin` (`scopes` says which). */
-export type ScopeUpgradeState = {
-  status: ScopeUpgradeStatus;
-  /** The scopes asked for. */
-  scopes: string[];
-  requestId: string | null;
-  /** What the person approving runs, chosen by the host as for pairing. */
-  approveCommand: string | null;
-  approveNote: string | null;
-  error: string | null;
-  /**
-   * The connection stopped for good while the request waited (#2006): no answer can reach this
-   * device now, whatever the gateway decided. Cleared when the next connection starts.
-   */
-  stopped?: boolean;
-};
-
-/** The lead every screen gives a request its connection's stop ended (`stopped`). */
-export const UPGRADE_STOPPED = "The connection stopped before an answer came.";
-
 export type ConnectionState = {
   status: ConnectionStatus;
   gatewayUrl: string | null;
@@ -273,13 +240,6 @@ export type ConnectionState = {
    * is `operator.admin`.
    */
   canManage: boolean;
-  /**
-   * True while this device's pairing with the gateway is a full-control pairing, the six asked
-   * for once at its first pairing (docs/decisions.md, 2026-11-25). What it holds is `scopes`: a
-   * narrower grant is kept, said, and never asked again by itself.
-   */
-  fullPairing: boolean;
-  upgrade: ScopeUpgradeState;
   deviceId: string | null;
   pairing: PairingRequest | null;
   error: ConnectionError | null;
@@ -2530,16 +2490,6 @@ export type TaskCreation = {
   gatewayId: string | null;
 };
 
-export const initialScopeUpgrade: ScopeUpgradeState = {
-  status: "idle",
-  scopes: [],
-  requestId: null,
-  approveCommand: null,
-  approveNote: null,
-  error: null,
-  stopped: false,
-};
-
 export const initialConnectionState: ConnectionState = {
   status: "idle",
   gatewayUrl: null,
@@ -2555,8 +2505,6 @@ export const initialConnectionState: ConnectionState = {
   canAnswer: false,
   canApprove: false,
   canManage: false,
-  fullPairing: false,
-  upgrade: initialScopeUpgrade,
   deviceId: null,
   pairing: null,
   error: null,

@@ -196,7 +196,6 @@ test("the engine's owner is offered every write from the start: no read tier, an
   await openRoutines(page);
   await expect(row(page, made.name).getByRole("switch")).toBeVisible();
   await expect(view(page).getByTestId("new-routine")).toBeVisible();
-  await expect(view(page).getByTestId("admin-bar")).toHaveCount(0);
   await expect(view(page).getByRole("button", { name: "Request admin access" })).toHaveCount(0);
 });
 

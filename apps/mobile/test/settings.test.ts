@@ -974,50 +974,6 @@ describe("Settings' access on iPhone", () => {
   });
 });
 
-describe("the access line, rendered", () => {
-  const reads = (gatewayUrl: string, status: "connected" | "reconnecting" = "connected") => ({
-    ...initialState.connection,
-    status,
-    gatewayUrl,
-    paired: true,
-    scopes: ["operator.read"],
-    gatewayRequestedScopes: ["operator.read"],
-  });
-  const drawn = (renderer: ReactTestRenderer, testID: string) =>
-    renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === testID);
-
-  it("says a waiting request changes by itself only while connected: offline it may be asked again", () => {
-    const waiting = (status: "connected" | "reconnecting") => {
-      const connection = {
-        ...reads("wss://gateway.example", status),
-        upgrade: {
-          ...initialState.connection.upgrade,
-          status: "pending" as const,
-          requestId: "up-1234567890",
-          approveCommand: "openclaw devices approve up-1234567890",
-        },
-      };
-      const runtime = { send: () => Promise.resolve(), redact: (text: string) => text };
-      let renderer!: ReactTestRenderer;
-      act(() => {
-        renderer = create(
-          createElement(
-            RuntimeContext.Provider,
-            { value: runtime as unknown as Runtime },
-            createElement(Access, { connection, testID: "read-only" }),
-          ),
-        );
-      });
-      return {
-        wait: drawn(renderer, "read-only-wait").length,
-        command: drawn(renderer, "read-only-command").length,
-      };
-    };
-    expect(waiting("connected")).toEqual({ wait: 1, command: 1 });
-    expect(waiting("reconnecting")).toEqual({ wait: 0, command: 0 });
-  });
-});
-
 /** The figures the usage list and Pip's detail get on a read-only connection. */
 function readUsage(command: BridgeCommand): unknown {
   if (command.type === "readUsageLimits")
@@ -2141,12 +2097,6 @@ describe("iPhone Settings on the engine", () => {
     expect(accessLine(connected).toJSON()).toBeNull();
     expect(accessLine({ ...engineReads, status: "reconnecting" }).toJSON()).toBeNull();
     expect(accessLine(engineReads, "admin").toJSON()).toBeNull();
-    // Every asking state is the gateway's.
-    const waiting = {
-      ...engineReads,
-      upgrade: { ...initialState.connection.upgrade, status: "pending" as const },
-    };
-    expect(textOf(accessLine(waiting).root)).toBe(textOf(renderer.root));
   });
 
   it("Usage reads only the limits, with no period or counts; a gateway still reads and shows its counts", async () => {

@@ -691,8 +691,6 @@ export function createFixtureBridge(
     long?: number;
     /** `context=unnamed`: Preview context is of a main conversation with no name yet. */
     unnamedContext?: boolean;
-    /** `full=1`: the scene's connection is a full pairing, on a host that pairs with full control. */
-    fullPairing?: boolean;
     /** `?phone=` (any value): the desktop host on a Mac, as Settings shows it there. */
     phone?: string | null;
     /** Bots on another computer (`?other=`, `other-computer.ts`): the desktop host answers them. */
@@ -797,9 +795,8 @@ export function createFixtureBridge(
   raceArchive(): void;
   /**
    * Hold the fixture's timed scene steps and delayed answers (a decision applied, refused, or read
-   * back; a reconnect answered; admin or device access granted; a machine setting read or saved)
-   * until `release`: a test that must see a state lasting only until the answer comes holds it,
-   * looks, then lets the answer through.
+   * back; a reconnect answered; a machine setting read or saved) until `release`: a test that must
+   * see a state lasting only until the answer comes holds it, looks, then lets the answer through.
    * An answer asked for while held comes on release without waiting for a page timer, which a
    * loaded machine can leave unfired for longer than a check waits.
    */
@@ -988,8 +985,6 @@ export function createFixtureBridge(
     };
   if (options.gatewayName && state.connection.gatewayUrl)
     state = withConnection(state, { gatewayName: cleanGatewayName(options.gatewayName) || null });
-  if (options.fullPairing)
-    state = { ...state, connection: { ...state.connection, fullPairing: true } };
   // The host keeps the choice across every state it sets, as it keeps the target below.
   let showGatewayBot = options.showGatewayBot ?? false;
   state = { ...state, showGatewayBot };

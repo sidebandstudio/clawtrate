@@ -2724,13 +2724,6 @@ button.thread-link:hover {
   }
 }
 
-/* The host's note on where to run the command, one line above it. */
-.approve-note {
-  margin: 0 0 var(--space-2);
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-
 /* Motion ---------------------------------------------------------------- */
 
 @keyframes pulse {

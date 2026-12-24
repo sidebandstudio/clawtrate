@@ -23,7 +23,6 @@ import { useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
-import { GrantedBar, useGranted } from "./parts.tsx";
 import { accountName, accountParts, providerName } from "./words.ts";
 import type { SectionView } from "./AccountsSection.tsx";
 
@@ -144,7 +143,6 @@ export function useModelsSection({
   toNav: ReactNode;
 }): SectionView {
   const bridge = useBridge();
-  const granted = useGranted(connection);
   const admin = connection.canManage;
   // Where the values shown were read: a change made from them goes only to that gateway.
   const shownOn = accounts.readOn ?? shownStamp(connection);
@@ -498,6 +496,5 @@ export function useModelsSection({
     </div>
   );
 
-  const foot = granted ? <GrantedBar /> : null;
-  return { title: "Models", back: toNav, body, foot };
+  return { title: "Models", back: toNav, body, foot: null };
 }

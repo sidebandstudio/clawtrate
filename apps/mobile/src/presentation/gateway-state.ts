@@ -31,10 +31,7 @@ export function settingsGatewayName({ gatewayName, gatewayUrl }: ConnectionState
 export function gatewayState(connection: ConnectionState): keyof typeof GATEWAY_APPEARANCE {
   switch (connection.status) {
     case "connected":
-      // Re-pairing: the gateway holds this device's new authorization until its owner decides.
-      return connection.upgrade.status === "requesting" || connection.upgrade.status === "pending"
-        ? "pairing"
-        : "connected";
+      return "connected";
     case "pairing":
       return "pairing";
     case "disconnected":

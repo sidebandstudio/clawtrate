@@ -471,15 +471,6 @@
   color: var(--danger);
 }
 
-.r-foot {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  max-width: var(--transcript-max);
-  margin: 0 auto;
-  padding: 0 20px 16px;
-}
-
 .r-tz-line {
   display: flex;
   align-items: center;

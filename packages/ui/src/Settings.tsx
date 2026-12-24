@@ -121,10 +121,7 @@ export {
 export function gatewayState(connection: ConnectionState): string {
   switch (connection.status) {
     case "connected":
-      // Re-pairing: the gateway holds this device's new authorization until its owner decides.
-      return connection.upgrade.status === "requesting" || connection.upgrade.status === "pending"
-        ? "Pairing pending"
-        : "Connected";
+      return "Connected";
     case "pairing":
       return "Pairing pending";
     case "disconnected":

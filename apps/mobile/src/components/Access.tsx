@@ -11,19 +11,12 @@ import {
   ENGINE_READ_ONLY,
   engineReadOnly,
   phoneAccess,
-  shownCommand,
   type Need,
 } from "../presentation/access.ts";
 import { useRuntime } from "../runtime.ts";
-import { FONTS, S, useTheme } from "../theme/index.ts";
-import { ApprovalNote } from "./ApprovalNote.tsx";
+import { S, useTheme } from "../theme/index.ts";
 import { EyeIcon } from "./icons.tsx";
-import { Button, Txt } from "./ui.tsx";
-
-async function copyAccess(value: string): Promise<void> {
-  const { copyAndSay } = await import("../screens/SelectText.tsx");
-  await copyAndSay(value, "Copied code");
-}
+import { Txt } from "./ui.tsx";
 
 export function Access({
   connection,
@@ -63,13 +56,8 @@ export function Access({
         ? { ...described, lead: `${W.adminNeeded}.`, rest: ` ${adminSummary}` }
         : described;
   if (!words) return null;
-  const upgrade = connection.upgrade;
   const showStatus = !compact || phoneAccess(connection, need) !== "reads";
   const status = `${words.lead}${compact ? "" : words.rest}`;
-  // Offline, the request may be asked again when it connects: nothing promises how it ends.
-  const waiting =
-    !engine && phoneAccess(connection, need) === "waiting" && connection.status === "connected";
-  const command = engine ? null : shownCommand(connection, redact, need);
   return (
     <View style={[{ gap: S["space-2"] }, style]}>
       {showStatus && (
@@ -97,36 +85,6 @@ export function Access({
           </Txt>
         </View>
       )}
-      {command && (
-        <Txt
-          testID={`${testID}-command`}
-          selectable
-          size={S["text-sm"]}
-          style={{ fontFamily: FONTS.mono }}
-        >
-          {command}
-        </Txt>
-      )}
-      {need === "admin" && command && (
-        <Button label="Copy approve command" onPress={() => void copyAccess(command)} />
-      )}
-      {waiting && (
-        <ApprovalNote
-          command={upgrade.approveNote ? command : null}
-          testID={`${testID}-wait`}
-          color="text-faint"
-        >
-          {W.wait}
-          {upgrade.requestId ? ` Request ${redact(upgrade.requestId.slice(0, 8))}.` : ""}
-          {upgrade.approveNote ? ` ${redact(upgrade.approveNote)}` : ""}
-        </ApprovalNote>
-      )}
-      {need === "admin" &&
-        waiting &&
-        upgrade.requestId &&
-        redact(upgrade.requestId) === upgrade.requestId && (
-          <Button label="Copy request id" onPress={() => void copyAccess(upgrade.requestId!)} />
-        )}
     </View>
   );
 }

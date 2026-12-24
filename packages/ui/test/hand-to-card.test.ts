@@ -133,7 +133,6 @@ function drawn(given: {
       connection: state.connection,
       online: true,
       current: true,
-      granted: false,
     });
     const links = {
       gatewayId: ENGINE,

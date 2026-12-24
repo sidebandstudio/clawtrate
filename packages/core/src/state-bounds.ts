@@ -239,7 +239,6 @@ import type {
   PersonShown,
   ReplyReference,
   AnsweredQuestion,
-  ScopeUpgradeState,
   SendLimits,
   Task,
   TaskAsking,
@@ -1557,15 +1556,6 @@ const connectionError = object<ConnectionError>()({
   protocol: object<NonNullable<ConnectionError["protocol"]>>()({ gateway: NUMBER, client: NUMBER }),
   removed: FLAG,
 });
-const upgrade = object<ScopeUpgradeState>()({
-  status: ENUM,
-  scopes: list(MAX_SCOPES, NAME),
-  requestId: ID,
-  approveCommand: text(MAX_MESSAGE_LINE_CHARS),
-  approveNote: text(MAX_MESSAGE_LINE_CHARS),
-  error: text(MAX_MESSAGE_LINE_CHARS),
-  stopped: FLAG,
-});
 const joinWait = object<JoinWait>()({
   expiresAt: NUMBER,
   command: text(MAX_JOIN_COMMAND_CHARS),
@@ -1611,8 +1601,6 @@ const connection = object<ConnectionState>()({
   canAnswer: FLAG,
   canApprove: FLAG,
   canManage: FLAG,
-  fullPairing: FLAG,
-  upgrade,
   deviceId: ID,
   pairing,
   error: connectionError,
