@@ -26,9 +26,11 @@ import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import {
   countsThereLine,
   UNREADABLE,
+  BOT_TOO_LARGE,
   fileTooLarge,
   FOLDER_GONE,
   MOVED_LIMITS,
+  MOVE_BYTES_MAX,
   MOVE_CHANGED,
   MOVE_LOST,
   MOVE_NOT_ALLOWED,
@@ -40,6 +42,7 @@ import {
   MOVE_NO_ASK_FIRST,
   MOVE_NO_LIMITS,
   MOVE_NO_WEEK_LIMIT,
+  MOVE_TOO_LARGE,
   MOVE_TOO_MANY,
   MOVE_TOO_OLD,
   MOVE_UPDATE_THERE,
@@ -57,6 +60,7 @@ import {
 } from "../src/move.ts";
 import { botEffectHandlers } from "../src/bots/work.ts";
 import { createMachineHub, MOVE_ALLOW_MAX_MS, MOVE_ALLOW_MS } from "../src/remote.ts";
+import { EngineRecord } from "../src/record.ts";
 import { arrivingAwayLine, noSubscriptionLine, STILL_ARRIVING } from "../src/turns/commands.ts";
 import { rulesNotHeldLine } from "../src/turns/runner.ts";
 import { processStartedAt } from "../src/update.ts";
@@ -1223,6 +1227,41 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(await part("bot")).toBe("taken");
   });
 
+  it("#2535: one allow takes a total size, each part counted whether it lands or not, and the next starts anew", async () => {
+    let landed = 0;
+    const hub = createMachineHub({
+      names: () => [],
+      land: async (_machineId, body) => {
+        if (body.fails === true) throw new MoveRefused("No.");
+        landed += 1;
+        return {};
+      },
+    });
+    const sent: Payload[] = [];
+    const link = hub.link("machine-1", (body) => sent.push(body));
+    link.receive({ kind: "agents", agents: {} });
+    /** The answers to parts sent one right after the other. */
+    const parts = async (...bodies: Payload[]) => {
+      const from = sent.length;
+      bodies.forEach((body, at) => link.receive({ kind: "move", id: `p${from + at}`, ...body }));
+      await new Promise((resolve) => setImmediate(resolve));
+      return sent.slice(from).map((answer) => (answer.ok === true ? "taken" : answer.reason));
+    };
+    const eighth = { data: "x".repeat(MOVE_BYTES_MAX / 8) };
+    expect(hub.allowMoves("machine-1", 1)).toBe(true);
+    // Eight are the whole size and what is around them, so the eighth is past it.
+    expect(await parts(eighth, { ...eighth, fails: true }, eighth, eighth)).toEqual(
+      expect.arrayContaining(["taken", "No.", "taken", "taken"]),
+    );
+    expect(await parts(eighth, eighth, eighth)).toEqual(["taken", "taken", "taken"]);
+    expect(await parts(eighth)).toEqual([MOVE_TOO_LARGE]);
+    expect(await parts({})).toEqual([MOVE_TOO_LARGE]);
+    expect(landed).toBe(6);
+
+    expect(hub.allowMoves("machine-1", 1)).toBe(true);
+    expect(await parts(eighth)).toEqual(["taken"]);
+  });
+
   it("#4529: the home says a computer brings bots once a part lands on its link, and no more once that link is gone or the home restarts", async () => {
     const at = await thisComputerAndHome({ joined: true });
     const own = at.mac.running.own!;
@@ -1808,6 +1847,40 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(existsSync(join(folder, "notes.txt"))).toBe(true);
   });
 
+  it("#2535: a bot with more than one allow takes is refused before anything goes, its files counted with its chats", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    // Just under it with its chats alone: the file takes it past.
+    const count = 600;
+    const text = "x".repeat(Math.floor((MOVE_BYTES_MAX - 900_000) / count));
+    const { snapshot } = EngineRecord.prototype;
+    const large = vi.spyOn(EngineRecord.prototype, "snapshot");
+    onTestFinished(() => large.mockRestore());
+    large.mockImplementation(function (this: EngineRecord, taskId) {
+      const shown = snapshot.call(this, taskId);
+      const [first] = shown.messages;
+      if (taskId !== at.mainId || first === undefined) return shown;
+      const more = Array.from({ length: count }, (_, n) => ({
+        ...first,
+        id: `more-${n}`,
+        text,
+      }));
+      return { ...shown, messages: [...shown.messages, ...more] };
+    });
+    const big = putFile(at, "memory/big.md", "b".repeat(900_000));
+
+    const link = at.startLink();
+    await at.allowed();
+    await expect(link.running.move([at.wren])).rejects.toThrow(BOT_TOO_LARGE);
+    expect(await wrenAtHome(at)).toEqual([]);
+    expect(await bringingTo(at.home.running.port)).toBe(false);
+
+    // Its chats as they are, it goes, with the file.
+    large.mockRestore();
+    const [moved] = await link.running.move([at.wren]);
+    expect(await tasksAtHome(at, moved!.botId)).not.toEqual([]);
+    expect(existsSync(big)).toBe(false);
+  });
+
   it("F-713 #2535: the folder a moved bot works in keeps none of the files the home now keeps for it", async () => {
     const at = await thisComputerAndHome({ joined: true });
     putFile(at, "memory/2026-12-01.md", "A day's notes.");
@@ -2200,10 +2273,11 @@ describe("moving this computer's bots to the engine it joined", () => {
   });
 
   it("F-713 #4489: the home's refusals keep the words engines of every version match on", () => {
-    expect([MOVE_NOT_ALLOWED, MOVE_TOO_MANY, MOVE_NOT_TAKEN]).toEqual([
+    expect([MOVE_NOT_ALLOWED, MOVE_TOO_MANY, MOVE_NOT_TAKEN, MOVE_TOO_LARGE]).toEqual([
       "The engine this computer joined hasn't allowed it to bring bots.",
       "The engine this computer joined allowed fewer bots than that. Allow more there, then move them again.",
       "The engine this computer joined didn't take that.",
+      "The engine this computer joined takes at most 1 GB in one move, so the move stopped. If you moved several bots, move fewer at once.",
     ]);
   });
 
@@ -3136,6 +3210,9 @@ describe("moving this computer's bots from the app, on a link held only while th
       "office stopped answering part way. Move the bots again to finish.",
     );
     expect(named(MOVE_NOT_ALLOWED)).toBe("office hasn't allowed studio to bring bots.");
+    expect(named(MOVE_TOO_LARGE)).toBe(
+      "office takes at most 1 GB in one move, so the move stopped. If you moved several bots, move fewer at once.",
+    );
     expect(named(thereAlready("Otto"))).toBe(
       "office already has Otto, so the one on studio stays there. To move this one instead, delete Otto on office first. Its chats there go with it.",
     );
@@ -3159,7 +3236,7 @@ describe("moving this computer's bots from the app, on a link held only while th
       ...[MOVE_NOT_ALLOWED, MOVE_TOO_OLD, MOVE_TOO_MANY, MOVE_NOT_TAKEN, WORK_HELD, MOVE_CHANGED],
       ...[MOVE_NO_WEEK_LIMIT, MOVE_NO_ASK_FIRST, MOVE_NO_LIMITS, updateFirst()],
       ...[FOLDER_GONE, OTHER_DISK, OTHER_SIGN_IN, MOVE_OTHER_JOIN, MOVE_UNKNOWN_JOIN],
-      MOVE_UPDATE_THERE,
+      ...[MOVE_UPDATE_THERE, MOVE_TOO_LARGE],
     ];
     for (const words of [named, moveWords("studio"), moveWords()]) {
       for (const text of said) expect(words(text)).not.toMatch(/this (computer|one)|\bhere\b/i);
