@@ -559,7 +559,8 @@ describe("the page's side of a recording", () => {
 
 describe("a key, through a whole dictation", () => {
   /** Made up. No service gave it out. */
-  const KEY = "made-up-KEY-0123456789-abcdef";
+  // No six characters of it in a row are ones an id or a time can have.
+  const KEY = "made-up-KEY-qrstuvwxyz-klmnop";
   const answers: [string, Carry][] = [
     [
       "a refused key",
