@@ -2069,7 +2069,7 @@ describe("#1649: a bot finds what is wrong with one, repairs it and checks that 
     const card = openCard(await e.when((each) => !!openCard(each)));
     expect(card).toMatchObject({
       kind: "approval",
-      prompt: 'Change what "Bo" runs on: model-3 on Claude Code',
+      prompt: 'Move "Bo" to Claude Code, with model-3',
     });
     await e.answer("decline");
     expect(refusal(await e.ended(1), "move")).toBe(DECLINED);
@@ -2081,7 +2081,7 @@ describe("#1649: a bot finds what is wrong with one, repairs it and checks that 
     // Its own move names it too.
     await e.say(MORE);
     expect(openCard(await e.when((each) => !!openCard(each)))).toMatchObject({
-      prompt: 'Change what "Ada" runs on: model-3 on Codex',
+      prompt: 'Move "Ada" to Codex, with model-3',
     });
     await e.answer("decline");
   });

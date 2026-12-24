@@ -16,7 +16,7 @@ import { usableTimeZone } from "../situation.ts";
 import { subscriptionName } from "../subscriptions/record.ts";
 import type { StateView } from "../types.ts";
 import { DECLINE } from "../turns/commands.ts";
-import { isOffered } from "../wire/frames.ts";
+import { AGENT_NAMES, isOffered } from "../wire/frames.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { COMPUTERS_WORDS } from "./computers.ts";
 import { draftAsked, refusedAccess } from "./google.ts";
@@ -63,9 +63,8 @@ export const asksFirst = (tool: Tool, count?: number): boolean =>
 
 /**
  * A card's words for the call, with each name as it is now: the bot a message goes to, the bot
- * whose effort changes, the subscription a bot moves to, or the bot's own routine a change is for or
+ * whose effort or model changes, the subscription a bot moves to, or the bot's own routine a change is for or
  * task a message goes to; or the subscription whose sign-in opens, or the computer connected again.
- * `names`: the bot that moves is named, also when it is the caller itself.
  */
 function cardWords(
   state: StateView,
@@ -75,7 +74,6 @@ function cardWords(
   computers: ComputerRequests | undefined,
   asks: boolean,
   from: string | undefined,
-  names: boolean,
 ): string {
   if (tool === "connect_computer_again") {
     // An id no list gave was refused before this.
@@ -97,29 +95,26 @@ function cardWords(
     tool === WRITE_TOOL && typeof input.task_id === "string"
       ? state.task(input.task_id)
       : undefined;
-  const bot =
-    tool === "message_bot"
-      ? botNamed(state.bots(), String(input.bot))
-      : tool === "set_effort"
-        ? state.bot(botId)
-        : undefined;
+  const named = tool === "message_bot" || (tool === "set_bot_model" && input.bot !== undefined);
+  const bot = named
+    ? botNamed(state.bots(), String(input.bot))
+    : tool === "set_effort" || tool === "set_bot_model"
+      ? state.bot(botId)
+      : undefined;
   const subscription =
     tool === "set_bot_model" ? state.subscription(String(input.subscription)) : undefined;
-  // A move is named by whose it is, also the bot's own and one the call names by its id.
-  const moved =
-    names && tool === "set_bot_model"
-      ? input.bot === undefined
-        ? state.bot(botId)
-        : botNamed(state.bots(), String(input.bot))
-      : undefined;
-  return engineToolPrompt(tool, moved ? { ...input, bot: moved.name } : input, {
+  return engineToolPrompt(tool, input, {
     // The zone the engine runs in, and tells the bot the time in.
     timeZone: usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone),
     asks,
     ...(from !== undefined && { from }),
     ...(bot && { botName: bot.name }),
     ...(routine?.botId === botId && { routineName: routine.name }),
-    ...(subscription && { subscriptionName: subscriptionName(subscription) }),
+    ...(subscription && {
+      subscriptionName: subscriptionName(subscription),
+      program: AGENT_NAMES[subscription.agent],
+      moves: bot !== undefined && bot.subscription !== subscription.id,
+    }),
     ...(task?.botId === botId && { taskTitle: task.title }),
   });
 }
@@ -149,8 +144,7 @@ function standsFor(
  * reason that isn't the tool's own. The card closes with the call, the turn or a Stop, and an answer
  * after that is refused. The request names the call's work item when the call came with its ticket.
  * Returns the files the call would send, as the card listed them: the yes is for those alone.
- * `ruleAsked`: the bot asks about this tool before each use, whatever its other settings. `names`:
- * its card names the bot that moves (`Tool.mustAsk`).
+ * `ruleAsked`: the bot asks about this tool before each use, whatever its other settings.
  */
 export async function askPerson(
   tool: Tool,
@@ -158,7 +152,6 @@ export async function askPerson(
   context: ToolContext,
   held: () => void,
   ruleAsked: boolean,
-  names = false,
 ): Promise<readonly OutgoingFile[] | undefined> {
   const { record, botId, signal } = context;
   /** A call that ran nothing and had no card: a try on an account all the same. */
@@ -190,7 +183,6 @@ export async function askPerson(
         // A bot it makes asks as it does itself, now or to the end of this run.
         state.bot(botId)?.permissions === "ask" || context.stillAsks?.(turnId) === true,
         context.offered?.from,
-        names,
       ),
       meant: standsFor(state, botId, tool.name, input),
     }));

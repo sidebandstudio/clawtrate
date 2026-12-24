@@ -1043,7 +1043,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
               (grant.work ? asksInWork(tool) : asksFirst(tool, count));
             if (!done && (asking || ruleAsked || must)) {
               unasked = !ruleAsked && !must && tool.allowed?.(input, call) === true;
-              if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked, must);
+              if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked);
             }
           }
           const before = WRITES_OWN_FILES.has(tool)

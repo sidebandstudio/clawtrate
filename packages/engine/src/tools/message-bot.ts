@@ -62,7 +62,8 @@ export function engineCard(
   input: Record<string, unknown>,
 ): string | undefined {
   if (tool === "set_bot_model" && isKnown(input.subscription)) {
-    return engineToolPrompt(tool, input, { subscriptionName: AGENT_NAMES[input.subscription] });
+    const program = AGENT_NAMES[input.subscription];
+    return engineToolPrompt(tool, input, { subscriptionName: program, program });
   }
   const bot = tool === messageBot.name ? input.bot : undefined;
   const target = typeof bot === "string" ? botNamed(bots, bot) : undefined;
