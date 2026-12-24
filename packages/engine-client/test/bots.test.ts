@@ -13,10 +13,11 @@ import {
   PictureSaveRefused,
   reviewOf,
 } from "@clawtrate/core";
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { BOT_COMMANDS } from "../src/commands/bots.ts";
 import { CHANGED_SINCE_READ, RETRY_FIRST_MS, type BotPurged } from "../src/index.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -154,6 +155,33 @@ describe("a bot's files on the engine", () => {
     expect(await own()).toEqual([other]);
     await me.apply({ type: "restoreBotSkill", botId, archived, stamp: at });
     expect(await own()).toHaveLength(2);
+  });
+
+  it("#5249: a note is listed with when it was last written, and with no date by an older engine", async () => {
+    const { address, home } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Ada", "Helps with the garden.");
+    const file = join(home, "bots", botId, "memory", "beds.md");
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, "Raised.");
+    const at = Date.UTC(2026, 10, 9, 6, 40);
+    utimesSync(file, new Date(at), new Date(at));
+    const list = async (as: Peer) => (await as.apply({ type: "listMemory", botId })).files;
+    expect(await list(me)).toMatchObject([{ path: "memory/beds.md", modifiedAt: at }]);
+    // The reader opens it from the bot's folder, as any other file there.
+    const read = { type: "readWorkspaceFile", botId, path: "memory/beds.md" } as const;
+    expect(await me.apply({ ...read, size: null, key: null })).toMatchObject({
+      status: "content",
+      kind: "text",
+      facts: { name: "beds.md", updatedAt: at },
+    });
+    const { listMemory } = BOT_COMMANDS;
+    const older = {
+      client: { read: async () => ({ files: [{ name: "memory/beds.md", size: 7, hash: "a" }] }) },
+    } as unknown as Parameters<typeof listMemory>[1];
+    expect((await listMemory({ type: "listMemory", botId }, older)).files).toEqual([
+      { path: "memory/beds.md", hash: "a", modifiedAt: null },
+    ]);
   });
 
   it("#3561: reads what the bot gets at the start of its next turn, its memory labelled, and changes nothing", async () => {

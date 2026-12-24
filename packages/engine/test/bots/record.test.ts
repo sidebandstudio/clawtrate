@@ -1242,6 +1242,7 @@ describe("bots in the record", () => {
       name: "SOUL.md",
       size: 3,
       hash: newHash,
+      changedAt: expect.any(Number),
     });
   });
 
@@ -2144,7 +2145,9 @@ describe("a copy of a bot", () => {
     const revOf = (id: string) => w.record.shell().bots.find((bot) => bot.id === id)?.pictureRev;
     expect([revOf("notes"), revOf("notes-copy")]).toEqual([1, 1]);
     const skills = (id: string) =>
-      listBotFiles(w.root, id).filter((file) => file.name.startsWith("skills/"));
+      listBotFiles(w.root, id)
+        .filter((file) => file.name.startsWith("skills/"))
+        .map(({ changedAt: _, ...file }) => file);
     expect(skills("notes-copy")).toEqual(skills("notes"));
     expect(w.record.shell().bots.find((bot) => bot.id === "notes-copy")).toMatchObject({
       subscription,

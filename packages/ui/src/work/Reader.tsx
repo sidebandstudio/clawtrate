@@ -130,6 +130,7 @@ export function Reader({
   onShowInChat,
   announce,
   headingRef,
+  heading,
   wide = false,
   onWide = () => {},
   creature = null,
@@ -148,6 +149,8 @@ export function Reader({
   onShowInChat: ((stepId: string) => void) | null;
   announce: (text: string) => void;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
+  /** What the head calls it where that isn't the file's name. */
+  heading?: string;
   /** The pane has the whole window, which a PDF's reading view asks for. */
   wide?: boolean;
   /** `asked` when a question about the file was just sent from the reading view. */
@@ -556,7 +559,7 @@ export function Reader({
               <BackIcon />
             </button>
             <h3 id={nameId} tabIndex={-1} ref={headingRef} title={name}>
-              {name}
+              {heading ?? name}
             </h3>
             {pdfShown ? (
               <>

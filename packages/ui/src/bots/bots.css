@@ -3041,6 +3041,10 @@ button.b-open > .icon {
   padding: 0;
 }
 
+[data-group="notes"] > .facts {
+  margin-top: var(--space-3);
+}
+
 .memory-item {
   display: grid;
   gap: var(--space-2);
