@@ -9,6 +9,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
   type AllowedAction,
+  askKindOf,
   ASKS_HELD,
   type BotRules,
   checkAllowed,
@@ -16,6 +17,7 @@ import {
   checkRules,
   isRulePattern,
   isServerForm,
+  leftToAsk,
   notAsked,
   RULES_ENFORCED,
   ruleStatuses,
@@ -28,6 +30,7 @@ import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
 import { leaveBotTeams } from "./teams.ts";
+import { tooOldToAskLine } from "./ask-words.ts";
 import { askRefused, type AskingBot } from "./can-ask.ts";
 import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
@@ -1600,6 +1603,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         connected?: boolean;
         reported?: boolean;
         ready?: string[];
+        tooOldToAsk?: Record<string, string[]>;
       };
       const row = state.bot(botIdOf(command));
       if (row === undefined) return { refused: "That bot does not exist." };
@@ -1625,6 +1629,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       }
       if (!(there.ready ?? []).includes(found.id)) {
         return { refused: signedOutThereLine(AGENT_NAMES[found.agent], there.name, row.name) };
+      }
+      const tooOld = there.tooOldToAsk?.[found.agent] ?? [];
+      const unasked = leftToAsk(row.askFirst, row.rules?.deny ?? []).filter((pattern) =>
+        tooOld.includes(askKindOf(pattern)),
+      );
+      if (unasked.length > 0) {
+        return { refused: tooOldToAskLine(there.name ?? "that machine", unasked, row.name) };
       }
       // Another agent starts on that agent's own default, as a new bot on it would.
       const other = found.agent === row.agent ? {} : { agent: found.agent, effort: null };

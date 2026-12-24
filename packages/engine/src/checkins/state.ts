@@ -249,6 +249,8 @@ export interface CheckInView {
   ranAt(checkInId: string, slot: number): boolean;
   /** How many check-ins the bot has that it made itself. */
   botMadeCheckIns(botId: string): number;
+  /** How many check-ins the bot has on. */
+  checkInsOn(botId: string): number;
   /** Whether the person removed the check-in an import made from `sourceId`. */
   checkInSourceRemoved(sourceId: string): boolean;
   /**
@@ -370,6 +372,15 @@ export function checkInView(db: DatabaseSync): CheckInView {
              WHERE bot_id = ? AND made_by = 'bot' AND removed_at IS NULL`,
           )
           .get(botId)?.made ?? 0,
+      ),
+    checkInsOn: (botId) =>
+      Number(
+        db
+          .prepare(
+            `SELECT COUNT(*) AS kept FROM check_ins
+             WHERE bot_id = ? AND enabled = 1 AND removed_at IS NULL`,
+          )
+          .get(botId)?.kept ?? 0,
       ),
   };
 }

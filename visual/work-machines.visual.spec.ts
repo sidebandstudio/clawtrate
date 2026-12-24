@@ -6,7 +6,12 @@
 // that joined stays listed and can be removed.
 // The engine's shell and answers are the test's; every name, address and code is made up.
 import { test, type Page } from "@playwright/test";
-import type { BridgeCommand, ClawtrateState, WorkMachine } from "../packages/core/src/index.ts";
+import type {
+  Bot,
+  BridgeCommand,
+  ClawtrateState,
+  WorkMachine,
+} from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -43,6 +48,14 @@ const MACHINES: WorkMachine[] = [
   },
 ];
 
+/** How each bot works, and how many of its routines are on, as the engine's shell says them. */
+const HAS: Record<string, Pick<Bot, "permissions" | "routinesOn">> = {
+  pip: { permissions: "ask", routinesOn: 2 },
+  marlow: { permissions: "full" },
+  "clawtrate-main-bot": { permissions: "full", routinesOn: 1 },
+  otto: { permissions: "ask" },
+};
+
 /** The machine each bot works on. */
 const WORKS_ON: Record<string, string> = {
   pip: "machine-pro",
@@ -68,7 +81,7 @@ const CODE = {
 async function open(page: Page, theme: Theme, code: object = CODE, owner = true) {
   await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&access=admin`, theme);
   await page.evaluate(
-    ({ machines, code, on, owner }) => {
+    ({ machines, code, on, has, owner }) => {
       const host = window as unknown as Host;
       const fixture = host.clawtrateFixture;
       host.workCalls = [];
@@ -102,10 +115,12 @@ async function open(page: Page, theme: Theme, code: object = CODE, owner = true)
             : state.connection.scopes.filter((scope) => scope !== "owner"),
         },
         workMachines: machines,
-        bots: state.bots.map((bot) => (on[bot.id] ? { ...bot, worksOn: on[bot.id]! } : bot)),
+        bots: state.bots.map((bot) =>
+          on[bot.id] ? { ...bot, ...has[bot.id], worksOn: on[bot.id]! } : bot,
+        ),
       }));
     },
-    { machines: MACHINES, code, on: WORKS_ON, owner },
+    { machines: MACHINES, code, on: WORKS_ON, has: HAS, owner },
   );
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
@@ -183,12 +198,28 @@ for (const theme of ["dark", "light"] as const) {
         const shown = settings.getByTestId("work-machine-page");
         await expect(shown).toContainText("Connected");
         await expect(shown.getByRole("heading", { name: "Bots that work here" })).toBeVisible();
-        await expect(shown.getByTestId("work-machine-bots")).toContainText("Marlow");
-        await expect(shown.getByTestId("work-machine-bots")).toContainText("Pip");
+        const bots = shown.getByTestId("work-machine-bots").getByRole("button");
+        await expect(bots).toHaveText([
+          "MarlowWorks without asking",
+          "PipAsks before changes · 2 routines on",
+        ]);
         await expect(
           shown.getByRole("button", { name: "Remove MacBook Pro from this Mac…" }),
         ).toBeVisible();
         await picture(page, name("page"));
+      });
+
+      test("#2531: a bot's name on its computer's page leaves Settings for that bot's own", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme);
+        await workRow(settings, "MacBook Pro").locator(".mh-open").click();
+        await settings
+          .getByTestId("work-machine-bots")
+          .getByRole("button", { name: /^Pip/ })
+          .click();
+        await expect(settings).toHaveCount(0);
+        await expect(page.getByTestId("bot-settings")).toContainText("Pip");
       });
 
       test("F-710 a computer that is away: not connected, and when This Mac last heard from it", async ({
@@ -239,9 +270,7 @@ for (const theme of ["dark", "light"] as const) {
         const rows = settings.locator('[data-machine="work"]');
         const shown = settings.getByTestId("work-machine-page");
         for (const [index, computer] of ["MacBook Pro", "MacBook Air"].entries()) {
-          const state = rows
-            .nth(index)
-            .locator(size.phone ? ".mh-sub-word" : ".settings-card-state");
+          const state = rows.nth(index).locator(".mh-sub-word");
           await expect(state).toHaveText(
             new RegExp(`Two computers have connected as ${computer}\\.$`),
           );

@@ -170,14 +170,15 @@ describe("Get help on the engine", () => {
   });
 
   it("#2531: Get help says two computers have connected as the one a bot works on, connected or not, and where to choose one", async () => {
-    const computerOf = async (connected: boolean, twoConnected?: true) => {
+    const computerOf = async (connected: boolean, twoConnected?: true, named = "Studio") => {
       let state = {
         ...initialState,
         bots: [{ id: "bot-1", worksOn: "m-1" }],
         workMachines: [
           {
             id: "m-1",
-            name: "Studio",
+            // As that computer calls itself; the answer has it as it is shown.
+            name: "Studio.local",
             connected,
             lastSeenAt: 1,
             ...(twoConnected && { twoConnected }),
@@ -190,7 +191,7 @@ describe("Get help on the engine", () => {
           id: "bot-1",
           folderMissing: false,
           subscription: null,
-          computer: { name: "Studio", connected },
+          computer: { name: named, connected },
         },
       };
       const client = {
@@ -217,6 +218,12 @@ describe("Get help on the engine", () => {
     expect(await computerOf(true, true)).toEqual(two);
     expect(await computerOf(false, true)).toEqual(two);
     expect(await computerOf(true)).toEqual(["ok", "Studio is connected.", "Its runs start there."]);
+    // The answer is about another computer than the list has for the bot, as while it is moved.
+    expect(await computerOf(true, true, "Attic")).toEqual([
+      "ok",
+      "Attic is connected.",
+      "Its runs start there.",
+    ]);
   });
 
   it("#1649: each repair is offered to someone who may make it, and who can or where is said in its place", () => {

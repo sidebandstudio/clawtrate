@@ -150,7 +150,7 @@ export const asksHeld = (
   );
 
 /** Which kind `pattern` of a bot's Ask first list is. */
-const askKindOf = (pattern: string): AskKind =>
+export const askKindOf = (pattern: string): AskKind =>
   heldByEngine(pattern) ? "own" : pattern === "shell" || pattern === "web" ? pattern : "connected";
 
 /**

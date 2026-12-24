@@ -1363,6 +1363,19 @@ export type TaskLine =
    */
   | { kind: "asking-turned-off"; botId: string; by: "owner" | "device"; device?: string }
   /**
+   * `bot-moved`: the bot arrived here, in its main chat once, from the computer called `from` then,
+   * where it keeps working. The rest is as it arrived: its `permissions`, whether it had `rules` or
+   * an Ask first list, and how many of its `routines` were on.
+   */
+  | {
+      kind: "bot-moved";
+      botId: string;
+      from?: string;
+      permissions: BotPermissions;
+      rules?: true;
+      routines: number;
+    }
+  /**
    * `run-setting-changed`: the task's bot changed its own effort with `set_effort`, or turned its
    * own fast mode off with `set_fast_mode`, in the one `bot.update` the bot's settings send. It
    * keeps what was there (`from`) and what the change set (`to`). An effort's `from` is null where
@@ -3894,7 +3907,15 @@ export interface DeviceMarkAccess {
  * on an older build. Only one signed in there runs a bot there.
  */
 export interface ShellMachine extends DeviceSummary {
-  agents?: { agent: BotAgent; state: Exclude<AgentState, "looking"> }[];
+  agents?: {
+    agent: BotAgent;
+    state: Exclude<AgentState, "looking">;
+    /**
+     * What that agent asks about before each use on a newer Clawtrate, by kind (`AskKind`), and not
+     * on the one there; absent for none, and from older engines.
+     */
+    tooOldToAsk?: string[];
+  }[];
   /** It brings its own engine's bots here now (`MachineHub.bringing`); absent from older engines. */
   bringing?: true;
   /**
@@ -4085,8 +4106,8 @@ export interface ShellWork {
 
 /**
  * A move of this engine's bots to the engine this computer joined. They go one at a time in the
- * order given, and a move stops at the first that can't: `moved` counts those whose move ended,
- * having gone, been removed there or been left for the original computer to finish.
+ * order given, each still here checked before the first of those leaves, and a move stops at the
+ * first that can't: `moved` counts those whose move ended, having gone, been removed there or been left for the original computer to finish.
  */
 export interface ShellMove {
   /** Made for each `bots.move`, which answers it. */
@@ -4111,6 +4132,11 @@ export interface ShellMove {
   waitsForAllow?: true;
   /** Why it stopped, in the engine's words. */
   reason?: string;
+  /**
+   * The bot of several that can't go, which stopped it before any still here had left: the others
+   * go once it is taken out.
+   */
+  cantGo?: string;
 }
 
 /**

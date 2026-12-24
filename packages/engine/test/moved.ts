@@ -49,15 +49,18 @@ export async function otherComputer() {
   return { record, botsRoot, db, commit, botId, chat, say };
 }
 
-/** Moves the bot to the home; `change` is what is sent, before it lands. Its chats there, by title. */
+/**
+ * Moves the bot to the home from `computer`, null for one with no name there; `change` is what is
+ * sent, before it lands. Its chats there, by title.
+ */
 export async function moveTo(
   home: { record: EngineRecord; botsRoot: string; working?: true },
   from: Awaited<ReturnType<typeof otherComputer>>,
-  computer = "MacBook",
+  computer: string | null = "MacBook",
   change: (body: Payload) => void = () => {},
 ) {
   if (!home.working) working(home.record, home.botsRoot);
-  const land = moveLander({ ...home, machineName: () => computer });
+  const land = moveLander({ ...home, machineName: () => computer ?? undefined });
   const yes = () => true;
   const [moved] = await moveOut(
     ownBots({ ...from, closeBot: async () => {} }),

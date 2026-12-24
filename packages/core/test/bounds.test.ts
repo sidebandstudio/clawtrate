@@ -297,6 +297,15 @@ it("#4144: the line of Ask before changes turned off keeps an 80-character devic
   }
 });
 
+it("#2531: the line of a bot that moved here keeps an 80-character computer name whole, with the rest of it", () => {
+  for (const each of ["B", '"', "\\", "👍"]) {
+    const has = { permissions: "ask", rules: true, routines: 2 };
+    const engineLine = { kind: "bot-moved", botId: "ada", from: each.repeat(80), ...has };
+    const kept = enforce(TRANSCRIPT, { items: [{ engineLine }] });
+    expect(kept.items[0]?.engineLine).toEqual(engineLine);
+  }
+});
+
 it("#4657: a bot's level on its Mac, and its line, card and request that name it, are kept", () => {
   const engineLine = { kind: "mac-view-only", botId: "ada", changeId: "change", undone: false };
   expect(enforce(TRANSCRIPT, { items: [{ engineLine }] }).items[0]?.engineLine).toEqual(engineLine);

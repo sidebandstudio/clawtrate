@@ -74,7 +74,9 @@ import {
   MOVE_NOT_JOINED,
   MOVE_NOT_LINKED,
   MOVE_TOO_OLD,
+  leavingFor,
   moveOut,
+  MoveRefused,
   type Moved,
   type OwnBots,
 } from "./move.ts";
@@ -88,7 +90,7 @@ import { setEffort } from "./tools/run-settings.ts";
 import { shellModels, type KeptModel } from "./agents/models.ts";
 import { sendFile } from "./tools/send-file.ts";
 import { processStartedAt } from "./update.ts";
-import { ENGINE_PROTOCOL, isDeviceName, isOffered } from "./wire/frames.ts";
+import { ENGINE_PROTOCOL, isDeviceName, isOffered, type Payload } from "./wire/frames.ts";
 import { MAX_CLIENT_FRAME_BYTES } from "./wire/protocol.ts";
 
 /** This computer's switch and limit, in its home. */
@@ -1162,6 +1164,8 @@ export interface Work {
    * time (`move.ts`). Refused before it has joined, while it leaves, and while the link is down.
    */
   move(botIds: readonly string[]): Promise<Moved[]>;
+  /** The first of these bots that can't go there, and why, with nothing sent; refused as `move` is. */
+  check(botIds: readonly string[]): Promise<{ botId: string; reason: string } | undefined>;
   /** Settles once the work has ended: aborted, or the home ended this computer's session there. */
   readonly done: Promise<void>;
 }
@@ -2014,30 +2018,40 @@ export function startWork(options: WorkOptions): Work {
     }),
   );
 
+  /** This engine's bots, the home they move to and the link they go on, or why none can now. */
+  const movingTo = () => {
+    if (options.own === undefined) throw new Said(MOVE_NOT_JOINED);
+    const joined = now()?.home;
+    if (joined === undefined || refusal(joined) !== undefined) throw new Said(MOVE_NOT_JOINED);
+    const linked = link;
+    if (linked === undefined || !sameJoin(linked.joined, joined)) throw new Said(MOVE_NOT_LINKED);
+    // A home from before moves would leave every part unanswered.
+    if (!linked.moves) throw new Said(MOVE_TOO_OLD);
+    // Where this computer runs the home's bots, as `open` names each one's folder.
+    const parent = walk(botsRoot, [joined.engineId], true)!.at(-1)!.path;
+    const { movesWeekLimit, askFirst, movesLimits, names } = linked;
+    const takes = [movesWeekLimit, askFirst, movesLimits, names] as const;
+    return { own: options.own, linked, parent, key: joinKey(joined), takes };
+  };
+
   const work: Work = {
     done,
     async move(botIds) {
-      if (options.own === undefined) throw new Said(MOVE_NOT_JOINED);
-      const joined = now()?.home;
-      if (joined === undefined || refusal(joined) !== undefined) throw new Said(MOVE_NOT_JOINED);
-      const linked = link;
-      if (linked === undefined || !sameJoin(linked.joined, joined)) throw new Said(MOVE_NOT_LINKED);
-      // A home from before moves would leave every part unanswered.
-      if (!linked.moves) throw new Said(MOVE_TOO_OLD);
-      // Where this computer runs the home's bots, as `open` names each one's folder.
-      const parent = walk(botsRoot, [joined.engineId], true)!.at(-1)!.path;
-      return moveOut(
-        options.own,
-        (body) => linked.served.move(body),
-        parent,
-        joinKey(joined),
-        botIds,
-        linked.version,
-        linked.movesWeekLimit,
-        linked.askFirst,
-        linked.movesLimits,
-        linked.names,
-      );
+      const { own, linked, parent, key, takes } = movingTo();
+      const ask = (body: Payload) => linked.served.move(body);
+      return moveOut(own, ask, parent, key, botIds, linked.version, ...takes);
+    },
+    async check(botIds) {
+      const { own, parent, key, takes } = movingTo();
+      for (const botId of botIds) {
+        try {
+          leavingFor(own, parent, key, botId, ...takes);
+        } catch (error) {
+          if (error instanceof MoveRefused) return { botId, reason: error.message };
+          throw error;
+        }
+      }
+      return undefined;
     },
     async open(asked, own = {}, link) {
       const state = readWork(home);

@@ -486,6 +486,8 @@ export type Bot = {
   renameId?: string;
   /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
   permissions?: "full" | "ask";
+  /** On the engine, how many of its routines are on; absent for none. */
+  routinesOn?: number;
   /** On the engine, the other bots that may not message it; absent when every bot may. */
   closedTo?: BotClosedTo;
   canUseMac?: boolean;
@@ -1984,6 +1986,18 @@ export type EngineLine =
    */
   | { kind: "asking-turned-off"; botId: string; by: "owner" | "device"; device?: string }
   /**
+   * `bot-moved`: the bot moved here from the computer called `from` then, where it keeps working,
+   * with these `permissions`, `rules` or an Ask first list of its own, and so many `routines` on.
+   */
+  | {
+      kind: "bot-moved";
+      botId: string;
+      from?: string;
+      permissions: "full" | "ask";
+      rules?: true;
+      routines: number;
+    }
+  /**
    * `run-setting-changed`: the task's bot changed how hard it thinks (`effort`), from the level
    * it had or the effort menu showed then (`from`) to `to`, or turned its own fast mode off
    * (`fast`, with neither); `undoRunSetting` naming `changeId` puts back what was there. `undone`
@@ -2204,7 +2218,15 @@ export type WorkMachine = {
   name: string;
   connected: boolean;
   lastSeenAt: number;
-  agents?: { agent: string; state: EngineAgent["state"] }[];
+  agents?: {
+    agent: string;
+    state: EngineAgent["state"];
+    /**
+     * What of a bot's Ask first list Clawtrate there is too old for, though that agent asks about it
+     * on a newer one: "connected" tools, "shell" or "web".
+     */
+    tooOldToAsk?: string[];
+  }[];
   /** It brings its own engine's bots to this one now; an older engine never says so. */
   bringing?: true;
   /**

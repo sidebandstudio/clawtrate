@@ -495,6 +495,16 @@ div.other-added p {
   vertical-align: 1px;
 }
 
+/* Where a computer's state is a sentence, it stands under the name and wraps in full. */
+[data-machine="work"] .mh-sub-own {
+  display: block;
+}
+
+[data-machine="work"] .mh-sub-own > .mh-sub-word {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 520px) {
   .mh-row > .mh-end {
     display: none;
@@ -504,15 +514,9 @@ div.other-added p {
     display: inline;
   }
 
-  /* Under this Mac's background side's long line, and where it is a sentence, the state starts a
-     line of its own. */
+  /* Under this Mac's background side's long line, the state starts a line of its own. */
   .mh-sub.mh-sub-own {
     display: block;
-  }
-
-  /* There a sentence wraps in full. */
-  [data-machine="work"] .mh-sub-own > .mh-sub-word {
-    white-space: normal;
   }
 
   .mh-stop {

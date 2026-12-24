@@ -22,6 +22,7 @@ import {
   OWN_TOOLS,
   ownOf,
   partsOf,
+  tooOldToAskLine,
   updateFirst,
 } from "@clawtrate/engine/ask-words";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
@@ -696,6 +697,21 @@ export function moveLine(
   const what =
     words.length > 2 ? `${words.length} of ${name}'s Ask first tools` : words.join(" or ");
   return `${programOf(agent)} can't ask before ${what}. ${name} won't run until you change that in ${RULES_LABEL}.`;
+}
+
+/**
+ * Why the bot can't be moved onto an agent on `computer` yet, whose Clawtrate is too old to ask about
+ * the kinds `tooOld` (`WorkMachine.agents`); null when none of its Ask first list is of those.
+ */
+export function tooOldLine(
+  { askFirst, rules, name }: Partial<Pick<Bot, "askFirst" | "rules">> & Pick<Bot, "name">,
+  tooOld: readonly string[],
+  computer: string,
+): string | null {
+  const patterns = askRows(askFirst ?? [], rules?.deny)
+    .map((row) => row.patterns[0]!)
+    .filter((pattern) => tooOld.includes(askKind(pattern)));
+  return patterns.length === 0 ? null : tooOldToAskLine(computer, patterns, name);
 }
 
 /**
