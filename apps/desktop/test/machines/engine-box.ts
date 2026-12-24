@@ -33,6 +33,7 @@ import { connect as dial, createServer, Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
+import { saysWhere } from "../../../../test/says-where.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { throughSocket } from "../../src/host/machine-socket.ts";
 
@@ -45,11 +46,13 @@ export function until<T>(
   store: { get(): ClawtrateState; subscribe(listener: () => void): () => void },
   pick: (state: ClawtrateState) => T | undefined | false,
 ) {
+  const here = saysWhere();
   return new Promise<T>((resolve) => {
     const check = () => {
       const found = pick(store.get());
       if (found === undefined || found === false) return;
       stop();
+      here();
       resolve(found);
     };
     const stop = store.subscribe(check);
