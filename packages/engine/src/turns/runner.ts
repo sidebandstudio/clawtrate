@@ -46,6 +46,7 @@ import {
 } from "../subscriptions/record.ts";
 import {
   guardMark,
+  lateAnswerNote,
   ROUTINE_REPLY_NOTE,
   routineRunNote,
   SPOKEN_NOTE,
@@ -3162,6 +3163,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           : routineRunNote(briefRoutine ? "brief" : ownCheckIn ? "check-in" : "routine"),
         personRoutine ? ROUTINE_REPLY_NOTE : undefined,
         accountsNote,
+        lateNote(message, turn.id),
         spoken,
         inText?.text,
       ].filter((part) => part);
@@ -3233,6 +3235,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     return undefined;
   };
 
+  /** What a bot is told now ahead of `message` in `turnId`, when it answers a question of another turn. */
+  const lateNote = ({ answers }: Message, turnId: string): string | undefined => {
+    if (!answers || answers.turnId === turnId) return undefined;
+    const question = record.view((state) => state.request(answers.turnId, answers.requestId));
+    return question && lateAnswerNote(question.createdAt, clock.now(), timeZone);
+  };
+
   /** The running turn the effect names, if this process is running it. */
   const runningFor = (payload: Payload): Running | undefined => {
     const turn = active.get(String(payload.taskId));
@@ -3287,8 +3296,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
                 : record.view((state) => withRepliedPage(state, message, quoted)),
             );
             const input = {
-              // A steer said on a call carries the same note its turn would.
-              text: message?.call === undefined ? words : `${SPOKEN_NOTE}\n\n${words}`,
+              // A steer that answers an earlier run, or said on a call, carries its turn's notes.
+              text: [message && lateNote(message, turn.id), message?.call && SPOKEN_NOTE, words]
+                .filter((part) => part)
+                .join("\n\n"),
               ...(steered.length > 0 && { files: steered }),
               ...(links.length > 0 && { links }),
             };

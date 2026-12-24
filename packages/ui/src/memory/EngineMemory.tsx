@@ -7,6 +7,7 @@ import {
   gatewayStamp,
   type ConnectionState,
   type MemoryEntry,
+  type MemoryFile,
   type MemoryItems,
   type MemoryScope,
   type MemoryUnread,
@@ -18,6 +19,7 @@ import { machineName } from "../format.ts";
 import type { FolderWords } from "../live.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
+import { BotNotes, NotePage } from "./BotNotes.tsx";
 import { ContextPreview } from "./ContextPreview.tsx";
 import {
   forgotLine,
@@ -412,6 +414,9 @@ export function EngineMemory({
   const [botDraft, changeBotDraft] = usePageDraft(MEMORY_DRAFT, connection, botId);
   const [yourDraft, changeYourDraft] = usePageDraft(ABOUT_YOU_DRAFT, connection, botId);
   const [previewing, setPreviewing] = useState(false);
+  const [note, setNote] = useState<MemoryFile | null>(null);
+  // The row a note was opened from, which has the focus again after it.
+  const noteRow = useRef<HTMLElement | null>(null);
   const usesProfile = state.bots.find((bot) => bot.id === botId)?.usesProfile !== false;
   // About you isn't shown while the bot doesn't use it, so a draft kept for it isn't open then. It
   // is again once the bot does, after any memory begun meanwhile is saved or cancelled.
@@ -429,6 +434,12 @@ export function EngineMemory({
 
   // Back from Preview context too.
   useEffect(() => title.current?.focus(), [previewing]);
+  useEffect(() => {
+    if (note !== null || noteRow.current === null) return;
+    noteRow.current.focus();
+    // Gone, or not to be pressed while offline.
+    if (document.activeElement !== noteRow.current) title.current?.focus();
+  }, [note]);
 
   if (previewing)
     return (
@@ -448,8 +459,9 @@ export function EngineMemory({
   for (const taskId of [editedTask, ...unreadTasks])
     if (groups && taskId && !groups.tasks.some((each) => each.taskId === taskId))
       groups.tasks.push({ taskId, items: [] });
-  return (
-    <div data-testid="memory-page">
+  const page = (
+    // Kept while a note is open, so the list is as it was after it.
+    <div data-testid="memory-page" hidden={note !== null}>
       {missingFolder && (
         <p role="alert">
           {missingFolder.title} {missingFolder.reason}
@@ -499,9 +511,34 @@ export function EngineMemory({
               ))}
             </section>
           )}
+          {!missingFolder && (
+            <BotNotes
+              {...{ botId, name, connection }}
+              // Read again after a note: it may have been renamed or deleted meanwhile.
+              visible={visible && note === null}
+              onRead={() => {
+                // The row that had the focus went with the list before.
+                if (
+                  noteRow.current?.isConnected === false &&
+                  document.activeElement === document.body
+                )
+                  title.current?.focus();
+              }}
+              onOpen={(open, row) => {
+                noteRow.current = row;
+                setNote(open);
+              }}
+            />
+          )}
         </>
       )}
       {foot}
     </div>
+  );
+  return (
+    <>
+      {note && <NotePage {...{ botId, name, note, announce }} onBack={() => setNote(null)} />}
+      {page}
+    </>
   );
 }

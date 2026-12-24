@@ -50,7 +50,7 @@ import {
 import { createPortal } from "react-dom";
 import { Avatar, type FaceState } from "./Avatar.tsx";
 import { useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
-import { awayMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
+import { waitingMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
 import {
   botListStamp,
   editStamp,
@@ -977,8 +977,8 @@ function TaskRows({
             <RunTime start={task.runStartedAt} />
           )}
           <span className="task-mark" aria-hidden="true">
-            {/* A run waiting for a machine that isn't connected says so where its time was. */}
-            {state === "queued" && awayMachine(workMachines, task.waitsFor) ? (
+            {/* A run waiting for its machine says so where its time was. */}
+            {state === "queued" && waitingMachine(workMachines, task.waitsFor) ? (
               <span className="task-time">{WORKS_ON_WORDS.waiting}</span>
             ) : state ? (
               <StateMark state={state} />

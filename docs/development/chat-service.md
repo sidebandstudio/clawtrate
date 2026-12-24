@@ -2,7 +2,7 @@
 
 The channel service stands between Slack or Discord and a person's engine. It lives in [`packages/chat-service`](../../packages/chat-service). It isn't deployed, and nothing connects to it yet. What the two say to each other is in [`chat-service.ts`](../../packages/core/src/chat-service.ts). What may be kept and sent is in [the engine guide](../engine-v2.md#slack-and-discord).
 
-It has two kinds of rooms. An engine's room holds its socket, its links, the requests it began, the ids of its sends and those of what runs. An installation's room is one Slack workspace or one person on Discord. It holds which place belongs to which link, and Slack's sign-in, encrypted. On Cloudflare each room is a Durable Object ([`worker.ts`](../../packages/chat-service/src/worker.ts)). In the tests each is an object over one SQLite file ([`node-host.ts`](../../packages/chat-service/test/node-host.ts)).
+It has two kinds of rooms. An engine's room holds its socket, its links, the requests it began, the ids of its sends, those of what runs, and those of questions it gave up because the engine's word came too late. An installation's room is one Slack workspace or one person on Discord. It holds which place belongs to which link, and Slack's sign-in, encrypted. On Cloudflare each room is a Durable Object ([`worker.ts`](../../packages/chat-service/src/worker.ts)). In the tests each is an object over one SQLite file ([`node-host.ts`](../../packages/chat-service/test/node-host.ts)).
 
 ## Settings
 

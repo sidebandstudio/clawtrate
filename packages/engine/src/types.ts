@@ -484,10 +484,10 @@ export interface StateView
    */
   personSpokeIn(turnId: string, after?: number): boolean;
   /**
-   * The bot's run that failed last, across its tasks, whether one that began later finished, and
-   * the ids of those begun later that are still going.
+   * The bot's run that failed last, across its tasks, and whether one that began later finished.
+   * `same`: one begun later on that run's own model and subscription finished or is still going.
    */
-  newestFailed(botId: string): { id: string; since: boolean; going: string[] } | undefined;
+  newestFailed(botId: string): { id: string; since: boolean; same: boolean } | undefined;
   /** The bot's open card asking to turn its Ask before changes off, in any of its tasks. */
   stopAskingCard(botId: string): AgentRequest | undefined;
   /** Whether the person said no to such a card in the task and hasn't written there since. */

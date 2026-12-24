@@ -40,6 +40,9 @@ export const WORKS_ON_WORDS = {
     `${bot} needs a subscription on ${machine} before it can work`,
   choose: "Choose…",
   waitingFor: (machine: string) => `Waiting for ${machine}`,
+  /** The chat's line; `opens`: this person can open Settings › Computers. */
+  twoWaits: (machine: string, bot: string, opens: boolean) =>
+    `${MACHINES_WORDS.twoConnected(machine)}, so ${bot} waits.${opens ? " Choose one in Settings › Computers." : ""}`,
   removed:
     "That computer is no longer in your list. Edit this message to send it where the bot works now, or cancel it.",
   cannotEdit:
@@ -51,9 +54,14 @@ export const WORKS_ON_WORDS = {
 export const seenWords = (at: number, now = Date.now()): string =>
   daysAgo(at, now) <= 0 ? clockTime(at) : stampTime(at, now).replace(/^Yesterday\b/, "yesterday");
 
-/** "MacBook Air isn't connected · last seen 5:31 PM" */
+/** Whether a run starts there: it is connected, and one computer is on its join. */
+const runsThere = (machine: WorkMachine): boolean => machine.connected && !machine.twoConnected;
+
+/** "MacBook Air isn't connected · last seen 5:31 PM", or that two computers have connected as it. */
 export const awayLine = (machine: WorkMachine): string =>
-  `${WORKS_ON_WORDS.notConnected(machine.name)} · ${WORKS_ON_WORDS.seen(seenWords(machine.lastSeenAt))}`;
+  machine.twoConnected
+    ? MACHINES_WORDS.twoConnected(machine.name)
+    : `${WORKS_ON_WORDS.notConnected(machine.name)} · ${WORKS_ON_WORDS.seen(seenWords(machine.lastSeenAt))}`;
 
 /** The machine `id` names, while it isn't connected; undefined at home, connected or unknown. */
 export function awayMachine(
@@ -73,6 +81,28 @@ export const ranOnComputer = (
   id: string,
 ): string => machines?.find((each) => each.id === id)?.name ?? "the other computer";
 
+/** The machine `id` names, while a run for it waits: `awayMachine`, or two connected as it. */
+export function waitingMachine(
+  machines: readonly WorkMachine[] | undefined,
+  id: string | undefined,
+): WorkMachine | undefined {
+  const found = id === undefined ? undefined : machines?.find((each) => each.id === id);
+  return found && !runsThere(found) ? found : undefined;
+}
+
+/** The line in the chats of `bot`, whose runs wait for `machine`. */
+export const waitingLine = (
+  machine: WorkMachine,
+  bot: string,
+  opens: boolean,
+): { text: string; more: string | null; whole?: true } =>
+  machine.twoConnected
+    ? { text: WORKS_ON_WORDS.twoWaits(machine.name, bot, opens), more: null, whole: true }
+    : {
+        text: WORKS_ON_WORDS.notConnected(machine.name),
+        more: WORKS_ON_WORDS.seen(seenWords(machine.lastSeenAt)),
+      };
+
 export function waitingComputer(
   machines: readonly WorkMachine[] | undefined,
   id: string | undefined,
@@ -80,7 +110,7 @@ export function waitingComputer(
 ) {
   if (!machines || id === undefined) return undefined;
   const machine = machines.find((each) => each.id === id);
-  if (machine?.connected === false)
+  if (machine && !runsThere(machine))
     return { label: WORKS_ON_WORDS.waitingFor(machine.name), removed: false };
   // A full list may have been cut short by the client.
   if (!machine && machines.length < MAX_WORK_MACHINES)
@@ -93,8 +123,9 @@ export type WorkPlace = { name: string; connected: boolean; state: string; seen:
 
 /**
  * Where `bot` works, from what the engine recorded: that computer's name, whether it's connected,
- * and, while it isn't, when the engine last heard from it. Undefined where the engine doesn't say:
- * it names machines only to a connection that manages it, and a machine it no longer lists is gone.
+ * and, while it isn't, when the engine last heard from it; or that two computers have connected as
+ * it, and its runs wait. Undefined where the engine doesn't say: it names machines only to a
+ * connection that manages it, and a machine it no longer lists is gone.
  */
 export function workPlace(
   bot: Pick<Bot, "worksOn"> | undefined,
@@ -104,6 +135,13 @@ export function workPlace(
   if (!bot || !machines) return undefined;
   const machine = machines.find((each) => each.id === bot.worksOn);
   if (bot.worksOn !== undefined && !machine) return undefined;
+  if (machine?.twoConnected)
+    return {
+      name: machine.name,
+      connected: false,
+      state: WORKS_ON_WORDS.waiting,
+      seen: MACHINES_WORDS.twoConnected(machine.name),
+    };
   const connected = connection.status === "connected" && machine?.connected !== false;
   return {
     name: machine?.name ?? computerLabel(connection.computer),
@@ -116,16 +154,18 @@ export function workPlace(
 
 export const agentWord = (agent: string): string => ENGINE_AGENT_NAMES[agent] ?? agent;
 
-/** Under a machine in Works on: "Connected", or "Last seen 5:31 PM". */
+/** Under a machine in Works on: "Connected", "Last seen 5:31 PM", or that two connected as it. */
 export const machineNote = (machine: WorkMachine): string =>
-  machine.connected
-    ? WORKS_ON_WORDS.connected
-    : WORKS_ON_WORDS.lastSeen(seenWords(machine.lastSeenAt));
+  machine.twoConnected
+    ? MACHINES_WORDS.twoConnected(machine.name)
+    : machine.connected
+      ? WORKS_ON_WORDS.connected
+      : WORKS_ON_WORDS.lastSeen(seenWords(machine.lastSeenAt));
 
 /** Runs on's line for a bot on `machine` running `agent`: that machine's own sign-in of it. */
 export function machineRunsOnLine(agent: string, machine: WorkMachine): string {
   const state = machine.agents?.find((each) => each.agent === agent)?.state;
-  return !machine.connected
+  return !runsThere(machine)
     ? awayLine(machine)
     : machine.agents === undefined
       ? WORKS_ON_WORDS.notReported(machine.name)
@@ -180,7 +220,7 @@ export function moveSheet({
             agent: each.provider,
             name: nameOf(each, accounts.accounts),
           }))
-      : target?.connected
+      : target && runsThere(target)
         ? (target.agents ?? [])
             .filter((each) => each.state === "ready")
             .map(({ agent }) => ({ account: `${agent}:${agent}`, agent, name: agentWord(agent) }))
@@ -190,7 +230,7 @@ export function moveSheet({
       ? (accounts.bindings.find((each) => each.botId === bot.id)?.account ?? null)
       : null;
   const pick = picked === undefined ? current : picked;
-  const away = target !== undefined && !target.connected ? awayLine(target) : null;
+  const away = target !== undefined && !runsThere(target) ? awayLine(target) : null;
   const kept = choices.find((each) => each.account === pick);
   const gone =
     away === null && pick !== null && pick !== current && kept === undefined

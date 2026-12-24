@@ -122,6 +122,8 @@ export type ConnectionState = {
    * once with Undo. False on a gateway and on an engine from before: Delete asks first.
    */
   routineRestore?: boolean;
+  /** The engine can send a message again at its plan's reset (its welcome's `sendsAtReset`). */
+  sendsAtReset?: boolean;
   /** The engine proves creates by receipt and guards edits and removals against later changes. */
   routineGuards?: boolean;
   /** A bot here can find out why another can't answer (its welcome's `checksBots`). */
@@ -807,6 +809,11 @@ export type Task = {
   teamChat?: TeamChat;
   /** On the engine, the routine one of whose runs made this task (`routine-runs.ts`). */
   routine?: TaskRoutine;
+  /**
+   * On the engine, how its routine's last run ended, in the task it ended in while that is unread.
+   * Absent once the person wrote there after it.
+   */
+  routineRun?: TaskRoutineRun;
   /** On the engine, its bot waits because someone uses its Mac: present and true only meanwhile. */
   personAtMac?: true;
   /**
@@ -845,6 +852,17 @@ export type TaskRoutine = {
   deleted?: true;
   /** The task has a name of its own, not the routine's. */
   named?: true;
+};
+
+/** How a routine's run that ended in a task went (`Task.routineRun`): never a skipped or missed one. */
+export type TaskRoutineRun = {
+  /** The routine's id. */
+  id: string;
+  endedAt: number;
+  /** It failed; absent when it finished. */
+  failed?: true;
+  /** The routine writes the person a brief. */
+  brief?: true;
 };
 
 /** Who started a task, as the gateway recorded it (`Task.startedBy`). */
@@ -2194,6 +2212,11 @@ export type WorkMachine = {
    * until it has said, and from an older engine.
    */
   sendsFiles?: boolean;
+  /**
+   * Each computer joins with a code of its own: two have connected as this one, `connected` or not,
+   * so its bots' runs wait until it is removed.
+   */
+  twoConnected?: true;
 };
 
 /** A machine's sidebar. Only the focused engine supplies the rest of the window's state. */

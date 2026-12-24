@@ -253,6 +253,8 @@ export function Menu({
     }
   };
 
+  // Beside rows with a tick, a shortcut leaves the tick's column free: they all end on one line.
+  const ticks = entries.some((entry) => entry.kind === "radio");
   return (
     <ul
       ref={ref}
@@ -360,6 +362,7 @@ export function Menu({
                       {entry.hint}
                     </kbd>
                   )}
+                  {entry.hint && ticks && <span className="glyph" aria-hidden="true" />}
                 </button>
               </li>
             );

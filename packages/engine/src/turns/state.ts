@@ -154,6 +154,10 @@ function recoveryOfRow(row: Row): { recovery?: TurnRecovery } {
   return recovery === undefined ? {} : { recovery };
 }
 
+/** Why a retry in `state` was cancelled, from its row's `why`: null on one that wasn't. */
+export const whyOf = (state: unknown, why: unknown): RetryWhy | null =>
+  why == null ? (state === "cancelled" ? "missed" : null) : (String(why) as RetryWhy);
+
 /** A row's retry, without the parts it does not have. */
 function retryOfRow(row: Row): { retry?: TurnRetry } {
   if (row.retry_json == null) return {};
@@ -161,15 +165,16 @@ function retryOfRow(row: Row): { retry?: TurnRetry } {
     at: number;
     subscriptionId: string;
     state: TurnRetry["state"];
-    why: RetryWhy | null;
+    why: string | null;
     retryTurnId: string | null;
   };
+  const why = whyOf(kept.state, kept.why);
   return {
     retry: {
       at: kept.at,
       subscriptionId: kept.subscriptionId,
       state: kept.state,
-      ...(kept.why === null ? {} : { why: kept.why }),
+      ...(why === null ? {} : { why }),
       ...(kept.retryTurnId === null ? {} : { retryTurnId: kept.retryTurnId }),
     },
   };
@@ -562,8 +567,8 @@ export function turnView(db: DatabaseSync): TurnView {
     newestFailed(botId) {
       const failed = db
         .prepare(
-          `SELECT turns.id, turns.ended_at FROM tasks JOIN turns ON turns.task_id = tasks.id
-             AND turns.status = 'failed'
+          `SELECT turns.id, turns.ended_at, turns.subscription_id FROM tasks
+             JOIN turns ON turns.task_id = tasks.id AND turns.status = 'failed'
            WHERE tasks.bot_id = ? ORDER BY turns.ended_at DESC, turns.rowid DESC LIMIT 1`,
         )
         .get(botId);
@@ -574,13 +579,13 @@ export function turnView(db: DatabaseSync): TurnView {
           `SELECT EXISTS (SELECT 1 FROM tasks JOIN turns ON turns.task_id = tasks.id
                AND turns.status = 'finished'
              WHERE tasks.bot_id = ?1 AND turns.started_at > ?2) AS since,
-             (SELECT json_group_array(turns.id) FROM tasks JOIN turns ON turns.task_id = tasks.id
-               AND turns.status = 'running'
-             WHERE tasks.bot_id = ?1 AND turns.started_at >= ?2) AS going`,
+             EXISTS (SELECT 1 FROM tasks JOIN turns ON turns.task_id = tasks.id
+               AND turns.status IN ('finished', 'running') AND turns.id <> ?3
+             WHERE tasks.bot_id = ?1 AND turns.started_at >= ?2
+               AND turns.subscription_id IS ?4 AND ${MODEL} IS (SELECT ${MODEL} FROM turns WHERE turns.id = ?3)) AS same`,
         )
-        .get(botId, Number(failed.ended_at))!;
-      const going = JSON.parse(String(later.going)) as string[];
-      return { id: String(failed.id), since: later.since === 1, going };
+        .get(botId, Number(failed.ended_at), failed.id!, failed.subscription_id!)!;
+      return { id: String(failed.id), since: later.since === 1, same: later.same === 1 };
     },
     stopAskingCard(botId) {
       const row = db

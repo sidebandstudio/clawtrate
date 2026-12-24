@@ -9,6 +9,8 @@ import {
   type ClawtrateState,
   type HelpCheck,
   type HelpFix,
+  type Task,
+  type Transcript,
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -49,7 +51,16 @@ interface Given {
   connection?: Partial<ClawtrateState["connection"]>;
   /** The programs that ask as their own settings say. */
   asksItself?: string[];
+  /** The chat of Otto's that the run is of has a model of its own. Otto's is what Claude Code picks. */
+  chatsModel?: boolean;
+  /** The model the run was refused, where the app has the run; null for what Claude Code picks. */
+  refused?: string | null;
 }
+
+const refusal = (choice: string | null) => ({
+  ...{ kind: "model-refused", message: "" },
+  ...(choice !== null && { choice }),
+});
 
 function stateWith({
   checks = [FAILED],
@@ -59,6 +70,8 @@ function stateWith({
   on = ON,
   connection = {},
   asksItself = [],
+  chatsModel = false,
+  refused,
 }: Given): ClawtrateState {
   const shell = {
     ...{ sequence: 1, tasks: [], subscriptions },
@@ -86,9 +99,20 @@ function stateWith({
     engineAgents: ["claude", "codex"].map((agent) => ({
       ...{ agent, canAskFirst: !asksItself.includes(agent) },
     })) as unknown as NonNullable<ClawtrateState["engineAgents"]>,
+    tasksByBot: chatsModel
+      ? { otto: [{ key: "chat", modelOverride: "one" }] as unknown as Task[] }
+      : {},
+    transcripts:
+      refused === undefined
+        ? {}
+        : { chat: { runs: [{ id: "r", error: refusal(refused) }] } as unknown as Transcript },
     help: {
       ...{ status: "ready", origin: { gatewayId: null, target: 1 }, checks, repair: null },
-      ...{ checkedAt: NOW, subject: { botId: "otto" }, attempts: [] },
+      ...{
+        checkedAt: NOW,
+        subject: { botId: "otto", run: { key: "chat", runId: "r" } },
+        attempts: [],
+      },
     },
   };
   const read = { gatewayId: "gw", target: 1, connectedAt: 9 };
@@ -125,6 +149,31 @@ it("#1649: a bot that can't answer gives way to the first in the sidebar that ca
   // The computer Otto works on says nothing of the bots here.
   const away = { Otto: { worksOn: "laptop" } };
   expect(asked({ bots: away, checks: [wrong("program")] })).toBe("Pip");
+});
+
+it("#1649: a refused model of the chat's own leaves the bot that failed able to answer in a new chat", () => {
+  const model = wrong("attempt", "model");
+  expect(asked({ chatsModel: true, checks: [wrong("space"), model] })).toBe("Otto");
+  expect(asked({ chatsModel: true, checks: [wrong("folder"), model] })).toBe("Pip");
+});
+
+it("#1649: with a refused model of the chat's own as the only problem, the panel offers Change model alone", () => {
+  const model = wrong("attempt", "model");
+  const fine = { ...wrong("program", "sign-in"), outcome: "ok" } satisfies HelpCheck;
+  const alone = { white: ["help-attempt-fix"], ask: false };
+  expect(panel({ chatsModel: true, checks: [fine, model] })).toEqual(alone);
+  const both = { chatsModel: true, checks: [wrong("space"), model] };
+  expect(panel(both)).toEqual({ ...alone, ask: true });
+  // The bot's own model is one another bot can change.
+  expect(panel({ checks: [model] })).toEqual({ ...alone, ask: true });
+});
+
+it("#1649: which model was refused goes by the run, whatever its chat is set to now", () => {
+  const checks = [wrong("attempt", "model")];
+  // Otto's own was, and the chat has another since: a bot can still repair Otto's.
+  expect(asked({ checks, chatsModel: true, refused: null })).toBe("Pip");
+  expect(asked({ checks, chatsModel: true, refused: "one" })).toBeNull();
+  expect(asked({ checks: [wrong("space"), ...checks], refused: "one" })).toBe("Otto");
 });
 
 it("#1649: a bot signed out, at its limit, on a moved folder, elsewhere or with no model it needs isn't asked", () => {

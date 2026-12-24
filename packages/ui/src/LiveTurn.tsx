@@ -13,7 +13,7 @@ import { requestProvidersPage } from "./bots/providers-page.ts";
 import { ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
 import { modelsOf } from "./bots/words.ts";
 import { ranOnComputer } from "./bots/works-on-words.ts";
-import { UsedUp, useNowUntil } from "./bots/UsedUp.tsx";
+import { type AtReset, UsedUp, useNowUntil, WaitsForReset } from "./bots/UsedUp.tsx";
 import { useStillRefused, WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
@@ -70,6 +70,7 @@ import { BriefReply } from "./brief/BriefReply.tsx";
 import { drawnBrief } from "./brief/words.ts";
 import { RunNow, type RunNowParts } from "./routines/RunNow.tsx";
 import { failedRunOffer } from "./routines/runnable.ts";
+import { awayWords } from "./background-engine.ts";
 import { SentFiles } from "./SentFiles.tsx";
 import { arrivesWhole, seenWriting } from "./whole-reply.ts";
 import { isElses, takesChats } from "./whose.ts";
@@ -521,6 +522,8 @@ function RunEndingCard({
     else setRetryError(reason);
   };
   const [retrying, setRetrying] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [settingReset, setSettingReset] = useState(false);
   // A used-up card stands only until its reset: then the not-run card shows, with Try again. Its
   // clock wakes at that reset, the turn's or its subscription's own mark's, whichever comes first,
   // and as the week a weekly limit refused it in ends.
@@ -555,6 +558,16 @@ function RunEndingCard({
   const retryRef = useRef<HTMLButtonElement>(null);
   const recoveryRef = useRef<HTMLButtonElement>(null);
   const undoRef = useRef<HTMLButtonElement>(null);
+  // "Try again at …" and Cancel take each other's place: focus follows once the press is through.
+  const resetRef = useRef<HTMLButtonElement>(null);
+  const resetPressed = useRef<"wait" | "cancel" | null>(null);
+  const waitsForReset = run.atReset?.state === "waiting";
+  useEffect(() => {
+    if (resetPressed.current === null || settingReset) return;
+    if (resetError === null && waitsForReset !== (resetPressed.current === "wait")) return;
+    resetPressed.current = null;
+    (resetRef.current ?? retryRef.current)?.focus();
+  }, [waitsForReset, settingReset, resetError]);
   const turnOnRef = useRef<HTMLButtonElement>(null);
   const repairHadFocus = useRef(false);
   useEffect(() => {
@@ -823,6 +836,56 @@ function RunEndingCard({
     elses || runNow ? null : again === null ? planned.resend : { kind: "again", messageId: again };
   const retry = again === null && !othersChat && !runNow ? planned.retry : null;
   if (resentAway) return null;
+  // The clock alone on the day it failed, however much later it is read.
+  const resetTime = run.atReset && untilWords(run.atReset.at, run.endedAt ?? now);
+  // Its message went again at the plan's reset: said here, as the same words stand below it.
+  if (run.atReset?.state === "sent")
+    return (
+      <div className="turn-note" data-testid="tried-at-reset" data-run={run.id}>
+        <span aria-hidden="true" />
+        <p>{RUNS_ON_WORDS.triedAt(resetTime!)}</p>
+      </div>
+    );
+  // The person's own message, the last thing in this chat, can go again at the reset the run gave.
+  const asked = transcript.items.find((item) => item.id === run.anchorItemId);
+  const waits = run.atReset?.state === "waiting" ? run.atReset.at : null;
+  const resets = waits ?? run.error?.resetsAt ?? null;
+  const mayWait =
+    limited &&
+    connection?.sendsAtReset === true &&
+    connection.canOperate &&
+    resend !== null &&
+    asked?.via === undefined &&
+    asked?.sender === undefined &&
+    transcript.runs.at(-1)?.id === run.id;
+  // One that waits stands until the engine says what became of it: by this clock its time may have
+  // come while the engine still sends it.
+  const atReset: AtReset | null =
+    resets !== null && (waits !== null || (mayWait && resets > now))
+      ? {
+          at: resets,
+          waiting: waits !== null,
+          busy: settingReset || behind || elses,
+          error: resetError,
+          button: resetRef,
+          set: (cancel) => {
+            resetPressed.current = cancel ? "cancel" : "wait";
+            setResetError(null);
+            setSettingReset(true);
+            void bridge
+              .invoke({
+                type: "sendAtReset",
+                key: taskKey,
+                runId: run.id,
+                ...(cancel && { cancel: true as const }),
+              })
+              .catch((error: unknown) =>
+                setResetError(error instanceof Error ? error.message : String(error)),
+              )
+              .finally(() => setSettingReset(false));
+          },
+        }
+      : null;
   // Try again: the run's message sent again, as this card's button and the used-up card's send it.
   const tryAgain = (pastWeek = false) => {
     if (!resend || behind) return;
@@ -951,6 +1014,7 @@ function RunEndingCard({
         connection={connection}
         help={askHelp}
         runNow={runNow}
+        atReset={atReset}
         retry={
           resend
             ? {
@@ -1169,6 +1233,17 @@ function RunEndingCard({
           {RUNS_ON_WORDS.reportedReset(untilWords(limitResets, now))}
         </p>
       )}
+      {atReset && <WaitsForReset atReset={atReset} now={now} className="turn-error-reason" />}
+      {(run.atReset?.state === "missed" || run.atReset?.state === "not-sent") && (
+        <p className="turn-error-reason" data-testid="not-tried-at-reset">
+          {RUNS_ON_WORDS.notTriedAt(
+            resetTime!,
+            run.atReset.state === "missed"
+              ? `${connection.computer ?? "this computer"} ${awayWords(connection)}`
+              : `${bot.name} couldn't run`,
+          )}
+        </p>
+      )}
       {repeated && !computerUseOff && (
         <p className="turn-error-reason">
           This happened on the previous attempt too. Sending again is unlikely to help.
@@ -1285,7 +1360,7 @@ function RunEndingCard({
             </button>
           )}
           {!tryFirst && (repeated ? ways.slice(0, 1) : ways).map(wayButton)}
-          {resend && !refusing && (
+          {resend && !refusing && !(waits !== null && waits <= now) && (
             <button
               ref={retryRef}
               type="button"

@@ -329,6 +329,26 @@ describe("a card for one of the engine's tools", () => {
     );
   });
 
+  it("#1649: a card for a move says who moves where and with which model, never the word default", () => {
+    const known = { subscriptionName: "Claude Code\u00a0·\u00a0Work", program: "Claude Code" };
+    const card = (model: string, more: object = {}) =>
+      engineToolPrompt("set_bot_model", { bot: "Bo", subscription: "5f0c", model }, more);
+    const moving = { ...known, moves: true };
+    expect(card("default", moving)).toBe(
+      'Move "Bo" to Claude Code\u00a0·\u00a0Work, with the model Claude Code picks',
+    );
+    expect(card("opus-b", moving)).toBe('Move "Bo" to Claude Code\u00a0·\u00a0Work, with opus-b');
+    // Only the model changes: no move.
+    expect(card("opus-b", known)).toBe(
+      'Change what "Bo" runs on: opus-b on Claude Code\u00a0·\u00a0Work',
+    );
+    expect(card("default", known)).toBe('Change what "Bo" runs on: the model Claude Code picks');
+    expect(card("default")).toBe('Change what "Bo" runs on: the model its program picks');
+    // Its name now, however the call names it.
+    expect(card("opus-b", { ...moving, botName: "Kit" })).toMatch(/^Move "Kit" to /u);
+    expect(card("default", { ...known, botName: "Kit" })).toMatch(/^Change what "Kit" runs on: /u);
+  });
+
   it("#5153: a draft's card line names the account alone, never what the draft says or who it is to", () => {
     const input = {
       account: "desk@example.com",

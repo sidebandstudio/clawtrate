@@ -59,6 +59,7 @@ import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
 import { GetHelpButton } from "../help-context.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
 import {
+  asRunning,
   clawtrateToolName,
   clawtrateToolRow,
   elapsed,
@@ -105,6 +106,8 @@ export type ActionEnv = {
   drew: (callId: string) => void;
   /** On the engine, the machine the calls ran on. */
   on?: string | undefined;
+  /** The calls that have just ended and still say they run (`useQuickSteps`). */
+  quick?: ReadonlySet<string> | undefined;
 };
 
 /** How a card or row came to be drawn (`ActionEnv.arriving`), taken once, as it is first drawn. */
@@ -153,9 +156,11 @@ type RowLine = ActionLine & {
 
 /**
  * Keep the call's detail, status and duration. Only its name, its recorded state and, on a
- * Clawtrate tool row, the title the engine's record kept for the call give the label.
+ * Clawtrate tool row, the title the engine's record kept for the call give the label. A call that
+ * ended at once still reads as running for a moment (`useQuickSteps`).
  */
-function rowLine(call: ActionCall, env: ActionEnv): RowLine {
+function rowLine(given: ActionCall, env: ActionEnv): RowLine {
+  const call = env.quick?.has(given.id) ? asRunning(given) : given;
   const line = lineOf(call, env.ctx);
   const words = ownToolWords(call, env.ctx, env.on !== undefined);
   if (!words) return line;

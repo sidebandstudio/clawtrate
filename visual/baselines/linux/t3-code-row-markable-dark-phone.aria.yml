@@ -1,0 +1,9 @@
+- region "Connections":
+  - button "Back to settings"
+  - heading "Connections" [level=3]
+  - group "Connected apps":
+    - heading "Connected apps" [level=4]
+    - text: T3 Code Only the owner can turn this on or off. If that's you, mark this Mac as yours first.
+    - button "Mark this Mac as yours": Mark as yours
+    - text: "Off"
+  - status

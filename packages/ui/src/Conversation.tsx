@@ -180,6 +180,7 @@ import {
 import {
   ActionScope,
   ItemFeed,
+  useQuickSteps,
   WorkingLine,
   RunFeed,
   RunLine,
@@ -823,10 +824,13 @@ const TranscriptView = memo(function TranscriptView({
   const leaving = liveOptions.leaving?.run.id === watched ? liveOptions.leaving : null;
   // Drawing another batch of history or moving the scroll controls does not
   // change any runs. Keep their feeds and the messages that read them intact.
+  // A step that ended at once keeps its running words for a moment, in its card and in this line.
+  const quick = useQuickSteps(transcript.runs, liveOptions.current);
   const live = useMemo(
     () =>
       buildLive(bot, task, transcript, {
         ...liveOptions,
+        quick,
         leaving,
         engine: connection.engine === true,
         reading,
@@ -848,6 +852,7 @@ const TranscriptView = memo(function TranscriptView({
       thinkingShown,
       nothingNewFor,
       teamQuiet,
+      quick,
     ],
   );
   const items: TeamItem[] = transcript.items;
@@ -1616,6 +1621,7 @@ const TranscriptView = memo(function TranscriptView({
           readOnly={!liveOptions.interactive}
           effort={task.effort ?? null}
           runEfforts={runEfforts}
+          quick={quick}
           ctx={reading}
         >
           <WholeReadsProvider reads={wholeReads}>
@@ -1907,6 +1913,8 @@ type LiveOptions = {
   nothingNewFor?: number | null;
   /** The bot waits while someone uses its Mac. */
   personAtMac?: boolean | undefined;
+  /** The calls that have just ended and still say they run (`useQuickSteps`). */
+  quick?: ReadonlySet<string>;
   /**
    * In a bot team's open chat, whose own line (`TeamBand`) says who works, the lead too: its runs
    * whose end isn't said here (`OpenChat.quiet`).
@@ -2193,8 +2201,11 @@ export function buildLive(
           run={active}
           // Read as the status line reads it: with what the gateway said of the task's tools.
           callId={
-            phraseCallOf(active, { ...options.reading, ...readingContextOf(transcript) })?.id ??
-            null
+            phraseCallOf(
+              active,
+              { ...options.reading, ...readingContextOf(transcript) },
+              options.quick,
+            )?.id ?? null
           }
           bot={bot}
           view={status}

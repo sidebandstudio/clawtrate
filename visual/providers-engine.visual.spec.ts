@@ -1180,6 +1180,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const move = card.getByTestId("move-to");
       await expect(move).toHaveText("Move to Claude Code · Work");
       await expect(card.getByRole("button")).toHaveText([
+        "Try again at 7:20 PM",
         "Move to Claude Code · Work",
         "View in Providers",
         "Get help",
@@ -1203,6 +1204,85 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           model: "default",
         }),
       ]);
+    });
+
+    test("#5276: used up: its message waits for the reset with Cancel, and says after that it was tried again", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"]);
+      const card = page.getByTestId("used-up");
+      await card.getByTestId("try-at-reset").click();
+      const waits = card.getByTestId("waits-for-reset");
+      await expect(waits.getByRole("status")).toHaveText("Trying again at 7:20 PM");
+      await expect(card.getByTestId("try-at-reset")).toHaveCount(0);
+      await expect(waits.getByRole("button", { name: "Cancel" })).toBeFocused();
+      await picture(page, `used-up-waits-dark-${size.name}.png`);
+      await waits.getByRole("button", { name: "Cancel" }).click();
+      await expect(waits).toHaveCount(0);
+      await expect(card.getByTestId("try-at-reset")).toBeFocused();
+
+      // It went at the reset: the same words again below it, with their answer.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          transcripts: Object.fromEntries(
+            Object.entries(state.transcripts).map(([key, transcript]) => {
+              const run = transcript.runs.find((each) => each.error?.kind === "usage-limit");
+              const [waited] = transcript.outbox;
+              if (!run || !waited) return [key, transcript];
+              const at = run.error!.resetsAt!;
+              // As on the engine: the message is in the chat, and the run names it.
+              const asked = {
+                id: "asked",
+                role: "user" as const,
+                timestamp: run.startedAt,
+                blocks: [{ kind: "text" as const, text: waited.text }],
+                model: null,
+              };
+              const theirs = { anchorItemId: asked.id, anchorKeyed: true as const };
+              const { error: _, ...ran } = run;
+              return [
+                key,
+                {
+                  ...transcript,
+                  items: [
+                    ...transcript.items,
+                    asked,
+                    { ...asked, id: "asked-again", timestamp: at },
+                    {
+                      id: "answered",
+                      role: "assistant" as const,
+                      timestamp: at + 60_000,
+                      blocks: [{ kind: "text" as const, text: "Last night's backup finished." }],
+                      model: null,
+                    },
+                  ],
+                  runs: [
+                    ...transcript.runs.map((each) =>
+                      each === run
+                        ? { ...run, ...theirs, atReset: { at, state: "sent" as const } }
+                        : each,
+                    ),
+                    {
+                      ...ran,
+                      ...{ id: "tried-again", state: "completed" as const, error: null },
+                      ...{ anchorItemId: "asked-again", anchorKeyed: true as const },
+                      ...{ startedAt: at, endedAt: at + 60_000 },
+                    },
+                  ],
+                  outbox: [],
+                },
+              ];
+            }),
+          ),
+        }));
+      });
+      await expect(page.getByTestId("used-up")).toHaveCount(0);
+      await expect(page.getByTestId("tried-at-reset")).toHaveText("Tried again at 7:20 PM");
+      await picture(page, `used-up-tried-dark-${size.name}.png`);
     });
 
     test("used up, moving to the agent's own with no plan: Move to its Default, and the write goes to it", async ({
@@ -1450,7 +1530,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await usedUp(page, ["claude:claude", "claude:work"]);
       const card = page.getByTestId("used-up");
       await expect(card.locator(".fr-name")).toHaveText("Claude Code is used up until 7:20 PM.");
-      await expect(card.getByRole("button")).toHaveText(["View in Providers", "Get help"]);
+      await expect(card.getByRole("button")).toHaveText([
+        "Try again at 7:20 PM",
+        "View in Providers",
+        "Get help",
+      ]);
       await picture(page, `used-up-dark-${size.name}.png`);
     });
 
@@ -1474,7 +1558,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
       const card = page.getByTestId("used-up");
       await expect(card.locator(".fr-name")).toHaveText("Claude Code is used up until 7:20 PM.");
-      await expect(card.getByRole("button")).toHaveText(["View in Providers", "Get help"]);
+      await expect(card.getByRole("button")).toHaveText([
+        "Try again at 7:20 PM",
+        "View in Providers",
+        "Get help",
+      ]);
       await picture(page, `used-up-other-signed-out-dark-${size.name}.png`);
     });
 

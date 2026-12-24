@@ -69,7 +69,7 @@ import { BackButton } from "../components/Top.tsx";
 import { useFoldedVerticalBar, useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { NavBar, useNavBar, type NavBarItem } from "../components/NavBar.tsx";
 import { barAction, barBack, type BarAction } from "../presentation/vertical-bar.ts";
-import { Name, PageTitle, RoundButton } from "../components/ui.tsx";
+import { mainButton, Name, PageTitle, RoundButton } from "../components/ui.tsx";
 import {
   ROUTINES_BACK,
   othersRoutine,
@@ -377,7 +377,7 @@ export function Routines({
                   testID="new-routine-empty"
                   label="New routine"
                   onPress={openNew}
-                  modifiers={[buttonStyle("borderedProminent"), tint(c.accent)]}
+                  modifiers={mainButton(c)}
                 />
               )
             }

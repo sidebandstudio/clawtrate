@@ -1532,6 +1532,7 @@ export function Chat({
     obscured,
     machine,
     link.canApprove,
+    state.workMachines,
   );
   const note = refreshNoteShown(state, phase, failed) ? refreshNoteWords(failed) : null;
   // The list draws each row in a cell of its own under its header, from the top of the content: a

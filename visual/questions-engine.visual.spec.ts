@@ -275,6 +275,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           await expect(page.getByRole("menu", { name: "How to send" })).toBeVisible();
           await shoot(page, `engine-question-menu-dark-${size.name}.png`);
         }
+        // Its run has ended: the words still answer, or go as a message (#5356).
+        if (scene === "stopped") {
+          await page.getByRole("button", { name: "How to send: Answer" }).click();
+          const instead = page.getByRole("menuitemradio", { name: "Send as message" });
+          await expect(instead).toBeVisible();
+          await shoot(page, `engine-question-stopped-menu-dark-${size.name}.png`);
+          await instead.click();
+          await expect(page.getByRole("button", { name: "How to send: Message" })).toBeVisible();
+          await shoot(page, `engine-question-stopped-message-dark-${size.name}.png`);
+        }
       });
     }
 

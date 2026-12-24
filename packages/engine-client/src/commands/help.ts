@@ -4,6 +4,7 @@
 import {
   type Bot,
   chatsOwnModel,
+  type ClawtrateState,
   type ConnectionState,
   folderWords,
   type HelpCheck,
@@ -374,6 +375,7 @@ function thereProgram(
 function elsewhereChecks(
   bot: NonNullable<HelpAnswer["bot"]>,
   program: HelpProgram | undefined,
+  twoConnected: boolean,
 ): HelpCheck[] {
   const { computer } = bot;
   // Told only that it works elsewhere, not where: nothing of that computer can be said.
@@ -391,15 +393,23 @@ function elsewhereChecks(
       : [];
   const { name, connected } = computer;
   return [
-    connected
-      ? check("computer", "ok", `${name} is connected.`, "Its runs start there.", COMPUTER_SOURCE)
-      : check(
+    twoConnected
+      ? check(
           "computer",
           "problem",
-          `This bot works on ${name}, which isn't connected.`,
-          "Its runs wait until it connects again.",
+          `Two computers have connected as ${name}, where this bot works.`,
+          "Its runs wait until you choose one in Settings › Computers.",
           COMPUTER_SOURCE,
-        ),
+        )
+      : connected
+        ? check("computer", "ok", `${name} is connected.`, "Its runs start there.", COMPUTER_SOURCE)
+        : check(
+            "computer",
+            "problem",
+            `This bot works on ${name}, which isn't connected.`,
+            "Its runs wait until it connects again.",
+            COMPUTER_SOURCE,
+          ),
     ...(program ? [thereProgram(computer, program)] : []),
   ];
 }
@@ -422,17 +432,29 @@ const spaceCheck = (low: boolean, computer: string): HelpCheck =>
         SPACE_SOURCE,
       );
 
+/** Whether two computers have connected as the one `botId` works on, as the shell says. */
+export function worksOnTwo(
+  { bots, workMachines }: Pick<ClawtrateState, "bots" | "workMachines">,
+  botId: string | undefined,
+): boolean {
+  const on = bots.find((bot) => bot.id === botId)?.worksOn;
+  return workMachines?.find((machine) => machine.id === on)?.twoConnected === true;
+}
+
 /**
  * The checks for an engine's answer, in the order the panel shows them, each repair as `viewer`
- * may make it: the engine, the bot's computer, its program, its subscription, its folder, the
- * engine's computer's space, and the run. `shown` is the bot as this person's app has it: only from
- * there comes the path of a missing folder, as its chat says it.
+ * may make it: the engine, the bot's computer (`twoConnected`: `worksOnTwo`), its program, its
+ * subscription, its folder, the engine's computer's space, and the run. `shown` is the bot as this
+ * person's app has it: only from there comes the path of a missing folder, as its chat says it.
  */
 export function engineHelpChecks(
   answer: HelpAnswer,
   viewer: HelpViewer,
   shown?: Pick<Bot, "name" | "missingFolder">,
-  chatsModel = false,
+  {
+    chatsModel = false,
+    twoConnected = false,
+  }: { chatsModel?: boolean; twoConnected?: boolean } = {},
 ): HelpCheck[] {
   const { bot, turn } = answer;
   const [program] = answer.agents;
@@ -444,7 +466,7 @@ export function engineHelpChecks(
   return [
     engineCheck("answered"),
     ...(bot && elsewhere
-      ? elsewhereChecks(bot, program)
+      ? elsewhereChecks(bot, program, twoConnected)
       : answer.agents.map((each) => programCheck(each, viewer, accountOf(each.agent)))),
     ...(bot && !elsewhere ? [subscriptionCheck(bot.subscription, viewer, program?.agent)] : []),
     ...(bot
@@ -511,7 +533,10 @@ export const HELP_COMMANDS = {
                 answer as HelpAnswer,
                 helpViewer(client.state.connection),
                 client.state.bots.find((each) => each.id === subject?.botId),
-                chatsOwnModel(client.state, subject?.botId, subject?.run?.key),
+                {
+                  chatsModel: chatsOwnModel(client.state, subject?.botId, subject?.run?.key),
+                  twoConnected: worksOnTwo(client.state, subject?.botId),
+                },
               ),
             (error: unknown) => [
               olderEngine(error)

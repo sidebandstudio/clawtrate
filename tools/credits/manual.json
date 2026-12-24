@@ -428,6 +428,11 @@
           "shipsIn": []
         },
         {
+          "repoPath": "packages/import/src/hermes/writers.ts",
+          "upstream": "gateway/session.py, gateway/config.py, gateway/platforms/webhook.py (a chat's kinds, its key, and the services' names, commit 8f4d72f)",
+          "shipsIn": []
+        },
+        {
           "repoPath": "packages/import/test/hermes/hermes-tables.ts",
           "upstream": "persistence/sqlite/_schema_ddl.py (table definitions, commit 8f4d72f)",
           "shipsIn": []

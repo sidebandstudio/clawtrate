@@ -42,7 +42,7 @@ export function keepWriters(db: DatabaseSync): number {
         const [first, rest] = [
           writer,
           isDirect(key) ? { ...writer, same: true as const } : writer,
-        ].map((by) => JSON.stringify(landedWriter(writtenIn(by), undefined, false)));
+        ].map((by) => JSON.stringify(landedWriter(writtenIn(by, "openclaw"), undefined, false)));
         if (keep.run(id!, first!, rest!).changes > 0) othersWrote(db, String(id));
       } catch {
         db.exec("ROLLBACK TO chat");

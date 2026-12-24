@@ -245,6 +245,19 @@ function routineOf({ routine, title, titleSource }: ShellTask): Pick<Task, "rout
   };
 }
 
+/** How the last run of a routine there ended, only in the shape this app knows. */
+function routineRunOf({ routineRun: run }: ShellTask): Pick<Task, "routineRun"> {
+  if (run === undefined || !words(run.id) || !Number.isFinite(run.endedAt)) return {};
+  return {
+    routineRun: {
+      id: run.id,
+      endedAt: run.endedAt,
+      ...(run.failed === true && { failed: true as const }),
+      ...(run.brief === true && { brief: true as const }),
+    },
+  };
+}
+
 export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
   const asking = askingOf(task);
   const waitingFor = task.waitingFor === "approval" || task.waitingFor === "question";
@@ -277,6 +290,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
     ...(task.teamChat && { teamChat: teamChatOf(task.teamChat) }),
     ...routineOf(task),
+    ...routineRunOf(task),
     ...(task.personAtMac === true && { personAtMac: true as const }),
     ...(task.usesMac === true && { usesMac: true as const }),
     ...(task.mayUseMac === true && { mayUseMac: true as const }),
@@ -349,6 +363,7 @@ const machineOf = (machine: ShellMachine, offers: (agent: string) => boolean): W
   }),
   ...(machine.bringing === true && { bringing: true }),
   ...(typeof machine.sendsFiles === "boolean" && { sendsFiles: machine.sendsFiles }),
+  ...(machine.twoConnected === true && { twoConnected: true }),
 });
 
 /** The running import's counts, as the shell carries them; none while none runs. */

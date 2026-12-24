@@ -206,6 +206,14 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
       await soon(() => expect(world.host.running()).toEqual([]));
       await world.host.settled();
     },
+    /** The line is cut and there again, with whatever was stuck on it lost. */
+    async blinks() {
+      for (const one of open) one.destroy();
+      stuck = null;
+      await soon(() => expect(engine.links()?.reachable).toBe(false));
+      await engine.call("retry");
+      await soon(() => expect(engine.links()?.reachable).toBe(true));
+    },
     /** Time passes for both ends, and the service does what it planned for it. */
     async passes(ms: number) {
       world.pass(ms);

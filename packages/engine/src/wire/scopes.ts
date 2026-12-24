@@ -15,6 +15,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   // Scheduling a retry and moving to try again are the engine's own until clients can show a
   // retry apart from a waiting message: no client may send either yet.
   "turn.retry.cancel": "operate",
+  // The person's own message sent again at the reset, as a new one, which every app can show.
+  "message.at-reset": "operate",
   "queued.cancel": "operate",
   "queued.send-now": "operate",
   "queued.take-back": "operate",

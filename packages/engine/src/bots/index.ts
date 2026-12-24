@@ -227,6 +227,8 @@ export interface BotFileEntry {
   size: number;
   /** Null when the file is too large to read. */
   hash: string | null;
+  /** When it was last written, to the millisecond. */
+  changedAt: number;
 }
 
 export interface BotList {
@@ -1166,17 +1168,17 @@ export function listBotFiles(root: string, id: string): BotFileEntry[] {
     // A skill the agent wrote as a folder of its own where its program looks, where it is.
     names.push(...agentSkillFiles(folder));
     const files: BotFileEntry[] = [];
+    const add = (name: string, hash: string | null) => {
+      const entry = entryAt(join(folder, name));
+      if (entry !== undefined)
+        files.push({ name, size: entry.size, hash, changedAt: Math.trunc(entry.mtimeMs) });
+    };
     for (const name of names) {
       try {
         const read = readOwn(folder, name, BOT_FILE_MAX_BYTES);
-        const size = entryAt(join(folder, name))?.size;
-        if (read !== undefined && size !== undefined)
-          files.push({ name, size, hash: hashText(read.text) });
+        if (read !== undefined) add(name, hashText(read.text));
       } catch (error) {
-        const size = entryAt(join(folder, name))?.size;
-        if (error instanceof BotError && error.code === "too-large" && size !== undefined) {
-          files.push({ name, size, hash: null });
-        }
+        if (error instanceof BotError && error.code === "too-large") add(name, null);
       }
     }
     return files;

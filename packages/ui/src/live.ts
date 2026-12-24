@@ -101,14 +101,34 @@ export function retryPhrase(retry: NonNullable<Run["retry"]>): string {
 /**
  * The call whose running words the status line says: the latest to start
  * while it runs, then the earliest still running (7.8), by the engine's
- * reading of each call.
+ * reading of each call. While none runs and no reply is being written, the last one still says its
+ * words for a moment if it ended at once (`quick`, `useQuickSteps`).
  */
-export function phraseCallOf(run: Run, ctx: ReadingContext = {}): ActionCall | null {
+export function phraseCallOf(
+  run: Run,
+  ctx: ReadingContext = {},
+  quick?: ReadonlySet<string>,
+): ActionCall | null {
   const calls = run.steps
     .filter((step) => step.kind === "tool" && step.toolCallId)
     .map((step) => callFromStep(step, run));
-  return phraseCall(calls, ctx);
+  const last = calls.at(-1);
+  const still = last && quick?.has(last.id) && !writes(run) ? asRunning(last) : null;
+  return phraseCall(calls, ctx) ?? still;
 }
+
+/** `call` as it was while it ran, for its words and its state mark alone. */
+export const asRunning = (call: ActionCall): ActionCall => ({
+  ...call,
+  status: "running",
+  isError: false,
+  text: null,
+  details: null,
+  endedAt: null,
+});
+
+/** While reply text arrives and the reply waits behind its dots, the bot is writing (#3080). */
+const writes = (run: Run) => run.text.trim() !== "" && !run.textComplete;
 
 /**
  * Which of the engine's own tools a call is, as the engine's record says its handler took it
@@ -573,12 +593,14 @@ export function statusLineFor(
     nothingNewFor?: number | null;
     /** The bot waits while someone uses its Mac (`Task.personAtMac`). */
     personAtMac?: boolean | undefined;
+    /** The calls that have just ended and still say they run (`phraseCallOf`). */
+    quick?: ReadonlySet<string>;
   },
 ): StatusLineView {
   let view: StatusLineView;
   // Read as the cards read it: with what the gateway said of the task's tools and workspace.
   const ctx: ReadingContext = { ...options.reading, ...readingContextOf(transcript) };
-  const found = phraseCallOf(run, ctx);
+  const found = phraseCallOf(run, ctx, options.quick);
   const call = found && options.readCall ? options.readCall(found) : found;
   // Only for the iPhone, which has no switches: the Mac's note stands in the chat, right above.
   const note = options.quiet === undefined ? liveNote(run, transcript) : null;
@@ -662,12 +684,10 @@ export function statusLineFor(
       callId: !options.quiet || hasCardInView(call, ctx) ? call.id : null,
     };
   } else {
-    // While reply text arrives and the reply waits behind its dots, the bot is writing (#3080).
-    const writing = run.text.trim() !== "" && !run.textComplete;
     view = {
       state: "thinking",
       badge: null,
-      phrase: writing
+      phrase: writes(run)
         ? actionWords.PHRASES.writing
         : (note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking),
       tone: "live",
@@ -679,7 +699,9 @@ export function statusLineFor(
   view.startedAt = run.reportedStartAt;
   // "Show thinking" decides the thinking under the line, with commands shown or hidden (7.11).
   view.thought =
-    options.thinking && view.state === "thinking" && view.tone === "live" ? liveThought(run) : null;
+    options.thinking && view.tone === "live" && (view.state === "thinking" || options.quick?.size)
+      ? liveThought(run)
+      : null;
   if (!options.connected || options.current === false) {
     const last = view.phrase.replace(/…$/, "");
     const seen = `Last seen ${last.charAt(0).toLowerCase()}${last.slice(1)}`;
@@ -828,15 +850,58 @@ export type ComposerView = {
   /** True while the run is stopping: the composer says "Stopping…". */
   stopping: boolean;
   /** The mode word beside Send while a run is active, when there is text. */
-  modeWord: "Now" | "After" | "Wait" | "Answer" | null;
+  modeWord: "Now" | "After" | "Wait" | "Answer" | "Message" | null;
   /** The open question eligible for Send answer, even while Queue is selected. */
   answers: QuestionCard | null;
   /** The question that offers Queue, even when a chip prevents a typed answer. */
   queueQuestion: string | null;
+  /** That question's run has ended: "Send as message" stands in Queue's place, and sends at once. */
+  asMessage?: true;
   /** The menu's items. */
   menu: "run" | "idle" | "hold";
   offline: boolean;
 };
+
+/** The last run that wasn't cancelled. */
+const lastRun = (transcript: Transcript | undefined) =>
+  transcript?.runs.findLast((run) => run.state !== "cancelled");
+
+/**
+ * The oldest open question the person's words can answer. On the engine only one of the current run
+ * or, with none, of the last: an older run's stays open, and is answered on its own card.
+ */
+export function openQuestion(
+  transcript: Transcript | undefined,
+  engine: boolean,
+): QuestionCard | null {
+  const asker = currentRun(transcript) ?? lastRun(transcript);
+  return (
+    transcript?.questions.find(
+      (card) =>
+        card.status === "pending" &&
+        card.ordinary &&
+        takesAnswer(card) &&
+        (!engine || card.runId === asker?.id),
+    ) ?? null
+  );
+}
+
+/**
+ * Whether nothing in the chat came after `card`, a question of the last run, which has ended: no
+ * message, none waiting to go, and not the run's failure, which has a card of its own.
+ */
+function lastInChat(card: QuestionCard, transcript: Transcript): boolean {
+  const { createdAt } = card;
+  const { items, outbox } = transcript;
+  const last = lastRun(transcript);
+  return (
+    createdAt !== null &&
+    last !== undefined &&
+    (last.state === "stopped" || last.state === "completed") &&
+    items.every((item) => item.timestamp === null || item.timestamp <= createdAt) &&
+    outbox.every(({ status }) => status === "cancelled" || status === "handled")
+  );
+}
 
 /**
  * The composer during a run, by the table in section 15. `chosen` is the mode
@@ -857,6 +922,8 @@ export function composerFor(
     canAnswer?: boolean;
     /** The box holds words alone: with a file, a quote or a chip, Send holds it as a message. */
     wordsOnly?: boolean;
+    /** The words begin with a command typed by hand: they never answer once the run has ended. */
+    command?: boolean;
     /** The engine can make a message wait beside a turn that would take it (`queueSends`). */
     queueSends?: boolean;
   },
@@ -872,12 +939,9 @@ export function composerFor(
     : undefined;
   const held = options.engine ? !!pending : !!transcript && questionPending(transcript, run);
   // Offline, a held message still waits for the reconnect, as before.
-  const open =
-    held && options.canAnswer && !offline
-      ? (transcript?.questions.find(
-          (card) => card.status === "pending" && card.ordinary && takesAnswer(card),
-        ) ?? null)
-      : null;
+  const first =
+    options.canAnswer && !offline ? openQuestion(transcript, options.engine === true) : null;
+  const open = held ? first : null;
   const typed = open?.questions.length === 1 && open.questions[0]!.allowsOther ? open : null;
   const answers = options.wordsOnly === false ? null : typed;
   // Nothing above is the person's here to answer. The iPhone reads "Answer above" word for word.
@@ -890,6 +954,26 @@ export function composerFor(
       ? `Message ${options.bot}`
       : `Answer above, or message ${options.bot}`;
   const holdWord = answers ? "Answer" : "Wait";
+  const message = options.wordsOnly === false || options.command === true;
+  if (!run && transcript && options.engine && first && !message) {
+    // Its run has ended, which the person can't see: words typed under the card still answer it.
+    const takesWords = first.questions.length === 1 && first.questions[0]!.allowsOther;
+    if (takesWords && lastInChat(first, transcript)) {
+      const instead = options.queueFor === first.id;
+      return {
+        placeholder: instead ? `Message ${options.bot}` : "Type your answer, or pick one above",
+        mode: instead ? "send" : "hold",
+        stoppable: null,
+        stopping: false,
+        modeWord: instead ? "Message" : "Answer",
+        menu: "hold",
+        offline,
+        answers: first,
+        queueQuestion: first.id,
+        asMessage: true,
+      };
+    }
+  }
   if (!run || !transcript) {
     return {
       placeholder: away

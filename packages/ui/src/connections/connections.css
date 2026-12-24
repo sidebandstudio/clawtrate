@@ -548,6 +548,13 @@ ul.cx-rows {
   }
 }
 
+@container sp-page (max-width: 600px) {
+  /* A row's own button, where it has a line of its own: under the row's name. */
+  .cx-by .sp-row > .sp-beside {
+    padding-left: 49px;
+  }
+}
+
 @container sp-page (max-width: 480px) {
   .cx-face {
     width: 28px;

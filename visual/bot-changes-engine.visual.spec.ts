@@ -123,8 +123,13 @@ const line = (
   },
 });
 
-/** The two lines at the end of Otto's chat. */
-const said = (page: Page) =>
+const LINES = [
+  line("one", [{ what: "instructions" }]),
+  line("several", [{ what: "instructions" }, { what: "skill", count: 2 }]),
+];
+
+/** These lines at the end of Otto's chat. */
+const said = (page: Page, items = LINES) =>
   page.evaluate(
     ({ task, items }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -134,13 +139,7 @@ const said = (page: Page) =>
         return { ...state, transcripts: { ...state.transcripts, [task]: transcript } };
       });
     },
-    {
-      task: TASK,
-      items: [
-        line("one", [{ what: "instructions" }]),
-        line("several", [{ what: "instructions" }, { what: "skill", count: 2 }]),
-      ],
-    },
+    { task: TASK, items },
   );
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.name === "phone"))
@@ -171,6 +170,26 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.name === 
         await lines.first().click();
         await expect(settings.getByTestId("instructions-AGENTS.md")).toBeVisible();
         await picture(page, name("opened"));
+      });
+
+      test("#5249: the chat's line opens the Memory page also while a note is open in it", async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`, theme);
+        await onEngine(page);
+        await said(page, [line("memory", [{ what: "memory" }])]);
+        const changed = page
+          .getByTestId("transcript")
+          .getByRole("button", { name: /^Kit (has )?changed Otto's memory/ });
+        await changed.click();
+        const memory = page.getByTestId("memory-page");
+        await expect(memory).toBeVisible();
+        await memory.getByRole("button", { name: "meeting-notes" }).click();
+        await expect(page.getByTestId("note-page")).toBeVisible();
+        if (size.name === "phone") await page.keyboard.press("Escape");
+        await changed.click();
+        await expect(page.getByTestId("note-page")).toHaveCount(0);
+        await expect(memory.getByRole("heading", { level: 3 })).toBeFocused();
       });
 
       test("#3617: the bot's Settings name who last changed each thing", async ({ page }) => {

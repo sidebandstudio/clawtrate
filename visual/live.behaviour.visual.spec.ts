@@ -14,6 +14,7 @@ import {
   settingsPage,
   settle,
   SIZES,
+  unevenShortcuts,
 } from "./fixture.ts";
 
 const open = (page: Page, scene: string, extra = "") =>
@@ -1631,6 +1632,22 @@ test.describe("steering, queueing and holding", () => {
     await expect(row).toContainText("Then send me a summary");
     await expect(page.getByTestId("outgoing").filter({ hasText: "Then send me" })).toHaveCount(0);
     await expect(announcer(page)).toHaveText("Sends when it's done");
+  });
+
+  test("F-061: the shortcuts in the Send menu end on one line, with the tick's column free beside them", async ({
+    page,
+  }) => {
+    await open(page, "run-working", "&gateway=on");
+    await field(page).fill("Then send me a summary");
+    await page.getByRole("button", { name: "How to send: Now" }).click();
+    const menu = page.getByRole("menu", { name: "How to send" });
+    await expect(menu.locator(".menu-hint")).toHaveText(["↵", "⌥↵", "⇧⌘↵"]);
+    expect(await unevenShortcuts(page)).toEqual([]);
+    const tick = (await menu.locator('[aria-checked="true"] .glyph').boundingBox())!;
+    for (const hint of await menu.locator(".menu-hint").all()) {
+      const box = (await hint.boundingBox())!;
+      expect(box.x + box.width).toBeLessThan(tick.x);
+    }
   });
 
   test("F-061: Alt+Enter queues one message without changing the mode", async ({ page }) => {

@@ -58,6 +58,7 @@ import {
   NEEDS_A_JOB,
   sameStamp,
   type ChatLinkDelivery,
+  type MemoryDocument,
   type MemoryItems,
 } from "@clawtrate/core";
 import {
@@ -128,7 +129,7 @@ import { servicesBack, servicesCommand } from "./service-links.ts";
 import { waitsCommand } from "./service-waits.ts";
 import { t3CodeCommand } from "./t3code.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
-import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
+import { memoryCommands, memoryItemCommands, noteRead, turnContext } from "./memory.ts";
 import { LIBRARY_COMMANDS, SKILL_COMMANDS, skillCommands, type SkillsParam } from "./skills.ts";
 import { REFERENCE_COMMANDS, referenceCommands } from "./references.ts";
 import {
@@ -1356,6 +1357,8 @@ export function createFixtureBridge(
     // What there is to bring over: no homes, as an engine with no OpenClaw or Hermes answers. A
     // scene with some answers it itself.
     if (command.type === "importHomes") return [];
+    if (command.type === "readWorkspaceFile" && command.path.startsWith("memory/"))
+      return noteRead((await memory({ ...command, type: "readMemory" })) as MemoryDocument);
     if (FILE_COMMANDS.has(command.type)) return fileAnswer(command);
     if (command.type === "readChatPicture") {
       // At once, as many checks draw a picture and never wait for it, unless a test holds it.

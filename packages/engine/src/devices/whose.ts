@@ -58,6 +58,7 @@ const MESSAGE_KINDS: ReadonlySet<string> = new Set([
 /** What puts words or files into a chat that is there, or sends on what waits there. */
 export const WRITES: ReadonlySet<string> = new Set([
   "message.send",
+  "message.at-reset",
   "task.handTo",
   "queued.send-now",
   "queued.take-back",
@@ -145,9 +146,11 @@ const isOwn = (state: StateView, messageId: string, person: string | null): bool
  */
 function messageOf(state: StateView, kind: string, payload: Payload): string | undefined {
   if (MESSAGE_KINDS.has(kind)) return String(payload.messageId);
-  if (kind !== "turn.stop" && kind !== "turn.retry.cancel") return undefined;
+  if (kind !== "turn.stop" && kind !== "turn.retry.cancel" && kind !== "message.at-reset")
+    return undefined;
   const turn = state.turn(String(payload.turnId));
   if (turn === undefined) return undefined;
+  if (kind === "message.at-reset") return turn.messageId;
   if (kind === "turn.stop" && turn.status === "queued") return turn.messageId;
   // Or of a failed turn whose retry waits, for its time or its turn to begin.
   const waits = state.pendingRetries({ messageId: turn.messageId });

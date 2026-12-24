@@ -575,9 +575,10 @@ export function failedSaid(
   transcript: Transcript,
   bot: string,
   on?: string,
+  machines?: readonly WorkMachine[],
 ): string | null {
   if (run.state !== "failed") return null;
-  const card = endingRows(run, transcript, bot, false, NO_BOTS, on).find(
+  const card = endingRows(run, transcript, bot, false, NO_BOTS, on, machines).find(
     (row) => row.kind === "turn-error",
   );
   return card ? [card.title, card.reason].filter(Boolean).join(". ") : null;

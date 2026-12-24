@@ -187,18 +187,18 @@ describe("where a bot works", () => {
     ]);
   });
 
-  it("#2531: a machine two computers are on is shown as any other by an app that doesn't know it", () => {
-    const machine = {
-      id: MACHINE,
-      name: "MacBook Air",
-      createdAt: AT,
-      lastSeenAt: AT,
-      connected: true,
-    };
-    const one = foldShell(initialState, shell({ machines: [machine] }), read);
-    const two = shell({ machines: [{ ...machine, twoConnected: true }] });
-    expect(foldShell(initialState, two, read).workMachines).toEqual(one.workMachines);
-    expect(foldShell(one, two, read)).toBe(one);
+  it("#2531: a machine two computers have connected as says so in the state, connected or not, until the engine no longer does", () => {
+    const machine = { id: MACHINE, name: "MacBook Air", createdAt: AT, lastSeenAt: AT };
+    const shown = { id: MACHINE, name: "MacBook Air", lastSeenAt: AT };
+    for (const connected of [true, false]) {
+      const one = shell({ machines: [{ ...machine, connected }] });
+      const two = shell({ machines: [{ ...machine, connected, twoConnected: true }] });
+      const before = foldShell(initialState, one, read);
+      const state = foldShell(before, two, read);
+      expect(state.workMachines).toEqual([{ ...shown, connected, twoConnected: true }]);
+      expect(foldShell(state, two, read)).toBe(state);
+      expect(foldShell(state, one, read).workMachines).toEqual([{ ...shown, connected }]);
+    }
   });
 
   it("#2535: bots can work elsewhere in the state only while the engine says so: one that says no, or nothing, counts as no", () => {
