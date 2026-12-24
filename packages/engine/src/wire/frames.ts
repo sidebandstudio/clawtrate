@@ -3897,12 +3897,15 @@ export type TunnelReason =
  * dials (the name, with the port unless it is 443) and whether the engine added it (`ours`; one it
  * did not is removed only by hand). `command`: what a person runs by hand to add the entry, as text
  * to show. `leftover`: an entry the engine added for another of its ports, which it never removes,
- * with the command that removes it by hand. Only to the owner, who alone may turn it on and off;
+ * with the command that removes it by hand. `offPending` while an add the engine made was turned
+ * off before it was seen: not on yet, and not certainly off, until the engine removes it once it
+ * shows or forgets it once its wait is over. Only to the owner, who alone may turn it on and off;
  * a device gets `DeviceTunnel`.
  */
 export interface ShellTunnel {
   looking: boolean;
   working: boolean;
+  offPending?: true;
   available: boolean;
   reason?: TunnelReason;
   on: boolean;

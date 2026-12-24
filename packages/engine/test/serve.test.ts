@@ -1824,6 +1824,28 @@ describe("pair --tailscale and tunnel off", () => {
     expect(await tunnelOff(personHome, home)).toBe("No entry on Tailscale serves this engine.\n");
   });
 
+  it("#2112: says nothing was removed yet, and that the engine removes it if it shows, while its add may still show", async () => {
+    const { personHome } = homes();
+    // A stand-in engine whose add is not seen yet: it answers each request as the engine does.
+    const home = tempDir("pending-");
+    const server = createServer((socket) =>
+      socket.once("data", (chunk) => {
+        const { request } = JSON.parse(String(chunk)) as { request: string };
+        const tunnel = { available: true, on: false, offPending: true, command: "c" };
+        const answer =
+          request === "tunnel-off"
+            ? { ok: true, result: "failed", reason: "pending" }
+            : { ok: true, tunnel };
+        socket.end(JSON.stringify(answer));
+      }),
+    );
+    await new Promise<void>((resolve) => server.listen(join(home, CONTROL_SOCKET), resolve));
+    onTestFinished(() => void server.close());
+    expect(await tunnelOff(personHome, home)).toBe(
+      "The entry the engine added does not show yet, so nothing was removed. The engine removes it if it shows within two minutes of the add.\n",
+    );
+  });
+
   it("makes no code when the tunnel is not available, and says what to run by hand", async () => {
     const { personHome, home } = homes();
     const stand = tunnelStand({ found: false });
