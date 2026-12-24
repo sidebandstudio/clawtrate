@@ -8,6 +8,7 @@ import {
   type PreviewEnd,
 } from "../src/host/preview.ts";
 import { createViewer } from "../src/host/share.ts";
+import { pictureFile } from "../src/transcript.ts";
 import {
   createThumbnailCache,
   samePreviewConnection,
@@ -87,6 +88,33 @@ describe("F-115 document previews", () => {
     ).toBeNull();
     expect(thumbnailKey(pdf, "other", stamp, true)).not.toBe(key);
     expect(thumbnailKey(pdf, "task", { ...stamp, target: 3 }, true)).not.toBe(key);
+  });
+
+  it("#1384: takes a file with no type for a picture when its name says so", () => {
+    expect(
+      thumbnailKey({ ...pdf, name: "photo.PNG", mimeType: null }, "task", stamp, true),
+    ).not.toBeNull();
+    expect(
+      thumbnailKey({ ...pdf, name: "notes.txt", mimeType: null }, "task", stamp, true),
+    ).toBeNull();
+  });
+
+  it("#1384: names a picture by its type unless its name already ends in a picture's", () => {
+    const picture = (alt: string, mimeType: string) =>
+      pictureFile({
+        artifactId: "a",
+        alt,
+        prompt: null,
+        mimeType,
+        width: null,
+        height: null,
+        sizeBytes: 3,
+      }).name;
+    expect(picture("Diagram v1.2", "image/png")).toBe("Diagram v1.2.png");
+    expect(picture("Diagram v1.2", "image/jpeg")).toBe("Diagram v1.2.jpg");
+    expect(picture("photo.JPEG", "image/jpeg")).toBe("photo.JPEG");
+    expect(picture("photo.png", "image/jpeg")).toBe("photo.png");
+    expect(picture("scan.tif", "image/tiff")).toBe("scan.tif");
   });
 
   it("keeps at most 32 thumbnails in memory and releases an evicted row's image", () => {
