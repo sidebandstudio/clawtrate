@@ -12,6 +12,7 @@ import { canOperate } from "./access.ts";
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
 import { modelsOf } from "./bots/words.ts";
+import { ranOnComputer } from "./bots/works-on-words.ts";
 import { UsedUp, useNowUntil } from "./bots/UsedUp.tsx";
 import { useStillRefused, WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
@@ -755,9 +756,7 @@ function RunEndingCard({
   // One whose program was missing or signed out on another computer names that one.
   const there = run.error?.worksOn;
   const ranAt =
-    there === undefined
-      ? connection?.computer
-      : (programs.workMachines?.find((each) => each.id === there)?.name ?? "the other computer");
+    there === undefined ? connection?.computer : ranOnComputer(programs.workMachines, there);
   const error = turnErrorOf(
     run,
     ending,

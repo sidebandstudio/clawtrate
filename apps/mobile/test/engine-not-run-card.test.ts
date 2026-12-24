@@ -14,6 +14,7 @@ import { writeView } from "../../../packages/ui/src/actions/view-state.ts";
 import { RUNS_ON_WORDS, untilWords } from "../../../packages/ui/src/bots/runs-on-words.ts";
 import { TurnError } from "../src/components/RunEnd.tsx";
 import { endingRows, type TurnErrorRow } from "../src/presentation/endings.ts";
+import { chatRows } from "../src/transcript.ts";
 import type * as MobileRuntime from "../src/runtime.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
@@ -316,5 +317,52 @@ describe("#5230: a program missing or signed out on another computer, on iPhone"
       expect(ids()).toEqual(["turn-error-retry", "turn-error-help"]);
       await act(async () => view?.unmount());
     }
+  });
+});
+
+describe("#5230: the computer a program was missing or signed out on, on iPhone", () => {
+  const SHED = { id: "shed-mini", name: "Shed mini", connected: true, lastSeenAt: 1 };
+  /** The card's reason, as the chat's rows say it on the engine's computer "Garden Mac". */
+  const reason = (
+    failureKind: "not-found" | "not-signed-in",
+    worksOn?: string,
+    machines = [SHED],
+  ) => {
+    const transcript = stateWith(true, OPENED, {
+      failureKind,
+      failureMessage: "codex: command not found",
+      ...(worksOn !== undefined && { worksOn }),
+    }).transcripts[KEY]!;
+    const task = {
+      key: KEY,
+      botId: "ada",
+      sessionId: null,
+      title: "Plan",
+      preview: null,
+      updatedAt: null,
+      status: "idle" as const,
+      unread: false,
+    };
+    const link = { connected: true, closed: false };
+    return chatRows(task, transcript, "Ada", 0, link, undefined, {
+      writes: true,
+      on: "Garden Mac",
+      machines,
+    }).find((row): row is TurnErrorRow => row.kind === "turn-error")?.reason;
+  };
+
+  it("#5230: a run on another computer names that one, or the other computer once it's gone from the list", () => {
+    expect(reason("not-found", "shed-mini")).toBe("The agent program isn't on Shed mini.");
+    expect(reason("not-signed-in", "shed-mini")).toBe(
+      "The agent program isn't signed in on Shed mini.",
+    );
+    expect(reason("not-found", "shed-mini", [])).toBe(
+      "The agent program isn't on the other computer.",
+    );
+  });
+
+  it("#5230: a run on the engine's own computer still names that one", () => {
+    expect(reason("not-found")).toBe("The agent program isn't on Garden Mac.");
+    expect(reason("not-signed-in")).toBe("The agent program isn't signed in on Garden Mac.");
   });
 });

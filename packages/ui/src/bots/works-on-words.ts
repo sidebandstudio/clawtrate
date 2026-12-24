@@ -64,6 +64,15 @@ export function awayMachine(
   return found?.connected === false ? found : undefined;
 }
 
+/**
+ * The computer a run's agent was missing or signed out on (`RunError.worksOn`), as its card names
+ * it: by its name in the list, or as the other computer once the list no longer has it.
+ */
+export const ranOnComputer = (
+  machines: readonly Pick<WorkMachine, "id" | "name">[] | undefined,
+  id: string,
+): string => machines?.find((each) => each.id === id)?.name ?? "the other computer";
+
 export function waitingComputer(
   machines: readonly WorkMachine[] | undefined,
   id: string | undefined,
