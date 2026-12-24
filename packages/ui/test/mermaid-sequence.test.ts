@@ -357,6 +357,95 @@ describe("a sequence diagram's source", () => {
     expect(answer.svg).not.toContain("forest");
   });
 
+  it("#1580: a title inside another key of the front matter is not the diagram's", () => {
+    const label = (front: string) => {
+      const answer = drawDiagram(`---\n${front}\n---\nsequenceDiagram\nA->>B: hi`, {}, measure);
+      return answer.drawn && answer.label;
+    };
+    expect(label("config:\n  title: Not this\ntitle: Nightly deploy")).toContain("Nightly deploy");
+    expect(label("config:\n  title: Not this")).not.toContain("Not this");
+  });
+
+  it("#1582: a character written as its code is that character, and its semicolon ends no statement", () => {
+    const messages = (source: string) =>
+      parseSequence(`sequenceDiagram\n${source}`).items.map((each) =>
+        each.kind === "message" ? each.text.join("|") : each.kind,
+      );
+    expect(messages("A->>B: wait#59; then #quot;go#quot;; B->>A: ok")).toEqual([
+      'wait; then "go"',
+      "ok",
+    ]);
+    // A `#` that starts no code is text, and the semicolon after it ends the statement.
+    expect(messages("A->>B: see #7; B->>A: ok")).toEqual(["see #7", "ok"]);
+    // Past the first 65,536 too; a code that is no character's stays as it is written.
+    expect(messages("A->>B: ship #128640;")).toEqual(["ship \u{1F680}"]);
+    expect(messages("A->>B: #55357; #9999999; #000;")).toEqual(["#55357; #9999999; #000;"]);
+  });
+
+  it("#1580: a message to itself with heads at both ends draws both", () => {
+    const heads = (arrow: string) => {
+      const answer = drawDiagram(`sequenceDiagram\nA${arrow}A: again`, {}, measure);
+      return answer.drawn && answer.svg.match(/<polygon /g)?.length;
+    };
+    expect(heads("->>")).toBe(1);
+    expect(heads("<<->>")).toBe(2);
+  });
+
+  it("#1580: a message to itself has its number's badge past the head at its start, and before its bend", () => {
+    for (const [arrow, number, past] of [
+      ["<<->>", 1, 9],
+      ["<<->>", 999999, 9],
+      ["->>", 999999, 0],
+    ] as const) {
+      const source = `sequenceDiagram\nautonumber ${number}\nA${arrow}A: again`;
+      const answer = drawDiagram(source, {}, measure);
+      if (!answer.drawn) throw new Error("drawn");
+      const [x, , bend] = /<polyline points="([\d.]+),([\d.]+) ([\d.]+),/
+        .exec(answer.svg)!
+        .slice(1)
+        .map(Number);
+      const badge = /<rect x="([\d.]+)" y="[\d.]+" width="([\d.]+)" height="18" rx="9"/.exec(
+        answer.svg,
+      )!;
+      const [left, width] = [Number(badge[1]), Number(badge[2])];
+      expect(left, `${arrow} ${number}`).toBeGreaterThan(x! + past);
+      expect(left + width, `${arrow} ${number}`).toBeLessThan(bend!);
+      expect(bend!).toBeLessThan(answer.width);
+    }
+  });
+
+  it("#1582: a number's badge is at the end its message starts from, past the head there if it has one", () => {
+    for (const [message, past] of [
+      ["A->>B", 0],
+      ["B->>A", 0],
+      ["A<<->>B", 9],
+      ["B<<->>A", 9],
+    ] as const) {
+      const source = `sequenceDiagram\nautonumber\nparticipant A\nparticipant B\n${message}: hi`;
+      const answer = drawDiagram(source, {}, measure);
+      if (!answer.drawn) throw new Error("drawn");
+      const { x1, x2 } = layoutSequence(parseSequence(source), measure).messages[0]!;
+      const badge = /<rect x="([\d.]+)" y="[\d.]+" width="([\d.]+)" height="18" rx="9"/
+        .exec(answer.svg)!
+        .slice(1)
+        .map(Number);
+      const middle = badge[0]! + badge[1]! / 2;
+      expect(Math.abs(middle - x1) - badge[1]! / 2, message).toBeGreaterThan(past);
+      expect(Math.abs(middle - x1), message).toBeLessThan(Math.abs(middle - x2));
+    }
+  });
+
+  it("#1580: a block's frame holds an activation written on its own line", () => {
+    const layout = layoutSequence(
+      parseSequence(
+        "sequenceDiagram\nparticipant A\nparticipant B\nparticipant C\nloop Wait\nA->>B: ask\nactivate C\ndeactivate C\nend",
+      ),
+      measure,
+    );
+    const [frame] = layout.frames;
+    expect(frame!.x + frame!.w).toBeGreaterThan(layout.activations[0]!.x + 10);
+  });
+
   it("F-639: activations start on the arrow that starts them, and stacked past the bound are refused so no arrow turns around", () => {
     const started = layoutSequence(
       parseSequence("sequenceDiagram\nA->>+B: call\nB-->>-A: done"),
@@ -740,6 +829,42 @@ describe("a diagram drawn in a worker", () => {
     };
     return worker;
   };
+
+  it("#1580: four are drawn at once over the whole window; the next starts, with its whole time, as one ends", async () => {
+    vi.useFakeTimers();
+    const made: Array<OfficeWorker<DiagramAnswer>> = [];
+    const make = () => {
+      const worker: OfficeWorker<DiagramAnswer> = {
+        onmessage: null,
+        onmessageerror: null,
+        onerror: null,
+        postMessage: () => {},
+        terminate: () => {},
+      };
+      made.push(worker);
+      return worker;
+    };
+    const colours = JSON.stringify(FALLBACK_COLOURS);
+    let wanted = true;
+    const all = Array.from({ length: 6 }, (_, at) =>
+      drawInWorker("sequenceDiagram\nA->>B: hi", colours, () => at !== 4 || wanted, make),
+    );
+    expect(made).toHaveLength(4);
+    // One no longer wanted gives its turn on without a worker.
+    wanted = false;
+    await vi.advanceTimersByTimeAsync(2_000);
+    made[0]!.onmessage!({ data: { ok: false } } as MessageEvent<{ ok: boolean }>);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(made).toHaveLength(5);
+    // The others pass their deadline; the last still has two seconds of its own.
+    await vi.advanceTimersByTimeAsync(1_500);
+    let settled = false;
+    void all[5]!.then(() => (settled = true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await all[5]).toEqual({ status: "refused", why: MERMAID_WORDS.why.deadline });
+  });
 
   it("F-639: one that never answers is ended at its deadline, and the block shows its source and why", async () => {
     vi.useFakeTimers();

@@ -11,7 +11,9 @@ import {
 } from "@clawtrate/core";
 import {
   circle,
+  CODE,
   type Colours,
+  decoded,
   LINE_HEIGHT,
   line,
   type Measure,
@@ -64,7 +66,7 @@ const labelOf = (raw: string): string[] =>
   raw
     .trim()
     .split(/<br\s*\/?>/i)
-    .map((part) => part.trim());
+    .map((part) => decoded(part.trim()));
 
 const NAME = String.raw`[\p{L}\p{N}_.]`;
 const ID = `${NAME}+`;
@@ -96,6 +98,9 @@ const keyword = (...words: string[]) =>
   words.map((word) => word.replace(/[a-z]/g, (each) => `[${each}${each.toUpperCase()}]`)).join("|");
 const BLOCK = new RegExp(`^(${keyword("loop", "alt", "opt", "par")})(?!${NAME})\\s*(.*)$`, "u");
 const SECTION = new RegExp(`^(${keyword("else", "and")})(?!${NAME})\\s*(.*)$`, "u");
+
+/** What ends a statement: a semicolon, but not the one that ends a character's code (`#59;`). */
+const ENDS = new RegExp(`(?<!${CODE});`);
 
 /** Read a sequence diagram's source, its first statement `sequenceDiagram`. */
 export function parseSequence(source: string): Sequence {
@@ -130,7 +135,7 @@ export function parseSequence(source: string): Sequence {
   const statements = lines.flatMap((each, at) =>
     each.trim().startsWith("%%")
       ? []
-      : each.split(";").map((part) => ({ statement: part.trim(), number: at + 1 })),
+      : each.split(ENDS).map((part) => ({ statement: part.trim(), number: at + 1 })),
   );
   for (const { statement, number } of statements) {
     if (statement === "") continue;
@@ -231,6 +236,10 @@ const ACTIVATION_WIDTH = 10;
 const FRAME_PAD = 10;
 const FRAME_STEP = 8;
 const NUMBER_RADIUS = 9;
+/** How far along its arrow a number's badge starts: past the head there, if there is one. */
+const badgeAfter = (arrow: Arrow) => (arrow.both && arrow.head !== "none" ? 11 : 2);
+/** How far out a message to oneself goes: its number's badge ends before the bend. */
+const loopOf = (arrow: Arrow, badgeW: number) => Math.max(34, badgeAfter(arrow) + badgeW + 5);
 /** The room a person's figure takes above its name. */
 const ACTOR_FIGURE = 30;
 
@@ -290,6 +299,7 @@ function touched(items: Item[], into: Set<number>): Set<number> {
     else if (item.kind === "note") for (let at = item.from; at <= item.to; at += 1) into.add(at);
     else if (item.kind === "block")
       for (const section of item.sections) touched(section.items, into);
+    else into.add(item.who);
   }
   return into;
 }
@@ -337,13 +347,17 @@ export function layoutSequence(sequence: Sequence, measure: Measure): SequenceLa
     number === null
       ? 0
       : Math.max(2 * NUMBER_RADIUS, Math.ceil((measure(String(number)) * 11) / 14) + 10);
-  const numberRoom = (item: { number: number | null }) =>
-    item.number === null ? 0 : badgeOf(item.number) + 4;
+  const numberRoom = (item: { number: number | null; arrow: Arrow }) =>
+    item.number === null ? 0 : badgeOf(item.number) + badgeAfter(item.arrow) + 2;
   const walk = (items: Item[]) => {
     for (const item of items) {
       if (item.kind === "message") {
         const w = widest(item.text, measure) + numberRoom(item);
-        if (item.from === item.to) needRight(item.from, w + 2 * PAD + 30);
+        if (item.from === item.to)
+          needRight(
+            item.from,
+            Math.max(w + 2 * PAD + 30, loopOf(item.arrow, badgeOf(item.number)) + PAD),
+          );
         else needSpan(Math.min(item.from, item.to), Math.max(item.from, item.to), w + 4 * PAD);
       } else if (item.kind === "note") {
         const w = widest(item.text, measure) + 2 * PAD;
@@ -440,7 +454,7 @@ export function layoutSequence(sequence: Sequence, measure: Measure): SequenceLa
             badgeW: badgeOf(item.number),
             within: within(),
           });
-          holds(x, Math.max(x + 34, labelX + w));
+          holds(x, Math.max(x + loopOf(item.arrow, badgeOf(item.number)), labelX + w));
           y = arrowY + 20 + GAP / 2;
         } else {
           const arrowY = y + textH + 6;
@@ -575,7 +589,7 @@ export function layoutSequence(sequence: Sequence, measure: Measure): SequenceLa
     ...layout.frames.map((each) => each.x + each.w),
     ...layout.messages.map((each) =>
       each.self
-        ? Math.max(each.x1 + 34, each.label.x + each.label.w)
+        ? Math.max(each.x1 + loopOf(each.arrow, each.badgeW), each.label.x + each.label.w)
         : Math.max(each.x1, each.x2, each.label.x + each.label.w / 2),
     ),
   ];
@@ -710,14 +724,16 @@ export function drawSequence(layout: SequenceLayout, colours: Colours, label: st
     const dash = message.arrow.dotted ? { "stroke-dasharray": "5 4" } : {};
     if (message.self) {
       const x = message.x1;
+      const bend = x + loopOf(message.arrow, message.badgeW);
       const points: Array<[number, number]> = [
         [x, message.y],
-        [x + 34, message.y],
-        [x + 34, message.y + 20],
+        [bend, message.y],
+        [bend, message.y + 20],
         [x, message.y + 20],
       ];
       parts.push(polyline(points, { ...stroke, ...dash }));
-      parts.push(head(x, message.y + 20, x + 34, message.y + 20, message.arrow.head, colours.line));
+      for (const y of message.arrow.both ? [message.y, message.y + 20] : [message.y + 20])
+        parts.push(head(x, y, bend, y, message.arrow.head, colours.line));
     } else {
       parts.push(
         line({ x1: message.x1, y1: message.y, x2: message.x2, y2: message.y, ...stroke, ...dash }),
@@ -745,11 +761,11 @@ export function drawSequence(layout: SequenceLayout, colours: Colours, label: st
       }),
     );
     if (message.number !== null) {
-      // On the arrow, at its start, as wide as its digits: clear of its text above.
+      // On the arrow, at its start, as wide as its digits: clear of its text above, and of the
+      // head there when it has one at each end.
       const half = message.badgeW / 2;
-      const cx = message.self
-        ? message.x1 + half + 2
-        : message.x1 + (message.x2 > message.x1 ? 1 : -1) * (half + 2);
+      const along = badgeAfter(message.arrow) + half;
+      const cx = message.x1 + (message.self || message.x2 > message.x1 ? along : -along);
       const cy = message.y;
       parts.push(
         rect({

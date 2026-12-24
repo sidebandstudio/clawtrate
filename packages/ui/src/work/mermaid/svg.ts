@@ -89,7 +89,8 @@ const allowed = (code: number) =>
   code === 0x09 ||
   code === 0x0a ||
   code === 0x0d ||
-  (code >= 0x20 && code !== 0xfffe && code !== 0xffff);
+  (code >= 0x20 && code < 0xd800) ||
+  (code >= 0xe000 && code <= 0x10ffff && code !== 0xfffe && code !== 0xffff);
 
 /** Text as SVG character data or an attribute value: nothing in it is markup. */
 export function escapeText(text: string): string {
@@ -102,6 +103,18 @@ export function escapeText(text: string): string {
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 }
+
+const NAMED: Record<string, string> = { quot: '"', amp: "&", lt: "<", gt: ">" };
+/** A character written as its code in a label (`#59;`, `#quot;`), without its semicolon. */
+export const CODE = "#(?:3[2-9]|[4-9]\\d|\\d{3,}|quot|amp|lt|gt)";
+
+/** A label's text, each character written as its code read as that character: a code that is no
+ * character's stays as it is written. */
+export const decoded = (label: string): string =>
+  label.replace(new RegExp(`${CODE};`, "g"), (code) => {
+    const name = code.slice(1, -1);
+    return NAMED[name] ?? (allowed(Number(name)) ? String.fromCodePoint(Number(name)) : code);
+  });
 
 /** A number written for SVG: rounded to a tenth, never `NaN` or an infinity. */
 export const n = (value: number): string =>
