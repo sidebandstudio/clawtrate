@@ -20,6 +20,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { shownComputer as nameBeside } from "@clawtrate/engine/computer-name";
+import { PEOPLE } from "@clawtrate/engine/people";
 import {
   ENGINE_PROTOCOL,
   isDeviceName,
@@ -201,6 +202,8 @@ export type EngineClientOptions = {
    * lets them answer it. An app says so for itself: without it nothing says that anything waits.
    */
   showsServiceWaits?: boolean;
+  /** Whether the app has the people of a shared engine: `PEOPLE`, and only a test says otherwise. */
+  people?: boolean;
   /**
    * The app shows the code that marks this device as the owner's own (`device.owner.ask`). An app
    * says so for itself, as `markCode`.
@@ -463,6 +466,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsDrafts = false,
     readsProgress = false,
     showsServiceWaits = false,
+    people = PEOPLE,
     showsMarkCode = false,
     holdsQueued = false,
     liveness = false,
@@ -852,7 +856,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const nobody = pair !== null && frame.nobody === true;
         connection({
           status: "error",
-          error: refusal(frame.reason, as),
+          error: refusal(frame.reason, as, frame.removed === true),
           retryAt: null,
           ...(nobody && { join: { expiresAt: clock.now(), ended: "nobody" as const } }),
         });
@@ -886,6 +890,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                   read,
                   pictures.urlOf,
                   showsServiceWaits,
+                  people,
                 ),
                 frame,
                 read,

@@ -70,6 +70,8 @@ export type ConnectionError = {
   hint: string | null;
   /** For `PROTOCOL_MISMATCH`: the protocol the gateway speaks, and the one this client speaks. */
   protocol?: { gateway: number | null; client: number };
+  /** For `DEVICE_SESSION_ENDED`: the person this device is was removed there. */
+  removed?: boolean;
 };
 
 export type ScopeUpgradeStatus =
@@ -2314,6 +2316,11 @@ export type ClawtrateState = {
   engineWork?: EngineWork;
   /** To a connection that may change settings, on an engine where a device waits: those waiting. */
   joining?: Joining;
+  /**
+   * On an engine whose people this device may read (`listPeople`): another number says the list may
+   * read otherwise now. Absent anywhere else, and Settings then has no People.
+   */
+  people?: number;
   /** On the desktop app: a bot on another computer asks for a change to its computers. */
   computerAsks?: ComputerAsks;
   /** On the engine, to its owner alone: the Google accounts and what each bot may do on them. */

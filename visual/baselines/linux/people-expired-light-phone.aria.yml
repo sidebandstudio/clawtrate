@@ -1,0 +1,15 @@
+- status
+- region "People":
+  - button "Back to settings"
+  - heading "People" [level=3]
+  - text: You Owner Studio Mac, Ana's iPhone Sam Member Sam's iPhone
+  - button "Add a device for Sam": Add a device
+  - button "More for Sam"
+  - button "Invite someone": Invite someone They can use your bots, with their own code.
+  - status
+- status
+- dialog "Mia's code":
+  - heading "Mia's code" [level=2]
+  - button "Close"
+  - status: This code has expired.
+  - button "Make a new code"

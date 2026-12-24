@@ -808,7 +808,7 @@ it("#3617: Settings and its search list Usage and Allowed without asking for who
         state,
       );
     const list = /<nav[\s\S]*?<\/nav>/.exec(draw(null))![0];
-    const shown = { access: false, computerUse: false, teams: false, skills: false };
+    const shown = { access: false, computerUse: false, teams: false, skills: false, people: false };
     const found = settingEntries(true, {
       ...{ ...shown, notifications: false, voice: false },
       runsBots: runsBots(state),

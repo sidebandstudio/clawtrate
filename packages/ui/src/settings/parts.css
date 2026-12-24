@@ -181,6 +181,15 @@ button.sp-row:hover {
   background: var(--bg-hover);
 }
 
+button.sp-row[data-open][aria-disabled="true"] {
+  background: none;
+  cursor: default;
+}
+
+button.sp-row[data-open][aria-disabled="true"] > * {
+  opacity: 0.5;
+}
+
 button.sp-row:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -3px;

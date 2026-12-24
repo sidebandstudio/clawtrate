@@ -1,0 +1,37 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "People"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, connecting to this Mac."
+  - button "Settings"
+- separator "Sidebar width"
+- region "People":
+  - heading "People" [level=3]
+  - text: You Owner Studio Mac, Ana's iPhone Sam Member Sam's iPhone
+  - button "Add a device for Sam" [disabled]: Add a device
+  - button "More for Sam" [disabled]
+  - button "Invite someone" [disabled]: Invite someone They can use your bots, with their own code.
+  - status
+- status

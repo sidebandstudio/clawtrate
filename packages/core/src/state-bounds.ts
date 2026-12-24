@@ -1584,6 +1584,7 @@ const connectionError = object<ConnectionError>()({
   message: text(MAX_MESSAGE_LINE_CHARS),
   hint: text(MAX_MESSAGE_LINE_CHARS),
   protocol: object<NonNullable<ConnectionError["protocol"]>>()({ gateway: NUMBER, client: NUMBER }),
+  removed: FLAG,
 });
 const upgrade = object<ScopeUpgradeState>()({
   status: ENUM,
@@ -2785,6 +2786,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     chats: object<EngineImport["chats"]>()({ done: NUMBER, total: NUMBER }),
     messages: object<EngineImport["messages"]>()({ done: NUMBER }),
   }),
+  people: NUMBER,
   joining: object<Joining>()({
     letIn: FLAG,
     requests: list(

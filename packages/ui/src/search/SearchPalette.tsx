@@ -268,6 +268,7 @@ const PAGE_AT: typeof FOUND_AT = [
   ["show microphone", "voice", "dictate-switch"],
   ["plan limits", "usage", null],
   ["by bot", "usage", null],
+  ["invite someone", "people", "invite-someone"],
   ["connected apps", "access", null],
   ["let bots use this Mac", "computer-use", null],
   ["bots on this Mac", "computer-use", null],
@@ -324,6 +325,7 @@ export function settingRow(
 }
 
 const NONE_SHOWN: SettingsShown = {
+  people: false,
   access: false,
   computerUse: false,
   teams: false,
@@ -1272,6 +1274,7 @@ export function SearchPalette({
     const settingRows: Row[] = settingEntries(
       engineHere,
       {
+        people: state.people !== undefined,
         access:
           t3CodeShown ||
           connectionsListed(
@@ -1588,6 +1591,7 @@ export function SearchPalette({
     listedBotsNow,
     state.discovery,
     state.connection.engine,
+    state.people,
     state.connection.google,
     state.connection.botTeams,
     state.connection.library,

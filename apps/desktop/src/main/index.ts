@@ -152,6 +152,7 @@ import {
 } from "./background-engine-commands.ts";
 import type { ThisMac } from "../host/this-mac.ts";
 import { answerPairedDeviceCommand, isPairedDeviceCommand } from "./paired-device-commands.ts";
+import { answerPersonCodeCommand, isPersonCodeCommand } from "./person-code-commands.ts";
 import { answerOwnMarkCommand, isOwnMarkCommand } from "./own-mark-commands.ts";
 import { terminalFiles } from "./open-terminal.ts";
 import { pairedDevicesHost } from "../host/paired-devices.ts";
@@ -1534,6 +1535,9 @@ async function startInterface(): Promise<void> {
     // A device let in to the engine in use, renamed or removed: the same guard, on the list read.
     if (isPairedDeviceCommand(command))
       return answerPairedDeviceCommand(command, pairedDevices, stillAppPage(event));
+    // A code for a person of the engine in use: the same guard.
+    if (isPersonCodeCommand(command))
+      return answerPersonCodeCommand(command, devicesInUse(), stillAppPage(event));
     // This app's own device there, marked as the person's own: the same guard.
     if (isOwnMarkCommand(command))
       return answerOwnMarkCommand(command, ownMark, stillAppPage(event));

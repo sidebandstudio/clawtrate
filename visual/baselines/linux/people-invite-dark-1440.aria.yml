@@ -1,0 +1,54 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "People"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "People":
+  - heading "People" [level=3]
+  - button "Invite someone": Invite someone They can use your bots, with their own code.
+  - status
+- status
+- dialog "Invite someone":
+  - heading "Invite someone" [level=2]
+  - button "Close"
+  - text: Their name
+  - textbox "Their name"
+  - text: Your name, as others see it
+  - textbox "Your name, as others see it"
+  - radiogroup "What they can do":
+    - radio "Member" [checked]
+    - text: Member Can chat with bots on Claude Code. Can't allow changes.
+    - radio "Manager"
+    - text: Manager Can also allow changes, and set up bots and routines.
+    - radio "Owner"
+    - text: Owner Can also manage people, subscriptions and this computer.
+  - paragraph: They can read every bot, chat and file here, and ask a bot for anything it can read.
+  - paragraph: Your connected accounts don't work in chats they write in.
+  - paragraph:
+    - text: 2 devices here aren't marked as yours. Once someone joins, they can read but not write.
+    - button "Mark them in Computers"
+  - button "Make a code"

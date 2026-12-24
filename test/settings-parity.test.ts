@@ -13,6 +13,7 @@ import { isOtherComputerCommand } from "../apps/desktop/src/main/other-computer-
 import { isPhoneWifiCommand } from "../apps/desktop/src/main/phone-wifi-commands.ts";
 import { isOwnMarkCommand } from "../apps/desktop/src/main/own-mark-commands.ts";
 import { isPairedDeviceCommand } from "../apps/desktop/src/main/paired-device-commands.ts";
+import { isPersonCodeCommand } from "../apps/desktop/src/main/person-code-commands.ts";
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import { ANSWERED } from "../packages/engine-client/src/session.ts";
 import { rememberTool, replaceMemoryTool } from "../packages/engine/src/tools/memory.ts";
@@ -494,8 +495,11 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
       "ownMarkTerminal",
       "pairedDeviceMark",
     ]);
+    // A code for a person: whoever invites someone gives it to them, never a bot.
+    const invites = parity.person.filter(is(isPersonCodeCommand));
+    expect(invites).toEqual(["personCode"]);
     for (const action of parity.person) {
-      if ([...computers, ...keys, ...marks].includes(action)) continue;
+      if ([...computers, ...keys, ...marks, ...invites].includes(action)) continue;
       expect(
         action in ANSWERED || is(isBackgroundEngineCommand)(action) || is(isGoogleCommand)(action),
         action,
