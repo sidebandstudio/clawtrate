@@ -583,7 +583,39 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           await expect(ended).toHaveCount(1);
           await expect(section.getByRole("alert")).toHaveCount(0);
           await expect(section).not.toContainText("Nothing was linked.");
+          // By bot there is no such row.
+          await page.getByRole("radio", { name: "By bot" }).click();
+          await expect(ended).toHaveCount(1);
+          await page.getByRole("radio", { name: "By app" }).click();
+          await expect(ended).toHaveCount(1);
         }
+      });
+
+      test("#5428: once a link is unlinked, nothing says how one ended before that", async ({
+        page,
+      }) => {
+        await connections(page, "mention", theme, { says: "not" });
+        const section = page.getByRole("region", { name: "Connections" });
+        const ended = section.getByText("Couldn't link. Nothing changed.");
+        await page
+          .getByTestId("link-confirm")
+          .getByRole("button", { name: "Link", exact: true })
+          .click();
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await page
+          .getByRole("button", { name: "Unlink, Your direct messages with Clawtrate" })
+          .click();
+        await page
+          .getByTestId("confirm")
+          .getByRole("button", { name: "Unlink", exact: true })
+          .click();
+        await expect(page.getByTestId("service-slack")).toContainText(
+          "Unlinked. Linking again starts over.",
+        );
+        await expect(ended).toHaveCount(0);
+        await page.getByRole("button", { name: "Back to Connections" }).click();
+        await settle(page);
+        await expect(ended).toHaveCount(0);
       });
 
       test("#5428: a refusal that says why a link couldn't be made stays beside that it wasn't", async ({

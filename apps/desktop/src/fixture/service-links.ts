@@ -544,7 +544,11 @@ export function servicesCommand(
       put({ reachable: true });
       return Promise.resolve();
     case "unlinkService":
-      put({ links: links.links.filter((each) => each.id !== command.linkId), linking: null });
+      put({
+        links: links.links.filter((each) => each.id !== command.linkId),
+        // How one ended stays until another starts, as in the engine.
+        linking: links.linking?.step === "ended" ? links.linking : null,
+      });
       return Promise.resolve();
     default:
       return undefined;

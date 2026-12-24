@@ -210,8 +210,11 @@ export function useServiceLinks({
   /** On the list, a row for each of `places`. */
   rows: ReactNode;
   places: readonly ServicePlace[];
-  /** Under the list, what a press on a card was refused with. */
-  refused: ReactNode;
+  /**
+   * Under the list, what a press on a card was refused with, or that nothing could be linked where no
+   * row says it. `listed`: the list shows `rows`.
+   */
+  refused: (listed: boolean) => ReactNode;
   /** Over the list, the step of linking that asks something, or how it ended. */
   card: ReactNode;
   apps: readonly ServiceApp[];
@@ -396,7 +399,7 @@ export function useServiceLinks({
   }, [turnOnAt]);
 
   if (!links || offered.length === 0)
-    return { rows: null, places: [], refused: null, card: null, apps: [], page: null };
+    return { rows: null, places: [], refused: () => null, card: null, apps: [], page: null };
 
   const go = (next: ServicePage | null) => {
     const from = page && !next ? `[data-page="${CSS.escape(connectionPage(rowKey(page)))}"]` : null;
@@ -584,19 +587,19 @@ export function useServiceLinks({
   });
 
   // A card over the page says itself what it was refused with.
-  const answerLine = answer && !dialog && (
+  const answerLine = answer && !doubled && !dialog && (
     <p className="cx-line cx-answer" role="alert">
       {answer}
     </p>
   );
 
-  // A service with no row on the list has nowhere else there to say that it couldn't be linked.
-  const failed =
-    ended?.why === "refused" && !groups.some((group) => group.service === ended.service);
-  const listLine =
-    answerLine || (failed && endedWords && <p className="cx-line cx-answer">{endedWords}</p>);
+  const refused = (listed: boolean) => {
+    const onRow = listed && groups.some((group) => group.service === ended?.service);
+    if (answerLine || ended?.why !== "refused" || !endedWords || onRow) return answerLine;
+    return <p className="cx-line cx-answer">{endedWords}</p>;
+  };
 
-  if (!shownService) return { rows, places, refused: listLine, card: dialog, apps, page: null };
+  if (!shownService) return { rows, places, refused, card: dialog, apps, page: null };
 
   const { service } = shownService;
   // A page opened before anything was linked shows the first link made there.
@@ -674,7 +677,7 @@ export function useServiceLinks({
     return {
       rows,
       places,
-      refused: null,
+      refused: () => null,
       card: null,
       apps,
       page: {
@@ -992,6 +995,8 @@ export function useServiceLinks({
       answered();
       // The button pressed went with its row.
       if (past) landOnTitle();
+      // How a linking ended before this is no news any more.
+      if (done && step === null) setSawOn(null);
       if (!done || !last) return;
       if (!elsewhere && !past) setUnlinked(service);
       // Only from the page it was asked on: to the offer to link again, or, with another
@@ -1003,7 +1008,7 @@ export function useServiceLinks({
   return {
     rows,
     places,
-    refused: null,
+    refused: () => null,
     card: null,
     apps,
     page: {
