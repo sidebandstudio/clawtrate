@@ -20,6 +20,7 @@ import {
   contentPhase,
   firstPhase,
   readArtifact,
+  undrawnPhase,
   type ArtifactPhase,
 } from "../src/work/ArtifactReader.tsx";
 import {
@@ -27,6 +28,7 @@ import {
   bodyOf,
   bytesAddress,
   looksLikeSvg,
+  playedType,
   typeWords,
 } from "../src/work/artifact.ts";
 import { formatJson } from "../src/work/json.ts";
@@ -232,6 +234,10 @@ describe("#1370: a JSON file in the pane", () => {
     expect(words(render(phase, json))).toContain(
       `This preview shows the first 262,144 of ${text.length.toLocaleString("en-US")} characters`,
     );
+    // And why it isn't laid out (#1539).
+    expect(words(render(phase, json))).toContain(
+      "This file is shown as its source: it has more than 262,144 characters, which is more than the preview lays out.",
+    );
   });
 
   it("#1370: a text cut where its first part happens to be JSON is still not laid out: the rest is unknown", () => {
@@ -291,9 +297,46 @@ describe("#1370: an SVG is a picture drawn only through an <img>", () => {
     expect(looksLikeSvg("<html><svg/></html>")).toBe(false);
     expect(bodyOf("route-map.svg", "image/svg+xml", bytes(hostile))).toBe("svg");
     expect(bodyOf("route-map.svg", null, bytes(hostile))).toBe("svg");
-    expect(bodyOf("route-map.svg", "image/svg+xml", bytes("<html></html>"))).toBe("none");
+    expect(bodyOf("route-map.svg", "image/svg+xml", bytes("<html></html>"))).toBe("code");
     expect(bodyOf("route-map.svg", "image/svg+xml", new Uint8Array([0x89, 0x50]))).toBe("none");
     expect(typeWords("route-map.svg", null)).toBe("Picture");
+  });
+
+  it("#1557: a drawing whose elements carry a namespace's prefix is drawn", () => {
+    const prefixed = '<?xml version="1.0"?>\n<svg:svg xmlns:svg="http://www.w3.org/2000/svg"/>';
+    expect(bodyOf("route-map.svg", "image/svg+xml", bytes(prefixed))).toBe("svg");
+    expect(bodyOf("route-map.svg", null, bytes("<svgx:page/>"))).toBe("code");
+  });
+
+  it("#1459: a drawing after a doctype with its own entities, or a comment of any length, is drawn", () => {
+    const drawing = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+    const entities = '<!DOCTYPE svg [\n  <!ENTITY sand "#e8d9a8">\n  <!ENTITY sea "#3e8fb0">\n]>\n';
+    const comment = `<!-- ${"made by hand > traced twice ".repeat(400)}-->\n`;
+    for (const before of [entities, comment, `<?xml version="1.0"?>\n${comment}${entities}`])
+      expect(bodyOf("route-map.svg", "image/svg+xml", bytes(before + drawing))).toBe("svg");
+    // Text after either that is no drawing is still none.
+    expect(looksLikeSvg(`${entities}${comment}<html><svg/></html>`)).toBe(false);
+    expect(looksLikeSvg(`<!-- never closed ${drawing}`)).toBe(false);
+  });
+
+  it("#1459: a drawing that can't be drawn shows its text under a line that says so", () => {
+    const drawn = contentPhase(svg, "image/svg+xml", bytes(hostile));
+    const broken = contentPhase(svg, "image/svg+xml", bytes("<p>no drawing</p>"));
+    for (const [phase, text] of [
+      [undrawnPhase(drawn), hostile],
+      [broken, "<p>no drawing</p>"],
+    ] as const) {
+      expect(content(phase).text).toBe(text);
+      const html = render(phase, svg);
+      expect(words(html)).toContain(ARTIFACT_WORDS.pictureNotDrawn);
+      expect(words(html)).toContain(text.split("\n")[0]);
+      expect(html).not.toMatch(/<img [^>]*data:image/);
+      expect(html).toContain('aria-label="Copy the text of route-map.svg"');
+    }
+    // A photo has no text to show.
+    const photo = undrawnPhase({ ...content(drawn), body: "picture" });
+    expect(content(photo).body).toBe("none");
+    expect(words(render(photo, svg))).toContain(ARTIFACT_WORDS.pictureNotDrawn);
   });
 
   it("#1370: the picture's address is a data: address made from the bytes held here, and its markup never joins the app's document", () => {
@@ -342,6 +385,25 @@ describe("#1370 F-117: a recording and a video play in the pane", () => {
       expect(html).toContain('aria-label="Playback speed, 1×"');
       expect(html).toContain(`aria-label="Save ${f.name}"`);
     }
+  });
+
+  it("#1557: a recording that came with no type of its own is played as what its bytes are", () => {
+    const start = (text: string) => new Uint8Array([...bytes(text), 0, 0, 0, 0]);
+    for (const [kind, type, data, played] of [
+      ["audio", null, start("ID3"), "audio/mpeg"],
+      ["audio", "application/octet-stream", start("RIFF"), "audio/wav"],
+      ["audio", null, start("fLaC"), "audio/flac"],
+      ["video", null, start("OggS"), "video/ogg"],
+      ["audio", null, new Uint8Array([0xff, 0xfb, 0x90, 0]), "audio/mpeg"],
+      ["audio", null, new Uint8Array([0xff, 0xf1, 0x50, 0]), "audio/aac"],
+      ["video", null, new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]), "video/webm"],
+      ["video", "", start("\u0000\u0000\u0000\u0018ftypisom"), "video/mp4"],
+      // One that says what it is stays, its parameters aside.
+      ["audio", "Audio/Ogg; codecs=opus", start("OggS"), "audio/ogg"],
+    ] as const)
+      expect(playedType(kind, type, data)).toBe(played);
+    const html = render(contentPhase(file("note.mp3", null), null, start("ID3")), voice);
+    expect(html).toContain('src="data:audio/mpeg;base64,');
   });
 
   it("F-117: the speeds are 0.5× to 2×, one radio each, the one playing checked", () => {

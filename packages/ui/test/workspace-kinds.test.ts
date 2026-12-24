@@ -4,13 +4,19 @@
 // content only.
 
 import { readFileSync } from "node:fs";
-import { MAX_JSON_NESTING } from "@clawtrate/core";
+import { MAX_JSON_NESTING, MAX_PREVIEW_LINES } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ARTIFACT_WORDS } from "../src/work/artifact.ts";
 import type { Shown } from "../src/work/content.ts";
-import { drawnKind, hasPreview, kindScope, WorkspaceKind } from "../src/work/WorkspaceKind.tsx";
+import {
+  drawnKind,
+  hasPreview,
+  kindScope,
+  sourceWhy,
+  WorkspaceKind,
+} from "../src/work/WorkspaceKind.tsx";
 
 const shown = (name: string, mimeType: string, text: string): Shown => {
   const data = new TextEncoder().encode(text);
@@ -36,7 +42,13 @@ const drawn = (name: string, mimeType: string, text: string) => {
 
 const render = (name: string, mimeType: string, text: string, view = "preview") =>
   renderToStaticMarkup(
-    createElement(WorkspaceKind, { phase: drawn(name, mimeType, text), name, view, wrap: false }),
+    createElement(WorkspaceKind, {
+      phase: drawn(name, mimeType, text),
+      name,
+      view,
+      wrap: false,
+      onCannotDraw: () => {},
+    }),
   );
 
 /** The text a person reads in `html`, tags gone and entities read. */
@@ -48,6 +60,22 @@ const words = (html: string) =>
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ")
     .trim();
+
+describe("a file opened from Files that shows its source where its kind has a preview", () => {
+  const why = (name: string, mimeType: string, text: string) =>
+    sourceWhy(name, shown(name, mimeType, text));
+
+  it("#1539: JSON too long to lay out, and a drawing that isn't one, say why; other text says nothing", () => {
+    const long = `[${Array.from({ length: MAX_PREVIEW_LINES + 1 }, () => "1").join(",\n")}]`;
+    expect(drawnKind("plan.json", shown("plan.json", "application/json", long))).toBeNull();
+    expect(why("plan.json", "application/json", long)).toBe(
+      "This file is shown as its source: it has more than 5,000 lines, which is more than the preview lays out.",
+    );
+    expect(why("map.svg", "text/plain", "<p>no drawing</p>")).toBe(ARTIFACT_WORDS.pictureNotDrawn);
+    expect(why("plan.json", "application/json", '{"trail": ')).toBeNull();
+    expect(why("notes.txt", "text/plain", long)).toBeNull();
+  });
+});
 
 const CSV = 'folder,gb,note\r\ntranscode cache,180,"Moved, ""old"""\r\nlogs,6,\r\n';
 const PLAN = JSON.stringify({ machine: "media-box", steps: [{ do: "move", gb: 180 }] });
