@@ -364,6 +364,15 @@ describe("a start that migrates", () => {
     expect(rowsAt(record)).toEqual(before);
   });
 
+  it("#4850: copies the record and notes its attempt on Windows too", () => {
+    const { home } = oldHome();
+    const opened = openForStart(home, { version: "2.0.0", now: 1 });
+    opened.db.close();
+    opened.lock.release();
+    expect(opened.mode).toBe("closed");
+    expect(readAttempt(home)).toMatchObject({ from: BEFORE, to: SCHEMA_VERSION, failures: 1 });
+  });
+
   it("opens a record with nothing to migrate at once, and marks it", async () => {
     const home = join(tempDir("held-"), "h");
     const engine = await startEngine(options(home, { clock: manualClock() }));
