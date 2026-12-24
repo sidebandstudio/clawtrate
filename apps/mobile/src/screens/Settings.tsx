@@ -137,7 +137,7 @@ import {
   type UpdatePress,
 } from "../presentation/engine-update.ts";
 import { Bar, Usage, USAGE_TITLE } from "./Usage.tsx";
-import { runsComputer } from "../../../../packages/ui/src/access.ts";
+import { OWNER_UPDATES, runsComputer } from "../../../../packages/ui/src/access.ts";
 import { BOT_SETTINGS_SECTIONS } from "../../../../packages/ui/src/bots/settings-sections.ts";
 import { noPlanLimits, planCard, PLAN_SECTION } from "../../../../packages/ui/src/usage/words.ts";
 import type { Panes } from "../presentation/panes.ts";
@@ -741,9 +741,11 @@ function GatewayDetails({
           engine &&
           !updateRow && (
             <Words style="footnote" color="text-muted" testID="engine-update-access">
-              {connection.status === "connected"
-                ? "This iPhone doesn't have permission to install updates."
-                : "Reconnect to check for updates."}
+              {connection.cantRunComputer === true
+                ? OWNER_UPDATES
+                : connection.status === "connected"
+                  ? "This iPhone doesn't have permission to install updates."
+                  : "Reconnect to check for updates."}
             </Words>
           )
         }

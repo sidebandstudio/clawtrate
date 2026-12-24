@@ -331,6 +331,19 @@ describe("F-046: on iPhone, a bot's profile", () => {
     expect(items()).toHaveLength(5);
   });
 
+  it("#3617: on iPhone, Runs on says what a bot runs on with nothing to press for a person kept from the engine's computer, and opens its sheet for one who runs it", async () => {
+    const pip = stateWith().bots[0]!;
+    for (const kept of [{ cantRunComputer: true }, { onlyReads: true }] as const) {
+      const state = stateWith({ connection: { ...stateWith().connection, ...kept } });
+      await draw(createElement(WhereItWorks, { bot: pip, state }));
+      expect(textOf(view!.root)).toContain(`${RUNS_ON_WORDS.row}Your ChatGPT plan`);
+      expect(found("profile-runs-on")).toEqual([]);
+    }
+    await draw(createElement(WhereItWorks, { bot: pip, state: stateWith() }));
+    await act(async () => byId("profile-runs-on").props.onPress({ nativeEvent: {} }));
+    expect(textOf(byId("move-bot-title"))).toBe(RUNS_ON_WORDS.sheetTitle("Pip"));
+  });
+
   it("F-046: on iPhone, Runs on of a bot on a machine names that machine's own sign-in, and with several there Move stays off until one is picked; the engine's refusal is said", async () => {
     const state = stateWith({
       bots: [{ ...stateWith().bots[0]!, worksOn: "m-mini" }],

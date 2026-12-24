@@ -3289,6 +3289,24 @@ describe("F-791: Update engine in iPhone Settings", () => {
     act(() => view.renderer.unmount());
   });
 
+  it("#3617: says only the owner installs updates to a Manager, and that this iPhone may not to one nobody marked", () => {
+    for (const [connection, words] of [
+      [kept[0]!, "Only the owner can install updates."],
+      [kept[1]!, "This iPhone doesn't have permission to install updates."],
+    ] as const) {
+      const view = open(undefined, connection);
+      press(view.renderer, "gateway-details-open");
+      press(view.renderer, "machine-open");
+      expect(said(view.renderer, "engine-update-access")).toEqual([words]);
+      act(() => view.renderer.unmount());
+    }
+    const view = open();
+    press(view.renderer, "gateway-details-open");
+    press(view.renderer, "machine-open");
+    expect(visible(view.renderer, "engine-update-access")).toEqual([]);
+    act(() => view.renderer.unmount());
+  });
+
   type Case = {
     name: string;
     update: EngineUpdateState;

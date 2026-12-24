@@ -107,10 +107,34 @@ export function useWhereItWorks(
   );
   if (state.connection.engine !== true || !state.connection.canManage || machines.length === 0)
     return { section: null, sheet };
+  // A person kept from the engine's computer moves no bot: where it works and on what is said.
+  const runs = runsComputer(state.connection);
   const shown = (
     <UIText testID="works-on-value" modifiers={[foregroundStyle(c["text-muted"])]}>
       {value}
     </UIText>
+  );
+  const runsOnRow = (
+    <HStack spacing={12}>
+      <VStack alignment="leading" spacing={2}>
+        <Words>{RUNS_ON_WORDS.row}</Words>
+        {line ? (
+          <Words color="text-muted" sub>
+            {redact(line)}
+          </Words>
+        ) : null}
+      </VStack>
+      <Spacer />
+      {runsOn ? <Words color="text-muted">{redact(runsOn)}</Words> : null}
+      {runs && (
+        <UIImage
+          systemName="chevron.right"
+          size={13}
+          color={c["text-faint"]}
+          modifiers={[accessibilityHidden()]}
+        />
+      )}
+    </HStack>
   );
   const choose = (id: string) => {
     setTries((n) => n + 1);
@@ -126,8 +150,7 @@ export function useWhereItWorks(
         <HStack>
           <Words header>{W.row}</Words>
           <Spacer />
-          {/* A person kept from the engine's computer moves no bot: where it works is said. */}
-          {runsComputer(state.connection) ? (
+          {runs ? (
             <Menu
               key={tries}
               testID="works-on"
@@ -163,34 +186,21 @@ export function useWhereItWorks(
             shown
           )}
         </HStack>
-        <UIButton
-          testID="profile-runs-on"
-          onPress={() => setMoving(bot.worksOn ?? null)}
-          modifiers={[
-            accessibilityLabel(
-              redact([RUNS_ON_WORDS.row, runsOn, line].filter(Boolean).join(", ")),
-            ),
-          ]}
-        >
-          <HStack spacing={12}>
-            <VStack alignment="leading" spacing={2}>
-              <Words>{RUNS_ON_WORDS.row}</Words>
-              {line ? (
-                <Words color="text-muted" sub>
-                  {redact(line)}
-                </Words>
-              ) : null}
-            </VStack>
-            <Spacer />
-            {runsOn ? <Words color="text-muted">{redact(runsOn)}</Words> : null}
-            <UIImage
-              systemName="chevron.right"
-              size={13}
-              color={c["text-faint"]}
-              modifiers={[accessibilityHidden()]}
-            />
-          </HStack>
-        </UIButton>
+        {runs ? (
+          <UIButton
+            testID="profile-runs-on"
+            onPress={() => setMoving(bot.worksOn ?? null)}
+            modifiers={[
+              accessibilityLabel(
+                redact([RUNS_ON_WORDS.row, runsOn, line].filter(Boolean).join(", ")),
+              ),
+            ]}
+          >
+            {runsOnRow}
+          </UIButton>
+        ) : (
+          runsOnRow
+        )}
         {moved?.botId === bot.id && (
           <Words color="text-muted" testID="moved-note">
             {redact(W.movedNote(bot.name, moved.machine))}
