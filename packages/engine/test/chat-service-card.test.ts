@@ -1,7 +1,7 @@
 // An answer others would read is its person's to post first (#4187): a card they alone see, there
 // and in Clawtrate, where the first press counts and only for exactly those words. Stand-ins only.
 import { CHAT_CARD_MAX } from "@clawtrate/core";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   CHANNEL,
   chatEngine,
@@ -20,7 +20,7 @@ async function asked(over: Parameters<typeof chatEngine>[1] = {}) {
   await soon(() => expect(service.cards()).toHaveLength(1));
   const { card } = service.cards()[0]!;
   const [waits] = await engine.waiting();
-  return { service, engine, linkId, card, seq: waits!.seq };
+  return { service, engine, linkId, card, seq: waits!.seq, taskId: waits!.taskId };
 }
 const press = (
   service: ChatStandIn,
@@ -244,4 +244,162 @@ it("#4187: an answer that waits is told to its person's own closed phone, and to
       botName: "",
     },
   ]);
+});
+
+describe("a press its person read won't run", () => {
+  /** The service takes nothing that names one of `late`, and holds back its word of a post. */
+  const pressed = async (which: "post" | "dont" = "post") => {
+    const f = await asked();
+    const { card, engine, linkId, service } = f;
+    const late = new Set<string>();
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let releaseNext = (): void => {};
+    const next = new Promise<void>((resolve) => (releaseNext = resolve));
+    service.sending = async ({ eventId, what }) => {
+      if (what.as === "post") await (eventId === first ? held : next);
+      return late.has(eventId ?? "")
+        ? { outcome: "failed", why: "too-late" }
+        : { outcome: "posted" };
+    };
+    const first = press(service, linkId, card, which);
+    expect(await service.got(first)).toBe("running");
+    const waits = () => engine.links()?.waiting?.map(({ stands }) => stands);
+    const again = async () => {
+      await soon(() => expect(waits()).toEqual(["post"]));
+      const second = press(service, linkId, card, "post");
+      expect(await service.got(second)).toBe("running");
+      release();
+      // What the first one came to says nothing of this one.
+      await soon(() =>
+        expect(service.sends).toContainEqual(
+          expect.objectContaining({
+            eventId: second,
+            what: expect.objectContaining({ as: "post" }),
+          }),
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(waits()).toEqual(["posting"]);
+      releaseNext();
+      await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+      await soon(() => expect(waits()).toEqual([]));
+      const named = service.posted.filter(({ what }) => what.as !== "card" && what.as !== "status");
+      expect(named.map(({ eventId, what }) => [what.as, eventId])).toEqual(
+        expect.arrayContaining([
+          ["post", second],
+          ["card-gone", second],
+        ]),
+      );
+    };
+    return { ...f, again, first, late, release, releaseNext, waits };
+  };
+
+  it("#5427: is named by all that comes of it", async () => {
+    const { first, service } = await pressed();
+    await soon(() => expect(service.sends.at(-1)?.what.as).toBe("post"));
+    const { sends } = service;
+    expect(sends.filter(({ eventId }) => eventId === first).map(({ what }) => what.as)).toEqual([
+      "card-gone",
+      "post",
+    ]);
+  });
+
+  it.each(["post", "dont"] as const)(
+    "#5427: leaves the answer waiting with its card, and the next one posts it once (%s)",
+    async (which) => {
+      const { again, first, late, linkId, service, waits } = await pressed(which);
+      await soon(() => expect(waits()).toEqual(which === "post" ? ["posting"] : []));
+      late.add(first);
+      service.frame({ t: "late", linkId, eventId: first });
+      await again();
+    },
+  );
+
+  it.each(["post", "dont"] as const)(
+    "#5427: is told of as the engine connects again, before it sends anything (%s)",
+    async (which) => {
+      const { again, first, late, linkId, service } = await pressed(which);
+      late.add(first);
+      service.ready = { late: [{ linkId, eventId: first }] };
+      service.cut();
+      await soon(() => expect(service.signedIn).toHaveLength(2));
+      await again();
+    },
+  );
+
+  it("#5427: changes nothing of a post its person then asked for in Clawtrate", async () => {
+    const { card, engine, first, late, linkId, release, releaseNext, seq, service, waits } =
+      await pressed();
+    late.add(first);
+    service.frame({ t: "late", linkId, eventId: first });
+    await soon(() => expect(waits()).toEqual(["post"]));
+    const posting = engine.call("post", { seq, digest: card });
+    await soon(() => expect(waits()).toEqual(["posting"]));
+    service.frame({ t: "late", linkId, eventId: first });
+    release();
+    releaseNext();
+    expect(await posting).toEqual({ outcome: "posted" });
+    expect(service.texts()).toEqual(["The light is on."]);
+  });
+
+  it.each([3, -3])(
+    "#5427: isn't taken once its time is over at the service, with this clock %i hours off",
+    async (hours) => {
+      const { card, engine, linkId, service } = await asked();
+      engine.clock.advance(hours * 60 * 60_000);
+      service.cut();
+      await soon(() => expect(service.signedIn).toHaveLength(2));
+      const over = { until: Date.now() - 1 };
+      const late = [
+        press(service, linkId, card, "post", over),
+        press(service, linkId, card, "dont", over),
+      ];
+      const now = press(service, linkId, card, "post");
+      expect(await service.got(now)).toBe("running");
+      await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+      expect(service.gots.filter(({ eventId }) => late.includes(eventId))).toEqual([]);
+      const never = press(service, linkId, card, "post", { until: undefined });
+      expect(await service.got(never)).toBe("refused");
+    },
+  );
+
+  it("#5427: takes nothing back that its person sent again from Clawtrate since", async () => {
+    const { card, engine, linkId, seq, service, taskId } = await asked();
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    service.sending = ({ what }) =>
+      what.as === "post" ? { outcome: "failed", why: "refused" } : { outcome: "posted" };
+    const first = press(service, linkId, card, "post");
+    await soon(async () =>
+      expect(await engine.call("waiting", { taskId })).toMatchObject([{ stands: "failed" }]),
+    );
+    service.sending = async ({ what }) => {
+      if (what.as === "post") await held;
+      return { outcome: "posted" };
+    };
+    const again = engine.call("again", { seq });
+    await soon(() =>
+      expect(service.sends.filter(({ what }) => what.as === "post")).toHaveLength(2),
+    );
+    service.frame({ t: "late", linkId, eventId: first });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(engine.links()?.waiting).toMatchObject([{ stands: "posting" }]);
+    release();
+    expect(await again).toEqual({ outcome: "posted" });
+    expect(service.texts()).toEqual(["The light is on."]);
+  });
+});
+
+it("#5427: the same press handed over again is taken once, and its card goes again", async () => {
+  const { card, linkId, service } = await asked();
+  const eventId = press(service, linkId, card, "post");
+  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+  press(service, linkId, card, "post", { eventId });
+  await soon(() => expect(service.gots.filter((got) => got.eventId === eventId)).toHaveLength(2));
+  expect(service.gots.at(-1)).toMatchObject({ result: "running" });
+  await soon(() =>
+    expect(service.sends.filter(({ what }) => what.as === "card-gone")).toHaveLength(2),
+  );
+  expect(service.texts()).toEqual(["The light is on."]);
 });

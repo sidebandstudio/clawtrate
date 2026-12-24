@@ -6,6 +6,7 @@
 import {
   CHAT_FILE_MAX_BYTES,
   CHAT_FRAME_MAX_BYTES,
+  CHAT_PRESS_MS,
   CHAT_PROTOCOL,
   CHAT_CARD_MAX,
   CHAT_PART_MAX,
@@ -272,6 +273,9 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
         kind: "message",
         text: "Is the light on?",
         files: [],
+        ...((press === "post" || press === "dont") && {
+          until: Date.now() + s.ahead + CHAT_PRESS_MS,
+        }),
         ...over,
       });
       return eventId;
@@ -531,6 +535,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
           JSON.stringify({
             t: "ready",
             engineId,
+            at: Date.now() + s.ahead,
             links,
             ended,
             stopped: [],

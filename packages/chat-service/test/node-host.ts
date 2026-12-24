@@ -64,6 +64,8 @@ export async function startNodeHost(options: {
   fetch: typeof fetch;
   now: () => number;
   log: (line: string) => void;
+  /** As in `Parts`, read at each press. */
+  pressMs?: () => number | undefined;
 }): Promise<NodeHost> {
   const { settings, now, log } = options;
   const db = new DatabaseSync(options.database);
@@ -209,6 +211,9 @@ export async function startNodeHost(options: {
       },
     },
     day: meter,
+    get pressMs() {
+      return options.pressMs?.();
+    },
   };
   const listening = new Set<RoomSocket>();
   const listener = {

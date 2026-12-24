@@ -56,6 +56,8 @@ export interface Parts {
   engine(id: string): EnginePort;
   installation(id: string): InstallationPort;
   listener: ListenerPort;
+  /** For a test that can't wait as long as `CHAT_PRESS_MS`. */
+  pressMs?: number | undefined;
   /** What everybody together has used of the host's day. */
   day: { full(): Promise<boolean> };
 }
@@ -90,6 +92,9 @@ export interface LinkRequest {
 /** Whether something runs once the engine took it. */
 export const begins = (delivery: ChatDelivery): boolean =>
   "text" in delivery || (delivery.kind === "press" && delivery.press === "new-chat");
+/** A press on Post or Don't post, which settles the answer on a card. */
+export const settles = (delivery: ChatDelivery) =>
+  delivery.kind === "press" && (delivery.press === "post" || delivery.press === "dont");
 /** Something an engine is at work on: ids, and where its sign stands. Never a word of it. */
 export interface Run {
   linkId: string;

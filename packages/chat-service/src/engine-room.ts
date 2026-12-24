@@ -4,6 +4,7 @@
 import {
   CHAT_FRAME_MAX_BYTES,
   CHAT_GOT_MS,
+  CHAT_PRESS_MS,
   CHAT_PROTOCOL,
   CHAT_SEND_MAX_AGE_MS,
   chatEngineId,
@@ -30,7 +31,7 @@ import {
 } from "@clawtrate/core";
 import { digest, engineSigned, randomToken } from "./crypto.ts";
 import { createDiscord } from "./discord.ts";
-import { begins, DAY, ENDED, KEEP_MS, MINUTE, minuteLimit, sweep } from "./room.ts";
+import { begins, DAY, ENDED, KEEP_MS, MINUTE, minuteLimit, settles, sweep } from "./room.ts";
 import type {
   ChatRemoved,
   Delivered,
@@ -105,7 +106,7 @@ export const HERE_MS = 5_000;
 /** One that didn't was gone before it was asked, so it gets only this long to come back by itself. */
 export const BACK_MS = 30_000;
 const MAX_RUNS = 30;
-/** The questions given up that one `ready` names, so that it stays far from too long. */
+/** What was given up that one `ready` names, so that it stays far from too long. */
 export const MAX_LATE = 300;
 
 /** Close codes the engine can tell apart. */
@@ -167,7 +168,10 @@ interface Stopped {
   linkId: string;
   threadId: string;
 }
-/** A question whose person read that it won't run, as no word of the engine's came in time. */
+/**
+ * A question whose person read that it won't run, as no word of the engine's came in time. Or a press
+ * on Post or Don't post the engine hasn't taken: kept from before it is handed over.
+ */
 interface Late {
   at: number;
   linkId: string;
@@ -177,6 +181,8 @@ interface Open {
   linkId: string;
   threadId: string;
   settle: (result: ChatGot["result"]) => void;
+  /** A press on this card, and what hands it over again once the engine connects anew. */
+  press?: { card: string; again: () => void };
 }
 /** What ran when the engine went, for as long as it is gone. */
 interface Away {
@@ -370,12 +376,14 @@ export class EngineRoom implements EnginePort {
     const late = kept
       .list<Late>("late:")
       .map(([, one]) => one)
+      .filter(({ eventId, linkId }) => !this.#open.has(`${linkId} ${eventId}`))
       .toSorted((a, b) => b.at - a.at)
       .slice(0, MAX_LATE)
       .map(({ eventId, linkId }) => ({ linkId, eventId }));
     this.#frame(socket, {
       t: "ready",
       engineId: this.#id,
+      at: this.#parts.now(),
       links: kept.list("link:").map(([name]) => name.slice("link:".length)),
       ended: ended.map(([name, { why }]) => ({ linkId: name.slice("ended:".length), why })),
       stopped: stopped.map(([, { linkId, threadId }]) => ({ linkId, threadId })),
@@ -393,6 +401,7 @@ export class EngineRoom implements EnginePort {
       if (now !== "revoking") this.#frame(socket, { t: now, service, workspaceId });
     // For an engine that doesn't read them in `ready`.
     for (const one of late) this.#frame(socket, { t: "late", ...one });
+    for (const { press } of this.#open.values()) press?.again();
   }
 
   // --- What runs -------------------------------------------------------------------------------
@@ -550,10 +559,8 @@ export class EngineRoom implements EnginePort {
     const result = await this.#hand(delivery);
     const { eventId, kind, linkId, threadId } = delivery;
     // It may run there all the same, so its answer has to be known from any other.
-    if (result === "silent" && begins(delivery)) {
-      const at = this.#parts.now();
-      this.#host.kept.put(`late:${linkId} ${eventId}`, { at, linkId, eventId } satisfies Late);
-      this.#wake(at + KEEP_MS);
+    if (result === "silent" && (begins(delivery) || settles(delivery))) {
+      this.#keepLate(linkId, eventId);
       // One that connected anew since has read its `ready`, and says nothing more of it.
       const socket = this.#socket();
       if (socket) this.#frame(socket, { t: "late", linkId, eventId });
@@ -573,11 +580,20 @@ export class EngineRoom implements EnginePort {
     }
     return result;
   }
+  #keepLate(linkId: string, eventId: string): void {
+    const at = this.#parts.now();
+    this.#host.kept.put(`late:${linkId} ${eventId}`, { at, linkId, eventId } satisfies Late);
+    this.#wake(at + KEEP_MS);
+  }
   async #hand(delivery: ChatDelivery): Promise<Delivered> {
     const { linkId, eventId, threadId } = delivery;
     if (!this.#host.kept.get(`link:${linkId}`)) return "not-linked";
-    const socket = this.#socket();
-    if (!socket) return "away";
+    const card = delivery.kind === "press" && settles(delivery) ? delivery.card : undefined;
+    // The first press on a card is the one that counts. What comes of it is said once, for both.
+    if (card !== undefined)
+      for (const open of this.#open.values())
+        if (open.linkId === linkId && open.press?.card === card) return "running";
+    if (!this.#socket() && card === undefined) return "away";
     if (this.#open.size >= MAX_OPEN_DELIVERIES) return "full";
     // Its answer might not be posted any more. A stop and a press still go through.
     if ("text" in delivery && this.#today().calls >= CALLS_A_DAY - CALLS_KEPT) return "spent";
@@ -594,10 +610,24 @@ export class EngineRoom implements EnginePort {
         this.#wake(until);
       }
     }
+    // Written down first: a room that stops before the engine's word can't know that it came.
+    if (card !== undefined) this.#keepLate(linkId, eventId);
+    const ms = card === undefined ? CHAT_GOT_MS : (this.#parts.pressMs ?? CHAT_PRESS_MS);
+    const frame = card === undefined ? delivery : { ...delivery, until: this.#parts.now() + ms };
+    const hands = () => {
+      const socket = this.#socket();
+      return socket !== undefined && this.#frame(socket, frame);
+    };
     return new Promise((resolve) => {
       const settle = (result: Delivered) => {
         clearTimeout(timer);
         this.#open.delete(name);
+        if (result !== "silent" && result !== "away") {
+          // A `got` may still come after a send that said as much.
+          if (this.#taken.size >= MAX_TAKEN) this.#taken.clear();
+          this.#taken.add(name);
+          if (card !== undefined) this.#host.kept.delete(`late:${name}`);
+        }
         const at = this.#parts.now();
         const alone = delivery.reply !== undefined && { alone: true as const };
         if (result === "running" && begins(delivery))
@@ -607,9 +637,10 @@ export class EngineRoom implements EnginePort {
         resolve(result);
       };
       // From here on it won't run: whatever the engine says later is answered with `late`.
-      const timer = setTimeout(() => settle("silent"), CHAT_GOT_MS);
-      this.#open.set(name, { linkId, threadId, settle });
-      if (!this.#frame(socket, delivery)) settle("away");
+      const timer = setTimeout(() => settle("silent"), ms);
+      const press = card !== undefined && { press: { card, again: hands } };
+      this.#open.set(name, { linkId, threadId, settle, ...press });
+      if (!hands() && card === undefined) settle("away");
     });
   }
 
@@ -626,11 +657,7 @@ export class EngineRoom implements EnginePort {
     const known = results.find((one) => one === result);
     const open = this.#open.get(name);
     if (open) {
-      if (known) {
-        if (this.#taken.size >= MAX_TAKEN) this.#taken.clear();
-        this.#taken.add(name);
-        open.settle(known);
-      }
+      if (known) open.settle(known);
       // The engine stops what a `late` names, and a duplicate may be of something that runs.
     } else if (known !== "duplicate" && !this.#taken.has(name))
       this.#frame(socket, { t: "late", linkId, eventId });
@@ -1208,6 +1235,9 @@ export class EngineRoom implements EnginePort {
     const ends = !keep || (as === "status" && ENDED_AS.has(status));
     // Its `got` was lost with the connection before, and this says as much.
     this.#open.get(`${linkId} ${eventId}`)?.settle("running");
+    const late = typeof eventId === "string" && kept.get(`late:${linkId} ${eventId}`);
+    // Of a press, as nothing of a question's names a card that goes.
+    if (late && !keep) return { outcome: "failed", why: "too-late" };
     // Nothing more comes for it by itself, whatever becomes of this.
     if (eventId !== undefined && (as === "card" || (as === "status" && status !== "working")))
       this.#change((runs) =>
@@ -1215,7 +1245,6 @@ export class EngineRoom implements EnginePort {
       );
     let send = frame as unknown as ChatSend;
     // What went before it was given up has its outcome, and keeps it.
-    const late = keep && typeof eventId === "string" && kept.get(`late:${linkId} ${eventId}`);
     if (late && !kept.get(`send:${sendId}`)) {
       if (!ends) return { outcome: "failed", why: "too-late" };
       // The line at an address of its own already says that it won't run. Elsewhere a sign may still
@@ -1287,7 +1316,7 @@ export class EngineRoom implements EnginePort {
   async beginFileSend(linkId: string, send: ChatFileSend): Promise<ChatSendOutcome | null> {
     if (!token(send.sendId) || typeof send.at !== "number")
       return { outcome: "failed", why: "refused" };
-    // As in `#send`, for the question it names.
+    // As in `#send`, for what it names.
     const { eventId, sendId } = send;
     if (eventId !== undefined) {
       const { kept } = this.#host;

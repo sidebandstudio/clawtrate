@@ -8,7 +8,7 @@
 import { fromBase64, sha256Hex, toBase64 } from "./bytes.ts";
 
 /** Raised with every change that one side alone would misread. An unknown one never signs in. */
-export const CHAT_PROTOCOL = 3;
+export const CHAT_PROTOCOL = 4;
 /** A frame is refused above this, and `text` above its own bound. */
 export const CHAT_FRAME_MAX_BYTES = 256 * 1024;
 export const CHAT_TEXT_MAX_BYTES = 8 * 1024;
@@ -16,6 +16,11 @@ export const CHAT_TEXT_MAX_BYTES = 8 * 1024;
 export const CHAT_SIGN_MS = 2_500;
 /** The engine has recorded a delivery by then, or the person is told it won't run. */
 export const CHAT_GOT_MS = 2_000;
+/**
+ * The same for Post and Don't post, whose person looks at the card meanwhile. A computer that wakes
+ * needs some seconds to connect again, and the service's host lets work go on for thirty.
+ */
+export const CHAT_PRESS_MS = 15_000;
 /** One post's text, by `chatLength`. Slack itself cuts a post after about 4,000, wherever that is. */
 export const CHAT_PART_MAX = { slack: 3_500, discord: 1_900 } as const;
 /**
@@ -180,6 +185,8 @@ export const chatSignInText = ({ origin, nonce }: Pick<ChatHello, "origin" | "no
 export interface ChatReady {
   t: "ready";
   engineId: string;
+  /** The service's own time, which the `until` of a press goes by. */
+  at: number;
   links: string[];
   /** Links that ended while the engine was away, in the last day, with the reason. */
   ended: { linkId: string; why: ChatEnded }[];
@@ -189,7 +196,7 @@ export interface ChatReady {
    */
   stopped: { linkId: string; threadId: string }[];
   /**
-   * The questions given up in the last day, the newest ones (`ChatLate`). The engine goes by them
+   * What was given up in the last day, the newest ones (`ChatLate`). The engine goes by them
    * before it sends anything, as with `stopped`. Not said: there is none.
    */
   late?: { linkId: string; eventId: string }[];
@@ -413,8 +420,12 @@ export type ChatDelivery = ChatServicePlace & {
     | { kind: "message"; text: string; files: ChatServiceFile[] }
     /** "Ask" on one message. `own`: the linked person wrote it; else its words are a stranger's. */
     | { kind: "ask"; text: string; files: ChatServiceFile[]; own: boolean; question: string }
-    /** Pressed on a card by the person it was shown to. */
-    | { kind: "press"; card: string; press: ChatPress }
+    /**
+     * Pressed on a card by the person it was shown to. Post and Don't post come with `until`, in the
+     * service's time: from then on the engine doesn't take them, and says no `got`. Until then the
+     * same one comes again after a `ready`, and is taken once.
+     */
+    | { kind: "press"; card: string; press: ChatPress; until?: number }
     | { kind: "stop" }
     /** The app was removed there, or its sign-in ended. The link is over at the service. */
     | { kind: "removed"; why: ChatEnded }
@@ -442,6 +453,11 @@ export interface ChatGot {
  * given up, where the engine is connected, and after each `ready` for a day. For that day the service
  * answers all that names it and would show there with `too-late`, and takes its sign away without a
  * word. A send that names a question whose `got` hasn't come yet counts as its `running`.
+ *
+ * Post and Don't post are given up the same way after `CHAT_PRESS_MS`, and then every send that
+ * names the press is `too-late`, `card-gone` too, so its card still stands. The engine has the
+ * answer wait again. The service writes a press down before it hands it over, so one that a restart
+ * of its own cut off counts as given up.
  */
 export interface ChatLate {
   t: "late";
@@ -466,7 +482,7 @@ export interface ChatHere {
 // its size in `x-clawtrate-size`. For Slack it answers `ChatFileHandedOver`, whose id a `files`
 // send then posts. Discord takes a file only with its post, so there the request is the send:
 // `x-clawtrate-send` holds a `ChatFileSend` as JSON, and the answer is a `ChatSendOutcome`. Its
-// `eventId` counts as that of any other send, also for a question that was given up.
+// `eventId` counts as that of any other send, also for what was given up.
 
 export const chatFilePath = (linkId: string, fileId?: string): string =>
   fileId === undefined ? `/file/${linkId}` : `/file/${linkId}/${fileId}`;
@@ -513,7 +529,8 @@ export interface ChatSend {
   threadId: string;
   /**
    * The delivery this is about. The service has one that was answered with `running` as open until a
-   * card or a `status` other than `working` comes for it.
+   * card or a `status` other than `working` comes for it. All that a press on Post or Don't post
+   * brings about names that press, and nothing else does.
    */
   eventId?: string;
   reply?: string;
