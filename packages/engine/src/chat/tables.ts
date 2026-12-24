@@ -115,7 +115,8 @@ const SHARED = "EXISTS (SELECT 1 FROM people)";
 const IMPORTED = `SELECT 1 FROM bot_references WHERE imported = 1 AND removed_at IS NULL
   AND bot_id = (SELECT bot_id FROM tasks WHERE id = items.task_id)`;
 /** The file an item read is in that folder of the bot's, as the program names it. */
-const under = (folder: string) => `'/' || replace(detail, '\\', '/') LIKE '%/${folder}/%'`;
+const under = (folder: string) =>
+  `'/' || replace(detail_json ->> '$', '\\', '/') LIKE '%/${folder}/%'`;
 // The first of a turn's calls that showed its bot something from outside: a command, a web page or
 // another server's tool, or one of the engine's that may. What a command or another server's tool
 // showed can't be told, so each counts. One the person was asked about counts by their answer. In
