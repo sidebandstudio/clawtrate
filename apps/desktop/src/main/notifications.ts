@@ -25,6 +25,7 @@ import {
   QUIET_HOURS_DEFAULT,
   quietEnds,
   requestSettled,
+  routinesEnded,
   stillOff,
   taskNotifies,
   waitingNotices,
@@ -40,6 +41,7 @@ import {
   type OffForAWhile,
   type OffWhat,
   type QuietHours,
+  type QuietSpan,
   type SystemNotifications,
   type TaskNotice,
   type TaskNotifyChoice,
@@ -302,6 +304,8 @@ export type NotificationSettings = {
   quiet: QuietHours;
   tasks: TaskNotifyChoice[];
   forAWhile?: OffForAWhile;
+  /** Since when this device is off for a while (`forAWhile.device`). */
+  offFrom?: number;
   /** Until when what waited at the end of quiet hours has been said; kept only while they are on. */
   quietSaid?: number;
 };
@@ -347,11 +351,13 @@ export function readNotificationFile(text: string | null): NotificationSettings 
   } catch {
     return settings;
   }
-  const { enabled, off, quiet, quietSaid, tasks, until, offFor } = (value ?? {}) as Record<
+  const { enabled, off, quiet, quietSaid, tasks, until, offFrom, offFor } = (value ?? {}) as Record<
     string,
     unknown
   >;
   const forAWhile: OffForAWhile = { device: parseEnd(until), bots: [], tasks: [] };
+  const from = parseEnd(offFrom);
+  if (forAWhile.device !== null && from !== null) settings.offFrom = from;
   if (typeof enabled === "boolean") settings.enabled = enabled;
   if (Array.isArray(off))
     for (const raw of off) {
@@ -430,6 +436,7 @@ export function notificationFileText(settings: NotificationSettings): string {
         .map((each) => ({ ...named(each), until: each.until })),
     ],
     ...(device !== null && { until: device }),
+    ...(device !== null && settings.offFrom !== undefined && { offFrom: settings.offFrom }),
     ...(bots.length > 0 && { offFor: bots.map(({ id, until }) => ({ bot: id, until })) }),
   });
 }
@@ -472,14 +479,16 @@ type Owed = {
   /** The first of these ends: a request told of since then had its own notification. */
   since: number;
   all: boolean;
+  /** When this whole device was quiet: what routines did meanwhile is to be said. */
+  quiets: QuietSpan[];
   bots: string[];
   tasks: NotifyTask[];
   /** Said once every computer has answered, or by whichever has. */
   due: "not yet" | "all answered" | "any answered";
 };
 
-/** A notification for several things, with the requests it counts. */
-type Several = { requests: RequestOf[]; end: () => void };
+/** A notification for several things, with the requests it counts, and whether it tells of routines. */
+type Several = { requests: RequestOf[]; routines: boolean; end: () => void };
 
 export function startNotifications(options: {
   system: SystemNotifier;
@@ -524,6 +533,8 @@ export function startNotifications(options: {
   let tasks: TaskNotifyChoice[] = [];
   // What is off for a while, as kept: `offNow` has what of it still stands.
   let forAWhile = NONE_FOR_A_WHILE;
+  // Since when this device is off for a while: from this launch on, where the file doesn't say.
+  let offFrom = options.now();
   // Until when the ends of quiet hours are dealt with: at first, what this launch didn't see.
   let quietSaid = options.now();
   let lookAtEnds: unknown = null;
@@ -962,10 +973,11 @@ export function startNotifications(options: {
   // (#95), and nothing silences this device any more: one notification, of what notifies by the
   // person's settings then and was silent before. Turned on by hand, nothing is said.
   const silent = () => deviceOff() || clockSaysQuiet();
-  const owe = (ended: Pick<Owed, "since" | "all" | "bots" | "tasks">) => {
+  const owe = (ended: Omit<Owed, "due">) => {
     owed = {
       since: Math.min(ended.since, owed?.since ?? ended.since),
       all: ended.all || owed?.all === true,
+      quiets: [...(owed?.quiets ?? []), ...ended.quiets],
       bots: [...new Set([...(owed?.bots ?? []), ...ended.bots])].slice(-MAX_NOTIFICATIONS_OFF),
       tasks: [
         ...(owed?.tasks ?? []).filter((each) => !ended.tasks.some((one) => sameTask(one, each))),
@@ -996,7 +1008,7 @@ export function startNotifications(options: {
     const states: [string, NoticeState][] = options.homes
       ? [...options.homes.homeClients()].map(([id, client]) => [id, client.state])
       : [["", options.current()]];
-    return states.map(([homeId, state]) => ({ homeId, things: waitingNotices(state) }));
+    return states.map(([homeId, state]) => ({ homeId, state, things: waitingNotices(state) }));
   };
   const sayWaiting = () => {
     if (owed === null || owed.due === "not yet" || stopped) return;
@@ -1006,10 +1018,10 @@ export function startNotifications(options: {
       return;
     }
     const homes = waitingNow();
-    const answered = homes.flatMap(({ homeId, things }) => (things ? [{ homeId, things }] : []));
+    const answered = homes.flatMap(({ things, ...home }) => (things ? [{ ...home, things }] : []));
     // With none answered in time, the first that does says it.
     if (answered.length < (owed.due === "all answered" ? homes.length : 1)) return;
-    const { since, all, bots, tasks: ended } = owed;
+    const { since, all, quiets, bots, tasks: ended } = owed;
     oweNothing();
     // In front of the person, the window shows what waits.
     if (options.focused()) return;
@@ -1030,31 +1042,54 @@ export function startNotifications(options: {
       const first = things.filter((thing) => silenced(homeId, thing));
       return first.length === 0 ? [] : [{ homeId, things, first }];
     });
+    // What routines did meanwhile goes into the same one, the latest last.
+    const ran = answered
+      .flatMap(({ homeId, state }) =>
+        routinesEnded(state, quiets).map((end) => ({
+          ...end,
+          notice: { ...end.notice, homeId },
+        })),
+      )
+      .filter(({ notice }) => notifies(notice))
+      .sort((a, b) => a.at - b.at);
     const [only, ...more] = news.flatMap(({ homeId, first }) =>
       first.map(({ notice }) => ({ ...notice, homeId })),
     );
-    if (only === undefined) return;
+    const failed = ran.filter(({ notice }) => notice.event === "failed");
+    const routines = { failed: failed.length, finished: ran.length - failed.length };
+    if (only === undefined) {
+      const newest = failed.at(-1) ?? ran.at(-1);
+      if (newest === undefined) return;
+      // A brief alone says so itself, by its name.
+      if (ran.length === 1 && newest.brief && newest.notice.event === "finished")
+        show(newest.notice);
+      else
+        showOwn(waitingWords(0, 1, routines), () =>
+          choose(targetOf(newest.notice), newest.notice.homeId),
+        );
+      return;
+    }
     // The number is of all that Needs you lists there: what opens has as many.
     const said =
-      more.length === 0
+      more.length === 0 && ran.length === 0
         ? [only]
         : news.flatMap(({ homeId, things }) => things.map(({ notice }) => ({ ...notice, homeId })));
     for (const { homeId } of news)
       notifiers.get(homeId)?.notifier.told(said.filter((each) => each.homeId === homeId));
     // An earlier one stays while something waits that this one doesn't cover.
     endSeveral((each) => said.some((one) => requestIdOf(one) === requestIdOf(each)));
-    if (more.length === 0) {
+    if (more.length === 0 && ran.length === 0) {
       takeAway(shown.filter((each) => requestIdOf(each.notice) === requestIdOf(only)));
       show(only);
       return;
     }
     const homeIds = news.map(({ homeId }) => homeId);
-    const end = showOwn(waitingWords(said.length, news.length), () => {
+    const end = showOwn(waitingWords(said.length, news.length, routines), () => {
       several = several.filter((each) => each.requests !== said);
       openWaiting(homeIds);
     });
     if (end === null) return;
-    several.push({ requests: said, end });
+    several.push({ requests: said, routines: ran.length > 0, end });
     if (several.length > MAX_NOTICES_SHOWN) several.shift()!.end();
   };
   /**
@@ -1074,15 +1109,19 @@ export function startNotifications(options: {
     }
     options.showWaiting?.();
   };
-  /** One for several goes once none of them waits any more, but for those `covered`. */
-  const endSeveral = (covered: (each: RequestOf) => boolean = () => false) => {
+  /**
+   * One for several goes once none of them waits any more, but for those `covered` by the next. One
+   * that tells of routines too stays until then.
+   */
+  const endSeveral = (covered?: (each: RequestOf) => boolean) => {
     const states = options.homes?.homeClients();
     const settled = (each: RequestOf) => {
       const state = states ? states.get(each.homeId ?? "")?.state : options.current();
       return state === undefined || requestSettled(each, state);
     };
-    several = several.filter(({ requests, end }) => {
-      const stays = requests.some((each) => !covered(each) && !settled(each));
+    several = several.filter(({ requests, routines, end }) => {
+      const stays =
+        (routines && !covered) || requests.some((each) => !covered?.(each) && !settled(each));
       if (!stays) end();
       return stays;
     });
@@ -1126,6 +1165,7 @@ export function startNotifications(options: {
     tasks = settings.tasks;
     quiet = settings.quiet;
     forAWhile = settings.forAWhile ?? NONE_FOR_A_WHILE;
+    if (settings.offFrom !== undefined) offFrom = settings.offFrom;
     if (settings.quietSaid !== undefined) quietSaid = settings.quietSaid;
     if (deviceOff()) waiting.splice(0);
     watchEnds();
@@ -1155,7 +1195,7 @@ export function startNotifications(options: {
     const left = standing(forAWhile, now);
     // A clock that has been set back since: nothing ended later than now.
     quietSaid = Math.min(quietSaid, now);
-    const last = quietEnds(quiet, new Date(now))?.last ?? 0;
+    const { began, last } = quietEnds(quiet, new Date(now)) ?? { began: 0, last: 0 };
     const quietOver = last > quietSaid;
     if (!quietOver && countOf(left) === countOf(forAWhile)) return false;
     const device = left.device === null ? forAWhile.device : null;
@@ -1166,10 +1206,16 @@ export function startNotifications(options: {
       device ?? [],
       [...bots, ...tasks].map((each) => each.until),
     ];
+    const quiets = [
+      // Turned on in the middle of them, from then.
+      quietOver ? { from: Math.max(began, quietSaid), to: last } : [],
+      device === null ? [] : { from: offFrom, to: device },
+    ].flat();
     if (say)
       owe({
         since: Math.min(...ends.flat()),
         all: quietOver || device !== null,
+        quiets,
         bots: bots.map(({ id }) => id),
         tasks,
       });
@@ -1288,7 +1334,8 @@ export function startNotifications(options: {
         throw new Error("The notification settings saved on this device couldn't be read.");
       // What ended before the press is over first, or the press would take it out unsaid.
       if (takeEnds(true)) keepEnds();
-      const settings = next(withForAWhile({ enabled, off, quiet, tasks, quietSaid }, forAWhile));
+      const now = { enabled, off, quiet, tasks, quietSaid, offFrom };
+      const settings = next(withForAWhile(now, forAWhile));
       if (settings !== null) {
         await options.file.write(notificationFileText(settings));
         const before = silent();
@@ -1326,7 +1373,11 @@ export function startNotifications(options: {
   ): NotificationSettings => {
     // What is over by now goes with it.
     const kept = standing(now.forAWhile ?? NONE_FOR_A_WHILE, options.now());
-    if (what === "device") return withForAWhile(now, { ...kept, device: until });
+    if (what === "device") {
+      // Another end keeps the start.
+      const from = kept.device === null ? { ...now, offFrom: options.now() } : now;
+      return withForAWhile(from, { ...kept, device: until });
+    }
     if ("key" in what) {
       const bots = kept.bots.filter(({ id }) => id !== what.key);
       if (until !== null) bots.push({ id: what.key, until });

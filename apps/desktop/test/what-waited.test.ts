@@ -199,6 +199,117 @@ describe("what still waits when notifications come on again by the clock", () =>
     expect(run.said().slice(1)).toEqual(["Pip: Disk almost full\nNeeds your approval."]);
   });
 
+  describe("#5276: what routines did in quiet hours", () => {
+    const ran = (key: string, status: "done" | "failed", endedAt: number, more = {}) =>
+      task(key, {
+        ...{ status, unread: true, title: "Nightly backup check" },
+        routineRun: { id: key, endedAt, ...(status === "failed" && { failed: true }), ...more },
+      });
+    /** Quiet from 10 PM to 8 AM, with `tasks` there by then; what is said the morning after. */
+    const morning = async (tasks: Task[]) => {
+      const run = await host({ now: at(21) });
+      await run.notifications.setQuiet(NIGHT);
+      await run.until(at(23));
+      run.has(tasks);
+      await run.until(at(7, 59, 24));
+      expect(run.said()).toEqual([]);
+      await run.until(at(12, 0, 24));
+      return run;
+    };
+    const BACKUP = "agent:otto:backup";
+    const failed = ran(BACKUP, "failed", at(3, 30, 24));
+    const finished = ran("agent:pip:post", "done", at(6, 0, 24));
+
+    it("#5276: one that couldn't finish is said when they end, and a press opens its chat", async () => {
+      const run = await morning([failed]);
+      expect(run.said()).toEqual(["Clawtrate: 1 routine couldn't finish."]);
+      run.shown[0]!.press();
+      expect(run.app.opened).toEqual(["task on a"]);
+      expect(run.notifications.take()).toMatchObject({ taskKey: BACKUP, card: null });
+      // The night after, it is no news any more.
+      await run.until(at(12, 0, 25));
+      expect(run.shown).toHaveLength(1);
+    });
+
+    it("#5276: with what waits it is one notification, which opens the list", async () => {
+      const run = await morning([asks(OTTO), asks(PIP), failed]);
+      expect(run.said()).toEqual(["Clawtrate: 2 things need you, and 1 routine couldn't finish."]);
+      // Answered on the phone: it stays for the routine, and goes with what a later one covers.
+      run.has([failed]);
+      expect(run.shown[0]!.up).toBe(true);
+      run.shown[0]!.press();
+      expect(run.app.opened).toEqual(["list on a"]);
+      expect((await morning([asks(OTTO), failed])).said()).toEqual([
+        "Clawtrate: 1 thing needs you, and 1 routine couldn't finish.",
+      ]);
+    });
+
+    it("#5276: one that finished is said too, a brief by its own notification", async () => {
+      expect((await morning([finished])).said()).toEqual(["Clawtrate: 1 routine finished."]);
+      const brief = ran("agent:pip:post", "done", at(6, 0, 24), { brief: true });
+      expect((await morning([brief])).said()).toEqual(["Pip: Nightly backup check\nFinished."]);
+      expect((await morning([brief, failed])).said()).toEqual([
+        "Clawtrate: 1 routine couldn't finish, and 1 finished.",
+      ]);
+    });
+
+    it("#5276: what was read, ended before they began, or is of a bot that is off isn't said", async () => {
+      const read = { ...failed, unread: false };
+      const evening = ran("agent:otto:evening", "failed", at(21, 30));
+      expect((await morning([read, evening])).said()).toEqual([]);
+      const run = await host({ now: at(21) });
+      await run.notifications.setQuiet(NIGHT);
+      await run.notifications.setBot("otto", false, HOME);
+      run.has([failed]);
+      await run.until(at(12, 0, 24));
+      expect(run.said()).toEqual([]);
+    });
+
+    it("#5276: turned on in the middle of them, what ended before that had its own notification", async () => {
+      const run = await host({ now: at(23) });
+      await run.notifications.setQuiet(NIGHT);
+      run.has([ran(BACKUP, "failed", at(22, 30)), finished]);
+      await run.until(at(12, 0, 24));
+      expect(run.said()).toEqual(["Clawtrate: 1 routine finished."]);
+    });
+
+    it("#5276: one that ends over either end of them is told once, by when it ended", async () => {
+      const lines = { updatedAt: at(21, 58) };
+      const late = { ...ran(BACKUP, "failed", at(22, 5)), ...lines };
+      expect((await morning([late])).said()).toEqual(["Clawtrate: 1 routine couldn't finish."]);
+      const run = await host({ now: at(21) });
+      await run.notifications.setQuiet(NIGHT);
+      run.has([task(BACKUP, { status: "running", updatedAt: at(7, 58, 24) })]);
+      await run.until(at(8, 0, 24) + 8_000);
+      // Its own notification, as at any other time; not once more in the one that follows.
+      run.has([{ ...ran(BACKUP, "failed", at(8, 0, 24) + 8_000), updatedAt: at(7, 58, 24) }]);
+      await run.until(at(12, 0, 24));
+      expect(run.said()).toEqual(["Otto: Nightly backup check\nCouldn't finish."]);
+    });
+
+    it("#5276: off for a while, the start is kept when the app starts again", async () => {
+      const first = await host({ now: at(17) });
+      await first.notifications.setOffFor("device", { hour: 20, minute: 0 });
+      await first.until(at(18));
+      await first.notifications.setOffFor("device", { hour: 21, minute: 0 });
+      const run = await host({ now: at(19), file: first.app.file });
+      run.has([ran(BACKUP, "failed", at(17, 30)), ran("agent:pip:a", "failed", at(16, 59))]);
+      await run.until(at(22));
+      expect(run.said()).toEqual(["Clawtrate: 1 routine couldn't finish."]);
+    });
+
+    it("#5276: off for a while past them, it is said once, at the last end, for all of that time", async () => {
+      const run = await host({ now: at(21) });
+      await run.notifications.setQuiet(NIGHT);
+      await run.notifications.setOffFor("device", { hour: 9, minute: 0 });
+      run.has([failed, ran("agent:pip:late", "failed", at(8, 30, 24))]);
+      await run.until(at(8, 59, 24));
+      expect(run.said()).toEqual([]);
+      await run.until(at(12, 0, 24));
+      expect(run.said()).toEqual(["Clawtrate: 2 routines couldn't finish."]);
+    });
+  });
+
   it("#5081: nothing that waits says nothing", async () => {
     const run = await host();
     await run.notifications.setQuiet(NIGHT);

@@ -54,16 +54,22 @@ function shownOn(now: Date, days: number, time: ClockTime): number[] {
 }
 
 /**
- * When quiet hours ended last and end next, by this device's clock, whatever they were then; null
- * for none. At `now` the last end is never later than it.
+ * When quiet hours ended last and end next, by this device's clock, whatever they were then, and
+ * when those that ended last began; null for none. At `now` the last end is never later than it.
  */
-export function quietEnds(quiet: QuietHours, now: Date): { last: number; next: number } | null {
+export function quietEnds(
+  quiet: QuietHours,
+  now: Date,
+): { began: number; last: number; next: number } | null {
   const { on, from, to } = quiet;
   if (!on || (from.hour === to.hour && from.minute === to.minute)) return null;
-  const today = onDay(now, 0, to).getTime();
-  return today <= now.getTime()
-    ? { last: today, next: onDay(now, 1, to).getTime() }
-    : { last: onDay(now, -1, to).getTime(), next: today };
+  const ended = onDay(now, 0, to).getTime() <= now.getTime() ? 0 : -1;
+  const overnight = from.hour * 60 + from.minute > to.hour * 60 + to.minute;
+  return {
+    began: onDay(now, overnight ? ended - 1 : ended, from).getTime(),
+    last: onDay(now, ended, to).getTime(),
+    next: onDay(now, ended + 1, to).getTime(),
+  };
 }
 
 /** The moment `offFor` ends when chosen at `now`: always later than it. */

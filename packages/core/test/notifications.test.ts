@@ -14,6 +14,7 @@ import {
   notifyTaskListed,
   QUIET_HOURS_DEFAULT,
   taskNotifies,
+  routinesEnded,
   waitingNotices,
   waitingWords,
   type NoticeState,
@@ -1035,6 +1036,43 @@ describe("what waits for the person now", () => {
     const before = { gatewayId: GATEWAY, connectedAt: 1 };
     expect(waitingNotices(state({ marlow: [waits] }, { connectedAt: 2, read: before }))).toBeNull();
     expect(waitingNotices(state({}))).toEqual([]);
+  });
+
+  it("#5276: a routine's last run counts by when it ended, while its chat is unread and the person's", () => {
+    const ran = (endedAt: number, more: Partial<Task> = {}): Task =>
+      task(A, { status: "done", unread: true, routineRun: { id: "backup", endedAt }, ...more });
+    const ended = (...tasks: Task[]) =>
+      routinesEnded(state({ marlow: tasks }), [{ from: 100, to: 200 }]).map(
+        ({ notice, at, brief }) => [notice.event, at, brief],
+      );
+    const failed = { id: "backup", endedAt: 150, failed: true } as const;
+    const brief = { id: "brief", endedAt: 160, brief: true } as const;
+    // Neither the chat's last line nor how its last turn ended says anything of the run.
+    expect(ended(ran(0, { routineRun: failed, updatedAt: 9000 }))).toEqual([
+      ["failed", 150, false],
+    ]);
+    expect(ended(ran(0, { routineRun: brief, updatedAt: 1 }))).toEqual([["finished", 160, true]]);
+    expect([99, 100, 199, 200].map((at) => ended(ran(at)).length)).toEqual([0, 1, 1, 0]);
+    const { routineRun: _, ...older } = ran(150);
+    for (const none of [ran(150, { unread: false }), ran(150, { cantWrite: true }), older])
+      expect(ended(none)).toEqual([]);
+    expect(
+      routinesEnded(state({ marlow: [ran(150)] }, { status: "disconnected" }), [
+        { from: 100, to: 200 },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("#5276: what routines did stands in the same sentence, after what waits", () => {
+    expect(waitingWords(0, 1, { failed: 1 })).toBe("1 routine couldn't finish.");
+    expect(waitingWords(0, 1, { finished: 1 })).toBe("1 routine finished.");
+    expect(waitingWords(2, 1, { failed: 1 })).toBe(
+      "2 things need you, and 1 routine couldn't finish.",
+    );
+    expect(waitingWords(1, 1, { finished: 2 })).toBe("1 thing needs you, and 2 routines finished.");
+    expect(waitingWords(3, 2, { failed: 2, finished: 1 })).toBe(
+      "3 things need you on 2 computers, 2 routines couldn't finish, and 1 finished.",
+    );
   });
 
   it("#5081: several say how many, and on how many computers past one", () => {

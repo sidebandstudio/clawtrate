@@ -400,14 +400,53 @@ export function waitingNotices(state: NoticeState): WaitingNotice[] | null {
     .sort((a, b) => a.at - b.at);
 }
 
+/** A time this device was quiet, from then until then. */
+export type QuietSpan = { from: number; to: number };
+
+/** How a routine's last run ended, with its own notification, and whether it wrote a brief. */
+export type RoutineEnd = { notice: TaskNotice; at: number; brief: boolean };
+
 /**
- * The one notification for several things that wait (#5081), on so many computers. It carries a
- * number alone, as it can be on a locked screen.
+ * The routines whose last run ended while this device was quiet, in a chat still unread. It goes by
+ * what the engine says of that run alone (`Task.routineRun`), so one from before it says none.
  */
-export const waitingWords = (things: number, computers: number): string =>
-  computers === 1
-    ? `${things} things need you.`
-    : `${things} things need you on ${computers} computers.`;
+export function routinesEnded(state: NoticeState, quiet: readonly QuietSpan[]): RoutineEnd[] {
+  const gatewayId = rowsReadOn(state);
+  if (gatewayId === null) return [];
+  return Object.entries(state.tasksByBot).flatMap(([botId, tasks]) =>
+    tasks.flatMap((task) => {
+      const { sessionId, routineRun: run, unread, cantWrite } = task;
+      if (sessionId === null || run === undefined || !unread || cantWrite) return [];
+      const { endedAt: at, failed, brief = false } = run;
+      if (!quiet.some(({ from, to }) => at >= from && at < to)) return [];
+      const event = failed ? "failed" : "finished";
+      const notice = taskNotice(state, gatewayId, botId, { ...task, sessionId }, event, undefined);
+      return [{ notice, at, brief }];
+    }),
+  );
+}
+
+/**
+ * The one notification for several things that wait (#5081), on so many computers, and for the
+ * routines that couldn't finish or finished meanwhile. It carries numbers alone, as it can be on a
+ * locked screen.
+ */
+export function waitingWords(
+  things: number,
+  computers: number,
+  { failed = 0, finished = 0 } = {},
+): string {
+  const routines = (count: number) => `${count} ${count === 1 ? "routine" : "routines"}`;
+  const on = computers === 1 ? "" : ` on ${computers} computers`;
+  const parts = [
+    things > 0 && `${things} ${things === 1 ? "thing needs" : "things need"} you${on}`,
+    failed > 0 && `${routines(failed)} couldn't finish`,
+    finished > 0 && `${failed > 0 ? finished : routines(finished)} finished`,
+  ].filter((part) => part !== false);
+  const last = parts.pop();
+  if (parts.length === 0) return `${last}.`;
+  return `${parts.join(", ")}, and ${last}.`;
+}
 
 /**
  * The notifications the move from `before` to `after` makes (F-204): one per task whose status
