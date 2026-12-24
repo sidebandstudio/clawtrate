@@ -209,28 +209,14 @@ export function createViewerChannel(
   };
 }
 
-/**
- * A viewer's snapshot: the shared state with only the tasks that viewer has
- * open, and of the Computer tab's panes only its own.
- */
-export function viewerState(
-  state: ClawtrateState,
-  open: ReadonlySet<string>,
-  viewer: string | null = null,
-): ClawtrateState {
+/** A viewer's snapshot: the shared state with only the tasks that viewer has open. */
+export function viewerState(state: ClawtrateState, open: ReadonlySet<string>): ClawtrateState {
   const transcripts: ClawtrateState["transcripts"] = {};
   for (const key of open) {
     const transcript = state.transcripts[key];
     if (transcript) transcripts[key] = transcript;
   }
-  const computer = state.computer;
-  if (!computer) return { ...state, transcripts };
-  const own = viewer ? computer.panes[viewer] : undefined;
-  return {
-    ...state,
-    transcripts,
-    computer: { ...computer, panes: own && viewer ? { [viewer]: own } : {} },
-  };
+  return { ...state, transcripts };
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -542,7 +528,7 @@ export function startWebHost(options: WebHostOptions) {
     const channel = createViewerChannel(
       ws,
       gate,
-      (state) => viewerState(state, session.openTasks(), session.computerViewer()),
+      (state) => viewerState(state, session.openTasks()),
       options.snapshotDrainTimeoutMs ?? SNAPSHOT_DRAIN_TIMEOUT_MS,
       patches,
     );

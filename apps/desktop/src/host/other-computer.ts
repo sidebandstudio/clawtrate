@@ -1839,7 +1839,6 @@ export async function withOtherComputer(
       return {
         apply: (command) => held.inner.apply(command),
         openTasks: () => held.inner.openTasks(),
-        computerViewer: () => null,
         away(on) {
           held.away = on;
           held.inner.away?.(on);

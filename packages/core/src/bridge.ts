@@ -84,7 +84,6 @@ import {
   type ModelRefresh,
 } from "./accounts.ts";
 import { allowRefProblem, withoutProfile } from "./model-allow.ts";
-import { MAX_SIGN_IN_BYTES, type DesktopRead } from "./desktop.ts";
 import {
   MAX_OTHER_COMPUTER_LINK_CHARS,
   type BackgroundEngine,
@@ -1640,23 +1639,6 @@ export type BridgeCommand =
   | { type: "viewMac"; key: string; full: boolean; view?: string; stamp: HelloStamp }
   | { type: "controlMac"; take: boolean; remote?: MacTarget; stamp: HelloStamp }
   | { type: "inputMac"; remote: MacTarget; frameId: string; input: MacInput; stamp: HelloStamp }
-  /**
-   * The iPhone's pane for a task (`computer.ts`): `computerShow` makes it about one of its open
-   * tasks and answers the pane's id in `state.computer.panes`; leaving ends it.
-   */
-  | { type: "computerShow"; key: string }
-  | { type: "computerLeave" }
-  /**
-   * The gateway's own computer (`desktop.ts`), on this viewer's pane: read it again, turn Host
-   * Desktop on, sign in to the computer, swap Watching and Take control, and the observer's
-   * bytes both ways (`n`: the observer's number; `data`: base64).
-   */
-  | { type: "desktopRetry" }
-  | { type: "desktopSetUp" }
-  | { type: "desktopSignIn"; username: string; password: string }
-  | { type: "desktopControl"; control: boolean }
-  | { type: "desktopRead"; n: number }
-  | { type: "desktopWrite"; n: number; data: string }
   /** A bot's usage, or every bot's (`botId` null), for a period in this person's time zone; read now. */
   | {
       type: "readUsage";
@@ -2266,14 +2248,6 @@ export type BridgeResultByType = {
   controlMac: boolean;
   /** `own-window`: it would have landed in Clawtrate, so it wasn't sent. Control stays. */
   inputMac: boolean | "own-window";
-  computerShow: { viewer: string };
-  computerLeave: void;
-  desktopRetry: void;
-  desktopSetUp: void;
-  desktopSignIn: void;
-  desktopControl: void;
-  desktopRead: DesktopRead;
-  desktopWrite: void;
   readUsage: UsageReport | UsageBusy;
   setGoogleAccess: void;
   setGoogleSend: void;
@@ -2903,8 +2877,6 @@ const QUESTION_ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const MAX_LABEL_CHARS = 512;
 /** The most tasks one message or copy links. */
 const MAX_LINKED_TASKS = 200;
-/** One write of a viewer's RFB bytes, base64: within one bridge frame (`MAX_BRIDGE_FRAME_BYTES`). */
-const MAX_DESKTOP_WRITE_CHARS = 48_000;
 const MAX_ANSWER_CHARS = 4000;
 
 /** The chips' task keys a message carries, when it carries any. */
@@ -5875,42 +5847,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         input: macInput(command.input),
         stamp: phoneStampOf(command.stamp),
       };
-    case "computerShow":
-      return { type: "computerShow", key: sessionKey(command.key) };
-    case "computerLeave":
-    case "desktopRetry":
-    case "desktopSetUp":
-      return { type: command.type };
-    case "desktopSignIn": {
-      // The account name is empty for a computer that asks for a VNC password alone.
-      const field = (value: unknown, what: string, empty = false) => {
-        if (
-          typeof value !== "string" ||
-          (!empty && value.trim() === "") ||
-          utf8Length(value) > MAX_SIGN_IN_BYTES
-        )
-          throw new Error(`invalid ${what}`);
-        return value;
-      };
-      return {
-        type: "desktopSignIn",
-        username: field(command.username, "account name", true),
-        password: field(command.password, "password"),
-      };
-    }
-    case "desktopControl":
-      return { type: "desktopControl", control: flag(command.control) };
-    case "desktopRead":
-      return { type: "desktopRead", n: count(command.n, Number.MAX_SAFE_INTEGER, "view") };
-    case "desktopWrite": {
-      if (typeof command.data !== "string" || command.data.length > MAX_DESKTOP_WRITE_CHARS)
-        throw new Error("invalid desktop data");
-      return {
-        type: "desktopWrite",
-        n: count(command.n, Number.MAX_SAFE_INTEGER, "view"),
-        data: command.data,
-      };
-    }
     case "changeSidebar":
       return {
         type: "changeSidebar",
@@ -6299,8 +6235,6 @@ export type BridgeSession = {
   apply<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>>;
   /** The tasks this viewer has open: what its snapshots carry. */
   openTasks(): ReadonlySet<string>;
-  /** This viewer's pane in `state.computer.panes`, the only one its snapshots carry; null for none. */
-  computerViewer(): string | null;
   /**
    * The window is put away (#4760): nobody reads what it holds open, so a reply there is left
    * unread, until it is back. A session that can't say so leaves it as it is.

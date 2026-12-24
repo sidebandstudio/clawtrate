@@ -234,42 +234,36 @@ type ChainRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
                                                                                             }
                                                                                           ? FileSearch
                                                                                           : C extends {
-                                                                                                type: "computerShow";
+                                                                                                type: "listMemory";
                                                                                               }
-                                                                                            ? {
-                                                                                                viewer: string;
-                                                                                              }
+                                                                                            ? MemoryList
                                                                                             : C extends {
-                                                                                                  type: "listMemory";
+                                                                                                  type: "readMemory";
                                                                                                 }
-                                                                                              ? MemoryList
+                                                                                              ? MemoryDocument
                                                                                               : C extends {
-                                                                                                    type: "readMemory";
+                                                                                                    type:
+                                                                                                      | "checkRoutineCreate"
+                                                                                                      | "checkRoutineUpdate";
                                                                                                   }
-                                                                                                ? MemoryDocument
+                                                                                                ? RoutineSaveCheck
                                                                                                 : C extends {
-                                                                                                      type:
-                                                                                                        | "checkRoutineCreate"
-                                                                                                        | "checkRoutineUpdate";
+                                                                                                      type: "readChatPicture";
                                                                                                     }
-                                                                                                  ? RoutineSaveCheck
+                                                                                                  ? ChatPictureRead
                                                                                                   : C extends {
-                                                                                                        type: "readChatPicture";
+                                                                                                        type: "readSentPicture";
                                                                                                       }
-                                                                                                    ? ChatPictureRead
+                                                                                                    ? SentPictureRead
                                                                                                     : C extends {
-                                                                                                          type: "readSentPicture";
+                                                                                                          type: "readChatFile";
                                                                                                         }
-                                                                                                      ? SentPictureRead
+                                                                                                      ? ChatFileRead
                                                                                                       : C extends {
-                                                                                                            type: "readChatFile";
+                                                                                                            type: "readUsageLimits";
                                                                                                           }
-                                                                                                        ? ChatFileRead
-                                                                                                        : C extends {
-                                                                                                              type: "readUsageLimits";
-                                                                                                            }
-                                                                                                          ? ProviderLimits
-                                                                                                          : void;
+                                                                                                        ? ProviderLimits
+                                                                                                        : void;
 
 type TypeBefore =
   | "connect"
@@ -391,8 +385,6 @@ type TypeBefore =
   | "deleteTask"
   | "listArchived"
   | "changeSidebar"
-  | "computerShow"
-  | "computerLeave"
   | "readUsage"
   | "readUsageLimits"
   | "changeBudget"

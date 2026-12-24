@@ -25,7 +25,6 @@ import type { StartTasks } from "./start-tasks.ts";
 import type { ComputerUseUndo } from "./not-run.ts";
 import type { SidebarState } from "./sidebar.ts";
 import type { OpenQuestion } from "./open-questions.ts";
-import type { ComputerState } from "./computer.ts";
 import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
@@ -2373,11 +2372,6 @@ export type ClawtrateState = {
    */
   openQuestions?: { kept: "gateway" | "device" | null; open: OpenQuestion[] };
   /**
-   * The gateway's own computer on the iPhone (`computer.ts`): whether the gateway has one, and
-   * each viewer's pane. Never a ticket. Absent where a host does not show it.
-   */
-  computer?: ComputerState;
-  /**
    * Get help with no model (`diagnostics.ts`, #1649): the checks of the connection, the gateway
    * and this computer, and the one repair, while the panel is open; absent or null otherwise.
    */
@@ -2596,7 +2590,6 @@ export const initialState: ClawtrateState = {
   retention: { estimated: 0, bound: 0, near: false },
   sidebar: { status: "unknown", prefs: null },
   openQuestions: { kept: null, open: [] },
-  computer: { desktop: null, panes: {} },
   usage: initialUsage,
 };
 

@@ -339,7 +339,6 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - Routines: 200 routines from `cron.list`, each instruction at most 65,536, and the last one removed; runs and conversations are not kept
   - Usage: 16 warning budgets and their counts, 16 providers' limits × 8 windows
   - Task list, connection and the rest: 500 listed tasks across 32 bots, the connection, field names
-  - Gateway computer: 8 viewers' panes, for the iPhone off an engine
   - Bot names: 32 lines: a bot's id, its name before and the one it wrote, the record's tag, its read's gateway stamp, whose it was, why not and what Undo read back
   - Bot name changes: the record of changes as last read: 8 changes of a bot's name with the tags of its run and file, its read's gateway stamp
   - Reads of tasks' last rows: 500 listed tasks' rows, each with what its last rows ended with

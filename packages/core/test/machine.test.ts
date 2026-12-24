@@ -3,7 +3,7 @@
 // steps (docs/design/work-pane.md, sections 16 and 19).
 
 import { describe, expect, it } from "vitest";
-import { browserUse, computerWorking } from "../src/machine.ts";
+import { browserUse } from "../src/machine.ts";
 import { newRun, type Run, type Step } from "../src/runs.ts";
 import type { ApprovalCard } from "../src/approvals.ts";
 import type { Transcript } from "../src/types.ts";
@@ -70,31 +70,5 @@ describe("the computer button (F-139)", () => {
         ]),
       ),
     ).toEqual({ used: true, active: true });
-  });
-});
-
-describe("the gateway's computer at work", () => {
-  const running = (
-    args: Record<string, unknown>,
-    details: Record<string, unknown> | null = null,
-  ) => ({
-    t: transcript("agent:otto:main", [
-      run("r1", [
-        step("c1", "computer", 1000, {
-          status: "running",
-          endedAt: null,
-          args,
-          ...(details ? { details } : {}),
-        }),
-      ]),
-    ]),
-  });
-  it("is working for a running call on the gateway, and not for one that names another computer", () => {
-    expect(computerWorking(running({ action: "screenshot" }))).toBe(true);
-    expect(computerWorking(running({ action: "screenshot", target: "gateway" }))).toBe(true);
-    expect(computerWorking(running({ action: "screenshot", target: "node" }))).toBe(false);
-    expect(computerWorking(running({ action: "click", node: "studio-mac" }))).toBe(false);
-    expect(computerWorking(running({ action: "click", environmentId: "env-1" }))).toBe(false);
-    expect(computerWorking(running({ action: "click" }, { nodeId: "studio-mac" }))).toBe(false);
   });
 });
