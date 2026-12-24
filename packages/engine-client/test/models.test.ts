@@ -78,6 +78,31 @@ describe("models on the engine", () => {
     ]);
   });
 
+  it("#5402: gives a free model the line to read before it is chosen, and no other", async () => {
+    const free = { ...LISTED[1]!, id: "gpt-c", name: "GPT C", free: true };
+    const { address } = await engine([], listing([...LISTED, free]));
+    const me = await peer(address);
+    await until(me.client, (state) => codexModels(state).length === 4);
+    expect(codexModels(me.client.state).map((each) => each.note)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      "Free. Its maker may use your chats.",
+    ]);
+  });
+
+  it("#5402: says so of the agent's own pick too, when that is a free model, whichever it is today", async () => {
+    const free = { ...LISTED[0]!, free: true };
+    const { address } = await engine([], listing([free]));
+    const me = await peer(address);
+    await until(me.client, (state) => codexModels(state).length === 2);
+    expect(codexModels(me.client.state)[0]).toMatchObject({
+      id: "default",
+      today: "GPT A",
+      note: "Free. The model's maker may use your chats.",
+    });
+  });
+
   it("names no model under the default of an agent that marks none", async () => {
     const unmarked = LISTED.map((each) => ({ ...each, isDefault: false }));
     const { address } = await engine([], listing(unmarked));

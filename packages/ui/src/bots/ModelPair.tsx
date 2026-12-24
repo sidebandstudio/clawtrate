@@ -14,10 +14,10 @@ import {
   type ConnectionState,
   type ModelRefresh,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { Select, type SelectRow } from "./parts.tsx";
-import { EFFORT_LABEL, levelWord, modelsOf, providerName, todayNote } from "./words.ts";
+import { EFFORT_LABEL, levelWord, modelNote, modelsOf, providerName } from "./words.ts";
 
 /** One Refresh, as this screen holds it: under way, or what it found. */
 export type HeldRefresh = { status: "looking" } | ModelRefresh;
@@ -210,6 +210,9 @@ export function ModelPair({
 }) {
   const menu = modelMenu(accounts, provider, model, choiceOnly);
   const who = providerName(provider);
+  // What to know of the chosen model stays in view: it may be one nobody picked from the menu.
+  const known = menu.row?.note;
+  const knownId = useId();
   const found = list.refresh;
   // A model goes by its name where it has one.
   const shownName = (each: CatalogModel) => each.name || each.id;
@@ -315,15 +318,17 @@ export function ModelPair({
           value={model ?? placeholder ?? "Choose"}
           choices={[
             ...(menu.pinned ? [{ value: menu.pinned, label: menu.pinned }] : []),
-            ...menu.picker.map((each) => ({
-              value: each.id,
-              label: shownName(each),
-              disabled: !each.available,
-              ...(each.available ? {} : { note: "Not available" }),
-              // The agent's default names the model it runs today.
-              ...(each.available && each.today ? { note: todayNote(each.today) } : {}),
-            })),
+            ...menu.picker.map((each) => {
+              const note = modelNote(each);
+              return {
+                value: each.id,
+                label: shownName(each),
+                disabled: !each.available,
+                ...(note === undefined ? {} : { note }),
+              };
+            }),
           ]}
+          roomy={menu.picker.some((each) => each.note !== undefined)}
           rows={rows}
           onChoose={(next) => {
             stopTyping();
@@ -335,6 +340,7 @@ export function ModelPair({
           onKeep={stopTyping}
           disabled={disabled}
           testId="model-select"
+          {...(known === undefined ? {} : { describedBy: knownId })}
         />
         {!noEffort && (
           <Select
@@ -347,6 +353,11 @@ export function ModelPair({
           />
         )}
       </div>
+      {known !== undefined && (
+        <p className="b-hint" id={knownId} data-testid="model-note">
+          {known}
+        </p>
+      )}
       {typing && !disabled && (
         <div className="b-model-typed" data-testid="model-typed" ref={fieldRef}>
           <label className="b-field">

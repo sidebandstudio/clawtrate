@@ -415,6 +415,8 @@ export interface AgentModel {
   readonly fast: boolean;
   /** What the program takes to run this model in that mode, when it names it per model. */
   readonly fastTier?: string;
+  /** Whether it is one of the program's own free models; not there when the program doesn't say. */
+  readonly free?: boolean;
 }
 
 /**

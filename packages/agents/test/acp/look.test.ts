@@ -13,7 +13,13 @@ import {
   type ProgramResult,
 } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
-import { OPENCODE, openCodeModels, openCodeSignedIn } from "../../src/acp/opencode.ts";
+import {
+  OPENCODE,
+  openCodeFree,
+  openCodeModels,
+  openCodeSignedIn,
+} from "../../src/acp/opencode.ts";
+import { freeModelLine, freePickLine } from "../../src/acp/opencode-free.ts";
 import { CONFIG, flush, ScriptedAcp } from "./scripted.ts";
 
 /** A folder with a file named like the program, which nothing runs. */
@@ -33,6 +39,11 @@ const SIGNED_OUT =
 const BY_ENVIRONMENT = `${SIGNED_OUT}┌  Environment\n│\n●  Anthropic \u001b[90mANTHROPIC_API_KEY\n│\n└  1 environment variable\n`;
 
 const LISTED = "opencode/big-pickle\nbravo/large\nbravo/small\n";
+/** `opencode models opencode --verbose`, one model: its id, then what OpenCode knows of it. */
+const told = (id: string, cost: unknown) =>
+  `${id}\n${JSON.stringify({ id, options: { nested: {} }, cost }, null, 2)}\n`;
+const NOTHING = { input: 0, output: 0, cache: { read: 0, write: 0 } };
+const PRICED = told("opencode/big-pickle", NOTHING);
 
 /** Its own model, as a session opened with none names it. */
 const OWN = "bravo/large";
@@ -43,7 +54,9 @@ type Answer = ProgramResult | "never" | "throws";
  * An adapter whose look's runs answer as given, by their first argument, keeping each call; the
  * session it opens for its own model names `OWN`.
  */
-function looking(answers: { auth?: Answer; models?: Answer; own?: "none" | "fails" } = {}) {
+function looking(
+  answers: { auth?: Answer; models?: Answer; prices?: Answer; own?: "none" | "fails" } = {},
+) {
   const calls: ProgramCall[] = [];
   const programs: ScriptedAcp[] = [];
   const adapter = new AcpAdapter({
@@ -71,7 +84,9 @@ function looking(answers: { auth?: Answer; models?: Answer; own?: "none" | "fail
       const result =
         call.args[0] === "auth"
           ? (answers.auth ?? { code: 0, stdout: SIGNED_IN })
-          : (answers.models ?? { code: 0, stdout: LISTED });
+          : call.args.includes("--verbose")
+            ? (answers.prices ?? { code: 0, stdout: PRICED })
+            : (answers.models ?? { code: 0, stdout: LISTED });
       if (result === "throws") throw new Error("PATH=/secret could not start");
       return {
         ended: result === "never" ? new Promise(() => {}) : Promise.resolve(result),
@@ -115,12 +130,17 @@ describe("a look at OpenCode", () => {
     expect(look).toEqual({
       found: true,
       signedIn: true,
-      models: [model("opencode/big-pickle"), model("bravo/large", true), model("bravo/small")],
+      models: [
+        { ...model("opencode/big-pickle"), free: true },
+        model("bravo/large", true),
+        model("bravo/small"),
+      ],
     });
     const program = join(folder, "opencode");
     expect(calls).toEqual([
       { command: program, args: ["auth", "list"], cwd, env, stdin: "" },
       { command: program, args: ["models"], cwd, env, stdin: "" },
+      { command: program, args: ["models", "opencode", "--verbose"], cwd, env, stdin: "" },
       // The session it opened for that is removed, so the person's list doesn't keep it.
       { command: program, args: ["session", "delete", "ses_look"], cwd, env, stdin: "" },
     ]);
@@ -239,6 +259,100 @@ describe("OpenCode's list of models, read", () => {
   it("reads nothing from output that is not a list of models", () => {
     for (const stdout of ["a/one\nNot a model\n", "no-provider\n", "/model\n", "a/one two\n"])
       expect(openCodeModels(stdout), stdout).toBeUndefined();
+  });
+});
+
+describe("OpenCode's free models", () => {
+  it("#5402: are looked up only when it lists models of its own, and a run that fails says nothing", async () => {
+    const other = looking({ models: { code: 0, stdout: "bravo/large\n" } });
+    expect(await other.adapter.look(lookOf())).toMatchObject({
+      models: [model("bravo/large", true)],
+    });
+    expect(other.calls.map((call) => call.args[1])).not.toContain("opencode");
+    for (const prices of [{ code: 1, stdout: PRICED }, "throws"] as const) {
+      const look = await looking({ prices }).adapter.look(lookOf());
+      expect(look).toMatchObject({ found: true, signedIn: true });
+      const models = "models" in look ? (look.models ?? []) : [];
+      expect(models).toHaveLength(3);
+      expect(models.some((each) => "free" in each)).toBe(false);
+    }
+  });
+
+  it("#5402: are the ones of its own whose input and output cost nothing", () => {
+    const read = openCodeFree(
+      [
+        told("opencode/free", NOTHING),
+        told("opencode/paid", { ...NOTHING, input: 0.5, output: 2 }),
+        told("opencode/paid-answers", { ...NOTHING, output: 2 }),
+        told("opencode/unsaid", undefined),
+        told("local/free", NOTHING),
+        "opencode/broken\n{\n  not json\n}\n",
+        told("opencode/last", NOTHING).replaceAll("\n", "\r\n"),
+      ].join(""),
+    );
+    expect([...read]).toEqual([
+      ["opencode/free", true],
+      ["opencode/paid", false],
+      ["opencode/paid-answers", false],
+      ["opencode/last", true],
+    ]);
+    for (const stdout of ["", LISTED, "opencode/cut\n{\n"])
+      expect(openCodeFree(stdout).size).toBe(0);
+  });
+
+  it("#5402: each have a line from OpenCode's terms, and one the terms don't name isn't left without", () => {
+    const line = (id: string, free?: boolean) =>
+      freeModelLine({ id: `opencode/${id}`, ...(free === undefined ? {} : { free }) });
+    expect(line("big-pickle", true)).toBe("Free. Its maker may use your chats.");
+    expect(line("nemotron-3.5-super-vl-free", true)).toBe(
+      "Free. Its maker may use your chats. Don't send anything private.",
+    );
+    expect(line("deepseek-v4.1-flash-free", true)).toBe("Free");
+    expect(line("new-one", true)).toBe("Free. Its maker may use your chats.");
+    // OpenCode didn't say: a model the terms name, and one named free.
+    expect(line("big-pickle")).toBe("Free. Its maker may use your chats.");
+    expect(line("new-one-free")).toBe("Free. Its maker may use your chats.");
+    expect(line("new-one")).toBeUndefined();
+    expect(freeModelLine({ id: "local/new-one-free" })).toBeUndefined();
+    // No longer free.
+    expect(line("big-pickle", false)).toBeUndefined();
+    expect(line("new-one-free", false)).toBeUndefined();
+  });
+
+  it("#5402: OpenCode's own pick says its maker may use chats whichever free one it is, and asks for nothing private where the terms do", () => {
+    const pick = (id: string, free?: boolean) =>
+      freePickLine({ id, ...(free === undefined ? {} : { free }) });
+    const line = "Free. The model's maker may use your chats.";
+    expect(pick("opencode/deepseek-v4.1-flash-free")).toBe(line);
+    expect(pick("opencode/big-pickle", true)).toBe(line);
+    expect(pick("opencode/nemotron-3.5-super-vl-free")).toBe(
+      `${line} Don't send anything private.`,
+    );
+    expect(pick("opencode/big-pickle", false)).toBeUndefined();
+    expect(pick("bravo/large")).toBeUndefined();
+  });
+
+  it("#5402: a price run that never ends is ended after five seconds, and the list stands without it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { adapter, calls } = looking({ prices: "never" });
+      let look: unknown;
+      void adapter.look(lookOf()).then((answer) => (look = answer));
+      // Not `vi.waitFor`: it moves the stopped clock on by itself.
+      while (!calls.at(-1)?.args.includes("--verbose")) await new Promise(setImmediate);
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(look).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.waitFor(() =>
+        expect(look).toEqual({
+          found: true,
+          signedIn: true,
+          models: [model("opencode/big-pickle"), model("bravo/large", true), model("bravo/small")],
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

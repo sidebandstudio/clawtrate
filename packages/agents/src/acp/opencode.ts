@@ -293,6 +293,36 @@ export function openCodeModels(stdout: string): readonly AgentModel[] | undefine
   return models;
 }
 
+/** OpenCode's own provider, the one that has its free models. */
+const OWN_PROVIDER = "opencode";
+
+/**
+ * `opencode models opencode --verbose`, read: which of OpenCode's own models cost nothing. Each
+ * model is its id on a line, then what OpenCode knows of it as JSON over the lines after it; only
+ * its prices for input and output are taken. OpenCode itself offers its models with no price to a
+ * person who isn't signed in. Another provider's prices say nothing: a local model has none, and
+ * one on a ChatGPT plan is given as 0.
+ */
+export function openCodeFree(stdout: string): ReadonlyMap<string, boolean> {
+  const free = new Map<string, boolean>();
+  const lines = stdout.split(/\r?\n/u);
+  for (const [at, id] of lines.entries()) {
+    if (!id.startsWith(`${OWN_PROVIDER}/`) || lines[at + 1] !== "{") continue;
+    const end = lines.indexOf("}", at);
+    if (end < 0) break;
+    let told: unknown;
+    try {
+      told = JSON.parse(lines.slice(at + 1, end + 1).join("\n"));
+    } catch {
+      continue;
+    }
+    const cost = isRecord(told) && isRecord(told.cost) ? told.cost : {};
+    if (typeof cost.input === "number" && typeof cost.output === "number")
+      free.set(id, cost.input === 0 && cost.output === 0);
+  }
+  return free;
+}
+
 /** A terminal's escape sequence, taken out whole. */
 // eslint-disable-next-line no-control-regex
 const ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/gu;
@@ -329,7 +359,15 @@ export const OPENCODE: AcpAgent = {
   bindingOverride: openCodeOverride,
   questionForm: openCodeQuestions,
   signInList: { args: ["auth", "list"], read: openCodeSignedIn },
-  modelList: { args: ["models"], read: openCodeModels },
+  modelList: {
+    args: ["models"],
+    read: openCodeModels,
+    free: {
+      of: (id) => id.startsWith(`${OWN_PROVIDER}/`),
+      args: ["models", OWN_PROVIDER, "--verbose"],
+      read: openCodeFree,
+    },
+  },
   // Only an id of OpenCode's own shape, as one argument; never anything that reads as an option.
   removeConversation: (id) =>
     /^ses_[A-Za-z0-9]+$/u.test(id) ? ["session", "delete", id] : undefined,

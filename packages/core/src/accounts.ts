@@ -248,6 +248,8 @@ export type CatalogModel = {
   supportsFast?: boolean;
   /** On the engine, its agent's default: the name of the model the agent marks as its default. */
   today?: string;
+  /** On the engine, a line to read before choosing it, shown under its name. */
+  note?: string;
 };
 
 /**

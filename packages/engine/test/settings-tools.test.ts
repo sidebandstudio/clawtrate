@@ -506,6 +506,18 @@ describe("a bot's tools for Settings › Providers", () => {
     );
   });
 
+  it("#5402: list_subscriptions says what to know of a free model before it is chosen", async () => {
+    const s = await settings({ claude: true, codex: true, kiro: true }, { kiro: true });
+    s.models.kiro = [
+      { id: "own/new", name: "own/new", isDefault: false, efforts: [], fast: false, free: true },
+      { id: "k-2", name: "K Two", isDefault: false, efforts: [], fast: false, free: true },
+    ];
+    expect(await s.run(listSubscriptions, {})).toContain(
+      "Models: own/new (Free. Its maker may use your chats.), " +
+        "k-2 (K Two; Free. Its maker may use your chats.).",
+    );
+  });
+
   it("#4093: set_bot_model takes default only where a turn runs with no model chosen", async () => {
     const s = await settings({ claude: true, codex: true, kiro: true }, { kiro: true });
     const listed = await s.run(listSubscriptions, {});

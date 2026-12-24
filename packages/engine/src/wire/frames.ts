@@ -3198,6 +3198,10 @@ export interface ShellModel {
   defaultEffort: string | null;
   /** The program says this model can run in its faster, costlier mode. */
   fast: boolean;
+  /** What to know before choosing it, a line in Clawtrate's own words: one of OpenCode's free models. */
+  note?: string;
+  /** The same beside the agent's own pick while that is this model: which one it picks can change. */
+  pickNote?: string;
 }
 
 /** The most models an agent's list holds; the rest are cut. */
