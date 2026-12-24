@@ -2,11 +2,11 @@
 // only one open to the bot for that (`withAccount`), and the engine checks this bot's grant for
 // that capability on it at the moment of use, before each request to Google. Every attempt, allowed
 // or refused, goes in the account's access history, which keeps no content; one on an account that
-// isn't connected goes in a history of its own, without what the bot called it. For a bot that asks before changes, a switch that is on is the yes for reading, and a
-// call it has no access for is refused before any card. Nothing here sends mail: `send_gmail`
-// (google-send.ts) asks the person first. A run tried again after a usage limit saves no draft the
-// runs before it saved already, and no run saves again one Gmail never confirmed in it or in those,
-// until the person has spoken since.
+// isn't connected goes in a history of its own, without what the bot called it. For a bot that asks
+// before changes, a switch that is on is the yes for reading, and a call it has no access for is
+// refused before any card. Nothing here sends mail: `send_gmail` (google-send.ts) asks the person
+// first. A run tried again after a usage limit saves no draft the runs before it saved already, and
+// no run saves again one Gmail never confirmed in it or in those, until the person has spoken since.
 import { z } from "zod";
 import { KeychainUnavailable, type GoogleUse } from "../connections/accounts.ts";
 import type { GrantUse } from "../connections/record.ts";
@@ -28,6 +28,8 @@ import {
   hasAccess,
   heldFor,
   notTheirs,
+  openFor,
+  readRefused,
   sendGmail,
   WHERE,
   within,
@@ -637,11 +639,11 @@ export const usedFor = (tool: string): Ability | "send" | undefined =>
   Object.hasOwn(ACCOUNT_TOOLS, tool) ? ACCOUNT_TOOLS[tool] : undefined;
 
 /**
- * A call's input with the account it is for. A call may leave the account out: with one the bot has
- * access to for this and its words may use, it is for that one, settled here before any card and
- * never another later. With several the bot is asked to name one, and with none it is told so. Where
- * its words may use none, a single one the bot has access to is still the one meant: the tool then
- * says why not, and never which.
+ * A call's input with the account it is for. A call may leave the account out: with one open to the
+ * bot for this that its words may use, it is for that one, settled here before any card and never
+ * another later. With several the bot is asked to name one, and with none it is told so. Where none
+ * is open or its words may use none, a single one the bot has access to is still the one meant: the
+ * tool then says why not, and never which.
  */
 export function withAccount(
   tool: string,
@@ -651,11 +653,12 @@ export function withAccount(
   const capability = usedFor(tool);
   if (capability === undefined || input.account !== undefined) return input;
   const { held, theirs, usable: open } = within(context, capability);
-  const meant = theirs.length > 0 ? theirs : held;
+  const meant = [open, theirs, held].find((accounts) => accounts.length > 0) ?? [];
   // First, as a card says the first text a call has.
   if (meant.length === 1) return { account: meant[0]!.address, ...input };
   // Asked which of several, it was refused none of them.
-  if (open.length === 0) refusedAccess(context.record, context.botId, tool, input);
+  if (open.length === 0 || readRefused(context) !== undefined)
+    refusedAccess(context.record, context.botId, tool, input);
   return refuse(capability === "send" ? askable(context) : usable(context, capability));
 }
 
@@ -663,8 +666,9 @@ export function withAccount(
  * A row in the access history of the account a call of `tool` names, for a call refused before it
  * began, by the bot's rules or before its card: the bot, what the call would use the account for,
  * and `blocked`, never anything the call holds. One that names no account the engine knows goes in
- * the history of those. One that left the account out was a try on each account the bot has access
- * to for this, else on each one connected. A call of another tool has none to go in.
+ * the history of those. One that left the account out was a try on each account open to the bot for
+ * this, else on each it has access to, else on each one connected. A call of another tool has none
+ * to go in.
  */
 export function refusedAccess(
   record: EngineRecord,
@@ -680,6 +684,8 @@ export function refusedAccess(
       const found = record.view((state) => state.connectionFor(named.trim()));
       return found ? [found] : [];
     }
+    const open = openFor({ record, botId }, capability);
+    if (open.length > 0) return open;
     const held = heldFor({ record, botId }, capability);
     if (held.length > 0) return held;
     return record.view((state) => state.connections()).filter((each) => each.state === "connected");
@@ -719,10 +725,8 @@ const heldToReads = (tool: Tool, capability: ConnectionCapability): Tool => ({
     refusal(input, context) {
       const found = connectionOf(context, (input as { account: string }).account);
       if (found !== undefined && usesIt(context, found.id, capability)) {
-        const use = context.turnReads?.use(context);
-        if (use !== undefined && "refused" in use) return use.refused;
-        // Only looked at: nothing is used yet.
-        use?.end(false);
+        const refused = readRefused(context);
+        if (refused !== undefined) return refused;
       }
       return tool.refusal!(input, context);
     },

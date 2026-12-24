@@ -1045,6 +1045,60 @@ it.each(ALL)(
   },
 );
 
+it.each(READS)(
+  "#5135: $tool that names no account uses the one open to the bot, beside one whose access no longer counts",
+  async ({ tool, capability }) => {
+    const s = await setup();
+    s.grant(capability);
+    const { call } = await s.chat();
+    // The bot was set up again since.
+    s.db.exec("UPDATE bots SET grant_since = (SELECT MAX(since) + 1 FROM connection_grants)");
+    s.grant(capability, "allow", CLUB);
+    expect(await call(tool, UNNAMED)).toMatchObject({ refused: false });
+    expect([s.history(), s.history(CLUB)]).toEqual([[], [[capability, "ok"]]]);
+  },
+);
+
+it("#5135: a draft that names no account is for the one with drafts on, beside one with only Send on", async () => {
+  const s = await setup();
+  s.grant("send", "ask", DESK);
+  s.grant("draft", "allow", CLUB);
+  const { call, card, cards, answer } = await s.chat();
+  const opened = card();
+  const reply = call("save_gmail_draft", { ...DRAFT, ...UNNAMED });
+  answer(await opened, "allow_once");
+  expect(await reply).toMatchObject({ refused: false });
+  expect(cards()[0]).toMatchObject({ prompt: `Save gmail draft: ${CLUB}` });
+  // One a rule refuses was a try there alone too.
+  s.commit("bot.update", { botId: BOT, rules: { deny: ["mcp__clawtrate__save_gmail_draft"] } });
+  s.db.exec("UPDATE bots SET pending = 0, bot_sequence = 0, grant_since = 0");
+  expect((await call("save_gmail_draft", { ...DRAFT, ...UNNAMED })).refused).toBe(true);
+  expect(s.history()).toEqual([]);
+  expect(s.history(CLUB)).toEqual([
+    ["draft", "ok"],
+    ["draft", "blocked"],
+  ]);
+});
+
+it("#5135: with a team, a run that read someone else's chat is told no address, whether it names no account or a wrong one", async () => {
+  const s = await setup();
+  addPerson(s.db);
+  for (const address of [DESK, CLUB]) s.grant("calendar-read", "allow", address);
+  const sams = taskIdOf(createTask(s.record, randomUUID(), 4000));
+  s.send(sams, SAMS);
+  const { call } = await s.chat();
+  expect(await call("read_task", { task_id: sams })).toMatchObject({ refused: false });
+  const refused = {
+    refused: true,
+    text: "This run read a chat sam wrote in, so it can't use the owner's connected accounts. The next message can.",
+  };
+  expect(await call("read_calendar", UNNAMED)).toEqual(refused);
+  for (const address of [DESK, CLUB])
+    expect(s.history(address)).toEqual([["calendar-read", "blocked"]]);
+  expect(await call("read_calendar", {}, NOBODY)).toEqual(refused);
+  expect(s.guesses()).toEqual([[BOT, "calendar-read", "blocked"]]);
+});
+
 it("#5135: a named account the bot may not use is refused, and the one open to it isn't used in its place", async () => {
   const s = await setup();
   s.grant("calendar-read", "allow", CLUB);

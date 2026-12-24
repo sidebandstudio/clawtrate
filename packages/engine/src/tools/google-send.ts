@@ -110,23 +110,40 @@ export const heldFor = (
     .view((state) => state.connections())
     .filter(({ id }) => hasAccess(context, id, capability));
 
-/** The accounts the bot has access to for this, those its words may use, and those open right now. */
-export function within(context: ToolContext, capability: ConnectionCapability) {
+/** Those of them open to it right now: a bot can keep a row for an account that is closed to it. */
+export const openFor = (
+  context: Pick<ToolContext, "record" | "botId">,
+  capability: ConnectionCapability,
+): ShellConnection[] => {
   const allows = capability === "send" ? "ask" : "allow";
-  const held = heldFor(context, capability);
-  const theirs = held.filter(({ id }) => wordsMay(context, id));
-  const usable = theirs.filter(
+  return heldFor(context, capability).filter(
     ({ id }) =>
       context.record.view((state) => state.grantUse(id, context.botId, capability)) === allows,
   );
+};
+
+/** The accounts the bot has access to for this, those its words may use, and those open right now. */
+export function within(context: ToolContext, capability: ConnectionCapability) {
+  const held = heldFor(context, capability);
+  const theirs = held.filter(({ id }) => wordsMay(context, id));
+  const open = openFor(context, capability);
+  const usable = theirs.filter(({ id }) => open.some((each) => each.id === id));
   return { held, theirs, usable };
+}
+
+/** Why the call may use no account after what its turn read (`turn-reads.ts`); nothing is used yet. */
+export function readRefused(context: ToolContext): string | undefined {
+  const use = context.turnReads?.use(context);
+  if (use !== undefined && "refused" in use) return use.refused;
+  use?.end(false);
+  return undefined;
 }
 
 /**
  * The one answer for an account the bot can't use for this here: one it has no access to, one the
  * engine doesn't know, or one these words may not use. It goes by the bot's own access alone and
  * never by the address, so it tells nothing of any other account. `where` are the addresses it may
- * use, and `what` it may do on none.
+ * use, none of them said to a turn that may use none now, and `what` it may do on none.
  */
 export function elsewhere(
   context: ToolContext,
@@ -136,7 +153,8 @@ export function elsewhere(
   none: string,
 ): string {
   const { held, theirs, usable } = within(context, capability);
-  if (usable.length > 0) return where(usable.map(({ address }) => address).join(", "));
+  if (usable.length > 0)
+    return readRefused(context) ?? where(usable.map(({ address }) => address).join(", "));
   return theirs.length < held.length ? notTheirs(what) : none;
 }
 
