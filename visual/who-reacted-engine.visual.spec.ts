@@ -7,7 +7,16 @@ import type { ClawtrateState, Task, Transcript } from "../packages/core/src/inde
 import type { Message, PersonShown } from "../packages/engine/src/wire/frames.ts";
 import type { TaskRecord } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
-import { contextFor, expect, NOW, openFixture, picture, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  picture,
+  settle,
+  settleRow,
+  SIZES,
+} from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const AT = NOW.getTime();
@@ -250,10 +259,13 @@ test.describe("who reacted, by keyboard and pointer", () => {
     await expect(last!.locator(".reaction-tip")).toBeVisible();
     expect(await placed(last!)).toEqual({ place: "above", first: true, covers: false });
     expect(await length()).toBe(before);
-    await between!.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await settleRow(between!);
     await between!.hover();
     await expect(between!.locator(".reaction-tip")).toBeVisible();
-    expect(await placed(between!)).toEqual({ place: "below", first: true, covers: true });
+    // Its place is chosen in the frame after the pointer came.
+    await expect
+      .poll(() => placed(between!))
+      .toEqual({ place: "below", first: true, covers: true });
   });
 
   test("#3617: Find comes to a name only where a message says it, never to who reacted", async ({
