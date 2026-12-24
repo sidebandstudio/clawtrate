@@ -408,13 +408,19 @@ describe("the ping", () => {
 
 describe("pushKindOf", () => {
   /** A routine's turn that started at 100 and finished, in a task holding `messages`. */
-  const routineEnd = (messages: Frame[], routine: Frame = {}, status = "finished") => {
+  const routineEnd = (
+    messages: Frame[],
+    routine: Frame = {},
+    status = "finished",
+    requests: Frame[] = [],
+  ) => {
     const turn = { id: "turn", taskId: "task", messageId: "start", startedAt: 100 };
     const start = { id: "start", role: "person", checkInId: "routine", turnId: null, file: null };
     const state = {
       turn: (id: string) => (id === turn.id ? turn : undefined),
       message: (id: string) => (id === start.id ? start : undefined),
       messages: () => [start, ...messages],
+      requestsOf: () => requests,
       checkIn: (id: string) => (id === "routine" ? { id, ...routine } : undefined),
       briefHandoff: () =>
         routine.purpose === "brief" ? { turnId: turn.id, checkInId: start.checkInId } : undefined,
@@ -445,6 +451,22 @@ describe("pushKindOf", () => {
     // A failed run is its own kind and still says so; a plain routine is as before.
     expect(routineEnd(reply, brief(false), "failed")).toBe("failed");
     expect(routineEnd(reply, { deliver: { chat: true, phone: false } })).toBe("routine");
+  });
+
+  it("#5349: a routine's run that ended with its question unanswered sends nothing more than the question did", () => {
+    const reply = [bot({ turnId: "turn", text: "I need to know the day." })];
+    const asked = (kind: string, status: string) =>
+      routineEnd(reply, {}, "finished", [{ kind, status }]);
+    expect(asked("question", "open")).toBeUndefined();
+    // The next run asked anew, which closed it.
+    expect(asked("question", "closed")).toBeUndefined();
+    expect(asked("question", "answered")).toBe("routine");
+    expect(asked("question", "skipped")).toBe("routine");
+    expect(asked("approval", "closed")).toBe("routine");
+    // A brief is there to read, whatever it asked beside it.
+    const brief = { purpose: "brief", deliver: { chat: true, phone: true } };
+    const open = [{ kind: "question", status: "open" }];
+    expect(routineEnd(reply, brief, "finished", open)).toBe("routine");
   });
 
   it("#2532: a run its machine cut off notifies as disconnected, never as failed, and goes off with failures", () => {

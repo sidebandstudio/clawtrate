@@ -286,7 +286,14 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
     ...(task.lastMessageAt === null && { noMessages: true as const }),
-    ...(task.status === "failed" && task.cutOff === true && { cutOff: true as const }),
+    ...(task.cutOff === true && { cutOff: true as const }),
+    ...(task.lastRun && {
+      lastRun: {
+        id: task.lastRun.turnId,
+        status: task.lastRun.status === "failed" ? ("failed" as const) : ("done" as const),
+        ...(task.lastRun.asks === true && { asks: true as const }),
+      },
+    }),
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
     ...(task.activityAt !== undefined &&
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
