@@ -86,7 +86,12 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
         ...(bot.canAsk.shellAndWeb && { shellAndWeb: bot.canAsk.shellAndWeb }),
       },
     }),
-    ...(bot.allowed !== undefined && { allowed: bot.allowed.map((each) => ({ ...each })) }),
+    ...(bot.allowed !== undefined && {
+      allowed: bot.allowed.map((each, at) => {
+        const on = bot.allowedOn?.[at];
+        return { ...each, ...(typeof on === "string" && { on }) };
+      }),
+    }),
     ...(bot.allowedAt !== undefined && { allowedAt: [...bot.allowedAt] }),
     ...(bot.keptAlways !== undefined && { keptAlways: [...bot.keptAlways] }),
     ...(bot.tools !== undefined && { tools: [...bot.tools] }),

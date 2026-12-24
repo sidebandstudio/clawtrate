@@ -7,6 +7,7 @@ import {
   allowedLead,
   allowedPageLead,
   allowedRemoved,
+  allowedOnlyOn,
   allowedRow,
   alwaysAllowedLine,
   type AskOffer,
@@ -321,6 +322,18 @@ describe("#4315: what a bot does without asking, in words", () => {
     );
     expect(alwaysAllowedLine("Pip", tool("Skill"))).toBe(
       "Always allowed. Pip uses Skill without asking.",
+    );
+  });
+
+  it("#2531: an action allowed on another computer says it counts only there", () => {
+    expect(allowedOnlyOn("studio")).toBe("Only on studio");
+    expect(allowedOnlyOn(undefined)).toBe("Only on another computer");
+    const there = { ...tool("WebSearch"), on: "m1" };
+    expect(alwaysAllowedLine("Pip", there, "studio")).toBe(
+      "Always allowed. On studio, Pip searches the web without asking.",
+    );
+    expect(alwaysAllowedLine("Pip", there)).toBe(
+      "Always allowed. On that computer, Pip searches the web without asking.",
     );
   });
 

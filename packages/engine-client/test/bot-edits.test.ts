@@ -177,7 +177,7 @@ describe("#4486: a change to a bot's list sends what the person changed", () => 
     await until(phone.client, () => phone.client.bot(ada));
     await send(phone, { type: "removeAllowedAction", action });
     expect(sent()).toEqual([
-      { botId: ada, edit: { allowed: { remove: [action] } } },
+      { botId: ada, edit: { allowed: { remove: [{ ...action, on: null }] } } },
       { botId: ada, allowed: [] },
     ]);
   });

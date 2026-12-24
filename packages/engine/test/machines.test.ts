@@ -1327,6 +1327,41 @@ describe("after a machine is removed", () => {
     ]);
   });
 
+  it("#2531: what was allowed on a machine whose end the engine didn't keep leaves the list at its next start, also of a bot at home", async () => {
+    const engineHome = join(tempDir("engine-home-"), "home");
+    const first = await engineAt(engineHome);
+    const { frame } = await joinWith(
+      first.running.port,
+      await codeOf(first.me, "machine.code.create"),
+    );
+    const machineId = (frame as { machine: { id: string } }).machine.id;
+    const { botId } = await newBot(first.me, "Pip");
+    await first.running.close();
+    const action = { kind: "command", command: "git status" };
+    const record = (change: (db: DatabaseSync) => void) => {
+      const db = new DatabaseSync(join(engineHome, "record.sqlite"));
+      change(db);
+      db.close();
+    };
+    const allow = (db: DatabaseSync) =>
+      void db
+        .prepare("UPDATE bots SET allowed_json = ? WHERE id = ?")
+        .run(JSON.stringify([action, { ...action, on: machineId }]), botId);
+    const allowed = async () => {
+      const at = await engineAt(engineHome);
+      const bot = (await shellOf(at.me)).bots.find((each) => each.id === botId)!;
+      await at.running.close();
+      return { allowed: bot.allowed, allowedOn: bot.allowedOn };
+    };
+    record(allow);
+    expect((await allowed()).allowedOn).toEqual([null, machineId]);
+    record((db) => void db.prepare("DELETE FROM devices WHERE id = ?").run(machineId));
+    expect(await allowed()).toEqual({ allowed: [action], allowedOn: undefined });
+    // Kept once more after that, it goes again.
+    record(allow);
+    expect(await allowed()).toEqual({ allowed: [action], allowedOn: undefined });
+  });
+
   it("F-710 #2531: a bot back from a machine starts nothing until a subscription is chosen here, one chosen before included, and its waiting message stays bound", async () => {
     const engineHome = join(tempDir("engine-home-"), "home");
     const agents: ScriptedAgent[] = [];
@@ -1884,7 +1919,7 @@ describe("after a machine is removed", () => {
     );
   });
 
-  it("F-046: which machine a bot works on, or a run waits for, goes only to a connection that manages", async () => {
+  it("F-046 #2531: which machine a bot works on, was allowed something on, or a run waits for, goes only to a connection that manages", async () => {
     const path = recordPath();
     const record = testRecord(path);
     const token = randomBytes(32).toString("base64url");
@@ -1920,6 +1955,10 @@ describe("after a machine is removed", () => {
     db.prepare("UPDATE bots SET works_on = ?, subscription_chosen = 1 WHERE id = 'bot-1'").run(
       SESSION.id,
     );
+    const action = { kind: "command", command: "git status" };
+    db.prepare("UPDATE bots SET allowed_json = ? WHERE id = 'bot-1'").run(
+      JSON.stringify([{ ...action, on: SESSION.id }]),
+    );
     db.close();
     const taskId = taskIdOf(createTask(record));
     expect(sendMessage(record, taskId, "send-1").receipt.status).toBe("accepted");
@@ -1935,13 +1974,19 @@ describe("after a machine is removed", () => {
     };
     const managed = await shellTo(me);
     expect(managed.bots).toContainEqual(
-      expect.objectContaining({ id: "bot-1", worksOn: SESSION.id }),
+      expect.objectContaining({
+        ...{ id: "bot-1", worksOn: SESSION.id },
+        ...{ allowed: [action], allowedOn: [SESSION.id] },
+      }),
     );
     expect(managed.tasks).toContainEqual(
       expect.objectContaining({ id: taskId, waitsFor: SESSION.id }),
     );
     const operated = await shellTo(operator);
-    expect(operated.bots.find((bot) => bot.id === "bot-1")).not.toHaveProperty("worksOn");
+    const shown = operated.bots.find((bot) => bot.id === "bot-1");
+    expect(shown).not.toHaveProperty("worksOn");
+    expect(shown).toMatchObject({ allowed: [action] });
+    expect(shown).not.toHaveProperty("allowedOn");
     expect(operated.tasks.find((task) => task.id === taskId)).not.toHaveProperty("waitsFor");
     expect(operated).not.toHaveProperty("machines");
   });

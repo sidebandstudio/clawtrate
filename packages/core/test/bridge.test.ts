@@ -401,6 +401,18 @@ describe("parseBridgeCommand for a bot's lists", () => {
     }
   });
 
+  it("#2531: takes an allowed action off by itself, with the computer it was allowed on when it names one", () => {
+    const action = { kind: "command", command: "git status" };
+    const remove = { type: "removeAllowedAction", botId: "otto", action, stamp };
+    const there = { ...remove, action: { ...action, on: "studio" } };
+    expect(parseBridgeCommand(remove)).toStrictEqual(remove);
+    expect(parseBridgeCommand(there)).toStrictEqual(there);
+    for (const wrong of [{ on: 1 }, { on: null }, { path: "/notes.md" }])
+      expect(() => parseBridgeCommand({ ...remove, action: { ...action, ...wrong } })).toThrow(
+        "invalid",
+      );
+  });
+
   it("#4320: takes what goes on and off a bot's Ask first list, alone or with its rules, and refuses a wrong one", () => {
     const list = { type: "setBotAskFirst", botId: "otto", add: ["mcp__mail"], remove: [], stamp };
     expect(parseBridgeCommand({ ...list, more: 1 })).toStrictEqual(list);

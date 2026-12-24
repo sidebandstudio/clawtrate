@@ -22,6 +22,7 @@ import {
   type AllowedAction,
   allowedOf,
   ALLOWED_MAX_CHARS,
+  allowedNamed,
   type BotRules,
   checkAllowed,
   checkRules,
@@ -1256,5 +1257,19 @@ describe("#3705: an action allowed for good", () => {
       "refused",
     );
     expect(checkAllowed({ kind: "command" }, [one])).toHaveProperty("refused");
+  });
+
+  it("#2531: an action is named with the computer where it was given, and an app that names none can still remove it", () => {
+    const here: AllowedAction = { kind: "command", command: "ls" };
+    const there: AllowedAction = { ...here, on: "studio" };
+    expect(allowedNamed([there, here], here)).toEqual([here]);
+    expect(allowedNamed([there, here], there)).toEqual([there]);
+    expect(allowedNamed([there], here)).toEqual([there]);
+    expect(allowedNamed([there, here], { ...here, on: null })).toEqual([here]);
+    expect(allowedNamed([there], { ...here, on: null })).toEqual([]);
+    expect(allowedNamed([here], there)).toEqual([]);
+    expect(allowedNamed([here], null)).toEqual([]);
+    expect(checkAllowed([here], [there])).toEqual([there]);
+    expect(checkAllowed([there], [here])).toHaveProperty("refused");
   });
 });

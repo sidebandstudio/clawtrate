@@ -191,6 +191,34 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(page.locator("#b-section-title")).toBeFocused();
     });
 
+    test("#2531: with an action allowed on another computer each says where it counts, and Remove takes that one away", async ({
+      page,
+    }) => {
+      const section = await allowedPage(page, {
+        otto: { allowed: [ONE, { ...ONE, on: "studio" }], allowedAt: [at(8), at(1)] },
+      });
+      await page.evaluate((lastSeenAt) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, computer: "this Mac" },
+          workMachines: [{ id: "studio", name: "studio", connected: true, lastSeenAt }],
+        }));
+      }, NOW.getTime());
+      const rows = section.getByRole("list", { name: "Otto" }).locator(".b-row-main");
+      await expect(rows).toHaveText([
+        "Run a commandgit statusOnly on this Mac",
+        "Run a commandgit statusOnly on studio",
+      ]);
+      await picture(page, name("there"));
+      await section
+        .getByRole("button", {
+          name: "Remove from Otto: Run a command: git status (Only on studio)",
+        })
+        .click();
+      await expect(rows).toHaveText(["Run a commandgit status"]);
+    });
+
     test("#4315: with nothing allowed it says when something will show", async ({ page }) => {
       const section = await allowedPage(page, {});
       await expect(section).toHaveText("Nothing yet. When you answer Always allow, it shows here.");

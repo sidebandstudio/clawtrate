@@ -634,8 +634,9 @@ function refusedForWork(
 /**
  * "Always allow": the request's action added to its bot's list, when the answer is the option
  * that allows it once and the action is one exact thing (`allowedOf`). The agent itself is only
- * ever told "once": the list is the engine's, which it checks before the next card. Never for a
- * tool the bot asks about before each use (`ruleAsked`).
+ * ever told "once": the list is the engine's, which it checks before the next card. It is kept with
+ * the computer the turn works on, and counts only there. Never for a tool the bot asks about before
+ * each use (`ruleAsked`).
  */
 function allowingForGood(
   state: StateView,
@@ -655,14 +656,20 @@ function allowingForGood(
   ) {
     return { refused: NOT_FOR_GOOD };
   }
-  return putOnAllowed(state, bot, allowed, commandId);
+  return putOnAllowed(state, bot, { ...allowed, ...givenOn(state, request.turnId) }, commandId);
+}
+
+/** The computer a turn works on, as an allowed action keeps it: none for the engine's own. */
+function givenOn(state: StateView, turnId: string): { on?: string } {
+  const on = state.turn(turnId)?.worksOn;
+  return on === undefined ? {} : { on };
 }
 
 /**
  * An approval its bot's list already allows, answered by the engine with the option that allows
  * it once: no card, and the request kept as answered by that standing answer. None when the action
- * isn't exact, isn't on the list, or the bot's rules hold it back, nor in a turn that asks for its
- * words (`asksForWords`).
+ * isn't exact, isn't on the list as given on the computer the turn works on, or the bot's rules hold
+ * it back, nor in a turn that asks for its words (`asksForWords`).
  */
 function standingAnswer(
   state: StateView,
@@ -678,7 +685,8 @@ function standingAnswer(
   const options = Array.isArray(payload.options) ? (payload.options as { id?: unknown }[]) : [];
   const once = options.find((option) => typeof option.id === "string" && ALLOW_ONCE.has(option.id));
   if (allowed === undefined || bot === undefined || once === undefined) return undefined;
-  if (!bot.allowed.some((each) => sameAllowed(each, allowed)) || ruledOut(bot.rules, allowed)) {
+  const here = { ...allowed, ...givenOn(state, id) };
+  if (!bot.allowed.some((each) => sameAllowed(each, here)) || ruledOut(bot.rules, allowed)) {
     return undefined;
   }
   return { optionId: once.id as string };
@@ -1747,7 +1755,7 @@ const PERSON: Record<string, Decider> = {
       payload: {
         turnId: request.turnId,
         requestId: request.id,
-        answer: always ? { ...answer, always: true } : answer,
+        answer: always ? { ...answer, always: true, ...givenOn(state, request.turnId) } : answer,
       },
     };
     if (state.turn(request.turnId)?.status === "running") {

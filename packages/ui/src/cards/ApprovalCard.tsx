@@ -7,6 +7,7 @@ import {
   allowedActionOf,
   ALWAYS_ANY_SITE,
   decisionRefusal,
+  type AllowedAction,
   type ApprovalCard as Approval,
   type ApprovalDecision,
 } from "@clawtrate/core";
@@ -40,6 +41,7 @@ import { allowedOn, availableMac, engineMachine, machineName } from "../format.t
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { aboutItsMac, macAsk } from "../needs-you/words.ts";
 import { alwaysAllowedLine } from "../bots/rule-words.ts";
+import { useClawtrateSelector } from "../bridge.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
 
 /**
@@ -246,6 +248,14 @@ const named = (card: Approval, on: string | undefined): Approval =>
     ? { ...card, plugin: { ...card.plugin, title: macAsk(card.plugin.title, on) } }
     : card;
 
+/** What the bot now does without asking, with the computer it counts on when that is another. */
+function AlwaysAllowed({ name, action }: { name: string; action: AllowedAction }) {
+  const computer = useClawtrateSelector(
+    ({ workMachines }) => workMachines?.find((each) => each.id === action.on)?.name,
+  );
+  return <>{alwaysAllowedLine(name, action, computer)}</>;
+}
+
 export function ApprovalCardView({ card, domId }: { card: Approval; domId: string }) {
   const env = useCardEnv();
   const run = env.runOf(card.runId);
@@ -388,7 +398,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
           resolvedLine.current = node;
         }}
       >
-        {alwaysAllowedLine(bot?.name ?? "The bot", allowed)}{" "}
+        <AlwaysAllowed name={bot?.name ?? "The bot"} action={allowed} />{" "}
         {bot && (
           <button
             type="button"

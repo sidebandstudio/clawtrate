@@ -31,6 +31,7 @@ import {
   type AgentAdapter,
   type AgentEvent,
   type OpenSessionInput,
+  type RequestAction,
   type ScriptStep,
   type StartProgram,
 } from "@clawtrate/agents";
@@ -4935,5 +4936,119 @@ describe("a machine's own checks, whatever its home asks", () => {
     const at = await machineAndFakeHome(scripted());
     at.socket().send("x".repeat(HARD_FRAME_BYTES + 1));
     await settle(() => expect(at.ends).toContain(1009));
+  });
+});
+
+describe("Always allow with another computer", () => {
+  const GIT_STATUS = { kind: "command", command: "git status" };
+  const run: ScriptStep[] = [
+    {
+      type: "ask",
+      id: "check",
+      kind: "approval",
+      prompt: "git status",
+      options: [
+        { id: "allow_once", label: "Allow" },
+        { id: "decline", label: "Decline" },
+      ],
+      action: { ...GIT_STATUS, exact: true } as RequestAction,
+    },
+    { type: "say", pieces: ["Checked."] },
+  ];
+
+  /** A bot at home, a machine it can work on, and the same command asked for in every run. */
+  async function twoComputers() {
+    const agent = Object.assign(scripted(...Array.from({ length: 8 }, () => run)), {
+      look: async () => ({ found: true as const, signedIn: true }),
+    });
+    const at = await machineAndHome(agent, null);
+    await ask(at.me, "call", "agents.look");
+    let sent = 0;
+    const answers: unknown[] = [];
+    /** Sends a message, and gives how its run's command was answered: by a card, or from the list. */
+    const next = async (answer: Frame): Promise<"asked" | "from the list"> => {
+      sent += 1;
+      expect(await at.send(`Check ${sent}`)).toMatchObject({ ok: true });
+      const request = await settle(async () => {
+        const { turns, requests } = await snapshot(at.me, at.taskId);
+        expect(turns).toHaveLength(sent);
+        const found = requests.find((each) => each.turnId === turns.at(-1)!.id);
+        expect(found).toBeDefined();
+        return found!;
+      });
+      const open = request.status === "open";
+      if (open) {
+        const { turnId, id: requestId } = request;
+        expect(await command(at.me, "request.answer", { turnId, requestId, answer })).toMatchObject(
+          { ok: true },
+        );
+      } else expect(request.answer).toEqual({ optionId: "allow_once", standing: true });
+      await settle(async () => expect((await at.turns()).at(-1)!.status).toBe("finished"));
+      const { requests } = await snapshot(at.me, at.taskId);
+      answers.push(requests.find((each) => each.turnId === request.turnId)!.answer);
+      return open ? "asked" : "from the list";
+    };
+    // Refused until the machine has said its sign-in.
+    const moveTo = (worksOn: string | null) =>
+      settle(async () => {
+        const payload = { botId: at.botId, worksOn, subscription: "codex" };
+        expect((await command(at.me, "bot.relocate", payload)).reason).toBeUndefined();
+      });
+    const remove = (action: Frame) =>
+      command(at.me, "bot.update", { botId: at.botId, edit: { allowed: { remove: [action] } } });
+    const list = async () => {
+      const { allowed, allowedOn } = (await botNow(at.me, "Pip")) as Frame;
+      return { allowed, allowedOn };
+    };
+    return { ...at, next, moveTo, remove, list, answers };
+  }
+  const always = { optionId: "allow_once", always: true };
+  const once = { optionId: "allow_once" };
+
+  it("#2531: Always allow counts only on the computer where it was given", async () => {
+    const { next, moveTo, remove, list, answers, machineId } = await twoComputers();
+    expect(await next(always)).toBe("asked");
+    expect(await next(once)).toBe("from the list");
+    expect(await list()).toEqual({ allowed: [GIT_STATUS], allowedOn: undefined });
+
+    await moveTo(machineId);
+    expect(await next(always)).toBe("asked");
+    expect(await next(once)).toBe("from the list");
+    expect(await list()).toEqual({
+      allowed: [GIT_STATUS, GIT_STATUS],
+      allowedOn: [null, machineId],
+    });
+    // The answer says where it counts, for the chat's line.
+    expect(answers[0]).toEqual(always);
+    expect(answers[2]).toEqual({ ...always, on: machineId });
+
+    // Each is taken away by itself: this computer's, taken away again from another device, leaves
+    // the other computer's.
+    await moveTo(null);
+    expect(await next(once)).toBe("from the list");
+    for (const _ of [1, 2]) {
+      expect(await remove({ ...GIT_STATUS, on: null })).toMatchObject({ ok: true });
+      expect(await list()).toEqual({ allowed: [GIT_STATUS], allowedOn: [machineId] });
+    }
+    expect(await next(once)).toBe("asked");
+    await moveTo(machineId);
+    expect(await next(once)).toBe("from the list");
+    expect(await remove({ ...GIT_STATUS, on: machineId })).toMatchObject({ ok: true });
+    expect(await list()).toEqual({ allowed: undefined, allowedOn: undefined });
+    expect(await next(once)).toBe("asked");
+  });
+
+  it("#2531: what was allowed on a computer leaves the list when that computer is removed, also of a bot that moved home before", async () => {
+    const { me, next, moveTo, list, machineId } = await twoComputers();
+    await next(always);
+    await moveTo(machineId);
+    await next(always);
+    await moveTo(null);
+    expect((await list()).allowedOn).toEqual([null, machineId]);
+    expect(await ask(me, "call", "machine.remove", { machineId })).toEqual({ value: null });
+    await settle(async () =>
+      expect(await list()).toEqual({ allowed: [GIT_STATUS], allowedOn: undefined }),
+    );
+    expect(await next(once)).toBe("from the list");
   });
 });

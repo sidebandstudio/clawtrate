@@ -926,7 +926,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       {
         t: "shell" as const,
         ...shared,
-        // Which machine a bot works on, or a run waits for, goes with the machines alone.
+        // Which machine a bot works on, was allowed something on, or a run waits for, goes with the
+        // machines alone.
         bots: managing
           ? bots.map((bot) => {
               // Read with no team too: a program that needs an update is then asked again.
@@ -937,7 +938,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                 ...(you !== undefined && old && { membersCantChat: "needs-update" as const }),
               };
             })
-          : bots.map(({ worksOn, ...bot }) => ({
+          : bots.map(({ worksOn, allowedOn: _, ...bot }) => ({
               ...bot,
               ...(member &&
                 cant({ id: bot.id, agent: bot.agent, worksOn }) && { cantChat: true as const }),
@@ -2844,13 +2845,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   /**
    * A machine bots work on has ended, however it ended: its bots are back on this engine, and each
-   * needs a subscription chosen here again. Committed once for each machine. `name`, the one it
-   * had, isn't known at a start.
+   * needs a subscription chosen here again. Said again of one already gone, it changes nothing but
+   * what was allowed there since. `name`, the one it had, isn't known at a start.
    */
   const machineGone = (machineId: string, name?: string): void => {
     try {
       record.commit({
-        id: `${REPORT_ID_PREFIX}machine.gone:${machineId}`,
+        id: `${REPORT_ID_PREFIX}machine.gone:${machineId}:${randomUUID()}`,
         kind: "machine.gone",
         payload: { machineId, here: names.own(), there: names.gone(name) },
         at: clock.now(),
@@ -2863,7 +2864,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   for (const { personId } of record.deviceRows().all())
     if (personId !== null && record.view((state) => state.person(personId)?.removed))
       devices.endPerson(personId);
-  // A machine whose end was not kept, as when the engine stopped first: its bots come back now.
+  // A machine whose end was not kept, as when the engine stopped first: its bots come back now,
+  // and what was allowed there goes.
   const machinesNow = devices.list(() => false, "machines").map(({ id }) => id);
   for (const machineId of record.machinesWorkedOn()) {
     if (!machinesNow.includes(machineId)) machineGone(machineId);

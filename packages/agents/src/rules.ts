@@ -590,12 +590,17 @@ export const denyRule = (pattern: string): string => `no ${pattern}`;
 /**
  * One action a person answered "Always allow" for, kept by the engine for that bot: a command by
  * its exact text, a change of one file by its exact path, or a built-in tool by name. The engine
- * lets that action through without asking, and no other; the bot's rules still win over it.
+ * lets that action through without asking, and no other; the bot's rules still win over it. It
+ * counts only on the computer where it was given: `on` is that machine's id, and one without `on`
+ * was given on the engine's own.
  */
-export type AllowedAction =
+export type AllowedAction = AllowedCall & { readonly on?: string };
+type AllowedCall =
   | { readonly kind: "command"; readonly command: string }
   | { readonly kind: "file_change"; readonly path: string }
   | { readonly kind: "tool"; readonly tool: string };
+/** One an app names to take it away: `on` is null for one given on the engine's own computer. */
+export type NamedAllowed = AllowedCall & { readonly on?: string | null };
 
 /** Each agent's option that allows a call once: Claude Code's, Codex's and Codex's older one. */
 export const ALLOW_ONCE: ReadonlySet<string> = new Set(["allow_once", "accept", "approved"]);
@@ -667,7 +672,7 @@ export function allowedOf(
 }
 
 /** The command, path or tool name of an allowed action. */
-export const allowedText = (allowed: AllowedAction): string =>
+export const allowedText = (allowed: NamedAllowed): string =>
   allowed.kind === "command"
     ? allowed.command
     : allowed.kind === "file_change"
@@ -675,7 +680,23 @@ export const allowedText = (allowed: AllowedAction): string =>
       : allowed.tool;
 
 export const sameAllowed = (a: AllowedAction, b: AllowedAction): boolean =>
-  a.kind === b.kind && allowedText(a) === allowedText(b);
+  a.kind === b.kind && allowedText(a) === allowedText(b) && a.on === b.on;
+
+/**
+ * The ones of `list` a person's app means by `value`: that one, where it was given. An app from
+ * before `on` names no computer at all: the one given on the engine's own then, else those given on
+ * others.
+ */
+export function allowedNamed(list: readonly AllowedAction[], value: unknown): AllowedAction[] {
+  if (typeof value !== "object" || value === null) return [];
+  const named = value as NamedAllowed;
+  const { kind, on } = named;
+  const alike = list.filter(
+    (each) => each.kind === kind && allowedText(each) === allowedText(named),
+  );
+  const exact = alike.filter((each) => each.on === (on ?? undefined));
+  return exact.length > 0 || on !== undefined ? exact : alike;
+}
 
 /**
  * Whether the bot's rules hold an allowed action back: a command while the shell is denied, a tool
@@ -701,15 +722,9 @@ export function checkAllowed(
   if (!Array.isArray(value) || value.length > ALLOWED_MAX) return { refused: ALLOWED_SHAPE };
   const kept: AllowedAction[] = [];
   for (const entry of value) {
-    const found = current.find(
-      (each) =>
-        typeof entry === "object" &&
-        entry !== null &&
-        each.kind === (entry as Record<string, unknown>).kind &&
-        allowedText(each) === allowedText(entry as AllowedAction),
-    );
-    if (found === undefined) return { refused: NOT_ALLOWED_YET };
-    if (!kept.some((each) => sameAllowed(each, found))) kept.push(found);
+    const found = allowedNamed(current, entry);
+    if (found.length === 0) return { refused: NOT_ALLOWED_YET };
+    kept.push(...found.filter((each) => !kept.some((one) => sameAllowed(one, each))));
   }
   return kept;
 }
