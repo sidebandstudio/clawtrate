@@ -348,6 +348,7 @@ test("#3683: once sign-in is off, a saved account's access still goes off and th
     for (const ability of [gmail, drafts]) {
       await ability.click();
       await expect(ability).toHaveAttribute("aria-checked", "true");
+      await expect(ability).not.toHaveAttribute("aria-busy");
     }
     await expect(add).toHaveCount(1);
     const saved = () => owner.state.connections?.accounts[0];
@@ -380,11 +381,13 @@ test("#3683: once sign-in is off, a saved account's access still goes off and th
     await back.click();
     await expect(row).toContainText(off);
     await expect(addApp).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Set up a task", exact: true })).toHaveCount(0);
     await row.click();
 
     // Off goes, and can't come back on.
     await gmail.click();
     await expect(gmail).toHaveAttribute("aria-checked", "false");
+    await expect(gmail).not.toHaveAttribute("aria-busy");
     await expect(gmail).toBeDisabled();
     await expect(drafts).toHaveAttribute("aria-checked", "true");
 

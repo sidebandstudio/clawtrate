@@ -547,3 +547,16 @@ test("#4249: with no account and Google not offered, Settings has no Connections
   await expect(settings.getByRole("button", { name: "Appearance", exact: true })).toBeVisible();
   await expect(settings.getByRole("button", { name: "Connections", exact: true })).toHaveCount(0);
 });
+
+test("#3683: with no account in a build without Google sign-in, Settings has no Connections", async ({
+  page,
+}) => {
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=none&google=off`,
+  );
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = settingsPage(page);
+  await expect(settings.getByRole("button", { name: "Appearance", exact: true })).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Connections", exact: true })).toHaveCount(0);
+});
