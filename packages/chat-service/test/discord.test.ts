@@ -125,6 +125,7 @@ describe("Discord", () => {
       "GET /users/@me",
     ]);
     expect(world.host.everything()).not.toMatch(/bearer|renews|Bea"/);
+    expect(world.lines.join() + JSON.stringify(engine.frames)).not.toMatch(/bearer|renews/);
   });
 
   it("#5426: linking a second place leaves the first one standing", async () => {
