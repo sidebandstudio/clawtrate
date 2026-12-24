@@ -1,0 +1,267 @@
+// The background update check's decisions, apart from the Mac they run on, so unit tests can run
+// them (test/background-update.test.ts). check.ts and summary.ts use them on the hosted job.
+
+/**
+ * `first`: the app is the first device on the engine. `let-in`: its connection was ended, and a
+ * second device says yes to it. `rehearse`: the update and the presses alone.
+ */
+export const ROUNDS = ["first", "let-in"] as const;
+export type Round = (typeof ROUNDS)[number] | "rehearse";
+/** `rehearsed` is never a pass: a rehearsal checks only the update. */
+export type Verdict = "passed" | "failed" | "rehearsed";
+
+/** The app takes any of these as an automated launch, which keeps to a folder of its own. */
+export const AUTOMATED = [
+  "CI",
+  "VITEST",
+  "CLAWTRATE_E2E_RUN",
+  "CLAWTRATE_AUTOMATED",
+  "CLAWTRATE_SCREENSHOT",
+  "CLAWTRATE_SETUP_SANDBOX",
+] as const;
+
+export const REHEARSED = "Only the update was tried. Nothing else was checked.";
+/** A round that `from` gave nothing to check in. */
+export const notChecked = (round: Round, from: string): string =>
+  `The ${round === "let-in" ? "second" : "first"} round wasn't checked with v${from}.`;
+
+/** One line of what window.applescript read. */
+export interface Element {
+  role: string;
+  subrole: string;
+  text: string;
+}
+
+export function readScreen(output: string): Element[] {
+  return output.split("\n").flatMap((line) => {
+    const [role = "", subrole = "", ...text] = line.split("\t");
+    return role === "" ? [] : [{ role, subrole, text: text.join(" ").trim() }];
+  });
+}
+
+export const shows = (screen: readonly Element[], words: string): boolean =>
+  screen.some((element) => element.text.includes(words));
+
+/** What stands in the window in place of the bots, or asks the person something about them. */
+export const COVERS = [
+  "Loading your bots",
+  "Your bots on this Mac",
+  "Clawtrate needs an update",
+  "Clawtrate also runs in the background on this Mac",
+  "Waiting for your yes on another device.",
+  "This app can't be let",
+  "Let a new device in?",
+] as const;
+
+/** Every question in the window: a dialog or a sheet, and a cover unless `covers` is false. */
+export function questionsIn(screen: readonly Element[], covers = true): string[] {
+  return screen.flatMap(({ role, subrole, text }) => {
+    const dialog = role === "AXSheet" || role === "AXDialog" || /Dialog/.test(subrole);
+    if (dialog) return [text || "a dialog"];
+    return covers && COVERS.some((words) => text.includes(words)) ? [text] : [];
+  });
+}
+
+/** A window as the window server lists it (first-run/window-server.js). */
+export interface SystemWindow {
+  pid: number;
+  owner: string | null;
+  layer: number;
+  bounds: { Width: number; Height: number };
+}
+
+/** The app's own window, not its menu bar item or a small panel. */
+export const appWindow = (windows: readonly SystemWindow[], pid: number): boolean =>
+  windows.some(
+    (window) =>
+      window.pid === pid &&
+      window.layer === 0 &&
+      window.bounds.Width >= 400 &&
+      window.bounds.Height >= 300,
+  );
+
+const ASKS =
+  /^(?:SecurityAgent|UserNotificationCenter|CoreServicesUIAgent|Local Network Privacy|universalAccessAuthWarn)$/;
+
+/** macOS's own questions: a keychain, a permission or a warning about an app. */
+export const systemQuestions = (windows: readonly SystemWindow[]): string[] =>
+  windows.flatMap(({ owner, bounds }) =>
+    owner !== null && ASKS.test(owner) && bounds.Width >= 180 && bounds.Height >= 100
+      ? [`a window of macOS (${owner})`]
+      : [],
+  );
+
+export interface AppProcess {
+  pid: number;
+  ppid: number;
+  command: string;
+}
+
+/** The processes of the app at `app`, out of `ps -axo pid=,ppid=,command=`. */
+export const appProcesses = (ps: string, app: string): AppProcess[] =>
+  ps.split("\n").flatMap((line) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    return match && match[3]!.startsWith(`${app}/`)
+      ? [{ pid: Number(match[1]), ppid: Number(match[2]), command: match[3]! }]
+      : [];
+  });
+
+/** The app's main processes: one, unless another copy hangs from before. */
+export const mainProcesses = (processes: readonly AppProcess[], app: string): AppProcess[] => {
+  const executable = `${app}/Contents/MacOS/Clawtrate`;
+  return processes.filter(
+    ({ command }) => command === executable || command.startsWith(`${executable} `),
+  );
+};
+
+/** The engine the app starts for itself, which it has none of on this Mac's own. */
+export const ownEngines = (processes: readonly AppProcess[]): AppProcess[] =>
+  processes.filter(({ command }) => command.includes("--utility-sub-type=node.mojom.NodeService"));
+
+/** What the update button's name offers: "Update available: Clawtrate 1.2.3", or the restart. */
+export function offerIn(
+  screen: readonly Element[],
+): { step: "download" | "restart"; version: string; name: string } | null {
+  for (const { text } of screen) {
+    const match = /^(Update available|Restart to Update): Clawtrate (\S+)$/.exec(text);
+    if (match) {
+      const step = match[1] === "Update available" ? "download" : "restart";
+      return { step, version: match[2]!, name: text };
+    }
+  }
+  return null;
+}
+
+/** The engine's service: the same process and the same start, all along. */
+export interface EngineIs {
+  pid: number | null;
+  start: string;
+  engineId: string;
+  version: string;
+}
+
+/** What the check saw once the app had updated itself. */
+export interface Seen {
+  to: string;
+  installed: string;
+  /** The new copy's signature meets the requirement of the one before. */
+  signature: boolean;
+  /** The process that runs is the installed copy's code. */
+  runsInstalled: boolean;
+  windowBefore: boolean;
+  /** Looked at before anything was pressed or read. */
+  windowAfter: boolean;
+  /** The app's main processes, and those from before the update that still run. */
+  mains: number;
+  leftOver: number;
+  /** The same process once everything was read. */
+  stayedOpen: boolean;
+  engineBefore: EngineIs;
+  engineAfter: EngineIs | null;
+  readable: boolean;
+  questions: readonly string[];
+  /** What of the chat the engine's record no longer holds as it was. */
+  chatChanges: readonly string[];
+  /** What only the app on this Mac's engine shows; null in a rehearsal. */
+  joined: {
+    device: string;
+    devicesAfter: readonly { id: string; connected: boolean }[];
+    ownEngines: number;
+    botShown: boolean;
+    chatShown: boolean;
+  } | null;
+}
+
+/** Everything that isn't as it should be, in words anyone may read; empty when all of it is. */
+export function problems(seen: Seen): string[] {
+  const { engineBefore: before, engineAfter: after, joined } = seen;
+  const wrong: (string | false)[] = [
+    seen.installed !== seen.to && `the app is v${seen.installed}, not v${seen.to}`,
+    !seen.signature && "the new app's signature doesn't meet the one before's",
+    !seen.runsInstalled && "the app that runs isn't the one that was installed",
+    !seen.windowBefore && "the app's window wasn't open before the update",
+    !seen.windowAfter && "the app's window wasn't open after the update",
+    seen.mains !== 1 && `${seen.mains} copies of the app run, not 1`,
+    seen.leftOver > 0 && `${seen.leftOver} of the app's processes from before still run`,
+    !seen.stayedOpen && "the app didn't stay open after the update",
+    !seen.readable && "the app's window couldn't be read after the update",
+    ...seen.questions.map((question) => `a question was on the screen: ${question}`),
+    ...seen.chatChanges,
+  ];
+  if (after === null) wrong.push("the engine didn't answer after the update");
+  else {
+    wrong.push(
+      (before.pid === null || after.pid !== before.pid || after.start !== before.start) &&
+        "the engine's process stopped during the update",
+      after.engineId !== before.engineId && "another engine answers",
+      after.version !== before.version &&
+        `the engine is v${after.version}, not v${before.version} as before`,
+    );
+  }
+  if (joined !== null) {
+    const [device, ...more] = joined.devicesAfter;
+    wrong.push(
+      device === undefined && "the app's device is gone from the engine",
+      more.length > 0 && `the engine lists ${joined.devicesAfter.length} devices for the app`,
+      device !== undefined && device.id !== joined.device && "the app came back as another device",
+      device !== undefined && !device.connected && "the app isn't connected to the engine",
+      joined.ownEngines > 0 && "the app started an engine of its own",
+      !joined.botShown && "the bot isn't in the app's window",
+      !joined.chatShown && "the chat's words aren't in the app's window",
+    );
+  }
+  return wrong.filter((each) => each !== false);
+}
+
+/** What a round's result.json says, as far as the summary needs it. */
+export interface RoundResult {
+  verdict?: Verdict;
+  why?: string;
+  system?: string;
+}
+
+export interface Summary {
+  from: string;
+  to: string;
+  verdict: Verdict;
+  /** True only when both rounds passed: never for a rehearsal. */
+  passed: boolean;
+  rounds: Record<string, { verdict: Verdict; why: string; system: string | null }>;
+}
+
+/** The run's answer. A round that left no result failed, and so did a rehearsal that says it passed. */
+export function summarize(
+  from: string,
+  to: string,
+  rehearsal: boolean,
+  results: Readonly<Record<string, RoundResult | null>>,
+): Summary {
+  const good: Verdict = rehearsal ? "rehearsed" : "passed";
+  const wanted: readonly Round[] = rehearsal ? ["rehearse"] : ROUNDS;
+  const rounds = Object.fromEntries(
+    wanted.map((round) => {
+      const result = results[round] ?? null;
+      const verdict: Verdict = result?.verdict === good ? good : "failed";
+      const why = result?.why ?? "The round left no result.";
+      return [round, { verdict, why, system: result?.system ?? null }];
+    }),
+  );
+  const verdict = Object.values(rounds).every((round) => round.verdict === good) ? good : "failed";
+  return { from, to, verdict, passed: verdict === "passed", rounds };
+}
+
+/** The step summary: the run's answer, then a line for each round with the macOS it ran on. */
+export function summaryMarkdown(summary: Summary): string {
+  const rehearsal = "rehearse" in summary.rounds;
+  const word = { passed: "passed", failed: "FAILED", rehearsed: "rehearsed" }[summary.verdict];
+  return [
+    `${rehearsal ? "Rehearsal of the background" : "Background"} update ${summary.from} to ${summary.to}: ${word}`,
+    ...(rehearsal ? ["", REHEARSED] : []),
+    "",
+    ...Object.entries(summary.rounds).map(
+      ([round, { verdict, why, system }]) =>
+        `- ${round} (macOS ${system ?? "unknown"}): ${verdict}. ${why}`,
+    ),
+    "",
+  ].join("\n");
+}
