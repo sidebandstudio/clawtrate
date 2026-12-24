@@ -582,12 +582,17 @@ export class EngineRecord {
       .run(botId, name, at);
   }
 
-  /** The machines bots work on that some bot works on, by their sessions' ids. */
+  /** The machines some bot works on, or was allowed something for good on, by their sessions' ids. */
   machinesWorkedOn(): string[] {
     return this.#db
-      .prepare("SELECT DISTINCT works_on FROM bots WHERE works_on IS NOT NULL")
+      .prepare(
+        `SELECT works_on AS id FROM bots WHERE works_on IS NOT NULL
+         UNION
+         SELECT json_extract(value, '$.on') FROM bots, json_each(bots.allowed_json)
+         WHERE json_extract(value, '$.on') IS NOT NULL`,
+      )
       .all()
-      .map((row) => String(row.works_on));
+      .map((row) => String(row.id));
   }
 
   /** The port the engine keeps between starts, once a device or a tunnel points at it. */

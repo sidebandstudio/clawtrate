@@ -326,6 +326,10 @@ export function allowedRow(action: AllowedAction): { title: string; detail: stri
   };
 }
 
+/** Under each action of a bot allowed something on another computer: each counts only where it was. */
+export const allowedOnlyOn = (computer: string | undefined): string =>
+  `Only on ${computer ?? "another computer"}`;
+
 /**
  * Settings › Allowed without asking, over every bot's: with several computers, of which one. With
  * `kept`, the page also lists what a program kept, where another rule may still allow the same, so
@@ -394,9 +398,15 @@ export function neverAskWords(names: readonly string[]): {
   };
 }
 
-/** The chat's line after "Always allow". */
-export const alwaysAllowedLine = (name: string, action: AllowedAction): string =>
-  `Always allowed. ${name} ${allowedDoes(action)} without asking.`;
+/** The chat's line after "Always allow"; with the computer it counts on, when that is another. */
+export const alwaysAllowedLine = (
+  name: string,
+  action: AllowedAction,
+  computer?: string,
+): string => {
+  const there = action.on === undefined ? "" : `On ${computer ?? "that computer"}, `;
+  return `Always allowed. ${there}${name} ${allowedDoes(action)} without asking.`;
+};
 
 // "Ask first" (`Bot.askFirst`): the tools a bot asks about before each use, beside its rules.
 

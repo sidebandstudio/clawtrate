@@ -422,8 +422,11 @@ export const toShellBot = (row: BotRow): ShellBot => {
     ...(row.allowed.length === 0
       ? {}
       : {
-          allowed: row.allowed,
+          allowed: row.allowed.map(({ on: _, ...action }) => action),
           allowedAt: row.allowed.map((_, at) => row.allowedAt[at] ?? null),
+          ...(row.allowed.some(({ on }) => on !== undefined) && {
+            allowedOn: row.allowed.map(({ on }) => on ?? null),
+          }),
         }),
     ...(row.keptAlways.length === 0 ? {} : { keptAlways: row.keptAlways }),
     // Codex can hold a rule for some servers only, which its report has to say.
@@ -1795,19 +1798,25 @@ export const BOT_DECIDERS: Record<string, Decider> = {
    * The engine's own, once a machine bots work on has ended, however it ended: each bot that
    * worked there is back here, and starts nothing until a person chooses a subscription for it,
    * whatever was chosen here before. Its chat says so, naming this computer (`here`) and that one
-   * (`there`). A turn waiting for that machine stays bound to it.
+   * (`there`). A turn waiting for that machine stays bound to it. What any
+   * bot was allowed for good there leaves its list.
    */
   "machine.gone"(state, command, newId) {
     const { machineId, here, there } = command.payload;
     const back = state.bots().filter((bot) => bot.worksOn === machineId);
-    if (back.length === 0) return { events: [], effects: [] };
+    const allowed = state.bots().flatMap((bot): NewEvent[] => {
+      const left = bot.allowed.filter(({ on }) => on !== machineId);
+      if (left.length === bot.allowed.length) return [];
+      return [{ kind: "bot.allowed", payload: { botId: bot.id, allowed: left } }];
+    });
+    if (back.length === 0) return { events: allowed, effects: [] };
     const payload = { machineId, botIds: back.map((bot) => bot.id) };
     const lines = back.flatMap((bot) => {
       const main = state.mainTask(bot.id);
       const text = backHereLine(bot.name, here, there);
       return main === undefined ? [] : [line(state, main.id, text, newId)];
     });
-    return { events: [{ kind: "machine.gone", payload }, ...lines], effects: [] };
+    return { events: [{ kind: "machine.gone", payload }, ...lines, ...allowed], effects: [] };
   },
 };
 
@@ -2126,7 +2135,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     markLines(db, String(botId), "week-limit-lowered", event.commandId);
     keepWeekLimit(db, String(botId), (weekLimit ?? null) as KeptWeekLimit | null);
   },
-  /** "Always allow" adding an action, or a person's `bot.update` naming `allowed`. */
+  /** "Always allow" adding an action, a person's `bot.update` naming `allowed`, or a machine gone. */
   "bot.allowed"(db, event) {
     const { botId, allowed } = event.payload as { botId: string; allowed: AllowedAction[] };
     const row = db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE id = ?`).get(botId);
