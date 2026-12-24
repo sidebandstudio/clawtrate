@@ -197,6 +197,24 @@ describe("the Routines page on the engine", () => {
     expect(label).toMatch(/started$/);
   });
 
+  it("#2532: a run whose computer disconnected says so, and isn't said to have failed", () => {
+    const error = "Spare laptop disconnected. We couldn't confirm how this run ended.";
+    expect(runOutcome(run({ status: "error", error, cutOff: true }), true)).toEqual({
+      text: error,
+      mark: "stopped",
+    });
+    const cut = {
+      ...LISTED[0]!,
+      lastRunAt: Date.now() - 60_000,
+      lastStatus: "error" as const,
+      lastFailure: "machine-away" as const,
+    };
+    const list = view(stateOf([cut]));
+    expect(list).toContain("Last run disconnected");
+    expect(list).toMatch(/aria-label="Morning check[^"]*disconnected"/);
+    expect(list).not.toMatch(/failed/);
+  });
+
   it("F-190: the routine list points to the chat waiting for you", () => {
     const waiting = {
       ...LISTED[0]!,

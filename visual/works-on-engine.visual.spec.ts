@@ -417,6 +417,36 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `works-on-arriving-delete-folder-dark-${size.name}.png`);
     });
 
+    test("#2532: a chat whose computer disconnected has a grey mark in the bot list until it is opened, not a failed run's", async ({
+      page,
+    }) => {
+      await openFixture(page, CHAT);
+      await onEngine(page, { worksOn: "m-pro" });
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          tasksByBot: {
+            ...state.tasksByBot,
+            otto: state.tasksByBot.otto!.map((task) =>
+              task.title === "Weekly backup check"
+                ? { ...task, status: "failed" as const, cutOff: true as const }
+                : task,
+            ),
+          },
+        }));
+      });
+      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
+      const task = page.getByRole("button", {
+        name: "Weekly backup check, disconnected",
+        exact: true,
+      });
+      if (size.phone && !(await task.isVisible()))
+        await page.getByRole("button", { name: "Otto's chats" }).click();
+      await expect(task.locator(".glyph")).toHaveAttribute("data-state", "stopped");
+      await picture(page, `works-on-disconnected-list-dark-${size.name}.png`);
+    });
+
     test("#4485 F-046: a chat distinguishes a disconnected computer from a removed one and explains how to recover a waiting message", async ({
       page,
     }) => {
@@ -442,6 +472,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
                 ...state.transcripts,
                 [key]: {
                   ...transcript,
+                  // A message on its way when the connection was lost waits again, or was told.
+                  items: transcript.items.map(({ steerWaiting: _, ...item }) => item),
                   outbox: transcript.outbox.map((message) =>
                     message.status === "queued" ? { ...message, waitsFor: "m-pro" } : message,
                   ),

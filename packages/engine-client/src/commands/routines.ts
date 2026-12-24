@@ -263,6 +263,7 @@ export function runOf(run: CheckInRun): RoutineRun {
     status:
       run.status === "failed" || failedTurn ? "error" : run.status === "sent" ? "ok" : "skipped",
     ...(skip === undefined ? {} : { skip }),
+    ...(failedTurn && run.turn?.failureKind === "machine-away" ? { cutOff: true } : {}),
     completion: null,
     error: failedTurn ? (run.turn?.failureMessage ?? null) : run.reason,
     summary: run.turn?.reply ?? null,

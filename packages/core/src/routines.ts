@@ -77,6 +77,7 @@ export const ROUTINE_FAILURES = [
   "home-changed",
   "auth-required",
   "choice-needed",
+  "machine-away",
   "other",
 ] as const;
 export type RoutineFailure = (typeof ROUTINE_FAILURES)[number];
@@ -224,6 +225,8 @@ export type RoutineRun = {
   status: "ok" | "error" | "skipped" | "other";
   /** On the engine, for a skipped run: why. */
   skip?: RoutineSkip;
+  /** On the engine: its computer disconnected first, so how it went isn't known; `error` says so. */
+  cutOff?: true;
   completion: "succeeded" | "failed" | "unknown" | null;
   error: string | null;
   summary: string | null;

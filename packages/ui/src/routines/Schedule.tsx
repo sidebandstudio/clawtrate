@@ -11,7 +11,7 @@ import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
 import { RoutineSwitch, RunAtLimit, TimeZoneLine, type RoutineActions } from "./Actions.tsx";
 import { runNoteWords } from "./refusals.ts";
 import { AT_A_TIME, draftOf } from "./draft.ts";
-import { ENGINE_RUN, scheduleWords, viewerZone, when } from "./schedule.ts";
+import { ENGINE_RUN, lastCutOff, lastFailed, scheduleWords, viewerZone, when } from "./schedule.ts";
 import { TemplateArt } from "./TemplateArt.tsx";
 import { ROUTINE_TEMPLATES, type RoutineTemplate } from "./templates.ts";
 import { folderWaitWords, ordered, waitingSince, zoneOf } from "./words.ts";
@@ -90,7 +90,9 @@ function lastWords(routine: Routine, now: number): string {
   if (routine.waitingSessionKey && routine.lastStatus === "ok") return `Last ${day}`;
   const outcome =
     routine.lastStatus === "error"
-      ? "failed"
+      ? lastCutOff(routine)
+        ? "disconnected"
+        : "failed"
       : routine.lastStatus === "skipped"
         ? "skipped"
         : ENGINE_RUN[routine.lastTurn ?? "started"].toLowerCase();
@@ -122,7 +124,8 @@ function RowLine({ routine, bot, now }: { routine: Routine; bot: string; now: nu
       {skippedOnce(routine) && !routine.notRun && "\u00a0· Skipped"}
       {routine.enabled && routine.lastSkip === "week-limit" && ` · ${WEEK_LIMIT_WORDS.skipped}`}
       {runningNow(routine) && " · Running now"}
-      {routine.enabled && routine.lastStatus === "error" && (
+      {routine.enabled && lastCutOff(routine) && " · Last run disconnected"}
+      {routine.enabled && lastFailed(routine) && (
         <>
           {" · "}
           <span data-tone="danger">Last run failed</span>
@@ -168,9 +171,11 @@ function Mark({ routine }: { routine: Routine }) {
     ? "waiting"
     : runningNow(routine)
       ? "working"
-      : routine.enabled && routine.lastStatus === "error"
+      : routine.enabled && lastFailed(routine)
         ? "failed"
-        : null;
+        : routine.enabled && lastCutOff(routine)
+          ? "stopped"
+          : null;
   return state && <span className="glyph" data-state={state} aria-hidden="true" />;
 }
 

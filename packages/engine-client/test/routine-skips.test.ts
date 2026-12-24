@@ -78,6 +78,19 @@ describe("#3537: why a run was skipped", () => {
     expect(routineOf({ ...checkIn, notRun: "week-limit" } as never).notRun).toBe("week-limit");
   });
 
+  it("#2532: a routine's run whose computer disconnected is told from one that failed", () => {
+    const failureMessage = "Spare laptop disconnected. We couldn't confirm how this run ended.";
+    const turn = { state: "failed", failureKind: "machine-away", failureMessage } as never;
+    expect(routineOf({ ...checkIn, lastStatus: "sent" }, turn)).toMatchObject({
+      lastStatus: "error",
+      lastFailure: "machine-away",
+      lastError: failureMessage,
+    });
+    expect(runOf({ ...run, turn })).toMatchObject({ cutOff: true, error: failureMessage });
+    const other = { state: "failed", failureKind: "other", failureMessage: "It failed." } as never;
+    expect(runOf({ ...run, turn: other })).not.toHaveProperty("cutOff");
+  });
+
   it("#3537: names none for a run that wasn't skipped, or a kind this app doesn't know", () => {
     for (const status of ["sent", "failed", null, "skipped-later-kind"]) {
       const routine = routineOf({ ...checkIn, lastStatus: status } as never);
