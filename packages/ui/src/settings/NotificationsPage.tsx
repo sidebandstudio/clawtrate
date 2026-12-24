@@ -301,6 +301,7 @@ export function NotificationsPage({
               line={
                 <span id="quiet-hours-line">
                   {enabled ? NOTIFICATIONS_PAGE_WORDS.quietLine : offLine}
+                  {enabled && paired === true && ` ${NOTIFICATIONS_PAGE_WORDS.quietNotPhone}`}
                 </span>
               }
             >

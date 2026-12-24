@@ -4,6 +4,7 @@ export const NOTIFICATIONS_PAGE_WORDS = {
   bots: "Bots",
   quiet: "Quiet hours",
   quietLine: "Pause notifications during these hours.",
+  quietNotPhone: "Quiet hours here don't apply to your iPhone.",
   from: "From",
   until: "Until",
   /** The iPhone's: it sends nothing of its own when its quiet hours end, so it promises nothing then. */

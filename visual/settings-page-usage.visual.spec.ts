@@ -71,7 +71,7 @@ test.describe("Usage on the engine", () => {
     await expect(cost).toHaveAttribute("aria-pressed", "true");
     await expect(usage.getByTestId("usage-figure-total")).toHaveAttribute("aria-pressed", "false");
     // Some of Otto's runs are on its agent's default, which has no published price.
-    await expect(cost.locator("small")).toHaveText(/^Prices cover \d+% of tokens$/);
+    await expect(cost.locator("small")).toHaveText(/^Not a bill · Prices cover \d+% of tokens$/);
     await expect(usage.locator(".u-head-note")).toHaveText("API equivalent");
     await expect(usage.getByTestId("usage-bot").first().locator(".u-bot-total")).toHaveText(/^\$/);
     await expect(usage.locator(".u-ruler").first()).toHaveText(/^\$/);
