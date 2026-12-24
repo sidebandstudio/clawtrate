@@ -400,6 +400,11 @@ const scrollToChat = (selector: Selector, direction: "UP" | "DOWN", ms = 30_000)
   still,
 ];
 /**
+ * A swipe down that takes a page near its top to the top, where it only bounces. Scrolling up stops
+ * once a row counts as in view, which it can do under the header.
+ */
+const pullDown: Step = { swipe: { start: "50%,35%", end: "50%,85%", duration: 400 } };
+/**
  * Where the element `id` stands, from Maestro's `raw` hierarchy, and from where to where its list is
  * shown: what is around it as wide as the screen ends where that list does. Null when it isn't there.
  */
@@ -9070,7 +9075,6 @@ describe("the iOS app", () => {
       const prune = { text: lit("prune, Cuts back what has overgrown.") };
       // The profile's very top. Scrolling up stops once the name counts as in view, which it can
       // do under the header; two more swipes down take it to the top, where they only bounce.
-      const pullDown: Step = { swipe: { start: "50%,35%", end: "50%,85%", duration: 400 } };
       const profileTop: Step[] = [
         scrollTo({ id: "profile-name" }, "UP", SETTINGS_SCROLL_MS),
         pullDown,
@@ -9545,15 +9549,18 @@ describe("the iOS app", () => {
         scrollTo({ id: "profile-rule-add-mcp__course" }, "DOWN", SETTINGS_SCROLL_MS),
         still,
         capture("engine-rules"),
-        scrollTo({ id: "profile-rule-add-web" }, "UP", SETTINGS_SCROLL_MS),
-        still,
+        ...scrollToChat({ id: "profile-rule-add-web" }, "UP", SETTINGS_SCROLL_MS),
         ...tapUntilShown({ id: "profile-rule-add-web" }, cantUse, "Open web's choices"),
         tap(cantUse),
       ]);
       await until("the engine keeps No web", async () => (await kept()).includes("web"));
       await steps("engine-rules-remove", [
         scrollTo({ id: "profile-rule-web" }, "UP", SETTINGS_SCROLL_MS),
+        // A swipe starts at the row's middle, which can be under the header. Mail is the first rule,
+        // so at the top it is clear of the header, and too high to centre.
         scrollTo(mail, "UP", SETTINGS_SCROLL_MS),
+        pullDown,
+        still,
         { swipe: { from: mail, direction: "LEFT" } },
         tap("Remove"),
         waitGone(mail, 30_000),
