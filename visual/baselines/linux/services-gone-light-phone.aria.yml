@@ -3,10 +3,12 @@
   - button "Back to Connections": Connections
   - heading "Discord" [level=3]
   - button "Manage Discord"
-  - text: Riverside Rowing Discord server
   - group "Links":
     - heading "Links" [level=4]
-    - text: "#rota This place is gone in Discord, so Pip no longer answers there."
+    - text: "#rota"
+    - link "Open in Discord":
+      - /url: https://discord.com/channels/880000000000000001/880000000000000002
+    - text: This place is gone in Discord, so Pip no longer answers there.
     - 'button "Unlink, #rota"': Unlink
   - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
   - status
