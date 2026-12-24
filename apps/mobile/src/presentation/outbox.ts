@@ -19,6 +19,7 @@ import {
   activeRun,
   STOPPED_BEFORE_IT_REACHED,
   type Bot,
+  type ChatServiceName,
   type OutgoingMessage,
   type PersonShown,
   type Run,
@@ -38,7 +39,7 @@ import {
 } from "../../../../packages/ui/src/live.ts";
 import { atStart } from "../../../../packages/ui/src/format.ts";
 import { waitingComputer } from "../../../../packages/ui/src/bots/works-on-words.ts";
-import { sentBy, takesChats } from "../../../../packages/ui/src/whose.ts";
+import { takesChats, writtenBy } from "../../../../packages/ui/src/whose.ts";
 import type { ChatRow } from "../transcript.ts";
 import { endPlaces, endingRows } from "./endings.ts";
 import { createKept } from "./kept.ts";
@@ -79,7 +80,9 @@ export type OutgoingRow<C extends string = MessageCommand> = {
   files: readonly SentAttachment[];
   /** With a team, who sent it (`OutgoingMessage.from`). */
   from?: PersonShown;
-  /** Someone else's name over the first of their messages in a row (`withTeam`). */
+  /** The service it came through (`OutgoingMessage.via`). */
+  via?: ChatServiceName;
+  /** Someone else's name over the first of their messages in a row, or its account (`withTeam`). */
   named?: string;
 };
 
@@ -180,6 +183,7 @@ function drawnRow(
     actions: [],
     files: message.attachments,
     ...(message.from ? { from: message.from } : {}),
+    ...(message.via ? { via: message.via } : {}),
   };
   const W = outboxWords(on);
   if (couldNotStart(message))
@@ -475,9 +479,10 @@ const teamRows = createKept<ShownRow, ShownRow>();
 
 /**
  * With a team, as the desktop's chat: someone else's name over the first of their messages in a
- * row, in history and the outbox alike (`sentBy`), where a message of a person nobody knows is
- * someone else's, never one's own; and no Try again to a bot that takes no message of this
- * person's (`takesChats`). A stamp between keeps a row of messages; anything else ends it.
+ * row, in history and the outbox alike (`writtenBy`), where a message of a person nobody knows is
+ * someone else's, never one's own; the account over each from Slack or Discord, with a team or
+ * without; and no Try again to a bot that takes no message of this person's (`takesChats`). A stamp
+ * between keeps a row of messages; anything else ends it.
  */
 export function withTeam(rows: readonly ShownRow[], bot: Pick<Bot, "cantChat">): ShownRow[] {
   const takes = takesChats(bot);
@@ -489,8 +494,8 @@ export function withTeam(rows: readonly ShownRow[], bot: Pick<Bot, "cantChat">):
         ? teamRows(row, null, [], () => ({ ...row, tryAgain: null }))
         : row;
     }
-    const by = sentBy(row.from);
-    const named = by === before ? null : by;
+    const by = writtenBy(row);
+    const named = by === before && row.via === undefined ? null : by;
     before = by;
     // Kept, so a history row stays the one object a long chat keeps and draws once.
     return named === null ? row : teamRows(row, null, [named], () => ({ ...row, named }));

@@ -13,7 +13,7 @@ import {
   REACTIONS,
   replyQuoteWords,
 } from "../../../../packages/ui/src/message-words.ts";
-import { sentBy } from "../../../../packages/ui/src/whose.ts";
+import { writtenBy } from "../../../../packages/ui/src/whose.ts";
 import type { ChatMenuRow } from "./chat-menu.ts";
 
 export const MESSAGE_ACTION_WORDS = {
@@ -104,7 +104,7 @@ export type ReplyTarget = { messageId: string; sender: string; text: string };
 
 /**
  * What a reply to a message names, from the loaded history; null when it no longer shows it. A
- * person's is "You", or with a team who sent it (`sentBy`).
+ * person's is "You", or with a team who sent it, or the account it came from (`writtenBy`).
  */
 export function replyTarget(
   transcript: Transcript,
@@ -113,7 +113,7 @@ export function replyTarget(
 ): ReplyTarget | null {
   const message = messageOf(transcript, messageId);
   if (!message) return null;
-  const sender = message.role === "user" ? (sentBy(message.from) ?? "You") : botName;
+  const sender = message.role === "user" ? (writtenBy(message) ?? "You") : botName;
   return { messageId, sender, text: message.text };
 }
 
