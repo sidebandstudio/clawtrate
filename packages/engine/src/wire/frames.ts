@@ -4257,6 +4257,11 @@ export interface DeviceSummary {
   /** Only the owner on the engine's own computer sees which pairings they marked. */
   ownerDevice?: true;
   /**
+   * To a device of the owner's that manages the others: this other one is marked as the owner's, and
+   * the one asking may take that back (`device.owner.unmark`).
+   */
+  mayUnmark?: true;
+  /**
    * With a team, whose it is, for someone else's than the owner's: by name, and `you` for the
    * person who asks.
    */
