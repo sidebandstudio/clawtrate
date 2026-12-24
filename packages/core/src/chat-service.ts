@@ -486,7 +486,8 @@ export type ChatFileSend = Pick<ChatSend, "sendId" | "at" | "threadId" | "reply"
 
 /**
  * One post at most, for ever: the service consumes `sendId` before it calls the provider, and gives
- * a repeat the outcome it kept. It never tries a post again by itself. `card-gone` is no post and
+ * a repeat the outcome it kept, so the engine asks again after a lost answer, with the same `sendId`
+ * and `at`. The service never tries a post again by itself. `card-gone` is no post and
  * names its card: its id isn't kept, and a repeat of it changes nothing.
  */
 export interface ChatSend {
@@ -555,7 +556,7 @@ export type ChatSendOutcome =
   | { outcome: "posted" }
   /** It surely didn't go: `why` is one of a fixed list, never the provider's words. */
   | { outcome: "failed"; why: ChatSendFailure }
-  /** It may have gone. Never sent again. */
+  /** It may have gone. Never sent again under another id. */
   | { outcome: "uncertain" };
 export type ChatSendFailure =
   | "not-linked"

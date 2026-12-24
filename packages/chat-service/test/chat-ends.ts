@@ -81,6 +81,8 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
   const open = new Set<Socket>();
   /** The engine's computer has no network. */
   let offline = false;
+  /** What is stuck on its way out of the engine's computer, or into it. Both ends see a whole line. */
+  let stuck: { way: "out" | "in"; bytes: (() => void)[] } | null = null;
   // The service has a new port after each start. Its address stays, as a real one's does.
   const relay = createRelay((from) => {
     if (offline) return void from.destroy();
@@ -88,9 +90,9 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
     const name = `connection ${from.remotePort}`;
     journal.note(`${name} opens`);
     from.on("close", () => journal.note(`${name} is closed`));
-    for (const [one, other] of [
-      [from, to],
-      [to, from],
+    for (const [one, other, way] of [
+      [from, to, "out"],
+      [to, from, "in"],
     ] as const) {
       open.add(one);
       one.on("error", () => other.destroy());
@@ -98,7 +100,12 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
         open.delete(one);
         other.destroy();
       });
-      one.pipe(other);
+      one.on("data", (bytes) => {
+        const pass = () => void other.write(bytes);
+        if (stuck?.way === way) stuck.bytes.push(pass);
+        else pass();
+      });
+      one.on("end", () => other.end());
     }
   });
   await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
@@ -179,8 +186,18 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
       await soon(() => expect(engine.links()?.reachable).toBe(false));
       await world.host.settled();
     },
+    /** From now on nothing gets through one way, until the function given is called or a new line. */
+    sticks(way: "out" | "in") {
+      const bytes: (() => void)[] = [];
+      stuck = { way, bytes };
+      return () => {
+        stuck = null;
+        for (const pass of bytes) pass();
+      };
+    },
     async online() {
       offline = false;
+      stuck = null;
       await engine.call("retry");
     },
     /** The engine is there and has said the last of everything that ran. */

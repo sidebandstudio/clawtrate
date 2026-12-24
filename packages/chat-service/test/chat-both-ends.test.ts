@@ -336,6 +336,33 @@ describe.each(WAYS)("$name", (way) => {
     expect(person.sees()).toEqual([own(ANSWER)]);
   });
 
+  it.each([
+    ["before the service had it", "out"],
+    ["after it was posted", "in"],
+  ] as const)(
+    "#5337: an answer whose line is cut %s is there once it is back, once, with nothing else",
+    async (_, way) => {
+      const { ends, person, sees } = await begins();
+      const release = ends.holds(ANSWER);
+      await ends.link(person, "own");
+      await person.types("Is the light on?");
+      await sees(working.own);
+      await soon(() => expect(ends.given).toHaveLength(1));
+      await ends.world.host.settled();
+      ends.sticks(way);
+      release();
+      await answered(ends);
+      if (way === "in") await soon(() => expect(person.sees()).toContain(own(ANSWER)));
+      await ends.engine.waiting();
+      await ends.offline();
+      await ends.online();
+      await sees([own(ANSWER)]);
+      await ends.quiet();
+      await ends.passes(5 * MINUTE);
+      expect(person.sees()).toEqual([own(ANSWER)]);
+    },
+  );
+
   it.each(["own", "channel"] as const)(
     "#4187: its engine stops while the bot works, and the person reads once that they can ask again (%s)",
     async (where) => {
