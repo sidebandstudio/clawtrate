@@ -6,6 +6,7 @@ import type { Bot, ListedDevice, WorkMachine } from "@clawtrate/core";
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { BackgroundEngineCard } from "../BackgroundEngine.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { homeInside } from "../computer-title.ts";
 import { ChevronIcon, PhoneIcon, PlusIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { loadingWord, machineView, OTHER_WORDS, useWait } from "../OtherComputer.tsx";
@@ -284,7 +285,7 @@ export function ComputersList({
                               type="button"
                               className="button"
                               data-size="sm"
-                              aria-label={`Retry ${machine.name}`}
+                              aria-label={`Retry ${homeInside(machine)}`}
                               onClick={({ currentTarget: button }) => {
                                 retried.current = { button, row: button.closest(".mh-row") };
                                 void bridge.send({ type: "retryBotHome", homeId });

@@ -632,6 +632,16 @@ describe("#3973: several computers over SSH", () => {
         "That code was for another Clawtrate, also called studio. It's connected again. This one still isn't.",
       );
     }
+    // This Mac's background engine, on the page of another computer that is called as it is listed
+    // or as a sentence has it; and on any other page.
+    const mine = { kind: "another", name: "this Mac", listed: "This Mac", was: "new" } as const;
+    for (const name of ["This Mac", "this Mac"])
+      expect(anotherLine(mine, name)).toBe(
+        `That code was for another Clawtrate, also called ${name}. It was added to the list. This one still isn't connected.`,
+      );
+    expect(anotherLine(mine, "studio")).toBe(
+      "That code was for this Mac, so this Mac was added. studio still isn't connected.",
+    );
   });
 
   it("#4269: a code for another computer that isn't connected yet never says it is", () => {
@@ -787,6 +797,19 @@ describe("#4082: removing any computer", () => {
         }),
       }),
     ).replaceAll("&#x27;", "'");
+
+  it("#3873: the page says Clawtrate may still be on it once a Remove got no answer, also after one that couldn't reach it", () => {
+    const about = (removal: object) =>
+      /Clawtrate (?:stays|may still be) on homelab\. Add it again to remove it from there\./u.exec(
+        sheet(removal as MachineResult),
+      )?.[0];
+    const stays = "Clawtrate stays on homelab. Add it again to remove it from there.";
+    const mayBe = "Clawtrate may still be on homelab. Add it again to remove it from there.";
+    expect(about({ state: "remove-failed", at: "no-answer" })).toBe(mayBe);
+    expect(about({ state: "remove-failed", at: "reach", unsure: true })).toBe(mayBe);
+    expect(about({ state: "remove-failed", at: "reach" })).toBe(stays);
+    expect(about({ state: "remove-failed", at: "program" })).toBe(stays);
+  });
 
   it("#4124: removing this Mac from this app says beforehand what lets it back in, where a device waits", () => {
     const back =

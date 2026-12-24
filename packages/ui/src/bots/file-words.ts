@@ -13,8 +13,10 @@ import {
   type ExportFile,
   type GatewayAccount,
   type ImportModelCheck,
+  type PictureLost,
   type SaveResult,
 } from "@clawtrate/core";
+import { otherInside } from "../computer-title.ts";
 import { accountName, type CopyOffer } from "./copy-words.ts";
 import { EFFORT_LABEL } from "./words.ts";
 
@@ -43,6 +45,13 @@ export const engineChangedSince = (bot: string) =>
   `${bot} changed since this was read. Review the new values before saving.`;
 export const WAITING_SAVE = "Waiting for the save dialog…";
 
+/** Why a bot's picture isn't in its file, or isn't taken from one. */
+const PICTURE_LOST: Record<PictureLost, string> = {
+  unread: "Its picture can't be read",
+  "too-large": "Its picture is too large",
+};
+const pictureNotInFile = (why: PictureLost) => `${PICTURE_LOST[why]}, so it isn't in the file.`;
+
 /** The facts Export shows, as they will be written. */
 export function exportFacts(
   read: BotExportRead,
@@ -65,10 +74,10 @@ export function exportFacts(
         : read.picture.kind === "outside"
           ? "Left out: it's an outside address"
           : read.picture.kind === "unfit"
-            ? "Left out: it isn't a picture a file can carry"
+            ? pictureNotInFile(read.picture.tooLarge ? "too-large" : "unread")
             : picture
               ? `${kinds[picture.type] ?? "Picture"}, ${picture.width} by ${picture.height}`
-              : "Left out: it doesn't decode",
+              : pictureNotInFile("unread"),
     ],
     [
       "Model",
@@ -205,8 +214,7 @@ export const labelCut = (label: string | null): boolean =>
 export const readingLine = (fileName: string) => `Reading ${fileName}…`;
 export const REFUSED_LEAD = "Clawtrate can't read this file.";
 export const refusedRest = (reason: string) => `${reason} Nothing in it was used.`;
-export const PICTURE_UNDECODED = "Its picture isn't a PNG, JPEG, WebP or GIF image that decodes.";
-export const PICTURE_TOO_BIG = "Its picture is larger than 128 by 128.";
+export const pictureLeftOut = (why: PictureLost) => `${PICTURE_LOST[why]}, so it's left out.`;
 export const sizeRefusal = (bytes: number) =>
   `It is ${megabytes(bytes)}, and a Clawtrate bot file holds at most 5 MB.`;
 
@@ -332,12 +340,14 @@ export const engineNoAccountLine = (name: string) =>
  */
 export function importUnavailable(
   offer: CopyOffer,
-  connection?: Pick<ConnectionState, "engine" | "otherComputer">,
+  connection?: Pick<ConnectionState, "engine" | "computer" | "otherComputer">,
 ): string | null {
   if (offer === "offline") {
     if (connection?.engine !== true)
       return "Not connected to the gateway. Importing a bot needs the connection.";
-    const other = connection.otherComputer?.current ? connection.otherComputer.name : null;
+    const other = connection.otherComputer?.current
+      ? otherInside(connection.otherComputer, connection.computer).name
+      : null;
     return `Not connected${other === null ? "" : ` to ${other}`}. Importing a bot needs the connection.`;
   }
   if (offer === "needs-admin") return "Importing a bot needs admin access.";

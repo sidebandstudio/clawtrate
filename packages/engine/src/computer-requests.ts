@@ -17,6 +17,7 @@ export const COMPUTER_ACTIONS = [
   "add",
   "removal",
   "remove",
+  "forget",
   "ask-add",
   "ask-remove",
 ] as const;
@@ -49,6 +50,7 @@ export const THIS_COMPUTER = "local";
  * gave of a computer it finds, which the app looks up in a list of its own. `address`, for an add
  * the person was asked about: what the app gave of it for the card, which must still be so. `kind`,
  * for a remove: how the computer was added, which decides what a removal does, as the card said it.
+ * `here`, for a removal's lookup: that `forget` is what may follow, so it says if that is offered.
  * An app on another computer gets only `ask-add` and `ask-remove` for a change like that, with the
  * name the bot gave as `found`: it asks the person itself. For a removal of a computer that app
  * listed, `computer` is its own id for it too. `withdraw`, with the id of such a request, says that
@@ -63,6 +65,7 @@ export interface ComputerRequest {
   found?: string;
   address?: string;
   kind?: ComputerKind;
+  here?: true;
 }
 
 /** How a computer was added. Only from one added over SSH does a removal take Clawtrate off. */
@@ -97,6 +100,9 @@ export interface ComputerFound {
  * What removing a computer would do, as its app says it before the person is asked. `ownName`: its
  * own, where the person called it something else. `shown`: the app shows its bots now. `alike`:
  * another of its computers is called that too, so the name doesn't say which one is meant.
+ * `failed`, only where it was asked `here`: where its Remove stopped there, so its page offers to only
+ * take it off the app's list; `unknown` too when an earlier one got no answer and none since showed
+ * that Clawtrate is there.
  */
 export interface ComputerRemoval {
   name: string;
@@ -104,6 +110,7 @@ export interface ComputerRemoval {
   ownName?: string;
   shown?: true;
   alike?: true;
+  failed?: NotRemovedStop;
 }
 
 /**
@@ -267,14 +274,19 @@ export interface ComputerRequests {
   cantAdd(words: readonly string[]): ComputerOutcome | undefined;
   /**
    * Has the app that listed `computer`, an id of the engine's own, say what removing it would do.
-   * It changes nothing.
+   * It changes nothing. `here`: what only taking it off the app's list would (`forget`).
    */
-  removal(computer: string, signal: AbortSignal): Promise<ComputerOutcome>;
+  removal(computer: string, signal: AbortSignal, here?: boolean): Promise<ComputerOutcome>;
   /**
    * Has that app remove it, only while that does what a removal of a computer of that `kind` does.
    * As an add, once it was sent only its answer or its connection's end settles it.
    */
   remove(computer: string, kind: ComputerKind): Promise<ComputerOutcome>;
+  /**
+   * Has that app only take it off its list, with Clawtrate left on it: only while its page offers
+   * that, after a Remove that failed. Settled as `remove` is.
+   */
+  forget(computer: string): Promise<ComputerOutcome>;
   /**
    * Whether the app a change to `computer` would go to is on another computer than this engine: such
    * an app asks the person itself (`askThere`). `computer`: an id of the engine's own; anything else
@@ -351,19 +363,22 @@ const addedOf = (value: unknown): ComputerAdded | undefined => {
 
 const isKind = (value: unknown): value is ComputerKind => value === "ssh" || value === "code";
 
+const REMOVAL_FACTS = ["ownName", "shown", "alike", "failed"];
 const removalOf = (value: unknown): ComputerRemoval | undefined => {
-  if (!isRecord(value) || !keysAre(value, ["name", "kind"], ["ownName", "shown", "alike"]))
-    return undefined;
+  if (!isRecord(value) || !keysAre(value, ["name", "kind"], REMOVAL_FACTS)) return undefined;
   const { kind, shown, alike } = value;
+  const failed = NOT_REMOVED_STOPS.find((each) => each === value.failed);
   const [name, ownName] = [nameOf(value.name), nameOf(value.ownName)];
   if (name === undefined || !isKind(kind)) return undefined;
   if ([shown, alike].some((each) => each !== undefined && each !== true)) return undefined;
+  if (value.failed !== undefined && failed === undefined) return undefined;
   if (value.ownName !== undefined && ownName === undefined) return undefined;
   return {
     ...{ name, kind },
     ...(ownName !== undefined && { ownName }),
     ...(shown === true && { shown }),
     ...(alike === true && { alike }),
+    ...(failed !== undefined && { failed }),
   };
 };
 
@@ -381,8 +396,8 @@ export function checkedAnswer(action: ComputerAction, value: unknown): ComputerA
       refused === "busy" ||
       (refused === "too-soon" && (asks || action === "connect-again")) ||
       (refused === "asking" && asks) ||
-      (refused === "changed" && ["rename", "add", "remove"].includes(action)) ||
-      (refused === "elsewhere" && ["find", "add", "removal", "remove"].includes(action))
+      (refused === "changed" && ["rename", "add", "remove", "forget"].includes(action)) ||
+      (refused === "elsewhere" && ["find", "add", "removal", "remove", "forget"].includes(action))
       ? { refused }
       : undefined;
   }
@@ -436,7 +451,8 @@ export function checkedAnswer(action: ComputerAction, value: unknown): ComputerA
     const removal = keysAre(value, ["removal"]) ? removalOf(value.removal) : undefined;
     return removal && { removal };
   }
-  if (action === "remove" && isRecord(value.removed)) {
+  const removes = action === "remove" || action === "forget";
+  if (removes && isRecord(value.removed)) {
     const { kind } = value.removed;
     const name = nameOf(value.removed.name);
     return keysAre(value, ["removed"]) &&
@@ -453,7 +469,7 @@ export function checkedAnswer(action: ComputerAction, value: unknown): ComputerA
     return outcome === "not-saved" && keysAre(value, ["outcome", "name"])
       ? { outcome, name }
       : undefined;
-  if (action === "remove")
+  if (removes)
     return outcome === "not-removed" &&
       keysAre(value, ["outcome", "name", "stop"]) &&
       NOT_REMOVED_STOPS.some((each) => each === stop)
@@ -616,7 +632,7 @@ export function createComputerRequests(): ComputerRequests {
   /** Sends the app that listed `computer` what `asked` says of it, if that app is beside this engine. */
   const sendBeside = (
     computer: string,
-    asked: Pick<ComputerRequest, "kind"> & { action: ComputerAction },
+    asked: Pick<ComputerRequest, "kind" | "here"> & { action: ComputerAction },
     signal?: AbortSignal,
   ): Promise<ComputerOutcome> => {
     if (signal?.aborted) return Promise.resolve({ kind: "ended" });
@@ -693,8 +709,22 @@ export function createComputerRequests(): ComputerRequests {
         ? send(pick(words)!, { action: "add", found, ...(address !== undefined && { address }) })
         : Promise.resolve(cant);
     },
-    removal: (computer, signal) => sendBeside(computer, { action: "removal" }, signal),
+    async removal(computer, signal, here = false) {
+      if (!here) return sendBeside(computer, { action: "removal" }, signal);
+      const carrier = heldBy(computer)?.carrier;
+      if (carrier === undefined || carrier.carries("forget"))
+        return sendBeside(computer, { action: "removal", here: true }, signal);
+      // An app that can't take one off alone doesn't know `here` either. One added with a code needs
+      // neither: its own removal does that.
+      const outcome = await sendBeside(computer, { action: "removal" }, signal);
+      const alone =
+        outcome.kind === "answered" &&
+        "removal" in outcome.answer &&
+        outcome.answer.removal.kind === "ssh";
+      return alone ? { kind: "no-app", mac: carrier.name(), older: true } : outcome;
+    },
     remove: (computer, kind) => sendBeside(computer, { action: "remove", kind }),
+    forget: (computer) => sendBeside(computer, { action: "forget" }),
     async rename(computer, name) {
       const held = heldBy(computer);
       if (held === undefined) return { kind: "unknown-id" };

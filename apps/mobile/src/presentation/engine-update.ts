@@ -225,7 +225,9 @@ export function updateView(
         };
       return {
         title: `Couldn't update Clawtrate on ${computer}.`,
-        line: line(computer),
+        line: update.cutOff
+          ? `The update on ${computer} was cut off. Try again to finish it.`
+          : line(computer),
         ...(then === "again" && { primary: AGAIN }),
         secondary: [],
       };

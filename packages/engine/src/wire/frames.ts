@@ -1561,6 +1561,11 @@ export interface TaskChangedFile {
   /** When, in milliseconds since the epoch, and in which turn. */
   at: number;
   turnId: string;
+  /**
+   * The machine that turn ran on (`Turn.worksOn`), where the file is; always `outside`, as nothing
+   * here reads it. Not there for one changed on the engine's own computer, and from older engines.
+   */
+  worksOn?: string;
   /** Whether a plain file is at its path now, and then its size; never for one outside. */
   present: boolean;
   size: number | null;
@@ -3825,6 +3830,11 @@ export interface ShellMachine extends DeviceSummary {
   agents?: { agent: BotAgent; state: Exclude<AgentState, "looking"> }[];
   /** It brings its own engine's bots here now (`MachineHub.bringing`); absent from older engines. */
   bringing?: true;
+  /**
+   * Whether a bot there can send a file from there (`MachineHub.sendsFiles`), as it last said, also
+   * while it is away. Absent until it has said since this engine started, and from older engines.
+   */
+  sendsFiles?: boolean;
 }
 
 /**

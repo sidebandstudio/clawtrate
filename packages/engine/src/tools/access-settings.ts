@@ -93,9 +93,10 @@ export const askAgain = defineTool({
     "Takes one thing off what you do without asking, which the person once answered Always allow " +
     "for, as Remove in Rules in your settings does: then you ask before it again. It holds at once, " +
     "and the task shows a line the person can undo. It never adds one: only the person's own Always " +
-    "allow does. What the person is asked about before each use is another list, which " +
-    "ask_before_each_use adds to. Use it when the person asks. Returns what holds now, read back " +
-    "after the change, or why nothing was changed, with what is on the list.",
+    "allow does. Your rules only the person changes, in Rules in your settings. Ask first there, what " +
+    "the person is asked about before each use, is another list, which ask_before_each_use adds to. " +
+    "Use it when the person asks. Returns what holds now, read back after the change, or why nothing " +
+    "was changed, with what is on the list.",
   input: {
     action: z
       .string()

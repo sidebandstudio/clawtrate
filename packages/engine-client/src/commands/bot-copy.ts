@@ -8,13 +8,16 @@ import {
   copyName,
   fromBase64,
   gatewayStamp,
+  isDecodableSize,
   CHANGED_WHILE_CHOOSING,
   GIVEN_FILES_UNSHOWN,
   MAX_BOT_FILE_INSTRUCTION_BYTES,
+  MAX_BOT_FILE_PICTURE_CHARS,
   MAX_DOCUMENT_NAME_CHARS,
   MAX_SHOWN_NAME_CHARS,
   megabytes,
   NEEDS_A_JOB,
+  pictureDimensions,
   pictureProblem,
   rasterType,
   readBotFile,
@@ -59,6 +62,7 @@ export const IMPORT_REFUSED = {
   tooLarge: (name: InstructionFile) => `Its ${name} is larger than ${megabytes(FILE_MAX_BYTES)}.`,
   together: "Its picture and instructions are too large together.",
   picture: "Its picture isn't a PNG, JPEG or WebP image.",
+  pictureTooLarge: "Its picture is too large.",
 };
 
 /** The label as the engine keeps one: cut to `BOT_LABEL_MAX_CHARS` characters as a person sees them. */
@@ -156,9 +160,12 @@ function filesRefused(file: BotFile): string | null {
   }
   const picture = pictureOf(file.picture);
   const bytes = picture === null ? null : fromBase64(picture.bytes);
-  if (bytes !== null && !ENGINE_PICTURES.includes(rasterType(bytes) ?? ""))
-    return IMPORT_REFUSED.picture;
-  return null;
+  if (bytes === null) return null;
+  const type = rasterType(bytes) ?? "";
+  const size = ENGINE_PICTURES.includes(type) ? pictureDimensions(type, bytes) : undefined;
+  if (!size?.width || !size.height) return IMPORT_REFUSED.picture;
+  // Read from its head, never decoded: a small file can hold a picture that fills the memory.
+  return isDecodableSize(size) ? null : IMPORT_REFUSED.pictureTooLarge;
 }
 
 /** Why a copy of the bot named `source` wasn't made, naming the file that stopped it when one did. */
@@ -314,8 +321,14 @@ export const BOT_COPY_COMMANDS = {
     if (typeof bot.picture === "string") {
       const read = (await client.read("bot.picture", { botId })) as PictureRead | null;
       const url = read === null ? null : pictureUrl(read);
+      // The engine keeps a larger one than a file holds: the page draws it smaller.
       if (url !== null)
-        picture = pictureProblem(url) === null ? { kind: "inline", url } : { kind: "unfit" };
+        picture =
+          url.length > MAX_BOT_FILE_PICTURE_CHARS
+            ? { kind: "large", url }
+            : pictureProblem(url) === null
+              ? { kind: "inline", url }
+              : { kind: "unfit" };
     }
     const files = {} as Record<InstructionFile, ExportFile>;
     let soul: string | null = null;
@@ -345,8 +358,11 @@ export const BOT_COPY_COMMANDS = {
       job: jobOf(soul),
       references: await givenFiles(client, botId),
     };
-    // A view that takes less gets the files' line counts in place of their text, as on a gateway.
+    // A view that takes less goes without a large picture, then gets the files' line counts in
+    // place of their text, as on a gateway.
     const max = policy.maxResultChars;
+    if (max !== undefined && picture?.kind === "large" && JSON.stringify(result).length > max)
+      result.picture = { kind: "unfit", tooLarge: true };
     for (const name of FILES) {
       if (max === undefined || JSON.stringify(result).length <= max) break;
       const file = files[name];

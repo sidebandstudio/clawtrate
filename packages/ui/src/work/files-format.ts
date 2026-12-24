@@ -1,6 +1,6 @@
 // Words and numbers the Files tab writes (work-pane.md, sections 4 and 8).
 
-import type { FileLimit } from "@clawtrate/core";
+import type { FileLimit, WorkMachine } from "@clawtrate/core";
 
 /** "820 B", "2.4 KB", "14 MB": binary units, one decimal below 10. */
 export function formatSize(bytes: number | null): string {
@@ -58,6 +58,31 @@ export function engineLimitSentence(name: string, limit: FileLimit): string {
 /** On the engine: a changed file outside the bot's folder, which is never read. */
 export const outsideSentence = (name: string, bot: string) =>
   `${name} is outside ${bot}'s workspace, so it isn't shown here.`;
+
+/**
+ * On the engine: a file `bot` changed on another computer, `file.worksOn`, which can't be opened
+ * from here. It says where the file is, and how to get it while the bot still works there. A
+ * computer that isn't in `machines` has no name here: it was removed, or this app isn't told of it.
+ */
+export function elsewhereSentence(
+  file: { name: string; worksOn: string },
+  bot: { name: string; worksOn?: string | undefined },
+  machines: readonly Pick<WorkMachine, "id" | "name" | "sendsFiles">[] | undefined,
+): string {
+  const machine = machines?.find((each) => each.id === file.worksOn);
+  if (!machine || bot.worksOn !== machine.id)
+    return `${file.name} is on ${machine?.name ?? "another computer"}, so it can't be opened here.`;
+  return machine.sendsFiles === false
+    ? `Update Clawtrate on ${machine.name} to get files from there.`
+    : `${file.name} is on ${machine.name}. Ask ${bot.name} to send it.`;
+}
+
+/**
+ * What tells a task's listed file from the others: its path, and the other computer it is on. One
+ * there is listed by its name alone, which a file at home may have as its path.
+ */
+export const taskFileKey = (file: { path: string; worksOn?: string | undefined }): string =>
+  file.worksOn === undefined ? `task:${file.path}` : `task-on:${file.worksOn}:${file.path}`;
 
 const what = (media: "audio" | "video") => (media === "audio" ? "recording" : "video");
 

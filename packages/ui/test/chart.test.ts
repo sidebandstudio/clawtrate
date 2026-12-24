@@ -37,6 +37,8 @@ import {
   valueWords,
 } from "../src/work/chart.ts";
 import { ChartDrawing, TableChart } from "../src/work/TableChart.tsx";
+import { Select } from "../src/bots/parts.tsx";
+import { act, create, type Renderer } from "./rail-harness.ts";
 
 const LOG = [
   ["leg", "stop", "km", "climb_m", "surface"],
@@ -366,12 +368,13 @@ describe("#1370 F-640: what the review held", () => {
     expect(numberOf("-0.00")).toBe(-0);
   });
 
-  it("#1584: an empty first column gives bars by the rows' numbers, and the only column of numbers isn't offered to go by", () => {
+  it("#1584: an empty first column gives bars by the rows' numbers, and the only column of numbers isn't offered to go by", async () => {
     expect(firstChoice(["empty", "number"])).toEqual({ kind: "bars", x: ROW_NUMBER, values: [1] });
     expect(firstChoice(["empty", "number", "text"])).toEqual({ kind: "bars", x: 2, values: [1] });
-    const offered = (kinds: ReturnType<typeof columnKinds>) =>
-      [
-        ...renderToStaticMarkup(
+    const offered = async (kinds: ReturnType<typeof columnKinds>) => {
+      let tree: Renderer;
+      await act(() => {
+        tree = create(
           createElement(TableChart, {
             head: ["trail", "km", "climb"].slice(0, kinds.length),
             rows: [["Ridge", "3", "120"]],
@@ -380,10 +383,19 @@ describe("#1370 F-640: what the review held", () => {
             onChoice: () => {},
             name: "log.csv",
           }),
-        ).matchAll(/<option [^>]*>([^<]*)</g),
-      ].map((option) => option[1]);
-    expect(offered(["text", "number"])).toEqual(["trail", "Row number"]);
-    expect(offered(["text", "number", "number"])).toEqual(["trail", "km", "climb", "Row number"]);
+        );
+      });
+      const { choices } = tree!.root.findAll((node) => node.type === Select)[0]!.props;
+      await act(() => tree.unmount());
+      return (choices as { label: string }[]).map(({ label }) => label);
+    };
+    expect(await offered(["text", "number"])).toEqual(["trail", "Row number"]);
+    expect(await offered(["text", "number", "number"])).toEqual([
+      "trail",
+      "km",
+      "climb",
+      "Row number",
+    ]);
   });
 
   it("F-640: choosing Line keeps a column of numbers to draw, a one-column table has bars by its rows' numbers, and Line is off where it has nothing to go along", () => {
@@ -499,11 +511,13 @@ describe("#1370 F-640: what the chart's choices are called", () => {
         }),
       );
     const bars = choices(firstChoice(kinds));
-    expect(bars).toMatch(/<span>By<\/span><select aria-label="By category"/);
+    expect(bars).toMatch(
+      /<label for="([^"]+)">By<\/label><button id="\1"[^>]* aria-label="By category: leg"/,
+    );
     expect(bars).toContain('role="group" aria-label="Values drawn"');
     expect(bars).toMatch(/aria-pressed="true" aria-label="km values">km<\/button>/);
     expect(bars).toMatch(/aria-pressed="false" aria-label="climb_m values">climb_m<\/button>/);
     const line = choices(choiceForKind(kinds, firstChoice(kinds)!, "line"));
-    expect(line).toMatch(/<span>Along<\/span><select aria-label="Along the horizontal axis"/);
+    expect(line).toMatch(/>Along<\/label><button [^>]*aria-label="Along the horizontal axis: /);
   });
 });

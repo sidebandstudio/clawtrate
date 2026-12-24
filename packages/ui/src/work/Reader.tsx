@@ -33,6 +33,7 @@ import { readMarkdownPreview, type MarkdownPreview } from "./markdown-preview.ts
 import { downloadBytes } from "./download.ts";
 import type { Line } from "./highlight.ts";
 import {
+  elsewhereSentence,
   engineLimitSentence,
   folderOf,
   formatSize,
@@ -61,7 +62,8 @@ import { keepZoom, keptZoom } from "./read-places.ts";
 /**
  * On the engine, `name` and `folder` are the file's name and its folder as the engine's names give
  * them, from the row that opened it; its path is never shown. A `folder` of null is outside the
- * bot's folder.
+ * bot's folder, and `worksOn` is the other computer such a file was changed on (`TaskFile.worksOn`)
+ * by the bot `botId`.
  */
 export type ReaderSource =
   | {
@@ -70,6 +72,8 @@ export type ReaderSource =
       path: string;
       name?: string | undefined;
       folder?: string | null | undefined;
+      worksOn?: string | undefined;
+      botId?: string | undefined;
     }
   | {
       kind: "workspace";
@@ -136,12 +140,19 @@ export function Reader({
   // While it is open, the docked pane is at its reading width (#1370).
   useReading();
   const engine = bridge.getState().connection.engine === true;
-  const listed = list?.files.find((file) => file.path === source.path);
+  // On the engine a changed file outside the bot's folder is never read. It is listed by its name
+  // alone, which one in the folder may share.
+  const outside = engine && source.kind === "task" && source.folder === null;
+  const worksOn = source.kind === "task" ? source.worksOn : undefined;
+  const listed = list?.files.find(
+    (file) =>
+      file.path === source.path &&
+      file.worksOn === worksOn &&
+      (!outside || file.workspacePath === null),
+  );
   const name = source.name ?? (engine ? listed?.name : undefined) ?? nameOf(source.path);
   /** The file's name in the head, which names its preview: "<name>, region". */
   const nameId = `reader-name-${useId()}`;
-  // On the engine a changed file outside the bot's folder is never read.
-  const outside = engine && source.kind === "task" && source.folder === null;
   const [shown, setShown] = useState<Shown | null>(null);
   const [markdown, setMarkdown] = useState<MarkdownPreview | null>(null);
   const [outcome, setOutcome] = useState<FileRead | null>(null);
@@ -555,19 +566,15 @@ export function Reader({
         onSave={bytes ? () => void save() : null}
       />
       {outside && (
-        <div className="reader-cannot" data-testid="reader-cannot">
-          <FactsBlock
-            facts={{
-              name,
-              path,
-              size: null,
-              updatedAt: listed?.updatedAt ?? null,
-              mimeType: null,
-            }}
-            folder={null}
-          />
-          <p className="reader-why">{outsideSentence(name, bot)}</p>
-        </div>
+        <OutsideFile
+          bridge={bridge}
+          name={name}
+          bot={bot}
+          path={path}
+          updatedAt={listed?.updatedAt ?? null}
+          worksOn={source.worksOn}
+          botId={source.botId}
+        />
       )}
       {loading && !shown && !outcome && (
         <div className="files-loading" aria-busy="true" aria-label={`Opening ${name}`}>
@@ -660,6 +667,45 @@ export function Reader({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * On the engine, a changed file that is never read: one outside the bot's folder, or one on another
+ * computer. That one says where it is by what the app knows now: the computers, which it may not be
+ * told of, and where the bot works.
+ */
+function OutsideFile({
+  bridge,
+  name,
+  bot,
+  path,
+  updatedAt,
+  worksOn,
+  botId,
+}: {
+  bridge: ClawtrateBridge;
+  name: string;
+  bot: string;
+  path: string;
+  updatedAt: number | null;
+  worksOn: string | undefined;
+  botId: string | undefined;
+}) {
+  const { bots, workMachines } = bridge.getState();
+  const now = { name: bot, worksOn: bots.find((each) => each.id === botId)?.worksOn };
+  return (
+    <div className="reader-cannot" data-testid="reader-cannot">
+      <FactsBlock
+        facts={{ name, path, size: null, updatedAt, mimeType: null }}
+        folder={worksOn === undefined ? null : undefined}
+      />
+      <p className="reader-why">
+        {worksOn === undefined
+          ? outsideSentence(name, bot)
+          : elsewhereSentence({ name, worksOn }, now, workMachines)}
+      </p>
     </div>
   );
 }
@@ -815,7 +861,8 @@ function FactsBlock({
     updatedAt: number | null;
     mimeType: string | null;
   };
-  folder: string | null;
+  /** As `Outcome`'s; undefined where it isn't known, for a file on another computer: no row. */
+  folder: string | null | undefined;
 }) {
   const rows: Array<[string, ReactNode]> = [
     ["Name", facts.name],
@@ -823,7 +870,11 @@ function FactsBlock({
     ["Modified", facts.updatedAt ? stampTime(facts.updatedAt) : "Not reported"],
   ];
   if (facts.mimeType) rows.push(["Type", typeWords(facts.name, facts.mimeType)]);
-  rows.push(["Folder", folder === null ? "Outside the workspace" : folder || "The task's folder"]);
+  if (folder !== undefined)
+    rows.push([
+      "Folder",
+      folder === null ? "Outside the workspace" : folder || "The task's folder",
+    ]);
   return (
     <dl className="facts reader-facts">
       {rows.map(([label, value]) => (

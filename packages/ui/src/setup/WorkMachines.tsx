@@ -222,11 +222,15 @@ export function WorkRemoveSheet({
   );
 }
 
-/** The command the joining computer runs, with what the code came with; null with no address. */
-const joinCommand = (code: Extract<WorkCode, { kind: "made" }>) =>
-  code.host === null
+/**
+ * The command the joining computer runs, with what the code came with; null with no address. The
+ * engine's key goes with the address, which an earlier `work join` reads without it; in quotes, as a
+ * shell may read `#` as its own.
+ */
+const joinCommand = ({ host, engineId, pin, key }: Extract<WorkCode, { kind: "made" }>) =>
+  host === null
     ? null
-    : `clawtrate-engine work on && clawtrate-engine work join --address wss://${code.host} --engine ${code.engineId}${code.pin ? ` --pin ${code.pin}` : ""}`;
+    : `clawtrate-engine work on && clawtrate-engine work join --address ${key && !pin ? `'wss://${host}#key=${key}'` : `wss://${host}`} --engine ${engineId}${pin ? ` --pin ${pin}` : ""}`;
 
 /**
  * Add a computer: a code another computer joins with, good once for 5 minutes, and where to use

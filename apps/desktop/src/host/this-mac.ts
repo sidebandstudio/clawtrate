@@ -1412,7 +1412,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     return (
       given.refused ?? {
         kind: "failed",
-        name: "This Mac",
+        name: "this Mac",
         ...("message" in answer && { reason: answer.message }),
       }
     );
