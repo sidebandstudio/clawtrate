@@ -3,7 +3,7 @@
 // may ask for. Each person here is a stand-in written into the row; `people.test.ts` has how someone
 // joins, is given another role and is removed. No agent runs.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -4281,6 +4281,44 @@ describe("#3617: a chat's notes on a shared engine", () => {
       }
       expect(notes()).toBe("- Leave at noon.\n");
     }
+  });
+
+  it("#3617: a chat's notes are changed only by those who may change the chat", async () => {
+    const e = engine();
+    const { record, botsRoot, profile } = e;
+    const token = deviceOf(e, "kit", ["read", "operate", "manage"]);
+    const server = await serve(record, { callers: botCallers({ record, botsRoot, profile }) });
+    const me = await owner(server.port);
+    const kits = (await welcomed(server.port, { credential: token })).peer;
+    addPerson(e.db, "kit", "manager", Date.now() + 1);
+    const { taskId } = e.working(e.ada, OWNERS);
+    const text = "- Leave at noon.\n";
+    const write = (peer: Peer, name: string, hash: string | null, words = text) =>
+      request(peer, "call", "bot.file.write", { botId: e.ada, name, text: words, hash });
+    const theirs = { reason: "This is the owner's chat. Only the owner can write here." };
+    const paths = [
+      `memory/tasks/${taskId}.md`,
+      `memory/Tasks/${taskId}.md`,
+      `memory/tasks/${taskId.toUpperCase()}.md`,
+      `memory/TASKS/${taskId.toUpperCase()}.md`,
+      `memory/ta\u017fks/${taskId}.md`,
+    ];
+    // Before the chat has notes, and once it has.
+    for (const path of paths) expect(await write(kits, path, null)).toMatchObject(theirs);
+    expect(await write(me, paths[0]!, null)).toMatchObject({ ok: true });
+    for (const path of paths) expect(await write(kits, path, hashText(text))).toMatchObject(theirs);
+    expect(await write(me, "memory/a\0b.md", null)).toMatchObject({ ok: false });
+    const file = (name: string) => join(botsRoot, e.ada, name);
+    linkSync(file(paths[0]!), file("memory/other.md"));
+    expect(await write(kits, "memory/other.md", hashText(text))).toMatchObject(theirs);
+    rmSync(file("memory/other.md"));
+    expect(readFileSync(file(paths[0]!), "utf8")).toBe(text);
+
+    // Those who may change the chat still do, and any other note is anyone's who changes the bot.
+    expect(await write(me, paths[0]!, hashText(text), "- Leave at ten.\n")).toMatchObject({
+      ok: true,
+    });
+    expect(await write(kits, "memory/plan.md", null)).toMatchObject({ ok: true });
   });
 
   it("#3617: the notes of a removed person's chat are the original owner's to change, as writing there is", async () => {
