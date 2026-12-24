@@ -11,6 +11,7 @@
 
 import { graphemes, guardMarks, mark } from "@clawtrate/agents";
 import { wordsElsewhere } from "../briefs/commands.ts";
+import { writerTold } from "../moved-writer.ts";
 import type { EngineRecord } from "../record.ts";
 import { withQuotes } from "./quotes.ts";
 import { readTask, replyFrom } from "../tools/read-task.ts";
@@ -247,6 +248,8 @@ export function fitHandoff(parts: HandoffParts): { text: string; kept: number } 
 
 /** Who said `message` in a task of `botId`'s. */
 function whoOf(record: EngineRecord, botId: string, message: Message): string {
+  const moved = record.view((state) => writerTold(state, message));
+  if (moved !== undefined) return moved;
   if (message.handedTo !== undefined) return handedWho(record, message.handedTo);
   if (message.fromBot === null) return message.role === "bot" ? "You" : PERSON;
   if (message.t3Code !== undefined) return T3_WHO;
@@ -324,7 +327,7 @@ export function taskHandoff(
     ),
     ...(message.turnId !== null && attempts.has(message.turnId) && { attempt: true }),
     // Neither the engine's word of a run that didn't finish nor news of a T3 Code thread asks.
-    ...(message.fromBot !== null &&
+    ...((message.fromBot !== null || message.from !== undefined) &&
       message.handedTo === undefined &&
       message.unfinished === undefined &&
       message.t3Code === undefined && { asks: true as const }),

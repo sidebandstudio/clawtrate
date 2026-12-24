@@ -3,6 +3,7 @@
 // an event of the record or a line of a log.
 import type { DatabaseSync } from "node:sqlite";
 import { DECLINES, HELPER_TOOLS, QUIET_TOOLS, WEB_TOOLS } from "@clawtrate/agents";
+import { writeMeta } from "../schema.ts";
 import type { AgentRequest } from "../wire/frames.ts";
 
 /** How someone else's words came into a chat: a web page, a command, or anything else. */
@@ -18,6 +19,15 @@ export function broughtIn(db: DatabaseSync, taskId: string, how: Outside): void 
     `UPDATE tasks SET outside = ? WHERE id = ? AND outside IS NULL
        AND EXISTS (SELECT 1 FROM messages WHERE task_id = tasks.id AND via IS NOT NULL)`,
   ).run(how, taskId);
+}
+
+/** Kept from the first message that came from a service on, or the first such chat moved here. */
+export const HEARD_SERVICE = "heard_service";
+
+/** Keeps that others than its owner wrote in a chat moved here. */
+export function othersWrote(db: DatabaseSync, taskId: string): void {
+  db.prepare("UPDATE tasks SET outside = 'words' WHERE id = ? AND outside IS NULL").run(taskId);
+  writeMeta(db, HEARD_SERVICE, 1);
 }
 
 /**

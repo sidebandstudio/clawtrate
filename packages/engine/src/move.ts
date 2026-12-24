@@ -41,6 +41,7 @@ import { recheckFolder } from "./bots/work.ts";
 import type { CheckIn } from "./checkins/state.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
 import { staysAside } from "./library/rows.ts";
+import { writersLeaving } from "./moved-writer.ts";
 import type { EngineRecord } from "./record.ts";
 import type { Decider, NewEvent, Payload, Projector } from "./types.ts";
 import { compareVersions, VERSION_PATTERN } from "./version.ts";
@@ -254,6 +255,8 @@ export interface MovingTask {
   createdAt: number;
   main?: true;
   archived?: true;
+  /** Others than this engine's owner wrote in it. */
+  others?: true;
 }
 
 export interface MovingRoutine {
@@ -342,12 +345,15 @@ function entriesOf(record: EngineRecord, taskId: string): ChatEntry[] | string {
   const callsOf = new Map<string, typeof items>();
   for (const item of items) callsOf.set(item.turnId, [...(callsOf.get(item.turnId) ?? []), item]);
   const entries: ChatEntry[] = [];
+  const asked = messages.filter((message) => message.role === "person");
+  const writers = record.view((state) => writersLeaving(state, taskId, asked));
   for (const message of messages) {
     if (message.files.length > 0) return MESSAGE_FILES;
     const { role, text, createdAt: at } = message;
     // A system line is the engine's own, here as there.
     if ((role !== "person" && role !== "bot") || text.trim() === "") continue;
-    entries.push({ type: "message", source: message.id, role, text, at });
+    const by = writers.get(message.id);
+    entries.push({ type: "message", source: message.id, role, text, at, ...(by && { by }) });
     if (role !== "person") continue;
     // The calls of the turns it started go after it: the import puts them in its turn.
     for (const turn of turns.filter((each) => each.messageId === message.id)) {
@@ -409,6 +415,9 @@ function tasksOf(record: EngineRecord, botId: string, at: number): MovingTask[] 
     title,
     createdAt,
     ...(isMain === true && { main: true as const }),
+    ...(record.view((state) =>
+      state.peopleIn(id).some((person) => person !== state.ownerPerson()),
+    ) && { others: true as const }),
   });
   return [
     ...open.map(moving),
@@ -840,8 +849,9 @@ export async function moveOut(
       }
       for (const task of leaving.tasks) {
         let first = true;
+        const others = task.others === true;
         for (const entries of leaving.pages(task.from)) {
-          await ask({ part: "messages", ...key, task: task.from, entries, first });
+          await ask({ part: "messages", ...key, task: task.from, entries, first, others });
           first = false;
         }
       }
@@ -1181,7 +1191,8 @@ export function moveLander(options: {
           carries.set(taskId, end);
           return {};
         }
-        const written = taken("import.messages", { taskId, entries, carry });
+        const from = { computer: machineName?.(machineId), others: body.others === true };
+        const written = taken("import.messages", { taskId, entries, carry, from });
         carries.set(taskId, (written.events[0]?.payload.carry as Carry | undefined) ?? end);
         return {};
       }

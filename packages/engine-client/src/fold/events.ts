@@ -495,6 +495,7 @@ export const PROJECT: Record<string, Projector> = {
         line: null,
         reactions: [],
         commandId: null,
+        ...(each.from != null && { from: each.from as NonNullable<Message["from"]> }),
         createdAt: Number(each.at),
         ordinal: Number(each.ordinal),
       };
