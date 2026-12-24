@@ -12,6 +12,7 @@ import {
   type Run,
   type Task,
   type Transcript,
+  type WorkMachine,
 } from "@clawtrate/core";
 import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -33,6 +34,7 @@ import { StatusLine, useRunAnnouncement } from "../src/components/StatusLine.tsx
 import { StateMark } from "../src/components/StateMark.tsx";
 import { useInFront } from "../src/components/motion.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
+import { endingRows } from "../src/presentation/endings.ts";
 import { summarize } from "../src/presentation/summary.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { LIGHT } from "../src/theme/tokens.ts";
@@ -834,6 +836,8 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
     first: Transcript | undefined,
     redact = (text: string) => text,
     canApprove = false,
+    on?: string,
+    machines?: readonly WorkMachine[],
   ) {
     function Hear({
       shown,
@@ -842,7 +846,7 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
       shown: Transcript | undefined;
       covered?: boolean;
     }) {
-      useRunAnnouncement("Otto", shown, redact, redact, covered, undefined, canApprove);
+      useRunAnnouncement("Otto", shown, redact, redact, covered, on, canApprove, machines);
       return null;
     }
     let renderer!: ReactTestRenderer;
@@ -878,6 +882,50 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
       "Otto finished",
       "The gateway couldn't run an earlier message. The gateway didn't say why.",
     ]);
+  });
+
+  describe("#1649: VoiceOver names the computer a failed run was on, as its card does", () => {
+    const SHED = { id: "shed-mini", name: "Shed mini", connected: true, lastSeenAt: 1 };
+    /** The run's agent program wasn't found, on `worksOn` or the engine's own computer. */
+    const missing = (worksOn?: string) =>
+      transcript([
+        run({
+          id: "run-a",
+          state: "failed",
+          outcomeKnown: true,
+          reportedStartAt: 100,
+          endedAt: 200,
+          error: {
+            kind: "not-found",
+            message: "codex: command not found",
+            ...(worksOn !== undefined && { worksOn }),
+          },
+        }),
+      ]);
+    /** What VoiceOver hears as the run ends, on the engine's computer "Garden Mac". */
+    async function heard(worksOn?: string) {
+      const hear = await hearing(transcript([]), undefined, false, "Garden Mac", [SHED]);
+      await hear(transcript([run({ id: "run-a" })]));
+      await hear(missing(worksOn));
+      return native.announced.at(-1);
+    }
+    /** The card's reason for the same end, as the chat draws it. */
+    function cardReason(worksOn?: string) {
+      const shown = missing(worksOn);
+      return endingRows(shown.runs[0]!, shown, "Otto", false, undefined, "Garden Mac", [SHED]).find(
+        (row) => row.kind === "turn-error",
+      )?.reason;
+    }
+
+    it("#1649: a run on another computer is heard by that computer's name, the card's words", async () => {
+      expect(cardReason("shed-mini")).toBe("The agent program isn't on Shed mini.");
+      expect(await heard("shed-mini")).toContain(cardReason("shed-mini"));
+    });
+
+    it("#1649: a run on the engine's own computer is heard by its name, as before", async () => {
+      expect(cardReason()).toBe("The agent program isn't on Garden Mac.");
+      expect(await heard()).toContain(cardReason());
+    });
   });
 
   it("says the end of the run it followed, by its id, and only as the gateway confirmed it", async () => {
