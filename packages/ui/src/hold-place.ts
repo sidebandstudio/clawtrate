@@ -31,6 +31,13 @@ function caretTop(caret: Caret): number | null {
   return rect.height > 0 ? rect.top : null;
 }
 
+/** What is still to grow in a row as it loads: a file's preview, and a picture until it is decoded. */
+const LOADING = '.handed[aria-busy], .picture[data-state="loading"], .picture img';
+const loadingIn = (row: Element): HTMLElement[] =>
+  [...row.querySelectorAll<HTMLElement>(LOADING)].filter(
+    (each) => !(each instanceof HTMLImageElement && each.complete) && each.checkVisibility(),
+  );
+
 /**
  * The reader's place survives a change of width: opening, closing, docking or
  * undocking Work, or resizing the window, late reflows such as fonts
@@ -47,6 +54,11 @@ function caretTop(caret: Caret): number | null {
  * it was put, so a preview or a picture that loads above it doesn't move it. The reader's next
  * scroll, a press on something above it, or Find moving to a match (#4294) gives the place back to
  * the reading line; so does the item going, or folding away (#4266).
+ *
+ * While a preview or a picture between the reading line and the middle of the view loads, the text
+ * under it, which is what is read there, holds the place in the same way. Not while a scroll is
+ * under way, and not for one in or after what was pressed since, or what the app put in view (the
+ * way back, Find, a quoted passage): that grows down from it.
  *
  * A fold Find opens for a match grows the content with nothing scrolled. The place is read again
  * once Find has put the view, and an end the fold pushed below the view is no longer followed.
@@ -70,6 +82,13 @@ export function useHoldPlace(
    * which runs again when a question starts or stops waiting.
    */
   const landed = useRef<Element[]>([]);
+  /**
+   * What the reader last pressed in the content, or the app put in view (`shown`), until they
+   * scroll; and whether they are scrolling, until the browser says the scroll ended. Kept over the
+   * effect too.
+   */
+  const press = useRef<{ node: Node; shown: boolean } | null>(null);
+  const scrolling = useRef(false);
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
@@ -87,6 +106,8 @@ export function useHoldPlace(
       scrollTop: number;
       /** The messages around the reading line, by identity, and how far down the content its top was. */
       items: Map<string, number>;
+      /** It is the text under what is loading, not the text at the reading line. */
+      underLoading: boolean;
     } | null = null;
 
     /** Where the reading line is, and where a held place is drawn, relative to the scroller. */
@@ -113,6 +134,45 @@ export function useHoldPlace(
       return turn?.checkVisibility() ? turn.getBoundingClientRect().top + held.inItem : null;
     };
 
+    /**
+     * Whether `each` is before what was pressed or put in view, or nothing was. A press on the space
+     * round it, such as a gap between messages, is a press on nothing.
+     */
+    const beforePress = (each: Element) => {
+      if (press.current === null) return true;
+      const { node, shown } = press.current;
+      if (!node.isConnected) return false;
+      if (node !== each && node.contains(each)) return !shown;
+      const where = node.compareDocumentPosition(each);
+      return (
+        (where & Node.DOCUMENT_POSITION_PRECEDING) !== 0 &&
+        (where & Node.DOCUMENT_POSITION_CONTAINS) === 0
+      );
+    };
+    /**
+     * The text right under the last of `rows`' loading files that ends between the reading line and
+     * the middle of the view, and where that file ends. None where another one is loading before
+     * that text: what is read above that one would then move up.
+     */
+    const underLoading = (column: Element, rows: Element[], line: number, middle: number) => {
+      if (scrolling.current) return null;
+      const loading = rows
+        .flatMap(loadingIn)
+        .map((each) => ({ each, edge: each.getBoundingClientRect().bottom }));
+      const at = loading.findLastIndex(
+        ({ each, edge }) => edge > line + 1 && edge <= middle && beforePress(each),
+      );
+      if (at < 0) return null;
+      const { each, edge } = loading[at]!;
+      const block = blockAtLine(column, edge);
+      const follows = (from: Element) =>
+        block !== null &&
+        (from.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+      return block && follows(each) && !loading.slice(at + 1).some((next) => follows(next.each))
+        ? { block, edge }
+        : null;
+    };
+
     let remainder = 0;
     const record = () => {
       if (following.current) remainder = 0;
@@ -120,14 +180,10 @@ export function useHoldPlace(
       const column = element.firstElementChild;
       landed.current = landed.current.filter((each) => each.checkVisibility());
       const [kept] = landed.current;
-      const block = column && (kept ?? blockAtLine(column, line));
-      if (!column || !block) {
+      if (!column) {
         place = null;
         return;
       }
-      const rect = block.getBoundingClientRect();
-      const found = kept ? null : caretAt(rect.left + 2, Math.max(line + 2, rect.top + 2));
-      const caret = found && block.contains(found.node) ? found : null;
       // A scroll can arrive between drawing rows and seeing their resize.
       // Remember the neighbouring messages on either side of the line, without
       // laying out every offscreen section in a long chat to read its height.
@@ -135,17 +191,27 @@ export function useHoldPlace(
       const height = element.clientHeight;
       const from = rowAtEdge(rows, line - height);
       const to = rowAtEdge(rows, line + height, "bottom");
+      const near = Array.from(rows).slice(from, to + 1);
+      const under = kept ? null : underLoading(column, near, line, top + height / 2);
+      const block = kept ?? under?.block ?? blockAtLine(column, line);
+      if (!block) {
+        place = null;
+        return;
+      }
+      const edge = under?.edge ?? line;
+      const rect = block.getBoundingClientRect();
+      const found = kept ? null : caretAt(rect.left + 2, Math.max(edge + 2, rect.top + 2));
+      const caret = found && block.contains(found.node) ? found : null;
       const items = new Map<string, number>();
       let turn = block.closest<HTMLElement>("[data-item]");
       const remember = (each: HTMLElement) => {
         if (!each.checkVisibility()) return;
         const box = each.getBoundingClientRect();
         // A line between messages, such as a time, is held by the message under it.
-        if (!turn && box.bottom > line + 1) turn = each;
+        if (!turn && box.bottom > edge + 1) turn = each;
         items.set(itemIdentity(each.dataset.item), box.top - top + element.scrollTop);
       };
-      for (let i = from; i <= to; i++) {
-        const row = rows[i]!;
+      for (const row of near) {
         if (row instanceof HTMLElement && row.hasAttribute("data-item")) remember(row);
         else for (const each of row.querySelectorAll<HTMLElement>("[data-item]")) remember(each);
       }
@@ -163,6 +229,7 @@ export function useHoldPlace(
         inRun: 0,
         scrollTop: element.scrollTop,
         items,
+        underLoading: under !== null,
       };
       const at = drawnAt(held) ?? rect.top;
       place = {
@@ -185,9 +252,15 @@ export function useHoldPlace(
       return !following.current && held.scrollTop > end && Math.abs(element.scrollTop - end) < 1;
     };
 
-    /** The reader has scrolled since the place was read: nothing landed on holds it any more. */
+    /**
+     * The reader has scrolled since the place was read: nothing landed on holds it any more, and
+     * what they pressed before no longer counts.
+     */
     const letGo = () => {
-      if (place && element.scrollTop !== place.scrollTop && !clamped(place)) landed.current = [];
+      if (!place || element.scrollTop === place.scrollTop || clamped(place)) return;
+      landed.current = [];
+      press.current = null;
+      scrolling.current = true;
     };
 
     /**
@@ -259,8 +332,10 @@ export function useHoldPlace(
     // The view still at the end it follows is the end's to keep; any other scroll is checked
     // against the place first, so rows drawn since the last layout don't take the scroll with them.
     // The correction's own scroll then reads as no move at all.
-    const scrolled = () => {
+    const scrolled = (event: Event) => {
       letGo();
+      // Come to rest, the text under what is still loading there may hold the place.
+      if (event.type === "scrollend") scrolling.current = false;
       const top = followTop.current;
       if (!(following.current && top !== null && element.scrollTop >= top - 1)) {
         const before = element.scrollTop;
@@ -280,11 +355,18 @@ export function useHoldPlace(
       letGo();
       if (!following.current && restore(1)) record();
     };
-    // What a press above it opens grows down from the line pressed, not up from what was landed on.
+    // What a press above it opens grows down from the line pressed, not up from what was landed on
+    // or from the text under what is loading. It counts from the pointer going down, so what is
+    // pressed is still there as it comes up.
     const pressed = (event: Event) => {
+      const node = event.target as Node;
+      press.current = { node, shown: false };
       const [kept] = landed.current;
-      if (!kept) return;
-      const where = kept.compareDocumentPosition(event.target as Node);
+      if (!kept) {
+        if (place?.underLoading) record();
+        return;
+      }
+      const where = kept.compareDocumentPosition(node);
       if (!(where & Node.DOCUMENT_POSITION_PRECEDING) || where & Node.DOCUMENT_POSITION_CONTAINS)
         return;
       landed.current = [];
@@ -301,6 +383,11 @@ export function useHoldPlace(
         if (following.current && below >= 1) leaveEnd?.();
         record();
       },
+      shown(node) {
+        landed.current = [];
+        press.current = { node, shown: true };
+        record();
+      },
     });
     record();
     observer.observe(element);
@@ -310,12 +397,16 @@ export function useHoldPlace(
       drawn.observe(element.firstElementChild, { childList: true, subtree: true });
     }
     element.addEventListener("scroll", scrolled, { passive: true });
+    element.addEventListener("scrollend", scrolled, { passive: true });
+    element.addEventListener("pointerdown", pressed, true);
     element.addEventListener("click", pressed, true);
     return () => {
       stopPlaced();
       observer.disconnect();
       drawn.disconnect();
       element.removeEventListener("scroll", scrolled);
+      element.removeEventListener("scrollend", scrolled);
+      element.removeEventListener("pointerdown", pressed, true);
       element.removeEventListener("click", pressed, true);
       afterDrawing.current = () => {};
     };

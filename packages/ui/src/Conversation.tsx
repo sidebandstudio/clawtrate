@@ -228,7 +228,7 @@ import { OldDrafts } from "./OldDrafts.tsx";
 import { FollowingContext } from "./brief/Repeat.tsx";
 import { drawnBrief } from "./brief/words.ts";
 import { itemIdentity, NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
-import { landOn, prepareHistoryJump, rowAtEdge, turnAtLine } from "./reading-line.ts";
+import { keepShown, landOn, prepareHistoryJump, rowAtEdge, turnAtLine } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
 import { JUMP_OPENED, openedLine, openFoldsAround, runOfWorkingLine } from "./folds.ts";
@@ -1255,14 +1255,10 @@ const TranscriptView = memo(function TranscriptView({
         element.scrollTop += awayFrom(turn, place, readingLine(element));
       }
       pinAt(null);
+      if (turn) keepShown(turn);
     },
     [pinAt],
   );
-  // Opened where the reader of the kept view was; at the window's start when the kept window no
-  // longer holds it. The place is held from here.
-  useLayoutEffect(() => {
-    if (opensAt !== null) toPlace(opensAt);
-  }, [opensAt, toPlace]);
   // Back from a search result in this same chat to where the reader was, or to the latest message
   // when they were following it.
   useEffect(
@@ -1280,6 +1276,11 @@ const TranscriptView = memo(function TranscriptView({
     [task.key, jumpToLatest, toPlace],
   );
   useHoldPlace(scroller, following, followTop, follow, firstDrawn, holdPlace);
+  // Opened where the reader of the kept view was; at the window's start when the kept window no
+  // longer holds it. The place is held from here, so this comes after what holds it.
+  useLayoutEffect(() => {
+    if (opensAt !== null) toPlace(opensAt);
+  }, [opensAt, toPlace]);
 
   // The messages with files, each to save from its menu (#4313). Read again as messages come, not
   // as words do.

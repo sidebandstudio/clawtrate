@@ -42,6 +42,7 @@ import { notSentNote } from "../routines/refusals.ts";
 import { ROUTINE_SAID, UNDO } from "../routines/words.ts";
 import { botZones, ZoneSelect } from "../routines/ZoneSelect.tsx";
 import { itemIdentity } from "../hold-place.ts";
+import { keepShown } from "../reading-line.ts";
 import {
   briefHere,
   CHANGED_SINCE,
@@ -604,6 +605,7 @@ export function RepeatCard({
     if (quiet.current) return;
     reads.current?.holdPlace();
     head.current?.closest(".rrepeat-card")?.scrollIntoView({ block: "nearest" });
+    if (head.current) keepShown(head.current);
     head.current?.focus({ preventScroll: true });
   }, []);
   const set = (part: Partial<Choice>) => setChoice((each) => ({ ...each, ...part }));

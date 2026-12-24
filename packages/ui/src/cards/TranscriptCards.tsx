@@ -28,7 +28,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { markJump } from "../folds.ts";
-import { scrollToMessage } from "../reading-line.ts";
+import { keepShown, scrollToMessage } from "../reading-line.ts";
 import { useBridge, useClawtrateState, useEngineMachine } from "../bridge.tsx";
 import { ApprovalCardView } from "./ApprovalCard.tsx";
 import {
@@ -262,6 +262,7 @@ export function CardScope({
       const scroller = element.closest<HTMLElement>('[data-testid="transcript"]');
       if (scroller && back.scrollTop !== null) {
         scroller.scrollTop = back.scrollTop;
+        keepShown(element);
         scroller.dispatchEvent(new Event("scroll"));
       } else scrollToMessage(element, "center");
       const button = [...element.querySelectorAll<HTMLButtonElement>(".card-actions button")].find(
