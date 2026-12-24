@@ -19,7 +19,7 @@ import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { checkAskFirst, checkRules } from "@clawtrate/agents";
 import { BOT_FOLDER } from "./bots/bot.ts";
-import { BotError, hashText, isDeviceName, PLAIN_NAME } from "./bots/files.ts";
+import { BotError, hashText, isDeviceName, isOwnName, PLAIN_NAME } from "./bots/files.ts";
 import {
   BOT_ENGINE_FILES,
   BOT_FILE_MAX_BYTES,
@@ -29,14 +29,10 @@ import {
   readBotFileBytes,
   readBotPicture,
   writeBotFile,
+  type DiskNames,
 } from "./bots/index.ts";
 import { line, MACHINE_SOURCE, WORKING, type BotRow } from "./bots/record.ts";
-import {
-  addReferenceFile,
-  foldedName,
-  readReferenceFile,
-  referenceFiles,
-} from "./bots/references.ts";
+import { addReferenceFile, readReferenceFile, referenceFiles } from "./bots/references.ts";
 import { recheckFolder } from "./bots/work.ts";
 import type { CheckIn } from "./checkins/state.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
@@ -110,13 +106,47 @@ export const skillAside = (name: string): string =>
 export const skillWaits = (name: string): string =>
   `That bot's own skill named ${name} is still in its archive. If the bot has a newer skill named ${name}, rename or remove that one. Then send the bot a message, and move it.`;
 export const UNREADABLE = "Some of that bot couldn't be read, so it can't move.";
+/** The app shows this much of a sentence (`MAX_MOVE_REASON_CHARS` in the core). */
+const SENTENCE_CHARS = 500;
+/** A file's name in a sentence is at most this long, and shorter beside a bot's long name. */
+const NAME_IN_WORDS_CHARS = 100;
+/** What a sentence of two files has besides their names and the bot's, its computer's among it. */
+const WORDS_CHARS = 200;
+/**
+ * A file's name in a sentence about `bot`, with no character that breaks its line or turns it round.
+ * A long one is cut in its middle, so the app shows the sentence to its end.
+ */
+const inWords = (name: string, bot = ""): string => {
+  const shown = name.replace(/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu, "?");
+  const room = Math.floor((SENTENCE_CHARS - WORDS_CHARS - 3 * bot.length) / 2);
+  const most = Math.min(NAME_IN_WORDS_CHARS, room);
+  if (shown.length <= most) return shown;
+  return `${shown.slice(0, most - 13)}\u2026${shown.slice(-12)}`.replace(/\p{Cs}/gu, "");
+};
 export const fileTooLarge = (name: string): string =>
-  `That bot's file ${name} is larger than 1 MB, so it can't move.`;
-/** The home's disk can't hold all its files: `names` are those that differ only in capitals. */
-export const sameNames = (bot: string, names: readonly string[]): string =>
-  names.length === 2
-    ? `${bot} has two files whose names differ only in capitals: ${names[0]} and ${names[1]}. Ask ${bot} to rename one, then move ${bot} again.`
-    : `${bot} has files whose names differ only in capitals, such as ${names[0]} and ${names[1]}. Ask ${bot} to rename them, then move ${bot} again.`;
+  `That bot's file ${inWords(name)} is larger than 1 MB, so it can't move.`;
+/** The home, where a sentence names it part way through: `moveWords` puts its computer there. */
+export const HOME = "the engine this computer joined";
+/** The home's disk can't hold all its files: `names` are those it takes as another's, side by side. */
+export const sameNames = (bot: string, names: readonly string[]): string => {
+  const [one, other] = names.slice(0, 2).map((name) => inWords(name, bot));
+  const byCapitals = Map.groupBy(names, (name) => name.toLowerCase());
+  const which = [...byCapitals.values()].every((alike) => alike.length > 1)
+    ? "whose names differ only in capitals"
+    : `with names that ${HOME} can't tell apart`;
+  return names.length === 2
+    ? `${bot} has two files ${which}: ${one} and ${other}. Ask ${bot} to rename one, then move ${bot} again.`
+    : `${bot} has files ${which}, such as ${one} and ${other}. Ask ${bot} to rename them, then move ${bot} again.`;
+};
+/** The home can't hold a file by the name it has: `names` are all such files. */
+export const cantHold = (bot: string, names: readonly string[]): string => {
+  const [one, other] = names.slice(0, 2).map((name) => inWords(name, bot));
+  if (names.length === 1) {
+    return `${bot} has a file whose name ${HOME} can't hold: ${one}. Ask ${bot} to rename it, then move ${bot} again.`;
+  }
+  const more = names.length === 2 ? ` and ${other}` : `, ${other} and ${names.length - 2} more`;
+  return `${bot} has files whose names ${HOME} can't hold: ${one}${more}. Ask ${bot} to rename them, then move ${bot} again.`;
+};
 export const MESSAGE_FILES =
   "That bot's chats have files sent with messages, which can't move yet.";
 export const MESSAGE_TOO_LONG = "That bot's chats have a message too long to move.";
@@ -308,10 +338,10 @@ export interface OwnBots {
    */
   bringBack(botId: string, parent: string): void;
   /**
-   * The bot as it goes, or why it can't. `apart`: the home it goes to holds two files whose names
-   * differ only in capitals.
+   * The bot as it goes, or why it can't. `names`: which names of files the home it goes to holds;
+   * without it only plain ones, and none that differ only in capitals.
    */
-  read(botId: string, apart?: boolean): Leaving | string;
+  read(botId: string, names?: DiskNames): Leaving | string;
   /**
    * Ends the bot here once its home holds it, unless it changed since `read` gave `digest`: its
    * folder goes to `to`, where `work` runs it, and it is removed with no folder to put back, kept
@@ -483,31 +513,73 @@ function settingsOf(row: BotRow, botsRoot: string, here: boolean): MovingBot | s
 
 /**
  * The plain files of a bot's folder that the home has once it has moved: its own files at the top,
- * and its memory.
+ * its memory, and what each of its skills says. A hidden one, or one in a hidden folder, is none.
  */
 function ownNames(folder: string): string[] {
   const own: readonly string[] = BOT_OWN_FILES;
   const names: string[] = [];
   const walk = (parts: string[]): void => {
     for (const entry of readdirSync(join(folder, ...parts), { withFileTypes: true })) {
-      if (!PLAIN_NAME.test(entry.name) || isDeviceName(entry.name)) continue;
+      if (entry.name.startsWith(".")) continue;
       const path = [...parts, entry.name];
-      if (parts.length === 0 && entry.name === "memory" && entry.isDirectory()) walk(path);
-      else if (parts.length > 0 && entry.isDirectory()) walk(path);
-      else if (!entry.isFile()) continue;
-      else if (parts.length === 0 ? own.includes(entry.name) : entry.name.endsWith(".md")) {
-        names.push(path.join("/"));
-      }
+      const [top] = path;
+      const depth = parts.length;
+      if (entry.isDirectory()) {
+        if (top === "memory" || (top === "skills" && depth < 2)) walk(path);
+      } else if (!entry.isFile()) continue;
+      else if (depth === 0 ? own.includes(entry.name) : isNote(path)) names.push(path.join("/"));
     }
   };
   walk([]);
   return names;
 }
 
-/** Those of `names` that differ from another of them only in capitals, side by side. */
-function namedAlike(names: readonly string[]): string[] {
-  const alike = Map.groupBy(names, foldedName);
-  return [...alike.values()].filter((group) => group.length > 1).flat();
+/** Whether this file, by its parts below the bot's folder, is one of its memory or tells a skill. */
+const isNote = (path: readonly string[]): boolean =>
+  path[0] === "memory"
+    ? path.at(-1)!.endsWith(".md")
+    : path[0] === "skills" && path.length === 3 && path[2] === "SKILL.md";
+
+/** The longest name of a file or a folder: it is first made under one 42 bytes longer. */
+const NAME_BYTES_MAX = 255 - 42;
+
+/** Whether the home can hold the file `name` of a bot's folder. */
+const isHeld = (name: string, { takesNames }: DiskNames): boolean =>
+  name
+    .split("/")
+    .every(
+      (part) =>
+        isOwnName(part) &&
+        (takesNames || PLAIN_NAME.test(part)) &&
+        Buffer.byteLength(part) <= NAME_BYTES_MAX,
+    );
+
+/** What a path is found by on the home's disk: two with one key are one there. */
+function keyOn({ tellsCaseApart, tellsAccentsApart }: DiskNames, path: string): string {
+  const spelled = (text: string) => (tellsAccentsApart ? text : text.normalize("NFD"));
+  if (tellsCaseApart) return spelled(path);
+  // As a disk folds letters: a sharp s is ss there, and an i without its dot stays apart from i.
+  const folded = spelled(path)
+    .split("\u0131")
+    .map((part) => part.toLowerCase().toUpperCase());
+  return spelled(folded.join("\u0131"));
+}
+
+/** Those of `names` the home's disk takes as another of them, or as a folder of one, side by side. */
+export function namedAlike(names: readonly string[], home: DiskNames): string[] {
+  /** For each folder on the way to a file, the first file in it. */
+  const folders = new Map<string, string>();
+  for (const name of names) {
+    for (let at = name.indexOf("/"); at !== -1; at = name.indexOf("/", at + 1)) {
+      const key = keyOn(home, name.slice(0, at));
+      if (!folders.has(key)) folders.set(key, name);
+    }
+  }
+  return [...Map.groupBy(names, (name) => keyOn(home, name))].flatMap(([key, alike]) => {
+    const within = folders.get(key);
+    const group = within === undefined ? alike : [...alike, within];
+    return group.length > 1 ? group : [];
+  });
 }
 
 /**
@@ -520,6 +592,13 @@ const movedBefore = (row: BotRow, joinKey: string): boolean =>
   row.arrivalJoin !== joinKey &&
   row.arrivalJoin.split("/")[0] === joinKey.split("/")[0];
 
+/** What a home that doesn't say which names it holds can hold for certain. */
+const PLAIN_NAMES: DiskNames = {
+  takesNames: false,
+  tellsCaseApart: false,
+  tellsAccentsApart: false,
+};
+
 /** This engine's side: what a move reads of a bot, and its drop once the home holds it. */
 export function ownBots(options: {
   record: EngineRecord;
@@ -530,7 +609,8 @@ export function ownBots(options: {
 }): OwnBots {
   const { record, botsRoot, closeBot, now = Date.now } = options;
 
-  const look = (botId: string, apart = false): Leaving | string => {
+  /** With null for `home`, the names of its files aren't checked again. */
+  const look = (botId: string, home: DiskNames | null = PLAIN_NAMES): Leaving | string => {
     const row = record.view((state) => state.bot(botId));
     const dropped = row?.status === "removed" && row.arrivalUnconfirmed;
     if (row?.status === "failed" && row.failure === "missing") return FOLDER_GONE;
@@ -585,16 +665,20 @@ export function ownBots(options: {
     if (here) {
       try {
         // Its own files, never one its agent's program keeps in a folder of its own.
-        files = listBotFiles(botsRoot, botId).filter((file) => !file.name.startsWith("."));
+        files = listBotFiles(botsRoot, botId, true).filter((file) => !file.name.startsWith("."));
+        const named = ownNames(folder);
+        const stuck = home === null ? [] : named.filter((name) => !isHeld(name, home));
+        if (stuck.length > 0) return cantHold(row.name, stuck);
         // What the drop takes out of its folder is only ever what went.
         const listedNames = new Set(files.map((file) => file.name));
-        if (!ownNames(folder).every((name) => listedNames.has(name))) return UNREADABLE;
+        if (!named.every((name) => listedNames.has(name))) return UNREADABLE;
       } catch {
         return UNREADABLE;
       }
       const large = files.find((file) => file.hash === null);
       if (large !== undefined) return fileTooLarge(large.name);
-      const alike = apart ? [] : namedAlike(files.map((file) => file.name));
+      const names = files.map((file) => file.name);
+      const alike = home === null ? [] : namedAlike(names, home);
       if (alike.length > 0) return sameNames(row.name, alike);
     }
     // A file goes as base64, and one a person gave as its text.
@@ -693,7 +777,7 @@ export function ownBots(options: {
       await closeBot(botId);
       // Nothing waits from this look to the drop's commit: what the home has is all there is.
       // Its names were checked as it was read, and are part of the digest.
-      const found = look(botId, true);
+      const found = look(botId, null);
       if (typeof found === "string") return found;
       if (found.digest !== digest) return MOVE_CHANGED;
       try {
@@ -769,8 +853,7 @@ export type Ask = (body: Payload) => Promise<unknown>;
  * bots in, `joinKey` names this computer's join of that home, and `homeVersion` is that home's
  * version, as its welcome said it, and `weekLimits` whether it said a bot moved there keeps its
  * weekly limit, `askFirst` whether it goes on asking before each use of a tool, and `limits` which of
- * `MOVED_LIMITS` it arrives with, and `apart` whether it holds two files whose names differ only in
- * capitals.
+ * `MOVED_LIMITS` it arrives with, and `names` which names of files it holds.
  */
 export async function moveOut(
   own: OwnBots,
@@ -782,7 +865,7 @@ export async function moveOut(
   weekLimits = false,
   askFirst = false,
   limits: readonly unknown[] = [],
-  apart = false,
+  names?: DiskNames,
 ): Promise<Moved[]> {
   const older =
     homeVersion !== undefined &&
@@ -791,7 +874,7 @@ export async function moveOut(
   const moved: Moved[] = [];
   for (const from of botIds) {
     own.bringBack(from, parent);
-    const leaving = own.read(from, apart);
+    const leaving = own.read(from, names);
     if (typeof leaving === "string") throw new MoveRefused(leaving);
     // Only the engine it was dropped for holds what came of it: another would take it as removed.
     if (leaving.dropped && leaving.joinKey !== null && leaving.joinKey !== joinKey)

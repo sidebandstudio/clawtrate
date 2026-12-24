@@ -9,6 +9,7 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import { shownComputer } from "./computer-name.ts";
 import {
   alreadyThere,
+  HOME,
   FOLDER_GONE,
   MOVE_CHANGED,
   MOVE_LOST,
@@ -127,7 +128,7 @@ export function moveWords(here = "the engine's computer", there = `the computer 
   return (said: string): string => {
     const name = alreadyThere(said);
     return name === undefined
-      ? (shown.get(said) ?? said)
+      ? (shown.get(said) ?? said.replace(HOME, () => there))
       : `${at(there)} already has ${name}, so the one on ${here} stays there. To move this one instead, delete ${name} on ${there} first. Its chats there go with it.`;
   };
 }

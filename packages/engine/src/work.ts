@@ -54,7 +54,7 @@ import type {
   TurnLink,
 } from "@clawtrate/agents";
 import { BOT_FOLDER } from "./bots/bot.ts";
-import { partsInside } from "./bots/index.ts";
+import { partsInside, type DiskNames } from "./bots/index.ts";
 import { hashText, isDeviceName as isWindowsDevice, readSteadyBytes, walk } from "./bots/files.ts";
 import { RECEIVED_FOLDER, receiveFiles } from "./bots/received.ts";
 import {
@@ -1243,8 +1243,8 @@ export function startWork(options: WorkOptions): Work {
         askFirst: boolean;
         /** Which of `MOVED_LIMITS` it said a bot moved to it arrives with. */
         movesLimits: readonly unknown[];
-        /** And that its disk holds two files whose names differ only in capitals. */
-        tellsCaseApart: boolean;
+        /** And which names of files its disk holds. */
+        names: DiskNames;
         /** The home's version, as its welcome said it. */
         version?: string;
       }
@@ -1926,7 +1926,11 @@ export function startWork(options: WorkOptions): Work {
           movesWeekLimit: frame.movesWeekLimit === true,
           askFirst: typeof frame.askFirst === "object",
           movesLimits: Array.isArray(frame.movesLimits) ? frame.movesLimits : [],
-          tellsCaseApart: frame.tellsCaseApart === true,
+          names: {
+            takesNames: frame.takesNames === true,
+            tellsCaseApart: frame.tellsCaseApart === true,
+            tellsAccentsApart: frame.tellsAccentsApart === true,
+          },
           ...(typeof frame.version === "string" && { version: frame.version }),
         };
         // Read each time it is said: what a program can be held to goes by its last look.
@@ -2032,7 +2036,7 @@ export function startWork(options: WorkOptions): Work {
         linked.movesWeekLimit,
         linked.askFirst,
         linked.movesLimits,
-        linked.tellsCaseApart,
+        linked.names,
       );
     },
     async open(asked, own = {}, link) {

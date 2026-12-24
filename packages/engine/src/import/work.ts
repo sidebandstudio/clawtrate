@@ -25,7 +25,7 @@ import {
   type UnreadableHome,
 } from "@clawtrate/import";
 import { checkLabel, checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
-import { BotError, codeOf, hashText, isNewPlainName } from "../bots/files.ts";
+import { BotError, codeOf, hashText, isNewPlainName, PLAIN_NAME } from "../bots/files.ts";
 import {
   addSkillFile,
   BOT_FILE_MAX_BYTES,
@@ -711,6 +711,10 @@ export function importEffectHandlers(options: {
             continue;
           }
           let here: { bytes: Uint8Array | null; hash: string | null };
+          if (!file.name.split("/").every((part) => PLAIN_NAME.test(part))) {
+            left("fileNames");
+            continue;
+          }
           try {
             here = readBotFileBytes(botsRoot, botId, file.name);
           } catch (error) {
