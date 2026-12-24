@@ -981,7 +981,7 @@ describe("a subscription whose folder moved or changed", () => {
       { message: line, kind: "other", subscription: "work" },
     ]) {
       const html = failedCard(changed(true), error);
-      expect(html).toContain("The reason is under Details.");
+      expect(html).toContain(`<p class="turn-error-reason">${line}</p>`);
       expect(html).not.toContain('data-testid="home-changed-line"');
       expect(html).toBe(failedCard(changed(false), error));
     }

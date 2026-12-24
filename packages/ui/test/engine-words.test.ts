@@ -344,14 +344,45 @@ describe("#4320: a turn stopped for a rule its agent can't be held to", () => {
     }
   });
 
-  it("keeps the reason of any other failure, or of a kind it doesn't know, under Details", () => {
+  it("never takes the reason of any other failure, or of a kind it doesn't know, as the engine's own", () => {
     for (const change of [{}, { reportedStartAt: NOW }])
       for (const kind of ["other", "later-kind"]) {
         const { said, html } = card({ message: RULES_LINE, kind }, change);
         expect(said).toMatchObject({ reason: "The reason is under Details.", details: RULES_LINE });
-        expect(html).toContain(shown("The reason is under Details."));
-        expect(html).not.toContain(shown(RULES_LINE));
+        expect(html).toContain(shown(RULES_LINE));
       }
+  });
+
+  it("#5276: a failed run's card says its short reason, once, instead of where to find it", () => {
+    // The second is one of those the app has its own words for, the same ones here.
+    for (const why of [
+      "The model didn't answer within 120 seconds.",
+      "The model provider is overloaded.",
+    ]) {
+      const { html } = card({ message: why, kind: "other" }, { reportedStartAt: NOW });
+      expect(html).toContain(shown(why));
+      expect(html.split(why)).toHaveLength(2);
+      expect(html).not.toContain("under Details");
+      expect(html).not.toContain(">Details<");
+    }
+    // The provider said more than the card does.
+    const more = "The model provider is overloaded. Code 529.";
+    const { html } = card({ message: more, kind: "other" }, { reportedStartAt: NOW });
+    expect(html).toContain(shown("The model provider is overloaded."));
+    expect(html).toContain(">Details<");
+  });
+
+  it("#5276: a long reason, or a program's data or markup, stays under Details", () => {
+    for (const why of [
+      "The model stopped. ".repeat(12),
+      'API error {"type":"overloaded"}',
+      "API Error: 502 <html><head><title>Bad gateway</title>",
+      "Closed: </body>",
+    ]) {
+      const { html } = card({ message: why, kind: "other" }, { reportedStartAt: NOW });
+      expect(html).toContain(shown("The reason is under Details."));
+      expect(html).toContain(">Details<");
+    }
   });
 });
 

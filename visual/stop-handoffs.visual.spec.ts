@@ -196,14 +196,16 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(page).toHaveScreenshot(`stop-handoffs-no-name-dark-${size.name}.png`);
     });
 
-    test("beside a failure of another kind: its reason is under Details", async ({ page }) => {
+    test("beside a failure of another kind: the card says its reason", async ({ page }) => {
       await open(page);
       await onEngine(page);
       await change(page, [pip("task-1", "stopped")], {
         state: "failed",
         error: { message: "Codex ended the turn early (max_tokens)", kind: "other" },
       });
-      await expect(page.getByTestId("turn-error")).toContainText("The reason is under Details.");
+      await expect(page.getByTestId("turn-error")).toContainText(
+        "Codex ended the turn early (max_tokens)",
+      );
       await paintedFinal(page);
       await expect(page).toHaveScreenshot(`stop-handoffs-failed-other-dark-${size.name}.png`);
     });

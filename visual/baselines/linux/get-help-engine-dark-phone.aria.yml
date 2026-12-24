@@ -98,10 +98,9 @@
     - alert:
       - paragraph: This message didn't run
       - button "Dismiss this error"
-      - paragraph: The reason is under Details.
+      - paragraph: "Couldn't sign in to the AI service. Sign in again under Models in the OpenClaw app or run `openclaw configure`."
       - button "Try again"
       - button "Get help"
-      - button "Details"
     - status
   - button "Attach files"
   - textbox "Message Otto"

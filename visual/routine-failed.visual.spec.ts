@@ -46,6 +46,7 @@ for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((eac
             state: "failed" as const,
             outcomeKnown: true,
             anchorItemId: asked.id,
+            anchorKeyed: true as const,
             messageId: null,
             startedAt: at,
             endedAt: at + 60_000,
