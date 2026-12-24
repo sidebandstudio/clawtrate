@@ -30,7 +30,7 @@ Slack sends events to `/slack/events` and presses and shortcuts to `/slack/actio
 
 The service has no public address of its own. A page at Cloudflare Pages stands in front of it ([`page`](../../packages/chat-service/page)). It holds nothing and passes every request on as it came, also the ones that open a socket. A Worker takes an address only from a domain that Cloudflare runs. A page takes one from any, by a CNAME record.
 
-1. In `packages/chat-service`, run `wrangler deploy`. Then set each setting with `wrangler secret put` and its name.
+1. In `packages/chat-service`, run `wrangler deploy`. Then set each setting it needs with `wrangler secret put` and its name. [Wrangler](https://developers.cloudflare.com/workers/wrangler/) is Cloudflare's own tool and isn't installed with the repository.
 2. In `packages/chat-service/page`, make the page once, then put it up:
 
    ```bash
@@ -42,13 +42,22 @@ The service has no public address of its own. A page at Cloudflare Pages stands 
 
 3. At Cloudflare, add the address to the page under Custom domains. Only then add the record where the domain is kept. In the other order the address shows an error.
 
+The service answers only at `CHAT_ORIGIN`. The page also has addresses at `pages.dev`, one for each time it was put up, and nothing gets through at those.
+
 ### Stopping it
 
 - **Slack alone:** run `wrangler secret delete SLACK_SIGNING_SECRET`. Within seconds the service refuses everything from Slack, and nobody can link it. An answer under way still arrives, and Unlink still works.
-- **Discord alone:** stop the listener, then run `wrangler secret delete DISCORD_PUBLIC_KEY`. An answer to a command under way doesn't arrive.
-- **Everything:** in `page`, run `wrangler pages deploy closed --branch main`. Within seconds no request gets through. A computer that is connected stays so until its connection ends. Putting `public` up again opens the service, and each computer comes back by itself.
+- **Discord alone:** stop the listener, then run `wrangler secret delete DISCORD_PUBLIC_KEY`. No answer under way arrives, and a line that says a bot works may stay. Unlink still works.
+- **Everything:** stop the listener. Its connection stays open otherwise, and Discord goes on. Then, in `page`, run `wrangler pages deploy closed --branch main`. Within seconds no request gets through. A computer that is connected stays so, and an answer under way in Slack may still arrive. To open again, put `public` up and start the listener. Each computer comes back by itself.
 
-When a key got out, make a new one at Slack or Discord and set it here. When it is `CHAT_SEAL_KEY`, first press Revoke Tokens on the Slack app's page, then set a new one: everyone links Slack again.
+After a longer stop, look at both apps' pages. Slack may have turned its events off, and Discord may have taken the service's addresses away.
+
+When a key got out, make a new one:
+
+- `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` and `DISCORD_CLIENT_SECRET` are made on the app's page at Slack or Discord and set here.
+- The bot's login is made on the app's page at Discord. It goes into the listener's file `discord-login`. Then restart the listener.
+- The listener's own key is made [with `openssl`](#the-listener). Restart the listener and set the public key it names as `DISCORD_LISTENER_KEY`.
+- For `CHAT_SEAL_KEY`, first press Revoke Tokens on the Slack app's page, while the service still hears Slack, so that it can end the links. Then set a new one. Everyone links Slack again.
 
 ## Limits
 
