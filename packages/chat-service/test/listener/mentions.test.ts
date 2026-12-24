@@ -948,10 +948,9 @@ describe("The role Discord made for the app", () => {
   it("#5461: where Discord can't say a server's roles it is asked again a minute later, or once it wants to be", async () => {
     const listener = await listens();
     const all = server.gateway.roles.get(SERVER)!;
-    const wait = { "retry-after": "300", "x-ratelimit-global": "true" };
     for (const [index, refusal, after] of [
       [1, { status: 503 }, 2],
-      [2, { status: 429, headers: wait }, 6],
+      [2, { status: 429, headers: { "retry-after": "300" } }, 6],
     ] as const) {
       server.gateway.roles.set(SERVER, new Response("{}", refusal));
       names(OWN);
@@ -969,6 +968,24 @@ describe("The role Discord made for the app", () => {
       expect(looked()).toHaveLength(index * 2);
       server.world.pass(61 * MINUTE);
     }
+  });
+
+  it("#5461: while Discord wants no calls at all, no server is asked for its roles", async () => {
+    const listener = await listens();
+    const headers = { "retry-after": "300", "x-ratelimit-global": "true" };
+    server.gateway.roles.set(SERVER, new Response("{}", { status: 429, headers }));
+    names(OWN);
+    await soon(() => expect(looked()).toHaveLength(1));
+    const elsewhere = { guild_id: "500000000000000009" };
+    const calls = () => server.gateway.asked.filter(({ call }) => call.endsWith("/roles"));
+    names(OWN, elsewhere);
+    // Last, so that everything before it was seen.
+    asks({ channel_id: OTHER_CHANNEL });
+    await soon(() => expect(listener.health()).toContain("heard=1 "));
+    expect(calls()).toHaveLength(1);
+    server.world.pass(6 * MINUTE);
+    names(OWN, elsewhere);
+    await soon(() => expect(calls()).toHaveLength(2));
   });
 
   it("#5461: the same message heard again after a restart gets no second line", async () => {
