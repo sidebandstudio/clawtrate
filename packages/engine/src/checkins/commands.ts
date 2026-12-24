@@ -217,7 +217,12 @@ function run(
   let turnId: string | null = null;
   const last = state.lastSentRun(checkIn.id);
   const lastTurn = last?.turnId == null ? undefined : state.turn(last.turnId);
-  if (slot === null) {
+  if (unrunnable !== undefined && needsSubscription(state.bot(checkIn.botId)!)) {
+    // Nothing is made for it, as for a failure, but nothing failed: no subscription is chosen yet.
+    // It comes first, so nothing of it counts as missed either.
+    status = "skipped-no-subscription";
+    reason = unrunnable;
+  } else if (slot === null) {
     status = "skipped-missed";
     reason = "The engine was not running when it was due.";
     // One line for a run of misses.
@@ -238,10 +243,6 @@ function run(
   } else if (tooSoon) {
     status = "skipped-too-soon";
     reason = `It ran less than ${BOT_MIN_EVERY_MS / 60_000} minutes before.`;
-  } else if (unrunnable !== undefined && needsSubscription(state.bot(checkIn.botId)!)) {
-    // Nothing is made for it, as for a failure, but nothing failed: no subscription is chosen yet.
-    status = "skipped-no-subscription";
-    reason = unrunnable;
   } else if (away !== undefined) {
     // Nothing is made for it: it would only wait for the machine, and never runs elsewhere.
     status = "skipped-away";
