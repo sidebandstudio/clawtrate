@@ -24,6 +24,7 @@ import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Pressable, View } from "react-native";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
+import { RUNS_ON_WORDS, untilWords } from "../../../../packages/ui/src/bots/runs-on-words.ts";
 import { formatJson } from "../../../../packages/ui/src/cards/raw-format.ts";
 import { HELP_WORDS } from "../../../../packages/ui/src/help-prompt.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
@@ -164,6 +165,15 @@ export function TurnError({
   const [retrying, setRetrying] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
+  // The reported reset is said only while it is ahead: the card wakes as it comes.
+  const [now, setNow] = useState(Date.now);
+  const resetsAt = row.resetsAt !== null && row.resetsAt > now ? row.resetsAt : null;
+  useEffect(() => {
+    if (resetsAt === null) return;
+    // No longer than a timer can hold: a far reset is waited for in steps.
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(resetsAt - now, 2 ** 31 - 1));
+    return () => clearTimeout(timer);
+  }, [resetsAt, now]);
   const pressing = useRef(false);
   const mounted = useRef(false);
   useEffect(() => {
@@ -328,6 +338,11 @@ export function TurnError({
       {row.reason !== "" && (
         <Txt testID="turn-error-reason" size={S["text-sm"]} color="text-muted">
           {row.reason}
+        </Txt>
+      )}
+      {resetsAt !== null && (
+        <Txt testID="turn-error-reset" size={S["text-sm"]} color="text-muted">
+          {RUNS_ON_WORDS.reportedReset(untilWords(resetsAt, now))}
         </Txt>
       )}
       {row.notes.split("\n").flatMap((note) =>
