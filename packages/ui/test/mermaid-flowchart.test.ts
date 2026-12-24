@@ -22,6 +22,7 @@ import { numberDiagrams } from "../src/Markdown.tsx";
 import type { OfficeWorker } from "../src/work/docx/worker.ts";
 import { drawDiagram, type DiagramAnswer } from "../src/work/mermaid/diagram.ts";
 import {
+  crosses,
   layoutFlowchart,
   parseFlowchart,
   problemsOf,
@@ -125,7 +126,7 @@ describe("a flowchart's source", () => {
       ["G", "diamond", "Choice"],
       ["H", "hexagon", "Hexagon"],
       ["I", "lean", "Lean"],
-      ["J", "lean", "Back"],
+      ["J", "leanBack", "Back"],
       ["K", "flag", "Flag"],
       ["L", "rect", "L"],
     ]);
@@ -457,6 +458,141 @@ describe("everything a flowchart draws", () => {
       const ends = laidOut(source).edges.flatMap((edge) => [edge.points[0], edge.points.at(-1)]);
       expect(new Set(ends.map((each) => JSON.stringify(each))).size).toBe(ends.length);
     }
+  });
+
+  it("#1582: every edge, a loop to itself too, starts and ends on the outline its box is drawn with", () => {
+    /** The outline's corners, as each shape is drawn. */
+    const drum = ({ x, y, w, h }: Box): Array<[number, number]> => {
+      const curve = (at: number, up: number) =>
+        Array.from({ length: 13 }, (_, i): [number, number] => {
+          const turn = (i / 12) * Math.PI;
+          return [x + w / 2 - (w / 2) * Math.cos(turn), at + up * 6 * Math.sin(turn)];
+        });
+      return [...curve(y + 6, -1), ...curve(y + h - 6, 1).reverse()];
+    };
+    const corners = ({ x, y, w, h, shape }: FlowLayout["nodes"][number]): Array<[number, number]> =>
+      shape === "lean"
+        ? [
+            [x + 10, y],
+            [x + w, y],
+            [x + w - 10, y + h],
+            [x, y + h],
+          ]
+        : shape === "leanBack"
+          ? [
+              [x, y],
+              [x + w - 10, y],
+              [x + w, y + h],
+              [x + 10, y + h],
+            ]
+          : shape === "flag"
+            ? [
+                [x, y],
+                [x + w, y],
+                [x + w, y + h],
+                [x, y + h],
+                [x + 10, y + h / 2],
+              ]
+            : shape === "hexagon"
+              ? [
+                  [x + 12, y],
+                  [x + w - 12, y],
+                  [x + w, y + h / 2],
+                  [x + w - 12, y + h],
+                  [x + 12, y + h],
+                  [x, y + h / 2],
+                ]
+              : [
+                  [x + w / 2, y],
+                  [x + w, y + h / 2],
+                  [x + w / 2, y + h],
+                  [x, y + h / 2],
+                ];
+    const off = (node: FlowLayout["nodes"][number], [px, py]: [number, number]) => {
+      if (node.shape === "circle")
+        return Math.abs(
+          Math.hypot(px - (node.x + node.w / 2), py - (node.y + node.h / 2)) - node.w / 2,
+        );
+      if (node.shape === "round" || node.shape === "stadium") {
+        // How far from the straight part's corner circle, on either side of it.
+        const r = node.shape === "round" ? 10 : node.h / 2;
+        const qx = Math.abs(px - (node.x + node.w / 2)) - (node.w / 2 - r);
+        const qy = Math.abs(py - (node.y + node.h / 2)) - (node.h / 2 - r);
+        const out = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0);
+        return Math.abs(out - r);
+      }
+      const around = node.shape === "cylinder" ? drum(node) : corners(node);
+      return Math.min(
+        ...around.map(([ax, ay], at) => {
+          const [bx, by] = around[(at + 1) % around.length]!;
+          const [dx, dy] = [bx - ax, by - ay];
+          const t = Math.min(
+            1,
+            Math.max(0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)),
+          );
+          return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
+        }),
+      );
+    };
+    const shapes = [
+      "{Choice}",
+      "{{Hexagon}}",
+      "[/Lean/]",
+      "[\\Back\\]",
+      ">Flag]",
+      "((Circle))",
+      "[(Drum)]",
+      "([Stadium])",
+      "(Rounded)",
+    ];
+    for (const direction of ["TB", "BT", "LR", "RL"])
+      for (const shape of shapes) {
+        const many = "BCDEF".split("").map((id) => `A --> ${id}${shape}`);
+        const layout = laidOut(
+          [`flowchart ${direction}`, `A${shape}`, ...many, "A --> A", "B --> A"].join("\n"),
+        );
+        for (const edge of layout.edges) {
+          expect(
+            off(layout.nodes[edge.from]!, edge.points[0]!),
+            `${direction} ${shape}`,
+          ).toBeLessThan(0.1);
+          expect(
+            off(layout.nodes[edge.to]!, edge.points.at(-1)!),
+            `${direction} ${shape}`,
+          ).toBeLessThan(0.1);
+        }
+      }
+  });
+
+  it("#1582: the two leaning shapes lean their own ways, and two edges between diamonds stay apart", () => {
+    const drawn = (label: string) => {
+      const answer = drawDiagram(`flowchart TD\nA${label}`, {}, measure);
+      if (!answer.drawn) throw new Error("drawn");
+      const corners = /<polygon points="([^"]+)"/.exec(answer.svg)![1]!.split(" ");
+      return corners.map((each) => Number(each.split(",")[0]));
+    };
+    const [forward, back] = [drawn("[/Log/]"), drawn("[\\Log\\]")];
+    expect(forward[0]).toBeGreaterThan(forward[3]!);
+    expect(back[0]).toBeLessThan(back[3]!);
+    for (const direction of ["TB", "LR"]) {
+      const { edges } = laidOut(`flowchart ${direction}\nA{Ask} --> B{Answer}\nA -.-> B`);
+      const [one, two] = edges.map((edge) => edge.points);
+      for (const at of [0, -1]) {
+        const [a, b] = [one!.at(at)!, two!.at(at)!];
+        expect(Math.hypot(a[0] - b[0], a[1] - b[1])).toBeGreaterThan(4);
+      }
+    }
+  });
+
+  it("#1582: a line that only cuts a box's corner crosses it, and one along its side doesn't", () => {
+    const box: Box = { x: 0, y: 0, w: 100, h: 50 };
+    expect(crosses(box, [-44, 50], [52, -46])).toBe(true);
+    expect(crosses(box, [-20, 25], [120, 25])).toBe(true);
+    expect(crosses(box, [-44, 47], [50, -47])).toBe(false);
+    expect(crosses(box, [-20, 1], [120, 1])).toBe(false);
+    expect(crosses(box, [120, 0], [120, 50])).toBe(false);
+    expect(crosses(box, [-20, 25], [-5, 25])).toBe(false);
+    expect(crosses({ ...box, h: 0 }, [50, -20], [50, 20])).toBe(false);
   });
 
   it("F-639: every edge's end has a direction, so its arrow points along it", () => {

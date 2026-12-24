@@ -13,6 +13,7 @@ import { DiagramRefused } from "./sequence.ts";
 import {
   circle,
   type Colours,
+  decoded,
   LINE_HEIGHT,
   type Measure,
   picture,
@@ -46,16 +47,16 @@ export function parsePie(source: string): Pie {
       match = HEADER.exec(statement);
       if (!match) throw new DiagramRefused("parse", number);
       header = true;
-      if (match[2] !== undefined) title = match[2];
+      if (match[2] !== undefined) title = decoded(match[2]);
       continue;
     }
     if ((match = TITLE.exec(statement))) {
-      title = match[1]!;
+      title = decoded(match[1]!);
       continue;
     }
     match = SLICE.exec(statement);
     if (!match) throw new DiagramRefused("parse", number);
-    const label = match[1]!.trim();
+    const label = decoded(match[1]!).trim();
     if (label === "" || !NUMBER.test(match[2]!)) throw new DiagramRefused("parse", number);
     if ([...label].length > MAX_MERMAID_LABEL_CHARS) throw new DiagramRefused("bound", number);
     if (slices.length >= MAX_MERMAID_SLICES) throw new DiagramRefused("bound", number);
@@ -191,13 +192,15 @@ export function layoutPie(pie: Pie, measure: Measure): PieLayout {
   const cx = width / 2;
   const cy = MARGIN + titleH + NUMBER_OUT + 10 + RADIUS;
   const total = pie.slices.reduce((sum, each) => sum + each.amount, 0);
+  // The last slice that isn't nothing closes the turn: those after it have no width.
+  const closing = pie.slices.map((each) => each.amount > 0).lastIndexOf(true);
   let angle = 0;
   let y = cy + RADIUS + NUMBER_OUT + 16;
   const numbers: Box[] = [];
   const slices = pie.slices.map((each, at) => {
     const start = angle;
-    angle += (each.amount / total) * 2 * Math.PI;
-    const end = at === pie.slices.length - 1 ? 2 * Math.PI : angle;
+    angle = at >= closing ? 2 * Math.PI : angle + (each.amount / total) * 2 * Math.PI;
+    const end = angle;
     // Its number at the edge, at the slice's middle, unless it would lie on another's.
     let number: Box | null = null;
     if (each.amount > 0) {
@@ -342,12 +345,18 @@ export function drawPie(layout: PieLayout, colours: Colours, label: string): str
       }),
     );
   const drawn = layout.slices.filter((slice) => slice.end > slice.start);
+  // The line between two slices never covers more than half of either.
+  const between = (slice: PieLayout["slices"][number]) => {
+    const at = drawn.indexOf(slice);
+    const beside = [drawn.at(at - 1)!, slice, drawn[(at + 1) % drawn.length]!];
+    return Math.min(1.5, ...beside.map((each) => ((each.end - each.start) * layout.r) / 2));
+  };
   layout.slices.forEach((slice, at) => {
     if (slice.end <= slice.start) return;
     const style = {
       fill: fills[at]!,
       stroke: colours.ground,
-      "stroke-width": 1.5,
+      "stroke-width": between(slice),
     };
     // One slice that is the whole: a circle.
     if (drawn.length === 1)
