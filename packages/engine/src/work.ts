@@ -1658,19 +1658,23 @@ export function startWork(options: WorkOptions): Work {
     }
   };
 
-  /** Waits `ms`, or less if this computer's rules change or the work aborts. */
-  const pause = (ms: number): Promise<void> =>
+  /**
+   * Waits `ms`, or less if this computer's rules change or the work aborts. Gives whether it waited
+   * all of it.
+   */
+  const pause = (ms: number): Promise<boolean> =>
     new Promise((resolve) => {
       let cancel = (): void => {};
-      const done = (): void => {
+      const done = (all: boolean): void => {
         cancel();
-        signal.removeEventListener("abort", done);
+        signal.removeEventListener("abort", early);
         wake = () => {};
-        resolve();
+        resolve(all);
       };
-      cancel = clock.after(ms, done);
-      signal.addEventListener("abort", done, { once: true });
-      wake = done;
+      const early = (): void => done(false);
+      cancel = clock.after(ms, () => done(true));
+      signal.addEventListener("abort", early, { once: true });
+      wake = early;
     });
 
   /** One link: `ended` when the home ended this computer's session, `lost` for any other close. */
@@ -1810,8 +1814,8 @@ export function startWork(options: WorkOptions): Work {
         return;
       }
       if (signal.aborted) return;
-      await pause(wait);
-      wait = Math.min(wait * 2, RECONNECT_MAX_MS);
+      // A change here is dialled at once, and leaves the next wait as long as this one.
+      if (await pause(wait)) wait = Math.min(wait * 2, RECONNECT_MAX_MS);
     }
   };
 

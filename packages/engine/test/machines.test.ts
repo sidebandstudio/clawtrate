@@ -993,6 +993,31 @@ describe("either side ends it", () => {
     });
     expect(readWork(work).home?.address).toBe(first.address);
   });
+
+  it("#2531: a change in its folder makes the machine dial at once, and only a wait it waited out makes the next one longer", async () => {
+    const first = await home();
+    const work = await joined(first);
+    const clock = manualClock();
+    const waits: number[] = [];
+    void linked(work, {
+      after(ms, fn) {
+        if (ms <= RECONNECT_MAX_MS) waits.push(ms);
+        return clock.after(ms, fn);
+      },
+    });
+    await connected(first.me);
+    await first.server.close();
+    for (let changes = 1; changes <= 4; changes += 1) {
+      await vi.waitFor(() => expect(waits.length).toBeGreaterThanOrEqual(changes));
+      writeFileSync(join(work, "note.txt"), String(changes));
+    }
+    await vi.waitFor(() => expect(waits.length).toBeGreaterThanOrEqual(5));
+    expect(new Set(waits)).toEqual(new Set([RECONNECT_FIRST_MS]));
+    await vi.waitFor(() => {
+      if (waits.at(-1) === RECONNECT_FIRST_MS) clock.advance(RECONNECT_FIRST_MS);
+      expect(waits.at(-1)).toBe(2 * RECONNECT_FIRST_MS);
+    });
+  });
 });
 
 describe("what the machine keeps for itself", () => {
