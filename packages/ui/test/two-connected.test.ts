@@ -84,10 +84,10 @@ function drawn(element: React.ReactElement, names: string[], machines: WorkMachi
 }
 
 describe("a computer two have connected as", () => {
-  it("#2531: its row in Computers says so, with a dot that isn't green", () => {
+  it("#2531: its row in Computers says so once, under its name, with a dot that isn't green", () => {
     for (const machine of BOTH) {
       const { html, text } = drawn(createElement(WorkRow, { machine, onOpen() {} }), ["Otto"]);
-      expect(text.split(`${TWO}.`)).toHaveLength(3);
+      expect(text.split(`${TWO}.`)).toHaveLength(2);
       expect(text).not.toMatch(/\|Connected|Last seen/);
       expect(html).not.toContain("data-tone");
     }
@@ -95,7 +95,9 @@ describe("a computer two have connected as", () => {
 
   it("#2531: its page says so, and to remove it and connect the one to keep", () => {
     for (const machine of BOTH) {
-      const page = createElement(WorkPage, { machine, home: "this Mac", onRemove() {} });
+      const page = createElement(WorkPage, {
+        ...{ machine, home: "this Mac", onRemove() {}, onClose() {} },
+      });
       const { text } = drawn(page, ["Otto"]);
       expect(text).toContain(
         `|${TWO}.|That can happen after a Mac is copied to a new one. Remove Studio here, then connect the one you want to keep.|`,

@@ -165,6 +165,21 @@ describe("where a bot works", () => {
     expect(told()).toEqual([same]);
   });
 
+  it("#2531: what Clawtrate on a computer is too old to ask first about, and how many of a bot's routines are on, reach the state", () => {
+    const machine = { id: MACHINE, name: "Studio", createdAt: AT, lastSeenAt: AT, connected: true };
+    const agent = { agent: "claude" as const, state: "ready" as const };
+    const told = (tooOldToAsk?: string[], checkIns = 0) => {
+      const now = shell({
+        machines: [{ ...machine, agents: [{ ...agent, ...(tooOldToAsk && { tooOldToAsk }) }] }],
+      });
+      now.bots = now.bots.map((bot) => ({ ...bot, checkIns }));
+      const state = foldShell(initialState, now, read);
+      return [state.workMachines?.[0]?.agents, state.bots[0]?.routinesOn];
+    };
+    expect(told(["shell", "web"], 2)).toEqual([[{ ...agent, tooOldToAsk: ["shell", "web"] }], 2]);
+    expect(told()).toEqual([[agent], undefined]);
+  });
+
   it("#4529: a machine that brings its bots here says so in the state, and stops saying it once the engine does", () => {
     const machine = {
       id: MACHINE,

@@ -2,6 +2,7 @@
 // React and no DOM, so the phone takes them too. A path is given apart, for the code face.
 import { nameInWords, type EngineLine, type LimitLowered, type RunsOnSide } from "@clawtrate/core";
 import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";
+import { botMovedLine } from "@clawtrate/engine/ask-words";
 import { subscriptionNameOf, type NamePlace } from "@clawtrate/engine/subscription-name";
 import { botChangedWords } from "./bots/changed-words.ts";
 import { blockedWords } from "./bots/rule-words.ts";
@@ -396,6 +397,8 @@ export function engineLineWords(
       return plain(macViewOnlyLineWords(line, bot, working));
     case "asking-turned-off":
       return plain(askingTurnedOffWords(line, bot, false));
+    case "bot-moved":
+      return plain(botMovedLine(bot, line));
     case "run-setting-changed":
       return plain(runSettingLineWords(line, bot, working));
     case "routine-changed":

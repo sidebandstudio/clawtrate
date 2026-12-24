@@ -27,6 +27,7 @@ import {
   callFromBlock,
   MAX_PICTURE_BYTES,
   cleanFileName,
+  guessKind,
   type Bot,
   foldLineOf,
   groupFeed,
@@ -202,9 +203,15 @@ export type RunningLine = {
 /**
  * How the connection stands, for what a run is said to be doing. `current`: what the task shows
  * is this connection's (`liveFlags`), false after a reconnect until it has loaded again; true when
- * not given.
+ * not given. `quick`: the calls that have just ended and still say they run (`useQuickSteps`).
  */
-export type Link = { connected: boolean; closed: boolean; current?: boolean; canApprove?: boolean };
+export type Link = {
+  connected: boolean;
+  closed: boolean;
+  current?: boolean;
+  canApprove?: boolean;
+  quick?: ReadonlySet<string>;
+};
 
 /** Whether this phone answers what the run waits on: a question, or an approval where it may approve. */
 export const answersHere = (transcript: Transcript, run: Run, canApprove: boolean | undefined) =>
@@ -321,6 +328,7 @@ export function runningWords(
       current,
       interactive: answersHere(transcript, run, link.canApprove),
       ...(scrub ? { readCall: (call: ActionCall) => redactCall(call, scrub) } : {}),
+      ...(link.quick ? { quick: link.quick } : {}),
     });
     const phrase = link.closed
       ? view.phrase.replace(/^Reconnecting\./, "Disconnected.")
@@ -472,7 +480,8 @@ export function pictureFile(picture: ChatPicture): BotAttachment {
     ...(drawn ? { picture } : {}),
     artifactId: picture.artifactId,
     name:
-      extension && !/\.[a-z0-9]+$/i.test(name)
+      // Core's picture names leave TIFF out.
+      extension && guessKind(name) !== "picture" && !/\.tiff?$/i.test(name)
         ? cleanFileName(`${name}.${extension === "jpeg" ? "jpg" : extension}`)
         : name,
     mimeType,

@@ -1234,6 +1234,14 @@ const engineLine = union<EngineLine, "kind">("kind")({
     by: ENUM,
     device: LINE_NAME,
   }),
+  "bot-moved": object<Extract<EngineLine, { kind: "bot-moved" }>>()({
+    kind: ENUM,
+    botId: ID,
+    from: LINE_NAME,
+    permissions: ENUM,
+    rules: FLAG,
+    routines: NUMBER,
+  }),
   // The engine cuts a job in a line to 300 characters (`LINE_JOB_CHARS`), as a made bot's: room
   // for its quotes and six JSON characters each keeps them whole, whatever they are.
   "bot-setting-changed": object<Extract<EngineLine, { kind: "bot-setting-changed" }>>()({
@@ -1735,6 +1743,7 @@ const bot = flagged<Bot>()({
   createdAt: NUMBER,
   renameId: ID,
   permissions: ENUM,
+  routinesOn: NUMBER,
   closedTo: json(MAX_CLOSED_TO_CHARS),
   canUseMac: FLAG,
   macLevel: ENUM,
@@ -2461,7 +2470,11 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       lastSeenAt: NUMBER,
       agents: list(
         8,
-        object<NonNullable<WorkMachine["agents"]>[number]>()({ agent: ENUM, state: ENUM }),
+        object<NonNullable<WorkMachine["agents"]>[number]>()({
+          agent: ENUM,
+          state: ENUM,
+          tooOldToAsk: list(3, ENUM),
+        }),
       ),
       bringing: FLAG,
       sendsFiles: FLAG,
@@ -2656,6 +2669,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       state: ENUM,
       waitsForAllow: FLAG,
       reason: text(MAX_MOVE_REASON_CHARS),
+      cantGo: ID,
     }),
   }),
   engineUpdate: union<EngineUpdateState, "phase">("phase")({

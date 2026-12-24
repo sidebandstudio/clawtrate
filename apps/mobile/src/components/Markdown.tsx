@@ -376,7 +376,10 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                 key={index}
                 style={{ flexGrow: 0, backgroundColor: c.bg, borderRadius: S["radius-sm"] }}
               >
-                <HeldContent style={{ padding: S["space-3"] }}>
+                {/* The caret is beside the text, not in it, so Copy takes the code alone. */}
+                <HeldContent
+                  style={{ padding: S["space-3"], flexDirection: "row", alignItems: "flex-end" }}
+                >
                   <Txt
                     size={S["text-sm"]}
                     style={{ fontFamily: FONTS.mono }}
@@ -385,8 +388,8 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                     {...busy}
                   >
                     {preview ? redact(block.text) : block.text}
-                    {tail}
                   </Txt>
+                  {tail}
                 </HeldContent>
               </SidewaysScroll>
             );
@@ -430,18 +433,22 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                             paddingRight: S["space-4"],
                           }}
                         >
+                          {/* In the last cell, so the table is as tall streaming as complete. */}
                           <ThreadLine
                             nodes={cell}
                             plain={preview}
                             spoken={held}
-                            renderText={(nodes) => (
+                            tail={r === block.rows.length && k === row.length - 1 && tail}
+                            renderText={(nodes, tail) => (
                               <Txt
                                 size={S["text-base"]}
                                 weight={r === 0 ? "medium" : "regular"}
                                 {...spoken(nodes)}
                                 {...held}
+                                {...(tail ? busy : {})}
                               >
                                 <Inlines nodes={nodes} />
+                                {tail}
                               </Txt>
                             )}
                           />
@@ -455,7 +462,7 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
           }
         }
       })}
-      {caret && (!blocks.length || blocks.at(-1)?.t === "rule" || blocks.at(-1)?.t === "table") && (
+      {caret && (!blocks.length || blocks.at(-1)?.t === "rule") && (
         <View accessible accessibilityLabel="Reply is streaming" {...streamingText}>
           {caret}
         </View>

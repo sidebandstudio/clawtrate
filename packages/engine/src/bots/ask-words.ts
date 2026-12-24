@@ -1,6 +1,7 @@
 // What a bot's Rules page says of its Ask first list (`packages/ui/src/bots/rule-words.ts`) and a bot
-// says too when it adds to its own (`tools/access-settings.ts`), once for both. It imports nothing,
-// so an app reads it without Node.
+// says too when it adds to its own (`tools/access-settings.ts`), once for both; so too why a bot
+// can't go to a computer whose Clawtrate can't ask yet, and what its chat says once it has moved
+// here from one. It imports nothing, so an app reads it without Node.
 
 export interface OwnTool {
   readonly tools: readonly string[];
@@ -123,6 +124,48 @@ export function cantAskWhy(
   return pattern === "shell" && program === "Codex"
     ? `${cant} With Ask before changes on, it asks before a command that changes something.`
     : cant;
+}
+
+/**
+ * Why the bot `name` can't work on `computer` yet: Clawtrate there can't ask about `patterns` of its
+ * Ask first list, which its program would. Up to two are named.
+ */
+export function tooOldToAskLine(
+  computer: string,
+  patterns: readonly string[],
+  name: string,
+): string {
+  const what =
+    patterns.length > 2 ? `everything on ${name}'s list` : patterns.map(askedDoing).join(" and ");
+  return `Clawtrate on ${computer} is too old to ask first about ${what}. Update it there, then choose it.`;
+}
+
+/**
+ * What the main chat of the bot `name` says once it has moved here from the computer `from`, where
+ * that has a name: whether it asks before changes, whether it has rules, and how many of its
+ * routines are on.
+ */
+export function botMovedLine(
+  name: string,
+  {
+    from,
+    permissions,
+    rules,
+    routines,
+  }: { from?: string; permissions: "full" | "ask"; rules?: true; routines: number },
+): string {
+  const moved = from === undefined ? "." : ` from ${from}, and keeps working there.`;
+  const asks = permissions === "ask" ? "It asks before changes" : "It works without asking";
+  const on =
+    routines === 0
+      ? null
+      : routines === 1
+        ? "and one of its routines is on"
+        : `and ${routines} of its routines are on`;
+  const has = rules ? "has rules of its own" : null;
+  const rest =
+    on === null ? (has === null ? "" : ` and ${has}`) : `, ${has ? `${has}, ` : ""}${on}`;
+  return `${name} moved here${moved} ${asks}${rest}.`;
 }
 
 /** Claude Code's tools that write a file: denying all of them holds the bot's writes too. */

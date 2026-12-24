@@ -7,6 +7,7 @@ import type { WorkCode, WorkMachine } from "@clawtrate/core";
 import { useState } from "react";
 import { runsComputer } from "../access.ts";
 import { Dialog } from "../bots/Dialog.tsx";
+import { requestBotSettings } from "../bots/settings-request.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CommandLine } from "../ConnectScreen.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
@@ -69,23 +70,29 @@ export function WorkRow({ machine, onOpen }: { machine: WorkMachine; onOpen: () 
           </span>
         </small>
       </button>
-      <span className="mh-end">
-        <State {...state} />
-      </span>
+      {/* A sentence stands under the name at every width, whole. */}
+      {!machine.twoConnected && (
+        <span className="mh-end">
+          <State {...state} />
+        </span>
+      )}
       <ChevronIcon className="mh-chev" aria-hidden="true" />
     </div>
   );
 }
 
-/** Its page: its state, the bots that work there, and Remove. */
+/** Its page: its state, the bots that work there, each opening its own settings, and Remove. */
 export function WorkPage({
   machine,
   home,
   onRemove,
+  onClose,
 }: {
   machine: WorkMachine;
   home: string;
   onRemove: () => void;
+  /** Leaves Settings, for a bot's own. */
+  onClose: () => void;
 }) {
   const bots = useBotsOn(machine);
   const { botsElsewhere, connection } = useClawtrateState();
@@ -119,11 +126,24 @@ export function WorkPage({
                 <small>{W.noBotsHere}</small>
               </div>
             ) : (
-              bots.map((bot) => (
-                <div key={bot.id} className="settings-card-row">
-                  <span className="settings-card-title">{bot.name}</span>
-                </div>
-              ))
+              bots.map((bot) => {
+                const line = W.botLine(bot.permissions, bot.routinesOn);
+                return (
+                  <div key={bot.id} className="settings-card-row mh-row">
+                    <button
+                      type="button"
+                      className="mh-open"
+                      onClick={() => {
+                        onClose();
+                        requestBotSettings(bot.id, "settings");
+                      }}
+                    >
+                      <span className="settings-card-title">{bot.name}</span>
+                      {line && <small>{line}</small>}
+                    </button>
+                  </div>
+                );
+              })
             )}
           </div>
         </>

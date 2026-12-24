@@ -4,8 +4,10 @@
 // notes with their buttons (`MadeLine`, `OwnRenameLine`, `RunsOnLine`, `AddedLine`,
 // `SubscriptionLine`, `SettingLine`, `AskingOffLine`, `RoutineLine`); a skill it learned is a tool row with Undo (`SkillLine`); a brief
 // it proposed is a card to turn on (`BriefProposal`), and a bot team one to review (`TeamProposal`);
-// what others changed of the bot is a quiet line to press (`BotChangedLine`).
+// what others changed of the bot is a quiet line to press (`BotChangedLine`), and where the bot moved
+// here from a note that opens its Settings (`BotMovedLine`).
 import type { BotChangedPart, EngineLine as Line, MissedRun } from "@clawtrate/core";
+import { botMovedLine } from "@clawtrate/engine/ask-words";
 import { awayWords } from "./background-engine.ts";
 import { botChangedWords, thingsIn } from "./bots/changed-words.ts";
 import { OwnRenameLine } from "./bots/NameLine.tsx";
@@ -67,6 +69,30 @@ function BotChangedLine({
         </span>
       </button>
     </p>
+  );
+}
+
+/** The bot moved here from another computer: as what came with it, its Settings are one press away. */
+function BotMovedLine({ line, bot }: { line: Extract<Line, { kind: "bot-moved" }>; bot: string }) {
+  return (
+    <section
+      className="c-composer-note name-line engine-note"
+      data-tone="neutral"
+      aria-label={`${bot}'s move`}
+      data-testid="engine-line"
+    >
+      <p className="name-line-words">{botMovedLine(bot, line)}</p>
+      <div className="name-line-actions">
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          onClick={() => requestBotSettings(line.botId, "settings")}
+        >
+          Bot settings
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -150,6 +176,7 @@ export function EngineLine({
   if (line.kind === "bot-made") return <MadeLine line={line} maker={bot} />;
   if (line.kind === "bot-renamed") return <OwnRenameLine line={line} />;
   if (line.kind === "bot-changed") return <BotChangedLine line={line} bot={bot} />;
+  if (line.kind === "bot-moved") return <BotMovedLine line={line} bot={bot} />;
   if (line.kind === "skill-learned") return <SkillLine line={line} />;
   if (line.kind === "brief-proposed")
     return <BriefProposal line={line} bot={bot} messageId={messageId} />;
