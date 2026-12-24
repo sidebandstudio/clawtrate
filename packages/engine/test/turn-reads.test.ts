@@ -21,6 +21,7 @@ import { createToolEndpoint, ENGINE_PROTOCOL, type StoredEvent } from "../src/in
 import { viewEvent } from "../src/older-view.ts";
 import type * as Whose from "../src/devices/whose.ts";
 import type * as Writes from "../src/devices/writes.ts";
+import { settingNotTheOwner } from "../src/setting-changes.ts";
 import { OWNERS_CHANGES } from "../src/tools/server.ts";
 import {
   accountsLeftOut,
@@ -433,6 +434,7 @@ const OWNERS_CALLS: Record<string, Frame> = {
   set_messages_from: { on: false },
   set_reads_about_you: { on: false },
   ask_again: { action: "Bash(ls)" },
+  ask_before_each_use: { name: "message_bot" },
   copy_bot: { bot: BOT },
   delete_bot: { bot: "Wren" },
   add_subscription: { agent: "claude", name: "Work" },
@@ -1131,6 +1133,30 @@ for (const team of [false, true]) {
       expect(own(mine.turnId)).toMatchObject({ others: "read" });
       e.end(mine.turnId);
     }
+  });
+
+  it(`#5129: ${when}, a message from Slack or Discord never sets what the bot asks about first`, async () => {
+    const e = await engineWith();
+    const list = () => e.record.view((state) => state.bot(BOT)?.askFirst);
+    const set = { name: "message_bot" };
+    const text = "Ask me before Message bot";
+    for (const via of ["slack", "discord"] as const) {
+      const { taskId, messageId } = e.service(via, undefined, { text });
+      const turnId = e.begin(messageId);
+      const { call } = await e.session(taskId);
+      expect(await call("ask_before_each_use", set)).toEqual(
+        refused(settingNotTheOwner("the bot's settings")),
+      );
+      expect(list()).toEqual([]);
+      // Nothing is asked and no line is written: the chat has that message alone.
+      const { requests, messages } = await e.shown(e.me, taskId);
+      expect([requests, messages.map(({ id }) => id)]).toEqual([[], [messageId]]);
+      e.end(turnId);
+    }
+    // Asked for in a chat of the owner's own, it is set.
+    const mine = await e.mine();
+    expect(await mine.call("ask_before_each_use", set)).toMatchObject(OK);
+    expect(list()).toEqual(["mcp__clawtrate__message_bot"]);
   });
 
   it(`#4187: ${when}, a routine of the owner's is told that words from Slack ended the use of their accounts in its chat`, async () => {

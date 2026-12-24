@@ -319,6 +319,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/devices/paired-words.ts",
   // The delete dialog says what goes and what stays in the words a bot's card for it uses.
   "packages/engine/src/bots/delete-words.ts",
+  // A bot's Rules page says of its Ask first list what the bot says when it adds to it.
+  "packages/engine/src/bots/ask-words.ts",
   // The sidebar says why a change to the computers didn't work in the words of a bot's line for it.
   "packages/engine/src/computer-stop-words.ts",
   // The memory page reads items with the engine's parser.

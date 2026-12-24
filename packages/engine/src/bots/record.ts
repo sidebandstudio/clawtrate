@@ -32,6 +32,7 @@ import { askRefused, type AskingBot } from "./can-ask.ts";
 import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { settingKey, settingWritten } from "../setting-written.ts";
+import { asksFirstWritten } from "./ask-first.ts";
 import { stmt } from "../statements.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
 import type {
@@ -1458,7 +1459,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const kept = { kind: "bot.allowed", payload: { botId: row.id, allowed } };
       const recordOnly = [
         ...(ruling ? [ruled] : []),
-        ...(asking ? [asked] : []),
+        ...(asking ? [asked, ...asksFirstWritten(state, row, askFirst, command.id)] : []),
         ...(allowing ? [kept] : []),
         ...(limiting ? [limited] : []),
         ...(weekly ? [weekLimited] : []),

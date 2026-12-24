@@ -28,6 +28,7 @@ export const ENGINE_INSIDE = [
   "add_computer",
   "add_subscription",
   "ask_again",
+  "ask_before_each_use",
   "ask_question",
   "cancel_update",
   "change_app_setting",

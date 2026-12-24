@@ -74,6 +74,31 @@ function changed(change: Partial<NonNullable<Message["change"]>>): TaskRecord {
   return { ...held, messages: [...held.messages, line] };
 }
 
+const OWN_FIRST = "Otto now asks each time before messaging another bot.";
+const WEB_FIRST = "From its next run, Otto asks each time before using the web.";
+const HOLDS =
+  "For this to hold, set Only these files in Otto's Rules, and have it ask before running programs.";
+const OFF = "Messaging another bot was taken off Otto's Ask first list.";
+/** Three changes to its own Ask first list (#5129): the last is one the person has undone. */
+function askedFirst(): TaskRecord {
+  const held = record({}, { text: "Ask me before you message a bot or go online." });
+  const pattern = "mcp__clawtrate__message_bot";
+  const lines = [
+    { text: OWN_FIRST, of: "message_bot", to: [pattern] },
+    { text: `${WEB_FIRST}\n${HOLDS}`, of: "web", to: ["web"] },
+    { text: OWN_FIRST, of: "message_bot", to: [pattern], undone: true, undoneText: OFF },
+  ].map(({ text, of, ...more }, at) =>
+    message(`first-${at}`, at + 2, {
+      ...{ role: "system", text },
+      change: {
+        ...{ changeId: `f${at}`, setting: `asks-first:otto:${of}`, botId: "otto", from: [] },
+        ...{ undone: false, ...more },
+      },
+    }),
+  );
+  return { ...held, messages: [...held.messages, ...lines] };
+}
+
 /** A routine's run that asks before the same change. */
 const asking = (prompt = ASKS): TaskRecord =>
   record(
@@ -167,6 +192,27 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             await expect(button).toHaveAccessibleName(`Undo: ${SAID}`);
           }
           await picture(line, `setting-change-${name}-${theme}-${size.name}.png`);
+        });
+
+      if (theme === "dark")
+        test("#5129: a bot that asks first from now on says so, with what makes it hold in small under it", async ({
+          page,
+        }) => {
+          const chat = await show(page, askedFirst(), theme);
+          const lines = chat.getByTestId("engine-line");
+          await expect(lines.getByRole("status")).toHaveText([
+            OWN_FIRST,
+            `${WEB_FIRST}${HOLDS}`,
+            OFF,
+          ]);
+          await expect(lines.getByRole("button")).toHaveCount(2);
+          await expect(lines.nth(1).getByRole("button")).toHaveAccessibleName(`Undo: ${WEB_FIRST}`);
+          const [line, more] = await Promise.all([
+            lines.nth(1).getByRole("status").boundingBox(),
+            lines.nth(1).getByText(HOLDS, { exact: true }).boundingBox(),
+          ]);
+          expect(more!.y).toBeGreaterThan(line!.y + 10);
+          await picture(chat, `setting-change-asks-first-dark-${size.name}.png`);
         });
 
       if (theme === "dark")

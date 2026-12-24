@@ -26,6 +26,7 @@
     "renameBot": "rename_bot",
     "restoreBotSkill": "remove_skill",
     "setAccountLabel": "rename_subscription",
+    "setBotAskFirst": "ask_before_each_use",
     "setBotClosedTo": "set_messages_from",
     "setBotComputer": "set_mac_access",
     "setBotEffort": "set_effort",
@@ -73,7 +74,6 @@
     "phoneWifiCode",
     "phoneWifiOn",
     "sendSetupMessage",
-    "setBotAskFirst",
     "setBotRules",
     "workCode",
     "workMachineRemove"
