@@ -257,7 +257,6 @@ export {
   type TunnelStarter,
 } from "./tunnel/tunnel.ts";
 export { TAILSCALE_FORMS } from "./tunnel/tailscale.ts";
-export { ciaoBonjour } from "./lan/ciao.ts";
 export type { LanSetUp } from "./lan/lan.ts";
 export type { DeviceTunnel, ShellTunnel, TunnelReason } from "./wire/frames.ts";
 export { HomeInUseError } from "./home.ts";
