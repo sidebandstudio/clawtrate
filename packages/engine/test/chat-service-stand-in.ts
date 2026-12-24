@@ -392,9 +392,9 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
       case "channel": {
         // Whose it is comes from the link: only their direct messages here prove a person.
         const by = s.links.get(call.linkId);
-        if (by?.service !== "slack" || by.audience !== "private") return refuse("refused");
+        if (by?.audience !== "private") return refuse("refused");
         const request = `${s.signedIn.at(-1)}.r${++requests}`;
-        asked.set(request, { service: "slack", finished: true, through: call.linkId });
+        asked.set(request, { service: by.service, finished: true, through: call.linkId });
         return void say({ request, until: Date.now() + 600_000 });
       }
       case "finish": {

@@ -612,3 +612,144 @@ it("#4187: while the service is asked nothing is said of a page or a mention yet
   await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "browser" }));
   await engine.call("finish", { request, code: "good" });
 });
+
+/** An engine that offers Discord, with the person's direct messages there linked. */
+async function discordLinked(changes: object = {}) {
+  const service = await chatService();
+  const config = { origin: service.origin, discordKey: discord().key };
+  const engine = await chatEngine(service, { config, ...changes });
+  return { service, engine, config, direct: await engine.link(DISCORD_DIRECT.placeId) };
+}
+const COMMAND = { step: "command", service: "discord", person: null };
+
+it("#5460: with direct messages in Discord linked, a server's channel is linked by the command alone, with no page", async () => {
+  const { direct, engine, service } = await discordLinked();
+  const asked = await channel(engine, direct);
+  expect(asked).toEqual({ request: expect.any(String) });
+  expect(service.calls.at(-1)).toEqual({
+    t: "call",
+    id: expect.any(String),
+    kind: "channel",
+    linkId: direct,
+  });
+  const { request } = asked;
+  await soon(() => expect(engine.links()?.linking).toEqual(COMMAND));
+  service.mention(request, DISCORD_CHANNEL);
+  const { placeId } = DISCORD_CHANNEL;
+  await soon(() =>
+    expect(engine.links()?.linking).toMatchObject({ step: "confirm", placeId, direct: false }),
+  );
+  // Nothing is linked before the person says so.
+  expect(service.links.size).toBe(1);
+  await engine.call("confirm", { request, placeId, botId: "cedar", replaces: null });
+  await soon(() =>
+    expect(engine.links()?.links).toMatchObject([
+      { id: direct, botId: "maple", direct: true },
+      { botId: "cedar", placeId, direct: false },
+    ]),
+  );
+  expect(service.calls.filter(({ kind }) => kind === "start")).toHaveLength(1);
+});
+
+it("#5460: only a server's channel, chosen by the same person in Discord, is taken for it", async () => {
+  const { direct, engine, service } = await discordLinked();
+  const { request } = await channel(engine, direct);
+  const told = (place: object) =>
+    service.frame({
+      t: "place",
+      request,
+      name: "",
+      at: Date.now(),
+      place: { ...DISCORD_CHANNEL, ...place },
+    });
+  const other = "100000000000000009";
+  for (const place of [
+    { senderId: other },
+    { installationId: `discord:${other}` },
+    { workspaceId: "@me" },
+    { audience: "private" },
+    CHANNEL,
+  ]) {
+    told(place);
+    // Each frame comes in order, so with this answer it was read.
+    await engine.call("retry");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(engine.links()?.linking, JSON.stringify(place)).toEqual(COMMAND);
+  }
+  told({});
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm" }));
+});
+
+it("#5460: a channel's link in Discord proves nobody, nor does another Owner's", async () => {
+  const { config, direct, engine: first, service } = await discordLinked();
+  const shared = await first.link(DISCORD_CHANNEL.placeId);
+  for (const linkId of [shared, "nothing"])
+    await expect(channel(first, linkId)).rejects.toThrow("has changed");
+  await first.close();
+  const db = new DatabaseSync(join(first.home, "record.sqlite"));
+  addPerson(db, "sam", "owner");
+  db.exec("UPDATE chat_links SET person_id = 'sam'");
+  db.exec("UPDATE chat_service_links SET person_id = 'sam'");
+  db.close();
+  const engine = await chatEngine(service, { config, home: first.home });
+  await soon(() => expect(engine.links()?.reachable).toBe(true));
+  await expect(channel(engine, direct)).rejects.toThrow("has changed");
+  expect(service.calls.filter(({ kind }) => kind === "channel")).toEqual([]);
+});
+
+it("#5460: linking a channel in Discord ends with the direct-message link it goes by", async () => {
+  const { direct, engine, service } = await discordLinked();
+  const { request } = await channel(engine, direct);
+  await soon(() => expect(engine.links()?.linking).toEqual(COMMAND));
+  await engine.call("unlink", { linkId: direct });
+  await soon(() =>
+    expect(engine.links()?.linking).toEqual({ step: "ended", service: "discord", why: "refused" }),
+  );
+  service.mention(request, DISCORD_CHANNEL);
+  await engine.call("retry");
+  expect(engine.links()?.linking).toMatchObject({ step: "ended" });
+  await soon(() => expect(service.links.size).toBe(0));
+});
+
+it("#5460: begun on two devices at once, the question comes only where the later one began", async () => {
+  const { direct, engine, service } = await discordLinked();
+  const mine = await phone(engine);
+  const devices = [
+    { links: engine.links, ask: engine.ask },
+    { links: mine.links, ask: mine.ask },
+  ];
+  const answers = await Promise.all(
+    devices.map(({ ask }) => ask("call", "serviceLinks.channel", { linkId: direct })),
+  );
+  expect(answers.filter(({ ok }) => ok)).toHaveLength(1);
+  const won = answers.findIndex(({ ok }) => ok);
+  const [on, off] = [devices[won]!, devices[1 - won]!];
+  const { request } = answers[won]!.value as { request: string };
+  service.mention(request, DISCORD_CHANNEL);
+  await soon(() => {
+    expect(on.links()?.linking).toMatchObject({ step: "confirm", request });
+    expect(off.links()?.linking).toMatchObject({ step: "ended", why: "cancelled" });
+  });
+  const { placeId } = DISCORD_CHANNEL;
+  const confirm = { request, placeId, botId: "maple", replaces: null };
+  expect((await off.ask("call", "serviceLinks.confirm", confirm)).ok).toBe(false);
+  expect(service.links.size).toBe(1);
+  expect((await on.ask("call", "serviceLinks.confirm", confirm)).ok).toBe(true);
+});
+
+it("#5460: where the service can't do that in Discord, the person signs in as for a first link", async () => {
+  const { direct, engine, service } = await discordLinked();
+  service.calling = (call) => (call.kind === "channel" ? { refused: "refused" } : undefined);
+  const { request, url } = await channel(engine, direct);
+  expect(url).toBe(`${service.origin}/link/${request}`);
+  await soon(() =>
+    expect(engine.links()?.linking).toEqual({ step: "browser", service: "discord" }),
+  );
+  await engine.call("finish", { request, code: "good" });
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "command" }));
+  service.mention(request, DISCORD_CHANNEL);
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm" }));
+  const { placeId } = DISCORD_CHANNEL;
+  await engine.call("confirm", { request, placeId, botId: "maple", replaces: null });
+  expect(service.links.size).toBe(2);
+});
