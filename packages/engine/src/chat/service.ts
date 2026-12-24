@@ -400,15 +400,18 @@ export class ChatServices {
     this.#canRead = reads === true;
     // Before anything else, as anything else may send. Nothing goes until all of it is read.
     this.#hushed = true;
-    for (const each of stopped as unknown[]) {
-      const { linkId, threadId } = (each ?? {}) as Payload;
-      if (stable(linkId) && typeof threadId === "string") this.#stopped(linkId, threadId);
+    try {
+      for (const each of stopped as unknown[]) {
+        const { linkId, threadId } = (each ?? {}) as Payload;
+        if (stable(linkId) && typeof threadId === "string") this.#stopped(linkId, threadId);
+      }
+      for (const each of late as unknown[]) {
+        const { eventId, linkId } = (each ?? {}) as Payload;
+        if (stable(linkId) && stable(eventId)) this.#late(linkId, eventId);
+      }
+    } finally {
+      this.#hushed = false;
     }
-    for (const each of late as unknown[]) {
-      const { eventId, linkId } = (each ?? {}) as Payload;
-      if (stable(linkId) && stable(eventId)) this.#late(linkId, eventId);
-    }
-    this.#hushed = false;
     // First, as once nothing is left here the engine leaves when each of these is answered.
     const known = new Set(this.#held());
     for (const id of links) if (!known.has(id)) this.#end(id);
