@@ -35,6 +35,7 @@ import type { EngineRecord } from "../record.ts";
 import {
   ownerOnly as isOwnerOnly,
   ownersWords,
+  readIn,
   turnAsks,
   wordsCount,
   wordsMayManage,
@@ -73,8 +74,8 @@ import { readTask } from "./read-task.ts";
 import { listTasks } from "./list-tasks.ts";
 import { messageTask } from "./message-task.ts";
 import { installAgent } from "./install-agent.ts";
-import { DEVICE_TOOLS } from "./devices.ts";
-import { UPDATE_TOOLS } from "./update-clawtrate.ts";
+import { DEVICE_TOOLS, listDevices } from "./devices.ts";
+import { checkForUpdate, UPDATE_TOOLS } from "./update-clawtrate.ts";
 import type { AskedUpdates } from "../asked-update.ts";
 import type { PairedDevices } from "../device-changes.ts";
 import { renameBot } from "./rename-bot.ts";
@@ -91,10 +92,11 @@ import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startBrief } from "./start-brief.ts";
 import { startTask } from "./start-task.ts";
 import { createTurnSignIns, signInAgent } from "./sign-in.ts";
+import { listComputers } from "./computers.ts";
 import { COMPUTERS_TOOLS } from "./remove-computer.ts";
 import { T3_CODE_CHANGES, T3_CODE_TOOLS, type T3CodeReach } from "./t3code.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
-import { setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
+import { addSubscription, setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
 import { createTurnReads } from "./turn-reads.ts";
 import { allowedAccounts, asksInWork, heldToItsWork, workTools } from "./work.ts";
 import {
@@ -222,7 +224,8 @@ export const notGivenTo =
 
 /**
  * The tools that change a bot's settings or routines, or make a bot: refused to a turn with words
- * said with less than `manage` (`wordsMayManage`).
+ * said with less than `manage` (`wordsMayManage`), and to one that read such words in another chat
+ * (`readIn`).
  */
 export const MANAGING: ReadonlySet<Tool> = new Set([
   renameBot,
@@ -239,6 +242,25 @@ export const MANAGING: ReadonlySet<Tool> = new Set([
   setBotModel,
   setOwnModel,
 ]);
+/**
+ * The tools that change what is the original owner's alone to ask for, whose own checks go by the
+ * words of the turn: refused to a turn that read anyone else's in another chat too (`readIn`). Those
+ * beside them that only read stay out.
+ */
+export const OWNERS_CHANGES: ReadonlySet<Tool> = new Set<Tool>([
+  setMacAccess,
+  setMacLevel,
+  ...ACCESS_TOOLS,
+  ...ASKED_BOT_TOOLS,
+  addSubscription,
+  installAgent,
+  signInAgent,
+  ...SETTING_CHANGE_TOOLS,
+  ...UPDATE_TOOLS.filter((tool) => tool !== checkForUpdate),
+  ...COMPUTERS_TOOLS.filter((tool) => tool !== listComputers),
+  ...DEVICE_TOOLS.filter((tool) => tool !== listDevices),
+  ...T3_CODE_CHANGES,
+]);
 /** The tools that write the bot's own files, each at once: what one changed is its turn's alone. */
 const WRITES_OWN_FILES: ReadonlySet<Tool> = new Set([
   setJob,
@@ -250,6 +272,8 @@ const WRITES_OWN_FILES: ReadonlySet<Tool> = new Set([
 ]);
 const NOT_MANAGING =
   "Someone whose words you were given can't change bot settings, so you can't make this change here.";
+const READ_OTHERS =
+  "This run read a chat someone else wrote in, so it can't make this change. Ask again in a new message.";
 /**
  * With a team, or once a message came from Slack or Discord, a call that came while no turn ran has
  * no words to go by.
@@ -748,19 +772,21 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   };
 
   /**
-   * What a tool with a card of its own waits on: the card's answer. After a yes the bot's rules are
-   * checked again, as one may have come while the card waited, and a call they refuse then gets
-   * `RuledOut` in place of the answer. A no stays the person's own. `ruledOut` asks the same again
-   * later in the call.
+   * What a tool with a card of its own waits on: the card's answer. After a yes the bot's rules and
+   * whose words the turn has are checked again, as either may have changed while the card waited, and
+   * a call they refuse then gets `RuledOut` in place of the answer. A no stays the person's own.
+   * `ruledOut` asks the same again later in the call.
    */
   const answeredUnderRules = (
     grant: Grant,
-    tool: string,
+    tool: Tool,
     context: ToolContext,
+    turnId: string | undefined,
   ): Required<Pick<ToolContext, "awaitAnswer" | "ruledOut">> => {
     const refused = (): string | undefined => {
       try {
-        heldToRules(grant, tool);
+        heldToRules(grant, tool.name);
+        heldToWords(tool, turnId);
         return undefined;
       } catch (error) {
         if (error instanceof ToolRefusal) return error.message;
@@ -781,12 +807,18 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
 
   /**
    * Refuses a call of a tool in `MANAGING` to a turn whose words may not change settings, and, with
-   * a team or once a message came from Slack or Discord, one that came while no turn ran.
+   * a team or once a message came from Slack or Discord, one that came while no turn ran. One in
+   * `OWNERS_CHANGES` is refused to a turn that read someone else's words.
    */
   const heldToWords = (tool: Tool, turnId: string | undefined): void => {
+    if (OWNERS_CHANGES.has(tool) && record.view((state) => readIn(state, turnId)) !== undefined)
+      throw new ToolRefusal(READ_OTHERS);
     if (!MANAGING.has(tool)) return;
     if (turnId === undefined && record.view(wordsCount)) throw new ToolRefusal(NO_TURN);
-    if (!record.view((state) => wordsMayManage(state, turnId))) throw new ToolRefusal(NOT_MANAGING);
+    const may = record.view(
+      (state) => wordsMayManage(state, turnId) && readIn(state, turnId) !== "operate",
+    );
+    if (!may) throw new ToolRefusal(NOT_MANAGING);
   };
 
   /** Which `OWN_TASK_TOOLS` call of the turn this one is, let through or asked. */
@@ -871,7 +903,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             ...context,
             ...(turnId === undefined ? {} : { turnId }),
             ...(tool.ownCard && {
-              ...answeredUnderRules(grant, tool.name, context),
+              ...answeredUnderRules(grant, tool, context, turnId),
               ruleAsked: () => ruleAsks(grant, tool.name),
             }),
             ...((claim === undefined

@@ -76,8 +76,8 @@ const IMPORT_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The engine's computer, its programs and subscriptions: a team's owner alone, though `manage` is
- * enough without a team. An unassigned device keeps them.
+ * The engine's computer, its programs, subscriptions and own settings: a team's owner alone, though
+ * `manage` is enough without a team. An unassigned device keeps them.
  */
 const COMPUTER_KINDS: ReadonlySet<string> = new Set([
   "subscription.add",
@@ -100,6 +100,8 @@ const COMPUTER_KINDS: ReadonlySet<string> = new Set([
   "computer.view",
   "computer.control",
   "computer.input",
+  // How long any bot's reply may take.
+  "settings.set",
 ]);
 
 /**

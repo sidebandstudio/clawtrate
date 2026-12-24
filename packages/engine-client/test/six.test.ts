@@ -47,6 +47,23 @@ describe("the turn time limit, on the engine", () => {
     ]);
   });
 
+  it("#3617: whether this person's role may set it is in the state while the engine says so", async () => {
+    const { e, me } = await task();
+    let member = true;
+    const theirs = await peer(e.address, {
+      reshape: (frame) => {
+        if (frame.t === "shell" && member) frame.cantSetTurnLimit = true;
+      },
+    });
+    await until(theirs.client, ({ connection }) => connection.cantSetTurnLimit === true);
+    expect(theirs.client.state.turnLimitMinutes).toBe(50);
+    member = false;
+    await me.apply({ type: "setTurnLimit", minutes: 7 });
+    await until(theirs.client, ({ connection }) => connection.cantSetTurnLimit === undefined);
+    // With no team the engine says nothing of it.
+    expect(me.client.state.connection).not.toHaveProperty("cantSetTurnLimit");
+  });
+
   it("stops a turn at it on the engine; the turn reads as stopped by it from its record alone", async () => {
     const { e, me, key } = await task([{ type: "pause", ms: 600_000 }]);
     await me.apply({ type: "setTurnLimit", minutes: 1 });

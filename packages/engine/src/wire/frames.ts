@@ -3779,6 +3779,11 @@ export interface Shell {
    * engine takes from it. Absent on their own app, which holds `owner`.
    */
   ownersDevice?: true;
+  /**
+   * With a team, to a connection whose role may not set the turn limit (`settings.set`): its app
+   * shows the limit and who may change it. Absent for everyone else, and from an older engine.
+   */
+  cantSetTurnLimit?: true;
 }
 
 /** The devices waiting for a yes, as connected devices are shown them. Any of them may say no. */

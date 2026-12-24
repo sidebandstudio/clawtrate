@@ -1730,6 +1730,7 @@ const connection = object<ConnectionState>()({
     ours: FLAG,
   }),
   ownersDevice: FLAG,
+  cantSetTurnLimit: FLAG,
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
   join: joinWait,
   wait: object<MachineWait>()({
