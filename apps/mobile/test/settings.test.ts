@@ -2496,6 +2496,31 @@ describe("iPhone Settings on the engine", () => {
     }
   });
 
+  it("#3220: once on screen, Settings makes a plan's bar on a page of its own out of sight, so the first plan page after launch slides in drawn", async () => {
+    const screen = await usageSettings(undefined, undefined, undefined, true);
+    const gauges = () => screen.renderer.root.findAll((node) => node.type === ("Gauge" as never));
+    try {
+      // Settings' opening doesn't wait for it.
+      expect(gauges()).toEqual([]);
+      const stack = screen.renderer.root.findAllByType("NavigationStack" as never)[0]!;
+      await act(async () => (modifierOf(stack.props, "onAppear") as () => void)());
+      expect(gauges()).toHaveLength(1);
+      const made = gauges()[0]!;
+      expect(modifierOf(made.props, "gaugeStyle")).toBe("linearCapacity");
+      let box = made.parent;
+      while (box && box.props.style?.opacity !== 0) box = box.parent;
+      expect(box?.props).toMatchObject({
+        pointerEvents: "none",
+        style: expect.objectContaining({ position: "absolute", opacity: 0 }),
+      });
+      expect(box!.findAllByType("RNHostView" as never)).toHaveLength(1);
+      expect(hidden(made)).toBe(true);
+      expect(() => screen.byId("usage-screen")).toThrow();
+    } finally {
+      screen.dispose();
+    }
+  });
+
   it("#3783: on the engine, Usage says when each limit was read, plainly with no number when it is stale or signed out, and counts the runs apart", async () => {
     const stale = USAGE_NOW - 7 * 3_600_000;
     const plan = (provider: string, usedPercent: number, readAt: number) => ({
