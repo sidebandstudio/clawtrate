@@ -74,6 +74,7 @@ export function Menu({
   focusAt,
   onEscape,
   fitWindow = false,
+  overPage = false,
   typed,
 }: {
   label: string;
@@ -96,6 +97,8 @@ export function Menu({
    * row stays in reach however many it has (one taller than the window scrolls, by its style).
    */
   fitWindow?: boolean;
+  /** Drawn over everything on the page: nothing it opens in cuts it off or moves its place. */
+  overPage?: boolean;
   /** The letter that opened it: it opens on the row that letter goes to. */
   typed?: Typed | null;
 }) {
@@ -110,6 +113,10 @@ export function Menu({
         text,
       )
     ];
+
+  useLayoutEffect(() => {
+    if (overPage) ref.current?.showPopover?.();
+  }, [overPage]);
 
   useLayoutEffect(() => {
     const menu = ref.current;
@@ -249,6 +256,7 @@ export function Menu({
       role="menu"
       aria-label={label}
       style={style}
+      popover={overPage ? "manual" : undefined}
       onKeyDown={onKeyDown}
     >
       {entries.map((entry, index) => {

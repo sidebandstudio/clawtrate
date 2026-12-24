@@ -46,27 +46,19 @@
     - listitem:
       - checkbox "Otto" [checked]
       - text: Otto 112 chats · 3 routines · 5 skills
-      - combobox "Runs on, Otto":
-        - option "Claude Code" [selected]
-        - option "Codex"
+      - 'button "Runs on, Otto: Claude Code"': Claude Code
     - listitem:
       - checkbox "Juniper" [checked]
       - text: Juniper 48 chats · 1 routine · 2 skills
-      - combobox "Runs on, Juniper":
-        - option "Claude Code" [selected]
-        - option "Codex"
+      - 'button "Runs on, Juniper: Claude Code"': Claude Code
     - listitem:
       - checkbox "Marlow" [checked]
       - text: Marlow 9 chats
-      - combobox "Runs on, Marlow":
-        - option "Claude Code" [selected]
-        - option "Codex"
+      - 'button "Runs on, Marlow: Claude Code"': Claude Code
     - listitem:
       - checkbox "Pip" [checked]
       - text: Pip 2 routines · 1 skill
-      - combobox "Runs on, Pip":
-        - option "Claude Code" [selected]
-        - option "Codex"
+      - 'button "Runs on, Pip: Claude Code"': Claude Code
   - paragraph:
     - text: Each bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. Sign-ins and keys stay behind.
     - button "About Bring your bots over"

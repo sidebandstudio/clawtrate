@@ -12,6 +12,7 @@ import { fieldsOf } from "../packages/core/src/index.ts";
 import { zonedTime } from "../packages/ui/src/routines/schedule.ts";
 import { schedule, seedBot, seedCommand, seedRoutine, seedTask } from "./seed.ts";
 import { ownEngine } from "./own-engine.ts";
+import { pickFrom } from "../e2e/pick-from.ts";
 
 const url = ownEngine();
 const NY = "America/New_York";
@@ -139,11 +140,11 @@ test("F-191: the list shows each routine by its next run with its schedule in wo
     "run only while Clawtrate is open",
   );
   // One bot's routines only.
-  const bots = view(page).getByRole("combobox", { name: "Bots" });
-  await bots.selectOption({ label: "Quill" });
+  const bots = view(page).getByRole("button", { name: /^Bots: / });
+  await pickFrom(bots, "Quill");
   await expect(row(page, paused.name)).toBeVisible();
   await expect(row(page, digest.name)).toHaveCount(0);
-  await bots.selectOption({ label: "All bots" });
+  await pickFrom(bots, "All bots");
   await expect(row(page, digest.name)).toBeVisible();
 });
 

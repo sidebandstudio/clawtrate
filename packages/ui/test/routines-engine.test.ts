@@ -18,6 +18,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { editorEntry } from "../src/others-chat-words.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Editor } from "../src/routines/Editor.tsx";
+import { ENGINE_TARGETS } from "../src/routines/draft.ts";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
 import { runOutcome } from "../src/routines/schedule.ts";
 
@@ -162,13 +163,6 @@ const rows = (html: string) =>
     ([, on, label]) => `${label}: ${on}`,
   );
 
-const options = (html: string, id: string) =>
-  [
-    ...(html.match(new RegExp(`id="${id}"[^>]*>(.*?)</select>`))?.[1] ?? "").matchAll(
-      /<option value="([^"]+)"[^>]*>([^<]+)</g,
-    ),
-  ].map(([, value, words]) => `${value}: ${words}`);
-
 describe("the Routines page on the engine", () => {
   it("shows the list, its switches and New routine", () => {
     const engine = draw();
@@ -186,9 +180,10 @@ describe("the Routines page on the engine", () => {
 
   it("offers the engine's two targets and no delivery in the editor", () => {
     const engine = editor();
-    expect(options(engine, "e-target")).toEqual([
-      "isolated: A new task each run",
-      "other: The same task every time",
+    expect(engine).toContain('aria-label="Runs in: A new task each run"');
+    expect(ENGINE_TARGETS).toEqual([
+      ["isolated", "A new task each run"],
+      ["other", "The same task every time"],
     ]);
     expect(engine).not.toContain('id="e-results"');
     // A new daily routine's zone is shown before Save (F-196).

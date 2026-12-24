@@ -15,8 +15,7 @@
     - button "Sunday": S
   - text: Time
   - textbox "Time": 07:45
-  - combobox "Time zone":
-    - option "Auto-detect (New York)"
+  - 'button "Time zone: Port Moresby"': Port Moresby
   - text: Reads
   - paragraph: Your bots' work since the last brief, questions waiting on you, routines due today and tasks that need you.
   - text: Nothing new
