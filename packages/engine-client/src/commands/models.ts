@@ -46,7 +46,9 @@ export const MODEL_COMMANDS = {
     heldTo(client, command.stamp);
     const agent = agentOf(command.provider);
     const before = foldedModels(client, agent);
-    const { agents } = (await client.call("agents.look", {})) as { agents: ShellAgent[] };
+    const { agents } = (await client.call("agents.look", { fresh: true })) as {
+      agents: ShellAgent[];
+    };
     const now = agentModels(agent, { agents } as Shell);
     const added = newIn(now, before);
     const removed = newIn(before, now);

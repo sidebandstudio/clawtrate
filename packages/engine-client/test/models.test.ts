@@ -4,8 +4,7 @@
 import { realpathSync } from "node:fs";
 import type { AgentLook, AgentModel, LookInput } from "@clawtrate/agents";
 import { NO_FAST_MODE, type ClawtrateState, type Transcript } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
-import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
+import { describe, expect, it, vi } from "vitest";
 import { MODEL_REFUSED_LINE } from "../../engine/src/turns/runner.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { accountIdOf } from "../src/index.ts";
@@ -246,24 +245,38 @@ describe("models on the engine", () => {
     expect(sent("bot.update").slice(updates)).toEqual([{ botId, fast: false }]);
   });
 
-  it("refreshes an agent's models with a look, and says what it found", async () => {
-    let models = LISTED.slice(0, 1);
-    const { address, clock } = await engine([], {
-      look: async () => ({ found: true, signedIn: true, models }),
-    });
+  it("#312: Model Refresh sees additions and removals immediately while automatic reads reuse a recent list", async () => {
+    const first = LISTED.slice(0, 1);
+    let models = first;
+    const look = vi.fn(async (): Promise<AgentLook> => ({ found: true, signedIn: true, models }));
+    const { address } = await engine([], { look });
     const me = await peer(address);
     await until(me.client, (state) => codexModels(state).length === 2);
+    const refresh = () =>
+      me.apply({ type: "refreshModels", provider: "codex", stamp: stamp(me.client) });
 
+    // Keep the engine's clock fixed so the cache never expires.
     models = LISTED;
-    clock.advance(LOOK_AGAIN_MS);
-    const found = await me.apply({
-      type: "refreshModels",
-      provider: "codex",
-      stamp: stamp(me.client),
-    });
-    expect(me.sockets[0]?.sent.some((frame) => frame.kind === "agents.look")).toBe(true);
+    await me.apply({ type: "refreshAccounts" });
+    expect(look).toHaveBeenCalledTimes(1);
+
+    const found = await refresh();
     expect(found).toMatchObject({ status: "done", added: ["GPT B"], addedCount: 1, removed: [] });
+    expect(me.sockets[0]?.sent.findLast((frame) => frame.kind === "agents.look")).toMatchObject({
+      payload: { fresh: true },
+    });
     await until(me.client, (state) => codexModels(state).length === 3);
+    expect(await refresh()).toMatchObject({ status: "done", added: [], removed: [] });
+
+    models = first;
+    expect(await refresh()).toMatchObject({
+      status: "done",
+      added: [],
+      removed: ["GPT B"],
+      removedCount: 1,
+      removedIds: ["gpt-b"],
+    });
+    await until(me.client, (state) => codexModels(state).length === 2);
   });
 
   it("shows the engine's words for a turn the agent would not run on its model", async () => {
