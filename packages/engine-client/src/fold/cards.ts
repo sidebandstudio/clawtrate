@@ -291,9 +291,12 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
       pluginId: null,
       toolName: null,
     },
-    ...(request.action === undefined
-      ? {}
-      : { action: { ...shownAction(request, request.action), ...givenOn(request) } }),
+    // A draft is what its card shows; the request is any engine tool's otherwise, with no action.
+    ...(request.action?.draft !== undefined
+      ? { draft: request.action.draft }
+      : request.action && {
+          action: { ...shownAction(request, request.action), ...givenOn(request) },
+        }),
     ...(request.ownerOnly === true && { ownerOnly: true }),
     ...(request.accountsClosed === true && { accountsClosed: true }),
     ...(request.byOwner === true && { byOwner: true }),

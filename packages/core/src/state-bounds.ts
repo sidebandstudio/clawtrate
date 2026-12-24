@@ -959,6 +959,7 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   plugin: pluginDetail,
   // Kept whole or not at all: a cut list of files would count fewer than the change has.
   action: json(MAX_RECORD_CHARS),
+  draft: json(MAX_RECORD_CHARS),
   ownerOnly: FLAG,
   accountsClosed: FLAG,
   byOwner: FLAG,

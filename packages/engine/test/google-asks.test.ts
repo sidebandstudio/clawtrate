@@ -13,11 +13,14 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { googleAccounts } from "../src/connections/accounts.ts";
 import { freezeBrief } from "../src/briefs/state.ts";
 import { localPerson } from "../src/connections/record.ts";
-import { createToolEndpoint, TOOLS } from "../src/index.ts";
+import { briefOf } from "../src/devices/brief.ts";
+import { createToolEndpoint, ENGINE_PROTOCOL, TOOLS } from "../src/index.ts";
+import { CHANGED } from "../src/tools/asking.ts";
+import { googleTools } from "../src/tools/google.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { googleServer } from "./google-server.ts";
-import { addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
-import { owner, serve, type Frame } from "./socket.ts";
+import { addDevice, addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { connect, owner, serve, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const DESK = "desk@example.com";
 const CLUB = "club@example.com";
@@ -165,7 +168,10 @@ async function setup() {
       return requestId !== undefined;
     };
     const asksToRead = () => asksTo("read_calendar");
-    return { taskId, turnId, call, cards, card, answer, asksTo, asksToRead };
+    /** The answer a socket took, passed on as the engine does. */
+    const passOn = (requestId: string, optionId: string) =>
+      endpoint.answer(turnId, requestId, { optionId });
+    return { taskId, turnId, call, cards, card, answer, passOn, asksTo, asksToRead };
   };
   /** The turn `messageId` starts, running. */
   const started = (messageId: string, asks = true) => {
@@ -219,7 +225,7 @@ async function setup() {
       .reverse();
   };
   return {
-    ...{ ...remote, record, db, commit, grant, idOf, history, guesses },
+    ...{ ...remote, record, db, commit, grant, idOf, history, guesses, use: accounts.use! },
     ...{ signIn, send, join, session, begin, end, chat, next, from, start },
   };
 }
@@ -1329,4 +1335,291 @@ it("#4249: a bot hears that an account needs the owner to reconnect it only for 
   expect((await call("read_gmail")).text).toBe(
     "No Google account lets you read Gmail. The owner can turn it on in Settings › Connections.",
   );
+});
+
+const WHOLE = {
+  to: ["ferry@example.com", "harbour.office@example.com"],
+  cc: ["dock@example.com"],
+  subject: "Berths for Monday",
+  body: "Hello,\n\nThe quay is free from nine.\n\nOtto",
+};
+/** Words only the draft holds. */
+const DRAFT_WORDS = ["harbour.office@", "dock@", "Berths for Monday", "The quay is free"];
+
+it("#5153: the card of a draft holds the whole draft and the account it is for, also when the call named none", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, card, cards, answer } = await s.chat();
+  const { cc: _cc, ...uncopied } = WHOLE;
+  for (const [account, draft, cc] of [
+    [DESK, WHOLE, WHOLE.cc],
+    [` ${DESK.toUpperCase()} `, WHOLE, WHOLE.cc],
+    [undefined, uncopied, []],
+  ] as const) {
+    const opened = card();
+    const reply = call("save_gmail_draft", { ...draft, account });
+    const requestId = await opened;
+    expect(cards().at(-1)!.action).toEqual({ kind: "access", draft: { from: DESK, ...draft, cc } });
+    answer(requestId, "decline");
+    expect((await reply).refused).toBe(true);
+  }
+  expect(s.fake.drafts).toEqual([]);
+});
+
+it("#5153: the card of a draft shows each field the tool takes, so a new one can't be left off it", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, card, cards, answer } = await s.chat();
+  const opened = card();
+  const reply = call("save_gmail_draft", WHOLE);
+  const requestId = await opened;
+  const { from: _from, ...shown } = cards()[0]!.action!.draft!;
+  const { input } = googleTools(s.use).find(({ name }) => name === "save_gmail_draft")!;
+  // `account` is the card's `from`.
+  expect(["account", ...Object.keys(shown)].sort()).toEqual(Object.keys(input).sort());
+  answer(requestId, "decline");
+  await reply;
+});
+
+/** The draft Gmail was given, read back from its message. */
+function savedDraft(raw: string) {
+  const message = Buffer.from(raw, "base64url").toString();
+  const at = message.indexOf("\r\n\r\n");
+  const fields = message
+    .slice(0, at)
+    .replaceAll("\r\n ", " ")
+    .split("\r\n")
+    .map((line) => line.split(/: (.*)/s).slice(0, 2) as [string, string]);
+  const of = (name: string) => fields.find(([each]) => each === name)?.[1];
+  const words = [...(of("Subject") ?? "").matchAll(/=\?UTF-8\?B\?([^?]+)\?=/g)];
+  return {
+    names: fields.map(([name]) => name),
+    to: of("To")!.split(", "),
+    cc: of("Cc")?.split(", ") ?? [],
+    subject: words.length
+      ? words.map(([, word]) => Buffer.from(word!, "base64").toString()).join("")
+      : of("Subject"),
+    body: Buffer.from(message.slice(at + 4), "base64").toString(),
+  };
+}
+
+it("#5153: what is saved is what the card showed, to the character, with nothing in it that is never drawn", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, card, cards, answer } = await s.chat();
+  const written = {
+    ...WHOLE,
+    // A direction override and a zero-width space, as escapes: neither is ever drawn.
+    subject: "Prix d\u2019\u00e9t\u00e9 \u202e\ud83c\udf0a\nMonday",
+    body: "Hello\u200b,\r\n\r\n\tNine  to five.  \nIt\u2019s \u20ac40 \ud83c\udf0a\u202e.\n",
+  };
+  const opened = card();
+  const reply = call("save_gmail_draft", written);
+  const requestId = await opened;
+  const { from, ...shown } = cards()[0]!.action!.draft!;
+  expect(from).toBe(DESK);
+  expect(shown).toEqual({
+    ...WHOLE,
+    subject: "Prix d\u2019\u00e9t\u00e9 \ud83c\udf0a Monday",
+    body: "Hello,\n\n\tNine  to five.  \nIt\u2019s \u20ac40 \ud83c\udf0a.\n",
+  });
+  answer(requestId, "allow_once");
+  expect(await reply).toMatchObject({ refused: false });
+  expect(s.fake.drafts).toHaveLength(1);
+  expect(savedDraft(s.fake.drafts[0]!)).toEqual({
+    ...shown,
+    // An email's lines end in CRLF.
+    body: shown.body.replaceAll("\n", "\r\n"),
+    names: ["To", "Cc", "Subject", "MIME-Version", "Content-Type", "Content-Transfer-Encoding"],
+  });
+});
+
+it("#5153: a bot with Full access saves a draft with no card", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, cards } = await s.chat(OWNERS, false);
+  expect(await call("save_gmail_draft", WHOLE)).toMatchObject({ refused: false });
+  expect(cards()).toEqual([]);
+  expect(savedDraft(s.fake.drafts[0]!)).toMatchObject({
+    to: WHOLE.to,
+    cc: WHOLE.cc,
+    subject: WHOLE.subject,
+  });
+});
+
+it.each([
+  { what: "something that is no plain address", cc: ["Dock <dock@example.com>"] },
+  {
+    what: "more people than Gmail is given at once",
+    cc: Array.from({ length: 20 }, (_, n) => `berth${n}@example.com`),
+  },
+])("#5153: a draft to $what is refused with no card, and Activity lists it", async ({ cc }) => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, cards } = await s.chat();
+  expect(await call("save_gmail_draft", { ...WHOLE, cc })).toEqual({
+    refused: true,
+    text: "Each address must be a plain address, such as name@example.com, with at most 20 in To and Cc together.",
+  });
+  expect(cards()).toEqual([]);
+  expect(s.fake.drafts).toEqual([]);
+  expect(s.history()).toEqual([["draft", "blocked"]]);
+});
+
+it("#5153: a skipped card saves nothing", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { turnId, call, card, cards, passOn } = await s.chat();
+  const opened = card();
+  const reply = call("save_gmail_draft", WHOLE);
+  const requestId = await opened;
+  s.commit("request.skip", { turnId, requestId }, OWNERS);
+  passOn(requestId, "decline");
+  expect((await reply).refused).toBe(true);
+  expect(cards()[0]!.status).not.toBe("open");
+  expect(s.fake.drafts).toEqual([]);
+});
+
+it("#5153: a yes saves nothing once the address on the card is another account's", async () => {
+  const s = await setup();
+  for (const address of [DESK, CLUB]) s.grant("draft", "allow", address);
+  const [desk, club] = [s.idOf(DESK), s.idOf(CLUB)];
+  const { call, card, answer } = await s.chat();
+  const opened = card();
+  const reply = call("save_gmail_draft", WHOLE);
+  const requestId = await opened;
+  const rename = s.db.prepare("UPDATE connections SET address = ? WHERE id = ?");
+  rename.run(NOBODY, desk);
+  rename.run(DESK, club);
+  s.fake.api.length = 0;
+  answer(requestId, "allow_once");
+  expect(await reply).toEqual({ refused: true, text: CHANGED });
+  expect(s.fake.api).toEqual([]);
+});
+
+/** An app that says it shows `shows`, following the chat. */
+async function following(port: number, credential: string, taskId: string, shows: Frame) {
+  const peer = await connect(port);
+  peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+  expect(await peer.call("connection.understands", shows)).toMatchObject({
+    ok: true,
+    value: shows,
+  });
+  peer.send({ t: "follow", stream: "task", taskId });
+  return peer;
+}
+/** The request as `peer` is sent it, in a snapshot or in an event. */
+async function sentOf(peer: Peer, requestId: string): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    const { requests = [], events = [] } = frame as {
+      requests?: Frame[];
+      events?: { kind: string; payload: Frame }[];
+    };
+    const found =
+      requests.find(({ id }) => id === requestId) ??
+      events.find(
+        ({ kind, payload }) => kind === "request.changed" && payload.requestId === requestId,
+      )?.payload;
+    if (found !== undefined) return found;
+  }
+}
+
+const BOTH = { mail: true, drafts: true };
+
+it("#5153: a draft's words go where an email's do: to each app in the chat that shows both, as the card opens and in a later snapshot, and to no other", async () => {
+  const s = await setup();
+  s.grant("draft");
+  addPerson(s.db, "noor", "owner");
+  const noors = addDevice(s.record, s.db, "noor", ["read", "operate", "manage"]);
+  const { port } = await serve(s.record);
+  const { taskId, call, card, cards, answer } = await s.chat();
+  const join = async () => ({
+    seeing: [
+      await following(port, SECRET, taskId, BOTH),
+      await following(port, noors, taskId, BOTH),
+    ],
+    older: [
+      await following(port, SECRET, taskId, {}),
+      await following(port, noors, taskId, { mail: true }),
+      await following(port, noors, taskId, { drafts: true }),
+      await following(port, noors, taskId, { mail: false, drafts: true }),
+    ],
+  });
+  const before = await join();
+  for (const peer of [...before.seeing, ...before.older])
+    while ((await peer.next()).t !== "task.snapshot");
+  const opened = card();
+  const reply = call("save_gmail_draft", WHOLE);
+  const requestId = await opened;
+  const action = { kind: "access", draft: { from: DESK, ...WHOLE } };
+  const { prompt } = cards()[0]!;
+  expect(prompt).toBe(`Save gmail draft: ${DESK}`);
+  for (const { seeing, older } of [before, await join()]) {
+    for (const peer of seeing)
+      expect(await sentOf(peer, requestId)).toMatchObject({ prompt, action });
+    for (const peer of older) {
+      // As before drafts had a card of their own: the same words, with Allow and Decline.
+      const told = await sentOf(peer, requestId);
+      expect(told).toMatchObject({
+        prompt,
+        status: "open",
+        options: [
+          { id: "allow_once", label: "Allow" },
+          { id: "decline", label: "Decline" },
+        ],
+      });
+      expect(told).not.toHaveProperty("action");
+      for (const words of DRAFT_WORDS) expect(peer.texts.join("\n")).not.toContain(words);
+    }
+  }
+  // Nor is a draft in the list of chats, which every app has.
+  const listed = JSON.stringify(s.record.shell());
+  expect(listed).toContain(requestId);
+  for (const words of [...DRAFT_WORDS, '"kind":"access"']) expect(listed).not.toContain(words);
+  answer(requestId, "decline");
+  await reply;
+});
+
+it("#5153: an app that isn't sent the draft can still allow it", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { port } = await serve(s.record);
+  const { taskId, turnId, call, card, passOn } = await s.chat();
+  const older = await following(port, SECRET, taskId, {});
+  const opened = card();
+  const reply = call("save_gmail_draft", WHOLE);
+  const requestId = await opened;
+  older.send({
+    t: "command",
+    id: randomUUID(),
+    kind: "request.answer",
+    payload: { turnId, requestId, answer: { optionId: "allow_once" } },
+  });
+  let taken: Frame;
+  do taken = await older.next();
+  while (taken.t !== "result");
+  expect(taken).toMatchObject({ ok: true });
+  passOn(requestId, "allow_once");
+  expect(await reply).toMatchObject({ refused: false });
+  expect(s.fake.drafts).toHaveLength(1);
+});
+
+it("#5153: a push about a draft says none of its words", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, card, cards, answer } = await s.chat();
+  const heard: string[] = [];
+  const stop = s.record.subscribe((event) => {
+    if (event.kind === "request.changed" && (event.payload as Frame).status === "open")
+      heard.push(String(s.record.view((state) => briefOf(event, state, "approval"))));
+  });
+  onTestFinished(stop);
+  const opened = card();
+  const reply = call("save_gmail_draft", WHOLE);
+  const requestId = await opened;
+  expect(cards()).toHaveLength(1);
+  expect(heard).toEqual(["Needs your approval."]);
+  answer(requestId, "decline");
+  await reply;
 });

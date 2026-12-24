@@ -1364,6 +1364,7 @@ for (const team of [false, true]) {
       files: true,
       mailFiles: true,
       t3Code: true,
+      drafts: true,
     };
     expect(handed!.payload.readService).toBe(true);
     expect(viewEvent(handed!, { ...view, progress: true }).payload).not.toHaveProperty(

@@ -115,12 +115,20 @@ export function pressFailed(error: unknown): string {
   return lost ? PRESS_LOST : "This didn't go through.";
 }
 
-/** The email's sender and recipients, a row each: Cc and Bcc only when it has them. */
-export function mailRows(mail: ApprovalMail): [string, string][] {
+/** An email's sender and recipients, a row each: Cc and Bcc only when it has them. */
+export function mailRows(
+  mail: Pick<ApprovalMail, "from" | "to" | "cc"> & { bcc?: string[] },
+): [string, string][] {
   return [
     ["From", mail.from],
     ["To", mail.to.join(", ")],
     ...(mail.cc.length ? [["Cc", mail.cc.join(", ")] as [string, string]] : []),
-    ...(mail.bcc.length ? [["Bcc", mail.bcc.join(", ")] as [string, string]] : []),
+    ...(mail.bcc?.length ? [["Bcc", mail.bcc.join(", ")] as [string, string]] : []),
   ];
 }
+
+/** The card of a draft a bot asks to save (`save_gmail_draft`): its title and its one grey line. */
+export const draftWords = (from: string, bot: string): { title: string; line: string } => ({
+  title: "Save this draft?",
+  line: `${bot} asks to save it to the Gmail drafts of ${from}. It isn't sent.`,
+});

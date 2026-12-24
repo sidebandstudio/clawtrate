@@ -2054,6 +2054,8 @@ export interface RequestAction {
   macControl?: "asked" | "given";
   /** An email a bot asks to send from a connected account (`send_gmail`). Its kind is `access`. */
   mail?: MailSend;
+  /** A draft a bot asks to save in Gmail (`save_gmail_draft`). Its kind is `access`. */
+  draft?: DraftSave;
   /** Only this consent card also asks to install the app on the engine's Mac. */
   installClawtrate?: true;
   /** An answer alone does not establish that access was granted. */
@@ -2119,6 +2121,21 @@ export interface MailSend {
   sentAt?: number;
   /** With `refused`: its account needs to sign in again. An older engine never says so. */
   signInEnded?: true;
+}
+
+/**
+ * One draft exactly as it would be saved: every field the tool takes, and nothing else. A connection
+ * is sent it as an email is (`mail`), and only when its app says it shows one too (`drafts` in
+ * `connection.understands`); any other is sent the request without it.
+ */
+export interface DraftSave {
+  /** The connected account it is saved on, as the engine has its address. */
+  from: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  /** Its plain text, whole. */
+  body: string;
 }
 
 export interface AgentRequest {

@@ -311,7 +311,7 @@ describe("bots on another computer", () => {
     session.dispose();
   });
 
-  it("#4325 #4730 #4176: tells the other computer's engine it lists the files a bot asks to send, reads the mark on its notes and shows an email's files, as it pairs and once it is kept", async () => {
+  it("#4325 #4730 #4176 #5153: tells the other computer's engine it lists the files a bot asks to send, reads the mark on its notes and shows an email's files and a draft, as it pairs and once it is kept", async () => {
     const other = await otherComputer();
     /** What each socket dialled there said of the files and of the mark, in the order dialled. */
     const said: unknown[] = [];
@@ -325,7 +325,13 @@ describe("bots on another computer", () => {
         socket.send = (data: string) => {
           const { kind, payload } = JSON.parse(data);
           if (kind === "connection.understands")
-            said[index - 1] = [payload.files, payload.progress, payload.mailFiles, payload.t3Code];
+            said[index - 1] = [
+              payload.files,
+              payload.progress,
+              payload.mailFiles,
+              payload.t3Code,
+              payload.drafts,
+            ];
           send(data);
         };
         return socket as unknown as EngineSocket;
@@ -335,8 +341,8 @@ describe("bots on another computer", () => {
     await connectedTo(runtime, "studio");
     expect(dialled).toHaveLength(2);
     expect(said).toEqual([
-      [true, true, true, true],
-      [true, true, true, true],
+      [true, true, true, true, true],
+      [true, true, true, true, true],
     ]);
   });
 
