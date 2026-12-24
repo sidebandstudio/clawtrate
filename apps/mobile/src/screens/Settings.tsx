@@ -137,6 +137,7 @@ import {
   type UpdatePress,
 } from "../presentation/engine-update.ts";
 import { Bar, Usage, USAGE_TITLE } from "./Usage.tsx";
+import { runsComputer } from "../../../../packages/ui/src/access.ts";
 import { BOT_SETTINGS_SECTIONS } from "../../../../packages/ui/src/bots/settings-sections.ts";
 import { noPlanLimits, planCard, PLAN_SECTION } from "../../../../packages/ui/src/usage/words.ts";
 import type { Panes } from "../presentation/panes.ts";
@@ -991,7 +992,8 @@ export function Settings({
   if (!visible && laidOut) setLaidOut(0);
   const update = state.engineUpdate;
   const phase = update?.phase;
-  const manage = engine === true && !sample && connection.canManage;
+  // Updates are an Owner's: no Check for updates, and no check as Settings opens, for the rest.
+  const manage = engine === true && !sample && connection.canManage && runsComputer(connection);
   const asked = updateAsked(update);
   const result = updateEnded(update);
   const machine = engine

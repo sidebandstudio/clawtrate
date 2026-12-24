@@ -27,6 +27,7 @@ import {
   subscriptionName,
 } from "../../../../packages/ui/src/bots/runs-on-words.ts";
 import { ENGINE_AGENT_NAMES } from "../../../../packages/ui/src/bots/words.ts";
+import { runsComputer } from "../../../../packages/ui/src/access.ts";
 import { copiedWords } from "../../../../packages/ui/src/cards/raw-format.ts";
 import { FIRST_RUN_WORDS } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
@@ -151,7 +152,7 @@ export function Providers({
                   strong
                   testID={`provider-${account.id}`}
                 />
-                {!isAgentsOwn(account) && connection.canManage && (
+                {!isAgentsOwn(account) && connection.canManage && runsComputer(connection) && (
                   <>
                     <SettingsDivider />
                     <SettingsRow

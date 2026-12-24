@@ -33,6 +33,7 @@ import {
 import * as Haptics from "expo-haptics";
 import { useState, type ComponentProps } from "react";
 import { AccessibilityInfo, Modal, View } from "react-native";
+import { runsComputer } from "../../../../packages/ui/src/access.ts";
 import { computerLabel, machineName } from "../../../../packages/ui/src/format.ts";
 import { moveLine } from "../../../../packages/ui/src/bots/rule-words.ts";
 import { RUNS_ON_WORDS, subscriptionName } from "../../../../packages/ui/src/bots/runs-on-words.ts";
@@ -106,6 +107,11 @@ export function useWhereItWorks(
   );
   if (state.connection.engine !== true || !state.connection.canManage || machines.length === 0)
     return { section: null, sheet };
+  const shown = (
+    <UIText testID="works-on-value" modifiers={[foregroundStyle(c["text-muted"])]}>
+      {value}
+    </UIText>
+  );
   const choose = (id: string) => {
     setTries((n) => n + 1);
     if (id === (bot.worksOn ?? HOME)) return;
@@ -120,39 +126,42 @@ export function useWhereItWorks(
         <HStack>
           <Words header>{W.row}</Words>
           <Spacer />
-          <Menu
-            key={tries}
-            testID="works-on"
-            label={
-              <HStack spacing={4}>
-                <UIText testID="works-on-value" modifiers={[foregroundStyle(c["text-muted"])]}>
-                  {value}
-                </UIText>
-                <UIImage systemName="chevron.up.chevron.down" size={12} color={c["text-faint"]} />
-              </HStack>
-            }
-            modifiers={[accessibilityLabel(`${W.row}, ${value}`)]}
-          >
-            {[
-              { id: HOME, name: home, note: W.home },
-              ...machines.map((each) => ({
-                id: each.id,
-                name: each.name,
-                note: machineNote(each),
-              })),
-            ].map((each) => (
-              // A toggle in a menu is a checkable item: its first text the title, its second the
-              // subtitle, which a picker's item drops.
-              <Toggle
-                key={each.id}
-                isOn={each.id === (bot.worksOn ?? HOME)}
-                onIsOnChange={() => choose(each.id)}
-              >
-                <UIText>{redact(each.name)}</UIText>
-                <UIText>{redact(each.note)}</UIText>
-              </Toggle>
-            ))}
-          </Menu>
+          {/* A person kept from the engine's computer moves no bot: where it works is said. */}
+          {runsComputer(state.connection) ? (
+            <Menu
+              key={tries}
+              testID="works-on"
+              label={
+                <HStack spacing={4}>
+                  {shown}
+                  <UIImage systemName="chevron.up.chevron.down" size={12} color={c["text-faint"]} />
+                </HStack>
+              }
+              modifiers={[accessibilityLabel(`${W.row}, ${value}`)]}
+            >
+              {[
+                { id: HOME, name: home, note: W.home },
+                ...machines.map((each) => ({
+                  id: each.id,
+                  name: each.name,
+                  note: machineNote(each),
+                })),
+              ].map((each) => (
+                // A toggle in a menu is a checkable item: its first text the title, its second the
+                // subtitle, which a picker's item drops.
+                <Toggle
+                  key={each.id}
+                  isOn={each.id === (bot.worksOn ?? HOME)}
+                  onIsOnChange={() => choose(each.id)}
+                >
+                  <UIText>{redact(each.name)}</UIText>
+                  <UIText>{redact(each.note)}</UIText>
+                </Toggle>
+              ))}
+            </Menu>
+          ) : (
+            shown
+          )}
         </HStack>
         <UIButton
           testID="profile-runs-on"
@@ -387,7 +396,7 @@ export function NeedsSubscriptionLine({ bot, state }: { bot: Bot; state: Clawtra
       <Txt size={S["text-sm"]} color="text-muted" style={{ flex: 1 }}>
         {words}
       </Txt>
-      {connection.canManage && (
+      {connection.canManage && runsComputer(connection) && (
         <Button
           testID="needs-subscription-choose"
           small

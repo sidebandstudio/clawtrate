@@ -2785,6 +2785,36 @@ describe("Providers in iPhone Settings on the engine", () => {
     );
   });
 
+  it("#3617: names an added subscription only for a person who runs the engine's computer, and lists it for everyone", () => {
+    const renames = (renderer: ReactTestRenderer) =>
+      renderer.root.findAll(
+        (node) =>
+          typeof node.type === "string" && node.props.testID === "provider-rename-claude:work",
+      );
+    for (const [kept, rows] of [
+      [{ cantRunComputer: true }, 0],
+      [{ onlyReads: true }, 0],
+      [{}, 1],
+    ] as const) {
+      const { renderer } = settings(
+        vi.fn(async () => undefined),
+        { ...connected, ...kept },
+        null,
+        () => {},
+        undefined,
+        true,
+        {},
+        extra,
+      );
+      press(renderer, "providers-open");
+      expect(line(renderer, "claude:work")).toBe(
+        "Your Claude plan\u00a0·\u00a0Work, Claude Code · 1 bot, Signed in",
+      );
+      expect(renames(renderer)).toHaveLength(rows);
+      act(() => renderer.unmount());
+    }
+  });
+
   it("F-678: on the folded Duo, renaming a subscription puts Cancel and Done on the top row's edges and the title, whole, on its own row under them", () => {
     const shape: WindowShape = {
       width: 466,
@@ -3222,6 +3252,40 @@ describe("F-791: Update engine in iPhone Settings", () => {
     ]);
     expect(visible(view.renderer, "engine-check")).toEqual([]);
     expect(view.sent()).toEqual([]);
+    act(() => view.renderer.unmount());
+  });
+
+  const kept = [
+    { ...managing, cantRunComputer: true as const },
+    { ...managing, onlyReads: true as const },
+  ];
+
+  it("#3617: asks the engine as Settings opens only for a person who runs its computer", () => {
+    for (const connection of kept) {
+      const view = open(undefined, connection);
+      view.show(false);
+      view.show(true);
+      expect(view.checks()).toBe(0);
+      act(() => view.renderer.unmount());
+    }
+    const view = open();
+    expect(view.checks()).toBe(1);
+    act(() => view.renderer.unmount());
+  });
+
+  it("#3617: offers Check for updates only to a person who runs the engine's computer", () => {
+    for (const connection of kept) {
+      const view = open(undefined, connection);
+      press(view.renderer, "gateway-details-open");
+      press(view.renderer, "machine-open");
+      expect(visible(view.renderer, "engine-check")).toEqual([]);
+      act(() => view.renderer.unmount());
+    }
+    const view = open();
+    press(view.renderer, "gateway-details-open");
+    press(view.renderer, "machine-open");
+    press(view.renderer, "engine-check");
+    expect(view.checks()).toBe(2);
     act(() => view.renderer.unmount());
   });
 
