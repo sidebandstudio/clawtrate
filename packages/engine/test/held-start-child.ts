@@ -1,4 +1,5 @@
-// Run by held-start.test.ts as a process of its own, which the test ends with SIGKILL by its handle:
+// Run by held-start-kill.ts, for held-start.test.ts and stale-switch-start.test.ts, as a process of
+// its own, which it ends with SIGKILL by its handle:
 // starts version 2.0.0 of the engine on the home it is given, which migrates its record, and
 // - `settling`: stays closed far longer than the test waits, so it is killed before it commits;
 // - `marked`: commits at once and says "marked" the moment the mark is on disk, then waits there.
