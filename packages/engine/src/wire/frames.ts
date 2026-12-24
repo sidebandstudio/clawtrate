@@ -1817,7 +1817,8 @@ export interface Turn {
   /**
    * For a turn that stopped on a usage limit, the retry a person asked for: `at`, when it is
    * queued; `scheduled` until then, `queued` once its own turn is (`retryTurnId`, whose own status
-   * says how it went), `cancelled` with `why`. Not there for a turn with none.
+   * says how it went), `cancelled` with `why`. Not there for a turn with none. One that sends the
+   * message again as a new one (`message.at-reset`) is `queued`, with no `retryTurnId`, once sent.
    */
   retry?: TurnRetry;
   /** On a retry's own turn: the failed turn it tries again. Its message is that turn's. */
@@ -1832,8 +1833,8 @@ export interface Turn {
 /**
  * Why a retry was cancelled before its turn began: a new message in its task, a Stop, its bot
  * moved to another subscription, cancelled by a person, a later turn in its task, its bot unable to
- * run on its subscription then, its turn, task or bot gone, or another folder confirmed in its
- * subscription's place.
+ * run on its subscription then, its turn, task or bot gone, another folder confirmed in its
+ * subscription's place, or the engine not running when its time came (`message.at-reset`).
  */
 export type RetryWhy =
   | "message"
@@ -1843,7 +1844,8 @@ export type RetryWhy =
   | "not-latest"
   | "not-runnable"
   | "gone"
-  | "folder";
+  | "folder"
+  | "missed";
 
 export interface TurnRetry {
   at: number;
@@ -4463,6 +4465,8 @@ export type ServerFrame =
        * once with Undo. An engine without it deletes for good, and an app confirms first.
        */
       routineRestore?: true;
+      /** A message a used-up plan stopped can go again at the reset (`message.at-reset`). */
+      sendsAtReset?: true;
       /** Create receipts can be read and updates and removals honour ifChange. */
       routineGuards?: true;
       /** A bot here has `check_bot`, so one can be asked to fix what Get help found. */

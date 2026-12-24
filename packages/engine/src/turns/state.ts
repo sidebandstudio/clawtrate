@@ -154,6 +154,10 @@ function recoveryOfRow(row: Row): { recovery?: TurnRecovery } {
   return recovery === undefined ? {} : { recovery };
 }
 
+/** Why a retry in `state` was cancelled, from its row's `why`: null on one that wasn't. */
+export const whyOf = (state: unknown, why: unknown): RetryWhy | null =>
+  why == null ? (state === "cancelled" ? "missed" : null) : (String(why) as RetryWhy);
+
 /** A row's retry, without the parts it does not have. */
 function retryOfRow(row: Row): { retry?: TurnRetry } {
   if (row.retry_json == null) return {};
@@ -161,15 +165,16 @@ function retryOfRow(row: Row): { retry?: TurnRetry } {
     at: number;
     subscriptionId: string;
     state: TurnRetry["state"];
-    why: RetryWhy | null;
+    why: string | null;
     retryTurnId: string | null;
   };
+  const why = whyOf(kept.state, kept.why);
   return {
     retry: {
       at: kept.at,
       subscriptionId: kept.subscriptionId,
       state: kept.state,
-      ...(kept.why === null ? {} : { why: kept.why }),
+      ...(why === null ? {} : { why }),
       ...(kept.retryTurnId === null ? {} : { retryTurnId: kept.retryTurnId }),
     },
   };

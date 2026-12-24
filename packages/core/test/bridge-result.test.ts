@@ -290,6 +290,7 @@ type TypeBefore =
   | "takeBackMessage"
   | "unlinkThread"
   | "sendAgain"
+  | "sendAtReset"
   | "retryNotRun"
   | "dismissNotRun"
   | "changeNotRunComputerUse"

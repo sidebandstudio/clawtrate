@@ -830,7 +830,8 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // A failed turn's retry, which only a person asks for: when it is queued, the subscription it
     // runs on and the folder it may run in, whether it waits, was queued (with its own turn) or was
     // cancelled, and why. Beside the turns, the folder each one's named subscription was confirmed on
-    // when it began; a turn from before, or on a default, has none.
+    // when it began; a turn from before, or on a default, has none. A row cancelled with no `why` is
+    // one whose time was missed, as the engine wasn't running then (`whyOf` in `turns/state.ts`).
     sql: `
       CREATE TABLE retries (
         turn_id TEXT PRIMARY KEY,

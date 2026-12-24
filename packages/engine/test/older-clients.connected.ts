@@ -301,6 +301,50 @@ describe.each(RELEASES)(
       expect(reread.outbox).toEqual([ordinary]);
     });
 
+    it("#5276: a message sent again at its plan's reset is an ordinary one with its answer, and the first stays once", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const f = e.failed();
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, f.taskId);
+      await older.look((seen) => seen.runs.length === 1);
+
+      // Pressed for on a newer app: nothing of it shows here, and nothing waits to be sent.
+      e.ok("message.at-reset", { taskId: f.taskId, turnId: f.turnId });
+      const waiting = await older.look(() => true);
+      expect(waiting.outbox).toEqual([]);
+      expect(waiting.runs.map((run) => run.id)).toEqual([f.turnId]);
+
+      e.ok("message.at-reset.send", { turnId: f.turnId }, RESET);
+      const turn = e.turns(f.taskId).at(-1)!;
+      expect(turn.id).not.toBe(f.turnId);
+      const on = { turnId: turn.id, subscriptionId: "codex", folder: "/work" };
+      e.ok("turn.begin", on, RESET + 1);
+      e.ok("turn.hand", { turnId: turn.id }, RESET + 2);
+      const answer = randomUUID();
+      e.ok(
+        "turn.message",
+        { turnId: turn.id, messageId: answer, text: "It says hello.", whole: true },
+        RESET + 3,
+      );
+      e.ok("turn.end", { turnId: turn.id, status: "finished" }, RESET + 4);
+      const { port: again } = await serve(e.record());
+      // Followed live, and read anew.
+      for (const seen of [older, await app(dir, again, f.taskId)]) {
+        const drawn = await seen.look(({ runs }) =>
+          runs.some((run) => run.id === turn.id && run.state === "completed"),
+        );
+        const order = [f.messageId, turn.messageId].map((id) => drawn.history.indexOf(id));
+        expect(order[0]).toBeGreaterThanOrEqual(0);
+        expect(order[1]).toBeGreaterThan(order[0]!);
+        for (const id of [f.messageId, turn.messageId]) expect(once(drawn.history, id)).toBe(1);
+        expect(drawn.outbox).toEqual([]);
+        expect(drawn.runs.map((run) => run.id)).toEqual([f.turnId, turn.id]);
+        expect(drawn.runs[1]!.anchor).toBe(turn.messageId);
+        expect(seen.errors()).toBe("");
+      }
+    });
+
     it("a turn a restart puts back, its input never given: still one running run, its message once and never waiting, then finished as any", async () => {
       const dir = release(tag, commit);
       const e = engine();
