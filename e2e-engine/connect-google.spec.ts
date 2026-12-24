@@ -3,13 +3,15 @@
 // section shows with no account yet; the sign-in is cancelled once, then made; the account opens
 // with every bot off; Disconnect while Google can't be reached keeps the way to finish, which then
 // does; and the account signs in again. Then with a bot at work while the browser is open, and with
-// the engine restarted under it. No real account is used and nothing leaves this computer.
+// the engine restarted under it. Then an account saved before a restart without Google sign-in is
+// turned off and disconnected there. No real account is used and nothing leaves this computer.
 
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { googleHost } from "../apps/desktop/src/host/google.ts";
@@ -20,6 +22,7 @@ import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/se
 import { ScriptedAgent, type ScriptStep } from "../packages/agents/src/index.ts";
 import type { BridgeSession } from "../packages/core/src/index.ts";
 import type { EngineClient } from "../packages/engine-client/src/index.ts";
+import type { GoogleOptions } from "../packages/engine/src/connections/accounts.ts";
 import { startEngine } from "../packages/engine/src/index.ts";
 import { googleServer } from "../packages/engine/test/google-server.ts";
 import { settingsPage } from "./settings-page.ts";
@@ -50,12 +53,13 @@ async function connections(page: Page, first: (owner: Owner) => Promise<void> = 
   const remote = await googleServer();
   remote.fake.address = DESK;
   const ownerSecret = randomBytes(48).toString("base64url");
-  const start = () =>
+  const home = join(dir, "engine");
+  const start = (google: Partial<GoogleOptions> = {}) =>
     startEngine({
-      home: join(dir, "engine"),
+      home,
       ownerSecret,
       env: {},
-      google: { ...remote.google, groups: ["mail", "calendar"] },
+      google: { ...remote.google, groups: ["mail", "calendar"], ...google },
       agents: new Map([["codex", working()]]),
     });
   let engine = await start();
@@ -136,11 +140,24 @@ async function connections(page: Page, first: (owner: Owner) => Promise<void> = 
       remote,
       opened,
       owner,
-      /** The engine closes and starts again on its record, and the app goes back to it. */
-      async restart() {
+      /**
+       * The engine closes and starts again on its record and keychain, with `google` in place of
+       * those sign-in settings, and the app goes back to it.
+       */
+      async restart(google?: Partial<GoogleOptions>) {
         await engine.close();
-        engine = await start();
+        engine = await start(google);
         await started.reattach({ port: engine.port, ownerSecret, engineId: engine.engineId });
+      },
+      /** The engine closed for good, and the grants its record keeps. */
+      async grantsKept() {
+        await engine.close();
+        const record = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+        try {
+          return record.prepare("SELECT capability, mode FROM connection_grants").all();
+        } finally {
+          record.close();
+        }
       },
       close,
     };
@@ -298,6 +315,113 @@ test("#4249: a permission added while a bot works is said as added, and an engin
     await remote.browser.open(opened.at(-1)!);
     await expect(said).toHaveText("Connected. All bot access is off.");
     expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+});
+
+test("#3683: once sign-in is off, a saved account's access still goes off and the account is disconnected, with nothing offered to connect or allow", async ({
+  page,
+}) => {
+  const { errors, remote, opened, owner, restart, grantsKept, close } = await connections(
+    page,
+    async (engine) => {
+      const { made } = await engine.command("bot.create", {
+        name: "Wren",
+        job: "Sorts the shelves.",
+        agent: "codex",
+        permissions: "full",
+      });
+      await expect.poll(() => engine.bot(made[0]!)?.status === "ready").toBe(true);
+    },
+  );
+  try {
+    const { fake, google } = remote;
+    const { continueGoogle } = await connect(page, ["Gmail"]);
+    await continueGoogle.click();
+    await expect.poll(() => opened.length).toBe(1);
+    await remote.browser.open(opened.at(-1)!);
+    const account = page.getByTestId("connections-account");
+    const gmail = account.getByRole("switch", { name: "Read Gmail" });
+    const drafts = account.getByRole("switch", { name: "Save drafts" });
+    const add = account.getByRole("button", { name: /^Add permission/ });
+    for (const ability of [gmail, drafts]) {
+      await ability.click();
+      await expect(ability).toHaveAttribute("aria-checked", "true");
+    }
+    await expect(add).toHaveCount(1);
+    const saved = () => owner.state.connections?.accounts[0];
+    const { id } = saved()!;
+
+    // The same record and keychain, in a build without Google sign-in.
+    await restart({ clientId: "", groups: [] });
+    const off = "Google is off in this version. Bots can't use this account.";
+    await expect(account.getByTestId("access-off")).toHaveText(off);
+    await expect(account.getByTestId("access-address")).toHaveText(DESK);
+    // What was allowed shows as it is, and nothing more can be: not on the page, nor under "…".
+    for (const ability of [gmail, drafts])
+      await expect(ability).toHaveAttribute("aria-checked", "true");
+    await expect(add).toHaveCount(0);
+    await expect(account.getByRole("switch", { name: "Read calendar" })).toBeDisabled();
+    const manage = page.getByRole("button", { name: "Manage Google" });
+    await manage.click();
+    const more = page.getByTestId("connections-more");
+    const disconnect = more.getByRole("button", { name: /^Disconnect Google/ });
+    await expect(disconnect).toBeVisible();
+    await expect(more.getByRole("button", { name: "Sign in again" })).toHaveCount(0);
+    await expect(more.getByRole("button", { name: "Add another account" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(more).toHaveCount(0);
+
+    // Nor on the list.
+    const back = page.getByRole("button", { name: "Back to Connections" });
+    const addApp = page.getByRole("button", { name: "Add app", exact: true });
+    const row = page.getByTestId("connections").getByRole("button").filter({ hasText: DESK });
+    await back.click();
+    await expect(row).toContainText(off);
+    await expect(addApp).toHaveCount(0);
+    await row.click();
+
+    // Off goes, and can't come back on.
+    await gmail.click();
+    await expect(gmail).toHaveAttribute("aria-checked", "false");
+    await expect(gmail).toBeDisabled();
+    await expect(drafts).toHaveAttribute("aria-checked", "true");
+
+    // Disconnect asks, and Cancel changes nothing.
+    await manage.click();
+    await disconnect.click();
+    const ask = page.getByTestId("connections-disconnect");
+    await expect(ask.getByRole("heading")).toHaveText(`Disconnect ${DESK}?`);
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    await expect(ask).toHaveCount(0);
+    await expect(drafts).toHaveAttribute("aria-checked", "true");
+    expect(saved()).toMatchObject({ state: "connected", bots: [{ allowed: ["draft"] }] });
+    expect(await google.keychain.get(id)).toBeDefined();
+    expect(fake.revoked).toEqual([]);
+
+    // Asked again, and answered: Google is told once, and nothing of the account's is kept.
+    await manage.click();
+    await disconnect.click();
+    await expect(ask.getByRole("heading")).toHaveText(`Disconnect ${DESK}?`);
+    await ask.getByRole("button", { name: "Disconnect", exact: true }).click();
+    const notice = account.getByTestId("access-notice");
+    await expect(notice).toContainText("Account disconnected");
+    await expect(account.getByRole("alert")).toHaveCount(0);
+    expect(saved()).toMatchObject({ id, state: "disconnected", bots: [] });
+    expect(fake.revoked).toHaveLength(1);
+    expect(await google.keychain.get(id)).toBeUndefined();
+
+    // No way to sign in again: nothing beside it, no "…" left to open, and none on the list.
+    await expect(notice.getByRole("button")).toHaveCount(0);
+    await expect(account.getByRole("switch")).toHaveCount(0);
+    await expect(manage).toHaveCount(0);
+    await back.click();
+    await expect(row).toContainText("Disconnected");
+    await expect(addApp).toHaveCount(0);
+    expect(opened).toHaveLength(1);
+    expect(errors).toEqual([]);
+    expect(await grantsKept()).toEqual([]);
   } finally {
     await close();
   }
