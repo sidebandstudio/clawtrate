@@ -220,8 +220,11 @@ const addressOf = ({ eventId, linkId, reply, threadId }: Sign) => ({
   ...(reply !== undefined && { reply }),
 });
 
-/** What the person of a run that ended with no answer can do, and nothing of what the program said. */
-function failedOf(turn: Turn, now: number): ChatFailed {
+/**
+ * What the person of a run that ended with no answer can do, and nothing of what the program said.
+ * `cantRun`: its bot can't run now, as it is set up.
+ */
+function failedOf(turn: Turn, now: number, cantRun: boolean): ChatFailed {
   const { failureDetail, failureKind, failureMessage, resetsAt } = turn;
   switch (failureKind) {
     case "usage-limit":
@@ -237,11 +240,12 @@ function failedOf(turn: Turn, now: number): ChatFailed {
     case "choice-needed":
       return { why: "look" };
     default:
-      // Only a line that says what to change has more beside it, but for these.
+      // A line that says what to change has a detail beside it. Those of `NOT_AS_IT_IS`, and why a
+      // bot can't run, say it too and have none.
       return {
         why:
           failureKind === "other" &&
-          (failureDetail !== undefined || NOT_AS_IT_IS.has(failureMessage))
+          (failureDetail !== undefined || NOT_AS_IT_IS.has(failureMessage) || cantRun)
             ? "look"
             : "again",
       };
@@ -988,7 +992,10 @@ export class ChatServices {
     if (why === undefined) return { as: "status", status: "done", ...event };
     if (typeof why !== "string" && why.failureKind === "engine-restarted")
       return { as: "status", status: "restarted", ...event };
-    const failed = typeof why === "string" ? { why } : failedOf(why, this.#options.clock.now());
+    const failed =
+      typeof why === "string"
+        ? { why }
+        : failedOf(why, this.#options.clock.now(), this.chat.cantRun(why));
     return { as: "status", status: "failed", ...failed, ...event };
   }
 

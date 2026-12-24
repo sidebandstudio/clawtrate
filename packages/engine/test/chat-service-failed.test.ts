@@ -2,6 +2,8 @@
 // few words of the engine's own, so the person reads there what they can do. Stand-ins only.
 import type { ScriptStep } from "@clawtrate/agents";
 import type { ChatFailed, ChatSend } from "@clawtrate/core/chat-service";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 import {
   chatEngine,
@@ -95,6 +97,28 @@ it.each([
     service.deliver(linkId, { threadId: "100.1" });
     await soon(() => expect(endings(service.sends)).toEqual([failed("look")]));
     expect(service.texts()).toEqual([]);
+  },
+);
+
+it.each([
+  { what: "works on another computer now", now: "works_on = 'mac-2', subscription_chosen = 0" },
+  // The computer it worked on was removed.
+  { what: "has no subscription chosen", now: "subscription_chosen = 0" },
+])(
+  "#4187: a bot linked before that $what says to look in Clawtrate, not to ask again",
+  async ({ now }) => {
+    const service = await chatService();
+    const first = await chatEngine(service);
+    const linkId = await first.link();
+    await first.close();
+    const db = new DatabaseSync(join(first.home, "record.sqlite"));
+    db.exec(`UPDATE bots SET ${now}`);
+    db.close();
+    const engine = await chatEngine(service, { home: first.home });
+    await soon(() => expect(engine.links()?.reachable).toBe(true));
+    service.deliver(linkId, { threadId: "100.1" });
+    await soon(() => expect(endings(service.sends)).toEqual([failed("look")]));
+    expect(engine.opened).toEqual([]);
   },
 );
 

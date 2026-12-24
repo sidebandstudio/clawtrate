@@ -55,7 +55,7 @@ export const CANT_ONLY_ANSWER =
 /** The same, once the bot works on another computer. */
 export const ONLY_ANSWERS_HERE =
   "This bot works on another computer now, so it doesn't answer messages from Slack or Discord.";
-/** Those of these that asking again doesn't mend: the task says what to change first. */
+/** The lines here that asking again doesn't mend: each says what to change first. */
 export const NOT_AS_IT_IS: ReadonlySet<string | null> = new Set([
   CANT_WORK,
   CANT_ONLY_ANSWER,
