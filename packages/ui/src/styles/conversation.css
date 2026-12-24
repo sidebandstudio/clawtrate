@@ -2866,6 +2866,8 @@ button.reaction {
 
 .picture:hover .picture-more,
 .picture:focus-within .picture-more,
+.reader-svg:hover .picture-more,
+.reader-svg:focus-within .picture-more,
 [data-input="touch"] .picture-more {
   opacity: 1;
 }

@@ -7,8 +7,7 @@
 // within the same size a handed-over file is opened at.
 
 import { MAX_CHAT_FILE_BYTES } from "@clawtrate/core";
-import { useState } from "react";
-import { ARTIFACT_WORDS, type ArtifactBody } from "./artifact.ts";
+import { kindOf, type ArtifactBody } from "./artifact.ts";
 import { ArtifactBodyView, contentPhase, hasViews, type ArtifactPhase } from "./ArtifactReader.tsx";
 import type { Shown, Unshown } from "./content.ts";
 import { findScope, workspaceScope, type FindScope } from "./reader-find.ts";
@@ -18,11 +17,22 @@ type Content = Extract<ArtifactPhase, { status: "content" }>;
 /** The handed-over kinds a file opened from Files is drawn as. */
 const DRAWN = new Set<ArtifactBody>(["table", "json", "svg", "html"]);
 
-/** How the handed-over reader would draw `shown`, when it is one of those kinds; null otherwise. */
-export function drawnKind(name: string, shown: Shown | null): Content | null {
+function textPhase(name: string, shown: Shown | null): Content | null {
   if (shown?.kind !== "text" || shown.text === null) return null;
   const phase = contentPhase({ name, mimeType: shown.mimeType }, shown.mimeType, shown.data);
-  return phase.status === "content" && DRAWN.has(phase.body) ? phase : null;
+  return phase.status === "content" ? phase : null;
+}
+
+/** How the handed-over reader would draw `shown`, when it is one of those kinds; null otherwise. */
+export function drawnKind(name: string, shown: Shown | null): Content | null {
+  const phase = textPhase(name, shown);
+  return phase && DRAWN.has(phase.body) ? phase : null;
+}
+
+/** Why a drawing or JSON that `drawnKind` finds no preview for shows its source; null for none. */
+export function sourceWhy(name: string, shown: Shown | null): string | null {
+  const kind = shown && kindOf(name, shown.mimeType);
+  return kind === "svg" || kind === "json" ? (textPhase(name, shown)?.why ?? null) : null;
 }
 
 /**
@@ -56,35 +66,28 @@ export function kindScope(
 
 /**
  * The kind's Preview, or its Source under the sentence that says why there is no Preview (JSON
- * nested too deep). A picture this device can't draw says so, and Source still shows its text.
+ * nested too deep). `onCannotDraw`: this device couldn't draw the drawing.
  */
 export function WorkspaceKind({
   phase,
   name,
   view,
   wrap,
+  onCannotDraw,
 }: {
   phase: Content;
   name: string;
   view: string | null;
   wrap: boolean;
+  onCannotDraw: () => void;
 }) {
-  const [undrawn, setUndrawn] = useState<Content | null>(null);
-  if (undrawn === phase)
-    return (
-      <p className="reader-why">
-        {phase.body === "svg" || phase.body === "picture"
-          ? ARTIFACT_WORDS.pictureNotDrawn
-          : ARTIFACT_WORDS.noPreview}
-      </p>
-    );
   return (
     <ArtifactBodyView
       phase={phase}
       name={name}
       view={view === "preview" ? "preview" : "source"}
       wrap={wrap}
-      onCannotDraw={() => setUndrawn(phase)}
+      onCannotDraw={onCannotDraw}
     />
   );
 }

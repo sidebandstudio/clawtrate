@@ -57,6 +57,7 @@ import {
   languageOf,
   nestingOf,
   previewOf,
+  playedType,
   textOf,
   typeWords,
 } from "./artifact.ts";
@@ -225,7 +226,32 @@ export function contentPhase(
     // kind, says so in its own words instead of blaming its kind.
     ...(body === "none"
       ? unreadableWhy(file.name, type, kindOf(file.name, type), kindOf(file.name, null))
-      : {}),
+      : body === "code"
+        ? sourceWhy(kindOf(file.name, type), preview)
+        : {}),
+  };
+}
+
+/** The sentence over a source that stands where its kind has a preview: a drawing or long JSON. */
+function sourceWhy(kind: Kind, preview: Preview | null): { why?: string } {
+  if (kind === "svg") return { why: ARTIFACT_WORDS.pictureNotDrawn };
+  if (kind === "json" && preview?.cut) return { why: ARTIFACT_WORDS.jsonCut(preview.cut) };
+  return {};
+}
+
+/** What shows once this device couldn't draw `now`: a drawing's own text, or why there is nothing. */
+export function undrawnPhase(now: ArtifactPhase): ArtifactPhase {
+  if (now.status !== "content") return now;
+  if (now.body === "svg") return { ...now, body: "code", why: ARTIFACT_WORDS.pictureNotDrawn };
+  return {
+    ...now,
+    body: "none",
+    text: null,
+    preview: null,
+    sourceOnly: false,
+    table: null,
+    layout: null,
+    ...(now.body === "picture" ? { why: ARTIFACT_WORDS.pictureNotDrawn } : {}),
   };
 }
 
@@ -589,8 +615,9 @@ export function ArtifactReader({
     } else {
       const body = bodyRef.current?.querySelector(".code-view, .reader-preview");
       if (body) selectContents(body);
-      setActionNote("Couldn't copy. The text is selected.");
-      announce("Couldn't copy. The text is selected.");
+      const said = body ? "Couldn't copy. The text is selected." : "Couldn't copy.";
+      setActionNote(said);
+      announce(said);
     }
   };
   // A file too large to read here is saved by the host from its ids, where the host can.
@@ -786,24 +813,7 @@ export function ArtifactReader({
                 />
               ) : null
             }
-            onCannotDraw={() =>
-              setPhase((now) =>
-                now.status === "content"
-                  ? {
-                      ...now,
-                      body: "none",
-                      text: null,
-                      preview: null,
-                      sourceOnly: false,
-                      table: null,
-                      layout: null,
-                      ...(now.body === "picture" || now.body === "svg"
-                        ? { why: ARTIFACT_WORDS.pictureNotDrawn }
-                        : {}),
-                    }
-                  : now,
-              )
-            }
+            onCannotDraw={() => setPhase(undrawnPhase)}
           />
           {ask}
         </div>
@@ -1491,7 +1501,7 @@ export function ArtifactBodyView({
         ? // Drawn as the type its bytes are, which may not be the type it came as.
           bytesAddress(pictureTypeOf(data) ?? mimeType, data)
         : body === "audio" || body === "video"
-          ? bytesAddress(mimeType, data)
+          ? bytesAddress(playedType(body, mimeType, data), data)
           : body === "svg"
             ? bytesAddress("image/svg+xml", data)
             : null,
@@ -1603,7 +1613,16 @@ export function ArtifactBodyView({
         source
       );
     case "code":
-      return source;
+      return (
+        <>
+          {phase.why !== undefined && (
+            <p className="reader-why artifact-cut" data-testid="artifact-source-only">
+              {phase.why}
+            </p>
+          )}
+          {source}
+        </>
+      );
     case "picture":
       return (
         <div className="reader-image">
