@@ -26,6 +26,7 @@ import {
   whoAllows,
 } from "../../../../packages/ui/src/cards/model.ts";
 import { macControlWords } from "../../../../packages/ui/src/cards/mac-control-words.ts";
+import { draftWords } from "../../../../packages/ui/src/cards/mail-words.ts";
 import { stopAskingWords } from "../../../../packages/ui/src/cards/stop-asking-words.ts";
 import {
   allowedOn,
@@ -38,7 +39,7 @@ import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH } from "../theme/index.ts";
 import { FileNames } from "./FileNames.tsx";
-import { MailCard } from "./MailCard.tsx";
+import { MailCard, MailLetter } from "./MailCard.tsx";
 import { RequestFrame } from "./QuestionCard.tsx";
 import { Button, Txt } from "./ui.tsx";
 
@@ -119,8 +120,11 @@ export function ApprovalCard({
     : card.stopAsking && stopAskingWords(bot.name);
   const mayChange = (now: ConnectionState) =>
     control ? availableMac(now) !== undefined : now.canManage;
-  const title = redact(asks?.title ?? headline?.words ?? prompt);
-  const reason = asks?.line ?? card.action?.reason;
+  // A draft waits with its own words; once answered it reads as any approval, with the draft inside.
+  const draft =
+    card.draft && card.status === "pending" ? draftWords(card.draft.from, bot.name) : undefined;
+  const title = redact(draft?.title ?? asks?.title ?? headline?.words ?? prompt);
+  const reason = draft?.line ?? asks?.line ?? card.action?.reason;
   // A credential is hidden before a long address is cut, so the cut leaves no part of one.
   const web = headline && webAsk(card.action, redact(prompt));
   // A command still to be allowed: what would not show is written as its code, here and in Details.
@@ -166,7 +170,10 @@ export function ApprovalCard({
       <RequestFrame
         testID="approval-folded"
         folded
-        label={[`${tag}. ${outcome}`, webText ?? call].filter(Boolean).join(". ")}
+        // A draft inside is read line by line, as on the waiting card, not in one breath.
+        {...(card.draft
+          ? {}
+          : { label: [`${tag}. ${outcome}`, webText ?? call].filter(Boolean).join(". ") })}
       >
         <Txt size={S["text-sm"]} weight="medium">
           {tag}
@@ -174,6 +181,7 @@ export function ApprovalCard({
         <Txt color="text-muted">{outcome}</Txt>
         <FileNames files={card.plugin?.files} />
         {call && mono("approval-call", webText ?? call)}
+        {card.draft && <MailLetter mail={card.draft} />}
       </RequestFrame>
     );
   }
@@ -254,6 +262,7 @@ export function ApprovalCard({
           {redact(askedByRule(bot.name))}
         </Txt>
       )}
+      {card.draft && <MailLetter mail={card.draft} />}
       {/* What runs, as the agent asked for it, one step down. */}
       {call && (
         <View style={{ alignItems: "flex-start", gap: S["space-2"] }}>
@@ -282,10 +291,15 @@ export function ApprovalCard({
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
         {!cant &&
           decisions.has("allow-once") &&
-          answer("allow-once", allowLabel({ always }), "approval-approve", true)}
+          answer(
+            "allow-once",
+            draft ? "Save draft" : allowLabel({ always }),
+            "approval-approve",
+            true,
+          )}
         {always &&
           answer("allow-always", web?.site ? ALWAYS_ANY_SITE : "Always allow", "approval-always")}
-        {mayDecline && answer("deny", "Don't allow", "approval-deny")}
+        {mayDecline && answer("deny", draft ? "Don't save" : "Don't allow", "approval-deny")}
       </View>
       {error && (
         <Txt accessibilityRole="alert" size={S["text-sm"]} color="danger">
