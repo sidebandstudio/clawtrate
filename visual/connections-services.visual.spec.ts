@@ -38,7 +38,7 @@ async function connections(
   {
     says,
     google = true,
-  }: { says?: "refuse" | "wait" | "late"; google?: boolean | "offered" | "mixed" } = {},
+  }: { says?: "refuse" | "wait" | "late" | "not"; google?: boolean | "offered" | "mixed" } = {},
 ) {
   await openFixture(
     page,
@@ -561,7 +561,29 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(refusal).toHaveCount(0);
       });
 
-      test("#5428: a link that couldn't be made is said once, on its row, with none of the refusal's text beside it", async ({
+      test("#5428: a link that couldn't be made is said once on the list, also before its service has a row there", async ({
+        page,
+      }) => {
+        const section = page.getByRole("region", { name: "Connections" });
+        const ended = section.getByText("Couldn't link. Nothing changed.");
+        const confirm = page.getByTestId("link-confirm");
+        const link = confirm.getByRole("button", { name: "Link", exact: true });
+        // With a link there already, its row says it.
+        for (const scene of ["mention", "confirm"]) {
+          await connections(page, scene, theme, { says: "not" });
+          await expect(section.locator('[data-page^="connection:slack"]')).toHaveCount(
+            scene === "mention" ? 1 : 0,
+          );
+          await link.click();
+          await expect(confirm).toHaveCount(0);
+          await settle(page);
+          await expect(ended).toHaveCount(1);
+          await expect(section.getByRole("alert")).toHaveCount(0);
+          await expect(section).not.toContainText("Nothing was linked.");
+        }
+      });
+
+      test("#5428: a refusal that says why a link couldn't be made stays beside that it wasn't", async ({
         page,
       }) => {
         await connections(page, "mention", theme, { says: "refuse" });
@@ -572,7 +594,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(confirm).toHaveCount(0);
         const section = page.getByRole("region", { name: "Connections" });
         await expect(section).toContainText("Couldn't link. Nothing changed.");
-        await expect(section.getByRole("alert")).toHaveCount(0);
+        await expect(section.getByRole("alert")).toHaveText(REFUSED);
       });
 
       test("#4187: channels Slack gave no name for are told apart by when they were linked, with Open in Slack beside each", async ({

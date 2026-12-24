@@ -63,6 +63,7 @@ import {
   movedWords,
   needsWords,
   noBotsLine,
+  onlySaysOver,
   placeName,
   placeTitle,
   placeWords,
@@ -371,12 +372,18 @@ export function useServiceLinks({
     endSaid.current = words;
   });
 
-  // A Link that couldn't be made is refused as its linking ends: the row or the card says it,
-  // whichever comes first.
-  const ended = saw && linking?.step === "ended";
+  // Its time ran out: the card says it, whatever it was refused before.
+  const ended = saw && linking?.step === "ended" ? linking : null;
+  const late = ended?.why === "expired";
   useEffect(() => {
-    if (ended) setAnswer(null);
-  }, [ended]);
+    if (late) setAnswer(null);
+  }, [late]);
+  // A refusal that only says it is over goes once its end is shown, whichever comes first. One that
+  // says why stays.
+  const doubled = ended !== null && answer !== null && onlySaysOver(answer);
+  useEffect(() => {
+    if (doubled) setAnswer(null);
+  }, [doubled]);
 
   // The button that opened a card may have gone with it: the keyboard goes to the page's title.
   useEffect(() => {
@@ -502,9 +509,7 @@ export function useServiceLinks({
               stamp,
             }),
           null,
-        ).then((made) => {
-          if (!made && bridge.getState().serviceLinks?.linking?.step === "ended") setAnswer(null);
-        });
+        );
       }}
       onAgain={() => {
         const from = links.links.find((each) => each.id === channelFrom && ownChat(each));
@@ -585,7 +590,13 @@ export function useServiceLinks({
     </p>
   );
 
-  if (!shownService) return { rows, places, refused: answerLine, card: dialog, apps, page: null };
+  // A service with no row on the list has nowhere else there to say that it couldn't be linked.
+  const failed =
+    ended?.why === "refused" && !groups.some((group) => group.service === ended.service);
+  const listLine =
+    answerLine || (failed && endedWords && <p className="cx-line cx-answer">{endedWords}</p>);
+
+  if (!shownService) return { rows, places, refused: listLine, card: dialog, apps, page: null };
 
   const { service } = shownService;
   // A page opened before anything was linked shows the first link made there.

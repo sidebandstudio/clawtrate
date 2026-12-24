@@ -242,7 +242,11 @@ describe("Connections words", () => {
     expect(changeFailed(new Error("Note: it is off."))).toBe("Note: it is off.");
     const fault = "Cannot read properties of undefined (reading 'id')";
     expect(over("TypeError", fault)).toBe(ACCESS_WORDS.unknown);
+    expect(over("TypeError [ERR_INVALID_ARG_TYPE]", fault)).toBe(ACCESS_WORDS.unknown);
     expect(changeFailed(new TypeError(fault))).toBe(ACCESS_WORDS.unknown);
+    // All the engine says of a fault of its own.
+    expect(over("EngineRefusal", "failed")).toBe(ACCESS_WORDS.unknown);
+    expect(changeFailed(new Error("failed"))).toBe(ACCESS_WORDS.unknown);
   });
 
   it("says an attempt was allowed or refused, Ask among the refused", () => {

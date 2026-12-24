@@ -40,10 +40,11 @@
 //   rooms      as answers, with a channel in each instead of Discord's messages, with no name given
 //   elsewhere  offered, and the person linking Slack on another device: nothing of it comes here
 // `servicesay=` says how it answers: `refuse`, every command is refused; `wait`, Slack stays open in
-// the browser; `late`, a place's time runs out just before it is confirmed. `clawtrateServices(step)`
-// in the page has it take the next step: the person comes `back` from Slack, or `mentioned` Clawtrate
-// in a channel there; the wait `expired`, was `refused` or needs the `admin`; a link was `made` on
-// another device; or, from now on, it does `answer` or `refuse`.
+// the browser; `late`, a place's time runs out just before it is confirmed; `not`, linking it ends
+// with nothing linked. `clawtrateServices(step)` in the page has it take the next step: the person
+// comes `back` from Slack, or `mentioned` Clawtrate in a channel there; the wait `expired`, was
+// `refused` or needs the `admin`; a link was `made` on another device; or, from now on, it does
+// `answer` or `refuse`.
 
 import type {
   BridgeCommand,
@@ -355,7 +356,7 @@ export function servicesScene(scene: ServicesScene, state: ClawtrateState): Claw
   return { ...state, serviceLinks: sceneState(scene, state.bots) };
 }
 
-const SAYS = ["refuse", "wait", "late"] as const;
+const SAYS = ["refuse", "wait", "late", "not"] as const;
 let says: (typeof SAYS)[number] | null = null;
 /** How the engine answers link commands from now on (`servicesay=`): at once, unless named. */
 export const servicesSay = (value: string | null) => {
@@ -444,13 +445,20 @@ export function servicesCommand(
     case "confirmServiceLink": {
       const { linking } = links;
       if (linking?.step !== "confirm") return Promise.reject(new Error("That request ended."));
-      if (says === "late") {
-        put({ linking: { step: "ended", service: linking.service, why: "expired" } });
+      if (says === "late" || says === "not") {
+        const late = says === "late";
+        put({
+          linking: { step: "ended", service: linking.service, why: late ? "expired" : "refused" },
+        });
         // The refusal comes once the page has drawn that end.
         return new Promise((_, refuse) =>
           requestAnimationFrame(() =>
             requestAnimationFrame(() =>
-              refuse(new Error("This can't be finished any more. Start again.")),
+              refuse(
+                new Error(
+                  late ? "This can't be finished any more. Start again." : "Nothing was linked.",
+                ),
+              ),
             ),
           ),
         );

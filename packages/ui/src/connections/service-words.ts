@@ -396,6 +396,10 @@ export function movedWords(
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+/** The engine's refusals that say no more than the note, the row or the card of an ended linking. */
+const OVER = ["Nothing was linked.", "This can't be finished any more. Start again."];
+export const onlySaysOver = (refusal: string): boolean => OVER.includes(refusal);
+
 /** The note a row keeps once linking ended with nothing linked. */
 export function endedNote(linking: ServiceLinking | null, service: ChatServiceName): string | null {
   if (linking?.step !== "ended" || linking.service !== service) return null;
