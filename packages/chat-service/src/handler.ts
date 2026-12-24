@@ -148,15 +148,17 @@ a{display:inline-block;padding:.75rem 1.25rem;border-radius:.625rem;background:C
 
 function fileSend(value: string): ChatFileSend | null {
   try {
-    const { sendId, at, threadId, reply } = record(JSON.parse(value)) ?? {};
+    const { sendId, at, threadId, eventId, reply } = record(JSON.parse(value)) ?? {};
     return typeof sendId === "string" &&
       typeof at === "number" &&
       typeof threadId === "string" &&
+      (eventId === undefined || typeof eventId === "string") &&
       (reply === undefined || typeof reply === "string")
       ? {
           sendId,
           at,
           threadId,
+          ...(eventId !== undefined && { eventId }),
           ...(reply !== undefined && { reply }),
         }
       : null;
@@ -356,12 +358,16 @@ export function createHandler(parts: Parts): Handler {
       }
       return Response.json(came);
     }
-    const target = send && (await room.discordFile(engineId, linkId, send, name, size));
-    if (!send || !target) return answer(400);
+    if (!send) return answer(400);
     let came: ChatSendOutcome | null = await engine.beginFileSend(linkId, send);
     if (came === null) {
-      came = outcome(await postFile(parts.fetch, target, name, request.body, size));
+      // Only now: it takes away what stands there, and a file that may not go leaves that.
+      const target = await room.discordFile(engineId, linkId, send, name, size);
+      came = target
+        ? outcome(await postFile(parts.fetch, target, name, request.body, size))
+        : { outcome: "failed", why: "refused" };
       await engine.endFileSend(send, came);
+      if (!target) return answer(400);
     }
     return Response.json(came);
   };

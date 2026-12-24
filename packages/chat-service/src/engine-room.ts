@@ -1209,8 +1209,7 @@ export class EngineRoom implements EnginePort {
     const keep = as !== "card-gone";
     // Refused, a "Working on it" or a card would stand there for hours.
     const ends = !keep || (as === "status" && ENDED_AS.has(status));
-    // Its `got` was lost with the connection before, and this says as much.
-    this.#open.get(`${linkId} ${eventId}`)?.settle("running");
+    const late = this.#named(linkId, eventId) && keep;
     // Nothing more comes for it by itself, whatever becomes of this.
     if (eventId !== undefined && (as === "card" || (as === "status" && status !== "working")))
       this.#change((runs) =>
@@ -1218,7 +1217,6 @@ export class EngineRoom implements EnginePort {
       );
     let send = frame as unknown as ChatSend;
     // What went before it was given up has its outcome, and keeps it.
-    const late = keep && typeof eventId === "string" && kept.get(`late:${linkId} ${eventId}`);
     if (late && !kept.get(`send:${sendId}`)) {
       if (!ends) return { outcome: "failed", why: "too-late" };
       // The line at an address of its own already says that it won't run. Elsewhere a sign may still
@@ -1244,6 +1242,15 @@ export class EngineRoom implements EnginePort {
     this.#sending.set(sendId, work);
     this.#host.background(work);
     return work;
+  }
+
+  /** A send names this question. Says whether it was given up. */
+  #named(linkId: string, eventId: unknown): boolean {
+    // Its `got` was lost with the connection before, and this says as much.
+    this.#open.get(`${linkId} ${eventId}`)?.settle("running");
+    return (
+      typeof eventId === "string" && this.#host.kept.get(`late:${linkId} ${eventId}`) !== undefined
+    );
   }
 
   /** Uses up a send's id, before anything leaves. Else what became of it, or why it may not go. */
@@ -1290,6 +1297,9 @@ export class EngineRoom implements EnginePort {
   async beginFileSend(linkId: string, send: ChatFileSend): Promise<ChatSendOutcome | null> {
     if (!token(send.sendId) || typeof send.at !== "number")
       return { outcome: "failed", why: "refused" };
+    // As in `#send`: what went before has its outcome.
+    if (this.#named(linkId, send.eventId) && !this.#host.kept.get(`send:${send.sendId}`))
+      return { outcome: "failed", why: "too-late" };
     const link = this.#consume(send, linkId);
     return "outcome" in link ? link : null;
   }
