@@ -1732,6 +1732,39 @@ it("#4187: files read in the bot's own folder close nothing", async () => {
   expect(f.calls(turnId)[0]!.status).toBe("completed");
 });
 
+it("#4187: a file the person or another bot of theirs gave the bot closes nothing, and one that someone else may have given does", async () => {
+  /** Whether the accounts stay open once the bot's call `title` came to `detail`. */
+  const stays = async (team: boolean, title: string, detail: string, imported = false) => {
+    const { f, linked } = await atWork({ team });
+    const file = { botId: linked.botId, name: "rota.md", text: "Noor rows on Monday.", imported };
+    f.commit("bot.reference.add", file, APP);
+    const call = { type: "work", id: "file", kind: "tool_call", title, detail } as const;
+    const reads = title === "Read" ? { reads: [detail] } : {};
+    const { turnId } = f.ask(linked, [{ ...call, ...reads, status: "completed" }, calendar()]);
+    await vi.waitFor(() => expect(f.calls(turnId).length + f.requests(turnId).length).not.toBe(0));
+    const asked = f.requests(turnId).length > 0;
+    if (asked) await f.press(turnId, "allow_request");
+    await f.over(turnId);
+    expect(f.calls(turnId)[0]!.status).toBe(asked ? "completed" : "failed");
+    return asked;
+  };
+  const files = ["references/rota.md", "received/tides.md", "/bots/Otto/References/rota.md"];
+  for (const file of files) {
+    expect(await stays(false, "Read", file)).toBe(true);
+    expect(await stays(true, "Read", file)).toBe(false);
+  }
+  // Its own notes stay its own, and a list of names shows no words.
+  expect(await stays(true, "Read", "notes/references.md")).toBe(true);
+  expect(await stays(true, "Glob", "references/*")).toBe(true);
+  // A search says none of the files it read.
+  expect(await stays(false, "Grep", "Monday")).toBe(true);
+  expect(await stays(true, "Grep", "Monday")).toBe(false);
+  // Nobody knows who wrote what came with an imported bot.
+  expect(await stays(false, "Read", "references/rota.md", true)).toBe(false);
+  expect(await stays(false, "Read", "notes.md", true)).toBe(true);
+  expect(await stays(false, "Grep", "Monday", true)).toBe(false);
+});
+
 it("#4187: someone else who wrote in the chat closes the accounts there", async () => {
   const { f, linked } = await atWork({ team: true });
   const first = f.ask(linked);
