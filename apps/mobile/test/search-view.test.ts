@@ -264,6 +264,14 @@ describe("the rows", () => {
     }
   });
 
+  it("#4271: keep a snippet the engine sent as plain text as it is, shown and heard, and still scrub it", () => {
+    const snippet = `run a | b | | c | d with ${SECRET}`;
+    const messages = view({ messages: done({ hits: [hit(1, { snippet, plain: true })] }) });
+    const [row] = rows(messages.groups.find((g) => g.id === "messages")!);
+    expect(row!.second).toBe(`run a | b | | c | d with ${REDACTED}`);
+    expect(row!.spoken.endsWith(`: run a | b | | c | d with ${REDACTED}`)).toBe(true);
+  });
+
   it("are read whole: what each is and where it leads", () => {
     const shown = view({
       query: "o",
