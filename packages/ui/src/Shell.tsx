@@ -5,6 +5,7 @@ import {
   mapSessionRow,
   MAX_BOTS,
   NOT_OPEN_IN_VIEW,
+  waitsForMark,
   type BridgeCommand,
   type ClawtrateState,
   type HostInfo,
@@ -647,7 +648,9 @@ export function Shell({
   // Another machine can still make a bot while this one is offline or read-only.
   const multipleHomes = !!state.botHomes;
   const makesHere = makesBots(state);
-  const canOpenNewBot = (interactive || multipleHomes) && makesBotsSomewhere(state);
+  // One its owner hasn't marked yet says so there.
+  const canOpenNewBot =
+    ((interactive || multipleHomes) && makesBotsSomewhere(state)) || waitsForMark(state.connection);
   const [newBot, setNewBot] = useState<"first" | "regular" | null>(null);
   const [firstPromptedTarget, setFirstPromptedTarget] = useState<number | null>(null);
   const focusCreatedComposer = useRef<{ botId: string; target: number } | null>(null);
@@ -2624,7 +2627,10 @@ export function Shell({
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}
           routinesOpen={routinesOpen}
-          onOpenRoutines={() => openRoutines(ROUTINES_HOME)}
+          // None to show, nor a place for them, until its owner marked this device.
+          {...(!waitsForMark(state.connection) && {
+            onOpenRoutines: () => openRoutines(ROUTINES_HOME),
+          })}
           onOpenRoutineRun={(id, runAt) =>
             openRoutines({ ...ROUTINES_HOME, routine: id, run: runAt === null ? null : { runAt } })
           }

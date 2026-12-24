@@ -19,6 +19,7 @@ import {
   nameTaken,
   NEEDS_A_JOB,
   STARTER_BOTS,
+  waitsForMark,
   type StarterBot,
   type StarterBotId,
 } from "@clawtrate/core";
@@ -47,7 +48,9 @@ import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { Segments } from "../appearance/Segments.tsx";
 import "../appearance/appearance.css";
 import { recall, remember } from "./memory.ts";
+import { makesBots } from "../whose.ts";
 import { requestAgentsPage } from "../setup/agents-page.ts";
+import { OWN_MARK_WORDS } from "../setup/own-mark-words.ts";
 import {
   createFirstAndStarters,
   createLabel,
@@ -274,8 +277,10 @@ export function NewBot({
   // draft as it is now, and whether a Create is being prepared or sent.
   const open = useRef(true);
   const { homeId } = draft;
-  // A computer whose session ended takes no bot until it is connected again.
-  const homes = botHomes?.filter((each) => !each.ended);
+  // A computer whose session ended takes no bot until it is connected again, nor one where this
+  // person makes none.
+  const homes = botHomes?.filter((each) => !each.ended && makesBots(each));
+  const nowhere = waitsForMark(connection) && !homes?.length;
   const home = homes?.find((each) => each.id === homeId);
   const onHome = (now: ClawtrateState) =>
     now.botHomeId === homeId &&
@@ -1115,7 +1120,21 @@ export function NewBot({
     </button>
   );
 
-  if (first && madeFirst !== null) {
+  if (nowhere) {
+    // As a sentence names this computer; the bots' own is this one too where they run on it.
+    const here = connection.otherComputer?.here ?? computer;
+    const on = botHomes?.find((each) => each.current);
+    const there = on === undefined || on.thisMac || on.kind === "here" ? here : on.name;
+    head = (
+      <header className="b-head">
+        <h2 id="create-title" tabIndex={-1}>
+          New bot
+        </h2>
+        {close}
+      </header>
+    );
+    body = <p className="b-lead">{OWN_MARK_WORDS.noBots(here, there)}</p>;
+  } else if (first && madeFirst !== null) {
     // The first bot is made: each starter ticked is added in turn, then its conversation opens.
     head = (
       <header className="b-head">

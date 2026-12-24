@@ -24,6 +24,10 @@ export type RefusalReason =
   | "key-gone"
   /** The engine's own key can't be read, or the file in its place can't be moved for a new one. */
   | "key-unreadable"
+  /** Several people use the engine, and no device can be marked here: `sudo` asks for no password. */
+  | "mark-unconfirmable"
+  /** The same, as the bots' account isn't an administrator. */
+  | "mark-not-administrator"
   /** The tunnel took too long to answer; no code was made. */
   | "slow"
   /** The home's settings file can't be read or understood. */

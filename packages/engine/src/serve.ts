@@ -464,6 +464,14 @@ const noKey = (
       : undefined;
 };
 
+/** No code, as no device can be marked as the owner's here. Undefined for any other refusal. */
+const noMark = (reason: string): Refusal | undefined =>
+  reason === MARK_WORDS.unconfirmable
+    ? new Refusal(`${reason} No code was made.`, "mark-unconfirmable")
+    : reason === MARK_WORDS.notAdministrator
+      ? new Refusal(`${reason} No code was made.`, "mark-not-administrator")
+      : undefined;
+
 type ControlPlace = Pick<ControlCommandOptions, "platform" | "program"> & {
   home: string;
   given: string | undefined;
@@ -757,7 +765,8 @@ async function renewKey(where: ControlPlace, root = false): Promise<boolean> {
 /**
  * Makes a code and prints it with the address and the link a phone opens; with `--json`, one
  * object: `{ code, codeId, host, expiresAt, key }`, `host` null for a code for this computer itself,
- * `key` the engine's, and `pin` for a code for the local network. With no `--host`, `--tailscale` or
+ * `key` the engine's, `pin` for a code for the local network, and `waitsForMark` where the device
+ * then waits to be marked as the owner's. With no `--host`, `--tailscale` or
  * kept host, the code carries the host the engine's tunnel serves it at, else it is for the local
  * network while the engine listens there; `--lan` asks for one for the local network on purpose.
  * Its link carries the engine's pin. `--here` makes a code for this computer itself: for a client
@@ -841,7 +850,7 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
         )
       : reason === "slow"
         ? new Refusal(`${tunnelReason(reason)} No code was made.`, "slow")
-        : noKey(`pair${homeFlag(values.home)}`, reason, options.program);
+        : (noKey(`pair${homeFlag(values.home)}`, reason, options.program) ?? noMark(reason));
   const answer = await onItsPort(
     () =>
       askCode(
@@ -935,7 +944,8 @@ function printCode(
     const expiresAt = new Date(answer.expiresAt as number).toISOString();
     const { codeId } = answer;
     const keys = { ...(pin && { pin }), ...(key && { key }) };
-    const made = { code, codeId, host: answer.host ?? null, expiresAt, ...keys };
+    const mark = answer.waitsForMark === true && { waitsForMark: true };
+    const made = { code, codeId, host: answer.host ?? null, expiresAt, ...keys, ...mark };
     stdout.write(`${JSON.stringify(made)}\n`);
     return;
   }
@@ -970,6 +980,7 @@ async function pairLan(
       options,
       (reason) =>
         noKey(`pair${homeFlag(values.home)}`, reason, options.program) ??
+        noMark(reason) ??
         new Refusal(reason, "lan"),
     );
   const answer = await onItsPort(make, where, options);
