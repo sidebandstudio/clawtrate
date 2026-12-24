@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { roleRefusal } from "../../engine/src/devices/roles.ts";
 import { ENGINE_NOT_AVAILABLE } from "../src/NotAvailable.tsx";
-import { Status, unread, USAGE_REFUSED } from "../src/settings/UsagePage.tsx";
+import { costNote, Status, unread, USAGE_REFUSED } from "../src/settings/UsagePage.tsx";
 import {
   bucketName,
   countedFromLine,
@@ -68,6 +68,12 @@ describe("#4655: API prices", () => {
     expect(result?.usd).toBeCloseTo(3.2, 6);
     expect(result?.covered).toBeCloseTo(3.1 / 4, 6);
     expect(apiEquivalent([{ agent: "codex", model: null, tokens: tokens(5, 5, 5) }])).toBeNull();
+  });
+
+  it("#5276: under the API equivalent it says that it isn't a bill, before what the prices cover", () => {
+    expect(costNote(0.931)).toBe("Not a bill · Prices cover 93% of tokens");
+    expect(costNote(0.001)).toBe("Not a bill · Prices cover 1% of tokens");
+    expect(costNote(1)).toBe("Not a bill");
   });
 
   it("#4655: a cost the program reported is used as it is, and only the rest is priced", () => {
