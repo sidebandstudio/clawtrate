@@ -6,6 +6,7 @@
 // through `tool` frames, which this side answers with the session's token, kept here.
 import { randomUUID } from "node:crypto";
 import {
+  blockedBy,
   CARD_TEXT_MAX_CHARS,
   ENGINE_PROOF_MAX_CHARS,
   ENGINE_TICKET,
@@ -19,6 +20,7 @@ import type {
   AgentCapabilities,
   AgentEvent,
   AgentSession,
+  BotRules,
   OpenSessionInput,
   PermissionMode,
   RequestAction,
@@ -239,8 +241,8 @@ const listOf = (value: unknown, fits: (each: Members) => boolean): boolean =>
 
 /** Whether a machine's event has the shape the runner reads: what doesn't is dropped. */
 function fitsEvent(event: Members): boolean {
-  const { turnId, id } = event;
-  if (!maybe(turnId, isName) || !maybe(id, isName)) return false;
+  const { turnId, id, responseId } = event;
+  if (![turnId, id, responseId].every((each) => maybe(each, isName))) return false;
   switch (event.type) {
     case "session":
       return (
@@ -266,10 +268,6 @@ function fitsEvent(event: Members): boolean {
         maybe(event.detail, isText) &&
         maybe(event.startedTaskId, isText) &&
         maybe(event.engineReceipt, isText) &&
-        maybe(
-          event.blocked,
-          (blocked) => isObject(blocked) && isLine(blocked.what) && isLine(blocked.rule),
-        ) &&
         maybe(event.changes, (changes) =>
           listOf(
             changes,
@@ -304,7 +302,7 @@ function fitsEvent(event: Members): boolean {
         event.outcome === "failed" &&
         isObject(failure) &&
         FAILURES.has(failure.kind as string) &&
-        ["message", "resetsAt", "choice"].every((key) => maybe(failure[key], isText)) &&
+        ["message", "resetsAt", "choice", "step"].every((key) => maybe(failure[key], isText)) &&
         maybe(failure.requestLimit, (flag) => flag === true) &&
         maybe(failure.tooLong, (flag) => flag === true) &&
         maybe(failure.acted, (flag) => flag === true) &&
@@ -382,20 +380,73 @@ function actionOf(value: unknown): RequestAction | undefined {
   };
 }
 
+const PHASES = ["commentary", "partial_answer", "final_answer"];
+/** What the runner reads of each event as it came, by name, and what of it is only ever true. */
+const FIELDS: Record<string, readonly string[]> = {
+  session: ["status", "agentSessionId", "startupPhase", "model", "effort", "tier"],
+  message: ["id", "text", "streaming", "responseId"],
+  work_item: ["id", "kind", "status", "within", "input", "startedTaskId", "engineReceipt"],
+  request: ["id", "kind", "status", "itemId", "within", "text"],
+  turn_ended: ["outcome"],
+  failure: ["kind", "message", "resetsAt", "choice", "step"],
+  tools: ["tools", "unheld", "unheldTools"],
+};
+const FLAGS: Record<string, readonly string[]> = {
+  session: ["conversationGone", "retired"],
+  request: ["textCut", "ownerOnly", "ruleAsked", "secret", "unanswered"],
+  failure: ["requestLimit", "tooLong", "acted", "rulesNotHeld"],
+};
+/** Those of `keys` that `from` has and those of `flags` true in it, and nothing else of it. */
+const only = (from: unknown, keys: readonly string[] = [], flags: readonly string[] = []) => {
+  const had = Object.entries(from as Members);
+  return Object.fromEntries(
+    had.filter(([key, value]) => keys.includes(key) || (value === true && flags.includes(key))),
+  );
+};
+
+/** What the runner reads of an event that fits: a field not named here never reaches it. */
+function namedFields(event: Members, rules: BotRules | undefined): Members {
+  const type = event.type as string;
+  const named = { type, ...only(event, ["turnId", ...(FIELDS[type] ?? [])], FLAGS[type]) };
+  const each = (list: unknown, ...keys: string[]) =>
+    (list as Members[]).map((one) => only(one, keys));
+  switch (type) {
+    case "message":
+      return PHASES.includes(event.phase as string) ? { ...named, phase: event.phase } : named;
+    case "work_item": {
+      const { blocked, changes, detail, title } = event;
+      const row = isObject(blocked) ? blockedBy(rules, blocked.rule) : undefined;
+      return {
+        ...named,
+        title: (title as string).slice(0, LINE_CHARS),
+        ...(isText(detail) && { detail: detail.slice(0, DETAIL_CHARS) }),
+        ...(changes !== undefined && { changes: each(changes, "path", "kind", "applied") }),
+        ...(row && { blocked: row }),
+      };
+    }
+    case "request":
+      return { ...named, options: each(event.options, "id", "label") };
+    case "turn_ended":
+      if (event.outcome !== "failed") return named;
+      return { ...named, failure: only(event.failure, FIELDS.failure, FLAGS.failure) };
+    case "commands":
+      return { ...named, commands: each(event.commands, "name", "kind", "description", "hint") };
+    case "notice": {
+      const { kind } = event.notice as Members;
+      const said = { warning: "text", tool_server_failed: "name" }[kind as string] ?? "kind";
+      return { ...named, notice: only(event.notice, ["kind", said]) };
+    }
+    default:
+      return named;
+  }
+}
+
 /**
  * A machine's event as the runner is given it: undefined for one that doesn't fit, and for an
  * approval that can't be shown whole, which a person must never approve from a part of it.
  */
-function heardEvent(event: Members): AgentEvent | undefined {
+function heardEvent(event: Members, rules: BotRules | undefined): AgentEvent | undefined {
   if (!fitsEvent(event)) return undefined;
-  if (event.type === "work_item") {
-    const { detail } = event;
-    return {
-      ...event,
-      title: (event.title as string).slice(0, LINE_CHARS),
-      ...(isText(detail) && { detail: detail.slice(0, DETAIL_CHARS) }),
-    } as unknown as AgentEvent;
-  }
   if (event.type === "usage") {
     // The record keeps it: the counts alone, and nothing sent along with them.
     const { type, turnId, of, count, atLeast, covers } = event;
@@ -405,8 +456,8 @@ function heardEvent(event: Members): AgentEvent | undefined {
       ...(atLeast !== undefined && { atLeast: tokensUsed(atLeast) }),
     } as unknown as AgentEvent;
   }
-  if (event.type !== "request") return event as unknown as AgentEvent;
-  const { action: _action, options, ...rest } = event;
+  const heard = namedFields(event, rules);
+  if (event.type !== "request") return heard as unknown as AgentEvent;
   const action = event.action === undefined ? undefined : actionOf(event.action);
   const prompt = event.prompt as string;
   if (
@@ -416,8 +467,7 @@ function heardEvent(event: Members): AgentEvent | undefined {
     return undefined;
   }
   return {
-    ...rest,
-    options: (options as Members[]).map(({ id, label }) => ({ id, label })),
+    ...heard,
     prompt: event.kind === "approval" ? prompt : prompt.slice(0, LINE_CHARS),
     ...(action && { action }),
   } as unknown as AgentEvent;
@@ -481,6 +531,8 @@ interface Remote {
   /** The last turn the machine said ended. */
   ran?: string;
   readonly toolServer: ToolServer | undefined;
+  /** The bot's rules it was opened with. */
+  readonly rules: BotRules | undefined;
   /** Ends its tool calls in flight. */
   readonly calls: AbortController;
   /**
@@ -611,6 +663,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       return answer({ reason: MOVE_NOT_ALLOWED });
     }
     const mayBring = (source: string): boolean => {
+      // A part under way when the link closed lands nothing more.
+      if (link.closed) return false;
       if (allowed.sources.has(source)) return true;
       if (allowed.sources.size === allowed.bots) return false;
       allowed.sources.add(source);
@@ -778,6 +832,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     const remote: Remote = {
       turn: undefined,
       toolServer: input.toolServer,
+      rules: input.rules,
       calls: new AbortController(),
       tickets: new Map(),
       emit(event) {
@@ -1049,7 +1104,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               // Only a session this engine opened on this machine, and only what the runner reads.
               const remote = isText(body.sid) ? link.sessions.get(body.sid) : undefined;
               if (remote === undefined || !isObject(body.event)) return;
-              const event = heardEvent(body.event);
+              const event = heardEvent(body.event, remote.rules);
               if (event === undefined) {
                 const { type, turnId } = body.event;
                 // Its program waits on an answer to what nobody here can see.
@@ -1085,6 +1140,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           }
         },
         close() {
+          if (link.closed) return;
           link.closed = true;
           for (const settle of link.looks) settle(false);
           endMoves(link);

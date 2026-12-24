@@ -785,6 +785,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.refused = true;
     // Revocation ends control immediately, even when the peer takes time to close its socket.
     connection.gone.abort();
+    connection.work?.close();
     // One that waited waits no more: a yes meanwhile would open a session nobody takes.
     if (connection.waiting !== undefined) devices.drop(connection.waiting);
     send(connection, frame);

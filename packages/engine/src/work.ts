@@ -841,7 +841,6 @@ export interface WorkSessionAsked {
   resumeSessionId?: string;
   model?: string;
   effort?: string;
-  mode?: string;
   fast?: boolean;
   /** The bot's rules: this computer's program holds them, or the session doesn't open. */
   rules?: BotRules;
@@ -1049,7 +1048,7 @@ export function startWork(options: WorkOptions): Work {
         throw new Said(REFUSED);
       }
       const asked: WorkSessionAsked = { botId, agent, subscription, instructions };
-      for (const key of ["resumeSessionId", "model", "effort", "mode"] as const) {
+      for (const key of ["resumeSessionId", "model", "effort"] as const) {
         const value = body[key];
         if (value === undefined) continue;
         if (!isText(value)) throw new Said(REFUSED);
@@ -1605,7 +1604,7 @@ export function startWork(options: WorkOptions): Work {
       // The folders listed whole only for a bot that asks first.
       const folders = permissionMode === "ask" ? OWN_SETTINGS_FOLDERS : [];
       const workSettings = new OwnSettings(cwd, undefined, workFiles, env.HOME, folders);
-      const { subscription, resumeSessionId, model, effort, mode, fast, rules, askFirst } = asked;
+      const { subscription, resumeSessionId, model, effort, fast, rules, askFirst } = asked;
       if (subscription !== undefined && subscription !== asked.agent) {
         throw new Said(NO_SUCH_SUBSCRIPTION);
       }
@@ -1634,7 +1633,6 @@ export function startWork(options: WorkOptions): Work {
           ...(resumes && { resumeSessionId }),
           ...(model !== undefined && { model }),
           ...(effort !== undefined && { effort }),
-          ...(mode !== undefined && { mode }),
           ...(fast !== undefined && { fast }),
           ...(rules !== undefined && { rules }),
           ...(askFirst !== undefined && { askFirst }),

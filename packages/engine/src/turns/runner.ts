@@ -1107,7 +1107,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ? undefined
       : record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
   /** A turn on a machine past `KEPT_A_TURN` writes nothing more: it ends, and its session. */
-  const report = (turn: Running, kind: string, payload: Payload) => {
+  const takes = (turn: Running, payload: Payload): boolean => {
     const held = turn.session;
     if (held?.machine !== undefined && !turn.ended) {
       turn.kept += Buffer.byteLength(JSON.stringify(payload));
@@ -1116,9 +1116,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         dropUnwritten(turn);
         finish(turn, "failed", { kind: "other" }, SENT_TOO_MUCH);
         void closeSession(turn.taskId, held);
-        return undefined;
+        return false;
       }
     }
+    return true;
+  };
+  const report = (turn: Running, kind: string, payload: Payload) => {
+    if (!takes(turn, payload)) return undefined;
     return commitAs(turn.taskId, `${turn.prefix}:${++turn.count}`, kind, {
       turnId: turn.id,
       ...payload,
@@ -2225,12 +2229,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           write();
         }
         // A call the bot's rules refused is a row in the chat: what, and the rule. Once an item.
-        if (event.blocked !== undefined && status === "failed") {
-          const noted = commitAs(turn.taskId, `${turn.prefix}:blocked:${itemId}`, "turn.notice", {
-            taskId: turn.taskId,
-            blocked: event.blocked.what,
-            rule: event.blocked.rule,
-          });
+        if (event.blocked !== undefined && status === "failed" && turn.kept <= KEPT_A_TURN) {
+          const row = { taskId, blocked: event.blocked.what, rule: event.blocked.rule };
+          if (!takes(turn, row)) return;
+          const noted = commitAs(taskId, `${turn.prefix}:blocked:${itemId}`, "turn.notice", row);
           // One of the engine's own tools, refused before it reached the engine: a call that names
           // a connected account is a row in that account's access history too, once however often
           // it is reported. A bot on another machine is offered no such tool, so nothing its
