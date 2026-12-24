@@ -54,33 +54,36 @@ export function forgetTarget(
 /** Where a chat keeps that the person forgot a call's memory from its card (`view-state.ts`). */
 export const forgotKey = (callId: string) => `forgot:${callId}`;
 
-const MEMORY_TOOLS = new Set(["remember", "forget"]);
+const SHARED_TOOLS = new Set(["remember", "forget", "save_gmail_draft"]);
 
 /**
- * A call's line, with the Clawtrate tool row's words for the engine's memory tools: "Remembered
- * “…”", or "Forgot “…”" once the person forgot it from the chat. Any other call, and one that
- * didn't run to its end, keeps its line.
+ * A call's line, with the Clawtrate tool row's words for the engine's memory tools and a Gmail
+ * draft: "Remembered “…”", or "Forgot “…”" once the person forgot it from the chat, and "Tried to
+ * save a draft to …" for a failed draft that may be there. Any other call, and one that ended any
+ * other way, keeps its line.
  */
 export function shownLineOf(call: ActionCall, ctx: ReadingContext, forgot = false): ActionLine {
   const line = lineOf(call, ctx);
-  if (!call.engineTool || !MEMORY_TOOLS.has(call.engineTool)) return line;
+  if (!call.engineTool || !SHARED_TOOLS.has(call.engineTool)) return line;
   const row = clawtrateToolRow(call, ctx, true);
   if (!row?.title) return line;
-  // The row's words end in its title, quoted: the verb is what comes before.
-  const object = `“${row.title}”`;
-  const verbOf = (words: string) => words.slice(0, -(object.length + 1));
-  const verb =
+  const words =
     line.outcome === "running"
-      ? verbOf(row.running)
-      : line.outcome !== "done" && line.outcome !== "made"
-        ? null
-        : forgot
-          ? MEMORY_WORDS.forgot
-          : verbOf(row.done);
-  if (verb === null) return line;
+      ? row.running
+      : line.outcome === "failed"
+        ? row.failed
+        : line.outcome !== "done" && line.outcome !== "made"
+          ? undefined
+          : forgot
+            ? `${MEMORY_WORDS.forgot} “${row.title}”`
+            : row.done;
+  if (words === undefined) return line;
+  // The row's words end in its title, a memory's quoted: the verb is what comes before. A draft
+  // being saved names no one yet.
+  const object = [`“${row.title}”`, row.title].find((each) => words.endsWith(` ${each}`)) ?? "";
+  const verb = object ? words.slice(0, -(object.length + 1)) : words;
   // `spoken` and `title` start with the line's verb and object: the row's words take their place.
   const said = [line.verb, line.object].filter(Boolean).join(" ").length;
-  const words = `${verb} ${object}`;
   return {
     ...line,
     verb,

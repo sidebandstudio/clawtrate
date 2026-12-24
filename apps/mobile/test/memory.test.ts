@@ -79,3 +79,31 @@ describe("a memory tool's line", () => {
     expect(shownLineOf(remember({}, false), {}).verb).toBe("Call to");
   });
 });
+
+describe("a Gmail draft's line", () => {
+  const reason = "Gmail didn't say whether it saved the draft, so check Drafts in Gmail.";
+  const draft = (over: Partial<ActionCall> = {}): ActionCall =>
+    remember({
+      name: "save_gmail_draft",
+      args: { to: ["ferry@example.com"] },
+      isError: true,
+      text: `${reason}\nDon't save it again unless the person asks.`,
+      engineTool: "save_gmail_draft",
+      engineTitle: "ferry@example.com and 2 others",
+      ...over,
+    });
+
+  it("#3617: a failed draft that may be there says the bot tried to save it, to whom the engine recorded", () => {
+    const line = shownLineOf(draft(), {});
+    expect([line.verb, line.object]).toEqual([
+      "Tried to save a draft to",
+      "ferry@example.com and 2 others",
+    ]);
+    expect(line.title).toBe(`Tried to save a draft to ferry@example.com and 2 others · ${reason}`);
+    expect(shownLineOf(draft({ isError: false, text: "Saved." }), {}).title).toBe(
+      "Saved a draft to ferry@example.com and 2 others",
+    );
+    const saving = draft({ status: "running", endedAt: null, isError: false, text: null });
+    expect(shownLineOf(saving, {}).title).toBe("Saving a draft");
+  });
+});
