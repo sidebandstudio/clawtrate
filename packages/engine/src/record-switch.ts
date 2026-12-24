@@ -186,9 +186,10 @@ export interface PendingSwitch {
 
 /**
  * The switch an update is sending back to `from`, written by the update before any link moves, as
- * `to` may have committed, and retired the switch, just before the update gave up on it. Only an
- * update, under its own lock, ever removes it; an engine only reads it, so no retirement of the
- * switch can race it away. `from`, finding the record opened, points `current` at `to` by it.
+ * `to` may have committed, and retired the switch, just before the update gave up on it. `from` and
+ * `to` only read it, so no retirement of the switch can race it away: it is removed under the update
+ * lock alone, by an update, or by a start of another version put in use since (`endAbandoned`).
+ * `from`, finding the record opened, points `current` at `to` by it.
  */
 export const BACK_FILE = "update-back.json";
 
@@ -219,7 +220,7 @@ export const readBack = (home: string): PendingSwitch | undefined =>
 export const writeBack = (pending: PendingSwitch): void =>
   writeWhole(join(pending.home, BACK_FILE), pending);
 
-/** Removes the switch sent back in `home` only when it is the one named. For an update alone. */
+/** Removes the switch sent back in `home` only when it is the one named. Under the update lock alone. */
 export function retireBack(home: string, named: { from: string; to: string }): void {
   const found = readBack(home);
   if (found?.from === named.from && found.to === named.to) {

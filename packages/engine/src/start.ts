@@ -59,7 +59,12 @@ import { ENGINE_ID, readMeta, SCHEMA_VERSION } from "./schema.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import { EXPIRED_LOOK_MS, removeExpired } from "./record-copy.ts";
 import { lowOnSpace } from "./help.ts";
-import { ACTIVATION_LOOK_MS, mayRunWork } from "./activation.ts";
+import {
+  ACTIVATION_LOOK_MS,
+  endAbandoned,
+  mayRunWork,
+  SWITCH_NOT_ENDED_LINE,
+} from "./activation.ts";
 import {
   checkImports,
   IMPORT_UNAVAILABLE,
@@ -1235,6 +1240,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);
     }
     running = true;
+    // Open to apps now. A failure here changes nothing for this start, so it never ends it.
+    try {
+      endAbandoned(folder, version, options.programRoot);
+    } catch {
+      log?.(SWITCH_NOT_ENDED_LINE);
+    }
     // No agent program is looked at until a client follows the shell.
   } catch (error) {
     await shutDown();

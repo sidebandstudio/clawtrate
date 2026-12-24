@@ -1377,7 +1377,8 @@ async function goBackFrom(
  * closed is waited for; one that holds the record, or does not answer, is sent back as at the end
  * of an update (`goBackFrom`), and that is this run's answer. On `from`, an engine that runs means
  * `to` never started and the switch is retired; one that does not is started again, and `from`
- * puts back what it may at its own start. Never clears a different switch.
+ * puts back what it may at its own start. On neither, the version put in use since ends it once
+ * it has committed. Never clears a different switch.
  */
 async function finishSwitch(
   options: UpdateOptions,
@@ -1446,6 +1447,20 @@ async function finishSwitch(
       "not-running",
     );
   }
+  // `current` names neither: another version was put in use since, as an install does, and no
+  // update run ever points it there with a switch pending. That update is over once this version,
+  // the one `current` names, has opened the record to apps: its engine answers open, on this
+  // version, its start finished, and `current` still names it after. Anything else keeps the
+  // switch and its note, and the run refuses.
+  const { version } = options;
+  if (version === pending.from || version === pending.to || !on(version)) return;
+  const answer = await options.ask(service.home).catch(() => undefined);
+  if (answer?.ok !== true || answer.version !== version || answer.running !== true) return;
+  if (!on(version)) return;
+  endSwitch(pending);
+  say(
+    `An update to ${pending.to} that did not finish is over: ${version} was put in use since, and is running.`,
+  );
 }
 
 /** `update`, `update --back` or `update --check`, as `argv` says. */

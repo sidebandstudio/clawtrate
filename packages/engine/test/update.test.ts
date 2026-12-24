@@ -36,6 +36,7 @@ import {
   NewerVersionError,
   openedFor,
   openForStart,
+  readBack,
   readSwitch,
   retireAtCommit,
   retireSwitch,
@@ -2518,5 +2519,302 @@ describe("the restart and the bots' turns", () => {
     expect(s.printed()).not.toContain("still working");
     expect(ages).toHaveLength(1);
     expect(ages[0]).toBeLessThan(60_000);
+  });
+});
+
+describe("a switch an update left, with another version put in use since", () => {
+  /**
+   * Puts 3.0.0, which reads `reads`, in use and starts it, as a machines install and its service
+   * restart do: `current` names it, `previous` and the home's notes are left as they were.
+   */
+  function thirdInUse(s: Stand, reads = SCHEMA_VERSION): void {
+    mkdirSync(join(s.root, "3.0.0", "lib"), { recursive: true });
+    mkdirSync(join(s.root, "3.0.0", "bin"), { recursive: true });
+    writeFileSync(join(s.root, "3.0.0", "lib", "node"), standInNode("3.0.0", reads), {
+      mode: 0o755,
+    });
+    writeFileSync(join(s.root, "3.0.0", "lib", "engine.mjs"), "");
+    s.reads.set("3.0.0", reads);
+    swapLink(s.root, "current", "3.0.0");
+    s.marks = true;
+    s.engine = engineOn(s, "3.0.0");
+    expect(s.engine).toBe("3.0.0");
+    expect(openedFor(s.held!)).toBe(SCHEMA_VERSION);
+  }
+
+  /** The feed offers `version`, which reads the record as it is. */
+  function offer(s: Stand, version: string): void {
+    s.reads.set(version, SCHEMA_VERSION);
+    serve(s, systemPackage(version, SYSTEM, SCHEMA_VERSION), { version });
+  }
+
+  /** The notes an update keeps in the home, by the pair each names. */
+  const notes = (s: Stand) => ({
+    switch: readSwitch(s.home) && [readSwitch(s.home)!.from, readSwitch(s.home)!.to],
+    back: readBack(s.home) && [readBack(s.home)!.from, readBack(s.home)!.to],
+  });
+
+  /**
+   * An update 1.0.0 to 2.0.0 killed after its restart, 2.0.0 having migrated the record (to
+   * `schema`, or not at all for `BEFORE`) and ended before it committed; then 3.0.0 in use.
+   */
+  async function leftBehind(schema = SCHEMA_VERSION) {
+    const { s, path } = await migrating(schema);
+    s.up = (version) => version !== "2.0.0";
+    s.killedAfter = (command) => command.includes("restart");
+    void s.update(["--json"]);
+    await s.killed;
+    s.revive();
+    expect(s.engine).toBeUndefined();
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(readSwitch(s.home)).toMatchObject({ from: "1.0.0", to: "2.0.0" });
+    thirdInUse(s);
+    return { s, path };
+  }
+
+  /**
+   * An update 1.0.0 to 2.0.0 whose 2.0.0 committed just as the run gave up on it, the run killed
+   * between the two links that send it back: the switch and its note of going back both there.
+   * With `restarted`, the system then started 2.0.0 again, which retired the switch: the note alone.
+   * Then 3.0.0 in use.
+   */
+  async function sentBack(restarted: boolean) {
+    const { s, path } = await migrating();
+    const ask = s.options().ask;
+    const deaf: UpdateOptions["ask"] = (home) =>
+      s.engine === "2.0.0" ? Promise.reject(new NoEngineError("no socket")) : ask(home);
+    switchSeam.betweenLinks = () => {
+      s.dead = true;
+      s.died();
+      throw new Error("killed");
+    };
+    onTestFinished(() => (switchSeam.betweenLinks = undefined));
+    void s.update(["--json"], { ask: deaf });
+    await s.killed;
+    switchSeam.betweenLinks = undefined;
+    s.revive();
+    expect(readBack(s.home)).toMatchObject({ from: "1.0.0", to: "2.0.0" });
+    expect(readSwitch(s.home)).toMatchObject({ from: "1.0.0", to: "2.0.0" });
+    if (restarted) {
+      s.engine = engineOn(s, readlinkSync(join(s.root, "current")));
+      expect(s.engine).toBe("2.0.0");
+      expect(readSwitch(s.home)).toBeUndefined();
+    }
+    thirdInUse(s);
+    return { s, path };
+  }
+
+  const cases = [
+    [
+      "SWITCH, the update's new version uncommitted, 3.0.0 reading the same schema",
+      () => leftBehind(),
+    ],
+    [
+      "SWITCH of an update that did not migrate, 3.0.0 migrating to a newer schema than both",
+      () => leftBehind(BEFORE),
+    ],
+    ["SWITCH and BACK, the update's new version committed", () => sentBack(false)],
+    ["BACK alone, the update's new version committed", () => sentBack(true)],
+  ] as const;
+
+  for (const [state, made] of cases) {
+    it(`#312: ${state}: update ends it once 3.0.0 answers committed, and goes on to 4.0.0`, async () => {
+      const { s, path } = await made();
+      expect(notes(s).switch ?? notes(s).back).toEqual(["1.0.0", "2.0.0"]);
+      offer(s, "4.0.0");
+      s.service.length = 0;
+      expect(await s.update(["--json"], { version: "3.0.0" })).toBeUndefined();
+      expect(JSON.parse(s.printed().trim().split("\n").at(-1)!)).toEqual({
+        updated: true,
+        from: "3.0.0",
+        to: "4.0.0",
+      });
+      expect(notes(s)).toEqual({ switch: undefined, back: undefined });
+      expect(s.engine).toBe("4.0.0");
+      expect(restarts(s)).toBe(1);
+      expect(readlinkSync(join(s.root, "current"))).toBe("4.0.0");
+      expect(readlinkSync(join(s.root, "previous"))).toBe("3.0.0");
+      expect(readdirSync(s.root).sort()).toEqual(["3.0.0", "4.0.0", "current", "previous"]);
+      s.held?.close();
+      s.held = undefined;
+      expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+    });
+  }
+
+  it("#312: says to a person that the update left behind is over, and keeps the copy from before it until it expires", async () => {
+    const { s } = await leftBehind();
+    const copy = join(s.home, copyName(BEFORE, KEPT_MS));
+    expect(existsSync(copy)).toBe(true);
+    offer(s, "3.0.0");
+    const tree0 = tree(s.root);
+    s.service.length = 0;
+    expect(await s.update([], { version: "3.0.0" })).toBeUndefined();
+    expect(s.printed()).toContain(
+      "An update to 2.0.0 that did not finish is over: 3.0.0 was put in use since, and is running.",
+    );
+    expect(s.printed()).toContain("This engine is on 3.0.0, the newest version.");
+    expect(notes(s)).toEqual({ switch: undefined, back: undefined });
+    expect(s.service).toEqual([]);
+    expect(s.engine).toBe("3.0.0");
+    expect(existsSync(copy)).toBe(true);
+    // Neither 3.0.0 nor `previous` moved; 2.0.0, which neither names, is tidied away.
+    expect(tree0).toContain("2.0.0/");
+    expect(tree(s.root)).toEqual(tree0.filter((line) => !line.startsWith("2.0.0")));
+    expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
+  });
+
+  it("#312: --back after it refuses record-newer when the version kept from before can't read the record", async () => {
+    const { s } = await leftBehind();
+    s.service.length = 0;
+    expect(await s.update(["--back", "--json"], { version: "3.0.0" })).toBe("record-newer");
+    expect(notes(s)).toEqual({ switch: undefined, back: undefined });
+    expect(s.service).toEqual([]);
+    expect(s.engine).toBe("3.0.0");
+    expect(readlinkSync(join(s.root, "current"))).toBe("3.0.0");
+  });
+
+  it("#312: --back after it goes back to the version kept from before when that one reads the record", async () => {
+    const { s } = await sentBack(false);
+    expect(readlinkSync(join(s.root, "previous"))).toBe("2.0.0");
+    expect(await s.update(["--back", "--json"], { version: "3.0.0" })).toBeUndefined();
+    expect(JSON.parse(s.printed().trim().split("\n").at(-1)!)).toEqual({
+      back: true,
+      from: "3.0.0",
+      to: "2.0.0",
+    });
+    expect(s.engine).toBe("2.0.0");
+    expect(notes(s)).toEqual({ switch: undefined, back: undefined });
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(readlinkSync(join(s.root, "previous"))).toBe("3.0.0");
+  });
+
+  it("#312: an older version put in use again after it refuses the newer record, and moves no link", async () => {
+    const { s, path } = await sentBack(false);
+    offer(s, "3.0.0");
+    expect(await s.update(["--json"], { version: "3.0.0" })).toBeUndefined();
+    expect(notes(s)).toEqual({ switch: undefined, back: undefined });
+    // An app at 1.0.0 sets the computer up again: no note sends the engine on to 2.0.0.
+    s.refusedNewer.length = 0;
+    swapLink(s.root, "current", "1.0.0");
+    s.engine = engineOn(s, "1.0.0");
+    expect(s.engine).toBeUndefined();
+    expect(s.refusedNewer).toEqual(["1.0.0"]);
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+    // 3.0.0 put in use once more opens the record as it left it.
+    swapLink(s.root, "current", "3.0.0");
+    s.engine = engineOn(s, "3.0.0");
+    expect(s.engine).toBe("3.0.0");
+    expect(openedFor(s.held!)).toBe(SCHEMA_VERSION);
+  });
+
+  /** A refusal that leaves everything as it was: links, folders, notes, copies and the engine. */
+  async function refusedAsBefore(
+    s: Stand,
+    change: Partial<UpdateOptions> = {},
+    argv: readonly string[] = ["--json"],
+  ) {
+    offer(s, "4.0.0");
+    const tree0 = tree(s.root);
+    const files = homeFiles(s);
+    const notes0 = notes(s);
+    const engine = s.engine;
+    s.service.length = 0;
+    s.fetched.length = 0;
+    expect(await s.update(argv, { version: "3.0.0", ...change })).toBe("not-running");
+    expect(s.service).toEqual([]);
+    expect(s.fetched).toEqual([]);
+    expect(s.engine).toBe(engine);
+    expect(notes(s)).toEqual(notes0);
+    expect(homeFiles(s)).toEqual(files);
+    return tree0;
+  }
+
+  /** Stops the engine running now, as an engine that ended does. */
+  const down = (s: Stand) => {
+    s.held?.close();
+    s.held = undefined;
+    s.lock?.release();
+    s.lock = undefined;
+    s.engine = undefined;
+  };
+
+  for (const [state, made] of cases) {
+    it(`#312: ${state}: update and --back still refuse while no engine answers`, async () => {
+      const { s } = await made();
+      down(s);
+      const tree0 = await refusedAsBefore(s);
+      expect(tree(s.root)).toEqual(tree0);
+      expect(await refusedAsBefore(s, {}, ["--back", "--json"])).toEqual(tree0);
+    });
+  }
+
+  it("#312: still refuses while 3.0.0 holds the record closed, or is still settling", async () => {
+    const { s } = await leftBehind();
+    down(s);
+    s.heldOn = { version: "3.0.0", schema: SCHEMA_VERSION };
+    let tree0 = await refusedAsBefore(s);
+    expect(tree(s.root)).toEqual(tree0);
+    s.heldOn = undefined;
+    s.settling = "3.0.0";
+    tree0 = await refusedAsBefore(s);
+    expect(tree(s.root)).toEqual(tree0);
+  });
+
+  it("#312: still refuses an answer from another version, or one that does not say its start finished", async () => {
+    const { s } = await leftBehind();
+    const other: UpdateOptions["ask"] = () =>
+      Promise.resolve({
+        ok: true,
+        version: "2.0.0",
+        start: "start-x",
+        running: true,
+      } as ControlAnswer);
+    let tree0 = await refusedAsBefore(s, { ask: other });
+    expect(tree(s.root)).toEqual(tree0);
+    const unfinished: UpdateOptions["ask"] = () =>
+      Promise.resolve({
+        ok: true,
+        version: "3.0.0",
+        start: "start-x",
+        running: false,
+      } as ControlAnswer);
+    tree0 = await refusedAsBefore(s, { ask: unfinished });
+    expect(tree(s.root)).toEqual(tree0);
+    // An engine from before starts said whether they had finished: a process running is not a commit.
+    s.marks = false;
+    tree0 = await refusedAsBefore(s);
+    expect(tree(s.root)).toEqual(tree0);
+  });
+
+  it("#312: still refuses when an install points current elsewhere while it asks, and keeps a switch that changed", async () => {
+    const { s } = await leftBehind();
+    const ask = s.options().ask;
+    // An app at 1.0.0 sets the computer up again just as the engine answers.
+    const reAdded: UpdateOptions["ask"] = (home) => {
+      swapLink(s.root, "current", "1.0.0");
+      return ask(home);
+    };
+    offer(s, "4.0.0");
+    s.service.length = 0;
+    expect(await s.update(["--json"], { version: "3.0.0", ask: reAdded })).toBe("not-running");
+    expect(s.service).toEqual([]);
+    expect(notes(s)).toEqual({ switch: ["1.0.0", "2.0.0"], back: undefined });
+    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "3.0.0", "current", "previous"]);
+    swapLink(s.root, "current", "3.0.0");
+    // Another switch written while it asks is never removed for the one it read.
+    const rewritten: UpdateOptions["ask"] = (home) => {
+      writeSwitch({
+        from: "2.0.0",
+        to: "3.0.0",
+        kept: "1.0.0",
+        home: s.home,
+        schema: SCHEMA_VERSION,
+      });
+      return ask(home);
+    };
+    expect(await s.update(["--json"], { version: "3.0.0", ask: rewritten })).toBe("not-running");
+    expect(notes(s)).toEqual({ switch: ["2.0.0", "3.0.0"], back: undefined });
+    expect(readdirSync(s.root).sort()).toEqual(["1.0.0", "2.0.0", "3.0.0", "current", "previous"]);
   });
 });
