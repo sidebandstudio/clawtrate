@@ -3279,6 +3279,31 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
     expect(agent.started).toHaveLength(1);
   });
 
+  const EVERY_HOUR = { kind: "every", ms: 3_600_000, anchor: 0 };
+  const routineOn = async (at: { me: Peer; botId: string }, schedule: object) => {
+    const given = { botId: at.botId, name: "Morning", text: "Plan the day.", schedule };
+    const checkInId = ((await command(at.me, "checkin.create", given)).made as string[])[0]!;
+    return {
+      now: () => command(at.me, "checkin.run", { checkInId }),
+      runs: async () =>
+        ((await ask(at.me, "read", "checkin.runs", { checkInId })).value as { runs: Frame[] }).runs,
+    };
+  };
+
+  it("#2532: a routine's run that waits for its bot's machine names it until it begins there", async () => {
+    const at = await machineAndHome(scripted([{ type: "say", pieces: ["Planned."] }]));
+    const routine = await routineOn(at, EVERY_HOUR);
+    await at.drop();
+    expect(await routine.now()).toMatchObject({ ok: true });
+    const waits = { status: "sent", turn: { state: "running", waitsFor: at.machineId } };
+    expect(await routine.runs()).toMatchObject([waits]);
+    await at.back();
+    await settle(async () =>
+      expect(await routine.runs()).toMatchObject([{ status: "sent", turn: { state: "done" } }]),
+    );
+    expect((await routine.runs())[0]!.turn).not.toHaveProperty("waitsFor");
+  });
+
   it("#2532: a run whose machine goes before it is given its message waits for the machine, and runs there once it is back", async () => {
     const program = scripted(
       [{ type: "say", pieces: ["One done."] }],

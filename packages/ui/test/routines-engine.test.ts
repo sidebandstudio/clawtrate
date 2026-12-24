@@ -215,6 +215,30 @@ describe("the Routines page on the engine", () => {
     expect(list).not.toMatch(/failed/);
   });
 
+  it("#2532: a routine whose run waits for a computer that isn't connected says so, and Running now once it is", () => {
+    const waits = {
+      ...LISTED[0]!,
+      lastRunAt: Date.now() - 60_000,
+      lastStatus: "ok" as const,
+      lastTurn: "running" as const,
+      waitsFor: "laptop",
+    };
+    const machine = { id: "laptop", name: "Spare laptop", connected: false, lastSeenAt: 1 };
+    const away = view({ ...stateOf([waits]), workMachines: [machine] });
+    expect(away).toContain("Waiting for Spare laptop");
+    expect(away).not.toContain("Running now");
+    // Also for a screen reader, with a later run skipped and with a one-time one, off once sent.
+    const heard = /aria-label="Morning check[^"]*waiting for spare laptop"/;
+    const skipped = { ...waits, lastStatus: "skipped" as const, lastSkip: "away" as const };
+    const at = { ...waits.schedule, kind: "at" as const, at: new Date().toISOString() };
+    const once = { ...waits, enabled: false, nextRunAt: null, schedule: at };
+    for (const each of [waits, skipped, once])
+      expect(view({ ...stateOf([each]), workMachines: [machine] })).toMatch(heard);
+    const here = view({ ...stateOf([waits]), workMachines: [{ ...machine, connected: true }] });
+    expect(here).toContain("Running now");
+    expect(here).not.toContain("Waiting for Spare laptop");
+  });
+
   it("F-190: the routine list points to the chat waiting for you", () => {
     const waiting = {
       ...LISTED[0]!,

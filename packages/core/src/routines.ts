@@ -152,6 +152,8 @@ export type Routine = {
    * `lastStatus: "error"` with the engine's sentence.
    */
   lastTurn?: "running" | "done" | "stopped";
+  /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
+  waitsFor?: string;
   /** The task of the turn waiting for an answer, even across later skipped runs. */
   waitingSessionKey?: string;
   /** On the engine: its own bot made it, with its tool. */
@@ -248,6 +250,8 @@ export type RoutineRun = {
    */
   turn?: "running" | "done" | "stopped";
   waiting?: true;
+  /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
+  waitsFor?: string;
 };
 
 const CRON_REQUEST_RUN_ID =

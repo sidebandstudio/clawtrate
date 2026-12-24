@@ -66,6 +66,7 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
   const rows = db
     .prepare(
       `SELECT id, status, started_at, ended_at, failure_kind, failure_message,
+         CASE WHEN status = 'queued' THEN works_on END AS waits_for,
          status = 'running' AND stop_requested = 0 AND EXISTS (
            SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
          ) AS waiting,
@@ -85,6 +86,7 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
       {
         state: STATES[String(row.status)] as RunTurn["state"],
         ...(row.waiting === 1 ? { waiting: true } : {}),
+        ...(row.waits_for === null ? {} : { waitsFor: String(row.waits_for) }),
         ...(row.failure_kind === null ? {} : { failureKind: String(row.failure_kind) }),
         ...(row.failure_message === null ? {} : { failureMessage: String(row.failure_message) }),
         startedAt: number(row.started_at),

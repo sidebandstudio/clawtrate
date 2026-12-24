@@ -2,7 +2,8 @@
 // engine keeps each run's kind of skip, and the app tells them apart. And whose words a routine has.
 import { PLAN_SKIPPED, WEEK_SKIPPED } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
-import { routineOf, runOf } from "../src/commands/routines.ts";
+import type { EngineClient } from "../src/index.ts";
+import { ROUTINE_COMMANDS, routineOf, runOf } from "../src/commands/routines.ts";
 
 const checkIn = {
   id: "routine-1",
@@ -89,6 +90,30 @@ describe("#3537: why a run was skipped", () => {
     expect(runOf({ ...run, turn })).toMatchObject({ cutOff: true, error: failureMessage });
     const other = { state: "failed", failureKind: "other", failureMessage: "It failed." } as never;
     expect(runOf({ ...run, turn: other })).not.toHaveProperty("cutOff");
+  });
+
+  it("#2532: a routine's run not begun yet names the computer it waits for, until it begins", () => {
+    const turn = { state: "running", waitsFor: "laptop" } as never;
+    expect(routineOf(checkIn, turn)).toMatchObject({ lastTurn: "running", waitsFor: "laptop" });
+    expect(runOf({ ...run, turn })).toMatchObject({ turn: "running", waitsFor: "laptop" });
+    const begun = { state: "running" } as never;
+    expect(routineOf(checkIn, begun)).not.toHaveProperty("waitsFor");
+    expect(runOf({ ...run, turn: begun })).not.toHaveProperty("waitsFor");
+  });
+
+  it("#2532: a routine whose later run was skipped still says which computer the one before it waits for", async () => {
+    const reads: Record<string, unknown> = {
+      "checkin.get": { ...checkIn, lastStatus: "skipped-away" },
+      "checkin.runs": { runs: [{ ...run, turn: { state: "running", waitsFor: "laptop" } }] },
+    };
+    const client = { read: async (kind: string) => reads[kind] } as unknown as EngineClient;
+    const read = () =>
+      ROUTINE_COMMANDS.readRoutine({ type: "readRoutine", id: "routine-1" }, { client } as never);
+    const skipped = { lastStatus: "skipped", lastSkip: "away" };
+    expect(await read()).toMatchObject({ ...skipped, lastTurn: "running", waitsFor: "laptop" });
+    reads["checkin.runs"] = { runs: [{ ...run, turn: { state: "done" } }] };
+    expect(await read()).toMatchObject(skipped);
+    expect(await read()).not.toHaveProperty("lastTurn");
   });
 
   it("#5276: one skipped while its bot's plan was used up is told from both limits", () => {

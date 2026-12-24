@@ -10,7 +10,8 @@ import {
 } from "@clawtrate/core";
 import { useState } from "react";
 import { Avatar } from "../Avatar.tsx";
-import { useBridge } from "../bridge.tsx";
+import { awayWait } from "../bots/works-on-words.ts";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ChevronIcon, ClockIcon } from "../icons.tsx";
 import { useKeyedRead } from "./read.ts";
 import { runKey, runOutcome, ENGINE_RUN, viewerZone } from "./schedule.ts";
@@ -24,13 +25,16 @@ const clock = (ms: number) =>
   }).format(ms);
 
 /** How a run went, in a few words, and the tone it takes. */
-function outcomeOf(run: RoutineHistoryRun): { text: string; tone?: "warn" | "danger" } {
+function outcomeOf(
+  run: RoutineHistoryRun,
+  wait: string | undefined,
+): { text: string; tone?: "warn" | "danger" } {
   if (run.waiting) return { text: "Waiting for you", tone: "warn" };
   if (run.status !== "ok") {
     const { text, mark } = runOutcome(run, true);
     return { text, ...(mark === "failed" ? { tone: "danger" as const } : {}) };
   }
-  if (run.turn === "running") return { text: ENGINE_RUN.running };
+  if (run.turn === "running") return { text: wait ?? ENGINE_RUN.running };
   // A run's reply, as its bot began it; else how its turn ended.
   return { text: run.summary ?? ENGINE_RUN[run.turn ?? "started"] };
 }
@@ -56,6 +60,7 @@ export function History({
   onOpen: (run: RoutineHistoryRun) => void;
 }) {
   const bridge = useBridge();
+  const { workMachines } = useClawtrateState();
   const readKey = `${gateway}:${target}:${bot ?? ""}:${revision}`;
   const [first, retry] = useKeyedRead(readKey, () =>
     bridge.invoke({ type: "readRoutineHistory", botId: bot, offset: 0 }),
@@ -130,7 +135,8 @@ export function History({
           <ul className="r-rows" aria-label={`Runs, ${heading}`}>
             {runs.map((run) => {
               const owner = ownerOf(run.botId);
-              const outcome = outcomeOf(run);
+              const wait = awayWait(workMachines, run);
+              const outcome = outcomeOf(run, wait);
               const at = clock(run.runAt);
               return (
                 <li key={runKey(run.jobId, run.runId, run.runAt)}>
@@ -148,7 +154,11 @@ export function History({
                           <span className="glyph" data-state="waiting" aria-hidden="true" />
                         )}
                         {run.turn === "running" && !run.waiting && (
-                          <span className="glyph" data-state="working" aria-hidden="true" />
+                          <span
+                            className="glyph"
+                            data-state={wait ? "queued" : "working"}
+                            aria-hidden="true"
+                          />
                         )}
                         {run.name}
                       </span>
