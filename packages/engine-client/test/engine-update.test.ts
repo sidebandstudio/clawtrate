@@ -111,6 +111,17 @@ describe("checking", () => {
     }
   });
 
+  it("#5144: an update that was cut off is kept as that, and Try again sends it again", async () => {
+    const s = stand();
+    s.updates.update(false);
+    s.calls[0]!.answer({ result: "failed", reason: "cut-off" });
+    await s.settle();
+    expect(s.shown()).toEqual({ phase: "failed", reason: "failed", cutOff: true, asked: true });
+    s.updates.update(false);
+    expect(s.shown()).toEqual({ phase: "updating" });
+    expect(s.calls.map(({ kind }) => kind)).toEqual(["engine.update", "engine.update"]);
+  });
+
   it("drops a check's answer once dismissed", async () => {
     const s = stand();
     s.updates.check();

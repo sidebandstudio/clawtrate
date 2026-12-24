@@ -19,7 +19,7 @@ import {
 } from "../connections/google-api.ts";
 import type { EngineRecord } from "../record.ts";
 import type { StateView } from "../types.ts";
-import type { ConnectionCapability } from "../wire/frames.ts";
+import type { ConnectionCapability, DraftSave } from "../wire/frames.ts";
 import { allFromConnector } from "../turns/speaker.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import {
@@ -34,6 +34,7 @@ import {
   WHERE,
   within,
   wordsMay,
+  written,
 } from "./google-send.ts";
 import {
   askedIn,
@@ -491,6 +492,34 @@ interface DraftWords {
   body: string;
 }
 
+/** The draft as its card shows it and as it is saved: nothing in it that is never drawn (`written`). */
+function draftOf(from: string, input: DraftWords): DraftSave {
+  const { bcc: _none, ...draft } = written(from, input);
+  return draft;
+}
+
+/** What is wrong with a draft's own words; undefined for one that can be saved. */
+const cantSave = (input: DraftWords): string | undefined =>
+  draftMessage(draftOf(input.account, input)) === undefined
+    ? `Each address must be a plain address, such as name@example.com, with at most ${MAX_ADDRESSES} in To and Cc together.`
+    : undefined;
+
+/**
+ * The draft a call of `tool` would save, for its card, with the account it would be on by the
+ * engine's own id and address; undefined for another tool, or an account the engine doesn't know.
+ */
+export function draftAsked(
+  state: StateView,
+  tool: string,
+  input: Record<string, unknown>,
+): { draft: DraftSave; connectionId: string } | undefined {
+  if (tool !== DRAFT_TOOL) return undefined;
+  const words = input as unknown as DraftWords;
+  const found = state.connectionFor(words.account.trim());
+  const connection = found && state.connection(found.id);
+  return connection && { draft: draftOf(connection.address, words), connectionId: connection.id };
+}
+
 /** The id Gmail's answer to the draft that went under `id` is kept by: a yes or a no. */
 const answerId = (id: string) => `${id}:answer`;
 
@@ -515,8 +544,9 @@ function saveDraft(use: GoogleUse) {
    * The account the call names, and what makes two drafts of the task the same one: the account,
    * To, Cc, the subject and the text, to the character and in order.
    */
-  const wordsOf = (context: ToolContext, { account, to, cc = [], subject, body }: DraftWords) => {
-    const connection = connectionOf(context, account);
+  const wordsOf = (context: ToolContext, input: DraftWords) => {
+    const connection = connectionOf(context, input.account);
+    const { to, cc, subject, body } = draftOf(input.account, input);
     const same = [connection?.id, to, cc, subject, body];
     return { connection, same, key: JSON.stringify([context.taskId, same]) };
   };
@@ -556,7 +586,7 @@ function saveDraft(use: GoogleUse) {
       subject: z.string().max(300).describe("The subject."),
       body: z.string().max(20_000).describe("The text of the message."),
     },
-    refusal: refusedFirst(use, "draft"),
+    refusal: (input, context) => cantSave(input) ?? refusedFirst(use, "draft")(input, context),
     // While the same draft is still with Gmail nothing is known yet, so the call is asked about.
     doneBefore(input, context) {
       const { connection, same, key } = wordsOf(context, input);
@@ -568,12 +598,9 @@ function saveDraft(use: GoogleUse) {
       );
     },
     async run(input, context) {
-      const { account: address, to, cc, subject, body } = input;
-      const raw = draftMessage({ to, cc, subject, body });
-      const invalid =
-        raw === undefined
-          ? "Each address must be a plain address, such as name@example.com."
-          : undefined;
+      const { account: address, to, cc } = input;
+      const raw = draftMessage(draftOf(address, input));
+      const invalid = cantSave(input);
       const title = draftedTo([...to, ...(cc ?? [])]);
       const done = (named: string) =>
         `Saved a draft on ${named}. It is not sent. The owner can review and send it in Gmail.`;

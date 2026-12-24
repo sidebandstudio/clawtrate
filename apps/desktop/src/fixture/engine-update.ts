@@ -27,6 +27,7 @@ const SCENES = {
   current: { phase: "current", current: OLD },
   "rolled-back": { phase: "rolled-back", version: OLD },
   "no-feed": { phase: "failed", reason: "no-feed" },
+  "cut-off": { phase: "failed", reason: "failed", asked: true, cutOff: true },
   "not-available": { phase: "failed", reason: "not-available", asked: true },
   root: { phase: "failed", reason: "root" },
   "not-packaged": { phase: "failed", reason: "not-packaged" },

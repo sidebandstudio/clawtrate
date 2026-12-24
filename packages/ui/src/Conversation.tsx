@@ -194,11 +194,13 @@ import {
   contextWords,
   daysAgo,
   fullDate,
+  homeLabel,
   machineName,
   sentence,
   stampTime,
 } from "./format.ts";
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
+import { VoiceKeyLines } from "./VoiceKeyLine.tsx";
 import { ArrowDownIcon, ArrowLeftIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
 import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
@@ -1649,6 +1651,7 @@ const TranscriptView = memo(function TranscriptView({
                     {visible}
                     {keptApart(<BudgetLine bot={bot} />)}
                     <TrailingCards except={live.drawsCards} />
+                    <VoiceKeyLines taskId={task.key} />
                     {Array.isArray(live.foot) ? live.foot.map(keptApart) : live.foot}
                     {teamView ? (
                       <TeamBand current={liveOptions.current} onReview={live.onReview} />
@@ -2732,9 +2735,10 @@ export function Conversation({
     const from = `${draftScope ?? ""}|${standIn}`;
     if (drawn.carried && draftHome(from) !== from) holdFiles(from, 0);
   }, [drawn.carried, draftScope, standIn]);
-  const onHome = useClawtrateSelector((state) =>
-    namesHomes(state.botHomes) ? state.botHomes?.find((home) => home.current)?.name : undefined,
-  );
+  const onHome = useClawtrateSelector((state) => {
+    const home = namesHomes(state.botHomes) && state.botHomes?.find((each) => each.current);
+    return home ? homeLabel(home) : undefined;
+  });
   // The team of a team's chat: absent for any other task, and once the team is removed.
   const botTeams = useClawtrateSelector((state) => state.botTeams);
   const team = botTeams?.find((each) => each.id === task?.teamChat?.teamId);

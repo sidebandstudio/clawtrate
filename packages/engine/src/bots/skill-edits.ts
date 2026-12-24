@@ -99,7 +99,12 @@ export function removeSkill(root: string, id: string, name: string, at: number):
   return `${name}-${Math.floor(at)}`;
 }
 
-const ARCHIVED = /^(.+)-(\d+)$/;
+/** A folder of the archive a removed skill is in: its name, and when it went there. */
+export const ARCHIVED = /^(.+)-(\d+)$/;
+
+/** The command that records that the archive's folder `archived` is a skill removed whole. */
+export const removalId = (botId: string, archived: string): string =>
+  `skill-removed:${botId}:${archived}`;
 
 /**
  * Puts the folder `archive/skills/<archived>` back as `skills/<name>`, and links it again. Refused

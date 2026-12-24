@@ -4,7 +4,7 @@
   - heading "studio" [level=3]
   - text: Setup code It was removed there, or went unused for 30 days. To use it again, paste a new setup code. Not connected
   - button "Paste a setup code"
-  - button "Remove studio from This Mac…"
+  - button "Remove studio from this Mac…"
   - status: That code was for office, so office was added. studio still isn't connected.
   - status: Not connected
 - status

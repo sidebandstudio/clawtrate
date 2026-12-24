@@ -1,0 +1,45 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "People"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "People":
+  - heading "People" [level=3]
+  - button "Invite someone": Invite someone They can use your bots, with their own code.
+  - status
+- status
+- dialog "Which of these are yours?":
+  - heading "Which of these are yours?" [level=2]
+  - button "Close"
+  - heading "Routines" [level=3]
+  - button "Select all"
+  - paragraph: The rest keep running, without your connected accounts.
+  - checkbox "Check the disks Otto · Every hour"
+  - text: Check the disks Otto · Every hour
+  - checkbox "Tidy the logs Otto · Every 30 minutes"
+  - text: Tidy the logs Otto · Every 30 minutes You can claim the rest later.
+  - button "None are mine"

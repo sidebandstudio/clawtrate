@@ -6,10 +6,11 @@ import {
   type AgentLook,
   type ScriptStep,
 } from "@clawtrate/agents";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { z } from "zod";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   APP_SETTING_WORDS,
@@ -18,10 +19,15 @@ import {
   appValueOf,
   checkedAppAnswer,
   createAppRequests,
+  KEY_LIMIT_MS,
   type AppCarrier,
 } from "../src/app-settings.ts";
 import { ENGINE_PROTOCOL, startEngine, type EngineRecord } from "../src/index.ts";
-import { APP_SETTINGS_TOOL_WORDS as W } from "../src/tools/app-settings.ts";
+import {
+  APP_SETTINGS_TOOL_WORDS as W,
+  APP_SETTINGS_TOOLS,
+  OPEN_VOICE_WORDS as V,
+} from "../src/tools/app-settings.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { addDevice, addPerson, testRecord } from "./helpers.ts";
 import { connect, manualClock, markOwn, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -113,12 +119,13 @@ async function engineWith(
       };
     },
   };
+  const clock = manualClock();
   const engine = await startEngine({
     home,
     env: {},
     ownerSecret: SECRET,
     agents: new Map(KNOWN_AGENTS.map((kind) => [kind, adapter] as const)),
-    clock: manualClock(),
+    clock,
     computer: { host: "Studio.local", os: "darwin", arch: "arm64" },
     // The owner removes someone from the team.
     people: true,
@@ -154,7 +161,7 @@ async function engineWith(
   };
   const over = ({ status }: Frame) => status !== "running" && status !== "queued";
   return {
-    ...{ engine, app, botId, taskId, plays, shownTo },
+    ...{ engine, app, botId, taskId, plays, shownTo, clock, home },
     /** Turns wait until what it returns is called. */
     hold() {
       let go = () => {};
@@ -699,6 +706,153 @@ describe("#3873: a bot changes the notifications of the app the person writes fr
   });
 });
 
+describe("#3873: a bot sets and looks for updates of the app the person writes from", () => {
+  const STABLE = { value: "stable", name: "Stable" };
+  const BETA = { value: "beta", name: "Beta" };
+  const update = (input: Frame = {}) => [tool("update", "check_app_update", input)];
+
+  it("#3873: its channel has its own words and Undo, and back on Stable the bot says which Beta keeps running", async () => {
+    const e = await engineWith({ [DARK]: [] });
+    await carries(e.app);
+    const beta = "Beta \u00b7 1.4.0";
+    type Case = [Frame, { from: Frame; to: Frame; stays?: string }, string, string];
+    const cases: Case[] = [
+      [
+        { setting: "update_channel", value: "beta" },
+        { from: STABLE, to: BETA },
+        "Ada set updates to Beta on Studio.",
+        "Updates are set to Stable again on Studio.",
+      ],
+      [
+        { setting: "update_channel", value: "stable" },
+        { from: BETA, to: STABLE, stays: beta },
+        "Ada set updates to Stable on Studio.",
+        "Updates are set to Beta again on Studio.",
+      ],
+    ];
+    for (const [n, [input, { stays, ...change }, said, undone]] of cases.entries()) {
+      e.plays[DARK] = [tool("change", "change_app_setting", input)];
+      await e.say(DARK);
+      await answers(e.app, { set: { ...change, ...(stays && { stays }) } });
+      const more = stays === undefined ? "" : ` ${W.staysBeta(stays, "Studio")}`;
+      expect(await e.said(n + 1)).toBe(`${W.done(said)}${more}`);
+      const line = (await e.lines()).at(-1)!;
+      expect(line.text).toBe(said);
+      const { result } = await undoWith(e.app, e.app, line, {
+        set: { from: change.to, to: change.from },
+      });
+      expect(result).toMatchObject({ ok: true });
+      expect(changeOf((await e.lines()).at(-1)!).undoneText).toBe(undone);
+    }
+  });
+
+  it("#3873: downloading in the background and installing while idle are no settings of the tool, and it says whose they are", async () => {
+    const [, change] = APP_SETTINGS_TOOLS;
+    expect(change.description).toContain(
+      '"Only the person changes this, in Settings › Updates there."',
+    );
+    const taken = z.object(change.input);
+    expect(taken.safeParse({ setting: "update_channel", value: "beta" }).success).toBe(true);
+    for (const setting of ["background_download", "idle_install"]) {
+      expect(taken.safeParse({ setting, value: "off" }).success, setting).toBe(false);
+      expect(Object.keys(APP_SETTINGS)).not.toContain(setting);
+    }
+    // And a copy that offers one channel says it doesn't show the choice.
+    const e = await engineWith({
+      [DARK]: [tool("beta", "change_app_setting", { setting: "update_channel", value: "beta" })],
+    });
+    await carries(e.app);
+    await e.say(DARK);
+    await answers(e.app, { refused: "not-here" });
+    expect(await e.said(1)).toBe(W.notHere("Studio"));
+    expect(await e.lines()).toEqual([]);
+  });
+
+  it("#3873: a check only tells the bot what there is, and a ready one is the person's to restart to", async () => {
+    const e = await engineWith({ [READ]: update() });
+    await carries(e.app);
+    const [version, d] = ["1.4.0", "Studio"];
+    const ends: [Frame, string][] = [
+      [{ state: "none", version }, W.newest(version, d)],
+      [{ state: "offered", version }, W.offered(version, d)],
+      [{ state: "downloading", version }, W.downloading(version, d)],
+      [{ state: "ready", version }, W.ready(version, d)],
+      [
+        { state: "ready", version, byItself: true },
+        "Clawtrate 1.4.0 is ready on Studio. It installs by itself once that Mac is idle. " +
+          "The person can also restart sooner in Settings › Updates there.",
+      ],
+      [{ state: "failed" }, W.updateFailed(d)],
+      [{ state: "busy" }, W.updateBusy(d)],
+    ];
+    for (const [n, [answer, said]] of ends.entries()) {
+      await e.say(READ);
+      const request = await answers(e.app, { update: answer });
+      expect(request).toEqual({
+        ...{ t: "app-settings.request", requestId: expect.any(String), do: "check" },
+      });
+      expect(await e.said(n + 1)).toBe(said);
+    }
+    const { messages } = await e.shownTo(e.app);
+    expect((messages as Frame[]).filter(({ role }) => role === "system")).toEqual([]);
+  });
+
+  it("#3873: a download it began has its line, with no Undo, and one that was going already has none", async () => {
+    const e = await engineWith({ [DARK]: update({ download: true }) });
+    await carries(e.app);
+    const lines = async () =>
+      ((await e.shownTo(e.app)).messages as Frame[]).filter(({ role }) => role === "system");
+    await e.say(DARK);
+    const going = { state: "downloading", version: "1.4.0" };
+    expect(await answers(e.app, { update: going })).toMatchObject({ do: "download" });
+    expect(await e.said(1)).toBe(W.downloading("1.4.0", "Studio"));
+    expect(await lines()).toEqual([]);
+    await e.say(DARK);
+    await answers(e.app, { update: { ...going, started: true } });
+    const said = "Ada started downloading Clawtrate 1.4.0 on Studio.";
+    expect(await e.said(2)).toBe(W.started(said));
+    expect((await lines()).map(({ text, change }) => [text, change])).toEqual([[said, undefined]]);
+    await e.say(DARK);
+    await answers(e.app, { update: { ...going, started: true, byItself: true } });
+    expect(await e.said(3)).toBe(
+      `${said} The task shows a line saying so. Once it is downloaded, it installs by itself once ` +
+        "that Mac is idle. The person can also restart sooner in Settings › Updates there. " +
+        "Nothing tells you when it is ready.",
+    );
+    await e.say(DARK);
+    await answers(e.app, { update: { state: "offered", version: "1.4.0" } });
+    expect(await e.said(4)).toBe(W.cantDownload("1.4.0", "Studio"));
+  });
+
+  it("#3873: an app that doesn't carry its updates is an older one, and is asked nothing", async () => {
+    const e = await engineWith({ [READ]: update() });
+    await carries(e.app, ["appearance"]);
+    await e.say(READ);
+    expect(await e.said(1)).toBe(W.older("Studio", "Settings › Updates"));
+    expect(askedEver(e.app)).toBe(false);
+  });
+
+  it("#3873: an answer about an update is taken only whole, and a check never says it began a download", () => {
+    const check = { do: "check" } as const;
+    const update = { state: "downloading", version: "1.4.0", started: true };
+    expect(checkedAppAnswer({ do: "download" }, { update })).toEqual({ update });
+    expect(checkedAppAnswer(check, { update })).toEqual({
+      update: { state: "downloading", version: "1.4.0" },
+    });
+    const ready = { state: "ready", version: "1.4.0", byItself: true };
+    expect(checkedAppAnswer(check, { update: ready })).toEqual({ update: ready });
+    for (const bad of [
+      { update: { state: "ready" } },
+      { update: { state: "installed", version: "1.4.0" } },
+      { update: { state: "busy", why: "x" } },
+      { update, more: 1 },
+      { settings: [] },
+      {},
+    ])
+      expect(checkedAppAnswer(check, bad), JSON.stringify(bad)).toBeUndefined();
+  });
+});
+
 describe("#3873: whose words may change a device", () => {
   it("#3873: a task the bot started itself changes nothing and asks no app", async () => {
     const e = await engineWith({
@@ -978,7 +1132,7 @@ describe("#3873: what the engine takes from an app", () => {
   });
 
   it("#3873: a request ends as its app's connection goes, and none waits for an app to open", async () => {
-    const requests = createAppRequests();
+    const requests = createAppRequests(() => () => {});
     requests.knows(() => ({ name: "Studio", phone: false, open: false }));
     const asked = { do: "set", setting: "appearance", value: "dark" } as const;
     expect(await requests.ask("app-1", asked)).toEqual({ kind: "closed" });
@@ -993,5 +1147,220 @@ describe("#3873: what the engine takes from an app", () => {
     expect(sent).toHaveLength(1);
     leave();
     expect(await waiting).toEqual({ kind: "gone" });
+  });
+});
+
+describe("#5132: a bot has the app show the way to the page for a speech service's key", () => {
+  const ASK = "Dictate with my own OpenAI";
+  const openPage = (service = "openai") => tool("page", "open_voice_settings", { service });
+  /** Made up. No service gave it out. */
+  const KEY = "made-up-KEY-0123456789-abcdef";
+  const carriesKey = (peer: Peer) => carries(peer, [...ALL, "speech_key"]);
+  const key = (result: string, microphone = true) => ({ key: { result, microphone } });
+
+  it("#5132: the app is asked for the page in that chat, and each end has its words, with no line in the record", async () => {
+    const e = await engineWith({ [ASK]: [openPage()] });
+    await carriesKey(e.app);
+    const ends = {
+      works: "Your OpenAI key works. Dictation uses it now.",
+      refused: "OpenAI refused the key. Paste another one on the same page.",
+      unchecked: "The key is saved, but Clawtrate couldn't check it with OpenAI.",
+      "no-credit": "Your OpenAI account is out of credit or over its limit. Check it with OpenAI.",
+      "not-allowed": "OpenAI didn't allow this request. Check what this key may do with OpenAI.",
+      kept: "Dictation uses the OpenAI key you saved earlier.",
+      "in-use":
+        "Dictation uses the OpenAI key you saved earlier. To replace it, open Settings › Voice.",
+      closed: "The page was closed before a key was added.",
+      later: "No key was added yet. You can add one any time in Settings › Voice.",
+    };
+    for (const [n, [result, said]] of Object.entries(ends).entries()) {
+      await e.say(ASK);
+      const request = await answers(e.app, key(result));
+      expect(request).toEqual({
+        ...{ t: "app-settings.request", requestId: expect.any(String) },
+        ...{ do: "open", setting: "speech_key", value: "openai", of: e.taskId },
+      });
+      const again = result === "refused" ? ` ${V.again}` : "";
+      expect(await e.said(n + 1)).toBe(`Tell the person: "${said}"${again}`);
+    }
+    e.plays[ASK] = [openPage("elevenlabs")];
+    await e.say(ASK);
+    expect(await answers(e.app, key("works"))).toMatchObject({ value: "elevenlabs" });
+    expect(await e.said(10)).toContain("Your ElevenLabs key works.");
+    const { messages, requests } = await e.shownTo(e.app);
+    expect((messages as Frame[]).filter(({ role }) => role === "system")).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
+  it("#5132: an answer with anything beside its word is dropped whole, and no part of it is kept or told", async () => {
+    const e = await engineWith({ [ASK]: [openPage()] });
+    await carriesKey(e.app);
+    const bad: Frame[] = [
+      { key: { result: KEY, microphone: true } },
+      { key: { result: "works", microphone: KEY } },
+      { key: { result: "works", microphone: true, key: KEY } },
+      { ...key("works"), note: KEY },
+      { refused: KEY },
+      { refused: "not-here", choices: [KEY] },
+      { set: { from: { value: KEY, name: KEY }, to: { value: KEY, name: KEY } } },
+      { settings: [{ setting: "theme", name: KEY }] },
+    ];
+    for (const [n, answer] of bad.entries()) {
+      expect(checkedAppAnswer({ do: "open", setting: "speech_key" }, answer)).toBeUndefined();
+      await e.say(ASK);
+      await answers(e.app, answer);
+      expect(await e.said(n + 1)).toBe(V.gone("Studio"));
+    }
+    const shown = JSON.stringify(await e.shownTo(e.app));
+    await e.engine.close();
+    const parts = Array.from({ length: KEY.length - 5 }, (_, at) => KEY.slice(at, at + 6));
+    const kept = readdirSync(e.home, { recursive: true, withFileTypes: true })
+      .filter((each) => each.isFile())
+      .map((each) => readFileSync(join(each.parentPath, each.name), "latin1"));
+    expect(kept.length).toBeGreaterThan(0);
+    for (const text of [shown, ...kept])
+      expect(parts.filter((part) => text.includes(part))).toEqual([]);
+  });
+
+  it("#5132: with no key in ten minutes the bot says so, and hears of none that comes later", async () => {
+    const e = await engineWith({ [ASK]: [openPage()] });
+    await carriesKey(e.app);
+    await e.say(ASK);
+    const { requestId } = await requestOf(e.app);
+    e.clock.advance(KEY_LIMIT_MS - 1);
+    expect((await e.shownTo(e.app)).turns).toMatchObject([{ status: "running" }]);
+    e.clock.advance(1);
+    expect(await e.said(1)).toBe(
+      'Tell the person: "No key was added yet. You can add one any time in Settings › Voice."',
+    );
+    const late = { requestId, answer: key("works") };
+    expect(await send(e.app, "call", "app-settings.answer", late)).toMatchObject({ ok: false });
+    expect((await e.shownTo(e.app)).turns).toMatchObject([{ status: "finished" }]);
+  });
+
+  it("#5132: with Show microphone off, a key that dictation can use comes with how to get its button, and no other end does", async () => {
+    const e = await engineWith({ [ASK]: [openPage()] });
+    await carriesKey(e.app);
+    const more = "To get the Dictate button beside Send, turn on Show microphone";
+    const where: Record<string, string> = {
+      works: "on the same page",
+      kept: "on the same page",
+      "in-use": "in Settings › Voice",
+    };
+    const all = [
+      "works",
+      "kept",
+      "in-use",
+      "refused",
+      "unchecked",
+      "no-credit",
+      "not-allowed",
+      "closed",
+      "later",
+    ];
+    for (const [n, result] of all.entries()) {
+      await e.say(ASK);
+      await answers(e.app, key(result, false));
+      const said = String(await e.said(n + 1));
+      if (where[result]) expect(said).toContain(` ${more} ${where[result]}."`);
+      else expect(said, result).not.toContain("Show microphone");
+    }
+  });
+
+  it("#5132: a Stop, or something new from the person, ends the bot's wait", async () => {
+    const e = await engineWith({ [ASK]: [openPage()] });
+    await carriesKey(e.app);
+    await e.say(ASK);
+    const first = await requestOf(e.app);
+    await e.say("Never mind");
+    expect(await e.said(1)).toContain(V.wrote);
+    const over = { requestId: first.requestId, answer: key("works") };
+    expect(await send(e.app, "call", "app-settings.answer", over)).toMatchObject({ ok: false });
+
+    await e.say(ASK);
+    await requestOf(e.app);
+    const { turns } = await e.shownTo(e.app);
+    const { id: turnId } = (turns as Frame[]).find(({ status }) => status === "running")!;
+    await send(e.app, "command", "turn.stop", { turnId });
+    await e.said(2);
+    expect((await e.shownTo(e.app)).turns).toMatchObject([
+      { status: "finished" },
+      { status: "stopped" },
+    ]);
+  });
+
+  it("#5132: two chats that ask at once are two requests, each answered for itself", async () => {
+    const e = await engineWith({ [ASK]: [openPage()] });
+    await carriesKey(e.app);
+    const { botId } = e;
+    const other = madeBy(await send(e.app, "command", "task.create", { botId, title: "Two" }));
+    await e.say(ASK);
+    const one = await requestOf(e.app);
+    await e.say(ASK, e.app, other);
+    const two = await requestOf(e.app);
+    expect([one.of, two.of]).toEqual([e.taskId, other]);
+    const answer = (of: Frame, result: string) =>
+      send(e.app, "call", "app-settings.answer", { requestId: of.requestId, answer: key(result) });
+    expect(await answer(two, "closed")).toMatchObject({ ok: true });
+    expect(await e.said(1, other)).toContain("The page was closed");
+    expect((await e.shownTo(e.app)).turns).toMatchObject([{ status: "running" }]);
+    expect(await answer(one, "works")).toMatchObject({ ok: true });
+    expect(await e.said(1)).toContain("Your OpenAI key works.");
+  });
+
+  it("#5132: an app that closes while the bot waits leaves it unknown, and one that opens later is asked nothing", async () => {
+    const e = await engineWith({ [ASK]: [openPage()] });
+    const { device, credential } = await e.pairDevice();
+    await carriesKey(device);
+    await e.say(ASK, device);
+    await requestOf(device);
+    device.socket.close();
+    expect(await e.said(1)).toBe(V.gone("Laptop"));
+    const again = await e.welcomed(credential);
+    await carriesKey(again);
+    await e.shownTo(again);
+    expect(askedEver(again)).toBe(false);
+  });
+
+  it("#5132: an iPhone, an older app and a computer that keeps no key each have their words, and show nothing", async () => {
+    const e = await engineWith({ [ASK]: [openPage()] });
+    await carries(e.app);
+    await e.say(ASK);
+    expect(await e.said(1)).toBe(W.older("Studio", "Settings › Voice"));
+    const { device } = await e.pairDevice("iPhone");
+    await carriesKey(device);
+    await e.say(ASK, device);
+    expect(await e.said(2)).toBe(
+      'Tell the person: "That key is kept on your Mac. Ask again in Clawtrate there."',
+    );
+    expect([askedEver(e.app), askedEver(device)]).toEqual([false, false]);
+    const { device: pc } = await e.pairDevice("Desk PC");
+    await carriesKey(pc);
+    await e.say(ASK, pc);
+    await answers(pc, { refused: "not-here" });
+    expect(await e.said(3)).toBe(
+      `Tell the person: "Clawtrate can't use a speech service on this computer."`,
+    );
+  });
+
+  it("#5132: only the person's own words start it: a task the bot started itself asks no app", async () => {
+    const e = await engineWith({
+      "Start one": [
+        tool("start", "start_task", { title: "Later", message: ASK, handoff: "background" }),
+      ],
+      [ASK]: [openPage()],
+    });
+    await carriesKey(e.app);
+    await e.say("Start one");
+    await e.said(1);
+    e.app.send({ t: "follow", stream: "shell" });
+    const { tasks } = await until(e.app, (frame) => frame.t === "shell");
+    const started = (tasks as Frame[]).find(({ title }) => title === "Later")!;
+    await e.shownTo(
+      e.app,
+      ({ messages }) => (messages as Frame[]).some(({ text }) => text === W.notAsked),
+      String(started.id),
+    );
+    expect(askedEver(e.app)).toBe(false);
   });
 });

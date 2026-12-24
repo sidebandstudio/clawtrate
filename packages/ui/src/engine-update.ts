@@ -162,7 +162,9 @@ export function engineCard(
         const { why, retry } = FAILURES[update.reason];
         return {
           title: "Couldn't update the engine.",
-          line: why(on, On),
+          line: update.cutOff
+            ? `The update on ${on} was cut off. Try again to finish it.`
+            : why(on, On),
           actions: retry ? [TRY_AGAIN] : [],
         };
       }

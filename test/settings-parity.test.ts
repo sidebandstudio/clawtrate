@@ -13,6 +13,7 @@ import { isOtherComputerCommand } from "../apps/desktop/src/main/other-computer-
 import { isPhoneWifiCommand } from "../apps/desktop/src/main/phone-wifi-commands.ts";
 import { isOwnMarkCommand } from "../apps/desktop/src/main/own-mark-commands.ts";
 import { isPairedDeviceCommand } from "../apps/desktop/src/main/paired-device-commands.ts";
+import { isPersonCodeCommand } from "../apps/desktop/src/main/person-code-commands.ts";
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import { ANSWERED } from "../packages/engine-client/src/session.ts";
 import { rememberTool, replaceMemoryTool } from "../packages/engine/src/tools/memory.ts";
@@ -27,6 +28,8 @@ import { SETTING_CHANGE_TOOLS } from "../packages/engine/src/tools/change-settin
 import { DEVICE_TOOLS } from "../packages/engine/src/tools/devices.ts";
 import { installAgent } from "../packages/engine/src/tools/install-agent.ts";
 import { COMPUTERS_TOOLS } from "../packages/engine/src/tools/remove-computer.ts";
+import { removeOwnSkill } from "../packages/engine/src/tools/remove-skill.ts";
+import { renameBot } from "../packages/engine/src/tools/rename-bot.ts";
 import { TOOLS } from "../packages/engine/src/tools/server.ts";
 import { signInAgent } from "../packages/engine/src/tools/sign-in.ts";
 import { UPDATE_TOOLS } from "../packages/engine/src/tools/update-clawtrate.ts";
@@ -41,6 +44,8 @@ const SETTINGS_TOOLS = [
   setJob,
   setInstructions,
   setAsking,
+  renameBot,
+  removeOwnSkill,
   setMacAccess,
   setMacLevel,
   ...RUN_SETTING_TOOLS,
@@ -85,17 +90,22 @@ const OTHER_SCREENS = ["Messages.tsx", "TaskModel.tsx", "RailActions.tsx", "Thre
 
 // How many actions still wait for a tool. A change that gives one its tool lowers this number in
 // the same commit; an action put on the list instead of given a tool fails here.
-const NOT_YET = 26;
+const NOT_YET = 20;
 
 interface Parity {
   // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only
   // the person turns it off; `set_fast_mode` turns fast mode off, and only the person turns it on;
   // `set_run_limit` lowers the daily run limit, and only the person raises it or turns it off, as
   // `set_week_limit` does the weekly one; `set_mac_level` puts it on View only at once, and asks the
-  // person for more, as `set_mac_access` does for whether it asks before it uses the Mac; `delete_bot` always keeps the bot's folder; `ask_again` takes an action off what it does without asking, and never adds one.
+  // person for more, as `set_mac_access` does for whether it asks before it uses the Mac; `delete_bot` always keeps the bot's folder; `ask_again` takes an action off what it does without asking, and never adds one; `ask_before_each_use` adds to what it asks about before each use, and never takes one off.
   readonly tools: Readonly<Record<string, string>>;
   /** The actions the Mac app carries out itself when a bot's tool asks it (#3873), and that tool. */
   readonly hostTools: Readonly<Record<string, string>>;
+  /**
+   * What a bot does by writing a file of its own folder, which the engine finds as the turn ends and
+   * says in a line with Undo: a skill of its own, made or changed.
+   */
+  readonly files: readonly string[];
   readonly notYet: readonly string[];
   readonly reads: readonly string[];
   readonly person: readonly string[];
@@ -115,6 +125,7 @@ const parity = JSON.parse(readFileSync(join(ROOT, LIST), "utf8")) as Parity;
 const LISTED = [
   ...Object.keys(parity.tools),
   ...Object.keys(parity.hostTools),
+  ...parity.files,
   ...parity.notYet,
   ...parity.reads,
   ...parity.person,
@@ -345,7 +356,7 @@ const DEVICE = [
 // listens and speaks with, and what macOS has given the app, which only the person changes there.
 const NOT_SETTINGS = ["callSpeech", "info", "macPermissions", "voice"];
 // How many device changes still wait for a tool, as `NOT_YET` counts the bridge's.
-const DEVICE_NOT_YET = 6;
+const DEVICE_NOT_YET = 0;
 
 /** The parts of the host the bridge carries as values, not as functions (`ClawtrateBridge`). */
 function bridgeParts(): string[] {
@@ -442,6 +453,11 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
     expect(sorted(new Set(Object.values(parity.hostTools)))).toEqual(sorted(computers));
   });
 
+  it("#3873: what a bot does by writing a file of its own is a save the engine answers, in the bot's own folder", () => {
+    expect(parity.files).toEqual(["addBotSkill", "saveBotSkill"]);
+    for (const action of parity.files) expect(action in ANSWERED, action).toBe(true);
+  });
+
   it("#4093: only actions the engine doesn't answer are listed as the gateway's", () => {
     for (const action of parity.gateway) expect(action in ANSWERED, action).toBe(false);
     // The desktop app makes a person's change of a paired device itself, with the engine's own calls,
@@ -479,8 +495,11 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
       "ownMarkTerminal",
       "pairedDeviceMark",
     ]);
+    // A code for a person: whoever invites someone gives it to them, never a bot.
+    const invites = parity.person.filter(is(isPersonCodeCommand));
+    expect(invites).toEqual(["personCode"]);
     for (const action of parity.person) {
-      if ([...computers, ...keys, ...marks].includes(action)) continue;
+      if ([...computers, ...keys, ...marks, ...invites].includes(action)) continue;
       expect(
         action in ANSWERED || is(isBackgroundEngineCommand)(action) || is(isGoogleCommand)(action),
         action,

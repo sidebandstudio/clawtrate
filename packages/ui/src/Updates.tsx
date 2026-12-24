@@ -2,6 +2,7 @@ import {
   gatewayStamp,
   repairFor,
   sameStamp,
+  UPDATE_TRACK_NAMES,
   type DesktopUpdateSnapshot,
   type GatewayStamp,
   type UpdateInspectionFailure,
@@ -38,7 +39,7 @@ import "./styles/updates.css";
 const megabytes = (bytes: number, round: (tenths: number) => number) =>
   `${(round((bytes * 10) / 1_048_576) / 10).toFixed(1)} MB`;
 
-const names = { stable: "Stable", nightly: "Beta" };
+const names = UPDATE_TRACK_NAMES;
 const capabilities = {
   "development-build": "A development build. It doesn't update itself.",
   "not-configured": "This copy can't check for updates: no update source is set up for it.",

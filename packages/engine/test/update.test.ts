@@ -2083,7 +2083,8 @@ describe("an update ended after it put the new version in use, before the restar
   async function cutOff(s: Stand) {
     await new Promise<void>((resolve) => {
       const starter: Stand["starter"] = () => (resolve(), new Promise(() => {}));
-      void s.update(["--json"], { service: { unitFolder: s.unitFolder, uid: 501, starter } });
+      const service = { unitFolder: s.unitFolder, uid: 501, starter };
+      void s.update(["--home", s.home, "--json"], { service });
     });
     s.revive();
     expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
@@ -2175,6 +2176,22 @@ describe("an update ended after it put the new version in use, before the restar
     expect(await s.update(["--home", s.home, "--json"], { ask: installs })).toBe("busy");
     expect(readlinkSync(join(s.root, "current"))).toBe("3.0.0");
     expect([s.engine, restarts(s)]).toEqual(["1.0.0", 0]);
+  });
+
+  it("#5144: such an end is told as cut off, and a file that can't be changed is still told as that", async () => {
+    const s = await ended();
+    expect(outcomeOf(s.printed())).toEqual({ result: "failed", reason: "cut-off" });
+    const t = stand();
+    await installService(t);
+    serve(t, systemPackage("2.0.0"));
+    // Something of another's where `previous` goes: that link can't be changed.
+    mkdirSync(join(t.root, "previous", "theirs"), { recursive: true });
+    const refused = await t.update(["--home", t.home, "--json"]);
+    // As the program writes a refusal.
+    expect(outcomeOf(`${t.printed()}{"refused":"${refused}"}\n`)).toEqual({
+      result: "failed",
+      reason: "failed",
+    });
   });
 
   it("#5119: with no update to finish, both say that version runs at the engine's next start", async () => {

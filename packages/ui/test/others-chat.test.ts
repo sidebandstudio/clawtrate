@@ -13,7 +13,9 @@ import {
   type EngineLine,
   type HostInfo,
   type MemoryEntry,
+  type MessageReaction,
   type OwnMark,
+  type PersonShown,
   type Routine,
   type RoutineBrief,
   type Task,
@@ -34,8 +36,10 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, OpenTaskContext, type CardEnv } from "../src/cards/context.tsx";
 import { Conversation } from "../src/Conversation.tsx";
 import { EngineMemory } from "../src/memory/EngineMemory.tsx";
+import { reactionName } from "../src/message-words.ts";
 import { OthersChat } from "../src/OthersChat.tsx";
 import { OpenSettings } from "../src/settings-close.ts";
+import { taskMenuItems } from "../src/task-menu.ts";
 import { TEAM_CHAT_WORDS } from "../src/TeamChat.tsx";
 import { useEngineMachines } from "../src/setup/MachinesSection.tsx";
 
@@ -390,6 +394,82 @@ describe("another person's chat on a shared engine", () => {
     const html = drawn({ cantWrite: true, whose: { name: "Sam" } }, { canOperate: false });
     expect(html).toContain("Read-only.");
     expect(html).not.toContain(NEW_CHAT);
+  });
+
+  /** The chat with a report that has these reactions, and its badges alone. */
+  const badges = (
+    reactions: MessageReaction[],
+    more: Partial<Task> = {},
+    on: Partial<ConnectionState> = {},
+  ): string => {
+    const [item] = transcript.items;
+    const blocks = [{ kind: "text" as const, text: "The roses are in.", messageId: "m1" }];
+    const items = [{ ...item!, messageId: "m1", blocks }];
+    const html = drawn(more, on, { items, reactions: { m1: reactions } });
+    return /<div class="reactions".*?<\/div>/.exec(html)![0];
+  };
+
+  it("#3617: with one person on the engine a message's reactions are drawn as they were", () => {
+    const own = [
+      { emoji: "👍", count: 1, mine: true },
+      { emoji: "🎉", count: 2, mine: false },
+    ];
+    expect(badges(own)).toBe(
+      [
+        '<div class="reactions" data-side="bot" data-testid="reactions" role="group" aria-label="Reactions">',
+        '<button type="button" class="reaction" aria-pressed="true" aria-label="👍 1 reaction, yours among them. Remove yours" title="👍 1 reaction, yours among them. Remove yours" tabindex="-1" data-testid="reaction"><span aria-hidden="true">👍</span><span aria-hidden="true">1</span></button>',
+        '<button type="button" class="reaction" aria-pressed="false" aria-label="🎉 2 reactions. Add yours" title="🎉 2 reactions. Add yours" tabindex="-1" data-testid="reaction"><span aria-hidden="true">🎉</span><span aria-hidden="true">2</span></button>',
+        "</div>",
+      ].join(""),
+    );
+  });
+
+  it("#3617: with a team a reaction says who gave it, to a screen reader the same as on pointing at it", () => {
+    const sam = { name: "Sam" };
+    const html = badges([{ emoji: "👍", count: 2, mine: true, others: [sam] }]);
+    const words = "👍 Sam and you. Remove yours";
+    expect(html).toContain(`<button type="button" class="reaction" aria-pressed="true"`);
+    expect(html).toContain(`aria-label="${words}"`);
+    expect(html).toContain(`<span class="reaction-tip" aria-hidden="true">${words}</span>`);
+    expect(html).toContain(`<span aria-hidden="true">2</span>`);
+    expect(html).not.toContain("title=");
+  });
+
+  it("#3617: a device nobody marked is offered no React and no Mark as read or unread, and still says who reacted", () => {
+    const sams = [{ emoji: "👍", count: 1, mine: false, others: [{ name: "Sam" }] }];
+    const theirs = badges(sams, { cantWrite: true, whose: { name: "Sam" } });
+    expect(theirs).toContain('aria-label="👍 Sam. Add yours"');
+    const nobody = { onlyReads: true } as const;
+    const nobodys = badges(sams, { cantWrite: true }, nobody);
+    expect(nobodys).not.toContain("<button");
+    expect(nobodys).toContain('aria-label="👍 Sam"');
+    // The keyboard comes to who gave it, and to nothing that says no more than it shows.
+    expect(nobodys).toContain('tabindex="-1"');
+    const mine = [{ emoji: "👍", count: 1, mine: true }];
+    expect(badges(mine, { cantWrite: true }, nobody)).not.toContain("tabindex");
+    // Nor in a chat that is open but not listed, such as an archived one.
+    expect(badges(sams, {}, nobody)).not.toContain("<button");
+    expect(taskMenuItems({ cantWrite: true, whose: { name: "Sam" } }, true)).toContain("mark");
+    expect(taskMenuItems({ cantWrite: true }, true)).not.toContain("mark");
+    expect(taskMenuItems({}, true)).toContain("mark");
+  });
+
+  it("#3617: a reaction names up to three people, then two and how many more, with oneself among them", () => {
+    const [sam, ana, kit] = ["Sam", "Ana", "Kit"].map((name) => ({ name }));
+    const says = (count: number, others: PersonShown[], mine = false) =>
+      reactionName({ emoji: "👍", count, mine, others }, true);
+    expect(says(1, [sam!])).toBe("👍 Sam. Add yours");
+    expect(says(2, [sam!], true)).toBe("👍 Sam and you. Remove yours");
+    expect(says(3, [sam!, ana!, kit!])).toBe("👍 Sam, Ana and Kit. Add yours");
+    expect(says(3, [sam!, ana!], true)).toBe("👍 Sam, Ana and you. Remove yours");
+    expect(says(4, [sam!, ana!, kit!])).toBe("👍 Sam, Ana and 2 others. Add yours");
+    expect(says(4, [sam!, ana!, kit!], true)).toBe("👍 Sam, Ana, you and 1 other. Remove yours");
+    expect(says(5, [sam!, ana!, kit!], true)).toBe("👍 Sam, Ana, you and 2 others. Remove yours");
+    expect(says(1, [{ owner: true }])).toBe("👍 The owner. Add yours");
+    expect(says(2, [sam!, {}])).toBe("👍 Sam and someone else. Add yours");
+    expect(reactionName({ emoji: "👍", count: 2, mine: true, others: [sam!] }, false)).toBe(
+      "👍 Sam and you",
+    );
   });
 
   it("#3617: New chat starts one a press, waits for the connection, and says why when it couldn't", async () => {

@@ -1,0 +1,236 @@
+/* Settings › People: the rows' buttons, the notice of someone who joined, and what its sheets add
+   to the other sheets' own look (other-computer.css, phone-sheet.css). */
+
+/* A row's buttons; under its words where the column is narrow, so no name is cut. */
+.sp-row:has(.pp-acts) > .sp-value {
+  max-width: none;
+}
+
+.pp-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Off while the engine is away, and still there for the keyboard. */
+.pp-acts .icon-button[aria-disabled="true"] {
+  background: var(--bg-bubble);
+  box-shadow: none;
+  color: var(--text-faint);
+  cursor: default;
+}
+
+/* The role beside the name, or under it from the same edge where the name takes the whole line. */
+.sp-title > span:has(> .mh-tag) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 9px;
+}
+
+.sp-title > span > .mh-tag {
+  margin-left: 0;
+  white-space: nowrap;
+}
+
+@container sp-page (max-width: 480px) {
+  .sp-row:has(.pp-acts) {
+    flex-wrap: wrap;
+  }
+
+  .sp-row:has(.pp-acts) > .sp-words {
+    flex-basis: 100%;
+  }
+
+  .sp-row:has(.pp-acts) > .sp-value {
+    margin-left: 0;
+  }
+}
+
+/* Someone joined while their code's sheet was closed: one sentence, until OK. */
+.pp-told {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-bottom: 12px;
+  padding: 14px 18px;
+  border-radius: var(--radius-lg);
+  background: var(--accent-soft);
+  overflow-wrap: anywhere;
+}
+
+.pp-told > span {
+  flex: 1 1 200px;
+  font-size: var(--text-base);
+}
+
+/* The sheets: as wide as a code's, and scrolling in a low window. */
+.b-dialog[data-kind="confirm"]:has(.pp-sheet) {
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+
+@media (max-width: 687px) {
+  .b-dialog[data-kind="confirm"]:has(.pp-sheet) {
+    width: calc(100vw - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+}
+
+.pp-sheet h2,
+.pp-ask {
+  overflow-wrap: anywhere;
+}
+
+.pp-sheet h2[tabindex="-1"]:focus {
+  outline: none;
+}
+
+.pp-sheet .phone-qr {
+  width: 176px;
+  margin-top: 2px;
+}
+
+.pp-field {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.pp-field > label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
+}
+
+.other-sheet .pp-field p.form-error {
+  margin: 6px 0 0;
+}
+
+/* A row to pick: the whole row is the label of its tick or its dot. */
+.pp-sheet .settings-card-row.pick {
+  min-height: 52px;
+  padding: 11px 0;
+  cursor: pointer;
+}
+
+.pp-sheet .settings-card > .pick + .pick {
+  border-top: 1px solid var(--border);
+}
+
+.pick input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.pick:has(input:focus-visible) {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+.pick input:focus-visible {
+  outline: none;
+}
+
+.pick-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 4px 2px 6px;
+}
+
+.pick-head h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+}
+
+.other-sheet p.pick-line {
+  margin: 0 2px 8px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+/* Words that do something, in a line of text. */
+.pick-all {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.pp-says {
+  margin: 16px 2px 0;
+}
+
+.other-sheet .pp-says p {
+  margin: 0;
+  color: var(--text);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.other-sheet .pp-says p + p {
+  margin-top: 6px;
+}
+
+.pp-says small {
+  display: block;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.pp-key {
+  margin-top: 10px;
+}
+
+.pp-foot {
+  margin-top: 18px;
+}
+
+.pp-foot > .button {
+  min-width: 132px;
+}
+
+/* What the sheet waits for, at the buttons' other end. */
+.pp-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-right: auto;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.pp-wait[data-live]::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-line);
+}
+
+@media (max-width: 687px) {
+  .pp-foot > .pp-wait {
+    order: 2;
+    margin: 0 auto 2px;
+  }
+}

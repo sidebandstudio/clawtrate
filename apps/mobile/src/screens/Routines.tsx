@@ -78,6 +78,7 @@ import { Name, PageTitle, RoundButton } from "../components/ui.tsx";
 import {
   ROUTINES_BACK,
   canActOnRoutine,
+  othersRoutine,
   routineActionTarget,
   routineList,
   routineRow,
@@ -829,6 +830,8 @@ function RoutineDetail({
   const toggle = useRoutineToggle(routine, target, covered, rereadBot);
   const run = useRunNow(routine, gone ? null : target, covered, gone ? null : historyConnection);
   const runLabel = run.starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now";
+  const theirs = othersRoutine(routine, connection);
+  const editLabel = theirs?.entry ?? "Edit";
   const actions: PageActions =
     target && !gone
       ? {
@@ -836,12 +839,14 @@ function RoutineDetail({
             <Host matchContents colorScheme={scheme}>
               {/* A tint on the menu, or around it, would colour its items' icons too. */}
               <HStack spacing={8}>
-                <UIButton
-                  testID="routine-run-now"
-                  label={runLabel}
-                  onPress={() => void run.start()}
-                  modifiers={[buttonStyle("bordered"), disabled(run.starting), tint(c.accent)]}
-                />
+                {!theirs && (
+                  <UIButton
+                    testID="routine-run-now"
+                    label={runLabel}
+                    onPress={() => void run.start()}
+                    modifiers={[buttonStyle("bordered"), disabled(run.starting), tint(c.accent)]}
+                  />
+                )}
                 <Menu
                   testID="routine-more"
                   label={
@@ -855,7 +860,7 @@ function RoutineDetail({
                 >
                   <UIButton
                     testID="routine-edit"
-                    label="Edit"
+                    label={editLabel}
                     systemImage="pencil"
                     onPress={onEdit}
                   />
@@ -875,9 +880,9 @@ function RoutineDetail({
               ...barAction("routine-run-now", "play", runLabel, "pinned", () => void run.start()),
               enabled: !run.starting,
             },
-            barAction("routine-edit", "pencil", "Edit", "pinned", onEdit),
+            barAction("routine-edit", "pencil", editLabel, "pinned", onEdit),
             barAction("routine-delete", "trash", "Delete", "pinned", onDelete),
-          ],
+          ].filter((each) => !theirs || each.id !== "routine-run-now"),
           nav: [
             {
               id: "routine-run-now",
@@ -891,7 +896,7 @@ function RoutineDetail({
               label: "More",
               symbol: "ellipsis.circle",
               menu: [
-                { id: "routine-edit", label: "Edit", symbol: "pencil", onPress: onEdit },
+                { id: "routine-edit", label: editLabel, symbol: "pencil", onPress: onEdit },
                 {
                   id: "routine-delete",
                   label: "Delete",
@@ -901,7 +906,7 @@ function RoutineDetail({
                 },
               ],
             },
-          ],
+          ].filter((each) => !theirs || each.id !== "routine-run-now"),
         }
       : {};
   const instruction = (routine.textCut ? redactExcerpt : redact)(routine.text);
@@ -973,6 +978,11 @@ function RoutineDetail({
       </Section>
       <Section title="Instruction" modifiers={[listRowBackground(c["bg-bubble"])]}>
         <Words color="text-muted">{instruction}</Words>
+        {theirs && (
+          <Words style="footnote" color="text-muted" testID="routine-theirs">
+            {redact(theirs.why)}
+          </Words>
+        )}
       </Section>
       <Section title="Run history" modifiers={[listRowBackground(c["bg-bubble"])]}>
         {running && (

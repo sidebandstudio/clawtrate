@@ -2281,6 +2281,7 @@ describe("#3617: what each role may ask for", () => {
         "set_messages_from",
         "set_reads_about_you",
         "ask_again",
+        "ask_before_each_use",
         "set_mac_access",
         "set_mac_level",
         "connect_computer_again",
@@ -2300,7 +2301,12 @@ describe("#3617: what each role may ask for", () => {
         "read_t3_thread",
       ],
       // Theirs who wrote every word of the turn, for the app they wrote them in.
-      writers: ["read_app_settings", "change_app_setting"],
+      writers: [
+        "read_app_settings",
+        "change_app_setting",
+        "check_app_update",
+        "open_voice_settings",
+      ],
       // Theirs who connected the account.
       connected: ["read_calendar", "read_gmail", "save_gmail_draft", "send_gmail"],
       // Refused in a turn with a Member's words: a bot's settings and routines, then its memory.
@@ -2317,6 +2323,7 @@ describe("#3617: what each role may ask for", () => {
         "set_job",
         "set_instructions",
         "set_asking",
+        "remove_skill",
         "set_effort",
         "set_fast_mode",
         "set_run_limit",

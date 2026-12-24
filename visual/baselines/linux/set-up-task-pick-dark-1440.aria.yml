@@ -46,17 +46,9 @@
     - heading "Prepare email drafts" [level=2]
     - button "Close"
     - text: Bot
-    - combobox "Bot":
-      - option "main"
-      - option "Juniper"
-      - option "Marlow"
-      - option "Otto" [selected]
-      - option "Pip"
-      - option "Quartermaster of the Family Calendar and Errands"
+    - 'button "Bot: Otto"': Otto
     - text: Account
-    - combobox "Account":
-      - option "desk@example.com" [selected]
-      - option "club@example.com · Waiting to confirm" [disabled]
+    - 'button "Account: desk@example.com"': desk@example.com
     - paragraph: This only adds missing permissions. You can review and adjust them individually.
     - button "Back"
     - button "Review access"

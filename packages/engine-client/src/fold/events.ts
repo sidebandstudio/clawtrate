@@ -409,16 +409,21 @@ export const PROJECT: Record<string, Projector> = {
     const { startsTurn } = payload;
     return typeof startsTurn === "string" ? queue(next, event, startsTurn, message.id) : next;
   },
-  /** The emoji a person put on a message, all of them as they are now. */
+  /** The emoji a person put on a message, and with a team everyone's, all of them as they are now. */
   "message.reacted"(record, event) {
     const { payload } = event;
     const reactions = Array.isArray(payload.reactions) ? (payload.reactions as string[]) : [];
+    const reactedBy = payload.reactedBy as Message["reactedBy"];
     return {
       ...record,
       messages: change(
         record.messages,
         (message) => message.id === text(payload, "messageId"),
-        (message) => ({ ...message, reactions }),
+        ({ reactedBy: _, ...message }) => ({
+          ...message,
+          reactions,
+          ...(reactedBy && { reactedBy }),
+        }),
       ),
     };
   },
@@ -925,6 +930,7 @@ export const PROJECT: Record<string, Projector> = {
       checkInId: known?.checkInId ?? null,
       line: known?.line ?? null,
       reactions: known?.reactions ?? [],
+      ...(known?.reactedBy && { reactedBy: known.reactedBy }),
       commandId: null,
       createdAt: known?.createdAt ?? event.occurredAt,
       ordinal: known?.ordinal ?? Number(payload.ordinal),

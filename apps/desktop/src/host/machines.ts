@@ -1381,6 +1381,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       showsFiles: true,
       showsMailFiles: true,
       showsT3Code: true,
+      showsDrafts: true,
       readsProgress: true,
       showsServiceWaits: true,
     });
@@ -1633,6 +1634,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         showsFiles: true,
         showsMailFiles: true,
         showsT3Code: true,
+        showsDrafts: true,
         readsProgress: true,
         showsServiceWaits: true,
       });

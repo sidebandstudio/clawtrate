@@ -17,7 +17,6 @@
 //   &computer=control      the Work pane's Computer states (computer.ts), with &takerace=grant,
 //                          &access=read
 //   ?sheet=avatars         every creature in every state at every size (avatars.tsx)
-//   &checkins=off, &scheduler=off …                  check-ins (check-ins.ts)
 //   &routines=running, &routines=many …            routines (routines.ts)
 //   &usage=…, &budget=…, &plimit=…, &uview=usage     usage and budgets (usage.ts)
 //   &search=on, &src=…, &routinepage=3 …            search (search.ts)
@@ -55,7 +54,6 @@ import { OPEN_BOT, OPEN_TASK } from "./data.ts";
 import { fileParams } from "./files.ts";
 import { computerParams } from "./computer.ts";
 import { accountParams } from "./accounts.ts";
-import { checkInParams } from "./check-ins.ts";
 import { releaseRoutineReads, routineParams } from "./routines.ts";
 import { usageParams } from "./usage.ts";
 import { skillsParam } from "./skills.ts";
@@ -204,7 +202,6 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   files: fileParams(params),
   computer: computerParams(params),
   accounts: accountParams(params),
-  checkIns: checkInParams(params),
   routines: routineParams(params),
   usage: usageParams(params),
   skills: skillsParam(params),

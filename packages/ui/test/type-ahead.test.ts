@@ -181,4 +181,43 @@ describe("first letters in a menu", () => {
     expect(chosen).toEqual([]);
     await act(() => tree.unmount());
   });
+
+  it("#5159: a choice that can't be made is reached by its letter, is announced as unavailable with why, and isn't chosen", async () => {
+    let tree: Renderer;
+    const chosen: string[] = [];
+    await act(() => {
+      tree = create(
+        createElement(Select, {
+          label: "Account",
+          value: "desk",
+          choices: [
+            { value: "desk", label: "desk@example.com" },
+            { value: "club", label: "club@example.com", disabled: true, note: "Sign in again" },
+          ],
+          onChoose: (value: string) => chosen.push(value),
+        }),
+        page(["desk@example.com", "club@example.com"], "desk@example.com"),
+      );
+    });
+    const field = () =>
+      tree.root.findAll(
+        (node) => node.type === "button" && node.props["aria-haspopup"] === "menu",
+      )[0]!.props;
+    const element = {
+      getBoundingClientRect: () => ({ top: 100, bottom: 130, left: 40, width: 120 }),
+      closest: () => null,
+      focus: () => {},
+    };
+    const event = Object.assign(key("c", 100), { currentTarget: element });
+    await act(() => (field().onKeyDown as (event: object) => void)(event));
+    expect(focused?.textContent).toBe("club@example.com");
+    const club = tree!.root.findAll(
+      (node) => node.type === "button" && node.props["aria-label"] === "club@example.com",
+    )[0]!.props;
+    expect(club).toMatchObject({ "aria-disabled": true, "aria-description": "Sign in again" });
+    await act(() => (club.onClick as (() => void) | undefined)?.());
+    expect(chosen).toEqual([]);
+    expect(field()["aria-expanded"]).toBe(true);
+    await act(() => tree.unmount());
+  });
 });

@@ -31,6 +31,9 @@ export const HighlightClass = (
   globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown }
 ).Highlight;
 
+/** Who gave a reaction: hidden until its badge is pointed at, so no match can be shown there. */
+const UNSEEN = ".reaction-tip";
+
 /** The nearest ancestor of `node` under `root` that is not laid out inline: its block. */
 function blockOf(node: Node, root: Element, cache: Map<Element, boolean>): Element {
   for (
@@ -184,7 +187,7 @@ export function FindBar({
       if (root === searched && !changes.some(({ target }) => root?.contains(target))) return;
       searched = root;
       again.current = true;
-      show(root ? findRanges(root, queryRef.current) : []);
+      show(root ? findRanges(root, queryRef.current, UNSEEN) : []);
     });
     observer.observe(section, { childList: true, characterData: true, subtree: true });
     return () => observer.disconnect();
@@ -268,7 +271,7 @@ export function FindBar({
           setQuery(event.target.value);
           setCurrent(0);
           const root = scope.current?.querySelector(".transcript-inner");
-          const found = root ? findRanges(root, event.target.value) : [];
+          const found = root ? findRanges(root, event.target.value, UNSEEN) : [];
           if (found.length > 0) leave();
           show(found);
         }}

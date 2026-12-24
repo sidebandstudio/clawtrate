@@ -45,6 +45,7 @@ import {
   SettingsPage,
   SettingsRow,
 } from "./parts.tsx";
+import { askedKey } from "./asked-key.ts";
 import { SpeechSheet, speechWithName } from "./SpeechSheet.tsx";
 import "./VoicePage.css";
 
@@ -107,6 +108,14 @@ export function VoicePage({
     : null;
   const [showing, setShowing] = useState(false);
   const [choosing, setChoosing] = useState<"list" | "own" | null>(null);
+  /** A bot's chat opened Settings on a service's own sheet. */
+  const [asked, setAsked] = useState<ReturnType<typeof askedKey>>(null);
+  useEffect(() => {
+    const at = askedKey(openedAtRef?.current);
+    if (!at) return;
+    openedAtRef!.current = null;
+    setAsked(at);
+  }, [openedAtRef]);
   if (!dictates && !speaks) return null;
   return (
     <div className="voice-page" data-testid="voice-page">
@@ -159,13 +168,17 @@ export function VoicePage({
           onClose={() => setShowing(false)}
         />
       )}
-      {choosing && services && (
+      {(asked ?? choosing) && services && (
         <SpeechSheet
           host={speech!.services!}
           now={services}
-          from={choosing}
+          from={asked?.service ?? choosing!}
+          asked={asked?.id}
           announce={announce}
-          onClose={() => setChoosing(null)}
+          onClose={() => {
+            setChoosing(null);
+            setAsked(null);
+          }}
         />
       )}
     </div>

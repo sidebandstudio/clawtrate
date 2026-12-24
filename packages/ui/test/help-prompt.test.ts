@@ -46,7 +46,6 @@ const facts = (over: Partial<HelpPromptFacts> = {}): HelpPromptFacts => ({
   build: { releaseDate: "2026-12-01T10:20:00.000Z", commit: "a08bea1df" },
   os: "macOS",
   connection: down,
-  setup: initialSetupState,
   help: helpFor(down, initialSetupState),
   ...over,
 });
@@ -76,8 +75,6 @@ const MARKERS = {
   deviceName: "Fake Marker Laptop",
   botId: ["fake", "marker", "bot"].join("-"),
   routine: ["fake", "marker", "routine"].join("-"),
-  codeHost: ["fake-code-marker", "example", "net"].join("."),
-  otherService: ["fake", "marker", "service"].join("-"),
   runId: ["run", "fake", "marker"].join("-"),
 };
 
@@ -97,31 +94,12 @@ function planted(marker: string): HelpPromptFacts {
     serverVersion: text,
     error: { code: text, message: text, hint: text },
   };
-  const setup: SetupState = {
-    ...initialSetupState,
-    phase: "failed",
-    failure: { kind: text as never, exitCode: 1, port: null, reason: text as never },
-    look: {
-      outcome: "running",
-      reason: null,
-      version: text,
-      profile: text,
-      listens: "lan",
-      service: null,
-      port: 18789,
-      authMode: null,
-      access: "paired",
-      others: [MARKERS.otherService],
-    },
-    code: { phase: "failed", host: MARKERS.codeHost, failure: text as never },
-  };
-  const help = helpFor(connection, setup);
+  const help = helpFor(connection);
   return {
     info: { ...info, version: text, deviceName: MARKERS.deviceName },
     build: { releaseDate: text, commit: text },
     os: systemName({ platform: text }),
     connection,
-    setup,
     help: {
       ...help,
       origin: { gatewayId: MARKERS.gatewayId, target: 1 },
@@ -284,7 +262,7 @@ describe("F-677: the AI troubleshooting prompt", () => {
 
   it("F-677: works with no gateway chosen, no bot and no account", () => {
     const none: ConnectionState = { ...initialState.connection };
-    const prompt = helpPrompt(facts({ connection: none, setup: undefined, help: helpFor(none) }));
+    const prompt = helpPrompt(facts({ connection: none, help: helpFor(none) }));
     expect(prompt).toContain("- No gateway is chosen on this device yet.");
     expect(prompt).toContain("- Failing stage: None yet: no gateway is chosen on this device.");
     expect(prompt).toContain("- OpenClaw on the gateway: not known");
@@ -299,7 +277,6 @@ describe("F-677: the AI troubleshooting prompt", () => {
         expect(prompt, `${kind}: ${other}`).not.toContain(other.toLowerCase());
       // The evidence is still there, quoted, with the marker taken out.
       expect(prompt, kind).toContain("> failed near password=[removed]");
-      expect(prompt, kind).toContain("- this device is connecting with a pasted setup code.");
     }
   });
 

@@ -88,12 +88,12 @@ for (const theme of ["dark", "light"] as const) {
       await expect(page.getByText(old, { exact: true })).toBeVisible();
       await expect(page.getByText("was missed at")).toHaveCount(1);
       await expect(page.getByTestId("engine-line")).toHaveText([
-        "“Weekly report” didn't run Dec 11: This computer was away at 7:30 AM.",
-        "“Last week” didn't run Saturday: This computer was away at 7:30 AM.",
-        "“Garden” didn't run Wednesday: This computer was away at 7:30 AM.",
-        "“A_B” didn't run Dec 17: This computer was away at 7:30 AM.",
-        "“Morning brief” didn't run yesterday: This computer was away at 7:30 AM.",
-        "“Backups” didn't run today: This computer was away at 7:30 AM.",
+        "“Weekly report” didn't run Dec 11: this computer was away at 7:30 AM.",
+        "“Last week” didn't run Saturday: this computer was away at 7:30 AM.",
+        "“Garden” didn't run Wednesday: this computer was away at 7:30 AM.",
+        "“A_B” didn't run Dec 17: this computer was away at 7:30 AM.",
+        "“Morning brief” didn't run yesterday: this computer was away at 7:30 AM.",
+        "“Backups” didn't run today: this computer was away at 7:30 AM.",
       ]);
       await expect(page.getByTestId("transcript")).toHaveScreenshot(
         `routine-missed-${theme}-1440.png`,

@@ -74,7 +74,12 @@ export type SpeechServices = {
   offered: readonly SpeechServiceId[];
   /** Those it keeps a key for. */
   keys: readonly SpeechServiceId[];
+  /** Where a bot asked for a key that isn't there yet: that chat shows the way to its page (#5132). */
+  asks?: readonly SpeechPageAsk[];
 };
+
+/** One of those lines: in which chat, by its task's id, and for which service. */
+export type SpeechPageAsk = { id: number; taskId: string; service: SpeechServiceId };
 
 /** What came of a yes to a service: whether it does the work now, and what there is to say of it. */
 export type SpeechServiceUse = { used: boolean; says: string | null };
@@ -158,6 +163,10 @@ export type SpeechSource = {
     use(service: SpeechServiceId, key: string | null): Promise<SpeechServiceUse>;
     /** The person left the sheet: a key still being tried is let go, and not kept. */
     stopUse(): void;
+    /** The person is on the sheet that the button of one of `asks` opened, by its id, or left it. */
+    onAsked?(id: number | null): void;
+    /** The person closed that line. */
+    closeAsked?(id: number): void;
     /** Leave a service, for the device or for no Dictate at all. The key stays. */
     leave(dictation: "device" | "off"): Promise<string | null>;
     /** Take every key and every yes away. Dictate goes back to the device. */

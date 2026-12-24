@@ -143,7 +143,6 @@ import { servicesBack, servicesCommand } from "./service-links.ts";
 import { waitsCommand } from "./service-waits.ts";
 import { t3CodeCommand } from "./t3code.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
-import { fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
 import { LIBRARY_COMMANDS, SKILL_COMMANDS, skillCommands, type SkillsParam } from "./skills.ts";
 import { REFERENCE_COMMANDS, referenceCommands } from "./references.ts";
@@ -710,7 +709,6 @@ export function createFixtureBridge(
     botDelete?: BotDeleteParams;
     botCopy?: BotCopyParams;
     computer?: ComputerParams;
-    checkIns?: CheckInParams;
     search?: SearchParams;
     /** `long=<n>`: Otto's disk task holds n messages (`long-task.ts`). */
     long?: number;
@@ -1006,17 +1004,7 @@ export function createFixtureBridge(
   if (accountParams.openclawRun) state = updateRunScene(accountParams.openclawRun, state);
   if (accountParams.version)
     state = { ...state, connection: { ...state.connection, serverVersion: accountParams.version } };
-  const checkInParams = options.checkIns ?? {
-    checkins: null,
-    defaultPrompt: false,
-    scheduler: true,
-  };
   const callCommand = callCommands();
-  if (state.bots.length > 0)
-    state = {
-      ...state,
-      checkIns: fixtureCheckIns(now, checkInParams, gatewayStamp(state.connection)),
-    };
   // And the usage the gateway reports, with this person's budgets.
   const usageParams = options.usage ?? NO_USAGE_PARAMS;
   if (state.bots.length > 0) state = { ...state, usage: fixtureUsage(now, usageParams) };
@@ -1640,10 +1628,10 @@ export function createFixtureBridge(
             ? { kind: "answered", gatewayId: state.connection.gatewayId }
             : { kind: "not-sent" };
         // This computer as a made-up last look found it: stopped while the gateway is down and
-        // nothing announced a restart, running otherwise. A setup scene's own state wins.
+        // nothing announced a restart, running otherwise.
         const stopped =
           state.connection.status !== "connected" && state.connection.restart === null;
-        const setup: SetupState = state.setup ?? {
+        const setup: SetupState = {
           ...initialSetupState,
           look: {
             outcome: stopped ? "stopped" : "running",

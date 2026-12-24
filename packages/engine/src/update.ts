@@ -79,6 +79,7 @@ import {
   TEAM_ID_PATTERN,
   VERSION_PATTERN,
 } from "./version.ts";
+import { UPDATE_BEGUN } from "./update-calls.ts";
 
 /** The feed `update` reads, as the build set it (`ENGINE_FEED`); its signature is at the same address with `.sig`. */
 export const UPDATE_FEED = ENGINE_FEED;
@@ -1648,6 +1649,8 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
   } catch {
     throw refuse("usage");
   }
+  // Only `engine.update` names a home.
+  if (values.json === true && values.home !== undefined) options.stdout.write(UPDATE_BEGUN);
   if (values.back === true && values.check === true) throw refuse("usage");
   if (options.euid === 0) throw rootRefused();
   const { root, inUse } = packagedRoot(options.node, options.entry, options.version);

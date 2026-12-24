@@ -5,6 +5,7 @@ import {
   initialAccountsState,
   initialState,
   type AccountsState,
+  type BotHome,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -114,7 +115,11 @@ function draw(
     chosen = null,
   }: { engine: boolean; first?: boolean; chosen?: string | null },
   list: GatewayAccount[] = [CODEX, CLAUDE, WORK],
-  more: { accounts?: Partial<AccountsState>; connection?: Partial<ConnectionState> } = {},
+  more: {
+    accounts?: Partial<AccountsState>;
+    connection?: Partial<ConnectionState>;
+    homes?: BotHome[];
+  } = {},
 ) {
   // First setup keeps the person's choice for the gateway it was made on.
   if (first && chosen)
@@ -139,7 +144,12 @@ function draw(
     });
   const accounts = accountsOf(list, more.accounts);
   const connection = connectionOf(engine, more.connection);
-  const state = { ...initialState, accounts, connection };
+  const state = {
+    ...initialState,
+    accounts,
+    connection,
+    ...(more.homes && { botHomeId: more.homes[0]!.id, botHomes: more.homes }),
+  };
   return renderToStaticMarkup(
     createElement(BridgeProvider, {
       bridge: bridgeOf(state),
@@ -421,6 +431,22 @@ describe("New bot on the engine", () => {
     expect(html).toContain('aria-label="How hard it thinks: High" data-testid="effort-select"');
     expect(html).not.toContain('data-testid="model-plain"');
     for (const line of GATEWAY_LINES) expect(html).not.toContain(line);
+  });
+});
+
+describe("New bot's list of computers", () => {
+  it("#5163: this computer has a capital there, and a name a person gave stays as it is", () => {
+    const machine = (name: string, kind: "here" | "code", connected = true) => {
+      const homes = [
+        { id: kind, name, kind, connected, current: true, bots: [], tasksByBot: {} },
+      ] as BotHome[];
+      const html = draw({ engine: true }, undefined, { homes });
+      return /aria-label="(Machine: [^"]*)"/.exec(html)?.[1];
+    };
+    expect(machine("this Mac", "here")).toBe("Machine: This Mac");
+    expect(machine("this Mac", "here", false)).toBe("Machine: This Mac · Offline");
+    expect(machine("this old Mac", "code")).toBe("Machine: this old Mac");
+    expect(machine("this old Mac", "here")).toBe("Machine: this old Mac");
   });
 });
 

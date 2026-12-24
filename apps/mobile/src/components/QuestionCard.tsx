@@ -97,6 +97,11 @@ type CardProps = {
   onOwn?: (() => void) | undefined;
   messageOnly?: boolean;
   onFieldFocus?: ((row: FieldRow | null) => void) | undefined;
+  /**
+   * Someone else's chat, or a device nobody marked (`chatHere`): read, with nothing to press and no
+   * field. The line in the message box's place says why.
+   */
+  othersChat?: boolean;
 };
 
 export function QuestionCard({
@@ -397,6 +402,7 @@ function Pending({
   onOwn,
   messageOnly = false,
   onFieldFocus,
+  othersChat = false,
 }: {
   source:
     | { kind: "live"; card: Question }
@@ -412,6 +418,7 @@ function Pending({
   onOwn?: (() => void) | undefined;
   messageOnly?: boolean;
   onFieldFocus?: ((row: FieldRow | null) => void) | undefined;
+  othersChat?: boolean;
 }) {
   const { send, redact, questions } = useRuntime();
   const { c, scheme } = useTheme();
@@ -428,6 +435,7 @@ function Pending({
   const defaulted = late?.state === "went-default";
   const readOnly =
     defaulted ||
+    othersChat ||
     (source.kind === "late"
       ? !canOperate(connection) || source.sessionId === null
       : readsOnly(connection.status === "connected", connection.canAnswer));
@@ -754,6 +762,7 @@ function Pending({
       })}
       {readOnly &&
         !defaulted &&
+        !othersChat &&
         (!late && canOperate(connection) ? (
           <Access connection={connection} need="answer" testID="question-access" />
         ) : (

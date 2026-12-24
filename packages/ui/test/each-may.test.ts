@@ -186,11 +186,13 @@ describe("#3617: the sidebar offers each person what they may do", () => {
     await connected(nobody.client);
     await until(nobody.client, (state) => row(state, own));
     const got = await offered(nobody, botId, { Plan: key, Mine: own });
-    const reads = { menu: ["Mark as unread", "Copy link"], circle: false, renames: false };
+    const reads = { menu: ["Copy link"], circle: false, renames: false };
     expect([got.chats.Plan, got.chats.Mine, got.newTask]).toEqual([reads, reads, false]);
     const every = (await offered(owner, botId, { Plan: key })).bot;
     expect(every).toContain("New task");
-    expect(got.bot).toEqual(every.filter((each) => each !== "New task"));
+    const kept = every.filter((each) => each !== "New task" && !each.startsWith("Mark as"));
+    expect(got.bot).toEqual(kept);
+    expect(kept).toHaveLength(every.length - 2);
     const routines = ({ client }: Peer) => {
       const read = { ...client.state.routines, status: "loaded" as const };
       const state = { ...client.state, routines: read };
@@ -806,7 +808,7 @@ it("#3617: Settings and its search list Usage and Allowed without asking for who
         state,
       );
     const list = /<nav[\s\S]*?<\/nav>/.exec(draw(null))![0];
-    const shown = { access: false, computerUse: false, teams: false, skills: false };
+    const shown = { access: false, computerUse: false, teams: false, skills: false, people: false };
     const found = settingEntries(true, {
       ...{ ...shown, notifications: false, voice: false },
       runsBots: runsBots(state),

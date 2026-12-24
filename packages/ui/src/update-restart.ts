@@ -7,6 +7,8 @@ import type {
 import { hereOf, machineName } from "./format.ts";
 import { versionLabel } from "./version-label.ts";
 
+export { downloadBlocked } from "@clawtrate/core";
+
 type Reason = Extract<DesktopUpdateState, { kind: "handoff-failed" }>["reason"];
 const reasons: Record<Exclude<Reason, "no-verified-download">, string> = {
   "windows-install-pending-trial": "Restart to update on Windows is unavailable in this build.",
@@ -94,16 +96,6 @@ export function inspectionFailureDetails(
     `Error code: ${f.errorCode ?? "none"}`,
     `Duration: ${f.durationMs} ms`,
   ].join("\n");
-}
-
-export function downloadBlocked(install: DesktopUpdateSnapshot["install"]) {
-  return (
-    install.kind === "unavailable-in-this-build" &&
-    (install.reason === "build-not-signed" ||
-      install.reason === "windows-install-pending-trial" ||
-      install.reason === "no-installer-path" ||
-      install.reason === "windows-folder-quote")
-  );
 }
 
 export function restartCapability(s: DesktopUpdateSnapshot) {

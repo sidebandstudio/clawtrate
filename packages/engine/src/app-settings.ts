@@ -11,6 +11,7 @@ import { cleanText } from "@clawtrate/agents";
 import type { NotPutBack } from "./computer-renames.ts";
 import { THIS_COMPUTER } from "./computer-requests.ts";
 import { SETTING_CHANGE_CHANGED_SINCE, settingKey, settingWritten } from "./setting-written.ts";
+import type { TurnClock } from "./turns/runner.ts";
 import type { Decider } from "./types.ts";
 import type { AppSettingsRequest, SettingChange } from "./wire/frames.ts";
 
@@ -21,8 +22,8 @@ export interface AppSetting {
   /** What it is called where a sentence starts, and inside one where that differs. */
   readonly title: string;
   readonly inside?: string;
-  /** Whether a sentence says "are" of it. */
-  readonly plural?: true;
+  /** What a sentence says between it and its value; "is" where absent. */
+  readonly are?: string;
   /** The values a bot may give; absent where they are the app's own names. */
   readonly values?: readonly string[];
   /** Whose it is, where a device has one for each: a bot's or a chat's. */
@@ -33,6 +34,8 @@ const SWITCH = ["on", "off"] as const;
 const APPEARANCE = "Settings › Appearance";
 const ADVANCED = "Settings › Advanced";
 const NOTIFICATIONS = "Settings › Notifications";
+/** Where the app's own updates are, and its Restart to Update. */
+export const APP_UPDATES_PLACE = "Settings › Updates";
 
 /** Every setting of the app's a bot changes. The app keeps its own list of them. */
 export const APP_SETTINGS = {
@@ -48,18 +51,22 @@ export const APP_SETTINGS = {
   show_thinking: { place: ADVANCED, title: "Show thinking", values: SWITCH },
   notifications: {
     ...{ place: NOTIFICATIONS, title: "Notifications", inside: "notifications" },
-    ...{ plural: true, values: SWITCH },
+    ...{ are: "are", values: SWITCH },
   },
   bot_notifications: {
     ...{ place: NOTIFICATIONS, title: "Notifications", inside: "notifications" },
-    ...{ plural: true, values: SWITCH, of: "bot" },
+    ...{ are: "are", values: SWITCH, of: "bot" },
   },
   chat_notifications: {
     ...{ place: "the chat's Details", title: "Notifications", inside: "notifications" },
-    ...{ plural: true, values: ["on", "off", "bot"], of: "chat" },
+    ...{ are: "are", values: ["on", "off", "bot"], of: "chat" },
   },
   quiet_hours: {
-    ...{ place: NOTIFICATIONS, title: "Quiet hours", inside: "quiet hours", plural: true },
+    ...{ place: NOTIFICATIONS, title: "Quiet hours", inside: "quiet hours", are: "are" },
+  },
+  update_channel: {
+    ...{ place: APP_UPDATES_PLACE, title: "Updates", inside: "updates", are: "are set to" },
+    values: ["stable", "beta"],
   },
 } as const satisfies Record<string, AppSetting>;
 export type AppSettingName = keyof typeof APP_SETTINGS;
@@ -138,6 +145,8 @@ export type AppRefusal =
   | "notifications-off"
   /** The end an Undo would put back is over. */
   | "passed"
+  /** That copy of the app doesn't show the setting now. */
+  | "not-here"
   /** The device didn't keep it, so nothing was changed. */
   | "not-saved"
   /** The app has no window open, which holds this setting. */
@@ -151,16 +160,59 @@ const REFUSALS: readonly AppRefusal[] = [
   "busy",
   "notifications-off",
   "passed",
+  "not-here",
   "not-saved",
   "no-window",
   "no-answer",
 ];
 
+/** What the app says of its own update. */
+const UPDATE_STATES = ["none", "offered", "downloading", "ready", "failed", "busy"] as const;
+export interface AppUpdate {
+  state: (typeof UPDATE_STATES)[number];
+  /** The version it is of; with `none`, the one that is running. */
+  version?: string;
+  /** This request began the download. */
+  started?: true;
+  /** That Mac installs it by itself once it is idle, as the person set it. */
+  byItself?: true;
+}
+
+/** The setting an app names when it has a page for a speech service's key (#5132). */
+export const SPEECH_KEY = "speech_key";
+/** The speech services with such a page, by what the app knows each as, and what each is called. */
+export const SPEECH_SERVICES = { openai: "OpenAI", elevenlabs: "ElevenLabs" } as const;
+/**
+ * What came of the person's key on that page: all the engine and a bot are ever told of one. An
+ * answer with anything beside these is dropped whole (`checkedAppAnswer`).
+ */
+const KEY_RESULTS = [
+  "works",
+  "refused",
+  "unchecked",
+  "no-credit",
+  "not-allowed",
+  "kept",
+  "in-use",
+  "closed",
+  "later",
+] as const;
+export interface AppKey {
+  result: (typeof KEY_RESULTS)[number];
+  /** Whether that app shows its microphone, which Dictate needs. */
+  microphone: boolean;
+}
+/** How long a bot waits for the person to add a key: as long as for a sign-in. */
+export const KEY_LIMIT_MS = 10 * 60_000;
+
 /** What an app answered, after the engine checked its shape. */
 export type AppAnswer =
   /** `time`: what that device's clock shows. */
   | { settings: { setting: AppSettingName; name: string; choices?: string[] }[]; time?: string }
-  | { set: { from: AppValue; to: AppValue } }
+  /** `stays`: the Beta version that goes on running until a newer Stable one is out. */
+  | { set: { from: AppValue; to: AppValue; stays?: string } }
+  | { update: AppUpdate }
+  | { key: AppKey }
   | { refused: AppRefusal; choices?: string[] };
 
 /** How a request ended, for the tool to word. */
@@ -173,7 +225,9 @@ export type AppOutcome =
   /** Its connection went before it answered: whether it was done isn't known. */
   | { kind: "gone" }
   /** The call ended first. */
-  | { kind: "ended" };
+  | { kind: "ended" }
+  /** The person added no key in time (`KEY_LIMIT_MS`). */
+  | { kind: "late" };
 
 /** What the engine server knows of the app a message came from. */
 export interface AppDevice {
@@ -248,8 +302,21 @@ export function checkedAppAnswer(
   value: unknown,
 ): AppAnswer | undefined {
   if (!isRecord(value)) return undefined;
+  // Fixed words and a yes or no, with nothing beside them: whatever else came in it, came from
+  // where a key was typed.
+  if (act === "open" && !Object.hasOwn(value, "refused")) {
+    const { key } = value;
+    if (!keysAre(value, ["key"]) || !isRecord(key) || !keysAre(key, ["result", "microphone"]))
+      return undefined;
+    const result = KEY_RESULTS.find((each) => each === key.result);
+    const { microphone } = key;
+    return result === undefined || typeof microphone !== "boolean"
+      ? undefined
+      : { key: { result, microphone } };
+  }
   if (Object.hasOwn(value, "refused")) {
     const refused = REFUSALS.find((each) => each === value.refused);
+    if (act === "open" && Object.keys(value).length > 1) return undefined;
     if (refused === undefined || !keysAre(value, ["refused"], ["choices"])) return undefined;
     if (value.choices === undefined) return { refused };
     const choices = choicesOf(value.choices);
@@ -269,8 +336,33 @@ export function checkedAppAnswer(
     const time = nameOf((clock as Record<string, unknown> | undefined)?.name);
     return { settings: settings.slice(0, MAX_CHOICES), ...(time !== undefined && { time }) };
   }
-  if (!keysAre(value, ["set"]) || !isRecord(value.set) || !keysAre(value.set, ["from", "to"]))
+  if (act === "check" || act === "download") {
+    const { update } = value;
+    if (!keysAre(value, ["update"]) || !isRecord(update)) return undefined;
+    const state = UPDATE_STATES.find((each) => each === update.state);
+    const version = nameOf(update.version);
+    const bare = state === "failed" || state === "busy";
+    if (state === undefined || !keysAre(update, ["state"], ["version", "started", "byItself"]))
+      return undefined;
+    if (!bare && version === undefined) return undefined;
+    const started = act === "download" && state === "downloading" && update.started === true;
+    const byItself = (started || state === "ready") && update.byItself === true;
+    return {
+      update: {
+        state,
+        ...(!bare && version !== undefined && { version }),
+        ...(started && { started }),
+        ...(byItself && { byItself }),
+      },
+    };
+  }
+  if (
+    !keysAre(value, ["set"]) ||
+    !isRecord(value.set) ||
+    !keysAre(value.set, ["from", "to"], ["stays"])
+  )
     return undefined;
+  const stays = nameOf(value.set.stays);
   const [from, to] = [valueOf(value.set.from), valueOf(value.set.to)];
   if (from === undefined || to === undefined || !isAppSettingName(setting)) return undefined;
   // A line goes by the value where the setting has fixed ones: anything else isn't one.
@@ -281,10 +373,11 @@ export function checkedAppAnswer(
       : values === undefined ||
         values.includes(each) ||
         (isNotifications(setting) && hasEnd({ value: each }));
-  return fits(from) && fits(to) ? { set: { from, to } } : undefined;
+  return fits(from) && fits(to) ? { set: { from, to, ...(stays && { stays }) } } : undefined;
 }
 
-export function createAppRequests(): AppRequests {
+/** `after` runs what it is given once so many milliseconds have passed; what it returns calls that off. */
+export function createAppRequests(after: TurnClock["after"]): AppRequests {
   /** Each carrier, by when it joined: the newest last. */
   const carriers: AppCarrier[] = [];
   const waiting = new Map<
@@ -325,7 +418,10 @@ export function createAppRequests(): AppRequests {
       const carrier = carriers.findLast((each) => each.from === from && each.eligible());
       if (carrier === undefined)
         return Promise.resolve({ kind: look(from)?.open === true ? "older" : "closed" });
-      if (asked.setting !== undefined && !carrier.carries(asked.setting))
+      // An app that carries the channel its updates come from looks for one too.
+      const update = asked.do === "check" || asked.do === "download";
+      const setting = update ? "update_channel" : asked.setting;
+      if (setting !== undefined && !carrier.carries(setting))
         return Promise.resolve({ kind: "older" });
       const requestId = randomUUID();
       // The chat a read is asked in says nothing to an app that keeps nothing of a chat.
@@ -336,8 +432,11 @@ export function createAppRequests(): AppRequests {
         const settle = (outcome: AppOutcome) => {
           if (!waiting.delete(requestId)) return;
           signal?.removeEventListener("abort", ended);
+          cancel?.();
           resolve(outcome);
         };
+        const cancel =
+          asked.do === "open" ? after(KEY_LIMIT_MS, () => settle({ kind: "late" })) : undefined;
         waiting.set(requestId, { asked, carrier, settle });
         signal?.addEventListener("abort", ended);
         carrier.send({ requestId, ...sent });
@@ -378,7 +477,7 @@ export const appSettingTitle = (setting: AppSettingName, about?: string): string
   if (of === undefined) return title;
   return of === "chat" ? `${title} for this chat` : `${title} from ${about ?? "that bot"}`;
 };
-export const isOrAre = (setting: AppSettingName) => (settingOf(setting).plural ? "are" : "is");
+export const isOrAre = (setting: AppSettingName): string => settingOf(setting).are ?? "is";
 
 /** What a person reads of a change and of its Undo. */
 export const APP_SETTING_WORDS = {
@@ -434,6 +533,9 @@ export const APP_SETTING_WORDS = {
   passed: "That time has passed, so nothing was changed.",
   notSaved: (device: string | undefined) =>
     `Clawtrate on ${device ?? "that device"} couldn't save it. Try again.`,
+  /** The line of a download a bot began. It has no Undo: the person restarts to it, or doesn't. */
+  downloading: (bot: string, version: string, device: string | undefined) =>
+    `${bot} started downloading Clawtrate ${version}${onDevice(device)}.`,
   notThere: (name: string) => `${name} isn't there any more, so nothing was changed.`,
 } as const;
 
@@ -489,6 +591,31 @@ export const APP_SETTING_DECIDERS: Record<string, Decider> = {
       effects: [],
     };
   },
+  /** The engine's, told of a download the app of `device` began for a bot; no client sends it. */
+  "app-update.downloading.bot"(state, { payload }, newId) {
+    const { botId, taskId, version, device } = payload;
+    const bot = typeof botId === "string" ? state.bot(botId) : undefined;
+    const task = typeof taskId === "string" ? state.task(taskId) : undefined;
+    if (bot === undefined || task === undefined || task.botId !== bot.id)
+      return { refused: "That task is not the bot's." };
+    const on = typeof device === "string" ? device : undefined;
+    return {
+      events: [
+        {
+          kind: "message.sent",
+          taskId: task.id,
+          payload: {
+            messageId: newId(),
+            role: "system",
+            text: APP_SETTING_WORDS.downloading(bot.name, String(version), on),
+            status: "whole",
+            ordinal: (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1,
+          },
+        },
+      ],
+      effects: [],
+    };
+  },
 };
 
 /**
@@ -532,6 +659,8 @@ export async function putAppSettingBack(
       return again(W.notSaved(device));
     case "not-allowed":
       return again(W.olderApp(device));
+    case "not-here":
+      return { reason: W.notThere("That setting") };
     case "not-found":
       return {
         reason: W.notThere(

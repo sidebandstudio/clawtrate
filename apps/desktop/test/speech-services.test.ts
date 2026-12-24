@@ -12,6 +12,7 @@ import {
   SERVICE_PROBLEMS,
   speechServices,
 } from "../src/main/speech-services.ts";
+import type { SpeechKeyAsks } from "../src/main/speech-key-asks.ts";
 import type { Carry } from "../src/main/speech-request.ts";
 import { desktopServices } from "../src/preload/speech-services.ts";
 
@@ -61,6 +62,8 @@ function check({
     { webContents: contents } as unknown as BrowserWindow,
     store,
     (event: IpcMainInvokeEvent) => () => appPage && event.sender === (contents as never),
+    // No bot waits for a key here (speech-key-asks.test.ts).
+    { shown: () => [], on() {}, came() {}, closed() {} } as unknown as SpeechKeyAsks,
   );
   const pressed = vi.fn(() => true);
   const page = desktopServices(renderer as unknown as IpcRenderer, pressed);
@@ -89,7 +92,7 @@ describe("the speech services", () => {
     const { page, store, folder, keyFile, changed } = check();
     expect(await page.use("openai", KEY)).toEqual(USED);
     const now = { dictation: "openai", offered: ["openai", "elevenlabs"], keys: ["openai"] };
-    expect(page.now()).toEqual(now);
+    expect(page.now()).toEqual({ ...now, asks: [] });
     expect(changed).toHaveBeenCalledTimes(1);
     expect(statSync(keyFile("openai")).mode & 0o777).toBe(0o600);
     for (const name of readdirSync(folder))
@@ -218,7 +221,7 @@ describe("the speech services", () => {
     page.subscribe(listener);
     host.tell();
     expect(listener).toHaveBeenCalled();
-    expect(page.now()).toEqual(store.now());
+    expect(page.now()).toEqual({ ...store.now(), asks: [] });
   });
 });
 

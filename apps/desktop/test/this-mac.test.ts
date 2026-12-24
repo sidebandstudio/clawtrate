@@ -9,6 +9,7 @@ import { askControlWithin, controlPath } from "@clawtrate/engine/control";
 import {
   createEngineClient,
   engineLink,
+  EngineRefusal,
   parseEngineLink,
   type EngineClient,
   type EngineSocket,
@@ -37,7 +38,11 @@ import { WebSocket, WebSocketServer } from "ws";
 import { pinOf } from "../../../packages/engine/src/lan/key.ts";
 import { migrateTo } from "../../../packages/engine/src/schema.ts";
 import { runPair } from "../../../packages/engine/src/serve.ts";
-import { freePort as portOfItsOwn, manualClock } from "../../../packages/engine/test/socket.ts";
+import {
+  freePort as portOfItsOwn,
+  heldAfter,
+  manualClock,
+} from "../../../packages/engine/test/socket.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { answerOtherComputerCommand } from "../src/main/other-computer-commands.ts";
 import {
@@ -477,7 +482,7 @@ describe("joining this Mac's background engine", () => {
     expect((await devices())[0]).not.toHaveProperty("ownerDevice");
   });
 
-  it("#4325 #4730 #4176: the joined app tells the engine it lists the files a bot asks to send, reads the mark on its notes and shows an email's files", async () => {
+  it("#4325 #4730 #4176 #5153: the joined app tells the engine it lists the files a bot asks to send, reads the mark on its notes and shows an email's files and a draft", async () => {
     const at = mac();
     await background(at.home);
     const said: unknown[] = [];
@@ -488,14 +493,20 @@ describe("joining this Mac's background engine", () => {
         socket.send = (data) => {
           const { kind, payload } = JSON.parse(String(data));
           if (kind === "connection.understands")
-            said.push([payload.files, payload.progress, payload.mailFiles, payload.t3Code]);
+            said.push([
+              payload.files,
+              payload.progress,
+              payload.mailFiles,
+              payload.t3Code,
+              payload.drafts,
+            ]);
           send(data);
         };
         return socket;
       },
     });
     await connected(client!);
-    expect(said.at(-1)).toEqual([true, true, true, true]);
+    expect(said.at(-1)).toEqual([true, true, true, true, true]);
   });
 
   it("#4124: ten starts leave one device", async () => {
@@ -2165,6 +2176,35 @@ describe("each state the background engine can be in", () => {
       expect(new URL(made.link).searchParams.get("host")).toBe(`127.0.0.1:${on.port}`);
       expect(made.link).toContain(on.pin);
     }
+  });
+
+  it("#5146: a phone's code names the port another program holds, and is made at the next ask once it is free", async () => {
+    const { at, port, free } = await heldAfter(async () => {
+      const at = mac();
+      const lan = { ...wifi, firstPort: await portOfItsOwn() };
+      const first = await background(at.home, { lan });
+      const { port } = (await first.owner.call("lan.on", {})) as { port: number };
+      await first.close();
+      return { at, port };
+    });
+    await background(at.home, { lan: wifi });
+    const app = await start(at);
+    const runtime = await onlyThose(at, app);
+    expect(await runtime.phoneCode()).toEqual({ kind: "port-taken", port });
+    await free();
+    const made = await runtime.phoneCode();
+    if (made.kind !== "made") throw new Error("no code");
+    expect(new URL(made.link).searchParams.get("host")).toBe(`127.0.0.1:${port}`);
+  });
+
+  it("#5146: an engine from before this names no port, and the page says what it did", async () => {
+    const at = mac();
+    await background(at.home);
+    const app = await start(at);
+    const runtime = await onlyThose(at, app);
+    const refusal = new EngineRefusal("No phone can reach this computer yet.");
+    vi.spyOn(app.client!, "call").mockRejectedValue(refusal);
+    expect(await runtime.phoneCode()).toEqual({ kind: "failed" });
   });
 
   it("#4124: after a lost key the page's own way works from start to end: a new key from Terminal, a code made in the app, and a phone in with it", async () => {

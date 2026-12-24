@@ -22,9 +22,7 @@ import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts
 import type { TaskActivity } from "./runs.ts";
 import type { SkillNote } from "./skill-notes.ts";
 import type { StartTasks } from "./start-tasks.ts";
-import type { SetupState } from "./setup.ts";
 import type { ComputerUseUndo } from "./not-run.ts";
-import type { CheckInsState } from "./check-ins.ts";
 import type { SidebarState } from "./sidebar.ts";
 import type { OpenQuestion } from "./open-questions.ts";
 import type { ComputerState } from "./computer.ts";
@@ -72,6 +70,8 @@ export type ConnectionError = {
   hint: string | null;
   /** For `PROTOCOL_MISMATCH`: the protocol the gateway speaks, and the one this client speaks. */
   protocol?: { gateway: number | null; client: number };
+  /** For `DEVICE_SESSION_ENDED`: the person this device is was removed there. */
+  removed?: boolean;
 };
 
 export type ScopeUpgradeStatus =
@@ -358,8 +358,8 @@ export type ConnectionState = {
   /** On an engine with a team: this person's role may not change the turn limit. */
   cantSetTurnLimit?: true;
   /**
-   * On an engine with a team, while this device isn't marked as anyone's: it reads, marks as read and
-   * stops runs, and changes nothing else. `canManage` is false with it.
+   * On an engine with a team, while this device isn't marked as anyone's: it reads and stops runs, and
+   * changes nothing else. `canManage` is false with it.
    */
   onlyReads?: true;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
@@ -1526,7 +1526,8 @@ export type EngineUpdateFailure =
  * - `updated`: the engine came back on a newer version. With `atNextStart` it was not restarted, as
  *   no service runs it, and runs `to` once it next starts. `rolled-back`: it came back on `version`,
  *   the one it ran, as the new one did not come up.
- * - `failed`: the update was not made, for `reason`.
+ * - `failed`: the update was not made, for `reason`. With `cutOff`, on `failed`, its program ended
+ *   before it was done, and an update asked for again finishes it.
  * `current` and `failed` with `asked` answer an update the person asked for, not a check.
  */
 export type EngineUpdateState =
@@ -1538,7 +1539,7 @@ export type EngineUpdateState =
   | { phase: "restarting" }
   | { phase: "updated"; from: string; to: string; atNextStart?: true }
   | { phase: "rolled-back"; version: string }
-  | { phase: "failed"; reason: EngineUpdateFailure; asked?: true };
+  | { phase: "failed"; reason: EngineUpdateFailure; asked?: true; cutOff?: true };
 
 /**
  * A home of another product the engine found on its computer (`import.homes`), `name` its folder's;
@@ -2059,6 +2060,11 @@ export type MessageReaction = {
   count: number;
   /** True when this connection's own person is among those who reacted with it. */
   mine: boolean;
+  /**
+   * On the engine, with a team: the first few others who gave it, by name
+   * (`MAX_REACTION_NAMES`). Absent when nobody else did.
+   */
+  others?: PersonShown[];
 };
 
 /** One open task: its durable transcript plus its live runs and outgoing messages. */
@@ -2310,6 +2316,11 @@ export type ClawtrateState = {
   engineWork?: EngineWork;
   /** To a connection that may change settings, on an engine where a device waits: those waiting. */
   joining?: Joining;
+  /**
+   * On an engine whose people this device may read (`listPeople`): another number says the list may
+   * read otherwise now. Absent anywhere else, and Settings then has no People.
+   */
+  people?: number;
   /** On the desktop app: a bot on another computer asks for a change to its computers. */
   computerAsks?: ComputerAsks;
   /** On the engine, to its owner alone: the Google accounts and what each bot may do on them. */
@@ -2355,22 +2366,10 @@ export type ClawtrateState = {
    */
   computer?: ComputerState;
   /**
-   * Setting up on the host's own computer (`setup.ts`): the look's result and
-   * where Connect stands. Written by the host alone; absent where a host
-   * offers no setup.
-   */
-  setup?: SetupState;
-  /**
    * Get help with no model (`diagnostics.ts`, #1649): the checks of the connection, the gateway
    * and this computer, and the one repair, while the panel is open; absent or null otherwise.
    */
   help?: HelpState | null;
-  /**
-   * The bots' check-ins (`check-ins.ts`): their heartbeat jobs, the scheduler,
-   * their own settings and the save under way. Only fixture mode sets it: the
-   * engine keeps routines instead.
-   */
-  checkIns?: CheckInsState;
   /**
    * Warning budgets as the gateway keeps them for this person, each one's count
    * for its current period, and the limits providers report (`usage.ts`).

@@ -19,6 +19,7 @@
 //   &services=none          speech services can be used, and the device does the work
 //   &services=openai        OpenAI does, with a key kept for it (or elevenlabs, or off, with none)
 //   &services=unkept        the same as none, and no key can be kept
+//   &asks=openai            a bot asked for that service's key in the main scene's task (or elevenlabs)
 //   &tried=refused          a new key is refused as it is tried, and nothing is kept
 //   &tried=nocredit         it is kept, and the person's account there is out of credit
 //   &tried=notallowed       it is kept, and isn't allowed to do this
@@ -146,7 +147,8 @@ export function fixtureSpeech(params: URLSearchParams): ScriptedSpeech | null {
       },
     };
   }
-  if (services) source.services = fixtureServices(services, params.get("tried"), source);
+  if (services)
+    source.services = fixtureServices(services, params.get("tried"), params.get("asks"), source);
   const choice = params.get("speechchoice");
   if (choice === "on" || choice === "off" || choice === "stuck") {
     let on = choice === "on";
@@ -175,6 +177,7 @@ export function fixtureSpeech(params: URLSearchParams): ScriptedSpeech | null {
 function fixtureServices(
   kind: string,
   tried: string | null,
+  asks: string | null,
   source: ScriptedSpeech,
 ): NonNullable<ScriptedSpeech["services"]> {
   const ids: SpeechServiceId[] = ["openai", "elevenlabs"];
@@ -182,11 +185,16 @@ function fixtureServices(
     dictation: isSpeechService(kind) || kind === "off" ? kind : "device",
     offered: kind === "unoffered" ? [] : ids,
     keys: isSpeechService(kind) ? [kind] : [],
+    asks: isSpeechService(asks) ? [{ id: 1, taskId: "agent:otto:disk-space", service: asks }] : [],
   };
   const heard = new Set<() => void>();
   let trying: ((answered: boolean) => void) | null = null;
   const keyTries = { asked: 0, letGo: 0 };
-  Object.assign(source, { answerKey: () => trying?.(true), keyTries });
+  /** Each time the page said which line's sheet the person is on, or null for none. */
+  const onAsked: (number | null)[] = [];
+  Object.assign(source, { answerKey: () => trying?.(true), keyTries, onAsked });
+  // A key saved while Dictate goes on as it is.
+  Object.assign(source, { saveKey: () => say({ keys: ids }) });
   const say = (next: Partial<SpeechServices>) => {
     now = { ...now, ...next };
     for (const listener of heard) listener();
@@ -217,6 +225,7 @@ function fixtureServices(
       say({
         dictation: service,
         keys: key === null ? now.keys : ids.filter((id) => id === service || now.keys.includes(id)),
+        asks: now.asks!.filter((ask) => ask.service !== service),
       });
       const says =
         key === null
@@ -231,6 +240,8 @@ function fixtureServices(
       return { used: true, says };
     },
     stopUse: () => trying?.(false),
+    onAsked: (id) => void onAsked.push(id),
+    closeAsked: (id) => void say({ asks: now.asks!.filter((ask) => ask.id !== id) }),
     leave: async (dictation) => say({ dictation }),
     disconnect: async () => say({ dictation: "device", keys: [] }),
   };

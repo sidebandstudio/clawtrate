@@ -66,11 +66,12 @@ import {
   computerLabel,
   engineMachine,
   gatewayLabel,
+  homeLabel,
   machineName,
   rowTime,
   stampTime,
 } from "./format.ts";
-import { homeName, namesHomes } from "./computer-title.ts";
+import { homeInside, homeName, namesHomes } from "./computer-title.ts";
 import { haptic } from "./haptics.ts";
 import { inPlace, useAtList, useHeldRows } from "./held-order.ts";
 import { railAge, railClock, runDuration } from "./railTime.ts";
@@ -1461,7 +1462,7 @@ export const Rail = memo(function Rail({
   /** The computer its row says it is on: with one to tell from another, or not connected. */
   const saysHome = (bot: Bot) => {
     const home = homes.get(bot);
-    return home && (named || !home.connected) ? home.name : undefined;
+    return home && (named || !home.connected) ? homeLabel(home) : undefined;
   };
   const toggle = (bot: Bot) =>
     selection.foldAll([bot], selection.isOpen(bot.id, homes.get(bot)), homes);
@@ -1982,7 +1983,7 @@ export const Rail = memo(function Rail({
     if (!visit) return;
     const timeout = setTimeout(() => {
       setVisit(null);
-      setAnnouncement(`Couldn't open ${visit.home.name}.`);
+      setAnnouncement(`Couldn't open ${homeInside(visit.home)}.`);
     }, IDENTITY_WAIT_MS);
     return () => clearTimeout(timeout);
   }, [visit]);
@@ -2584,7 +2585,7 @@ export const Rail = memo(function Rail({
           ]
         : []),
       { kind: "rule" },
-      ...(interactive && tasks.length > 0
+      ...(interactive && tasks.length > 0 && !connection.onlyReads
         ? [
             unreadTasks.length > 0
               ? {
@@ -3002,14 +3003,17 @@ export const Rail = memo(function Rail({
   const finishVisit = useEffectEvent((visit: Visit, home: BotHome) => {
     const bot = bots.find((each) => each.id === visit.bot.id);
     if (!bot)
-      return runner.tell({ text: `${visit.bot.name} is no longer on ${home.name}.`, tone: "info" });
+      return runner.tell({
+        text: `${visit.bot.name} is no longer on ${homeInside(home)}.`,
+        tone: "info",
+      });
     const task =
       visit.task &&
       withMain(bot).find(
         (each) => each.key === visit.task?.key && each.sessionId === visit.task.sessionId,
       );
     if (visit.task && !task)
-      return runner.tell({ text: `That task is no longer on ${home.name}.`, tone: "info" });
+      return runner.tell({ text: `That task is no longer on ${homeInside(home)}.`, tone: "info" });
     if (visit.menu) {
       const { trigger, x, y } = visit.menu;
       if (trigger.isConnected) {
@@ -3017,7 +3021,8 @@ export const Rail = memo(function Rail({
         else openBotMenu(bot.id, trigger, x, y);
       }
     } else if (visit.action) {
-      if (!taskActions) runner.tell({ text: `Can't make changes on ${home.name}.`, tone: "info" });
+      if (!taskActions)
+        runner.tell({ text: `Can't make changes on ${homeInside(home)}.`, tone: "info" });
       else if (visit.action === "create") newTask(bot);
       else if (task && visit.action === "rename") taskActions.onRename(task);
       else if (task) archive(bot, task, null, true);
@@ -3190,7 +3195,7 @@ export const Rail = memo(function Rail({
       (visit.home.gatewayId && home.gatewayId !== visit.home.gatewayId)
     ) {
       setVisit(null);
-      runner.tell({ text: `Couldn't open ${visit.home.name}.`, tone: "danger" });
+      runner.tell({ text: `Couldn't open ${homeInside(visit.home)}.`, tone: "danger" });
       return;
     }
     if (
@@ -3654,17 +3659,17 @@ export const Rail = memo(function Rail({
                     <li key={`offline:${home.id}`} className="rail-offline">
                       {!pictures && (
                         <span role="status">
-                          <bdi>{home.name}</bdi> offline
+                          <bdi>{homeLabel(home)}</bdi> offline
                         </span>
                       )}
                       <button
                         type="button"
                         className={pictures ? "icon-button" : "button"}
                         data-size="sm"
-                        aria-label={`Retry ${home.name}`}
-                        title={`${home.name} offline. Retry`}
+                        aria-label={`Retry ${homeInside(home)}`}
+                        title={`${homeLabel(home)} offline. Retry`}
                         onClick={() =>
-                          void runner.run(`reconnect to ${home.name}`, () =>
+                          void runner.run(`reconnect to ${homeInside(home)}`, () =>
                             send({ type: "retryBotHome", homeId: home.id }),
                           )
                         }

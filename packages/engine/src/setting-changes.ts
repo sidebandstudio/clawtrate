@@ -14,6 +14,13 @@ import { appSettingUndone, isAppSettingKey } from "./app-settings.ts";
 import { ACCESS_SETTINGS, NAMES_SHOWN } from "./bots/access-settings.ts";
 import { MAC_ACCESS, macPermission } from "./bots/mac-access.ts";
 import { BOT_DECIDERS, BOT_DELETED, deletionUndone, type BotRow } from "./bots/record.ts";
+import {
+  isOwnSkillKey,
+  OWN_SKILL,
+  ownSkillUndone,
+  skillGone,
+  skillMoved,
+} from "./bots/skill-changes.ts";
 import type { ENGINE_CARD } from "./chat/tables.ts";
 import { isComputerName, renameUndone } from "./computer-renames.ts";
 import { DEVICE_CALLS, deviceRenameUndone, isDeviceNameKey } from "./device-changes.ts";
@@ -25,7 +32,7 @@ import {
   type Subscription,
 } from "./subscriptions/record.ts";
 import { personBegan } from "./turns/run-limit.ts";
-import { ownersTurn } from "./turns/speaker.ts";
+import { ownersTurn, wordsMayManage } from "./turns/speaker.ts";
 import { UPDATE_CALL, UPDATE_KEY } from "./update-calls.ts";
 import type {
   Command,
@@ -94,6 +101,11 @@ export interface SettingEntry {
    * that says is refused in a run another bot's message began (`NOT_ASKED`).
    */
   access?(from: unknown, to: unknown): "more" | "less";
+  /**
+   * Only a person's own message asks for it, each of whose words may change settings: refused with
+   * no card in any other run, a routine's too.
+   */
+  readonly personsOnly?: true;
   /** What is left now of a value a line keeps, for one that names what a person may delete since. */
   left?(state: StateView, value: unknown): unknown;
   /** The sentences of a change of `of` from `from` to `to`; undefined when `to` isn't one there is. */
@@ -264,6 +276,7 @@ export function settingOf(
 /** The changes that are no setting of the table above, each by the command or call it stands for. */
 const OTHER_CARDS: Readonly<Record<string, string>> = {
   "bot-copied": "bot.duplicate",
+  [OWN_SKILL]: "bot.skill.remove",
   ...DEVICE_CALLS,
 };
 
@@ -299,14 +312,20 @@ export function cardSetting(requestId: string): string | undefined {
   return rest.slice(0, rest.lastIndexOf(":"));
 }
 
-/** Runs the person's own command of `entry` under `command`, as their button sends it. */
+/**
+ * Runs the person's own command of `entry` under `command`, as their button sends it; `update`, for
+ * a bot's settings where the engine holds that command to more than the record alone can tell.
+ */
 const own = (
   state: StateView,
   command: Command,
   entry: SettingEntry,
   payload: Payload,
   newId: () => string,
+  update?: Decider,
 ): Decision => {
+  if (update !== undefined && entry.command === "bot.update")
+    return update(state, { ...command, payload }, newId);
   OWN ??= {
     ...subscriptionDeciders(),
     ...SETTINGS_DECIDERS,
@@ -378,16 +397,25 @@ export const notBegun = (state: StateView, turn: Turn): { refused: string } | un
     ? undefined
     : NOT_ASKED;
 
-export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
-  /**
-   * The engine's, for a bot's change of the setting `setting` of `of` to `to` from its task
-   * `taskId`, in the run `turnId`; no client sends it. The person's own command for it, then the
-   * line that says it, in one commit. Nothing is written when the setting is already `to`, and it
-   * is refused once that run ended or its Stop was asked for, and in a run with words that aren't the
-   * original owner's (`ownersTurn`). A change of the bot's own access is refused too in a run that
-   * neither a person's message nor a routine began: another bot's, or its reply.
-   */
-  "setting.change.bot"(state, command, newId) {
+/** Why a change of `entry` is refused in the run for how it began; undefined when it isn't. */
+function unasked(state: StateView, entry: SettingEntry, turn: Turn) {
+  if (entry.personsOnly)
+    return personBegan(state, turn) && wordsMayManage(state, turn.id) ? undefined : NOT_ASKED;
+  return entry.access === undefined ? undefined : notBegun(state, turn);
+}
+
+/**
+ * The engine's, for a bot's change of the setting `setting` of `of` to `to` from its task
+ * `taskId`, in the run `turnId`; no client sends it. The person's own command for it, then the
+ * line that says it, in one commit. Nothing is written when the setting is already `to`, and it
+ * is refused once that run ended or its Stop was asked for, and in a run with words that aren't the
+ * original owner's (`ownersTurn`). A change of the bot's own access is refused too in a run that
+ * neither a person's message nor a routine began: another bot's, or its reply. `update` is the
+ * `bot.update` a person's own is held to (`botUpdate`), so a bot is held to the same.
+ */
+export const settingChangeBot =
+  (update?: Decider): Decider =>
+  (state, command, newId) => {
     const { setting, of, to } = command.payload;
     const run = runOf(state, command.payload);
     if ("refused" in run) return run;
@@ -398,12 +426,12 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
         : undefined;
     if (entry === undefined || typeof of !== "string") return NO_SUCH_SETTING;
     if (!ownersTurn(state, turn.id)) return { refused: settingNotTheOwner(entry.place) };
-    const unasked = entry.access === undefined ? undefined : notBegun(state, turn);
-    if (unasked !== undefined) return unasked;
+    const refused = unasked(state, entry, turn);
+    if (refused !== undefined) return refused;
     const from = entry.read(state, of);
     if (from === undefined) return NO_SUCH_SETTING;
     if (isDeepStrictEqual(from, to)) return { events: [], effects: [] };
-    const put = own(state, command, entry, entry.write(of, to, from, state), newId);
+    const put = own(state, command, entry, entry.write(of, to, from, state), newId, update);
     if ("refused" in put) return put;
     // Read after the write's own checks: a value it refused never gets here.
     const words = entry.words(state, of, from, to);
@@ -431,7 +459,10 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
       },
     };
     return { ...put, events: [...put.events, said] };
-  },
+  };
+
+export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
+  "setting.change.bot": settingChangeBot(),
 
   /**
    * Puts back what a bot's change `changeId` replaced, with the person's own command for it, and
@@ -452,13 +483,22 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
           ? deviceRenameUndone
           : isAppSettingKey(found.change.setting)
             ? appSettingUndone
-            : undefined);
+            : isOwnSkillKey(found.change.setting)
+              ? ownSkillUndone
+              : undefined);
     if (found !== undefined && putElsewhere !== undefined) {
       const { change, messageId, taskId } = found;
       if (change.replacedBy !== undefined) return { refused: SETTING_CHANGE_CHANGED_SINCE };
       if (change.undone || putBack !== true) return { refused: SETTING_CHANGE_NOTHING_TO_UNDO };
-      const payload = { changeId, messageId, undoneText: putElsewhere(change) };
-      return { events: [{ kind: "setting.undone", taskId, payload }], effects: [] };
+      const payload = { changeId, messageId, undoneText: putElsewhere(change, state) };
+      const skill = isOwnSkillKey(change.setting) ? skillMoved(change) : undefined;
+      return {
+        events: [
+          { kind: "setting.undone", taskId, payload },
+          ...(skill?.back ? [skillGone(change.botId, skill.name)] : []),
+        ],
+        effects: [],
+      };
     }
     const kept = found && settingOf(found.change.setting);
     if (found === undefined || kept === undefined || kept.entry.final || found.change.undone) {

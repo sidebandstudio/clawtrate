@@ -109,9 +109,9 @@ export interface OpenSessionInput {
    * no tool server, skill or plugin, and nothing of the person's own hooks, settings, instructions
    * or memory, in `cwd`, an empty folder of the caller's. Hooks an administrator set for the
    * computer still run. It saves nothing, so the session says no id to resume. A turn is one
-   * answer, and none is given where the program says it was started with more. Only for an agent
-   * whose capabilities say `answersOnly`: opening fails with `CantAnswerOnlyError` when its
-   * program, as it is then, can't be held to it.
+   * answer, and none is given where the program says it was started with more: that turn ends with
+   * a failure marked `notLimited`. Only for an agent whose capabilities say `answersOnly`: opening
+   * fails with `CantAnswerOnlyError` when its program, as it is then, can't be held to it.
    */
   readonly answersOnly?: true;
   /**
@@ -755,6 +755,7 @@ export type TurnFailure =
    * `rulesNotHeld`: the program can't be held to a rule of the bot's, or couldn't be asked, and
    * `message` is the line for the person (`RulesNotHeldError`). A mark for the same reason.
    * `notKept`: the program didn't say it started with no tool but those an `ownFolderOnly` session has.
+   * `notLimited`: it didn't say it started with nothing to act with, as an `answersOnly` one has to.
    */
   | {
       readonly kind: "other";
@@ -764,6 +765,7 @@ export type TurnFailure =
       readonly acted?: true;
       readonly rulesNotHeld?: true;
       readonly notKept?: true;
+      readonly notLimited?: true;
     }
   /**
    * The program said this attempt needs a sign-in for the model it was made on, `choice`, the

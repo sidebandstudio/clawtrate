@@ -181,6 +181,7 @@ export function CodeBlock({ code }: { code: string }) {
 type Choice = {
   value: string;
   label: string;
+  /** It stays in the list, greyed, and can't be chosen: its note says why. */
   disabled?: boolean;
   note?: string;
   /** Choices one after another with the same group stand under its name. */
@@ -192,8 +193,11 @@ export type SelectRow = {
   label: string;
   note?: string;
   disabled?: boolean;
-  /** Whether the menu closes before it runs; "back" gives the keyboard back to the select. */
-  close?: boolean | "back";
+  /**
+   * The menu closes before it runs, and the keyboard goes back to the select, or on to what the
+   * row opens.
+   */
+  close?: "back" | "on";
   /** It shows a second section in place: focus moves to that section's first choice. */
   expands?: boolean;
   /** One line of text under the row, such as what its action found. */
@@ -325,6 +329,28 @@ export function Select({
   useEffect(() => {
     if (opened?.matches?.(":disabled")) close(false);
   });
+  // Turned off for a moment, by a save or a lost connection, it loses the keyboard, and so does its
+  // open menu. The keyboard is back in the select after, unless anything else had it meanwhile.
+  const had = useRef(false);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (!unavailable || !(had.current || wasOpen.current)) return;
+    const field = button.current;
+    had.current = true;
+    const moved = () => {
+      had.current = false;
+    };
+    document.addEventListener("focusin", moved, true);
+    return () => {
+      document.removeEventListener("focusin", moved, true);
+      const at = document.activeElement;
+      if (had.current && (!at || at === document.body)) field?.focus({ preventScroll: true });
+    };
+  }, [unavailable]);
+  // After the one above, which asks whether the menu was open until now.
+  useEffect(() => {
+    wasOpen.current = open;
+  }, [open]);
   const openFrom = (element: HTMLButtonElement, typed: Typed | null = null) => {
     if (unavailable) return;
     setExpanding(false);
@@ -336,8 +362,9 @@ export function Select({
     label: choice.label,
     checked: choice.value === value,
     ...(choice.note ? { note: choice.note } : {}),
+    ...(choice.disabled ? { disabled: true } : {}),
     onSelect: () => {
-      if (unavailable || choice.disabled) return;
+      if (unavailable) return;
       close(true);
       if (choice.value === value) onKeep?.();
       else onChoose(choice.value);
@@ -434,10 +461,10 @@ export function Select({
   const below = rect ? floor - (rect.bottom + 6) : wanted;
   const above = rect ? rect.top - 6 - ceiling : 0;
   const under = below >= wanted || below >= above;
-  const height = Math.max(MENU_ROW, Math.min(wanted, under ? below : above));
+  // A long name can take more lines than its row counts for, so the menu is as tall as they are.
+  const height = Math.max(MENU_ROW, Math.min(MENU_MAX_HEIGHT, under ? below : above));
   const right = box?.right ?? wide;
   const left = rect ? Math.max(8, Math.min(rect.left, right - 228)) : 0;
-  const top = rect ? (under ? rect.bottom + 6 : rect.top - 6 - height) : 0;
   return (
     <>
       <button
@@ -452,6 +479,13 @@ export function Select({
         data-label={labelShown ? undefined : "hidden"}
         disabled={unavailable}
         data-testid={testId}
+        onFocus={() => {
+          had.current = true;
+        }}
+        // Turned off, it can lose the keyboard and still have had it last.
+        onBlur={(event) => {
+          if (!event.currentTarget.disabled) had.current = false;
+        }}
         onClick={(event) => (open ? setAnchor(null) : openFrom(event.currentTarget))}
         onKeyDown={(event) => {
           const typed = isTyped(event) ? typedOn(null, event.key, event.timeStamp) : null;
@@ -468,7 +502,17 @@ export function Select({
         <Menu
           label={label}
           entries={entries}
-          onClose={close}
+          onClose={(refocus) => {
+            close(refocus);
+            if (refocus) return;
+            // A press on an empty spot leaves the keyboard on the page, or on the panel or dialog
+            // around the select: it goes back to the select, never from anything else.
+            requestAnimationFrame(() => {
+              const field = anchor.element;
+              if (document.activeElement?.contains(field) ?? true)
+                field.focus({ preventScroll: true });
+            });
+          }}
           trigger={anchor.element}
           typed={anchor.typed}
           onEscape={onEscape}
@@ -478,7 +522,7 @@ export function Select({
           style={{
             position: "fixed",
             left,
-            top,
+            ...(under ? { top: rect.bottom + 6 } : { bottom: tall - rect.top + 6 }),
             minWidth: Math.max(200, rect.width),
             maxWidth: right - left - 8,
             maxHeight: height,

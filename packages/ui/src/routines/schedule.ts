@@ -125,6 +125,7 @@ export function awayAt(computer: string, dueAt: number, timeZone: string): strin
   return `${computer} was away at ${clock(dueAt, timeZone)}.`;
 }
 
+/** `computer`: as a sentence names it, "this Mac": it stands after the colon. */
 export function missedRunWords(
   { name, dueAt, timeZone, wallAt }: MissedRun,
   now: number,

@@ -2050,6 +2050,7 @@ it("#4108: an app that doesn't read emails is sent the request without the email
     progress: true,
     mailFiles: true,
     t3Code: true,
+    drafts: true,
   };
   const older = viewEvent(event, view).payload;
   expect(older).toEqual({

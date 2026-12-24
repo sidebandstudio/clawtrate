@@ -281,6 +281,8 @@ vi.mock("../src/screens/Chat.tsx", () => ({
     onTasks,
     onInfo,
     sidebar,
+    onNewChat,
+    onOwnMark,
   }: ComponentProps<typeof Chat>) => {
     const rail = useVerticalBar();
     const [place] = useState(() => ({}));
@@ -315,6 +317,8 @@ vi.mock("../src/screens/Chat.tsx", () => ({
         sidebarHidden: sidebar?.hidden,
         onToggleSidebar: sidebar?.toggle,
         onTaskLink: links?.open,
+        onNewChat,
+        onOwnMark,
         onInner: () => setInner(!inner),
         onPress: () => onOpenTask?.({ key: second.key, botId: second.botId, runId: null }),
         onOpenFirst: () => onOpenTask?.({ key: first.key, botId: first.botId, runId: "run-1" }),
@@ -1345,6 +1349,28 @@ it("F-553: Open beside keeps the right task mounted while reading another", asyn
   expect(host(root, "Chat").map((node) => node.props.name)).toEqual([first.key, second.key]);
   await goBack(root);
   expect(host(root, "Chat")).toEqual([chat]);
+});
+
+it("#3617: on the Duo, a chat opened beside has New chat and Mark as yours, which opens Settings at this device's row", async () => {
+  native.shape = duo;
+  const { root } = await engineHome();
+  const home = () => host(root, "Home")[0]!.props;
+  await act(async () =>
+    home().work.open(home().work.all.find((row: Task) => row.key === second.key)),
+  );
+  await act(async () => home().onOpenBeside(first));
+  const beside = () => host(root, "Chat").find((node) => node.props.name === first.key)!;
+  expect(host(root, "Settings")).toHaveLength(0);
+  await press(beside(), "onOwnMark");
+  expect(host(root, "Settings")[0]!.props).toMatchObject({
+    visible: true,
+    atOwnMark: true,
+    fullScreen: true,
+  });
+  await press(host(root, "Settings")[0]!, "onClose");
+  expect(host(root, "Settings")).toHaveLength(0);
+  await press(beside(), "onNewChat");
+  expect(host(root, "NewTask")).toHaveLength(1);
 });
 
 it("F-696: archiving the open task from All tasks leaves the list beside the empty pane", async () => {

@@ -688,6 +688,47 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
 
     for (const theme of ["dark", "light"] as const)
+      test(`#5146: this Mac's page names the port another program is using, and Try again makes the code once it is free, ${theme}`, async ({
+        page,
+      }) => {
+        const settings = await notYet(page, "Computers", theme, true);
+        await drop(page, WITH_PROGRAM, {
+          ...NOT_YET,
+          tunnel: { on: false, available: false },
+          lan: { on: true, listening: false },
+        });
+        await page.evaluate(() => {
+          type Host = { invoke(command: { type: string }): Promise<unknown> };
+          const fixture = (window as unknown as { clawtrateFixture: Host }).clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          let taken = true;
+          fixture.invoke = async (command) => {
+            if (command.type !== "otherComputerPhoneCode") return invoke(command);
+            if (!taken)
+              return {
+                kind: "made",
+                link: "clawtrate://pair?host=homelab.example.com&code=PICTURESONLYABCDEFGH",
+                expiresAtMs: Date.now() + 5 * 60_000,
+              };
+            taken = false;
+            return { kind: "port-taken", port: 4791 };
+          };
+        });
+        await page.evaluate(() => (window as unknown as { listed: () => void }).listed());
+        await settings.getByTestId("settings-your-phone").click();
+        // Your iPhone asks for a code itself, which the port stops.
+        const phone = settings.getByTestId("other-phone");
+        await expect(phone.getByRole("alert")).toHaveText(
+          "Another program on this Mac is using port 4791. Close it, then press Try again.",
+        );
+        await expect(phone.getByRole("button")).toHaveText(["Try again"]);
+        await picture(page, `background-port-taken-${theme}-${size.name}.png`);
+        await phone.getByRole("button", { name: "Try again" }).click();
+        await expect(phone.getByRole("button", { name: "Copy code" })).toBeVisible();
+        await expect(phone.getByRole("alert")).toHaveCount(0);
+      });
+
+    for (const theme of ["dark", "light"] as const)
       test(`#4124: after a lost key Add a computer on this Mac's bots has the command in the same box, ${theme}`, async ({
         page,
       }) => {
@@ -1557,9 +1598,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await both(page);
       const settings = await openComputers(page);
       await row(settings, "code").locator(".mh-open").click();
-      await settings.getByRole("button", { name: "Remove This Mac from this app…" }).click();
+      await settings.getByRole("button", { name: "Remove this Mac from this app…" }).click();
       const sheet = page.getByTestId("machine-remove");
-      await expect(sheet.getByRole("heading")).toHaveText("Remove This Mac from this app?");
+      await expect(sheet.getByRole("heading")).toHaveText("Remove this Mac from this app?");
       await expect(sheet).toContainText(
         "Its bots keep working. This app stops showing them and notifying you.",
       );
@@ -1585,9 +1626,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await ready(page);
       const settings = await openComputers(page);
       await row(settings, "here").locator(".mh-open").click();
-      await settings.getByRole("button", { name: "Remove This Mac from this app…" }).click();
+      await settings.getByRole("button", { name: "Remove this Mac from this app…" }).click();
       const sheet = page.getByTestId("machine-remove");
-      await expect(sheet.getByRole("heading")).toHaveText("Remove This Mac from this app?");
+      await expect(sheet.getByRole("heading")).toHaveText("Remove this Mac from this app?");
       await expect(sheet).toContainText(
         "Its bots keep working. This app stops showing them and notifying you.",
       );
@@ -1605,7 +1646,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByTestId("composer-input")).toBeVisible();
       const settings = await openComputers(page);
       await row(settings, "here").locator(".mh-open").click();
-      await settings.getByRole("button", { name: "Remove This Mac from this app…" }).click();
+      await settings.getByRole("button", { name: "Remove this Mac from this app…" }).click();
       await expect(page.getByTestId("machine-remove")).toBeVisible();
       await picture(page, `this-mac-remove-light-${size.name}.png`);
     });
@@ -1622,7 +1663,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       const settings = await openComputers(page);
       await row(settings, "here").locator(".mh-open").click();
-      await settings.getByRole("button", { name: "Remove This Mac from this app…" }).click();
+      await settings.getByRole("button", { name: "Remove this Mac from this app…" }).click();
       await expect(page.getByTestId("machine-remove")).toContainText(
         "To come back, it needs a yes on another device, or the administrator's command on this Mac.",
       );

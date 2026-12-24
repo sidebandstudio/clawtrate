@@ -1,0 +1,14 @@
+- region "Save this draft?":
+  - heading "Save this draft?" [level=2]
+  - paragraph: Otto asks to save it to the Gmail drafts of desk@example.com. It isn't sent.
+  - article "The draft":
+    - term: From
+    - definition: desk@example.com
+    - term: To
+    - definition: ferry@example.com
+    - term: Cc
+    - definition: dock@example.com
+    - heading "Berths for Monday" [level=3]
+    - paragraph: Hello, The quay is free from nine on Monday, and the crane is back from its service. Berth four stays closed until the new fenders are in. Tell me which berth suits you best, and I will keep it for you.
+  - button "Save draft"
+  - button "Don't save"

@@ -154,17 +154,27 @@ export const DEVICE_NAME_ERROR: ConnectionError = {
 /**
  * A refusal is not retried: the person has to act. `as` says who the client spoke for: a device
  * pairing with a code, whose code was not taken, or a device with a session, whose credential is
- * refused only once the session has ended; either is paired again.
+ * refused only once the session has ended; either is paired again. A device whose person was
+ * removed (`removed`) isn't: only a new invite lets them back in.
  */
 export function refusal(
   reason: RefusedReason,
   as: "owner" | "pairing" | "device" = "owner",
+  removed = false,
 ): ConnectionError {
   if (as === "pairing" && reason === "credential") {
     return {
       code: PAIR_CODE_REFUSED,
       message: "The engine didn't take this code: it is wrong, used or expired. Ask for a new one.",
       hint: null,
+    };
+  }
+  if (reason === "revoked" && removed) {
+    return {
+      code: DEVICE_SESSION_ENDED,
+      message: "You no longer have access here. An Owner removed you.",
+      hint: null,
+      removed,
     };
   }
   if (reason === "revoked" || (as === "device" && reason === "credential")) {

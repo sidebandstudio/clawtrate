@@ -22,18 +22,39 @@
   height: 18px;
 }
 
-/* Activity's bot menu, in the title row: as wide as the bot shown, never as the longest name. */
-.sp-title-action > .cx-mode {
-  position: relative;
-  display: inline-grid;
-  flex: none;
-  align-items: center;
+/* A choice in the title row or in a row of a card, no taller than the row's words need. */
+.b-select.cx-pick {
+  min-height: 32px;
+  padding: 5px 29px 5px 12px;
+  border-radius: 9px;
+  background: var(--bg-hover);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 
-.sp-title-action > .cx-mode select {
+.b-select.cx-pick:hover {
+  background: var(--bg-selected);
+}
+
+.b-select.cx-pick span {
+  font-size: var(--text-sm);
+}
+
+.b-select.cx-pick .icon {
+  right: 10px;
+}
+
+[data-input="touch"] .b-select.cx-pick {
+  min-height: 44px;
+}
+
+[data-input="touch"] .b-select.cx-pick span {
+  font-size: var(--text-md);
+}
+
+/* Activity's bot, as wide as its name, never as the longest one. */
+.sp-title-action > .cx-pick {
+  flex: none;
   max-width: 200px;
-  field-sizing: content;
-  text-overflow: ellipsis;
 }
 
 .cx-logo {

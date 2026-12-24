@@ -1137,6 +1137,22 @@ describe("approvals", () => {
   });
   const o = (...ids: string[]) => ids.map((id) => ({ id, label: id }));
 
+  it("#5153: a draft a bot asks to save is its card's own, with Allow and Decline and no action", () => {
+    const draft = {
+      from: "desk@example.com",
+      to: ["ferry@example.com"],
+      cc: [],
+      subject: "Berths",
+      body: "From nine.",
+    };
+    const asked = ask(o("allow_once", "decline"), { action: { kind: "access", draft } });
+    const card = approvalCard(asked, null);
+    expect(card.draft).toEqual(draft);
+    expect(card).not.toHaveProperty("action");
+    expect(card.allowedDecisions).toEqual(["allow-once", "deny"]);
+    expect(approvalCard(ask(o("allow_once", "decline")), null)).not.toHaveProperty("draft");
+  });
+
   it("offers only the decisions an agent's own options have, and sends that option", () => {
     const codex = ask(o("accept", "acceptForSession", "decline", "cancel"));
     expect(approvalCard(codex, null).allowedDecisions).toEqual(["allow-once", "deny"]);

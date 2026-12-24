@@ -96,7 +96,10 @@ export const SETTINGS_RULES = settingsRules(
     "change_app_setting changes one there, only when they ask for it in the chat: light or dark, " +
     "the theme, how their messages and the sidebar's pictures look, whether the chat shows your " +
     "commands and thinking, and the notifications there: all of them, a bot's, this chat's and " +
-    "quiet hours.",
+    "quiet hours, and whether that app is offered Stable or Beta builds; check_app_update looks " +
+    "for an update of that app, and downloads it when they ask, but never restarts it; " +
+    "open_voice_settings has that app show the way to the page where the person adds their own " +
+    "OpenAI or ElevenLabs key for dictation, and tells you what came of it, never the key.",
 );
 
 /**
@@ -114,7 +117,9 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
   (elsewhere
     ? ""
     : "set_messages_from stops another bot messaging you, set_reads_about_you stops you reading " +
-      "About you, and ask_again makes you ask again before something the person always allowed; " +
+      "About you, ask_again makes you ask again before something the person always allowed, and " +
+      "ask_before_each_use makes you ask before each use of a tool, a connected service, programs " +
+      "or the web, which only the person takes back; " +
       "to give back what the first two took, each asks the person on a card; ") +
   (!sends ? "" : "send_file hands the person a file from your folder in this task; ") +
   "ask_question asks the person something and waits for the answer; start_task starts a new " +

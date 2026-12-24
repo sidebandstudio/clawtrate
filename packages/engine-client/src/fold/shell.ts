@@ -31,6 +31,7 @@ import {
   type ShellTask,
   type ShellTunnel,
 } from "@clawtrate/engine/wire";
+import { PEOPLE } from "@clawtrate/engine/people";
 import { cardId, settingAsked } from "./cards.ts";
 
 /** The model an account offers first: no model named, so the agent runs its own default. */
@@ -374,6 +375,8 @@ export function foldShell(
   pictureOf: (bot: ShellBot) => string | null = () => null,
   /** The app shows what waits from Slack and Discord (`EngineClientOptions.showsServiceWaits`). */
   showsServiceWaits = false,
+  /** The app has the people of a shared engine (`EngineClientOptions.people`). */
+  showsPeople: boolean = PEOPLE,
 ): ClawtrateState {
   const shown = shownBots(shell).map((bot) => botOf(bot, pictureOf(bot)));
   const bots = keep(state.bots, shown, (bot) => bot.id);
@@ -477,6 +480,7 @@ export function foldShell(
     cantSetTurnLimit === (state.connection.cantSetTurnLimit === true) &&
     onlyReads === didOnlyRead &&
     canManage === state.connection.canManage;
+  const people = showsPeople ? shell.people : undefined;
   // The Google accounts, to the engine's owner alone.
   const connections = connectionsOf(state, shell, bots);
   const serviceLinks = serviceLinksOf(state, shell);
@@ -485,6 +489,7 @@ export function foldShell(
   if (
     serviceLinks === state.serviceLinks &&
     connections === state.connections &&
+    people === state.people &&
     sameTeams &&
     bots === state.bots &&
     sameTasks &&
@@ -505,7 +510,8 @@ export function foldShell(
   // An import that ended leaves the state, and so does work an engine no longer sends.
   const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
   const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
-  const { botTeams: _teams, botsElsewhere: _elsewhere, cantMakeBots: _none, ...rest } = others;
+  const { botTeams: _teams, botsElsewhere: _elsewhere, cantMakeBots: _none, ...known } = others;
+  const { people: _people, ...rest } = known;
   const {
     lan: _gone,
     tunnel: _tunnel,
@@ -530,6 +536,7 @@ export function foldShell(
     ...(sameAgents ? {} : { engineAgents: agents }),
     ...(running && { engineImport: sameImport ? state.engineImport! : running }),
     ...(work && { engineWork: sameWork ? state.engineWork! : work }),
+    ...(people !== undefined && { people }),
     ...(joining && { joining: sameJoining ? state.joining! : joining }),
     ...(sameLan && sameTunnel && sameOwner
       ? {}

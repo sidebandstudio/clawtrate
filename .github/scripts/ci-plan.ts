@@ -317,8 +317,12 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/update-words.ts",
   // Removing one, and turning sharing off, say what a bot's card for it says.
   "packages/engine/src/devices/paired-words.ts",
+  // Settings lists People only where this build lets people be managed.
+  "packages/engine/src/devices/people-on.ts",
   // The delete dialog says what goes and what stays in the words a bot's card for it uses.
   "packages/engine/src/bots/delete-words.ts",
+  // A bot's Rules page says of its Ask first list what the bot says when it adds to it.
+  "packages/engine/src/bots/ask-words.ts",
   // The sidebar says why a change to the computers didn't work in the words of a bot's line for it.
   "packages/engine/src/computer-stop-words.ts",
   // The memory page reads items with the engine's parser.
@@ -462,8 +466,10 @@ export const E2E_ENGINE_SHARED_PATHS = [
   "apps/desktop/src/main/other-computer-commands.ts",
   "apps/desktop/src/main/paired-device-commands.ts",
   "apps/desktop/src/main/phone-wifi-commands.ts",
+  "apps/desktop/src/main/speech-key-asks.ts",
   "apps/desktop/src/main/speech-request.ts",
   "apps/desktop/src/main/speech-services.ts",
+  "apps/desktop/src/main/update/update-settings.ts",
   "packages/core/test/big-picture-fixture.ts",
   "packages/core/test/sent-attachments-rows.ts",
   "packages/engine/test/chat-service-stand-in.ts",

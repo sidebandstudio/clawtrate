@@ -33,6 +33,7 @@ import {
   WarningIcon,
   type RawContent,
 } from "./parts.tsx";
+import { SaveDraftCardView, DraftLetter } from "./SaveDraftCard.tsx";
 import { MailCardView } from "./MailCard.tsx";
 import { MessageFiles } from "./MessageFiles.tsx";
 import { settlingRaw } from "./raw.ts";
@@ -318,6 +319,17 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
       />
     );
 
+  if (card.draft && card.status === "pending")
+    return (
+      <SaveDraftCardView
+        card={card}
+        draft={card.draft}
+        domId={domId}
+        section={section}
+        track={track}
+      />
+    );
+
   if (card.action?.computer) {
     const mac = availableMac(env.connection);
     const remote = !env.connection.scopes.includes("owner") ? mac : undefined;
@@ -452,6 +464,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
           {outcome.saved && <p>{outcome.saved}</p>}
           <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
           <SentWhole view={view} />
+          {card.draft && <DraftLetter draft={card.draft} />}
           {!view.saysAll && !view.ownSetting && (
             <FullRequest view={view} card={card} whole={null} open />
           )}

@@ -4,6 +4,6 @@
   - heading "studio" [level=3]
   - text: Setup code This code has expired. Make a new one on that computer. Not connected
   - button "Paste a setup code"
-  - button "Remove studio from This Mac…"
+  - button "Remove studio from this Mac…"
   - status: This code has expired. Make a new one on that computer.
 - status

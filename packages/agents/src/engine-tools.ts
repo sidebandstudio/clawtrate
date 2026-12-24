@@ -139,6 +139,12 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // they can undo.
   "read_app_settings",
   "change_app_setting",
+  // Looks for an update of the app the person writes from, or has it download one, with a line in
+  // the task; the restart is only ever theirs.
+  "check_app_update",
+  // Shows the person the way to the page for a speech service's key, and what came of it, never the
+  // key: only they add one.
+  "open_voice_settings",
   // Lists the devices paired with the bot's computer as Settings does; it changes nothing.
   "list_devices",
   // Asks the update feed whether a newer Clawtrate is out; it changes nothing.
@@ -151,6 +157,9 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "set_instructions",
   // Turns the bot's own asking on; it never turns it off.
   "set_asking",
+  // Moves a skill of the bot's own to its archive or back, with a line the person can undo; the engine
+  // puts up its own card for it where the bot asks first.
+  "remove_skill",
   // Makes the bot ask before it uses its Mac, or takes its control there down to looking, each with a
   // line the person can undo. The other way it puts a card of its own to the person, and only their
   // press gives it.
@@ -365,12 +374,20 @@ export function engineToolPrompt(
     case "sign_in_agent":
       // The engine says whose (`EngineServer.card`): the input's word for it is shown to no one.
       return "Open an agent's sign-in page on the bot's computer";
+    case "remove_skill": {
+      const skill = quoted(input.skill) ?? "it names";
+      return input.restore === true ? `Put back its skill ${skill}` : `Remove its skill ${skill}`;
+    }
     case "list_computers":
       return "List your computers";
     case "read_app_settings":
       return "Read the app's settings";
     case "change_app_setting":
       return "Change one of the app's settings";
+    case "check_app_update":
+      return "Look for an update of the app";
+    case "open_voice_settings":
+      return "Offer to open Voice settings";
     case "list_devices":
       return "List your paired devices";
     case "check_for_update":
@@ -441,6 +458,9 @@ export function engineToolPrompt(
       return joined(`Change when ${routine} runs`, newTimes(input));
     case "change_routine_message":
       return joined(`Change the message of ${routine}`, firstWords(input.message));
+    // Never its words: the engine's own card shows the whole draft (`tools/asking.ts`).
+    case "save_gmail_draft":
+      return joined(readable(tool), firstWords(input.account));
     // Asked about only in real work from a private chat: elsewhere these run with no card.
     case "remember":
       return joined("Save a note", firstWords(input.text));
@@ -495,6 +515,8 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
       return input.message;
     case "change_routine_message":
       return input.message;
+    case "save_gmail_draft":
+      return input.account;
     case "make_bot":
       return input.job;
     case "send_file":

@@ -70,7 +70,6 @@ export * from "./routine-runs.ts";
 export * from "./usage.ts";
 export * from "./usage-history.ts";
 export * from "./gateway-settings.ts";
-export * from "./gateway-schema.ts";
 export { SESSIONS_LIMIT, type UsageBusy, type UsageReport } from "./usage-engine.ts";
 export * from "./task-actions.ts";
 export { REGENERATE_FAILED, type TaskNameOutcome } from "./task-names.ts";
@@ -83,6 +82,7 @@ export * from "./work-machines.ts";
 export * from "./move-bots.ts";
 export * from "./computer-asks.ts";
 export * from "./joining.ts";
+export * from "./people.ts";
 export * from "./ssh-machines.ts";
 export * from "./device-approval.ts";
 export * from "./bot-copy.ts";
@@ -90,7 +90,6 @@ export * from "./bot-file.ts";
 export * from "./given-file-words.ts";
 export * from "./bot-delete.ts";
 export * from "./file-paths.ts";
-export * from "./check-ins.ts";
 export { isStopNow } from "./stop-words.ts";
 export * from "./send-size.ts";
 export * from "./quotes.ts";
@@ -116,6 +115,7 @@ export * from "./whole-reads.ts";
 export const OPENCLAW_PROFILE_LINE =
   "Add --profile <name> after openclaw if the gateway doesn't use the default profile.";
 export type * from "./desktop-updates.ts";
+export * from "./desktop-update-shown.ts";
 export { noDesktopUpdates } from "./no-desktop-updates.ts";
 
 export {

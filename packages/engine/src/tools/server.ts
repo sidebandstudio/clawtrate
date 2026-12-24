@@ -43,9 +43,10 @@ import {
 } from "../turns/speaker.ts";
 import type { AskedCall, EngineCall, GrantCalls, ToolGrants } from "../turns/runner.ts";
 import { TASK_FILES_FOLDER } from "../turns/files.ts";
-import type { FilesRefused, RequestAction } from "../wire/frames.ts";
+import type { CanAsk, FilesRefused, RequestAction } from "../wire/frames.ts";
 import type { MacYes, StoredEvent } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import type { AskingBot } from "../bots/can-ask.ts";
 import { BotError } from "../bots/files.ts";
 import { turnsOff } from "../bots/stop-asking.ts";
 import { sentence } from "../bots/record.ts";
@@ -80,6 +81,7 @@ import { installAgent } from "./install-agent.ts";
 import { DEVICE_TOOLS, listDevices } from "./devices.ts";
 import { checkForUpdate, UPDATE_TOOLS } from "./update-clawtrate.ts";
 import type { AskedUpdates } from "../asked-update.ts";
+import type { OwnSkills } from "../bots/own-skills.ts";
 import type { PairedDevices } from "../device-changes.ts";
 import { renameBot } from "./rename-bot.ts";
 import { keepChanges, lookAt } from "../bots/changes.ts";
@@ -97,13 +99,14 @@ import { startTask } from "./start-task.ts";
 import { createTurnSignIns, signInAgent } from "./sign-in.ts";
 import { listComputers } from "./computers.ts";
 import { COMPUTERS_TOOLS } from "./remove-computer.ts";
+import { removeOwnSkill } from "./remove-skill.ts";
 import { T3_CODE_CHANGES, T3_CODE_TOOLS, type T3CodeReach } from "./t3code.ts";
 import type { AppRequests } from "../app-settings.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { addSubscription, setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
 import type { OfferedFile } from "../offer.ts";
 import { createTurnReads } from "./turn-reads.ts";
-import { allowedAccounts, asksInWork, heldToItsWork, workTools } from "./work.ts";
+import { allowedAccounts, asksInWork, closedToUnnamed, heldToItsWork, workTools } from "./work.ts";
 import {
   RuledOut,
   SESSION_ENDED,
@@ -157,6 +160,7 @@ export const TOOLS: readonly Tool[] = [
   setJob,
   setInstructions,
   setAsking,
+  removeOwnSkill,
   ...RUN_SETTING_TOOLS,
   ...ACCESS_TOOLS,
   ...SETTINGS_TOOLS,
@@ -174,8 +178,9 @@ export const TOOLS: readonly Tool[] = [
 /**
  * A session on another machine: only its own model, none of this engine's subscriptions or
  * sign-ins, no make_bot, copy_bot or delete_bot, whose bots are this engine's own, nothing of the bot
- * teams, whose list names every bot and its job, and its own memory without the person's profile.
- * `send_file` only where that machine offers a file (`TOOLS_SENDING`).
+ * teams, whose list names every bot and its job, no remove_skill, which can't reach its folder
+ * there (`botFile`), and its own memory without the person's profile. `send_file` only where that
+ * machine offers a file (`TOOLS_SENDING`).
  */
 const TOOLS_ELSEWHERE: readonly Tool[] = [
   ...TOOLS.filter(
@@ -186,6 +191,7 @@ const TOOLS_ELSEWHERE: readonly Tool[] = [
       tool !== sendFile &&
       tool !== installAgent &&
       tool !== signInAgent &&
+      tool !== removeOwnSkill &&
       !SETTING_CHANGE_TOOLS.includes(tool) &&
       !ASKED_BOT_TOOLS.includes(tool) &&
       !(DEVICE_TOOLS as readonly Tool[]).includes(tool) &&
@@ -252,6 +258,7 @@ export const MANAGING: ReadonlySet<Tool> = new Set([
   setJob,
   setInstructions,
   setAsking,
+  removeOwnSkill,
   setMacAccess,
   setMacLevel,
   ...RUN_SETTING_TOOLS,
@@ -297,6 +304,8 @@ export interface ToolEndpointOptions {
   computerHost?: ComputerHost | null;
   /** What a sentence calls the engine's computer now (`computerNames`). */
   computerName?: () => string | undefined;
+  /** What a bot can be made to ask about before each use (`bots/can-ask.ts`). */
+  canAsk?: () => (bot: AskingBot) => CanAsk;
   /** Present only while Google sign-in is configured: the tools that use a granted account. */
   google?: GoogleUse;
   record: EngineRecord;
@@ -310,6 +319,8 @@ export interface ToolEndpointOptions {
   devices?: () => PairedDevices | undefined;
   /** The engine's own update, for its tools. */
   updates?: AskedUpdates;
+  /** The bots' own skills, once the engine's library is open. */
+  skills?: () => OwnSkills | undefined;
   /** How T3 Code is reached on this computer, for its tools; absent, they aren't offered (#49). */
   t3Code?: T3CodeReach;
   botsRoot: string;
@@ -654,6 +665,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ...(options.appSettings === undefined ? {} : { appSettings: options.appSettings }),
     ...(options.devices === undefined ? {} : { devices: options.devices() }),
     ...(options.updates === undefined ? {} : { updates: options.updates }),
+    ...(options.skills === undefined ? {} : { skills: options.skills() }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),
     ...(grant.work && { work: true }),
@@ -731,6 +743,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ownersWords: (turnId) => record.view((state) => ownersWords(state, turnId)),
     ownWords: (turnId) => record.view((state) => ownWords(state, turnId)),
     ...(options.computerName && { computerName: options.computerName }),
+    ...(options.canAsk && { canAsk: options.canAsk }),
     ...(options.t3Code && { t3Code: options.t3Code }),
     stillAsks,
     ...(computer && { endMacUse: () => computer.endOnce(grant.botId) }),
@@ -976,6 +989,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           heldToWork();
           heldToWords(tool, turnId);
           // From here the call is for one account, also while a card waits.
+          if (grant.work) closedToUnnamed(tool, input, call);
           input = withAccount(tool.name, input, call);
           if (grant.work) {
             await allowedAccounts(tool, input, call, () => {

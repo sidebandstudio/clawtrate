@@ -199,6 +199,7 @@ function settings(
   onOpen: ComponentProps<typeof Settings>["onOpen"] = () => {},
   onAddMachine?: () => void,
   layout?: Panes,
+  atOwnMark = false,
 ) {
   const redact = (text: string) => text;
   const runtime = more.machines
@@ -227,6 +228,7 @@ function settings(
           onClose,
           onOpen,
           onAddMachine,
+          atOwnMark,
           ...(layout && { layout }),
         }),
       ),
@@ -634,7 +636,7 @@ describe("Settings' device switches on iPhone", () => {
 function pairedSettings(
   connected: boolean,
   layout?: Panes,
-  { push, bots }: { push?: Push; bots?: Bot[] } = {},
+  { push, bots, atOwnMark }: { push?: Push; bots?: Bot[]; atOwnMark?: boolean } = {},
 ) {
   const machines = createStore<readonly Runtime[]>([]);
   const add = vi.fn();
@@ -693,9 +695,18 @@ function pairedSettings(
     open,
     add,
     layout,
+    atOwnMark,
   );
   return { renderer, machines, one, two, second, open, add };
 }
+
+it("#3617: opened from a chat's Mark as yours, Settings shows this computer's page, and Back goes to Computers", () => {
+  const { renderer } = pairedSettings(true, undefined, { atOwnMark: true });
+  expect(titles(renderer)).toEqual(["Garden Mac 1"]);
+  back(renderer);
+  expect(titles(renderer)).toEqual(["Computers"]);
+  act(() => renderer.unmount());
+});
 
 it("#3721: Machines reconnects only the chosen computer and can add another pairing", () => {
   const { renderer, one, two, add } = pairedSettings(false);

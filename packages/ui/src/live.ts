@@ -194,6 +194,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     ["set Clawtrate to update", "Setting Clawtrate to update", "Set Clawtrate to update"],
   ],
   ["cancel_update", ["call off the update", "Calling off the update", "Called off the update"]],
+  ["remove_skill", ["change its skills", "Changing its skills", "Changed its skills"]],
   ["list_computers", ["list your computers", "Listing your computers", "Listed your computers"]],
   [
     "connect_computer_again",
@@ -209,6 +210,14 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   [
     "change_app_setting",
     ["change an app setting", "Changing an app setting", "Changed an app setting"],
+  ],
+  [
+    "check_app_update",
+    ["look for an app update", "Looking for an app update", "Looked for an app update"],
+  ],
+  [
+    "open_voice_settings",
+    ["wait for a speech key", "Waiting for a speech key", "Waited for a speech key"],
   ],
   [
     "list_devices",

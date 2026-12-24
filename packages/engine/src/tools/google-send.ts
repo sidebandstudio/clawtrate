@@ -203,7 +203,10 @@ const seen = (text: string): string =>
 /** An email's account, recipients and words, as its card shows them. */
 type Written = Pick<MailSend, "from" | "to" | "cc" | "bcc" | "subject" | "body">;
 
-const written = (from: string, { to, cc = [], bcc = [], subject, body }: Input): Written => ({
+export const written = (
+  from: string,
+  { to, cc = [], bcc = [], subject, body }: Omit<Input, "files">,
+): Written => ({
   from,
   to: [...to],
   cc: [...cc],

@@ -916,6 +916,7 @@ export function Settings({
   layout,
   fullScreen = false,
   onStack = false,
+  atOwnMark = false,
   stackComputer,
 }: {
   appearance: Appearance;
@@ -937,6 +938,8 @@ export function Settings({
   fullScreen?: boolean;
   /** A sheet screen on the app's stack, not a modal of its own. */
   onStack?: boolean;
+  /** Opened at this device's own row: the page of the computer its chats are on (`OthersChat`). */
+  atOwnMark?: boolean;
   stackComputer?: RefObject<Runtime | null>;
   visible: boolean;
   onClose: () => void;
@@ -949,6 +952,13 @@ export function Settings({
   const [choice, setChoice] = useState<Runtime | null>(null);
   const { c, scheme } = useTheme();
   const [route, setRoute] = useState<string[]>([]);
+  const atMark = visible && atOwnMark;
+  const [shownAtMark, setShownAtMark] = useState(false);
+  if (atMark !== shownAtMark) {
+    setShownAtMark(atMark);
+    // The path the Computers row and this computer's row would take, so Back goes through them.
+    if (atMark) setRoute(["gateways", multiple ? `machine-${home.generation}` : "gateway"]);
+  }
   const pathEnd = route.at(-1) ?? null;
   const detail = machines.find((each) => pathEnd === `machine-${each.generation}`);
   const machinePage = pathEnd?.startsWith("machine-");

@@ -518,7 +518,8 @@ async function chooseMachine(
         botHomes: [
           {
             id: "local",
-            name: "This Mac",
+            name: "this Mac",
+            kind: "here",
             current: true,
             connected: true,
             gatewayId,
