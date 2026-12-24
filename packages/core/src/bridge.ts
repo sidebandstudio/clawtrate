@@ -77,8 +77,6 @@ import { MAX_BOT_NAME_CHARS } from "./bot-names.ts";
 import {
   modelIdProblem,
   parseModelRef,
-  type ChosenDefaults,
-  type DefaultsBackupEdit,
   type FolderRemoval,
   type ModelList,
   type ModelRefresh,
@@ -1237,16 +1235,6 @@ export type BridgeCommand =
       account: string;
       stamp: GatewayStamp;
     }
-  /** Settings › Models: the defaults every bot uses (gateway-settings.md section 4.1). */
-  | {
-      type: "setModelDefaults";
-      values: ChosenDefaults;
-      restart: boolean;
-      stamp: GatewayStamp;
-      edit?: DefaultsBackupEdit;
-      changeId?: string;
-    }
-  | { type: "putBackModelDefaults"; stamp: GatewayStamp; changeId: string; restart?: boolean }
   /**
    * Put back the model a setup sign-in gave a bot (#932): `before` again, only while the bot still
    * has `after`.
@@ -2178,8 +2166,6 @@ export type BridgeResultByType = {
   changeBotAccount: void;
   setBotModel: void;
   moveBot: void;
-  setModelDefaults: void;
-  putBackModelDefaults: void;
   putBackModel: void;
   setBotEffort: void;
   setBotComputer: void;
@@ -2920,29 +2906,6 @@ function sessionKey(value: unknown): string {
     throw new Error("invalid session key");
   }
   return value;
-}
-
-/** A model reference, `<provider>/<model>` with an optional `@<account>`. */
-function modelRef(value: unknown): string {
-  const text = id(value, "model");
-  if (text.length > 256 || parseModelRef(text) === null) throw new Error("invalid model");
-  return text;
-}
-
-/** The settings of one Models change: only those named, each a value or `null` to take it out. */
-/** The default model and thinking. Backups change one at a time (`edit`), never as a list. */
-function defaultsValuesOf(value: unknown): ChosenDefaults {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new Error("invalid defaults");
-  const record = value as Record<string, unknown>;
-  const out: ChosenDefaults = {};
-  for (const key of Object.keys(record)) {
-    if (key !== "primary" && key !== "thinking") throw new Error("invalid defaults");
-  }
-  if ("primary" in record) out.primary = record.primary === null ? null : modelRef(record.primary);
-  if ("thinking" in record)
-    out.thinking = record.thinking === null ? null : id(record.thinking, "thinking level");
-  return out;
 }
 
 /** A model id under the one rule the typed field uses too (`modelIdProblem`). */
@@ -4315,45 +4278,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "refreshModels",
         provider: providerId(command.provider),
         stamp: gatewayStampOf(command.stamp),
-      };
-    case "setModelDefaults": {
-      const edit =
-        command.edit && typeof command.edit === "object" && !Array.isArray(command.edit)
-          ? (command.edit as Record<string, unknown>)
-          : null;
-      if (
-        command.edit !== undefined &&
-        (!edit || (edit.operation !== "add" && edit.operation !== "remove"))
-      )
-        throw new Error("invalid backup edit");
-      const changeId =
-        command.changeId === undefined ? undefined : id(command.changeId, "change id");
-      const values = defaultsValuesOf(command.values);
-      if (edit && Object.keys(values).length !== 0) throw new Error("invalid defaults");
-      if (!edit && !changeId && Object.keys(values).length === 0)
-        throw new Error("invalid defaults");
-      return {
-        type: "setModelDefaults",
-        values,
-        ...(edit
-          ? {
-              edit: {
-                operation: edit.operation as DefaultsBackupEdit["operation"],
-                model: edit.operation === "add" ? modelRef(edit.model) : id(edit.model, "model"),
-              },
-            }
-          : {}),
-        ...(changeId ? { changeId } : {}),
-        restart: command.restart === true,
-        stamp: gatewayStampOf(command.stamp),
-      };
-    }
-    case "putBackModelDefaults":
-      return {
-        type: "putBackModelDefaults",
-        stamp: gatewayStampOf(command.stamp),
-        changeId: id(command.changeId, "change id"),
-        restart: command.restart === true,
       };
     case "allowBotModel": {
       const provider = providerId(command.provider);

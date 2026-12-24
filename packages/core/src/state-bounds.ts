@@ -82,11 +82,6 @@ import {
   MAX_SIGNIN_METHODS,
   type AccountsState,
   type AccountWrite,
-  type DefaultsChange,
-  MAX_BACKUPS_SOURCE_CHARS,
-  MAX_DEFAULT_BACKUPS_JSON,
-  type DefaultsValues,
-  type ModelDefaults,
   type ModelAllowed,
   type RefusedBotModel,
   type BotBinding,
@@ -2212,41 +2207,6 @@ const accountWrite = object<AccountWrite>()({
   error: text(MAX_MESSAGE_LINE_CHARS),
   at: NUMBER,
 });
-const defaultsValues = object<DefaultsValues>()({
-  primary: ID,
-  fallbacks: list(MAX_FALLBACKS, ID),
-  thinking: ENUM,
-});
-const modelDefaults = object<ModelDefaults>()({
-  primary: ID,
-  fallbacks: { kind: "json", max: MAX_DEFAULT_BACKUPS_JSON },
-  backupsUnread: FLAG,
-  backupsFrom: object<NonNullable<ModelDefaults["backupsFrom"]>>()({
-    kind: ENUM,
-    from: text(MAX_BACKUPS_SOURCE_CHARS),
-  }),
-  thinking: ENUM,
-  fast: ENUM,
-  reloadOff: FLAG,
-});
-const defaultsChange = flagged<DefaultsChange>()({
-  id: ID,
-  canPutBack: FLAG,
-  backupEdit: object<NonNullable<DefaultsChange["backupEdit"]>>()({
-    operation: ENUM,
-    model: ID,
-  }),
-  status: ENUM,
-  before: defaultsValues,
-  after: defaultsValues,
-  // A read-back can find more backups than an edit writes: past 16, `cut` says so.
-  current: defaultsValues,
-  restart: FLAG,
-  putBack: FLAG,
-  error: text(MAX_MESSAGE_LINE_CHARS),
-  at: NUMBER,
-  gatewayId: ID,
-});
 const refusedBotModel = object<RefusedBotModel>()({
   botId: ID,
   provider: ID,
@@ -2273,9 +2233,6 @@ export const ACCOUNTS: Bound = object<AccountsState>()({
   readOn: object<ReadStamp>()({ gatewayId: ID, target: NUMBER, connectedAt: NUMBER }),
   labels: FLAG,
   defaultModel: ID,
-  defaults: modelDefaults,
-  defaultsChange,
-  defaultModelAccounts: list(MAX_ACCOUNTS, ID),
   mainShared: FLAG,
   accounts: list(MAX_ACCOUNTS, account),
   methods: list(MAX_SIGNIN_METHODS, signInMethod),
