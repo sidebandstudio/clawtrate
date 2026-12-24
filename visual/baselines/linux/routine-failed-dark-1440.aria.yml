@@ -4,10 +4,9 @@
   - text: Today 8:30 AM
   - group: Routine Check last night's backup finished. Failed
   - alert:
-    - paragraph: Otto couldn't finish an earlier turn
+    - paragraph: Otto couldn't finish this turn
     - button "Dismiss this error"
-    - paragraph: The reason is under Details.
+    - paragraph: The model didn't answer within 120 seconds.
     - 'button "Run now: Nightly backup check"': Run now
     - button "Get help"
-    - button "Details"
   - status
