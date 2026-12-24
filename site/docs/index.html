@@ -1627,7 +1627,10 @@
             <p>
               <b>Updates</b> also lists each computer with its engine’s version under
               <b>Your computers</b>. Clawtrate shows the version while it’s connected to that
-              computer. Click a computer to open its page in <b>Settings</b> → <b>Computers</b>.
+              computer. Click a computer to open its page in <b>Settings</b> → <b>Computers</b>. In
+              <b>Updates</b>, choose <b>Update engine</b> when a newer engine version is out for the
+              computer you’re connected to. If the update doesn’t go through, <b>Updates</b> says
+              why.
             </p>
           </section>
         </article>
@@ -2348,6 +2351,11 @@
                     <td>Yes</td>
                   </tr>
                   <tr>
+                    <td>Remove one of the bot’s own skills, or bring back a removed one</td>
+                    <td>If the bot asks before changes</td>
+                    <td>Yes</td>
+                  </tr>
+                  <tr>
                     <td>Copy a bot</td>
                     <td>Sometimes</td>
                     <td>Yes, until someone uses the copy</td>
@@ -2391,6 +2399,22 @@
                     </td>
                     <td>No</td>
                     <td>Yes, while Clawtrate is open there</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      Check for an update to the Clawtrate app on the computer you’re writing from,
+                      or download it
+                    </td>
+                    <td>No</td>
+                    <td>No</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      Have the bot ask you each time before it runs programs, browses the web, uses
+                      a connected tool or does something in Clawtrate, such as messaging another bot
+                    </td>
+                    <td>No</td>
+                    <td>Yes</td>
                   </tr>
                   <tr>
                     <td>
@@ -2458,16 +2482,27 @@
             </div>
             <p>
               A bot changes how Clawtrate looks, notifications, <b>Quiet hours</b>,
-              <b>Show commands</b> or <b>Show thinking</b> only when you ask in your own message,
-              never in a routine. It changes only the app you’re writing from. If you ask on an
-              iPhone, nothing changes, and the bot tells you to look in <b>Settings</b> in the app
-              there.
+              <b>Show commands</b> or <b>Show thinking</b>, or checks for an app update, only when
+              you ask in your own message, never in a routine. It changes only the app you’re
+              writing from. If you ask on an iPhone, nothing changes, and the bot tells you to look
+              in <b>Settings</b> in the app there.
+            </p>
+            <p>
+              A bot also removes one of its skills or adds to what it asks about first only when you
+              ask in your own message, never in a routine.
             </p>
             <p>
               Ask, for example, “No notifications from this chat until tomorrow morning.”
               Notifications come on again by themselves. If you ask for longer than a day, the bot
               turns them off until you or a bot turns them on again. For a bot on another computer,
               check in <b>Settings</b> → <b>Updates</b> that Clawtrate’s engine there is up to date.
+            </p>
+            <p>
+              A bot can download an app update, but it never restarts Clawtrate. When the update is
+              ready, choose <b>Restart to Update</b> in <b>Settings</b> → <b>Updates</b>. If you
+              turned on <b>Download updates in the background</b> and
+              <b>Install while this Mac is idle</b> there, the update installs by itself. Only you
+              can change those two switches.
             </p>
             <p>
               A bot can ask with a card to switch back to <b>View and control</b> only if your own
@@ -2501,8 +2536,8 @@
             </p>
             <p>
               Updating the engine doesn’t update the Clawtrate app. For bots listed under
-              <b>This Mac</b>, the engine is part of the app. Update the app in <b>Settings</b> →
-              <b>Updates</b> instead.
+              <b>This Mac</b>, the engine is part of the app. Ask the bot to check for an app
+              update, or open <b>Settings</b> → <b>Updates</b>.
             </p>
           </section>
           <section class="sec" id="ask-first" aria-labelledby="ask-first-title">
@@ -2526,7 +2561,9 @@
             </ul>
             <p>
               A tool without a rule works as usual. To take a rule away, choose <b>Remove</b> beside
-              it.
+              it. You can also tell the bot in chat to ask you first, for example “Ask me before you
+              message another bot.” The bot can only add to its own list, so only you can take
+              something off it.
             </p>
             <p>
               <b>Run programs on this computer</b> covers commands and scripts.
@@ -2564,8 +2601,8 @@
               <b>Ask first</b> rule for any of those applies from the bot’s next run.
             </p>
             <p>
-              On an iPhone you can answer these cards. To see or change what a bot asks about first,
-              use Clawtrate on a computer.
+              On an iPhone you can answer these cards, or tell a bot in chat to ask you first. To
+              see its list or take something off, use Clawtrate on a computer.
             </p>
           </section>
           <section class="sec" id="always-allowed" aria-labelledby="always-allowed-title">
@@ -2658,7 +2695,9 @@
             <p>
               When bots keep the same skill as their own, choose <b>Join them</b> and they follow
               one text. To remove a shared skill, open it and choose <b>Delete skill</b>; for up to
-              30 days, <b>Bring back</b> under <b>Deleted</b> returns it.
+              30 days, <b>Bring back</b> under <b>Deleted</b> returns it. A bot can remove only its
+              own skills. To turn off a shared skill for a bot, use the bot’s switch under
+              <b>On these bots</b>.
             </p>
           </section>
           <section class="sec" id="dictate-language" aria-labelledby="dictate-language-title">
@@ -2690,6 +2729,16 @@
               instead with your own API key. Open <b>Settings</b> → <b>Voice</b> →
               <b>Transcribe with</b>, pick the service, paste your key and choose
               <b>Use OpenAI</b> or <b>Use ElevenLabs</b>.
+            </p>
+            <p>
+              You can also tell a bot in chat, for example “I want to dictate with my OpenAI
+              account.” A line appears in the chat with <b>Open Voice settings</b>, which opens the
+              page for that key. Paste your key on that page, never in the chat. The bot then tells
+              you whether the key works.
+            </p>
+            <p>
+              To see the Dictate button beside Send, turn on <b>Show microphone</b> in
+              <b>Settings</b> → <b>Voice</b>.
             </p>
             <p>
               Clawtrate tries a new key once, with a second of silence. If the service refuses the
@@ -3365,6 +3414,10 @@
                   <tr>
                     <td>“Clawtrate’s engine is from another version”</td>
                     <td>Quit Clawtrate and open it again.</td>
+                  </tr>
+                  <tr>
+                    <td>“The update on mini was cut off.”</td>
+                    <td>Choose <b>Try again</b>, and Clawtrate finishes the update.</td>
                   </tr>
                   <tr>
                     <td>“This code has expired. Make a new one on that computer.”</td>
