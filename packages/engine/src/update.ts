@@ -27,6 +27,7 @@ import {
   readlinkSync,
   readSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -379,6 +380,66 @@ export function tryUpdateLock(root: string): (() => void) | undefined {
     if (error instanceof Refusal) return undefined;
     throw error;
   }
+}
+
+/**
+ * The folder an install that adds this computer makes in `<root>` while it runs (`INSTALL_SCRIPT`
+ * in `@clawtrate/machines`), which only one run can make. A switch makes it too, so an install and
+ * an update never both move `current`: installs from older apps know this lock alone.
+ */
+const INSTALL_LOCK = ".install-lock";
+/** One older than this is a gone run's, taken over as an install takes it over: past an install's time limit. */
+const INSTALL_LOCK_STALE_MS = 30 * 60_000;
+/**
+ * The mode an update gives the install lock, which an install's never has: it makes its own under
+ * `umask 077`, 0700. So a run that holds `UPDATE_LOCK`, which no other update then holds, knows one
+ * in this mode is a killed update's.
+ */
+const UPDATE_MADE = 0o500;
+
+const installBusy = (): Refusal =>
+  refuse("busy", "An install of this engine is running; nothing is changed.");
+
+/** Removes an install lock a killed update left (`UPDATE_MADE`). Run while holding `UPDATE_LOCK`. */
+function dropKilledInstallLock(root: string): void {
+  const lock = join(root, INSTALL_LOCK);
+  try {
+    if ((lstatSync(lock).mode & 0o7777) === UPDATE_MADE) rmdirSync(lock);
+  } catch {
+    // None there, or gone meanwhile.
+  }
+}
+
+/**
+ * Takes the install lock of `root`, or refuses `busy` while an install holds it. Gives what lets it
+ * go. It stays an empty folder, so an install can take it over as stale with `rmdir`.
+ */
+function takeInstallLock(root: string): () => void {
+  const lock = join(root, INSTALL_LOCK);
+  const take = (): number => {
+    mkdirSync(lock);
+    chmodSync(lock, UPDATE_MADE);
+    return lstatSync(lock).ino;
+  };
+  let ino: number;
+  try {
+    ino = take();
+  } catch {
+    try {
+      if (Date.now() - lstatSync(lock).mtimeMs <= INSTALL_LOCK_STALE_MS) throw installBusy();
+      rmdirSync(lock);
+      ino = take();
+    } catch {
+      throw installBusy();
+    }
+  }
+  return () => {
+    try {
+      if (lstatSync(lock).ino === ino) rmdirSync(lock);
+    } catch {
+      // Gone, or taken over as stale by an install.
+    }
+  };
 }
 
 /** Whether an update run of `root` goes on: a live process holds its lock. */
@@ -1129,8 +1190,10 @@ function pointBack(root: string, from: string, kept: string | undefined): void {
  * restarts it and waits for its engine to run on `to`. When `to` migrates the record, the switch
  * is written in the home first: `to` copies the record itself at its start, migrates it, and
  * stays closed until it commits; one that has not committed in time, or holds the record closed,
- * is sent back (`goBackFrom`). Gives whether a service runs `to` now, or false when there is none.
- * Once it has given, the switch has happened: nothing after it changes the answer.
+ * is sent back (`goBackFrom`). Then tidies. Gives whether a service runs `to` now, or false when
+ * there is none. Once it has given, the switch has happened: nothing after it changes the answer.
+ * All of it holds the install lock: an install that put another version in use since this run
+ * began is refused here, before anything is switched, and none can start until it ends.
  */
 async function switchTo(
   options: UpdateOptions,
@@ -1157,8 +1220,16 @@ async function switchTo(
         };
   // From here to the end, a closed terminal or Ctrl-C does not stop it part-way (`critical`).
   options.critical?.(true);
+  let letInstallsIn: (() => void) | undefined;
   try {
-    return await switchWith(
+    letInstallsIn = takeInstallLock(root);
+    if (!sameFolder(join(root, CURRENT_LINK), join(root, from))) {
+      throw refuse(
+        "busy",
+        "Another version of this engine was installed while this update ran; it stays in use, and nothing more is changed.",
+      );
+    }
+    const switched = await switchWith(
       options,
       root,
       from,
@@ -1169,7 +1240,10 @@ async function switchTo(
       kept,
       pending,
     );
+    tidy(root);
+    return switched;
   } finally {
+    letInstallsIn?.();
     options.critical?.(false);
   }
 }
@@ -1496,6 +1570,7 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
     // A check changes nothing: it takes no lock, and tidies nothing a running update has made.
     if (values.check === true) return await check(options, waits, say, answer);
     letGo = takeLock(root);
+    dropKilledInstallLock(root);
     // A switch a killed run left is finished first, before tidying removes what it needs.
     await finishSwitch(options, root, waits, say);
     // A switch still unresolved keeps every version and lets no other start: nothing is tidied.
@@ -1645,7 +1720,6 @@ async function update(
   }
   // 10 and 11.
   const { running } = await switchTo(options, root, from, to, waits, { home, migrates });
-  tidy(root);
   say(
     running
       ? `Now running ${to}.`
