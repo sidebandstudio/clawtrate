@@ -1798,9 +1798,16 @@ const PERSON: Record<string, Decider> = {
   },
 };
 
-/** A bot that came here from a machine bots work on with no subscription chosen here. */
-export const needsSubscription = (bot: Pick<BotRow, "worksOn" | "subscriptionChosen">): boolean =>
-  bot.worksOn === null && !bot.subscriptionChosen;
+/**
+ * A bot that came here from a machine bots work on with no subscription chosen here, or one still
+ * arriving, whatever was chosen for it.
+ */
+export const needsSubscription = (
+  bot: Pick<BotRow, "arriving" | "worksOn" | "subscriptionChosen">,
+): boolean => bot.arriving || (bot.worksOn === null && !bot.subscriptionChosen);
+
+/** Why no subscription is chosen for a bot whose move here hasn't ended. */
+export const STILL_ARRIVING = "Finish moving it, or delete it.";
 
 /** Why such a bot starts nothing: a message to it is refused, and a routine is skipped. */
 export const noSubscriptionLine = (name: string): string =>
