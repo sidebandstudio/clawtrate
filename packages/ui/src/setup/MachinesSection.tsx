@@ -24,7 +24,7 @@ import {
 } from "@clawtrate/core";
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { letsPhonesIn, runsComputer } from "../access.ts";
+import { isMembers, letsPhonesIn, runsComputer } from "../access.ts";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -94,6 +94,7 @@ import { tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
 import { engineToForget, forgetComputer } from "../bots/forget-typed.ts";
 import { AddPage, WorkPage, WorkRemoveSheet } from "./WorkMachines.tsx";
 import { AddComputer, botsNamed, botsOf, ComputersList } from "../settings/ComputersPage.tsx";
+import { PEOPLE_WORDS } from "../settings/people-words.ts";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -1136,6 +1137,18 @@ export function MachinePage({
               under={BACKGROUND_WORDS.sharingOffBack}
             />
           )}
+        </>
+      )}
+      {live && isMembers(connection) && (
+        <>
+          <h4 className="b-group">{OTHER_WORDS.phones}</h4>
+          <div className="facts settings-card">
+            <div className="b-row" data-testid="owner-adds">
+              <span className="b-row-main">
+                <small>{PEOPLE_WORDS.ownerAdds}</small>
+              </span>
+            </div>
+          </div>
         </>
       )}
       {live && (runs || connection.canManage || connection.onlyReads) && (

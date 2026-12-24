@@ -69,7 +69,8 @@ import {
   type Transport,
 } from "@clawtrate/machines";
 import { windowSession } from "./engine-runtime.ts";
-import { deviceMarks } from "./device-marks.ts";
+import { deviceJoins, deviceMarks } from "./device-marks.ts";
+import type { JoinedDevice } from "./paired-devices.ts";
 import { keyedSocket, keyUrl, showsKey } from "./key-way.ts";
 import { throughSocket } from "./machine-socket.ts";
 import { keep as keepLatest } from "./phone-wifi.ts";
@@ -356,6 +357,8 @@ export type MachinesRuntime = OtherComputerRuntime & {
    * is shown. Never shown, kept or logged.
    */
   checkLink(homeId?: string): string | null;
+  /** The device a notice of one that joined as this person is about, while that is known here. */
+  joinedDevice(id: string): JoinedDevice | null;
 };
 
 /** The tries of one machine over SSH, for what a Retry came to. */
@@ -958,6 +961,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     Pick<SavedView, "engineId" | "bots" | "cantMakeBots" | "tasksByBot">
   >();
   const marks = deviceMarks(() => refresh());
+  const joins = deviceJoins(() => refresh());
   let previous: BotHome[] | undefined;
   let work: ClawtrateState["workMachines"];
   /** The computers that run the bots, by their shown names; the same list while none changed. */
@@ -971,25 +975,44 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (JSON.stringify(next) !== JSON.stringify(work)) work = next;
     return { ...state, workMachines: work! };
   };
-  /** With the next device marked as the owner's own to say, on the computer the app calls it. */
+  /**
+   * The computer one of the person's other devices is told on. Said inside a sentence, where this
+   * Mac's background engine is "this Mac", unless it was named.
+   */
+  const toldOn = (
+    state: ClawtrateState,
+    { homeId, client }: { homeId: string; client: EngineClient },
+  ): string => {
+    const home = state.botHomes?.find((each) => each.id === homeId);
+    return home?.thisMac && home.called === undefined
+      ? "this Mac"
+      : (home?.name ?? client.state.connection.gatewayName ?? "");
+  };
+  /** With the next device marked as the owner's own to say. */
   let saying: ClawtrateState["deviceMarked"];
   const withMarked = (state: ClawtrateState): ClawtrateState => {
     const mark = marks.next();
     if (mark === null) return state;
-    const home = state.botHomes?.find((each) => each.id === mark.homeId);
-    // Said inside a sentence, where this Mac's background engine is "this Mac", unless it was named.
-    const computer =
-      home?.thisMac && home.called === undefined
-        ? "this Mac"
-        : (home?.name ?? mark.client.state.connection.gatewayName ?? "");
+    const computer = toldOn(state, mark);
     if (saying?.id !== mark.id || saying.computer !== computer)
       saying = { id: mark.id, name: mark.name, computer, app: mark.app };
     return { ...state, deviceMarked: saying };
   };
+  /** With the next device that joined as this person to say. */
+  let sayingJoined: ClawtrateState["deviceJoined"];
+  const withJoined = (state: ClawtrateState): ClawtrateState => {
+    const joined = joins.next();
+    if (joined === null) return state;
+    const { id, name, by } = joined;
+    const computer = toldOn(state, joined);
+    if (sayingJoined?.id !== id || sayingJoined.computer !== computer)
+      sayingJoined = { id, name, computer, by };
+    return { ...state, deviceJoined: sayingJoined };
+  };
   /** What a bot on another computer asks of the person (`computerAsking`), whichever is shown. */
   let computerAsks: ClawtrateState["computerAsks"];
   const snapshot = (): ClawtrateState => {
-    const state = withMarked(withHomes(withShownWork(shown())));
+    const state = withJoined(withMarked(withHomes(withShownWork(shown()))));
     return computerAsks === undefined ? state : { ...state, computerAsks };
   };
   const withHomes = (state: ClawtrateState): ClawtrateState => {
@@ -1090,6 +1113,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           ),
         ]);
     marks.follow(clients);
+    joins.follow(clients);
     keepViews();
     store.set(snapshot());
   };
@@ -2580,6 +2604,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             marks.said(command.id);
             return Promise.resolve(undefined as never);
           }
+          if (command.type === "dismissDeviceJoined") {
+            joins.said(command.id);
+            return Promise.resolve(undefined as never);
+          }
           // Each window shows one task. The last one opened across the windows is
           // the one to restore. A sidebar or Search preview changes neither.
           if (command.type === "openSession" && command.preview !== true) {
@@ -2831,6 +2859,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const machine = homeId === undefined ? checked() : byId(homeId);
       return machine !== null && checkShown(machine) ? (machine.check?.link ?? null) : null;
     },
+    joinedDevice: (id) => joins.find(id),
     devicesOn: () => {
       const used = inUse();
       if (used === null) return computers.devicesOn();
@@ -2844,6 +2873,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       atLaunch.giveUp();
       unfollowComputers();
       marks.stop();
+      joins.stop();
       for (const machine of machines) machine.unfollow();
       computers.client.stop();
       // The last view is written beside the machines' own ending, never before it: a slow disk

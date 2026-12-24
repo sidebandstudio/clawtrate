@@ -153,6 +153,7 @@ import { UNDO_DELETE } from "./bots/delete-words.ts";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
 import { UNDO } from "./bots/line-words.ts";
 import { useDeletedNotice } from "./bots/DeletedBots.tsx";
+import { useJoinedDevice } from "./settings/JoinedDevice.tsx";
 import { copyOffer, copyUnavailable } from "./bots/copy-words.ts";
 import { importUnavailable } from "./bots/file-words.ts";
 import { DuplicateBot } from "./bots/DuplicateBot.tsx";
@@ -984,7 +985,10 @@ export function Shell({
   const [importing, setImporting] = useState(false);
   // The first run and Bring your bots over wait out of sight while Settings is shown.
   const waitingDialogOpen = agentsPageOpen || bringOpen !== null;
+  // Another device that joined as this person: its notice, and what Remove on it asks.
+  const joined = useJoinedDevice(themeNotice.tell, setChatNote);
   const dialogShown =
+    joined.asking ||
     shortcuts ||
     searchOpen ||
     newBot !== null ||
@@ -2517,6 +2521,9 @@ export function Shell({
       <ThemePanelNotice />
     </>
   );
+  // Beside a sidebar of pictures the chat has the room a phone's has: above its message box.
+  const joinedAbove =
+    aboveComposer || (railWidth === RAIL_PICTURES && !settingsShown && !routines && !cover);
   /** Why a change to the computers didn't happen: in the rail, or in the pane that hides it. */
   const computerNotice = <ComputerNotice />;
   // The rail of pictures has no room for the sections' names: Settings shows it at its own width.
@@ -2601,6 +2608,7 @@ export function Shell({
           unseen={!!cover}
           notice={
             <>
+              {!railHidden && !joinedAbove && joined.notice}
               {!railHidden && studioNotice}
               {cover && onePane ? (
                 <div className="rail-cover">{cover}</div>
@@ -2651,6 +2659,7 @@ export function Shell({
         />
         {noticeSlot && (
           <div className="shell-notices">
+            {joined.notice}
             {studioNotice}
             {computerNotice}
           </div>
@@ -2711,12 +2720,11 @@ export function Shell({
                       <Conversation
                         onCalling={onCalling}
                         aboveComposer={
-                          aboveComposer && (
-                            <>
-                              {studioNotice}
-                              {computerNotice}
-                            </>
-                          )
+                          <>
+                            {joinedAbove && joined.notice}
+                            {aboveComposer && studioNotice}
+                            {aboveComposer && computerNotice}
+                          </>
                         }
                         confirmations={confirmations}
                         machine={lastVerified}
@@ -3069,6 +3077,7 @@ export function Shell({
             }}
           />
         )}
+        {joined.question}
         {deleting && (
           <DeleteBot
             bot={deleting}

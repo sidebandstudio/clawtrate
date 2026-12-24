@@ -36,7 +36,7 @@ it("#3617: the owner reads who is here, gives a role, and removes someone, each 
   await until(owner.client, (state) => state.people !== undefined);
   expect(await listed(owner)).toEqual({
     kind: "listed",
-    people: [{ owner: true, role: "owner", you: true, devices: [] }],
+    people: [{ owner: true, role: "owner", you: true, addsDevice: true, devices: [] }],
     invites: [],
     may: { invites: ["owner", "manager", "member"], change: true },
   });
@@ -76,11 +76,12 @@ it("#3617: the owner reads who is here, gives a role, and removes someone, each 
   const joined = await listed(owner);
   expect(joined.invites).toEqual([]);
   expect(joined.people).toEqual([
-    { name: "Robin", owner: true, role: "owner", you: true, devices: [] },
+    { name: "Robin", owner: true, role: "owner", you: true, addsDevice: true, devices: [] },
     {
       id: personId,
       name: "Sam",
       role: "member",
+      addsDevice: true,
       devices: [{ id: expect.any(String), name: "Sam's phone" }],
     },
   ]);
@@ -97,11 +98,14 @@ it("#3617: the owner reads who is here, gives a role, and removes someone, each 
   await until(sam.client, (state) => state.connection.status === "reconnecting");
   sam.clock.advance(RETRY_FIRST_MS);
   await until(sam.client, (state) => state.people !== undefined);
-  // A Manager reads the same people, with nothing of theirs to change and Members alone to invite.
-  expect(await listed(sam)).toMatchObject({
+  // A Manager reads the same people, with nothing of theirs to change, Members alone to invite and
+  // a device to add for themselves.
+  const theirs = await listed(sam);
+  expect(theirs).toMatchObject({
     people: [{ name: "Robin" }, { name: "Sam", you: true, role: "manager" }],
     may: { invites: ["member"], change: false },
   });
+  expect(theirs.people.map(({ addsDevice }) => addsDevice)).toEqual([undefined, true]);
 
   expect(await owner.apply({ type: "removePerson", personId })).toEqual({ kind: "done" });
   expect((await listed(owner)).people).toHaveLength(1);

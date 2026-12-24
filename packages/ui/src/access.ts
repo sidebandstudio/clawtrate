@@ -19,6 +19,18 @@ export const letsPhonesIn = (
 ): boolean => runsComputer(connection) && connection.ownersAlone !== true;
 
 /**
+ * Is this a Member's app? An Owner adds another device for them, and no page of theirs lists the
+ * people, so the computer's own says so.
+ */
+export const isMembers = (
+  connection: Pick<ConnectionState, "cantRunComputer" | "onlyReads" | "canManage" | "canOperate">,
+): boolean =>
+  connection.cantRunComputer === true &&
+  connection.onlyReads !== true &&
+  connection.canOperate &&
+  !connection.canManage;
+
+/**
  * May this connection operate: send, stop, answer, create? It decides the
  * composer's form, Stop and every "New" control (conversation.md, section 3).
  * The engine grants it as `operate`. While the connection is down, the

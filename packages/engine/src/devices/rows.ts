@@ -1,5 +1,6 @@
 // The device sessions' table and the sharing switch. No command or event touches them.
 import type { DatabaseSync } from "node:sqlite";
+import { localPerson } from "../connections/record.ts";
 import { readMeta, transaction, writeMeta } from "../schema.ts";
 import type { Scope } from "../wire/frames.ts";
 import type { PushKey } from "./brief.ts";
@@ -23,6 +24,8 @@ export interface DeviceRow {
   here: boolean | undefined;
   /** The person of the team it belongs to (`people`); null for the original owner's and nobody's. */
   personId: string | null;
+  /** Who made the code a person's device joined with, the owner by `ownerPerson`; null: not kept. */
+  madeBy: string | null;
   /** Where its notifications go while it has no socket open; null when it gave none. */
   pushAddress: string | null;
   /** What it chose about them, given with the address; null with none. */
@@ -32,15 +35,17 @@ export interface DeviceRow {
 }
 
 export interface DeviceRows {
+  /** In the order they joined. */
   all(): DeviceRow[];
   /**
    * A new session always starts unmarked, and nobody's but where its code was made for a person.
    * With `joins`, that person joins with it, in one commit; false when they no longer can.
    */
   insert(
-    row: Omit<DeviceRow, "ownerDevice" | "here" | "personId"> & {
+    row: Omit<DeviceRow, "ownerDevice" | "here" | "personId" | "madeBy"> & {
       here?: boolean | undefined;
       personId?: string | null;
+      madeBy?: string | null;
     },
     joins?: { name: string; role: Role },
   ): boolean;
@@ -50,6 +55,8 @@ export interface DeviceRows {
    * device there is, and once there is one no device comes before them (`standingOf`).
    */
   joinsAt(at: number, starts: boolean): number;
+  /** The original owner as `madeBy` names them. */
+  ownerPerson(): string;
   setHere(id: string, here: boolean): void;
   /**
    * Whether a device ever connected with its session (`device`), and whether one of them said it
@@ -107,6 +114,7 @@ const toRow = (row: Record<string, unknown>): DeviceRow => ({
   ownerDevice: row.owner_device === 1,
   here: row.here == null ? undefined : row.here === 1,
   personId: row.person_id == null ? null : String(row.person_id),
+  madeBy: row.made_by == null ? null : String(row.made_by),
   pushAddress: row.push_address == null ? null : String(row.push_address),
   pushChoices:
     row.push_choices_json == null
@@ -131,12 +139,13 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
     return row === undefined ? undefined : String(row.id);
   };
   return {
-    all: () => db.prepare("SELECT * FROM devices ORDER BY created_at, id").all().map(toRow),
+    all: () => db.prepare("SELECT * FROM devices ORDER BY created_at, rowid").all().map(toRow),
     insert(row) {
       db.prepare(
         `INSERT INTO devices
-           (id, name, scopes_json, token_hash, host, created_at, last_seen_at, claimed, here, person_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, name, scopes_json, token_hash, host, created_at, last_seen_at, claimed, here, person_id,
+            made_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         row.id,
         row.name,
@@ -148,6 +157,7 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
         row.claimed ? 1 : 0,
         row.here === undefined ? null : row.here ? 1 : 0,
         row.personId ?? null,
+        row.madeBy ?? null,
       );
       return true;
     },
@@ -158,6 +168,7 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
       const last = db.prepare("SELECT MAX(created_at) AS at FROM devices").get()?.at;
       return last == null ? at : Math.max(at, Number(last) + 1);
     },
+    ownerPerson: () => localPerson(db),
     setHere: (id, here) =>
       void db.prepare("UPDATE devices SET here = ? WHERE id = ?").run(here ? 1 : 0, id),
     joined() {

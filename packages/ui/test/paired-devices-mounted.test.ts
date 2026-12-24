@@ -260,6 +260,13 @@ describe("who is let in", () => {
   });
 });
 
+it("#3617: a person's device says for good who made the code it joined with, and any other says nothing of one", async () => {
+  await mount(engine({ "phone-1": { by: { name: "Noor" } } }));
+  const lines = (id: string) => row(id).findAllByType("small").map(textOf);
+  expect(lines("phone-1")).toEqual([`Connected · Joined ${fullDate(AT)}`, "Noor made its code."]);
+  expect(lines("tablet-1")).toHaveLength(1);
+});
+
 describe("#3617: a device of the owner's that waits to be marked", () => {
   const text = () => JSON.stringify((tree as unknown as { toJSON(): unknown }).toJSON());
   const WAITS = "Waiting to be marked as yours";

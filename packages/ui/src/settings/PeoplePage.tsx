@@ -296,7 +296,7 @@ export function PeoplePage({
     const devices = person.devices.map(({ name }) => name).join(", ") || W.noDevices;
     const title = person.you ? W.you : (person.name ?? W.owner);
     const someone = isSomeone(person) ? person : null;
-    const adds = someone !== null && listed!.may.invites.includes(person.role);
+    const adds = someone !== null && person.addsDevice === true;
     const changes = someone !== null && listed!.may.change && !person.you;
     return (
       <SettingsRow

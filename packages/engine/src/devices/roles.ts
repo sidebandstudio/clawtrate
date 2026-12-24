@@ -49,7 +49,7 @@ const ownerDoes = (kind: string): string => (BARE.has(kind) ? "not allowed" : OW
 
 /**
  * Devices, codes and the other computers bots work on: an unassigned device may not ask for these
- * either. Any device may still revoke itself, and no other of the same person's (`server.ts`).
+ * either. Any device may still revoke itself, and another of the same person's (`server.ts`).
  */
 export const PEOPLE_KINDS: ReadonlySet<string> = new Set([
   "device.code.create",
@@ -64,7 +64,10 @@ export const PEOPLE_KINDS: ReadonlySet<string> = new Set([
   "person.remove",
 ]);
 
-/** The people of the engine and codes for them: a Manager's too, for Members alone (`invites.ts`). */
+/**
+ * The people of the engine and codes for them: a Manager's too, for Members and for a device of their
+ * own (`invites.ts`).
+ */
 const INVITE_KINDS: ReadonlySet<string> = new Set([
   "people.list",
   "person.invite",

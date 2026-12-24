@@ -144,7 +144,19 @@ export interface PairedDevice {
  */
 export type DeviceMarked = { deviceId: string; name: string; app: boolean; missed: boolean };
 
-/** The most marks kept while nothing listens yet. */
+/**
+ * Another device that joined as the person this one is of: its id and name, who made its code (no
+ * name: the engine's owner, who gave none), and whether it joined while this device was away, which
+ * the engine can tell more than once.
+ */
+export type DeviceJoined = {
+  deviceId: string;
+  name: string;
+  by: { name?: string; you?: true };
+  missed: boolean;
+};
+
+/** The most marks, and the most devices joined, kept while nothing listens yet. */
 const MAX_MARKED_UNHEARD = 16;
 
 export type EngineClientOptions = {
@@ -404,6 +416,14 @@ export interface EngineClient extends HostClient {
    */
   onDeviceMarked(listener: (marked: DeviceMarked) => void): () => void;
   /**
+   * The same for each other device that joined as the person this one is of. `others` is given the
+   * ids of all their others that are still there, each time the engine tells them.
+   */
+  onDeviceJoined(
+    listener: (joined: DeviceJoined) => void,
+    others?: (deviceIds: ReadonlySet<string>) => void,
+  ): () => void;
+  /**
    * Tells the engine, on this connection and each later one, that this app carries out a change to
    * the person's computers (#3873), and hands `listener` each request it sends, with what answers
    * it: an answer goes only on the connection the request came on. `actions`: those the app carries,
@@ -525,6 +545,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const markedListeners = new Set<(marked: DeviceMarked) => void>();
   /** The marks told while nothing listened, the latest few. */
   let markedUnheard: DeviceMarked[] = [];
+  const joinedListeners = new Set<(joined: DeviceJoined) => void>();
+  let joinedUnheard: DeviceJoined[] = [];
+  const othersListeners = new Set<(deviceIds: ReadonlySet<string>) => void>();
   /** Who carries a change to the person's computers, while one does (`carryComputers`). */
   let carrier: {
     listener: (request: ComputersRequest, answer: (value: unknown) => void) => void;
@@ -1033,6 +1056,28 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         if (markedListeners.size === 0)
           markedUnheard = [...markedUnheard, marked].slice(-MAX_MARKED_UNHEARD);
         for (const listener of [...markedListeners]) listener(marked);
+        return;
+      }
+      case "device.joined": {
+        if (!people) return;
+        const { deviceId, name, by } = frame;
+        const joined = {
+          ...{ deviceId, name, missed: shellRead },
+          by: {
+            ...(by.name !== undefined && { name: by.name }),
+            ...(by.you === true && { you: true as const }),
+          },
+        };
+        if (joinedListeners.size === 0)
+          joinedUnheard = [...joinedUnheard, joined].slice(-MAX_MARKED_UNHEARD);
+        for (const listener of [...joinedListeners]) listener(joined);
+        return;
+      }
+      case "device.others": {
+        if (!people) return;
+        const here = new Set(frame.deviceIds);
+        joinedUnheard = joinedUnheard.filter(({ deviceId }) => here.has(deviceId));
+        for (const listener of [...othersListeners]) listener(here);
         return;
       }
       case "bot.purged": {
@@ -1743,6 +1788,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       markedUnheard = [];
       for (const marked of unheard) listener(marked);
       return () => markedListeners.delete(listener);
+    },
+    onDeviceJoined(listener, others) {
+      joinedListeners.add(listener);
+      if (others) othersListeners.add(others);
+      const unheard = joinedUnheard;
+      joinedUnheard = [];
+      for (const joined of unheard) listener(joined);
+      return () => {
+        joinedListeners.delete(listener);
+        if (others) othersListeners.delete(others);
+      };
     },
     carryComputers(listener, actions) {
       const own = { listener, actions };

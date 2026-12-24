@@ -2285,6 +2285,8 @@ export interface PersonListed {
   role: "owner" | "manager" | "member";
   /** The person who asks. */
   you?: true;
+  /** The person who asks may add a device for them: the owner's own is a code that names nobody. */
+  addsDevice?: true;
   /** Their devices here, by when each joined: the owner's are those they marked. */
   devices: { id: string; name: string }[];
 }
@@ -4148,8 +4150,15 @@ export interface DeviceSummary {
    * person who asks.
    */
   person?: PersonShown;
-  /** With a team: the engine refuses this connection the device's new name and its removal. */
+  /** Beside `person`: who made the code it joined with, as the person who asks is told of them. */
+  by?: PersonShown;
+  /**
+   * With a team: the engine refuses this connection the device's new name and, unless `mayRemove`
+   * stands beside it, its removal.
+   */
   cantChange?: true;
+  /** Beside `cantChange`: another device of the person who asks, which they may remove. */
+  mayRemove?: true;
   /**
    * To that owner alone: they may say the device is theirs, as it is nobody's yet. `team` with a
    * team, where that lets it do more than approve their emails.
@@ -4624,6 +4633,17 @@ export type ServerFrame =
    * is connected on the engine's own computer, where a mark is taken back.
    */
   | { t: "device.marked"; deviceId: string; name: string; app: boolean }
+  /**
+   * With a team, a device joined as someone here, by a code `by` made: to the connections of each
+   * other device of theirs. One not connected then is sent it after its next `welcome`, for each
+   * that joined since it was last seen and is still here; so it can come twice.
+   */
+  | { t: "device.joined"; deviceId: string; name: string; by: PersonShown }
+  /**
+   * With a team, the other devices here of the person whose device this is, by id: after its
+   * `welcome`, and once any device has ended. What an app says of one that isn't among them goes.
+   */
+  | { t: "device.others"; deviceIds: string[] }
   /** Only to the one connection asked: never kept, never sent again (`computer-requests.ts`). */
   | ({ t: "computers.request" } & ComputersRequest)
   /** The same way, to the one app the person's message came from (`app-settings.ts`). */

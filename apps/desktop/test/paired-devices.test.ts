@@ -422,14 +422,51 @@ describe("Paired devices on a client without manage, whose connection changes, o
       read: () =>
         Promise.resolve([
           { ...device, id: "owners", cantChange: true },
+          { ...device, id: "theirs", cantChange: true, mayRemove: true, by: { name: "Noor" } },
+          { ...device, id: "sams", by: { owner: true, you: true, name: 7 } },
           { ...device, id: "own" },
         ]),
     });
     const { devices } = await listed(pairedDevicesHost(() => ({ client, self: "own" })));
-    expect(devices.map(({ id, cantChange }) => [id, cantChange])).toEqual([
-      ["owners", true],
-      ["own", undefined],
+    expect(devices.map(({ id, cantChange, mayRemove }) => [id, cantChange, mayRemove])).toEqual([
+      ["owners", true, undefined],
+      ["theirs", true, true],
+      ["sams", undefined, undefined],
+      ["own", undefined, undefined],
     ]);
+    expect(devices.map(({ by }) => by)).toEqual([
+      undefined,
+      { name: "Noor" },
+      { you: true },
+      undefined,
+    ]);
+  });
+
+  it("#3617: Remove on a joined device's notice goes to the engine that told of it, whatever the app may manage", async () => {
+    let answer: () => Promise<unknown> = () => Promise.resolve(null);
+    const { client, writes, connection } = fakeClient({ call: () => answer() });
+    connection.canManage = false;
+    const joined = { client, gatewayId: "engine-1", deviceId: "device-1" };
+    const host = pairedDevicesHost(
+      () => null,
+      (id) => (id === "joined-1" ? joined : null),
+    );
+    const other = { kind: "failed", reason: "other" };
+    expect(await host.removeJoined("joined-1", () => false)).toEqual(other);
+    expect(await host.removeJoined("joined-2", page)).toEqual(other);
+    connection.gatewayId = "engine-2";
+    expect(await host.removeJoined("joined-1", page)).toEqual({ kind: "stale" });
+    expect(writes).toEqual([]);
+    connection.gatewayId = "engine-1";
+    expect(await host.removeJoined("joined-1", page)).toEqual({ kind: "done" });
+    const refused = (reason: string) => () => Promise.reject(new EngineRefusal(reason));
+    // Gone already is what was asked for.
+    answer = refused("No such device.");
+    expect(await host.removeJoined("joined-1", page)).toEqual({ kind: "done" });
+    answer = refused("not allowed");
+    const not = { kind: "failed", reason: "not-allowed" };
+    expect(await host.removeJoined("joined-1", page)).toEqual(not);
+    expect(writes).toEqual(["device.revoke", "device.revoke", "device.revoke"]);
   });
 
   it("takes no list that isn't one, nor one read across a reconnect", async () => {
@@ -467,6 +504,7 @@ describe("Paired devices over IPC", () => {
       rename: async () => (reached.push("rename"), { kind: "done" }),
       remove: async () => (reached.push("remove"), { kind: "done" }),
       mark: async (_stamp, _id, mine) => (reached.push(`mark ${mine}`), { kind: "done" }),
+      removeJoined: async (id) => (reached.push(`joined ${id}`), { kind: "done" }),
     };
     return { host, reached };
   }
@@ -509,6 +547,19 @@ describe("Paired devices over IPC", () => {
     expect(reached).toEqual([]);
     expect(await answerPairedDeviceCommand(mark, host, page)).toEqual({ kind: "done" });
     expect(reached).toEqual(["mark true"]);
+  });
+
+  it("#3617: Remove on a joined device's notice goes only for the app's own page", async () => {
+    const { host, reached } = countingHost();
+    const remove = { type: "removeDeviceJoined", id: "joined-1" } as const;
+    expect(isPairedDeviceCommand(remove)).toBe(true);
+    expect(parseBridgeCommand({ ...remove, deviceId: "d" })).toEqual(remove);
+    expect(() => parseBridgeCommand({ ...remove, id: "" })).toThrow();
+    const other = { kind: "failed", reason: "other" };
+    expect(await answerPairedDeviceCommand(remove, host, () => false)).toEqual(other);
+    expect(reached).toEqual([]);
+    expect(await answerPairedDeviceCommand(remove, host, page)).toEqual({ kind: "done" });
+    expect(reached).toEqual(["joined joined-1"]);
   });
 
   it("routes just these commands", () => {

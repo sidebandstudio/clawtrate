@@ -51,6 +51,7 @@ import {
   mailRefused,
   peopleOn,
   seesMail,
+  shown as personShown,
   viewerShown,
   type Viewer,
 } from "./devices/people.ts";
@@ -752,6 +753,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       sessionsChanged?.();
       peopleRead();
       for (const { id, name } of machines) machineGone(id, name);
+      for (const each of connections)
+        if (each.deviceId !== undefined && !each.refused) tellOthers(each, each.deviceId);
       queueEnded();
     },
     sharingChanged: () => queueShell(),
@@ -811,6 +814,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /** Another Owner removes and renames any device but the original owner's own. */
   const isKeptFrom = (role: Standing | undefined, deviceId: string): boolean =>
     role === "owner" && isOwners([], deviceId);
+  /** Whether it is another device of the person whose the asking one is; a nobody's device has none. */
+  const isAnotherOfTheirs = (asking: string | undefined, deviceId: string): boolean => {
+    if (!peopleManaged || asking === undefined || asking === deviceId) return false;
+    const person = devices.person(asking);
+    return person !== null && devices.person(deviceId) === person;
+  };
+  /** Who made the code a person's device joined with, as `caller` is told of them. */
+  const madeByShown = (deviceId: string, caller: Caller | undefined) => {
+    const eyes = { owner: caller?.owner === true, person: caller?.from?.person ?? null };
+    const by = record.view((state) => personShown(state, devices.madeBy(deviceId), eyes));
+    return by && { by };
+  };
   const recordReads = record.readers();
   const readTable: Readonly<Record<string, DirectRequest | DirectCall>> = {
     ...recordReads,
@@ -835,8 +850,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         )
         .map((each) => ({
           ...each,
+          ...(each.person !== undefined && madeByShown(each.id, caller)),
           ...((roleRefusal(caller?.role, "device.rename") !== undefined ||
-            isKeptFrom(caller?.role, each.id)) && { cantChange: true as const }),
+            isKeptFrom(caller?.role, each.id)) && {
+            cantChange: true as const,
+            ...(isAnotherOfTheirs(caller?.deviceId, each.id) && { mayRemove: true as const }),
+          }),
         })),
     }),
     "people.list": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) =>
@@ -2235,15 +2254,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       frame.t === "read"
         ? [readScope(kind), readTable]
         : [callScope(kind, options.macComputer, options.virtualScreen), callers];
-    // With a team, any device may still end its own session: that only gives access away.
+    // With a team, any device may still end its own session, and anyone that of another device of
+    // theirs: that only gives access away. Two devices that are nobody's are never one person's.
+    const person = connection.deviceId === undefined ? null : devices.person(connection.deviceId);
+    const theirs =
+      peopleManaged && person !== null && devices.person(String(payload.deviceId)) === person;
     const leaves =
       role !== undefined &&
       kind === "device.revoke" &&
       (scopes.includes("read") || role === "unclaimed") &&
-      payload.deviceId === connection.deviceId;
+      (payload.deviceId === connection.deviceId || theirs);
     // A session without the scope must get the same refusal with or without the feature.
     const asksOwn = role === "unclaimed" && UNCLAIMED_KINDS.has(kind);
-    if (needs !== undefined && !leaves && !asksOwn && !scopes.includes(needs))
+    // A Member is told who can add a device for them (`deviceFor`).
+    const asksDevice = peopleManaged && role === "member" && kind === "person.device.code";
+    if (needs !== undefined && !leaves && !asksOwn && !asksDevice && !scopes.includes(needs))
       return { t: "answer", id, ok: false, reason: "not allowed" };
     const refused =
       needs === undefined || leaves ? undefined : roleRefusal(role, kind, names.own());
@@ -2832,6 +2857,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         sessionsChanged?.();
         welcome(connection, scopes, id, { device: { id, token } });
         paired({ codeId, deviceId: id, name, pairedAt: createdAt });
+        for (const each of connections)
+          if (each.deviceId !== undefined && each.deviceId !== id && !each.refused)
+            if (devices.joinedAfter(each.deviceId, createdAt).includes(id)) tellJoined(each, id);
       };
       const { administratorCommand: command } = options;
       const look = command === undefined ? undefined : options.markAdministrator;
@@ -2900,7 +2928,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (standing(given, session?.id) === "removed") return refuseRemoved(connection);
     if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
     welcome(connection, given, session?.id);
-    if (session !== undefined) markedMeanwhile(connection, session);
+    if (session !== undefined) {
+      markedMeanwhile(connection, session);
+      tellOthers(connection, session.id);
+      for (const id of devices.joinedAfter(session.id, session.seenAt)) tellJoined(connection, id);
+    }
     // Only a session with `work`, which no other scope comes with, runs turns.
     if (session !== undefined && given.includes("work")) {
       const { socket } = connection;
@@ -2924,6 +2956,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const name = devices.name(deviceId) ?? "";
       send(connection, { t: "device.marked", deviceId, name, app: marks.ownerApp() });
     }
+  };
+
+  /** Tells a person's device which others of theirs are here. */
+  const tellOthers = (connection: Connection, deviceId: string): void => {
+    const deviceIds = peopleManaged ? devices.others(deviceId) : undefined;
+    if (deviceIds !== undefined) send(connection, { t: "device.others", deviceIds });
+  };
+
+  /** Tells a person's device of another that joined as them, and who made its code. */
+  const tellJoined = (connection: Connection, deviceId: string): void => {
+    const viewer = viewerOf(connection);
+    const by = record.view((state) => personShown(state, devices.madeBy(deviceId), viewer));
+    if (!peopleManaged || by === undefined) return;
+    send(connection, { t: "device.joined", deviceId, name: devices.name(deviceId) ?? "", by });
   };
 
   /**

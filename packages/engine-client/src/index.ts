@@ -1,5 +1,6 @@
 export {
   createEngineClient,
+  type DeviceJoined,
   type DeviceMarked,
   type EngineClient,
   type EngineClientOptions,
