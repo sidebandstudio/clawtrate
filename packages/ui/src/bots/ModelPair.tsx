@@ -13,11 +13,14 @@ import {
   type CatalogModel,
   type ConnectionState,
   type ModelRefresh,
+  type WorkMachine,
 } from "@clawtrate/core";
 import { useEffect, useId, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
+import { machineName } from "../format.ts";
 import { Select, type SelectRow } from "./parts.tsx";
 import { EFFORT_LABEL, levelWord, modelNote, modelsOf, providerName } from "./words.ts";
+import { WORKS_ON_WORDS } from "./works-on-words.ts";
 
 /** One Refresh, as this screen holds it: under way, or what it found. */
 export type HeldRefresh = { status: "looking" } | ModelRefresh;
@@ -41,6 +44,39 @@ export function heldKey(provider: string, connection: ConnectionState, shown: bo
     : "";
 }
 
+/** What Refresh finds of a bot's machine that isn't connected, which can't be asked; else null. */
+export const awayRefresh = (machine: WorkMachine | undefined): ModelRefresh | null =>
+  machine?.connected === false
+    ? { status: "error", error: WORKS_ON_WORDS.notConnected(machine.name) }
+    : null;
+
+/** How long a machine's models get to be read before a menu says that they aren't known. */
+export const MODELS_READ_MS = 600;
+
+/**
+ * Under the model menu of a bot whose machine's models aren't known here: whose are shown. They may
+ * be on their way as the page opens, so the line waits a moment, and then fades in.
+ */
+export function ModelsUnknown({
+  machine,
+  connection,
+}: {
+  machine: WorkMachine;
+  connection: ConnectionState;
+}) {
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaited(true), MODELS_READ_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!waited) return null;
+  return (
+    <p className="b-hint b-late" data-testid="models-unknown">
+      {WORKS_ON_WORDS.noModels(machine.name, machineName(connection))}
+    </p>
+  );
+}
+
 /**
  * A screen's Refresh (#565): one at a time, on a press. The rows it found reach the menu through
  * the accounts; what changed is this screen's, held only while the screen shows the pair for the
@@ -51,13 +87,17 @@ export function useModelList(
   account: string | null,
   connection: ConnectionState,
   shown: boolean,
+  /** The machine the bot works on: its programs are asked, and only while it is connected. */
+  machine?: WorkMachine,
 ) {
   const bridge = useBridge();
   const [refresh, setRefresh] = useState<HeldRefresh | null>(null);
   const stamp = gatewayStamp(connection);
   // An account's id starts with its provider's.
-  const key = heldKey(account ?? provider, connection, shown);
-  // What was held, or still on its way, goes with the account or connection it was for.
+  const on = machine ? `${machine.id} ${machine.connected}` : "";
+  const key = heldKey(`${on} ${account ?? provider}`, connection, shown);
+  // What was held, or still on its way, goes with the account or connection it was for, the
+  // machine's own included: that it isn't connected is said only while it isn't.
   const [heldFor, setHeldFor] = useState(key);
   if (heldFor !== key) {
     setHeldFor(key);
@@ -76,13 +116,21 @@ export function useModelList(
   );
   const lookAgain = () => {
     if (refresh?.status === "looking" || key === "") return;
+    const away = awayRefresh(machine);
+    if (away !== null) return setRefresh(away);
     const n = ++refreshes.current;
     const keep = (next: HeldRefresh) => {
       if (n === refreshes.current) setRefresh(next);
     };
     setRefresh({ status: "looking" });
     bridge
-      .invoke({ type: "refreshModels", provider, ...(account && { account }), stamp })
+      .invoke({
+        type: "refreshModels",
+        provider,
+        ...(account && { account }),
+        ...(machine && { machine: machine.id }),
+        stamp,
+      })
       .then(keep, (error: unknown) =>
         keep({ status: "error", error: error instanceof Error ? error.message : String(error) }),
       );

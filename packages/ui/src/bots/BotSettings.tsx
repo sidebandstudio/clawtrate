@@ -7,6 +7,7 @@ import {
   accountWord,
   EFFORT_CHANGED_ELSEWHERE,
   listedBots,
+  modelsThere,
   withModelsOf,
   type AccountsState,
   type Bot,
@@ -30,7 +31,7 @@ import { RunLimit } from "./RunLimit.tsx";
 import { allowedRemoved, askOffer, rulesOffered, rulesSeen } from "./rule-words.ts";
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
-import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
+import { ModelPair, ModelsUnknown, rowFor, useModelList } from "./ModelPair.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
 import { ManageGroup } from "./DeleteBot.tsx";
 import { BotMemory, MemoryRow } from "../memory/BotMemory.tsx";
@@ -209,11 +210,13 @@ export function BotSettings({
   // Each pair counts as shown only while its page is on screen: Settings is the tab in view, and
   // Usage isn't standing in for the page.
   const onScreen = visible && usagePage === null;
+  const machine = workMachines.find((each) => each.id === bot.worksOn);
   const mainModels = useModelList(
     mainProvider ?? "",
     binding?.account ?? null,
     connection,
     onScreen && view === "main",
+    machine,
   );
   const changeModels = useModelList(
     changeProvider ?? "",
@@ -802,12 +805,14 @@ export function BotSettings({
         );
       }
     };
-    // Its own subscription's models, where that lists its own.
-    const offered = withModelsOf(accounts, binding.account);
+    // Its program's models on the machine it works on, once known; else its own subscription's.
+    const there = modelsThere(workMachines, bot.worksOn, provider);
+    const offered = withModelsOf(accounts, binding.account, there);
     const row = rowFor(offered, provider, model);
-    // Fast mode left on for a model that can't run fast. Another computer's models aren't these.
+    // Fast mode left on for a model that can't run fast, where its computer's models are known.
+    const known = bot.worksOn === undefined || there !== undefined;
     const fastLost =
-      connection.engine && provider && model && binding.fast === true && bot.worksOn === undefined
+      connection.engine && provider && model && binding.fast === true && known
         ? noFastLine(offered, provider, model)
         : null;
     // Changes with each run of the bot's that starts, waits or ends, and with each connection.
@@ -968,6 +973,9 @@ export function BotSettings({
                   onEffort={(effort) => model && void saveEffort({ provider, model }, effort)}
                 />
               </div>
+              {machine && !there && (
+                <ModelsUnknown key={machine.id} machine={machine} connection={connection} />
+              )}
               {(error ?? effortNote) && (
                 <p className="b-hint" id="b-model-line">
                   {error ?? effortNote}

@@ -415,8 +415,11 @@ export function runOf(
             ...(turn.failureKind === "usage-limit" && turn.resetsAt !== null
               ? { resetsAt: turn.resetsAt }
               : {}),
-            // Where its program was missing or signed out, when that was another computer.
-            ...((turn.failureKind === "not-found" || turn.failureKind === "not-signed-in") &&
+            // Where its program was missing, signed out or refused the model, when that was another
+            // computer.
+            ...((turn.failureKind === "not-found" ||
+              turn.failureKind === "not-signed-in" ||
+              turn.failureKind === "model-refused") &&
             turn.worksOn !== undefined
               ? { worksOn: turn.worksOn }
               : {}),
