@@ -29,8 +29,8 @@ import {
 } from "@clawtrate/engine-client";
 import { shownComputer } from "../../../packages/engine/src/computer-name.ts";
 import { ENGINE_CODE } from "./host/secrets.ts";
-import { engineUrl, machineOf, savedEngineUrl } from "./engine-link.ts";
-import { sessionScope, type EngineSession } from "./host/engine-session.ts";
+import { computerOf, engineUrl, machineOf, savedEngineUrl } from "./engine-link.ts";
+import { LAN_NAME, sessionScope, type EngineSession } from "./host/engine-session.ts";
 import { createInlinePictures } from "./inline-pictures.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
@@ -214,9 +214,36 @@ function createRuntime(
   // Files a message is about to take, read into core's store as it is sent (`attached.ts`), to the
   // engine's limits and in its words.
   const attachments = new AttachmentStore({ newId: ios.randomId, ...ENGINE_ATTACHMENTS });
+  // A Wi-Fi session dials the address that last answered and, after a dial there went unanswered,
+  // its computer's own name on the local network with the same port (#5351). Either goes through
+  // the pinned socket, which checks the key before the hello: the name never lets in another key.
+  const wifi =
+    joined?.pin === undefined ? null : { kept: joined, dialled: joined.host, unanswered: 0 };
+  const dial = (url: string) => {
+    if (!wifi) return ios.createWebSocket(url);
+    const { host, lanName, pin } = wifi.kept;
+    const ways = [host, ...(lanName ? [lanName + host.slice(computerOf(host).length)] : [])];
+    wifi.dialled = ways[wifi.unanswered++ % ways.length]!;
+    return ios.createWebSocket(engineUrl(wifi.dialled), pin);
+  };
+  /**
+   * A welcome keeps the address it came by, and the name as its `lan` says it: a welcome without
+   * `lan` says nothing of it, and one from an engine before the name says there is none.
+   */
+  const keepWay = (lan: EngineClient["lan"]) => {
+    if (!wifi) return;
+    wifi.unanswered = 0;
+    const { lanName: was, ...rest } = wifi.kept;
+    const lanName = lan ? lan.name : was;
+    const named = lanName !== undefined && LAN_NAME.test(lanName) && { lanName };
+    const next = { ...rest, host: wifi.dialled, ...named };
+    if (next.host === wifi.kept.host && next.lanName === was) return;
+    void ios.engineSessions.save(next, wifi.kept).catch(() => {});
+    wifi.kept = next;
+  };
   const { client, session, engine, dials } = engineAt
     ? engineClient(
-        (url) => ios.createWebSocket(url, joined?.pin),
+        dial,
         engineAt,
         devEngine
           ? { credential: devEngine.credential }
@@ -275,12 +302,19 @@ function createRuntime(
       forgetReads(client.state.connection.gatewayId ?? joined.engineId ?? null);
       if (machines.get().length > 1) removeMachine(ios, shown);
     });
-  // The name the machine gives in each hello is kept for the next launch (`kept-machine.ts`).
+  // The name the machine gives in each hello is kept for the next launch (`kept-machine.ts`), and
+  // a Wi-Fi session's way there with each welcome (`keepWay`).
   let keptName = joined && keptMachine(READS_STORE, scope!);
+  let welcomes = client.state.connection.hello;
   if (engine && joined)
     client.store.subscribe(() => {
-      const { status, gatewayName } = client.state.connection;
-      if (ended || status !== "connected" || !gatewayName || gatewayName === keptName) return;
+      const { status, gatewayName, hello } = client.state.connection;
+      if (ended || status !== "connected") return;
+      if (hello !== welcomes) {
+        welcomes = hello;
+        keepWay(engine.lan);
+      }
+      if (!gatewayName || gatewayName === keptName) return;
       keptName = gatewayName;
       keepMachine(READS_STORE, scope!, gatewayName);
     });
@@ -417,12 +451,14 @@ function createRuntime(
         engineSession: {
           ...(joined.engineId && { engineId: joined.engineId }),
           get computer() {
-            return keptName ? shownComputer(keptName) : machineOf(joined.host);
+            return keptName ? shownComputer(keptName) : machineOf(this.host);
           },
           get named() {
             return keptName !== null;
           },
-          host: joined.host,
+          get host() {
+            return wifi?.kept.host ?? joined.host;
+          },
           name: joined.name,
           // The next runtime is shown once let go of, so a throw in showing it can't undo that.
           forget: async (replacement) => {
