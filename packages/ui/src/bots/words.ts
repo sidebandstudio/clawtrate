@@ -4,6 +4,7 @@
 import { PLAN_SERVICES } from "@clawtrate/engine/subscription-name";
 import {
   accountWord,
+  DEFAULT_MODEL,
   labelKey,
   normalizeLabel,
   providerName,
@@ -412,6 +413,19 @@ export function modelsOf(accounts: AccountsState, provider: string) {
 }
 
 /**
+ * Under a fast mode switch left on for a model that can't run fast: the engine runs it at the usual
+ * speed. Null where the model runs fast, and where nothing is known against it: while its agent has
+ * listed no models, or doesn't say which one its own pick is today.
+ */
+export function noFastLine(accounts: AccountsState, provider: string, model: string) {
+  const models = modelsOf(accounts, provider);
+  const row = models.find((each) => each.id === model);
+  if (row?.supportsFast === true || models.every((each) => each.id === DEFAULT_MODEL)) return null;
+  const name = model === DEFAULT_MODEL ? row?.today : (row?.name ?? model);
+  return name === undefined ? null : `${name} has no fast mode, so runs go at the usual speed.`;
+}
+
+/**
  * The model chosen at first for a provider: the gateway's default model when
  * it belongs to that provider, else the provider's first model (section 4).
  */
@@ -552,6 +566,9 @@ export function effortFor(model: CatalogModel | undefined, keep?: string | null)
 
 /** Under "Codex picks" in a model menu, the model it runs now: "GPT A today". */
 export const todayNote = (name: string): string => `${name} today`;
+
+/** Under a bot's own model menu: which chats run on its model. */
+export const BOT_MODEL_NOTE = "For new chats, and for chats without a model of their own.";
 
 /** What a model's effort is called wherever a person sees it; its levels are `levelWord`'s. */
 export const EFFORT_LABEL = "How hard it thinks";

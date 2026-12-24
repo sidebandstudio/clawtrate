@@ -621,6 +621,7 @@ export function ThisMacPhoneSheet({
           code={code}
           machine={machineName(connection)}
           joined={joined}
+          tailscale={connection.tunnel !== undefined}
           making={making}
           // The code stays on screen while the new one is made.
           onNewCode={() => {

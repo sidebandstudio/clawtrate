@@ -102,7 +102,13 @@ import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, notGivenTo, T3_CHANGES, type ToolEndpoint } from "./tools/server.ts";
 import { keepWork, moveWords, type KeptWork } from "./keep-work.ts";
 import { MOVE_NOT_JOINED, moveLander, ownBots, type OwnBots } from "./move.ts";
-import { createMachineHub, ITS_MACHINE, MOVE_BOTS_MAX, REMOTE_TURNS_OFF } from "./remote.ts";
+import {
+  createMachineHub,
+  ITS_MACHINE,
+  MOVE_BOTS_MAX,
+  NO_ANSWER_THERE,
+  REMOTE_TURNS_OFF,
+} from "./remote.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { virtualScreen } from "./tools/virtual-screen.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
@@ -231,8 +237,8 @@ export interface StartEngineOptions {
   tunnel?: TunnelStarter;
   /**
    * Lets the engine listen on the local network once a person turns it on (`lan.on`, `lan.off`),
-   * with its own key and certificate, and publish itself on Bonjour, for an engine started for the
-   * person at this computer. Without it, the shell has no `lan` and the calls are refused.
+   * with its own key and certificate, for an engine started for the person at this computer.
+   * Without it, the shell has no `lan` and the calls are refused.
    */
   lan?: LanSetUp;
   /**
@@ -1028,6 +1034,16 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
               return { refused: moveFromTwoLine(names.machine(machineId)) };
           }
           return { refused: "That machine isn't connected." };
+        },
+        // What a machine's programs list, for an app to choose a bot's model from; `look` asks them.
+        "machine.models": async ({ machineId, look }: Payload) => {
+          if (!machines) return { refused: REMOTE_TURNS_OFF };
+          const id = String(machineId);
+          if (look === true && !(await machines.look(id, true))) {
+            if (machines.linked(id)) return { refused: NO_ANSWER_THERE };
+            return { refused: `${names.machine(id) ?? "That machine"} isn't connected.` };
+          }
+          return { value: machines.allModels(id) ?? { mark: null, agents: [] } };
         },
         "bots.move": async () => ({ refused: moveWords(names.own())(MOVE_NOT_JOINED) }),
         // A move drops bots from the record: only on the engine an update ends on.

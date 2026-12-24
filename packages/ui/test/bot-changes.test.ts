@@ -9,6 +9,7 @@ import {
   changersLine,
   removedByWords,
 } from "../src/bots/changed-words.ts";
+import { skillLineWords } from "../src/engine-lines.ts";
 import { deletedLine, deletedNotice, deletedPlace } from "../src/bots/deleted-words.ts";
 import { type BotSettingsPart, settlement } from "../src/bots/settings-request.ts";
 
@@ -333,4 +334,24 @@ it("#3617: the notice of deleted bots says one whole, and of several how many, b
   for (const mixed of [{ by: "Theo" }, phone, {}])
     expect(notice(kit, mixed)).toBe(`2 bots were deleted since Monday. ${see}`);
   expect(notice({}, {})).toBe(`2 bots were deleted since Monday. ${see}`);
+});
+
+it("#5249: a line that names a skill shows what its name hides, and quotes one with a space at an end", () => {
+  for (const [name, shown] of [
+    ["Caf\u00e9 & \u65c5\u884c", "Caf\u00e9 & \u65c5\u884c"],
+    ["tide\u202eelbat", "tide[U+202E]elbat"],
+    ["ti\u200bde", "ti[U+200B]de"],
+    ["tide ", "\u201ctide \u201d"],
+  ] as const) {
+    expect(words([{ what: "skill", name }])).toContain(` skill ${shown} `);
+    expect(removedByWords({ what: "skill", name, removed: true, at: TODAY }, NOW)).toBe(
+      `${shown} was removed today`,
+    );
+    const line = { kind: "skill-learned", botId: "otto", changeId: "c", name } as const;
+    const made = { ...line, change: "made", undone: false } as Parameters<typeof skillLineWords>[0];
+    expect(skillLineWords(made)).toBe(`Learned a skill: ${shown}`);
+    expect(skillLineWords({ ...made, change: "changed" })).toBe(`Updated the skill ${shown}`);
+    expect(skillLineWords(made, true)).toBe(`Undoing the skill ${shown}\u2026`);
+    expect(skillLineWords({ ...made, undone: true })).toBe(`Archived the skill ${shown}`);
+  }
 });

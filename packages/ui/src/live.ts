@@ -1513,6 +1513,18 @@ export type TurnErrorEnding = Exclude<
 
 /** A failed turn's line when its reason is only in Details; left out where it is in view (#3339). */
 export const REASON_UNDER_DETAILS = "The reason is under Details.";
+const SHORT_REASON_MAX_CHARS = 160;
+
+/**
+ * What is under Details, for the card to say itself, as the routine's page says it; null for one
+ * that is long, or has a program's data or markup in it, which stays there.
+ */
+export function shortReason(details: string | null): string | null {
+  const text = details?.trim() ?? "";
+  return text === "" || text.length > SHORT_REASON_MAX_CHARS || /\{|<[a-z!/]/i.test(text)
+    ? null
+    : text;
+}
 
 /**
  * On the engine, a failure of no kind of its own whose message is the engine's line, saying what to

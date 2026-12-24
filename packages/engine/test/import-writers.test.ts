@@ -15,7 +15,7 @@ import {
   startEngine,
   type EngineRecord,
 } from "../src/index.ts";
-import { whoseMessages } from "../src/devices/whose.ts";
+import { movedFor, whoseMessages } from "../src/devices/whose.ts";
 import { readTask } from "../src/tools/read-task.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import { taskHandoff } from "../src/turns/handoff.ts";
@@ -23,6 +23,8 @@ import { WRITERS_LEFT_LINE } from "../src/import/writers.ts";
 import { localPerson } from "../src/connections/record.ts";
 import { ROUTINE_SKIPPED_LINE } from "../src/turns/run-limit.ts";
 import { SEVERAL } from "../src/turns/speaker.ts";
+import type { Payload, StoredEvent } from "../src/types.ts";
+import type { Message } from "../src/wire/frames.ts";
 import { addPerson, openTestRecord, testRecord } from "./helpers.ts";
 import { moveTo, otherComputer } from "./moved.ts";
 import { owner, SECRET, serve } from "./socket.ts";
@@ -43,7 +45,7 @@ const CHATS: [title: string, key: string, ...extras: object[]][] = [
   ["mixed", "telegram:direct:6", {}, {}, sender("Kim"), {}, {}],
   ["nameless", "telegram:group:-8", {}, {}],
 ];
-const NOT_KNOWN = "Not known who, in OpenClaw";
+const NOT_KNOWN = "OpenClaw didn't keep the name";
 const NAMED: Record<string, string> = {
   // The made-up home's own direct chat, which names nobody.
   "Old hello": NOT_KNOWN,
@@ -67,6 +69,7 @@ const SAME = ["New hello", "quiet 2", "quiet 3", "mixed 2", "mixed 5"];
 async function broughtOver(
   main: object[] = [TYPED],
   prepare: (db: DatabaseSync) => void = () => {},
+  heard: (event: StoredEvent) => void = () => {},
 ) {
   const made = makeHome();
   const source = new DatabaseSync(join(made.dir, "agents/main/agent/openclaw-agent.sqlite"));
@@ -96,6 +99,7 @@ async function broughtOver(
   mkdirSync(botsRoot, { recursive: true });
   const path = join(home, "record.sqlite");
   const record = openTestRecord(path, { newId: randomUUID });
+  record.subscribe(heard);
   const db = new DatabaseSync(path);
   onTestFinished(() => void (db.isOpen && db.close()));
   prepare(db);
@@ -240,7 +244,57 @@ it("the bot of a one-to-one chat brought over from OpenClaw is told of each mess
   const told = (JSON.parse(text).messages as { text: string; from?: string }[]).filter(
     (each) => each.text !== "Done.",
   );
-  expect(told.map(({ from }) => from)).toEqual([NOT_KNOWN, NOT_KNOWN, NOT_KNOWN]);
+  const someone = `Someone (${NOT_KNOWN})`;
+  expect(told.map(({ from }) => from)).toEqual([someone, someone, someone]);
+  expect(history).toContain(`[${someone}, `);
+});
+
+it("every message brought over whose writer isn't known says so, with a label or none", async () => {
+  const { record, labels } = await broughtOver();
+  const people = record
+    .shell()
+    .tasks.flatMap(({ id }) =>
+      record.snapshot(id).messages.filter(({ role }) => role === "person"),
+    );
+  const unknown = people.filter((each) => each.writerUnknown).map(({ text }) => text);
+  const nameless = Object.keys(NAMED).filter((text) => NAMED[text] === NOT_KNOWN);
+  // "old" names nobody and has no label.
+  expect(unknown.sort()).toEqual([...nameless, ...SAME, "old"].sort());
+  expect(Object.keys(labels())).not.toContain("quiet 2");
+  // Its run's end wasn't kept, whoever wrote it.
+  expect(people.every((each) => each.broughtOver)).toBe(true);
+  // A search says the same of each.
+  const me = await owner((await serve(record)).port);
+  for (const text of ["quiet", "quiet 2", "old", "app", "group"]) {
+    me.send({ t: "read", id: text, kind: "messages.search", payload: { text, limit: 50 } });
+    let frame = await me.next();
+    while (frame.id !== text) frame = await me.next();
+    const { hits } = frame.value as { hits: { excerpt: string; writerUnknown?: true }[] };
+    const hit = hits.find(({ excerpt }) => excerpt === text)!;
+    expect(hit.writerUnknown).toBe(unknown.includes(text) ? true : undefined);
+  }
+});
+
+it("a page of a chat being brought over says the same of each message as the chat does once it is opened", async () => {
+  const pages: { taskId: string | null; payload: Payload }[] = [];
+  const { record } = await broughtOver(
+    [TYPED],
+    () => {},
+    (event) => {
+      if (event.kind === "import.messages") pages.push(event);
+    },
+  );
+  const viewer = { owner: true, person: null, standing: "owner" } as never;
+  type Said = Pick<Message, "id" | "role" | "from" | "writerUnknown" | "broughtOver">;
+  const said = ({ id, role, from, writerUnknown, broughtOver }: Said) =>
+    role === "person" && [id, from, writerUnknown, broughtOver];
+  for (const { taskId, payload } of pages) {
+    const page = record.view((state) => movedFor(state, payload, viewer)).messages as Said[];
+    const ids = page.map(({ id }) => id);
+    const opened = record.snapshot(taskId!).messages.filter(({ id }) => ids.includes(id));
+    expect(page.map(said)).toEqual(opened.map(said));
+  }
+  expect(pages.length).toBeGreaterThan(CHATS.length);
 });
 
 it("a bot's main chat names who else wrote in it", async () => {

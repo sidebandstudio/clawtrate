@@ -58,6 +58,7 @@ export function shellForKinds<T extends KindsCarried>(shell: T, kinds: ReadonlyS
  */
 const LISTS: Readonly<Record<string, { list: string; by: "agent" | "botId" | "subscription" }>> = {
   "agents.look": { list: "agents", by: "agent" },
+  "machine.models": { list: "agents", by: "agent" },
   "connection.log": { list: "entries", by: "agent" },
   "messages.search": { list: "hits", by: "botId" },
   "checkins.list": { list: "checkIns", by: "botId" },

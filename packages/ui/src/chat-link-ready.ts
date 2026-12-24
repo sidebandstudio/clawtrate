@@ -71,8 +71,8 @@ export function chatLinkUnready(
     return botHomes.some((each) => !each.gatewayId && !each.ended) ? LINK_WORDS.unknown : null;
   if (connection.gatewayId && connection.gatewayId !== gateway) return null;
   if (connection.status !== "connected")
-    return connection.gatewayId ? LINK_WORDS.offline("This machine") : LINK_WORDS.unknown;
-  return read ? null : LINK_WORDS.unread("This machine");
+    return connection.gatewayId ? LINK_WORDS.offline("This computer") : LINK_WORDS.unknown;
+  return read ? null : LINK_WORDS.unread("This computer");
 }
 
 /** A press the page itself never sees, such as on a system notification, that took the person somewhere. */

@@ -9,9 +9,13 @@ import {
   parseModelRef,
   taskFastAnnouncement,
   taskFastLine,
+  withModelsOf,
   type Bot,
+  type CatalogModel,
+  type ClawtrateState,
   type ConnectionState,
   type GatewayStamp,
+  type ModelRef,
   type Task,
   type TaskModelPatch,
   type TaskModels,
@@ -45,12 +49,16 @@ import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, TextInput, View } from "react-native";
 import {
+  BOT_MODEL_NOTE,
   EFFORT_LABEL,
   EFFORT_SAVED,
+  effortFor,
   levelWord,
+  modelsOf,
   providerName,
   todayNote,
 } from "../../../../packages/ui/src/bots/words.ts";
+import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import {
   liveRead,
@@ -96,7 +104,6 @@ export function TaskModel({
   waiting: boolean;
   onSaved: () => void;
 }) {
-  const { c } = useTheme();
   const runtime = useRuntime();
   const { client, send, redact, redactExcerpt = redact } = runtime;
   const { key, botId, sessionId } = task;
@@ -104,7 +111,6 @@ export function TaskModel({
   // On the engine a model goes by the name its agent's list gives it, never its id (desk rule 16).
   const engine = connection.engine === true;
   const nameOf = (ref: string) => modelName(client.store.get().accounts.models, ref);
-  const [query, setQuery] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [catalog, setCatalog] = useState<CatalogRead | null>(null);
   const [saving, setSaving] = useState<{ status: string; patch: TaskModelPatch } | null>(null);
@@ -267,15 +273,193 @@ export function TaskModel({
   const current = models.find(
     (model) => selected?.provider === model.provider && selected.model === model.id,
   );
-  const groups = modelGroups(models, query, redact);
   const busy = saving !== null;
   const liveFastRow = liveRead(client.store.get().discovery.tasksRead, connection);
   const fastFailure =
     failure?.patch.fastMode !== undefined ? fastModeFailure(failure.reason) : undefined;
   const levels = current?.available ? [...new Set(current.levels)] : [];
   return (
+    <ModelChoices
+      models={models}
+      selected={selected}
+      current={current}
+      engine={engine}
+      busy={busy}
+      saving={saving && saving.patch.fastMode === undefined ? saving.status : null}
+      failure={
+        failure && !fastFailure
+          ? { reason: failure.reason, retry: () => void choose(failure.patch) }
+          : null
+      }
+      onChoose={(model) =>
+        void choose(
+          // On the engine the model alone; its bot's is the bot's choice again.
+          engine
+            ? {
+                model:
+                  !unchosen && modelRef(model) === task.inheritedModel ? null : modelRef(model),
+              }
+            : chosenModelPatch(model, task.effort),
+        )
+      }
+    >
+      {/* On the engine a model that reports no effort shows none. */}
+      {(!engine || levels.length > 0) && (
+        <Section title={EFFORT_LABEL}>
+          {levels.length > 0 ? (
+            levels.map((level) => (
+              <ChoiceRow
+                key={level}
+                label={levelWord(redact(level))}
+                selected={task.effort === level}
+                disabled={busy}
+                testID="task-effort-choice"
+                onPress={() => void choose({ thinkingLevel: level })}
+              />
+            ))
+          ) : (
+            <Words color="text-muted">{levelWord(null)}</Words>
+          )}
+        </Section>
+      )}
+      {task.fast && offersFastMode(current) && (
+        <FastMode
+          on={saving?.patch.fastMode ?? isFast(task.fast.mode)}
+          line={
+            fastFailure ??
+            withCost(
+              taskFastLine(
+                task.fast,
+                redact(bot.name),
+                binding.status === "ready" ? binding.value : null,
+              ),
+            )
+          }
+          off={busy || sessionId === null || liveFastRow === null}
+          onSwitch={(on) => void choose({ fastMode: on })}
+        />
+      )}
+      {/* The bot's own is no way on while it needs a model itself, as on the Mac: only an effort
+          of this chat's own is put back then. */}
+      {(choice !== "needed" || (task.modelOverride === undefined && !!task.effort)) && (
+        <Section>
+          <UIButton
+            testID="task-model-inherit"
+            label={ownModelWords(redact(bot.name))}
+            modifiers={[disabled(busy || (!task.modelOverride && !task.effort))]}
+            onPress={() => void choose({ model: null, thinkingLevel: null })}
+          />
+        </Section>
+      )}
+    </ModelChoices>
+  );
+}
+
+/**
+ * A bot's own model on the engine, as the model menu of its settings on the Mac (`BotSettings`):
+ * the models of the subscription it runs on, its effort kept where the model chosen offers it. One
+ * that doesn't count where the bot runs is shown as none chosen, and the agent's own pick is no
+ * choice there (#5230). `shown` null: the person may not change bots, and nothing can be pressed.
+ */
+export function BotModel({
+  bot,
+  state,
+  shown,
+  onSaved,
+}: {
+  bot: Bot;
+  state: ClawtrateState;
+  shown: ShownStamp | null;
+  onSaved: () => void;
+}) {
+  const { client, send, redact, redactExcerpt = redact } = useRuntime();
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState<{ model: CatalogModel; reason: string } | null>(null);
+  const pressing = useRef(false);
+  const binding = state.accounts.bindings.find((each) => each.botId === bot.id);
+  const models = binding?.provider
+    ? modelsOf(withModelsOf(state.accounts, binding.account), binding.provider).filter(
+        (model) => binding.modelChoice === undefined || model.id !== DEFAULT_MODEL,
+      )
+    : [];
+  const chosen = binding?.modelChoice === "needed" ? null : (binding?.model ?? null);
+  const current = models.find((model) => model.id === chosen);
+  const choose = async (model: CatalogModel) => {
+    if (pressing.current || shown === null || !binding) return;
+    if (model === current) return onSaved();
+    pressing.current = true;
+    setFailure(null);
+    setSaving(true);
+    try {
+      await send({
+        type: "setBotModel",
+        botId: bot.id,
+        model: model.id,
+        effort: effortFor(model, binding.effort),
+        shownEffort: binding.effort,
+        stamp: editStamp(client.store.get(), shown),
+      });
+      AccessibilityInfo.announceForAccessibilityWithOptions("Model saved", { queue: true });
+      onSaved();
+    } catch (error) {
+      const reason = refusalWords(error, redactExcerpt);
+      setFailure({ model, reason });
+      AccessibilityInfo.announceForAccessibilityWithOptions(reason, { queue: true });
+    } finally {
+      pressing.current = false;
+      setSaving(false);
+    }
+  };
+  return (
+    <ModelChoices
+      models={models}
+      selected={binding?.provider && chosen ? { provider: binding.provider, model: chosen } : null}
+      current={current}
+      engine
+      busy={saving || shown === null}
+      saving={saving ? "Saving…" : null}
+      failure={failure && { reason: failure.reason, retry: () => void choose(failure.model) }}
+      onChoose={(model) => void choose(model)}
+      footer={BOT_MODEL_NOTE}
+    />
+  );
+}
+
+/**
+ * A model list, a chat's or a bot's: a filter once it is long, what a choice is doing or why it
+ * failed, the chosen model first where the list doesn't have it, then a row a model. `footer` is a
+ * grey note under the rows, and `children` go under that.
+ */
+function ModelChoices({
+  models,
+  selected,
+  current,
+  engine,
+  busy,
+  saving,
+  failure,
+  onChoose,
+  footer,
+  children,
+}: {
+  models: readonly CatalogModel[];
+  selected: Pick<ModelRef, "provider" | "model"> | null;
+  current: CatalogModel | undefined;
+  engine: boolean;
+  busy: boolean;
+  saving: string | null;
+  failure: { reason: string; retry: () => void } | null;
+  onChoose: (model: CatalogModel) => void;
+  footer?: string;
+  children?: ReactNode;
+}) {
+  const { c } = useTheme();
+  const { client, redact, redactExcerpt = redact } = useRuntime();
+  const [query, setQuery] = useState("");
+  const groups = modelGroups(models, query, redact);
+  return (
     <>
-      {catalog.models.length >= FILTER_AT && (
+      {models.length >= FILTER_AT && (
         <View style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-2"] }}>
           <TextInput
             testID="task-model-filter"
@@ -299,17 +483,17 @@ export function TaskModel({
         </View>
       )}
       <Page>
-        {((saving && saving.patch.fastMode === undefined) || (failure && !fastFailure)) && (
+        {(saving || failure) && (
           <Section>
-            {saving && saving.patch.fastMode === undefined && (
+            {saving && (
               <Words testID="task-model-saving" color="text-muted">
-                {saving.status}
+                {saving}
               </Words>
             )}
-            {failure && !fastFailure && (
+            {failure && (
               <>
                 <Words>{failure.reason}</Words>
-                <UIButton label="Try again" onPress={() => void choose(failure.patch)} />
+                <UIButton label="Try again" onPress={failure.retry} />
               </>
             )}
           </Section>
@@ -319,7 +503,12 @@ export function TaskModel({
             {selected && !current && (
               <ChoiceRow
                 label={redactExcerpt(
-                  engine ? nameOf(`${selected.provider}/${selected.model}`) : selected.model,
+                  engine
+                    ? modelName(
+                        client.store.get().accounts.models,
+                        `${selected.provider}/${selected.model}`,
+                      )
+                    : selected.model,
                 )}
                 selected
                 disabled
@@ -334,9 +523,20 @@ export function TaskModel({
             )}
           </Section>
         )}
-        {[...groups].map(([provider, models]) => (
+        {[...groups].map(([provider, models], index) => (
           // On the engine every model is the bot's agent's: its default row names it.
-          <Section key={provider} {...(!engine && { title: providerName(redact(provider)) })}>
+          <Section
+            key={provider}
+            {...(!engine && { title: providerName(redact(provider)) })}
+            {...(footer &&
+              index === groups.size - 1 && {
+                footer: (
+                  <Words testID="model-choices-note" color="text-muted">
+                    {footer}
+                  </Words>
+                ),
+              })}
+          >
             {models.map((model) => (
               <ChoiceRow
                 key={model.id}
@@ -347,71 +547,12 @@ export function TaskModel({
                 disabled={busy || !model.available}
                 unavailable={!model.available}
                 testID="task-model-choice"
-                onPress={() =>
-                  void choose(
-                    // On the engine the model alone; its bot's is the bot's choice again.
-                    engine
-                      ? {
-                          model:
-                            !unchosen && modelRef(model) === task.inheritedModel
-                              ? null
-                              : modelRef(model),
-                        }
-                      : chosenModelPatch(model, task.effort),
-                  )
-                }
+                onPress={() => onChoose(model)}
               />
             ))}
           </Section>
         ))}
-        {/* On the engine a model that reports no effort shows none. */}
-        {(!engine || levels.length > 0) && (
-          <Section title={EFFORT_LABEL}>
-            {levels.length > 0 ? (
-              levels.map((level) => (
-                <ChoiceRow
-                  key={level}
-                  label={levelWord(redact(level))}
-                  selected={task.effort === level}
-                  disabled={busy}
-                  testID="task-effort-choice"
-                  onPress={() => void choose({ thinkingLevel: level })}
-                />
-              ))
-            ) : (
-              <Words color="text-muted">{levelWord(null)}</Words>
-            )}
-          </Section>
-        )}
-        {task.fast && offersFastMode(current) && (
-          <FastMode
-            on={saving?.patch.fastMode ?? isFast(task.fast.mode)}
-            line={
-              fastFailure ??
-              withCost(
-                taskFastLine(
-                  task.fast,
-                  redact(bot.name),
-                  binding.status === "ready" ? binding.value : null,
-                ),
-              )
-            }
-            off={busy || sessionId === null || liveFastRow === null}
-            onSwitch={(on) => void choose({ fastMode: on })}
-          />
-        )}
-        {/* The bot's own is no way on while it needs a model itself, as on the Mac: only an effort
-            of this chat's own is put back then. */}
-        {(choice !== "needed" || (task.modelOverride === undefined && !!task.effort)) && (
-          <Section>
-            <UIButton
-              testID="task-model-inherit"
-              label={ownModelWords(redact(bot.name))}
-              modifiers={[disabled(busy || (!task.modelOverride && !task.effort))]}
-              onPress={() => void choose({ model: null, thinkingLevel: null })}
-            />
-          </Section>
-        )}
+        {children}
       </Page>
     </>
   );

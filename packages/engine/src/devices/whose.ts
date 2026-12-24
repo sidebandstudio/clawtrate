@@ -9,7 +9,7 @@ import type { StateView, StoredEvent } from "../types.ts";
 import { routineMark, type ShownCheckIn } from "../checkins/state.ts";
 import { wordsPutBack } from "../checkins/bot-changes.ts";
 import { reworded } from "../checkins/words.ts";
-import { labelShown, writerLabel } from "../moved-writer.ts";
+import { broughtMarks, labelShown, writerLabel, type KeptWriter } from "../moved-writer.ts";
 import type { Message, Payload, PersonShown, Task, TaskLine } from "../wire/frames.ts";
 import type { Devices } from "./devices.ts";
 import { REMOVED_WITH, routineOf } from "./people-commands.ts";
@@ -351,12 +351,16 @@ export function chatFor<T extends Task>(
 /** A page of a moved chat as the viewer is told it: who sent each person's message. */
 export function movedFor(state: StateView, payload: Payload, viewer: Viewer): Payload {
   const { others: _, ...page } = payload;
-  const messages = page.messages as { id: string; writer?: unknown }[];
+  const messages = page.messages as { id: string; role: string; writer?: KeptWriter }[];
   const ids = messages.flatMap(({ id, writer }) => (writer === undefined ? [] : [id]));
   const whose = whoseMessages(state, ids, viewer);
   return {
     ...page,
-    messages: messages.map(({ writer: _, ...each }) => ({ ...each, ...whose.get(each.id) })),
+    messages: messages.map(({ writer, ...each }) => ({
+      ...each,
+      ...whose.get(each.id),
+      ...(each.role === "person" && broughtMarks(writer)),
+    })),
   };
 }
 

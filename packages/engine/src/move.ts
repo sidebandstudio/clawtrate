@@ -665,7 +665,7 @@ export function ownBots(options: {
     if (here) {
       try {
         // Its own files, never one its agent's program keeps in a folder of its own.
-        files = listBotFiles(botsRoot, botId, true).filter((file) => !file.name.startsWith("."));
+        files = listBotFiles(botsRoot, botId).filter((file) => !file.name.startsWith("."));
         const named = ownNames(folder);
         const stuck = home === null ? [] : named.filter((name) => !isHeld(name, home));
         if (stuck.length > 0) return cantHold(row.name, stuck);

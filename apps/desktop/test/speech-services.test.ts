@@ -17,7 +17,8 @@ import type { Carry } from "../src/main/speech-request.ts";
 import { desktopServices } from "../src/preload/speech-services.ts";
 
 /** Made up. No service gave it out. */
-const KEY = "made-up-KEY-0123456789-abcdef";
+// No six characters of it in a row are ones an id or a time can have.
+const KEY = "made-up-KEY-qrstuvwxyz-klmnop";
 const USED = { used: true, says: null };
 const refused = (says: string | null) => ({ used: false, says });
 /** A service that hears no words in the silence, as one does with a key that works. */

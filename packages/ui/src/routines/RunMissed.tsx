@@ -1,6 +1,6 @@
-// Run now on the line of a routine's missed run, in its chat (`RunNow.tsx`). It stands on the line
-// of the routine's latest missed run alone, until the routine has run since, and only for who may
-// run it.
+// Run now on the line of a routine's missed run, or of one its bot's plan was used up for, in its
+// chat (`RunNow.tsx`). It stands on the newest of those lines alone, until the routine has run
+// since, and only for who may run it.
 import type { ConnectionState, MissedRun, Routine, Task, Transcript } from "@clawtrate/core";
 import type { ReactNode } from "react";
 import { useCardEnv } from "../cards/context.tsx";
@@ -17,8 +17,10 @@ export function runsMissed(
   connection: ConnectionState,
 ): Routine | null {
   const routine = runnable(line.routineId, routines, connection);
-  // Its last run is still a missed one: not one skipped at a limit after it ran.
-  if (routine?.lastStatus !== "skipped" || routine.lastSkip !== "missed") return null;
+  // Its last run is still one of those, of either kind: a run skipped for a used-up plan after a
+  // missed one leaves no line of its own. Not one skipped at a limit after it ran.
+  if (routine?.lastStatus !== "skipped") return null;
+  if (routine.lastSkip !== "missed" && routine.lastSkip !== "plan-out") return null;
   const newest = items.findLast((item) => item.missedRun?.routineId === line.routineId);
   if (newest?.missedRun !== line) return null;
   // A chat one of its later runs made holds the later line, if that was missed too.

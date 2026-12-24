@@ -40,6 +40,7 @@
     - status:
       - paragraph: iPhone is connected
       - paragraph: It can do everything in Clawtrate on this Mac.
+      - paragraph: Away from this Wi-Fi it can't reach this Mac.
     - paragraph: If that wasn't your phone, remove it.
     - button "Remove"
     - button "Done"

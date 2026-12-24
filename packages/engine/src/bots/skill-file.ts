@@ -2,6 +2,8 @@
 // instructions after it. Saving puts them back and keeps every other line of the front matter as it
 // was. No file system here: the engine and its clients, the iPhone's among them, share it.
 
+/** A name that reads the same in YAML without quotes. */
+const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const FRONT = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
 export type SkillParts = { description: string; body: string };
@@ -62,7 +64,8 @@ export function joinSkill(text: string, name: string, { description, body }: Ski
     description.trim() === "" ? [] : [`description: ${JSON.stringify(description.trim())}`];
   const end = body.trimEnd() === "" ? "" : `${body.trimEnd()}\n`;
   if (front === null) {
-    return line.length === 0 ? end : `---\nname: ${name}\n${line[0]}\n---\n\n${end}`;
+    const named = PLAIN_NAME.test(name) ? name : JSON.stringify(name);
+    return line.length === 0 ? end : `---\nname: ${named}\n${line[0]}\n---\n\n${end}`;
   }
   const found = descriptionAt(front);
   const kept =

@@ -9,6 +9,7 @@ import {
   isElses,
   messageOfWords,
   namedAfter,
+  quotedAs,
   writtenBy,
   writtenByInside,
   type Sent,
@@ -50,6 +51,22 @@ it("#4187: a message from Clawtrate names no account", () => {
   expect(said(SAM)).toEqual(["Sam", "Sam", "Sam's message"]);
   expect(said(OWNER)).toEqual(["The owner", "the owner", "the owner's message"]);
   expect(said(NOBODY)).toEqual(["Someone else", "someone else", "someone else's message"]);
+});
+
+it("a message whose writer isn't known is never called the person's own, quoted, named or read aloud", () => {
+  const label = { name: "OpenClaw didn't keep the name" };
+  const unknown = { writerUnknown: true } as const;
+  for (const sent of [unknown, { ...unknown, from: label }]) {
+    expect([quotedAs(sent), messageOfWords(sent)]).toEqual(["Message", "message"]);
+    const root = messageOf(transcript(sent), "u1")!;
+    expect([quotedAs(root), messageOfWords(root)]).toEqual(["Message", "message"]);
+    const state = { ...initialState, bots: [{ id: "ada", name: "Ada" }] } as ClawtrateState;
+    const source = { kind: "message", messageId: "u1", taskId: KEY, botId: "ada" } as const;
+    expect(quoteOf(state, source, transcript(sent)).head).toBe("Message");
+  }
+  // The label over the first of them stays.
+  expect([writtenBy({ ...unknown, from: label }), writtenBy(unknown)]).toEqual([label.name, null]);
+  expect([quotedAs({}), quotedAs({ from: SAM })]).toEqual(["You", "Sam"]);
 });
 
 it("#4187: each waiting message from Slack names its account, and the one from Clawtrate after it doesn't pass for one", () => {

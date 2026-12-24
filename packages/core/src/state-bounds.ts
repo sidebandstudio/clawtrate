@@ -1361,6 +1361,7 @@ const missedRun = object<MissedRun>()({
   dueAt: NUMBER,
   timeZone: NAME,
   wallAt: NUMBER,
+  plan: object<NonNullable<MissedRun["plan"]>>()({ id: ID, name: NAME, until: NUMBER }),
 });
 const limitLowered = object<LimitLowered>()({
   kind: ENUM,
@@ -1408,6 +1409,8 @@ const item = flagged<TranscriptItem>()({
   routineId: ID,
   via: ENUM,
   from: person,
+  writerUnknown: FLAG,
+  broughtOver: FLAG,
   cantChange: FLAG,
   engineLine,
   missedRun,
@@ -2075,7 +2078,7 @@ const account = object<GatewayAccount>()({
   nameMax: NUMBER,
   startsHere: FLAG,
   homeChanged: FLAG,
-  out: object<NonNullable<GatewayAccount["out"]>>()({ until: NUMBER }),
+  out: object<NonNullable<GatewayAccount["out"]>>()({ until: NUMBER, skips: FLAG }),
   ownSignIn: ENUM,
   ownSignedOutBecause: ENUM,
   neverSignedIn: FLAG,

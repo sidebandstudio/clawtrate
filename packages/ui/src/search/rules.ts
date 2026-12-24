@@ -343,14 +343,18 @@ export const taskRowName = (title: string, bot: string, when: string) =>
  * it (`MessageHit.fromBot`), named by `name` as the chat names it. A message the task's own bot sent
  * is that bot's. Without `name`, another bot's message is the person's role. With a team, someone
  * else is named as the chat names them, `inside` a sentence too, and so is the `account` a message
- * from Slack or Discord came from.
+ * from Slack or Discord came from. `unknown`: it isn't known who wrote it.
  */
 export type HitSender =
   | MessageHit["role"]
   | "routine"
+  | "unknown"
   | { name: string; inside: string; account?: true };
 export const hitSender = (
-  hit: Pick<MessageHit, "role" | "routine" | "fromBot" | "botId" | "from" | "via">,
+  hit: Pick<
+    MessageHit,
+    "role" | "routine" | "fromBot" | "botId" | "from" | "via" | "writerUnknown"
+  >,
   name?: (id: string) => string,
 ): HitSender => {
   if (hit.routine) return "routine";
@@ -359,6 +363,7 @@ export const hitSender = (
     const bot = name(hit.fromBot);
     return { name: bot, inside: bot };
   }
+  if (hit.writerUnknown) return "unknown";
   const by = hit.role === "user" ? writtenBy(hit) : null;
   if (by === null) return hit.role;
   return { name: by, inside: writtenByInside(hit)!, ...(hit.via && { account: true as const }) };
@@ -375,7 +380,9 @@ export const messageSender = (sender: HitSender, bot: string) =>
       ? "Routine"
       : sender === "user"
         ? `You to ${bot}`
-        : bot;
+        : sender === "unknown"
+          ? `Message to ${bot}`
+          : bot;
 
 /** A message row's accessible name. */
 export const messageRowName = (
@@ -385,7 +392,7 @@ export const messageRowName = (
   timestamp: number | null,
   snippet: string,
 ) =>
-  `Message in ${title}, from ${typeof sender === "object" ? `${sender.inside} to ${bot}` : sender === "routine" ? "a routine" : sender === "user" ? `you to ${bot}` : bot}${timestamp !== null ? `, ${dayAndTime(timestamp)}` : ""}: ${snippet}`;
+  `Message in ${title}, ${sender === "unknown" ? "" : "from "}${typeof sender === "object" ? `${sender.inside} to ${bot}` : sender === "routine" ? "a routine" : sender === "user" ? `you to ${bot}` : sender === "unknown" ? `to ${bot}` : bot}${timestamp !== null ? `, ${dayAndTime(timestamp)}` : ""}: ${snippet}`;
 
 /** A link row's accessible name, and why it can't be handed over when it can't. */
 export const linkRowName = (link: Pick<IndexedLink, "address" | "refused">, title: string) =>
@@ -403,7 +410,7 @@ export const openedSaid = (
   bot: string,
   timestamp: number | null,
 ) =>
-  `Opened ${title}, at ${typeof sender === "object" ? (sender.account ? `the message from ${sender.inside}` : `${sender.inside}'s message`) : sender === "routine" ? "the routine's message" : sender === "user" ? "the user message" : `${bot}'s reply`}${timestamp !== null ? ` of ${dayAndTime(timestamp)}` : ""}`;
+  `Opened ${title}, at ${typeof sender === "object" ? (sender.account ? `the message from ${sender.inside}` : `${sender.inside}'s message`) : sender === "routine" ? "the routine's message" : sender === "user" ? "the user message" : sender === "unknown" ? "the message" : `${bot}'s reply`}${timestamp !== null ? ` of ${dayAndTime(timestamp)}` : ""}`;
 
 /** For a task the list doesn't hold whose history lacks the message, why it can't open. */
 export function unheldLine(

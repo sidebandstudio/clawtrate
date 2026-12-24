@@ -218,6 +218,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "connection.understands": "read",
   // That a task this connection follows is only held, not read: a reply there is left unread.
   "task.unseen": "read",
+  // That somebody is at a chat this connection follows: their own phones aren't told of its answer.
+  "task.present": "read",
   // The owner was told of deleted bots (`bots.deleted`); from anyone else it does nothing.
   "bots.deleted.said": "read",
   "connection.connect": "owner",
@@ -334,6 +336,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "machine.remove": "manage",
   // Lets a linked machine bring its own engine's bots here for a while: a person's consent here.
   "machine.move.allow": "manage",
+  // The models a linked machine's programs list, asked of them again when told to.
+  "machine.models": "manage",
   // Moves this engine's bots to the engine this computer joined, and drops them here.
   "bots.move": "manage",
   // A device's own push address, set or cleared by that device's socket alone.

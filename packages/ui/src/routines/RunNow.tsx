@@ -4,6 +4,7 @@
 // `runnable.ts`).
 import type { ConnectionState, Routine, Task } from "@clawtrate/core";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { useNowUntil } from "../bots/UsedUp.tsx";
 import { useClawtrateState } from "../bridge.tsx";
 import { shownStamp } from "../stamp.ts";
 import { RunAtLimit, RunNoteLine, useRoutineActions } from "./Actions.tsx";
@@ -84,7 +85,7 @@ export function RunNow({
   look: "line" | "primary" | "plain";
   children: (parts: RunNowParts) => ReactNode;
 }) {
-  const { routines, tasksByBot, connection } = useClawtrateState();
+  const { routines, tasksByBot, connection, accounts, bots } = useClawtrateState();
   const hook = useRoutineActions(
     announce,
     routines.routines,
@@ -93,7 +94,16 @@ export function RunNow({
   );
   const held = routines.routines.find((each) => each.id === routineId);
   const tasks = (held && tasksByBot[held.botId]) ?? NO_TASKS;
-  const routine = offers(routines.routines, connection, tasks);
+  // While the engine skips its bot's routines for a used-up plan, a run would only fail: the reset
+  // brings the button. The plan of a bot that works on another computer is that computer's.
+  const elsewhere = bots.find((each) => each.id === held?.botId)?.worksOn !== undefined;
+  const binding = elsewhere
+    ? undefined
+    : accounts.bindings.find((each) => each.botId === held?.botId);
+  const out = accounts.accounts.find((each) => each.id === binding?.account)?.out;
+  const until = out?.skips ? out.until : null;
+  const usedUp = useNowUntil([until]) < (until ?? 0);
+  const routine = usedUp ? null : offers(routines.routines, connection, tasks);
   const [started, setStarted] = useState<Started | null>(null);
   const actions = {
     ...hook,

@@ -1401,7 +1401,7 @@ for (const [size, theme] of [
       await expect(card).not.toContainText("The reason is under Details.");
     });
 
-    test("#3339: the failed call with nothing said under it: the card still points to Details", async ({
+    test("#3339: the failed call with nothing said under it: the card says the reason", async ({
       page,
     }) => {
       await onTurn(page, titledTools("failed-unsaid"), "show", theme);
@@ -1412,8 +1412,8 @@ for (const [size, theme] of [
       );
       await expect(failed.locator(":scope > summary")).not.toContainText(FAILED_RENDER);
       const card = transcript(page).getByTestId("turn-error");
-      await expect(card.getByRole("button", { name: "Details" })).toBeVisible();
-      await expect(card).toContainText("The reason is under Details.");
+      await expect(card).toContainText(FAILED_RENDER);
+      await expect(card.getByRole("button", { name: "Details" })).toHaveCount(0);
     });
 
     test("#3888: a run that ends on a failed call keeps that call in view with its error and Try again; the rest fold under a line with no failed count", async ({

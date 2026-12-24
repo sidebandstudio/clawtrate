@@ -171,7 +171,7 @@ const row = (page: Page, bot: string, machine: string) =>
   page
     .getByTestId("bot")
     .and(page.getByRole("button", { name: new RegExp(`^${bot}, .*${machine}`) }));
-const WAITS = "A link is waiting for its machine.";
+const WAITS = "A link is waiting for its computer.";
 const READY = "Open your link's chat on Studio?";
 
 test("#103: a link that waited while nobody touched the window opens by itself, its words unsent", async ({

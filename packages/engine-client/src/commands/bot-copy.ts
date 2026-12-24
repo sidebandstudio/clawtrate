@@ -24,6 +24,7 @@ import {
   readBotFile,
   sameStamp,
   utf8Bytes,
+  withModelsOf,
   type BotCopyOutcome,
   type BotExportRead,
   type BotFile,
@@ -31,6 +32,7 @@ import {
   type BotMade,
   type BotReferences,
   type BridgePolicy,
+  type CatalogModel,
   type CopySourceFile,
   type ExportFile,
   type GatewayStamp,
@@ -113,16 +115,21 @@ async function text(client: EngineClient, botId: string, name: InstructionFile) 
   return hash === null ? null : text;
 }
 
-/** The model the agent's default is today, when the agent's list names one. */
+/** The models a new bot on `agent` chooses from: those of the subscription new bots start on. */
+function modelsAtStart(client: EngineClient, agent: string | undefined): CatalogModel[] {
+  const { accounts } = client.state;
+  const start = accounts.accounts.find((each) => each.provider === agent && each.startsHere);
+  return withModelsOf(accounts, start?.id).models.filter((each) => each.provider === agent);
+}
+
+/** The model the agent's default is today, when that list names one. */
 function todayOf(client: EngineClient, agent: BotAgent): { today?: string } {
-  const today = client.state.accounts.models.find(
-    (each) => each.provider === agent && each.id === DEFAULT_MODEL,
-  )?.today;
+  const today = modelsAtStart(client, agent).find((each) => each.id === DEFAULT_MODEL)?.today;
   return today === undefined ? {} : { today };
 }
 
 /**
- * Which agent an imported bot runs on, and its model and effort as the agent's models list them:
+ * Which agent an imported bot runs on, and its model and effort as `modelsAtStart` lists them:
  * the file's provider when it is an agent here, else the first subscription's agent.
  */
 export function importModel(client: EngineClient, model: string | null, effort: string | null) {
@@ -132,7 +139,7 @@ export function importModel(client: EngineClient, model: string | null, effort: 
   // The first subscription of an agent the engine offers; one of another never.
   const first = client.subscriptions()?.find((each) => client.offers(each.agent))?.agent;
   const agent: BotAgent = named ?? (client.offers(first) ? first : "codex");
-  const models = client.state.accounts.models.filter((each) => each.provider === named);
+  const models = modelsAtStart(client, named);
   const row = models.find((each) => each.id === id);
   // Until the agent's program has given its list, only its default is there: nothing to check by.
   const unread = named !== undefined && models.every((each) => each.id === DEFAULT_MODEL);

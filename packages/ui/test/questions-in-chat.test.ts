@@ -690,8 +690,8 @@ describe("a bot's questions in a long turn on the engine", () => {
         // The one place that names the call is the card.
         expect(html.match(/data-(?:call|first)="i4"/g)).toHaveLength(1);
         expect(html).toMatch(/<details class="card messaged"[^>]* data-call="i4"/);
-        // The closed card doesn't say why, so the failed turn still says where that is.
-        if (ends === failed) expect(html).toContain("The reason is under Details.");
+        // The closed card doesn't say why, so the failed turn does.
+        if (ends === failed) expect(html).toContain("The turn ended early.");
         if (!commands) continue;
         const at = html.indexOf(`class="run-actions"`);
         expect(at).toBeGreaterThan(html.indexOf(`data-testid="t3-card"`));

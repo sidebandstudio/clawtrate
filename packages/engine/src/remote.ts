@@ -4,7 +4,7 @@
 // names a folder, an environment, a program home, a subscription's sign-in or a token: the machine
 // runs its own program with its own sign-in (`work.ts`). The engine's tools reach this engine back
 // through `tool` frames, which this side answers with the session's token, kept here.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { request } from "node:http";
 import {
   blockedBy,
@@ -30,7 +30,7 @@ import type {
   ToolServer,
   TurnFile,
 } from "@clawtrate/agents";
-import { shellModels, type KeptModel } from "./agents/models.ts";
+import { shellModels, shownModels, type KeptModel } from "./agents/models.ts";
 import { FOLLOW_LOOK_MS, LOOK_DEADLINE_MS } from "./agents/setup.ts";
 import {
   type FileToCarry,
@@ -64,7 +64,7 @@ import {
   NAME_CHARS,
 } from "./tools/server.ts";
 import type { Payload } from "./types.ts";
-import { isOffered, type AgentState } from "./wire/frames.ts";
+import { isOffered, type AgentState, type BotAgent, type MachineModels } from "./wire/frames.ts";
 
 /** A machine's socket, as the server holds it: what it says, and its end. */
 export interface MachineLink {
@@ -120,11 +120,19 @@ export interface MachineHub {
    */
   models(machineId: string, agent: string): readonly KeptModel[] | undefined;
   /**
+   * All it said of them, as an app shows them, with a mark that is another whenever they are.
+   * Undefined while there is none.
+   */
+  allModels(machineId: string): MachineModels | undefined;
+  /**
    * Asks a linked machine that says its sign-ins to look at them again, and settles once it has
    * said them, or after `LOOK_DEADLINE_MS`, or once its link is gone: what it said is then
    * `signIns`. At once for a machine not linked or that says none. True only when it said them.
+   * With `first`, one linked that has said none yet is waited for too, as just after it linked.
    */
-  look(machineId: string): Promise<boolean>;
+  look(machineId: string, first?: boolean): Promise<boolean>;
+  /** Drops what a machine said, once it no longer works for this engine. */
+  forget(machineId: string): void;
   /**
    * Whether the machine's program for `agent` can be held to ask before every change, as a turn
    * with a Member's words needs, by what it last said; one that doesn't say it tells its program
@@ -843,6 +851,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
   const sending = new Map<string, boolean>();
   /** What each machine last said of `MachineHub.models`, by agent. */
   const listed = new Map<string, Map<string, readonly KeptModel[]>>();
+  /** The same, as `MachineHub.allModels` gives it: made once for each time a machine says it. */
+  const shownLists = new Map<string, MachineModels>();
   /** The file each call now at this engine's endpoint names, by a word made here for that call. */
   const offers = new Map<string, OfferedFile>();
   /** When each machine was heard on outside a turn within the past minute, whatever its socket. */
@@ -1423,6 +1433,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                     lists.delete(agent);
                 }
                 listed.set(machineId, lists);
+                const agents = [...lists]
+                  .sort(([a], [b]) => (a < b ? -1 : 1))
+                  .map(([agent, models]) => ({
+                    agent: agent as BotAgent,
+                    models: shownModels(models),
+                  }));
+                const mark = createHash("sha256").update(JSON.stringify(agents)).digest("hex");
+                if (agents.length === 0) shownLists.delete(machineId);
+                else shownLists.set(machineId, { mark: mark.slice(0, 16), agents });
               }
               if (isObject(body.signIns)) {
                 link.signIns = Object.fromEntries(
@@ -1523,10 +1542,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       return link?.ready === true ? link.signIns : undefined;
     },
     models: (machineId, agent) => listed.get(machineId)?.get(agent),
-    look(machineId) {
+    allModels: (machineId) => shownLists.get(machineId),
+    look(machineId, first = false) {
       const link = links.get(machineId);
-      if (link?.ready !== true || link.signIns === undefined) return Promise.resolve(false);
+      if (link?.ready !== true || (link.signIns === undefined && !first))
+        return Promise.resolve(false);
       return looked(link);
+    },
+    forget(machineId) {
+      for (const said of [sending, listed, shownLists]) said.delete(machineId);
     },
     canAskEveryTime,
     async canAskEveryTimeNow(machineId, agent) {

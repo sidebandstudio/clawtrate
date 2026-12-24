@@ -183,6 +183,7 @@ import {
   type WeekLimitRefused,
   type Scope,
   type ServerFrame,
+  type Shell,
 } from "./wire/protocol.ts";
 import type {
   AgentRequest,
@@ -489,6 +490,9 @@ export type OwnerCall =
 const UNDERSTANDS = "connection.understands";
 /** The call by which a connection says no one reads a task it follows, or reads it again. */
 const UNSEEN = "task.unseen";
+const PRESENT = "task.present";
+/** How long somebody counts as at a chat after the connection last said so (`task.present`). */
+const PRESENT_MS = 45_000;
 /** The call by which a carrier says what it did with a request the engine sent it (#3873). */
 const COMPUTERS_ANSWER = "computers.answer";
 /** The same, for a request about the app's own settings. */
@@ -524,8 +528,12 @@ interface Connection {
    * follow of one leaves a reply in it unread.
    */
   unseen: Set<string>;
+  /** The task whose chat it said somebody is at (`task.present`), and until when that holds. */
+  present: { taskId: string; until: number } | undefined;
   /** The size of the last frame sent while nothing was waiting: it may still be going out. */
   inFlight: number;
+  /** A shell is on its way out, and whether something changed since: then the newest goes next. */
+  shellOut: "no" | "out" | "out, changed since";
   /** Aborts when the socket closes: a call still running for it is ended. */
   gone: AbortController;
   /** Whether the socket has sent anything since the last ping (its answer or a frame), or had none yet. */
@@ -659,6 +667,15 @@ function raisePayloadLimit(socket: WebSocket): void {
   receiver._maxPayload = HARD_FRAME_BYTES;
 }
 
+/**
+ * Whether the shell reads otherwise after `event`. A run's step changes only its task's `updatedAt`
+ * and `lastSequence` there, which no app shows while a run goes on, unless it changed files. An app
+ * holds a command's answer until a shell has its `sequence`, which can be a step's: so a command
+ * that made no such event sends one all the same (`command`).
+ */
+const inShell = ({ kind, payload }: StoredEvent): boolean =>
+  kind !== "item.changed" || payload.changes !== undefined;
+
 /** Throws unless `secret` is long and varied enough to be the owner's. */
 export function checkOwnerSecret(secret: unknown): void {
   if (typeof secret !== "string" || secret.length < MIN_SECRET_CHARS) {
@@ -747,13 +764,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const devices = createDevices({
     rows: record.deviceRows(),
     clock,
-    ended: (ids, machines, removed) => {
+    ended: (ids, gone, removed) => {
       for (const id of ids) marks.requests.end(id, "gone");
       closeDevices((id) => ids.includes(id), removed);
       programs?.endSignInsBy(ids);
       sessionsChanged?.();
       peopleRead();
-      for (const { id, name } of machines) machineGone(id, name);
+      for (const { id, name } of gone) {
+        machines?.forget(id);
+        machineGone(id, name);
+      }
       for (const each of connections)
         if (each.deviceId !== undefined && !each.refused) tellOthers(each, each.deviceId);
       queueEnded();
@@ -934,13 +954,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   let closing: Promise<void> | undefined;
   let lastError: unknown;
 
-  const sendText = (connection: Connection, text: string): void => {
+  const sendText = (connection: Connection, text: string, out?: () => void): void => {
     const { socket } = connection;
     if (socket.readyState !== WebSocket.OPEN) return;
     const waiting = bufferedAmount(socket);
     if (waiting === 0) connection.inFlight = Buffer.byteLength(text);
     else if (waiting - connection.inFlight > MAX_BUFFERED_BYTES) return void socket.terminate();
-    socket.send(text);
+    socket.send(text, out);
   };
   const send = (connection: Connection, frame: ServerFrame): void =>
     sendText(connection, JSON.stringify(frame));
@@ -1149,14 +1169,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     });
   /**
    * Each machine bots work on, with its agents' own sign-ins while its link says them, whether it
-   * brings its own engine's bots here now, and whether a bot there can send a file.
+   * brings its own engine's bots here now, whether a bot there can send a file, and the mark of the
+   * models its programs list.
    */
   const shellMachines = (kinds: ReadonlySet<string>): ShellMachine[] =>
     devices.list(deviceConnected, "machines").map((machine) => {
       const sendsFiles = machines?.sendsFiles(machine.id);
+      const modelsMark = machines?.allModels(machine.id)?.mark ?? undefined;
       const says = {
         ...(machines?.bringing(machine.id) === true && { bringing: true as const }),
         ...(sendsFiles !== undefined && { sendsFiles }),
+        ...(modelsMark !== undefined && { modelsMark }),
       };
       const signIns = machine.connected ? machines?.signIns(machine.id) : undefined;
       if (signIns === undefined) return { ...machine, ...says };
@@ -1867,26 +1890,59 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     queueChats();
   };
 
+  /**
+   * Whether a shell goes to `connection` now. Each is whole and grows with every chat, so on a slow
+   * link they would pile up until the socket is cut (`MAX_BUFFERED_BYTES`): while one is on its way
+   * no other is sent, and what changed meanwhile goes in the one after it, as it stands then. On its
+   * way until `ws` calls back: the system has taken all of it, not that the app has received it, so
+   * what the system's own buffer holds can still be ahead of the next.
+   */
+  const takesShell = (connection: Connection): boolean => {
+    if (!connection.shell) return false;
+    if (connection.shellOut !== "no") connection.shellOut = "out, changed since";
+    return connection.shellOut === "no";
+  };
+  /** Each view's shell as it is sent, until something in it changes: slow connections share it. */
+  const shellTexts = new Map<string, string>();
+  const shellText = (connection: Connection, shell?: Shell): string => {
+    const key = shellKey(connection);
+    const text = shellTexts.get(key) ?? JSON.stringify(shellFrame(connection, shell));
+    shellTexts.set(key, text);
+    return text;
+  };
+  const sendShell = (
+    connection: Connection,
+    text = JSON.stringify(shellFrame(connection)),
+  ): void => {
+    connection.shellOut = "out";
+    sendText(connection, text, () => {
+      const changed = connection.shellOut === "out, changed since";
+      connection.shellOut = "no";
+      if (!changed || !connection.shell || connection.refused || closing !== undefined) return;
+      try {
+        sendShell(connection, shellText(connection));
+      } catch (error) {
+        lastError = error;
+      }
+    });
+  };
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;
   const queueShell = (): void => {
+    shellTexts.clear();
     if (shellQueued) return;
     shellQueued = true;
     queueMicrotask(() => {
       shellQueued = false;
-      const followers = [...connections].filter((connection) => connection.shell);
+      const followers = [...connections].filter(takesShell);
       if (followers.length === 0 || closing !== undefined) return;
-      const texts = new Map<string, string>();
       try {
         const shell = record.shell(clock.now(), tools?.computer !== undefined);
-        for (const connection of followers) {
-          const key = shellKey(connection);
-          if (!texts.has(key)) texts.set(key, JSON.stringify(shellFrame(connection, shell)));
-        }
+        for (const connection of followers) shellText(connection, shell);
       } catch {
         return; // The record was closed after the commit: there is nothing more to tell.
       }
-      for (const connection of followers) sendText(connection, texts.get(shellKey(connection))!);
+      for (const connection of followers) sendShell(connection, shellText(connection));
     });
   };
   let endedQueued = false;
@@ -2184,7 +2240,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // owner's own, by their credential or a device they marked as theirs. A repeat of an earlier
       // command keeps who sent that one.
       const from = fromOf(scopes, deviceId);
-      const { committed, receipt } = record.commit({
+      const { committed, receipt, events } = record.commit({
         isTheirs: (device) => isTheirCall(device, scopes, deviceId),
         id,
         kind,
@@ -2194,6 +2250,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(from && { from }),
       });
       if (committed && receipt.status === "accepted") approved?.();
+      // It changed nothing in the shell, and its answer waits in the app on one with its `sequence`.
+      if (receipt.status === "accepted" && !events.some(inShell)) queueShell();
       // A start, under any id, or a settle answers only from its own kind's receipt, or a start
       // from a settle made before it came: one of another kind kept under the id, as a record from
       // before these formats may hold, is never given back, nor any of its words or ids.
@@ -2650,7 +2708,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         kinds.size !== connection.kinds.size ||
         [...kinds].some((each) => !connection.kinds.has(each));
       connection.kinds = kinds;
-      if (changed && connection.shell) send(connection, shellFrame(connection));
+      if (changed && takesShell(connection)) sendShell(connection);
     }
     return {
       t: "answer",
@@ -2702,6 +2760,43 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return { t: "answer", id, ok: true, value: null };
   };
 
+  /**
+   * `task.present { taskId }`: that somebody is at this task's chat on this connection's device, for
+   * `PRESENT_MS` unless it is said again; a null `taskId` ends it. In memory only, told to nobody.
+   */
+  const present = (
+    connection: Connection,
+    scopes: readonly Scope[],
+    frame: ClientFrame & { t: "call" },
+  ): ServerFrame => {
+    const { id, payload } = frame;
+    if (!scopes.includes(callScope(PRESENT)!)) {
+      return { t: "answer", id, ok: false, reason: "not allowed" };
+    }
+    const { taskId } = payload;
+    if (taskId === null) connection.present = undefined;
+    else if (typeof taskId !== "string") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    } else if (!connection.tasks.has(taskId)) {
+      return { t: "answer", id, ok: false, reason: "not followed" };
+    } else {
+      connection.present = { taskId, until: clock.now() + PRESENT_MS };
+    }
+    return { t: "answer", id, ok: true, value: null };
+  };
+  /**
+   * Whether the person whose device this is is at the task's chat now, on another of their devices.
+   * An engine with no team is one person's, and so is every device of it.
+   */
+  const isAtChat = (taskId: string, scopes: readonly Scope[], deviceId: string): boolean =>
+    [...connections].some(
+      (each) =>
+        each.present?.taskId === taskId &&
+        clock.now() < each.present.until &&
+        (standing(scopes, deviceId) === undefined ||
+          isTheirCall(each.deviceId ?? null, scopes, deviceId)),
+    );
+
   // One live.follow subscription per followed task, stringifying each streaming piece once across
   // all connections watching that task.
   const liveChannels = new Map<string, { followers: Set<Connection>; unfollow: () => void }>();
@@ -2734,7 +2829,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
 
   const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
-    // Answered once and followed no more: it connects again when the owner says it is theirs.
+    // Answered once and followed no more: it connects again when the owner says it is theirs. Its
+    // shell is an empty one, and as it follows none, no other is ever sent after it.
     if (isUnclaimed(connection))
       return frame.stream === "shell"
         ? send(connection, shellFrame(connection))
@@ -2742,7 +2838,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (frame.stream === "shell") {
       connection.shell = true;
       connection.botTeams = frame.botTeams === true;
-      send(connection, shellFrame(connection));
+      if (takesShell(connection)) sendShell(connection);
       tunnel?.followed();
       return programs?.followed();
     }
@@ -2824,6 +2920,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unfollowTask = (connection: Connection, taskId: string): void => {
     connection.tasks.delete(taskId);
     connection.unseen.delete(taskId);
+    if (connection.present?.taskId === taskId) connection.present = undefined;
     connection.live.get(taskId)?.();
     connection.live.delete(taskId);
   };
@@ -3391,6 +3488,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (frame.t === "call" && frame.kind === UNSEEN) {
           return send(connection, unseen(connection, scopes, frame));
         }
+        if (frame.t === "call" && frame.kind === PRESENT) {
+          return send(connection, present(connection, scopes, frame));
+        }
         // A page of a task's history is a task sent, in the connection's view.
         const history = frame.t === "read" && frame.kind === "task.history";
         // So is what a bot team's chat reads of its bots' tasks.
@@ -3494,11 +3594,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (frame.body.kind !== "agents") return connection.work?.receive(frame.body);
         // Its agents' sign-ins there are in the shell's machines: sent again only once they change,
         // and the hub takes only so many lists a minute. Nothing with remote turns off.
-        // So is whether a bot there can be held to ask first, and whether it can send a file.
+        // So is whether a bot there can be held to ask first, whether it can send a file, and the
+        // mark of its models.
         const says = () =>
           JSON.stringify([
             machines?.signIns(deviceId!),
             machines?.sendsFiles(deviceId!),
+            machines?.allModels(deviceId!)?.mark,
             AGENTS.map((agent) => machines?.canAskEveryTime(deviceId!, agent)),
           ]);
         const said = says();
@@ -3525,7 +3627,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       tasks: new Map(),
       live: new Map(),
       unseen: new Set(),
+      present: undefined,
       inFlight: 0,
+      shellOut: "no",
       gone: new AbortController(),
       answered: true,
       bufferedAtPing: 0,
@@ -3828,6 +3932,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           request ? tells(state, request, viewer) : mayWrite(state, role, taskId, person),
         );
         if (!theirs) return false;
+        // An answer they are at in the app isn't also one for their phone.
+        const answers = moment.kind === "finished" || moment.kind === "routine";
+        if (answers && isAtChat(taskId, scopes, id)) return false;
         return pushAllowed(choices, moment.kind, moment.botId, taskId, now);
       });
       const base = { ...shared, engineId: record.engineId, taskId };
@@ -3906,7 +4013,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       purged(event.payload);
       tasksGone();
     }
-    queueShell();
+    if (inShell(event)) queueShell();
     markUnread(event);
     notify(event);
     if (event.taskId === null) return;

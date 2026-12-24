@@ -54,6 +54,7 @@ import {
   type HandoffLine,
   turnErrorOf,
   REASON_UNDER_DETAILS,
+  shortReason,
   type Resend,
 } from "./live.ts";
 import { useKeptCall, useReasonInView } from "./actions/feed.tsx";
@@ -426,12 +427,18 @@ function RoutineRunEnding({
 }: Omit<Parameters<typeof RunEndingCard>[0], "runNow"> & { routineId: string }) {
   const announce = useAnnounce();
   const env = useContext(CardEnvContext);
-  const { run } = props;
+  const { run, transcript } = props;
+  // The line of a later run that didn't happen, in the same chat, has the button.
+  const later = transcript.items
+    .slice(transcript.items.findIndex((item) => item.id === run.anchorItemId) + 1)
+    .some((item) => item.missedRun?.routineId === routineId);
   return (
     <RunNow
       routineId={routineId}
       offers={(routines, connection) =>
-        failedRunOffer(routineId, run.startedAt ?? run.endedAt ?? 0, routines, connection)
+        later
+          ? null
+          : failedRunOffer(routineId, run.startedAt ?? run.endedAt ?? 0, routines, connection)
       }
       announce={announce}
       taskKey={props.taskKey}
@@ -776,7 +783,7 @@ function RunEndingCard({
           binding?.provider ?? "",
         ).find((m) => m.id === run.error?.choice)?.name ?? run.error.choice)
       : null;
-  const { notRun, repeated, cause, title, reason, details, resentAway, ...planned } = refused
+  const { notRun, repeated, cause, title, reason, resentAway, ...planned } = refused
     ? {
         ...error,
         reason:
@@ -790,6 +797,16 @@ function RunEndingCard({
   // or its subscription gone or moved): the reason the record types, never a reading of the
   // provider's words, whose own detail stays under Details. Nothing is named, moved or run from it.
   const limited = connection?.engine === true && run.error?.kind === "usage-limit";
+  // On the engine, a reason short enough is said on the card.
+  const short =
+    connection?.engine === true &&
+    reason === REASON_UNDER_DETAILS &&
+    !(limited || homeChanged || reasonInView)
+      ? shortReason(planned.details)
+      : null;
+  // What the card says whole isn't said again under Details.
+  const repeats = connection?.engine === true && !homeChanged && planned.details?.trim();
+  const details = repeats === (short ?? reason) ? null : planned.details;
   // One recorded before turns named their subscription also says the reset time it reported, while
   // that is still ahead.
   const limitResets =
@@ -1145,7 +1162,7 @@ function RunEndingCard({
       ) : limited ? (
         <p className="turn-error-reason">{RUNS_ON_WORDS.turnUsageLimit}</p>
       ) : reasonInView && reason === REASON_UNDER_DETAILS ? null : (
-        <p className="turn-error-reason">{reason}</p>
+        <p className="turn-error-reason">{short ?? reason}</p>
       )}
       {limitResets !== null && (
         <p className="turn-error-reason">

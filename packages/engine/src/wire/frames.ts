@@ -170,12 +170,15 @@ export interface Message {
   line: TaskLine | null;
   /** A missed run of `checkInId`. Separate from `line` so apps that hide unknown lines show `text`. */
   missedRun?: {
-    kind: "routine-missed";
+    /** `routine-plan-out`: its bot's plan was used up; an app that doesn't know it shows `text`. */
+    kind: "routine-missed" | "routine-plan-out";
     name: string;
     dueAt: number;
     timeZone: string;
     /** Scheduled local calendar and clock fields encoded with Date.UTC, for readers missing this zone. */
     wallAt: number;
+    /** With `routine-plan-out`: the plan by its id, what it was called then, and when it resets. */
+    plan?: { id: string; name: string; until: number };
   };
   /**
    * On the line that says its bot has used its runs for the day: how many those were. Separate from
@@ -321,6 +324,17 @@ export interface Message {
    * it again.
    */
   from?: PersonShown;
+  /**
+   * On a message brought over in the person's place: it isn't known who wrote it, so no app calls it
+   * the person's own. Also on one with no `from`, where the label over the message before it stands
+   * for it too. An app from before this leaves it alone.
+   */
+  writerUnknown?: true;
+  /**
+   * On a message in the person's place of a chat brought over from another app: how its run ended
+   * wasn't kept.
+   */
+  broughtOver?: true;
   /** With a team, to a Member: it isn't theirs to cancel, take back, send now, delete or unlink. */
   cantChange?: true;
   /**
@@ -1036,6 +1050,11 @@ export const LINK_TWICE = "A thread is linked twice.";
 export const LINK_OWN_TASK = "A message can't link its own thread.";
 /** Why a routine's run that came due at its bot's weekly limit is skipped (`skipped-run-limit`). */
 export const WEEK_SKIPPED = "Its bot had used its tokens for the week.";
+/**
+ * How the reason ends when a routine's run is skipped because its bot's plan was used up, after the
+ * plan's name (`skipped-run-limit` too): "Claude Code was used up."
+ */
+export const PLAN_SKIPPED = " was used up.";
 /** Why a task archived since it was linked, or linked as it is, is not read. */
 export const LINK_ARCHIVED = "That thread is archived.";
 /** Why a task the person linked, deleted since or whose bot is removed, is not read or linked. */
@@ -3050,8 +3069,11 @@ export interface ShellSubscription extends Partial<SubscriptionSignIn> {
   startsHere?: true;
   /** Null until a session on it has reported them, and with a team always to a Member. */
   limits: SubscriptionLimits | null;
-  /** Set while a turn on it last stopped on a usage limit; `until` when that limit resets. */
-  out: { until: number | null } | null;
+  /**
+   * Set while a turn on it last stopped on a usage limit; `until` when that limit resets. `skips`
+   * while a routine that comes due on it is skipped for that.
+   */
+  out: { until: number | null; skips?: true } | null;
   /**
    * A named one's own models, as an agent's row has them: those its program gave at the last look
    * that listed them, which a bot on it runs on ahead of its agent's; empty when it gave none,
@@ -3860,11 +3882,27 @@ export interface ShellMachine extends DeviceSummary {
    * while it is away. Absent until it has said since this engine started, and from older engines.
    */
   sendsFiles?: boolean;
+  /**
+   * The mark of the models its programs last said they list, also while it is away: another once
+   * they change, when a client asks for them again (`machine.models`). They are not in the shell,
+   * which goes out with every change. Absent while it has said none, and from older engines.
+   */
+  modelsMark?: string;
+}
+
+/**
+ * The models each program on a machine lists, as `machine.models` answers, with their mark: null,
+ * and no agents, while it has said none.
+ */
+export interface MachineModels {
+  mark: string | null;
+  agents: { agent: BotAgent; models: ShellModel[] }[];
 }
 
 /**
  * The small state a client keeps whole: the tasks not archived, pinned first, then the latest
- * message first, without their messages; and the bots.
+ * message first, without their messages; and the bots. A run's step that changed no file sends none,
+ * so a task's `updatedAt` and `lastSequence` can be behind it.
  */
 export interface Shell {
   /** The last event sequence this state reflects. */

@@ -13,7 +13,7 @@ const LABELS = {
   on: (who: string, computer = "another computer") => `${who}, on ${computer}`,
   from: (computer = "another computer") => `From ${computer}`,
   in: (who: string, product: string) => `${who}, in ${product}`,
-  unknown: "Not known who",
+  unknown: (place = "The other computer") => `${place} didn't keep the name`,
   person: "Someone else",
   routine: (name?: string) => (name === undefined ? "A routine" : `Routine ${name}`),
   bot: "A bot",
@@ -103,16 +103,32 @@ export function keptWriter(row: Record<string, unknown>): KeptWriter | undefined
 /** Whether a message is the owner's own, written in the app. */
 export const ownersOwn = ({ by }: KeptWriter): boolean => by?.who === "owner" && by.owners === true;
 
+/** Whether it isn't known who wrote it. */
+const isUnknown = ({ by }: KeptWriter): boolean =>
+  by === undefined ||
+  (by.in !== undefined && by.name === undefined && by.who !== "owner" && by.who !== "webhook");
+
+/**
+ * What an app is told of each message brought over in the person's place, whether or not a label
+ * stands over it. With nothing kept of its writer, it isn't known who that was.
+ */
+export const broughtMarks = (
+  kept: KeptWriter | undefined,
+): Pick<Message, "writerUnknown" | "broughtOver"> => ({
+  ...((kept === undefined || isUnknown(kept)) && { writerUnknown: true as const }),
+  ...((kept === undefined || kept.by?.in !== undefined) && { broughtOver: true as const }),
+});
+
 /** Who wrote it, for whoever is told `owner` for the owner's; undefined for the owner's own. */
 export function writerLabel(kept: KeptWriter, owner: string): string | undefined {
   const { by, on } = kept;
-  if (by === undefined) return LABELS.on(LABELS.unknown, on);
+  if (by === undefined || isUnknown(kept))
+    return LABELS.unknown(by?.in === undefined ? on : PRODUCTS[by.in]);
   if (ownersOwn(kept)) return undefined;
   if (by.in !== undefined) {
     const product = PRODUCTS[by.in];
     if (by.who === "owner") return LABELS.from(product);
-    const webhook = by.who === "webhook" && LABELS.webhook(by.name);
-    return LABELS.in(webhook || (by.name ?? LABELS.unknown), product);
+    return LABELS.in(by.who === "webhook" ? LABELS.webhook(by.name) : by.name!, product);
   }
   const { who, name, via } = by;
   if (via !== undefined) {
@@ -140,7 +156,8 @@ export const labelShown = (kept: KeptWriter, owner: string): string | undefined 
 /** The same as the bot is told it: undefined for the owner's own, and for any chat's not moved here. */
 export function writerTold(state: StateView, { id, role }: Message): string | undefined {
   const moved = role === "person" ? state.writersOf([id]).get(id)?.moved : undefined;
-  return moved && writerLabel(moved, "The person's");
+  const label = moved && writerLabel(moved, "The person's");
+  return label !== undefined && isUnknown(moved!) ? `Someone (${label})` : label;
 }
 
 /** On the computer a chat leaves: who wrote each message in the person's place, by its id. */

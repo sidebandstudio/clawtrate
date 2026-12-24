@@ -1,0 +1,8 @@
+- region "Transcript":
+  - heading "Disk almost full on the media box" [level=1]
+  - paragraph: "Context: 18,432 of 128,000 tokens"
+  - text: Today 2:00 AM
+  - paragraph:
+    - text: "“Nightly backup check” didn't run today: Claude Code was used up until 2:20 AM."
+    - 'button "Run now: Nightly backup check"': Run now
+  - status

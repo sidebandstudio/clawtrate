@@ -2448,6 +2448,11 @@ export type ClawtrateBridge = {
    */
   haptic?(kind: HapticKind): void;
   /**
+   * Which task's chat is on screen, null for none, for the host to know whether somebody is at it
+   * (#5276). The desktop host on a Mac; absent everywhere else.
+   */
+  chatOnScreen?(key: string | null): void;
+  /**
    * The Mac's thermal state, now and as it changes (#3353): a moving wallpaper holds while it is
    * serious or critical. Absent where the host has none to give: the web preview and the iPhone app.
    */
@@ -2995,12 +3000,19 @@ const originOf = (value: unknown): { from?: ReferenceOrigin } => {
   throw new Error("invalid reference origin");
 };
 
-/** Whether a skill can have this name. */
+/** Whether a new skill can have this name. */
 export const isSkillName = (value: string): boolean =>
   /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(value);
 
 const skillName = (value: unknown): string => {
   if (typeof value !== "string" || !isSkillName(value)) throw new Error("invalid skill name");
+  return value;
+};
+
+/** The name of a skill already there, in any language: its folder's, which no path or hidden one is. */
+const ownSkillName = (value: unknown): string => {
+  if (typeof value !== "string" || !/^[^./\\\p{Cc}][^/\\\p{Cc}]{0,254}$/u.test(value))
+    throw new Error("invalid skill name");
   return value;
 };
 
@@ -3014,7 +3026,7 @@ const sharedFrom = (value: unknown): { botId: string } | { description: string; 
 
 const skillPlace = (value: unknown): SkillPlace => {
   const of = record(value, "skill");
-  if (of.skillId === undefined) return { botId: botId(of.botId), name: skillName(of.name) };
+  if (of.skillId === undefined) return { botId: botId(of.botId), name: ownSkillName(of.name) };
   const skillId = id(of.skillId, "skill");
   return of.botId === undefined
     ? { skillId, versionId: id(of.versionId, "version") }
@@ -4510,7 +4522,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "listBotSkills":
       return { type: command.type, botId: botId(command.botId) };
     case "readBotSkill":
-      return { type: command.type, botId: botId(command.botId), name: skillName(command.name) };
+      return { type: command.type, botId: botId(command.botId), name: ownSkillName(command.name) };
     case "addBotSkill":
       return {
         type: command.type,
@@ -4557,7 +4569,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: command.type,
         botId: botId(command.botId),
-        name: skillName(command.name),
+        name: ownSkillName(command.name),
         description: skillDescription(command.description),
         text: skillFileText(command.text),
         hash: command.hash,
@@ -4567,14 +4579,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: command.type,
         botId: botId(command.botId),
-        name: skillName(command.name),
+        name: ownSkillName(command.name),
         stamp: gatewayStampOf(command.stamp),
       };
     case "restoreBotSkill":
       return {
         type: command.type,
         botId: botId(command.botId),
-        archived: skillName(command.archived),
+        archived: ownSkillName(command.archived),
         stamp: gatewayStampOf(command.stamp),
       };
     case "listSharedSkills":
@@ -4588,7 +4600,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         throw new Error("invalid bots");
       return {
         type: command.type,
-        name: skillName(command.name),
+        // The engine says which names can be shared.
+        name: ownSkillName(command.name),
         from: sharedFrom(command.from),
         botIds: command.botIds.map(botId),
         ...archiveOwn(command.archiveOwn),
@@ -6238,6 +6251,12 @@ export type BridgeSession = {
    * unread, until it is back. A session that can't say so leaves it as it is.
    */
   away?(on: boolean): void;
+  /**
+   * Somebody is at the chat of this open task, or, with null, at none (#5276): the same person's
+   * phones aren't told of its answer meanwhile. The host says it again while it is so. A session
+   * that can't say so leaves the phones as they are.
+   */
+  present?(key: string | null): void;
   dispose(): void;
 };
 

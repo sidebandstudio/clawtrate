@@ -1638,6 +1638,7 @@ describe("#3617: what each role may ask for", () => {
     const open = [
       ["read", "devices.list"],
       ["read", "machines.list"],
+      ["call", "machine.models"],
       ["command", "bot.update"],
       ["command", "checkin.create"],
       // Whether the asking device itself is marked as the owner's.
@@ -2160,6 +2161,7 @@ describe("#3617: what each role may ask for", () => {
       "checkin.created",
       "devices.list",
       "machines.list",
+      "machine.models",
       "bot.file.write",
       // It answers everyone but the original owner that it can't be told (`kept-always.test.ts`).
       "bot.kept-always",
@@ -2291,6 +2293,7 @@ describe("#3617: what each role may ask for", () => {
       "t3code.look",
       "connection.understands",
       "task.unseen",
+      "task.present",
       "agents.look",
       "device.push.set",
       "device.push.clear",

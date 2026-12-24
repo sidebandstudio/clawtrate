@@ -1,6 +1,6 @@
 // The words of a line the engine wrote in a task (`engineLine`), for any screen: plain text, no
 // React and no DOM, so the phone takes them too. A path is given apart, for the code face.
-import type { EngineLine, LimitLowered, RunsOnSide } from "@clawtrate/core";
+import { nameInWords, type EngineLine, type LimitLowered, type RunsOnSide } from "@clawtrate/core";
 import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";
 import { subscriptionNameOf, type NamePlace } from "@clawtrate/engine/subscription-name";
 import { botChangedWords } from "./bots/changed-words.ts";
@@ -43,11 +43,11 @@ export function skillLineWords(
   working = false,
 ): string {
   const made = line.change === "made";
-  if (line.undone) {
-    return made ? `Archived the skill ${line.name}` : `Put back the earlier skill ${line.name}`;
-  }
-  if (working) return `Undoing the skill ${line.name}…`;
-  return made ? `Learned a skill: ${line.name}` : `Updated the skill ${line.name}`;
+  const name = nameInWords(line.name);
+  if (line.undone)
+    return made ? `Archived the skill ${name}` : `Put back the earlier skill ${name}`;
+  if (working) return `Undoing the skill ${name}…`;
+  return made ? `Learned a skill: ${name}` : `Updated the skill ${name}`;
 }
 
 /**

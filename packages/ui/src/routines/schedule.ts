@@ -48,7 +48,7 @@ type Parts = {
   weekday: number;
 };
 
-function partsIn(ms: number, tz: string): Parts {
+export function partsIn(ms: number, tz: string): Parts {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-US", {
       timeZone: tz,
@@ -121,11 +121,15 @@ function missedDay(at: number, clockZone: string, now: number, zone: string | nu
   }).format(at);
 }
 
-/** `away`: the computer as a sentence names it, with `awayWords`: it stands after the colon. */
+/**
+ * `away`: the computer as a sentence names it, with `awayWords`: it stands after the colon.
+ * `usedUp`: for a run its bot's plan was used up for, that plan, its reset, and whether it is still.
+ */
 export function missedRunWords(
   { name, dueAt, timeZone, wallAt }: MissedRun,
   now: number,
   away: string,
+  usedUp?: { plan: string; until: string; still: boolean },
 ): string | null {
   const zone = validTimeZone(timeZone);
   // wallAt encodes the local fields in UTC so a change to time-zone rules can't move the run.
@@ -133,7 +137,10 @@ export function missedRunWords(
   const at = wallAt ?? dueAt;
   if (clockZone === null || at == null || !Number.isFinite(new Date(at).getTime())) return null;
   const day = missedDay(at, clockZone, now, zone);
-  return `“${name}” didn't run ${day}: ${away} at ${clock(at, clockZone)}.`;
+  const why = usedUp
+    ? `${usedUp.plan} ${usedUp.still ? "is" : "was"} used up until ${usedUp.until}.`
+    : `${away} at ${clock(at, clockZone)}.`;
+  return `“${name}” didn't run ${day}: ${why}`;
 }
 
 /** "today 8:00 AM", "tomorrow 8:00 AM", "Fri 9:00 AM", "Nov 20 9:00 AM", "Jan 1, 2035 9:00 AM", in `tz`. */

@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { shortAddress, webAddress } from "@clawtrate/core/web-address";
 import { cancelTaskEffects } from "../effects.ts";
 import { page } from "../log.ts";
+import { broughtMarks, keptWriter } from "../moved-writer.ts";
 import { stmt } from "../statements.ts";
 import type {
   Payload,
@@ -339,7 +340,8 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
     db,
     `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
          CASE WHEN last.role = 'system' THEN last.check_in_id END AS missed_id,
-         last.missed_run_json,
+         CASE WHEN json_extract(last.missed_run_json, '$.kind') = 'routine-missed'
+           THEN last.missed_run_json END AS missed_run_json,
          CASE WHEN tasks.status = 'failed' THEN (
            SELECT turns.failure_kind FROM turns
              JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
@@ -641,7 +643,8 @@ export const TASK_READERS: Record<string, Reader> = {
     const scanned = withFold(db)
       .prepare(
         `SELECT messages.id, messages.task_id, messages.role, messages.created_at,
-           messages.check_in_id, messages.from_bot, messages.via, tasks.bot_id, tasks.title,
+           messages.check_in_id, messages.from_bot, messages.via, messages.source,
+           messages.line_json, tasks.bot_id, tasks.title,
            ${BRIEF} AS brief,
            CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")} END AS hit
          FROM messages JOIN tasks ON tasks.id = messages.task_id
@@ -690,6 +693,10 @@ export const TASK_READERS: Record<string, Reader> = {
         : {}),
       // The service a person's message came through.
       ...(row.via == null ? {} : { via: String(row.via) }),
+      // One brought over whose writer isn't known.
+      ...(row.role === "person" &&
+        row.source != null &&
+        broughtMarks(keptWriter(row)).writerUnknown && { writerUnknown: true as const }),
       createdAt: Number(row.created_at),
       ...excerptOf(row),
     }));

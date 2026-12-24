@@ -249,6 +249,9 @@ if (notifications) bridge.notifications = notifications;
 // Trackpad feedback, asked for as a Mac's host is: each moment is kept, in order, for checks.
 const haptics: HapticKind[] = [];
 bridge.haptic = (kind) => void haptics.push(kind);
+// The chat the page last said is on screen, as a Mac's host is told it.
+let chatOnScreen: string | null = null;
+bridge.chatOnScreen = (key) => void (chatOnScreen = key);
 // The Mac's thermal state, as a check sets it with `clawtrateThermal(state)`: nominal at first.
 const thermal = {
   state: "nominal" as ThermalState,
@@ -357,6 +360,7 @@ Object.assign(window, {
   releaseRoutineReads,
   clawtrateNotifications: notifications,
   clawtrateHaptics: haptics,
+  clawtrateChatOnScreen: () => chatOnScreen,
   clawtrateThermal: setThermal,
   clawtrateLowPower: setLowPower,
   clawtratePanesOpened: panesOpened,

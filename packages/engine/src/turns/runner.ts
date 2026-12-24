@@ -47,6 +47,7 @@ import {
 import {
   guardMark,
   ROUTINE_REPLY_NOTE,
+  routineRunNote,
   SPOKEN_NOTE,
   usableTimeZone,
   type Situation,
@@ -1445,8 +1446,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     sayLearned(turn);
     keepChanged(turn);
     if (status === "finished") markAnswered(turn);
-    // A usage limit is the subscription's: a bot on another one goes on.
-    if (failure?.kind === "usage_limit" && here) {
+    // A usage limit is the subscription's: a bot on another one goes on. One of the account before
+    // says nothing of the one signed in since.
+    const sameAccount = session?.account === limitReads?.account(session?.subscription ?? "");
+    if (failure?.kind === "usage_limit" && here && sameAccount) {
       commitAs(turn.taskId, `${turn.prefix}:out`, "subscription.out", {
         subscriptionId: session.subscription,
         until: failed?.resetsAt ?? null,
@@ -3154,6 +3157,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         lateHandoff,
         briefRoutine && briefRunText(briefRoutine),
         note?.context,
+        checkInId === null
+          ? undefined
+          : routineRunNote(briefRoutine ? "brief" : ownCheckIn ? "check-in" : "routine"),
         personRoutine ? ROUTINE_REPLY_NOTE : undefined,
         accountsNote,
         spoken,

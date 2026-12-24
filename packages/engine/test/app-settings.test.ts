@@ -1154,7 +1154,8 @@ describe("#5132: a bot has the app show the way to the page for a speech service
   const ASK = "Dictate with my own OpenAI";
   const openPage = (service = "openai") => tool("page", "open_voice_settings", { service });
   /** Made up. No service gave it out. */
-  const KEY = "made-up-KEY-0123456789-abcdef";
+  // No six characters of it in a row are ones an id or a time can have.
+  const KEY = "made-up-KEY-qrstuvwxyz-klmnop";
   const carriesKey = (peer: Peer) => carries(peer, [...ALL, "speech_key"]);
   const key = (result: string, microphone = true) => ({ key: { result, microphone } });
 

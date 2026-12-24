@@ -15,6 +15,16 @@ const FILE = [
 ].join("\n");
 
 describe("a skill's description and instructions, apart and back", () => {
+  it("#5249: a name that isn't plain is quoted in the front matter a file gets", () => {
+    const named = (name: string) =>
+      joinSkill("Steps.\n", name, { description: "Go", body: "Steps." }).split("\n")[1];
+    expect(named("tide-table")).toBe("name: tide-table");
+    expect(named("Plan: weekly")).toBe('name: "Plan: weekly"');
+    expect(named("Notes #1")).toBe('name: "Notes #1"');
+    expect(named('Say "hi" ')).toBe('name: "Say \\"hi\\" "');
+    expect(named("Caf\u00e9")).toBe('name: "Caf\u00e9"');
+  });
+
   it("#3651: splits the front matter's description from the instructions, quoted or not", () => {
     expect(splitSkill(FILE)).toEqual({
       description: "Read the harbour's tide table",

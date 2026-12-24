@@ -151,7 +151,9 @@ export function googleCommands(side: GoogleSide) {
       if (result.kind === "cancelled" && mine.dropped) return { kind: "failed" };
       // Only the kind, and with an account its id and where the engine's list stands now, whatever
       // else a result could carry. The engine sends its list before this answer, so that list has
-      // the account as this sign-in left it. Without one the connection went: nobody can say.
+      // the account as this sign-in left it. On a slow connection an earlier list can still be on
+      // its way: a change made on that one is refused, never made on what the person didn't see.
+      // Without one the connection went: nobody can say.
       if (!("connectionId" in result)) return { kind: result.kind };
       const reviewed = side.own()?.connections?.reviewed;
       return reviewed === undefined
