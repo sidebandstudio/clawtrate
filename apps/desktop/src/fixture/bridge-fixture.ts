@@ -154,11 +154,6 @@ import {
   type UsageParams,
 } from "./usage.ts";
 import {
-  fixtureGatewaySettings,
-  gatewaySettingsCommand,
-  type SettingsParam,
-} from "./gateway-settings.ts";
-import {
   NO_SEARCH_PARAMS,
   searchCommands,
   searchHistories,
@@ -704,8 +699,6 @@ export function createFixtureBridge(
     usage?: UsageParams;
     /** An engine that keeps the skills bots share (`skills.ts`). */
     skills?: SkillsParam | null;
-    /** OpenClaw's settings waiting in Settings › OpenClaw's foot (`gateway-settings.ts`). */
-    settings?: SettingsParam;
     botDelete?: BotDeleteParams;
     botCopy?: BotCopyParams;
     computer?: ComputerParams;
@@ -1024,12 +1017,6 @@ export function createFixtureBridge(
       ...state,
       connection: { ...state.connection, library: true, libraryOwn: true },
     };
-  const gatewaySettings = fixtureGatewaySettings(
-    options.settings ?? null,
-    now,
-    state.connection.gatewayId,
-  );
-  if (gatewaySettings) state = { ...state, gatewaySettings };
   if (options.gatewayName && state.connection.gatewayUrl)
     state = withConnection(state, { gatewayName: cleanGatewayName(options.gatewayName) || null });
   // The Computer scenes: a connection that may send and answer (unless read-only is asked for),
@@ -1411,11 +1398,6 @@ export function createFixtureBridge(
     if (usage) {
       sent.push(command);
       return usage;
-    }
-    const settings = gatewaySettingsCommand(command, () => state, set, options.settings ?? null);
-    if (settings) {
-      sent.push(command);
-      return settings;
     }
     const botDelete = botDeleteCommand(command, () => state, set, deferred);
     if (botDelete) {

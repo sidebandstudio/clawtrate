@@ -12,7 +12,6 @@ import {
   CHECK_INS,
   COMPUTER,
   CREATION,
-  GATEWAY_SETTINGS,
   hostWorstCase,
   hostWorstTotal,
   MAX_CHECKIN_PROMPT_CHARS,
@@ -226,11 +225,6 @@ const stateParts: Row[] = [
       max(USAGE, "limits.providers.item.windows"),
     ],
     size(S, "usage"),
-  ],
-  [
-    "OpenClaw's settings",
-    [max(GATEWAY_SETTINGS, "staged"), max(GATEWAY_SETTINGS, "save.written")],
-    size(S, "gatewaySettings"),
   ],
   [
     "Check-ins",

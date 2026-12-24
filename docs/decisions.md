@@ -154,11 +154,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - `MAX_QUESTION_CHARS` 2,048: questions
   - `MAX_RECORD_CHARS` 2,048: records as received
   - `MAX_RUN_TEXT_CHARS` 16,384: a run's text
-  - `MAX_SETTING_ISSUE_CHARS` 300: OpenClaw's refusal of one of its settings, and a settings write's error line
-  - `MAX_SETTING_LABEL_CHARS` 80: the name kept for one of OpenClaw's settings
   - `MAX_SETTING_PATH_CHARS` 200: the key of one of OpenClaw's settings that Clawtrate changes
-  - `MAX_SETTING_REVISION_CHARS` 256: the revision a settings write's answer names, kept to tell its own revision running
-  - `MAX_SETTING_VALUE_CHARS` 2,000: one of OpenClaw's settings' values, waiting, written or read back
   - `MAX_SETUP_CODE_HOST_CHARS` 253: the host name a pasted setup code's screen keeps, as read from the code
   - `MAX_STEP_BODY_CHARS` 2,048: step texts
   - `MAX_T3_REASON_CHARS` 1,024: what became of a call to T3 Code, in the engine's words
@@ -200,7 +196,6 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - `MAX_SETTLED_APPROVAL_COUNT` 8: settled approvals per task
   - `MAX_SETTLED_QUESTION_COUNT` 4: settled questions per task
   - `MAX_SHOWN_SETTINGS` 40: OpenClaw's settings one search of All OpenClaw settings answers
-  - `MAX_STAGED_SETTINGS` 20: edits of OpenClaw's settings waiting for one Save and restart
   - `MAX_STEERS_PER_RUN` 8: steers a run took in
   - `MAX_STEER_ALIAS_COUNT` 16: steer aliases
   - `MAX_STEPS_PER_TASK` 128: steps per task across its runs
@@ -346,7 +341,6 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - Accounts: 64 accounts, 32 sign-in methods, 64 key providers, 128 models and 64 providers' cut counts, the config's model list, 32 bots' bindings, one sign-in, one creation, one write
   - Routines: 200 routines from `cron.list`, each instruction at most 65,536, and the last one removed; runs and conversations are not kept
   - Usage: 16 warning budgets and their counts, 16 providers' limits × 8 windows
-  - OpenClaw's settings: 20 edits waiting for one Save and restart, each with its value, its baseline, what another device wrote since and the gateway's refusal, and the last write's 20 settings with what they read back as and the revision its answer named (`gateway-settings.ts`)
   - Check-ins: 32 bots' IDs, jobs and settings, the default (33 bots, a prompt), scheduler and save; prompts of at most 4,000
   - Task list, connection and the rest: 500 listed tasks across 32 bots, the connection, setup on this computer, field names
   - Computer tab: 8 viewers' panes (16 tabs, a view and a control each), 32 control events

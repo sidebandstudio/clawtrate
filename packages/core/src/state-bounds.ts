@@ -106,18 +106,6 @@ import {
   type StoredOrder,
 } from "./accounts.ts";
 import {
-  MAX_SETTING_ISSUE_CHARS,
-  MAX_SETTING_LABEL_CHARS,
-  MAX_SETTING_PATH_CHARS,
-  MAX_SETTING_REVISION_CHARS,
-  MAX_SETTING_VALUE_CHARS,
-  MAX_STAGED_SETTINGS,
-  type GatewaySettingsState,
-  type ReadValue,
-  type SettingsSave,
-  type StagedSetting,
-} from "./gateway-settings.ts";
-import {
   BRIEF_READS,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   MAX_ROUTINES,
@@ -2072,54 +2060,6 @@ const providerLimit = object<ProviderLimit>()({
   endedAt: NUMBER,
   notTold: FLAG,
 });
-/** OpenClaw's settings (`gateway-settings.ts`): the waiting edits and the last write. */
-const settingText = text(MAX_SETTING_PATH_CHARS + 2);
-const settingLabel = text(MAX_SETTING_LABEL_CHARS + 2);
-const settingValue = json(MAX_SETTING_VALUE_CHARS);
-const readValue = object<ReadValue>()({ value: settingValue, set: FLAG, other: FLAG });
-export const GATEWAY_SETTINGS: Bound = object<GatewaySettingsState>()({
-  gatewayId: ID,
-  staged: list(
-    MAX_STAGED_SETTINGS,
-    object<StagedSetting>()({
-      path: settingText,
-      label: settingLabel,
-      value: settingValue,
-      baseline: readValue,
-      since: readValue,
-      issue: text(MAX_SETTING_ISSUE_CHARS + 2),
-    }),
-  ),
-  save: object<SettingsSave>()({
-    id: ID,
-    status: ENUM,
-    written: list(
-      MAX_STAGED_SETTINGS,
-      object<SettingsSave["written"][number]>()({
-        path: settingText,
-        label: settingLabel,
-        value: settingValue,
-      }),
-    ),
-    restart: FLAG,
-    current: list(
-      MAX_STAGED_SETTINGS,
-      object<SettingsSave["current"][number]>()({
-        path: settingText,
-        label: settingLabel,
-        value: settingValue,
-        set: FLAG,
-        other: FLAG,
-      }),
-    ),
-    acknowledged: FLAG,
-    revision: text(MAX_SETTING_REVISION_CHARS + 2),
-    error: text(MAX_SETTING_ISSUE_CHARS + 2),
-    at: NUMBER,
-    gatewayId: ID,
-  }),
-});
-
 export const USAGE: Bound = object<UsageState>()({
   budgetsStatus: ENUM,
   budgets: list(MAX_BUDGETS, budget),
@@ -3007,7 +2947,6 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   showOtherToolSessions: FLAG,
   showGatewayBot: FLAG,
   usage: USAGE,
-  gatewaySettings: GATEWAY_SETTINGS,
   botNames: list(MAX_BOTS, nameLine),
   botRequests: list(MAX_NEW_BOT_LINES, newBotLine),
   botRequestRuns: list(

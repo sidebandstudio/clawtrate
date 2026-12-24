@@ -1,18 +1,7 @@
 // OpenClaw's own settings, changed from Clawtrate's Settings (docs/design/gateway-settings.md
-// sections 2, 5 and 7). This module owns reading the config, the staged edits, the write with
-// `baseHash`, the read-back and the restart watch for every setting no other engine writes.
-//
-// A change to a setting that applies at once (`reloadKind` `hot` or `none`, reload not off) is
-// written on its own. A change that restarts OpenClaw, or whose `reloadKind` can't be read, or
-// any change while `gateway.reload.mode` is `off`, waits with the others in the section's foot,
-// each with its baseline: the value read when the person made the edit. "Save and restart" reads
-// the config again and writes nothing if another device changed a staged setting since; that
-// setting then shows both values until the person settles it. Otherwise every staged edit goes
-// in one `config.patch` with the fresh read's hash, so OpenClaw restarts once. A write is never
-// sent again: one whose answer was lost is read back, and the line says what Clawtrate found.
+// sections 2 and 5): a setting's value, the keys Clawtrate writes, and what a setting's own schema
+// lets be changed here.
 
-import { openClawAtLeast } from "./gateway-version.ts";
-import { asRecord } from "./mapping.ts";
 import type { GatewayStamp } from "./types.ts";
 
 /**
@@ -21,21 +10,8 @@ import type { GatewayStamp } from "./types.ts";
  */
 export type SettingsStamp = GatewayStamp & { hello: number };
 
-/** At most this many edits wait for one Save and restart. */
-export const MAX_STAGED_SETTINGS = 20;
 /** The longest config key Clawtrate stages or writes. */
 export const MAX_SETTING_PATH_CHARS = 200;
-/** The longest name kept for a setting (OpenClaw's label, or its key's last part). */
-export const MAX_SETTING_LABEL_CHARS = 80;
-/** The most JSON characters one setting's value may take, staged or written. */
-export const MAX_SETTING_VALUE_CHARS = 2_000;
-/** The longest gateway refusal kept for one setting. */
-export const MAX_SETTING_ISSUE_CHARS = 300;
-/** The longest revision (`hash`) kept from a write's answer; a longer one identifies nothing. */
-export const MAX_SETTING_REVISION_CHARS = 256;
-
-/** What `config.get` sends in place of every secret (section 1.1). */
-export const REDACTED_SECRET = "__OPENCLAW_REDACTED__";
 
 /** One setting's value, as JSON. `null` as a staged value removes the setting. */
 export type SettingValue =
@@ -52,60 +28,6 @@ export type SettingValue =
  */
 export type ReadValue = { value: SettingValue; set: boolean; other?: true };
 
-/** One edit waiting for Save and restart (section 5). */
-export type StagedSetting = {
-  /** The config key, as `config.schema.lookup` names it. */
-  path: string;
-  /** What the person reads for it. */
-  label: string;
-  /** What Save writes. `null` removes it. */
-  value: SettingValue;
-  /** What the setting held when the person made the edit. */
-  baseline: ReadValue;
-  /** Another device changed it since the edit: what it holds now. Save waits until it's settled. */
-  since?: ReadValue;
-  /** OpenClaw's own refusal of this setting, from the last save. */
-  issue?: string;
-};
-
-/** One write's outcome: a hot change's, or Save and restart's. */
-export type SettingsSave = {
-  id: string;
-  status:
-    | "saving"
-    | "restarting"
-    | "saved"
-    | "savedUnconfirmed"
-    | "changedSince"
-    | "notApplied"
-    | "unconfirmed"
-    | "unreachable"
-    | "failed";
-  /** What the write sent, by setting. */
-  written: Array<{ path: string; label: string; value: SettingValue }>;
-  /** Whether the write restarts OpenClaw. */
-  restart: boolean;
-  /**
-   * After `changedSince`: the settings that read back as something else, and what the foot may
-   * keep of what they hold (`keptValue`).
-   */
-  current: Array<{ path: string; label: string } & ReadValue>;
-  /** OpenClaw answered the write: it was saved. */
-  acknowledged: boolean;
-  /** The saved revision the answer named (`hash`), or null when it named none. */
-  revision: string | null;
-  error: string | null;
-  at: number;
-  gatewayId: string | null;
-};
-
-export type GatewaySettingsState = {
-  /** The gateway the staged edits were made on. */
-  gatewayId: string | null;
-  staged: StagedSetting[];
-  save: SettingsSave | null;
-};
-
 /** What `change` did with an edit. */
 /**
  * What `change` did with an edit: it waits (`staged`), left the foot (`unstaged`), was written and
@@ -113,32 +35,6 @@ export type GatewaySettingsState = {
  * edit of the same setting took its place before it finished (`superseded`).
  */
 export type SettingChange = "staged" | "unstaged" | "applied" | "unconfirmed" | "superseded";
-
-/** Words for running work while OpenClaw restarts, by version (section 7). */
-export function restartSentence(version: string | null | undefined): string {
-  if (openClawAtLeast(version, 2026, 11, 10))
-    return "Saving restarts OpenClaw. Conversations pick up where they left off; tasks a bot started stop and may need starting again.";
-  if (openClawAtLeast(version, 2026, 10, 6))
-    return "Saving restarts OpenClaw once its bots finish what they're doing, which can take up to 5 minutes.";
-  return "Saving restarts OpenClaw. Work running now may be interrupted.";
-}
-
-/** The same, said while OpenClaw restarts, after "OpenClaw is restarting to apply …" (section 7). */
-export function restartingSentence(version: string | null | undefined): string {
-  if (openClawAtLeast(version, 2026, 11, 10))
-    return "Conversations pick up where they left off; tasks a bot started stop and may need starting again.";
-  if (openClawAtLeast(version, 2026, 10, 6))
-    return "It restarts once its bots finish what they're doing, which can take up to 5 minutes.";
-  return "Work running now may be interrupted.";
-}
-
-/** Whether a value carries the redaction marker anywhere: it holds a secret. */
-export function holdsSecret(value: unknown): boolean {
-  if (value === REDACTED_SECRET) return true;
-  if (Array.isArray(value)) return value.some(holdsSecret);
-  const record = asRecord(value);
-  return record !== null && Object.values(record).some(holdsSecret);
-}
 
 /**
  * Whole subtrees All OpenClaw settings never changes, whatever a version's schema names in them:
@@ -237,13 +133,7 @@ export function fitsControl(control: SettingControl, value: unknown): boolean {
   return typeof value === "number" && numberFits(control, value);
 }
 
-/** Thrown when a change waits on the person: nothing was written. */
-export const SINCE_CHANGED =
-  "Changed on another device since you started. Choose which value to keep, then save.";
 /** Said for every setting that holds a secret, or would: nothing of the value is kept. */
 export const SECRET_REFUSED = "A setting that holds a secret can't be changed here.";
-export const SAVE_UNDER_WAY = "A save is under way. Try again when it has ended.";
-/** A press for a conflict that is no longer the one waiting: nothing changes. */
-export const SETTLE_OUT_OF_DATE = "That choice is out of date. Look at the change again.";
 /** Every setting but a switch or a choice, and every value that isn't one it takes. */
 export const CANT_CHANGE_HERE = "Clawtrate can't change that setting here yet.";
