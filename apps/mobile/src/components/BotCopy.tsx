@@ -77,17 +77,26 @@ const openedOn = (connection: ConnectionState): ReadStamp => ({
 
 /**
  * Share…: the bot's Clawtrate file, as Export writes it with no instruction file chosen, offered
- * in the share sheet. Throws with the words to show.
+ * in the share sheet, its picture drawn again by `draw` (PictureAgain.tsx). Throws with the
+ * words to show.
  */
-export async function shareBot(send: Send, share: ShareFile, botId: string, viewer: Viewer) {
+export async function shareBot(
+  send: Send,
+  share: ShareFile,
+  botId: string,
+  viewer: Viewer,
+  draw: (url: string) => Promise<string | null>,
+) {
   // Loaded only now: the host module starts Expo's runtime, which screens drawn alone don't have.
   const { APP_VERSION } = await import("../host/index.ts");
   const read = await send({ type: "readBotExport", botId });
+  const { picture } = read;
   const bytes = writeBotFile({
     writtenBy: `Clawtrate ${APP_VERSION}`,
     name: read.name,
     label: read.label,
-    picture: read.picture?.kind === "inline" ? read.picture.url : null,
+    picture:
+      picture?.kind === "inline" || picture?.kind === "large" ? await draw(picture.url) : null,
     model: read.model,
     effort: read.effort,
     job: read.job,

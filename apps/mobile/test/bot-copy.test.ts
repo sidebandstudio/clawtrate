@@ -3,13 +3,15 @@
 // a chosen bot file's review before Add Bot. Every name and text is invented.
 
 import "./row-gestures.ts";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { readBotFile, writeBotFile, type Bot, type BotFile } from "@clawtrate/core";
 import { createElement, Fragment, useState, type ComponentProps } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { waitForScreen as settle } from "./fixtures/render.ts";
 import { heldMenu } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { bot } from "../../../packages/engine-client/test/engine.ts";
+import { bot, stamp } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createArrangements } from "../src/arrangements.ts";
 import { DuplicateSheet, ImportSheet } from "../src/components/BotCopy.tsx";
@@ -26,7 +28,13 @@ type Sheet = {
   options: { title?: string; options: string[]; cancelButtonIndex?: number };
   choose: (index: number) => void;
 };
-const native = vi.hoisted(() => ({ sheets: [] as Sheet[] }));
+const native = vi.hoisted(() => ({
+  sheets: [] as Sheet[],
+  /** Each picture drawn again: what it was, and its side in pixels. */
+  drawn: [] as Array<{ href: string; px: number }>,
+  /** The base64 PNG a drawing `px` pixels a side gives. */
+  png: (_px: number): string => "",
+}));
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
@@ -88,7 +96,28 @@ vi.mock("@legendapp/list/keyboard", async () =>
 vi.mock("react-native-keyboard-controller", async () =>
   (await import("./legend-list-native.ts")).keyboardController(),
 );
-vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+// A picture loads at once, and its drawing is native.png at the Svg's side, at the scale of 3.
+vi.mock("react-native-svg", async () => {
+  const { createElement, forwardRef, useEffect, useImperativeHandle } = await import("react");
+  const px = (points: number) => Math.round(points * 3);
+  return {
+    default: forwardRef<unknown, { width?: number }>((props, ref) => {
+      useImperativeHandle(ref, () => ({
+        toDataURL: (done: (base64: string) => void) => done(native.png(px(props.width ?? 0))),
+      }));
+      return createElement("Svg", props);
+    }),
+    Image: (props: { href: string; width: number; onLoad: () => void }) => {
+      useEffect(() => {
+        native.drawn.push({ href: props.href, px: px(props.width) });
+        props.onLoad();
+      }, []);
+      return createElement("SvgImage", props);
+    },
+    Circle: "Circle",
+    Path: "Path",
+  };
+});
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Strip.tsx", async (load) => ({
@@ -104,6 +133,8 @@ vi.mock("../src/host/index.ts", () => ({
 
 beforeEach(() => {
   native.sheets = [];
+  native.drawn = [];
+  shared = [];
 });
 
 function settings() {
@@ -203,6 +234,44 @@ async function choose(renderer: ReactTestRenderer, word: string) {
 const named = (chat: EngineChat, name: string) =>
   chat.me.client.state.bots.find((each) => each.name === name);
 
+/** A PNG that says it is this large, with nothing drawn in it, and `more` bytes after. */
+function png(width: number, height = width, more = 0) {
+  const bytes = Buffer.alloc(33 + more);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+  bytes.write("IHDR", 12, "latin1");
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  return bytes;
+}
+const urlOf = (bytes: Buffer) => `data:image/png;base64,${bytes.toString("base64")}`;
+
+/** Otto's picture, put in its folder as a bot brought over keeps its own; its URL. */
+async function onDisk(chat: EngineChat, bytes: Buffer) {
+  await chat.me.apply({
+    type: "setBotPicture",
+    botId: chat.botId,
+    avatar: urlOf(png(128)),
+    expected: null,
+    stamp: stamp(chat.me.client),
+  });
+  writeFileSync(join(chat.home, "bots", chat.botId, "picture.png"), bytes);
+  return urlOf(bytes);
+}
+
+/** The files Share… handed to the share sheet. */
+let shared: Uint8Array[] = [];
+const sharing: ShareFile = async (_name, bytes) => {
+  shared.push(bytes);
+  return "shared";
+};
+/** The picture in the next file Share… hands over. */
+async function pictureShared() {
+  await settle(() => shared.length > 0);
+  const read = readBotFile(shared.shift()!);
+  if (!read.ok) throw new Error(read.reason);
+  return read.file.picture;
+}
+
 describe("a bot copied, shared and added from a file on iPhone", () => {
   it("F-048: on iPhone, Duplicate… asks only for the copy's name, keeps a refused name with the engine's reason under it, and opens the copy it makes", async () => {
     const { chat, renderer, opened } = await home();
@@ -278,6 +347,41 @@ describe("a bot copied, shared and added from a file on iPhone", () => {
     await choose(renderer, "Share…");
     await settle(() => viewers.length === 2);
     expect(viewers[1]!.gone()).toBe(false);
+  });
+
+  it("#1458: on iPhone, Share… writes Otto's photo drawn again at 128 pixels, with none of what the camera wrote into it", async () => {
+    const { chat, renderer } = await home({ shareFile: sharing });
+    const photo = await onDisk(
+      chat,
+      Buffer.concat([png(600, 400), Buffer.from("Exif camera place")]),
+    );
+    native.png = (px) => png(px).toString("base64");
+    await choose(renderer, "Share…");
+    expect(await pictureShared()).toBe(urlOf(png(128)));
+    expect(native.drawn).toEqual([{ href: photo, px: 128 }]);
+  });
+
+  it("#1458: on iPhone, Share… takes a picture larger than a file holds, drawn again small enough to fit", async () => {
+    const { chat, renderer } = await home({ shareFile: sharing });
+    const large = await onDisk(chat, Buffer.concat([png(600, 400), Buffer.alloc(40_000)]));
+    // At 128 pixels it is still too large for a file, as a photo's PNG can be.
+    native.png = (px) => png(px, px, px === 128 ? 30_000 : 0).toString("base64");
+    await choose(renderer, "Share…");
+    expect(await pictureShared()).toBe(urlOf(png(96)));
+    expect(native.drawn).toEqual([
+      { href: large, px: 128 },
+      { href: large, px: 96 },
+    ]);
+  });
+
+  it("#1458: on iPhone, Share… writes no picture for a bot with none, or with one too large to draw, and draws nothing", async () => {
+    const { chat, renderer } = await home({ shareFile: sharing });
+    await choose(renderer, "Share…");
+    expect(await pictureShared()).toBeNull();
+    await onDisk(chat, png(60_000, 60_000));
+    await choose(renderer, "Share…");
+    expect(await pictureShared()).toBeNull();
+    expect(native.drawn).toEqual([]);
   });
 
   it("F-048: on iPhone, a name another device took after Duplicate was pressed is refused under the field, and Duplicate waits for a new name", async () => {
