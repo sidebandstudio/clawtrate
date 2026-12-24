@@ -2,9 +2,11 @@
 // home keeps the bot, and `clawtrate-engine work` runs its runs on the scripted agent. They reach
 // each other over one road, which a test closes or silences and opens again (two-engines-road.ts).
 // Each check is this checkout on both sides, or a release pinned in two-engines.json on one. The
-// release from before runs on another computer is checked as the other computer only.
+// release from before runs on another computer is checked as the other computer only. The one from
+// before files came from there stays pinned for that, also once the newest is another.
 //
-// It covers what the home's record and the other side's own journal say of each run. It doesn't
+// It covers what the home's record and the other side's own journal say of each run, and a file sent
+// from the other computer, with what either side keeps of one that didn't come whole. It doesn't
 // cover a real network, a Mac going to sleep, two operating systems, two clocks, or the encrypted
 // connection on a local network.
 //
@@ -13,10 +15,12 @@
 //   bash packages/engine/test/older-clients-prepare.sh /tmp/two-engines "" packages/engine/test/two-engines.json
 //   CLAWTRATE_TWO_ENGINES=/tmp/two-engines pnpm test:two-engines
 import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   symlinkSync,
@@ -28,9 +32,11 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { notConnectedLine } from "../src/bots/record.ts";
+import { CARRY_PART_BYTES } from "../src/carry.ts";
 import { cutOffLine } from "../src/remote.ts";
 import { STOP_UNCONFIRMED } from "../src/turns/runner.ts";
 import { ENGINE_PROTOCOL } from "../src/wire/frames.ts";
+import { INCOMING_FOLDER } from "../src/work.ts";
 import { road } from "./two-engines-road.ts";
 
 type Frame = Record<string, unknown>;
@@ -50,10 +56,13 @@ interface Release {
   tag: string;
   commit: string;
 }
-/** The newest release, and the last from before a bot's runs could go to another computer. */
-const [NEWEST, BEFORE] = JSON.parse(
+/**
+ * The newest release, the last from before a bot's runs could go to another computer, and one from
+ * before a bot there could send a file, which stays as the newest moves on.
+ */
+const [NEWEST, BEFORE, BEFORE_FILES] = JSON.parse(
   readFileSync(new URL("./two-engines.json", import.meta.url), "utf8"),
-) as [Release, Release];
+) as [Release, Release, Release];
 /** The release each side runs, or this checkout. */
 interface Sides {
   home?: Release;
@@ -98,6 +107,10 @@ function sources(release?: Release): string {
   }
   return dir;
 }
+
+/** What is in `folder`, all the way down; nothing for one that isn't there. */
+const listed = (folder: string): string[] =>
+  existsSync(folder) ? readdirSync(folder, { recursive: true, encoding: "utf8" }).sort() : [];
 
 /** Looks until `look` gives something, and says what it waited for, and what it last saw, if not. */
 async function waitFor<T>(
@@ -192,6 +205,9 @@ interface Did {
   did: "started" | "answered" | "stopped" | "ended";
   words: string;
   outcome?: string;
+  /** Where the bot works, and whether what it was told as it started names `send_file`. */
+  folder?: string;
+  toldToSend?: boolean;
 }
 
 /** The two sides, joined over the road, with Pip at home and a chat of its own. */
@@ -293,6 +309,25 @@ async function pair(sides: Sides = {}) {
     /** What the bot said in the chat, in order. */
     replies: async () =>
       (await look()).messages.filter(({ role }) => role === "bot").map(({ text }) => text),
+    /** The files the bot sent, as the chat shows them, and what it said last. */
+    sent: async () => (await look()).messages.flatMap(({ file }) => (file ? [file as Frame] : [])),
+    told: async () =>
+      (await look()).messages.findLast(({ role, file, line }) => role === "bot" && !file && !line)
+        ?.text,
+    /** The bytes the home gives of a file in the chat. */
+    bytes: async (fileId: unknown) => {
+      const read: Buffer[] = [];
+      for (let offset = 0, whole = false; !whole; offset += read.at(-1)!.byteLength) {
+        const answer = await me.ask("read", "task.file", { taskId, fileId, offset });
+        if (answer.value === undefined) throw new Error(`No file came: ${JSON.stringify(answer)}`);
+        const piece = answer.value as { bytes: string; done: boolean };
+        read.push(Buffer.from(piece.bytes, "base64"));
+        whole = piece.done;
+      }
+      return Buffer.concat(read);
+    },
+    /** What the home keeps of files. */
+    kept: () => listed(join(atHome, "engine", "files")),
     /** What the runs there did, in order. */
     there: () => did(away),
     /** What runs on the home's own agent did. */
@@ -441,6 +476,107 @@ describe("two engines, both on this version", { timeout: 300_000 }, () => {
     await at.send(HELLO);
     await goesOn(at);
   });
+});
+
+const SEND = "Send the report.";
+const REPORT = "report.pdf";
+/** The folder the bot works in there, once a run has started. */
+const folderOf = (at: Pair) => at.there()[0]!.folder!;
+
+/** The run is on, and the road is silent with the second part of the file half way home. */
+async function halfSent(at: Pair) {
+  // A part is a third larger on the road, as text.
+  at.road.silenceAfter(CARRY_PART_BYTES * 1.8);
+  await at.send(SEND);
+  await at.until("half of the file to pass", () => at.road.silent() || undefined);
+  await at.run(0, ["running"]);
+  expect(await at.sent()).toEqual([]);
+}
+
+/** The file came whole: one in the chat, the same as on the other computer, and nothing beside it. */
+async function cameWhole(at: Pair) {
+  const there = readFileSync(join(folderOf(at), REPORT));
+  const files = await at.sent();
+  expect(files).toMatchObject([{ name: REPORT, size: there.byteLength }]);
+  expect((await at.bytes(files[0]!.id)).equals(there)).toBe(true);
+  expect(await at.told()).toContain(`Sent ${REPORT}`);
+  // Kept where the tests below look for what is left of one that didn't come.
+  expect(at.kept()).toHaveLength(1);
+  nothingHalfThere(at);
+}
+
+/** The other computer has the bot's own file, and nothing of one on its way. */
+function nothingHalfThere(at: Pair) {
+  const folder = folderOf(at);
+  expect(listed(folder)).toEqual([REPORT]);
+  expect(listed(join(folder, "../../..", INCOMING_FOLDER))).toEqual([]);
+}
+
+describe("a file a bot on the other computer sends", { timeout: 300_000 }, () => {
+  it("#2531: it comes whole into the chat at home", async () => {
+    const at = await placed();
+    await at.send(SEND);
+    await at.run(0, ["finished"]);
+    await cameWhole(at);
+    expect(at.there()[0]).toMatchObject({ words: SEND, toldToSend: true });
+  });
+
+  it("#2531: one that changes while it is sent doesn't come, the bot is told, and the new one comes whole when it is sent again", async () => {
+    const at = await placed();
+    await halfSent(at);
+    const path = join(folderOf(at), REPORT);
+    writeFileSync(path, randomBytes(readFileSync(path).byteLength));
+    at.road.open();
+    await at.run(0, ["finished"]);
+    expect(await at.told()).toBe(
+      `${REPORT} changed or was moved before all of it was sent. Nothing was sent.`,
+    );
+    expect(await at.sent()).toEqual([]);
+    expect(at.kept()).toEqual([]);
+    nothingHalfThere(at);
+
+    await at.send(SEND);
+    await at.run(1, ["finished"]);
+    await cameWhole(at);
+  });
+
+  it("#2531: a connection closed half way ends the run, nothing half sent stays on either computer, and the file comes whole once it is back", async () => {
+    const at = await placed();
+    await halfSent(at);
+    at.road.close();
+    expect(await at.run(0, ["failed", "finished", "stopped"])).toMatchObject({
+      status: "failed",
+      failureMessage: cutOffLine(COMPUTER),
+    });
+    await at.until("the run to end on the other computer", () => endings(at, SEND)[0]);
+    expect(await at.sent()).toEqual([]);
+    expect(at.kept()).toEqual([]);
+    nothingHalfThere(at);
+
+    at.road.open();
+    await at.send(SEND);
+    await at.run(1, ["finished"]);
+    await cameWhole(at);
+    expect(starts(at)).toEqual([SEND, SEND]);
+  });
+
+  it.each<[string, Sides]>([
+    ["at home", { home: BEFORE_FILES }],
+    ["on the other computer", { there: BEFORE_FILES }],
+  ])(
+    `#2531: with ${BEFORE_FILES.tag}, from before this, %s, the bot isn't given send_file nor told of it, and nothing comes`,
+    async (_where, sides) => {
+      const at = await placed(sides);
+      await at.send(SEND);
+      await at.run(0, ["finished"]);
+      expect(at.there()[0]).toMatchObject({ words: SEND, toldToSend: false });
+      // It tries all the same.
+      expect(await at.told()).toContain("send_file not found");
+      expect(await at.sent()).toEqual([]);
+      expect(at.kept()).toEqual([]);
+      nothingHalfThere(at);
+    },
+  );
 });
 
 describe(

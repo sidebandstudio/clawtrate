@@ -11,7 +11,7 @@ it("#2531: two engines are checked against releases pinned by tag and full commi
     tag: string;
     commit: string;
   }[];
-  expect(releases).toHaveLength(2);
+  expect(releases).toHaveLength(3);
   for (const { tag, commit } of releases) {
     expect(tag).toMatch(/^v\d+\.\d+\.\d+$/);
     expect(commit).toMatch(/^[0-9a-f]{40}$/);
