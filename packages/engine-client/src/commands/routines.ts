@@ -96,6 +96,8 @@ type Turn = {
   failureKind?: string;
   failureMessage?: string;
   waiting?: true;
+  /** Not begun yet, and sent for this other computer; absent from an engine before it said so. */
+  waitsFor?: string;
   /** The opening of the bot's last reply in the turn; absent from an engine before it kept one. */
   reply?: string;
 } | null;
@@ -204,6 +206,9 @@ export function withDue(routine: Routine, status: string, run: CheckInRun | unde
 /** A turn that did not fail, as a routine or a run says it; a failed one is an error. */
 const turnOf = (turn: Turn) =>
   turn === null || turn.state === "failed" ? {} : { state: turn.state };
+/** The computer a run that hasn't begun waits for, as a routine or a run says it. */
+const waitOf = (turn: Turn): { waitsFor?: string } =>
+  turn?.waitsFor === undefined ? {} : { waitsFor: turn.waitsFor };
 
 /** A brief's purpose, reads and delivery, as `checkin.get` gave them; none for any other. */
 function briefFieldsOf(checkIn: CheckIn): Pick<Routine, "purpose" | "reads" | "deliver"> {
@@ -242,6 +247,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     lastError: failed ? (last.failureMessage ?? null) : checkIn.lastError,
     ...(checkIn.notRun === undefined ? {} : { notRun: checkIn.notRun }),
     ...(state === undefined ? {} : { lastTurn: state }),
+    ...waitOf(last),
     ...(checkIn.madeBy === "bot" ? { madeBy: "bot" as const } : {}),
     ...(checkIn.pausedReason === "imported" ? { pausedReason: "imported" as const } : {}),
     ...(checkIn.importedFrom === undefined ? {} : { importedFrom: checkIn.importedFrom }),
@@ -279,6 +285,7 @@ export function runOf(run: CheckInRun): RoutineRun {
     sessionKey: run.taskId,
     manual: false,
     ...(state === undefined ? {} : { turn: state }),
+    ...waitOf(run.turn),
     ...(run.turn?.waiting ? { waiting: true } : {}),
   };
 }
@@ -343,7 +350,7 @@ async function wholeOne(client: EngineClient, id: string): Promise<Routine | nul
     >;
     return withDue(routineOf(checkIn), checkIn.lastStatus, runs[0]);
   }
-  if (checkIn.lastStatus !== "sent" && checkIn.lastStatus !== "skipped-busy")
+  if (!["sent", "skipped-busy", "skipped-away"].includes(checkIn.lastStatus ?? ""))
     return routineOf(checkIn);
   const { runs } = (await client.read("checkin.runs", {
     checkInId: id,

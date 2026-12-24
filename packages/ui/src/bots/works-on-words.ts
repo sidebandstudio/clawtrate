@@ -103,6 +103,15 @@ export const waitingLine = (
         more: WORKS_ON_WORDS.seen(seenWords(machine.lastSeenAt)),
       };
 
+/** "Waiting for Spare laptop", for a run that starts there once it connects; undefined otherwise. */
+export function awayWait(
+  machines: readonly WorkMachine[] | undefined,
+  run: { waitsFor?: string },
+): string | undefined {
+  const machine = waitingMachine(machines, run.waitsFor);
+  return machine && WORKS_ON_WORDS.waitingFor(machine.name);
+}
+
 export function waitingComputer(
   machines: readonly WorkMachine[] | undefined,
   id: string | undefined,

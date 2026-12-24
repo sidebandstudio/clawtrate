@@ -346,6 +346,8 @@ export const ENGINE_RUN = {
 export function runOutcome(
   run: RoutineRun,
   engine = false,
+  /** What it waits for before it begins, as a sentence says it (`awayWait`). */
+  wait?: string,
 ): { text: string; mark: "failed" | "stopped" | null } {
   // The engine's own sentence: it couldn't confirm how the run ended, so it isn't said to have failed.
   if (run.cutOff && run.error) return { text: run.error, mark: "stopped" };
@@ -358,6 +360,7 @@ export function runOutcome(
       run.skip === "run-limit" || run.skip === "week-limit" ? why?.replace(/^Its/u, "its") : why;
     return { text: words ? `Skipped: ${words}` : "Skipped", mark: "stopped" };
   }
+  if (run.status === "ok" && run.turn === "running" && wait) return { text: wait, mark: null };
   // On the engine, how the turn the run started went, while it is kept; else that it started.
   if (engine && run.status === "ok") return { text: ENGINE_RUN[run.turn ?? "started"], mark: null };
   if (run.status === "ok" && run.completion === "failed")

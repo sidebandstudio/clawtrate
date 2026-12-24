@@ -104,6 +104,8 @@ export interface CheckInRun {
 export interface RunTurn {
   state: "running" | "done" | "failed" | "stopped";
   waiting?: true;
+  /** Not begun yet, and sent for this machine: it starts there alone. Told to whoever manages it. */
+  waitsFor?: string;
   /** The failure's kind and its sentence, as the turn keeps them, when it has one. */
   failureKind?: string;
   failureMessage?: string;

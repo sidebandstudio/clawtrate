@@ -2303,6 +2303,7 @@ const routine = object<Routine>()({
   lastDueAt: NUMBER,
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
   lastTurn: ENUM,
+  waitsFor: ID,
   waitingSessionKey: ID,
   madeBy: ENUM,
   pausedReason: ENUM,

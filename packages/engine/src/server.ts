@@ -1795,18 +1795,28 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { ...answer, value: { ...page, checkIns: page.checkIns.map(shown) } };
     });
   };
-  /** `checkin.runs`' or `checkins.runs`' answer: a run waits only for those it tells (`waits.ts`). */
+  /**
+   * `checkin.runs`' or `checkins.runs`' answer: a run waits only for those it tells (`waits.ts`),
+   * and names the machine it starts on only to whoever is shown the machines.
+   */
   const runsFor = (kind: string, answer: ServerFrame, to: Connection): ServerFrame => {
     if (kind !== "checkin.runs" && kind !== "checkins.runs") return answer;
     if (answer.t !== "answer" || !answer.ok) return answer;
     const page = answer.value as { runs: ListedRun[] };
     const waiting = page.runs.filter(({ turn }) => turn?.waiting).map(({ turnId }) => turnId);
     const theirs = waitingRuns(waiting, to);
-    if (theirs.size === waiting.length) return answer;
+    const machines = seesMachines(to);
     const runs = page.runs.map((run) => {
-      if (!run.turn?.waiting || theirs.has(run.turnId)) return run;
-      const { waiting: _, ...turn } = run.turn;
-      return { ...run, turn };
+      if (run.turn === null) return run;
+      const { waiting: waits, waitsFor, ...turn } = run.turn;
+      return {
+        ...run,
+        turn: {
+          ...turn,
+          ...(waits && theirs.has(run.turnId) && { waiting: waits }),
+          ...(waitsFor !== undefined && machines && { waitsFor }),
+        },
+      };
     });
     return { ...answer, value: { ...page, runs } };
   };

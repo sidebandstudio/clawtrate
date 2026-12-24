@@ -47,7 +47,8 @@ import {
 } from "./Actions.tsx";
 import { Editor, type EditorTarget } from "./Editor.tsx";
 import { Avatar } from "../Avatar.tsx";
-import { useBridge } from "../bridge.tsx";
+import { awayWait } from "../bots/works-on-words.ts";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import {
   BackIcon,
   ChevronIcon,
@@ -348,6 +349,7 @@ function Page({
   const tz = routineZone(routine.schedule);
   const schedule = scheduleLine(routine, on);
   const viewer = viewerZone();
+  const { workMachines } = useClawtrateState();
   const nextZone = routine.schedule.kind === "at" ? null : nextRunZoneWords(routine, now, on);
   return (
     <>
@@ -449,7 +451,7 @@ function Page({
             {runs.value.runs.map((run) => {
               const outcome = run.waiting
                 ? { text: "Waiting for you", mark: "waiting" }
-                : runOutcome(run, true);
+                : runOutcome(run, true, awayWait(workMachines, run));
               const at = when(run.runAt, now, viewer);
               return (
                 <li
@@ -580,7 +582,8 @@ function RunView({
   const chat = key !== null && (
     <OpenChat waiting={!!waiting} onClick={() => onOpenTask(routine.botId, key)} />
   );
-  const outcome = runOutcome(run, true);
+  const { workMachines } = useClawtrateState();
+  const outcome = runOutcome(run, true, awayWait(workMachines, run));
   const facts = [
     run.provider && run.model ? `${run.provider}/${run.model}` : run.model,
     run.inputTokens !== null && run.outputTokens !== null
@@ -1424,6 +1427,7 @@ export function RoutinesView({
                 {count > 0 ? (
                   <ScheduleList
                     routines={listed}
+                    machines={state.workMachines}
                     bot={nav.bot}
                     ownerOf={(id) => ownerOf(bots, id)}
                     now={now}
