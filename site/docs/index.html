@@ -592,6 +592,7 @@
                 <li><a href="#where-settings-live">Where settings live</a></li>
                 <li><a href="#ask-a-bot-to-change">Ask a bot to change settings</a></li>
                 <li><a href="#ask-first">Choose what a bot asks about first</a></li>
+                <li><a href="#always-allowed">See what a bot may do without asking</a></li>
                 <li><a href="#weekly-limit">Set a bot’s weekly limit</a></li>
                 <li><a href="#share-a-skill">Share a skill</a></li>
                 <li><a href="#dictate-language">Dictate in another language</a></li>
@@ -2225,7 +2226,8 @@
                     <td>
                       <b>Connections</b> (whether your bots may use T3 Code),
                       <b>Computer use</b> (which bots may use this Mac without asking, and which may
-                      only look) and <b>Allowed without asking</b>
+                      only look) and <b>Allowed without asking</b> (what each bot may do without
+                      asking, with <b>Remove</b>)
                     </td>
                   </tr>
                   <tr>
@@ -2244,12 +2246,15 @@
             <p>Change <b>Appearance</b> in <b>Settings</b> → <b>Appearance</b>.</p>
             <ul>
               <li>
-                Open <b>Theme</b> to change the window palette. <b>Dark</b> is the default. You can
-                also pick <b>Light</b> or <b>Match the system</b>.
+                Choose <b>System</b>, <b>Light</b> or <b>Dark</b> beside the page’s title.
+                <b>Dark</b> is the default. Under <b>Themes</b>, pick a theme for the colors.
               </li>
               <li>
-                Open <b>Your messages</b> to change your message color. <b>Accent</b> is the
-                default, alongside <b>Neutral</b>.
+                Under <b>Your messages</b>, choose <b>Accent</b> or <b>Neutral</b>. <b>Accent</b> is
+                the default.
+              </li>
+              <li>
+                Under <b>Sidebar pictures</b>, choose <b>Small</b>, <b>Medium</b> or <b>Large</b>.
               </li>
             </ul>
           </section>
@@ -2263,8 +2268,9 @@
               >
             </h3>
             <p>
-              Ask in your own words, such as “Rename my work Mac to Office” or “Make a copy of my
-              Writer bot.” A line in the chat says what changed. On a computer, that line has
+              Ask in your own words, such as “Rename my work Mac to Office”, “Make a copy of my
+              Writer bot” or “Switch to light mode.” A line in the chat says what changed. On a
+              computer, that line has
               <b>Undo</b> when the table below allows it. Where the table says <b>Sometimes</b>, a
               card asks first if the bot asks before changes or if your own message didn’t start the
               run, as in a routine.
@@ -2323,6 +2329,15 @@
                     <td>Set the bot to <b>View only</b> on its Mac, so it can’t click or type</td>
                     <td>No</td>
                     <td>Yes</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      Change how Clawtrate looks on the computer you’re writing from: light or dark,
+                      the theme, <b>Your messages</b> or <b>Sidebar pictures</b>. Or turn
+                      <b>Show commands</b> or <b>Show thinking</b> on or off there
+                    </td>
+                    <td>No</td>
+                    <td>Yes, while Clawtrate is open there</td>
                   </tr>
                   <tr>
                     <td>
@@ -2389,6 +2404,12 @@
               </table>
             </div>
             <p>
+              A bot changes how Clawtrate looks, or turns <b>Show commands</b> or
+              <b>Show thinking</b> on or off, only when you ask in your own message, never in a
+              routine. It changes only the app you’re writing from. If you ask on an iPhone, nothing
+              changes, and the bot tells you to look in <b>Settings</b> in the app there.
+            </p>
+            <p>
               A bot can ask with a card to switch back to <b>View and control</b> only if your own
               message started the run. In a routine, it shows no card and tells you to choose
               <b>View and control</b> in <b>Settings</b> → <b>Computer use</b> instead.
@@ -2434,12 +2455,13 @@
               >
             </h3>
             <p>
-              You can have a bot ask you before each use of a tool, even if it does everything else
-              without asking. Open the bot, choose <b>Bot settings</b> in the Work pane, then
-              <b>Rules</b>. Under <b>Add a rule</b>, pick a tool and one of these:
+              You can have a bot ask first each time it runs a program, goes online or uses a tool,
+              even if it does everything else without asking. Open the bot, choose
+              <b>Bot settings</b> in the Work pane, then <b>Rules</b>. Under <b>Add a rule</b>, pick
+              what the rule is about and one of these:
             </p>
             <ul>
-              <li><b>Can’t use</b>: the tool is turned off for this bot.</li>
+              <li><b>Can’t use</b>: it’s turned off for this bot.</li>
               <li><b>Ask first</b>: the bot asks you before each use.</li>
             </ul>
             <p>
@@ -2447,28 +2469,72 @@
               it.
             </p>
             <p>
-              You can pick things a bot does in Clawtrate, such as messaging another bot, changing
-              routines or sending you a file. You can also pick a connected tool, or everything from
-              one service at once.
+              <b>Run programs on this computer</b> covers commands and scripts.
+              <b>Browse the web</b> covers searches, pages and the bot’s other online tools. You can
+              also pick things a bot does in Clawtrate, such as messaging another bot, changing
+              routines or sending you a file. You can pick a connected tool, or everything from one
+              service at once.
             </p>
             <p>
-              When the bot wants to use such a tool, a card says “Otto asks before each use of
-              this.” <b>Allow</b> covers that one use, so there’s no <b>Always allow</b>. A routine
-              waits until you answer.
+              When the bot wants to do something set to <b>Ask first</b>, a card says “Otto asks
+              before each use of this.” <b>Allow</b> covers that one use, so there’s no
+              <b>Always allow</b>. A routine waits until you answer.
             </p>
             <p>
-              To ask before a connected tool, the bot needs Claude Code 2.1.337 or later. On Codex
-              you can only turn a connected tool off. <b>Rules</b> offers what works for that bot.
-              If you move the bot to an agent that can’t ask first, Clawtrate says so before you do.
+              While <b>Run programs on this computer</b> or <b>Browse the web</b> is on
+              <b>Ask first</b>, the bot asks again before commands, searches and pages you set to
+              <b>Always allow</b> earlier. Remove the rule, and they’re allowed again.
             </p>
             <p>
-              <b>Ask first</b> is about the tool. A bot that can run programs on that computer may
-              do the same thing another way. To prevent that too, set
-              <b>Run programs on this computer</b> to <b>Can’t use</b>.
+              To ask before running programs, browsing the web or using a connected tool, the bot
+              needs Claude Code 2.1.337 or later. On Codex you can only turn those off. With
+              <b>Ask before changes</b> on, a bot on Codex still asks before a command that changes
+              something. <b>Rules</b> offers what works for that bot. If you move the bot to an
+              agent that can’t ask first, Clawtrate says so before you do. If something needs an
+              update first, <b>Rules</b> says what.
+            </p>
+            <p>
+              <b>Rules</b> marks a rule <b>Bypassable</b> when it doesn’t fully hold yet, and says
+              what makes it hold. For example, it may say “Holds once Otto has Only these files.”
+              You can choose <b>Only these files</b> at the bottom of the same page.
+            </p>
+            <p>
+              Hooks you set up in Claude Code don’t run for a bot while it has an
+              <b>Ask first</b> rule for programs, the web or a connected tool. A new
+              <b>Ask first</b> rule for any of those applies from the bot’s next run.
             </p>
             <p>
               On an iPhone you can answer these cards. To see or change what a bot asks about first,
               use Clawtrate on a computer.
+            </p>
+          </section>
+          <section class="sec" id="always-allowed" aria-labelledby="always-allowed-title">
+            <h3 id="always-allowed-title">
+              See what a bot may do without asking<a
+                class="mark"
+                href="#always-allowed"
+                aria-label="Link to See what a bot may do without asking"
+                >#</a
+              >
+            </h3>
+            <p>
+              Open <b>Settings</b> → <b>Allowed without asking</b>. Under each bot, the page lists
+              what you set to <b>Always allow</b>, and its Mac if the bot may use it without asking.
+              Choose <b>Remove</b> beside an item, and the bot asks again next time.
+            </p>
+            <p>
+              A bot with <b>Ask before changes</b> off doesn’t ask before changes, whatever is on
+              its list. The page names those bots at the end.
+            </p>
+            <p>
+              Older versions of Clawtrate left <b>Always allow</b> choices to Claude Code, which
+              kept them in the bot’s folder. They appear under the same bot, below “Kept by Claude
+              Code in Otto’s folder, from an older Clawtrate or written there by hand.” Each has its
+              own <b>Remove</b>. When you remove one, the change applies from the bot’s next run.
+            </p>
+            <p>
+              If Clawtrate can’t show everything Claude Code kept, it says “Claude Code may also
+              keep things you always allowed Otto in an older Clawtrate. They aren’t listed here.”
             </p>
           </section>
           <section class="sec" id="weekly-limit" aria-labelledby="weekly-limit-title">
