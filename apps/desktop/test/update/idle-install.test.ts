@@ -341,9 +341,15 @@ describe("#4317: what the install needs", () => {
     const marker = join(dir.path, "closed-for-update");
     closedForUpdate(marker, true, NOW);
     expect(cameBackClosed(marker, NOW + 30_000)).toBe("dock");
-    // As a version from before kept it, which had no Dock icon with no window.
-    writeFileSync(marker, String(NOW));
-    expect(cameBackClosed(marker, NOW + 30_000)).toBe("menu bar");
+  });
+
+  it("#5137: what a version from before the fix kept is no closed window", () => {
+    const marker = join(dir.path, "closed-for-update");
+    for (const kept of [`${NOW} dock`, String(NOW)]) {
+      writeFileSync(marker, kept);
+      expect(cameBackClosed(marker, NOW + 30_000)).toBeNull();
+      expect(existsSync(marker)).toBe(false);
+    }
   });
 });
 

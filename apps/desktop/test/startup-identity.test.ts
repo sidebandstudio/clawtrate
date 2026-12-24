@@ -2191,6 +2191,33 @@ describe("quitting with bots on this Mac", () => {
     expect(quit()).toBe(false);
   });
 
+  it.each([
+    ["an engine that is down already", false],
+    ["its own engine at work", true],
+  ])("#5123: with %s, a restart to update ends the app and asks nothing", async (_, working) => {
+    recorded.tasks = { a: [open] };
+    const stopped = Promise.withResolvers<void>();
+    if (working) recorded.engineStop = stopped.promise;
+    const window = await startWith("darwin", []);
+    // As Electron's updater does it on a Mac: the windows close, it says so again, and only then
+    // macOS ends the app.
+    emit("before-quit-for-update");
+    window.close();
+    expect(window.closed).toBe(true);
+    emit("before-quit-for-update");
+    expect(recorded.quits).toBe(0);
+    expect(quit()).toBe(true);
+    await vi.waitFor(() => expect(recorded.runtimeUse).toContain("engine.stop"));
+    if (working) {
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(recorded.quits).toBe(0);
+      stopped.resolve();
+    }
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(quit()).toBe(false);
+    expect(recorded.ask).not.toHaveBeenCalled();
+  });
+
   it("F-749: shutdown or logout never waits for an answer", async () => {
     recorded.tasks = { a: [open] };
     await startWith("darwin", []);
@@ -2512,9 +2539,19 @@ describe("#4760: the window the person closes on a Mac is put away", () => {
     const window = await shown();
     window.close();
     emit("before-quit-for-update");
-    expect(readFileSync(join(dataDir, "closed-for-update"), "utf8")).toMatch(/^\d+ dock$/);
+    expect(readFileSync(join(dataDir, "closed-for-update"), "utf8")).toMatch(/^closed \d+ dock$/);
     window.close();
     expect(window.closed).toBe(true);
+  });
+
+  it("#5137: a restart to update with the window open brings the window back", async () => {
+    const window = await shown();
+    emit("before-quit-for-update");
+    window.close();
+    expect(window.closed).toBe(true);
+    // Electron says it a second time, after the window has closed.
+    emit("before-quit-for-update");
+    expect(existsSync(join(dataDir, "closed-for-update"))).toBe(false);
   });
 
   it("#4760: Quit with the window put away quits, and closes it", async () => {
