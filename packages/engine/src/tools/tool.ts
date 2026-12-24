@@ -3,6 +3,7 @@ import type { RequestAnswer } from "@clawtrate/agents";
 import type { z } from "zod";
 import type { AgentWork } from "../agents/setup.ts";
 import type { AskedUpdates } from "../asked-update.ts";
+import type { OwnSkills } from "../bots/own-skills.ts";
 import { readBotBytes } from "../bots/index.ts";
 import type { AppRequests } from "../app-settings.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
@@ -53,6 +54,8 @@ export interface ToolContext {
   readonly devices?: PairedDevices | undefined;
   /** The engine's own update (#3873); absent where it has none to make. */
   readonly updates?: AskedUpdates;
+  /** The skills in the bots' own folders here; absent before the engine has opened its library. */
+  readonly skills?: OwnSkills | undefined;
   /** What a sentence calls the engine's computer now (`computerNames`), if known. */
   computerName?(): string | undefined;
   /** How T3 Code is reached on the engine's computer (#49); absent where the engine reaches none. */

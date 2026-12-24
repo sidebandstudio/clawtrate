@@ -80,6 +80,7 @@ import { installAgent } from "./install-agent.ts";
 import { DEVICE_TOOLS, listDevices } from "./devices.ts";
 import { checkForUpdate, UPDATE_TOOLS } from "./update-clawtrate.ts";
 import type { AskedUpdates } from "../asked-update.ts";
+import type { OwnSkills } from "../bots/own-skills.ts";
 import type { PairedDevices } from "../device-changes.ts";
 import { renameBot } from "./rename-bot.ts";
 import { keepChanges, lookAt } from "../bots/changes.ts";
@@ -97,6 +98,7 @@ import { startTask } from "./start-task.ts";
 import { createTurnSignIns, signInAgent } from "./sign-in.ts";
 import { listComputers } from "./computers.ts";
 import { COMPUTERS_TOOLS } from "./remove-computer.ts";
+import { removeOwnSkill } from "./remove-skill.ts";
 import { T3_CODE_CHANGES, T3_CODE_TOOLS, type T3CodeReach } from "./t3code.ts";
 import type { AppRequests } from "../app-settings.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
@@ -157,6 +159,7 @@ export const TOOLS: readonly Tool[] = [
   setJob,
   setInstructions,
   setAsking,
+  removeOwnSkill,
   ...RUN_SETTING_TOOLS,
   ...ACCESS_TOOLS,
   ...SETTINGS_TOOLS,
@@ -174,8 +177,9 @@ export const TOOLS: readonly Tool[] = [
 /**
  * A session on another machine: only its own model, none of this engine's subscriptions or
  * sign-ins, no make_bot, copy_bot or delete_bot, whose bots are this engine's own, nothing of the bot
- * teams, whose list names every bot and its job, and its own memory without the person's profile.
- * `send_file` only where that machine offers a file (`TOOLS_SENDING`).
+ * teams, whose list names every bot and its job, no remove_skill, which can't reach its folder
+ * there (`botFile`), and its own memory without the person's profile. `send_file` only where that
+ * machine offers a file (`TOOLS_SENDING`).
  */
 const TOOLS_ELSEWHERE: readonly Tool[] = [
   ...TOOLS.filter(
@@ -186,6 +190,7 @@ const TOOLS_ELSEWHERE: readonly Tool[] = [
       tool !== sendFile &&
       tool !== installAgent &&
       tool !== signInAgent &&
+      tool !== removeOwnSkill &&
       !SETTING_CHANGE_TOOLS.includes(tool) &&
       !ASKED_BOT_TOOLS.includes(tool) &&
       !(DEVICE_TOOLS as readonly Tool[]).includes(tool) &&
@@ -252,6 +257,7 @@ export const MANAGING: ReadonlySet<Tool> = new Set([
   setJob,
   setInstructions,
   setAsking,
+  removeOwnSkill,
   setMacAccess,
   setMacLevel,
   ...RUN_SETTING_TOOLS,
@@ -310,6 +316,8 @@ export interface ToolEndpointOptions {
   devices?: () => PairedDevices | undefined;
   /** The engine's own update, for its tools. */
   updates?: AskedUpdates;
+  /** The bots' own skills, once the engine's library is open. */
+  skills?: () => OwnSkills | undefined;
   /** How T3 Code is reached on this computer, for its tools; absent, they aren't offered (#49). */
   t3Code?: T3CodeReach;
   botsRoot: string;
@@ -654,6 +662,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ...(options.appSettings === undefined ? {} : { appSettings: options.appSettings }),
     ...(options.devices === undefined ? {} : { devices: options.devices() }),
     ...(options.updates === undefined ? {} : { updates: options.updates }),
+    ...(options.skills === undefined ? {} : { skills: options.skills() }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),
     ...(grant.work && { work: true }),

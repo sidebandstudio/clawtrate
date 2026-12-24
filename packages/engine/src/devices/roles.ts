@@ -192,6 +192,7 @@ export function roleRefusal(
   if (IMPORT_KINDS.has(kind)) return OWNER_DOES;
   // What a bot adds, or changes of the owner's settings, is the original owner's to ask for and
   // allow, so its Undo is theirs too.
+  // (That of what a bot did to its own skill is judged as `bot.skill.undo`: the server's `judgedAs`.)
   // So is a routine that is nobody's, which runs with their accounts once it is theirs.
   if (kind === "subscription.add.undo" || kind === "setting.undo" || kind === "checkin.claim")
     return OWNER_DOES;

@@ -165,7 +165,7 @@ export function keepBefore(
 }
 
 /** Who a change is from: a client's connection, or the words of the turn it was made in. */
-type By =
+export type By =
   | { from: From | undefined }
   | { turnId: string | undefined; beside?: string[]; found?: true };
 

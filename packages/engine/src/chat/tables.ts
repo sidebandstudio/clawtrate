@@ -57,6 +57,7 @@ export const ENGINE_INSIDE = [
   "remember",
   "remove_computer",
   "remove_device",
+  "remove_skill",
   "remove_routine",
   "remove_subscription",
   "rename_bot",

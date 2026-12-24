@@ -528,6 +528,11 @@ export interface TurnRunner {
    */
   reopen(botId: string): void;
   /**
+   * Has the bot's running turns take its skill `name`, which was moved out of its skills or back into
+   * them, as it is now: none of them made or changed what the move did.
+   */
+  skillMoved(botId: string, name: string): void;
+  /**
    * What the bot gets when its next turn starts in the task, built as a turn builds it, with the
    * setup it runs on: the text its session opens with, in parts, and the note ahead of the turn's
    * message. Starts nothing and records nothing. Undefined when the task or its bot is gone.
@@ -3385,6 +3390,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     closeBot,
     reopen(botId) {
       outdatings.set(botId, (outdatings.get(botId) ?? 0) + 1);
+    },
+    skillMoved(botId, name) {
+      const turns = [...active.values()].filter((turn) => turn.skillsBefore?.botId === botId);
+      if (turns.length === 0) return;
+      const seen = readSkills(botId);
+      // Not known now: then no turn says anything of it.
+      const now = seen === undefined ? null : seen.get(name);
+      for (const turn of turns) {
+        const skills = new Map(turn.skillsBefore!.skills);
+        if (now === undefined) skills.delete(name);
+        else skills.set(name, now);
+        turn.skillsBefore = { botId, skills };
+      }
     },
     async preview(taskId, title, profile = true) {
       const { task: found, messages } = record.snapshot(taskId);

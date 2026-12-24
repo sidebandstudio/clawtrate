@@ -78,6 +78,7 @@ import { ACCESS_TOOLS } from "../src/tools/access-settings.ts";
 import { SETTING_CHANGE_TOOLS } from "../src/tools/change-setting.ts";
 import { DEVICE_TOOLS } from "../src/tools/devices.ts";
 import { installAgent } from "../src/tools/install-agent.ts";
+import { removeOwnSkill } from "../src/tools/remove-skill.ts";
 import { UPDATE_TOOLS } from "../src/tools/update-clawtrate.ts";
 import { DECLINED } from "../src/tools/asking.ts";
 import { PROGRESS_MS } from "../src/tools/server.ts";
@@ -820,6 +821,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       ...DEVICE_TOOLS,
       ...UPDATE_TOOLS,
       installAgent,
+      removeOwnSkill,
     ]) {
       expect(JSON.stringify(tools), name).not.toContain(name);
       expect(instructions, name).not.toContain(name);
