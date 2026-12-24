@@ -465,7 +465,8 @@ export interface ChatHere {
 // `chatFilePath(linkId)` hands one over, with its name in `x-clawtrate-name`, percent-encoded, and
 // its size in `x-clawtrate-size`. For Slack it answers `ChatFileHandedOver`, whose id a `files`
 // send then posts. Discord takes a file only with its post, so there the request is the send:
-// `x-clawtrate-send` holds a `ChatFileSend` as JSON, and the answer is a `ChatSendOutcome`.
+// `x-clawtrate-send` holds a `ChatFileSend` as JSON, and the answer is a `ChatSendOutcome`. Its
+// `eventId` counts as that of any other send, also for a question that was given up.
 
 export const chatFilePath = (linkId: string, fileId?: string): string =>
   fileId === undefined ? `/file/${linkId}` : `/file/${linkId}/${fileId}`;
@@ -491,7 +492,7 @@ export const chatFileText = (given: {
 export interface ChatFileHandedOver {
   id: string;
 }
-export type ChatFileSend = Pick<ChatSend, "sendId" | "at" | "threadId" | "reply">;
+export type ChatFileSend = Pick<ChatSend, "sendId" | "at" | "threadId" | "eventId" | "reply">;
 
 // --- What the engine wants posted --------------------------------------------------------------
 

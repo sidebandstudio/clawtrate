@@ -321,11 +321,8 @@ describe("one command at Discord", () => {
     const question = async () => {
       const { threadId, reply } = await ask();
       await send(threadId, ANSWER, reply);
-      const given = {
-        name: "plan.pdf",
-        size: "5",
-        send: JSON.stringify({ sendId: world.sendId(), at: world.now(), threadId, reply }),
-      };
+      const named = { sendId: world.sendId(), at: world.now(), threadId, eventId: asked(), reply };
+      const given = { name: "plan.pdf", size: "5", send: JSON.stringify(named) };
       const file = await world.file(own, "POST", chatFilePath("link-1"), given, "hello");
       expect(await file.json()).toEqual({ outcome: "posted" });
       await send(threadId, DONE, reply);

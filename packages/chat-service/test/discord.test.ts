@@ -372,6 +372,25 @@ describe("Discord", () => {
     expect(world.host.everything() + world.lines.join()).not.toContain("plan.pdf");
   });
 
+  it("#5375: a file of a question they read won't run isn't posted, and that line stays", async () => {
+    const engine = await world.engine({ got: () => null }, own);
+    await shared(engine);
+    await world.post(ask("send it"));
+    const { eventId, threadId } = await engine.seen("event");
+    await vi.waitFor(() => expect(answers()).toHaveLength(1), { timeout: 5_000 });
+    expect(answers()[0]!.body.content).toBe(LINES.unreachable(FACE.name));
+    const at = world.now();
+    const given = {
+      name: "plan.pdf",
+      size: "5",
+      send: JSON.stringify({ sendId: "send-1", at, threadId, eventId, reply: TOKEN }),
+    };
+    const sent = await world.file(own, "POST", chatFilePath("link-1"), given, "hello");
+    expect(await sent.json()).toEqual({ outcome: "failed", why: "too-late" });
+    expect(answers()).toHaveLength(1);
+    expect(world.discord.files).toEqual([]);
+  });
+
   it("#4187: an answer takes the place of 'thinking' also after the service restarted", async () => {
     const engine = await world.engine({}, own);
     await link(engine);

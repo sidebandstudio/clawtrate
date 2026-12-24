@@ -100,6 +100,17 @@ it("#4187: at Discord each file is a post of its own, by the address of its comm
   expect(service.texts()).toEqual(["Here it is."]);
 });
 
+it("#5375: at Discord a file names the question it answers", async () => {
+  const { at, linkId, service } = await handing(
+    { "plan.txt": "Nine boats." },
+    DISCORD_DIRECT.placeId,
+  );
+  const asked = at.interaction();
+  service.deliver(linkId, { ...asked, text: "Is the light on?" });
+  await soon(() => expect(service.handed).toHaveLength(1));
+  expect(service.handed[0]!.send!.eventId).toBe(asked.eventId);
+});
+
 it("#4187: a file too large for the place is named, and the rest still goes", async () => {
   const { engine, linkId, service } = await handing({
     "film.mov": 40 * 1024 * 1024,
