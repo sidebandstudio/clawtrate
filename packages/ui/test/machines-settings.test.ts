@@ -755,6 +755,8 @@ describe("#3973: several computers over SSH", () => {
       [undefined, null],
       [undefined, null],
     ]);
+    // Their bots don't stop with this app, as this computer's do.
+    expect(hereOffOf(ssh[0]!, state.connection)).toBe("Bots here work while box-01 is awake");
     expect(ssh.slice(2).every((row) => row.target !== undefined && row.how === "ssh")).toBe(true);
     // The second's session there ended: it reads Offline.
     expect(ssh.map((row) => row.state)).toEqual(
