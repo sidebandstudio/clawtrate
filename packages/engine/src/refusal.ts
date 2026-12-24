@@ -66,15 +66,26 @@ export type RefusalReason =
   | "no-copy"
   /** `update --back`: the version kept reads only an older record than the update left. */
   | "record-newer"
+  /** `update`: the disk filled up while the new version was downloaded or put in place. */
+  | "disk-full"
+  /** `update`: an error that is no file's or folder's. */
+  | "unexpected"
   /** Anything else. */
   | "failed";
 
 export class Refusal extends Error {
   readonly reason: RefusalReason;
-  constructor(message: string, reason: RefusalReason, options?: ErrorOptions) {
+  /** With `no-room`: how many bytes more have to be free. */
+  readonly missing: number | undefined;
+  constructor(
+    message: string,
+    reason: RefusalReason,
+    options?: ErrorOptions & { missing?: number },
+  ) {
     super(message, options);
     this.name = "Refusal";
     this.reason = reason;
+    this.missing = options?.missing;
   }
 }
 
@@ -86,5 +97,7 @@ export const refusalOf = (error: unknown): RefusalReason => {
 };
 
 /** What `--json` prints for a refusal: one line of JSON. */
-export const refusalJson = (error: unknown): string =>
-  `${JSON.stringify({ refused: refusalOf(error) })}\n`;
+export const refusalJson = (error: unknown): string => {
+  const missing = error instanceof Refusal ? error.missing : undefined;
+  return `${JSON.stringify({ refused: refusalOf(error), missing })}\n`;
+};

@@ -45,6 +45,7 @@ import { createGunzip } from "node:zlib";
 import type { ControlAnswer } from "./control.ts";
 import {
   freeBytes,
+  isFull,
   latestAside,
   latestCopy,
   removeCopies,
@@ -217,6 +218,8 @@ type UpdateRefusal = Extract<
   | "no-copy"
   | "record-newer"
   | "usage"
+  | "disk-full"
+  | "unexpected"
   | "failed"
 >;
 
@@ -240,11 +243,23 @@ const LINES: Readonly<Record<UpdateRefusal, string>> = {
   "record-newer":
     "The version kept from before can't open the engine's record as the update left it; nothing is changed.",
   usage: "Use: clawtrate-engine update [--now | --back | --check] [--json]",
+  "disk-full":
+    "There is not enough free space on this computer for the update. Make some room, then run this again.",
+  unexpected: "Something went wrong, and the update was not finished. Run this again in a minute.",
   failed:
     "The update could not be finished: a file or folder of the engine's could not be changed.",
 };
 
 const refuse = (reason: UpdateRefusal, line = LINES[reason]): Refusal => new Refusal(line, reason);
+
+/** What an error of the computer's own says: a full disk, a file or folder, or something else. */
+const refusalFor = (error: unknown): Refusal => {
+  if (error instanceof Refusal) return error;
+  if (isFull(error)) return refuse("disk-full");
+  const { syscall } = (error ?? {}) as { syscall?: unknown };
+  const ofAFile = typeof syscall === "string" && !syscall.startsWith("spawn");
+  return refuse(ofAFile ? "failed" : "unexpected");
+};
 
 /** The lock a run holds in `<root>`: a file made only if none is there, holding the run's pid. */
 export const UPDATE_LOCK = ".update.lock";
@@ -683,10 +698,11 @@ async function download(
   try {
     size = await fetchBounded(fetch, release.url, release.size, deadline, (piece) => {
       hash.update(piece);
+      switchSeam.beforeWrite?.(file);
       for (let at = 0; at < piece.byteLength;) at += writeSync(fd, piece, at);
     });
-  } catch {
-    throw refuse("bad-download");
+  } catch (error) {
+    throw refuse(isFull(error) ? "disk-full" : "bad-download");
   } finally {
     closeSync(fd);
   }
@@ -914,9 +930,10 @@ export function unpackedMatches(into: string, entries: readonly TarEntry[]): boo
 }
 
 /**
- * Unpacks `archive` into `temp` and gives the package's folder there, or refuses `bad-package`. The
- * folder it unpacks into and the package's folder, which becomes the version's, are closed (0700),
- * as an install over SSH makes them.
+ * Unpacks `archive` into `temp` and gives the package's folder there, or refuses `bad-package`, or
+ * `disk-full`. `tar` says only that it failed: that is a full disk when less was free before it than
+ * the archive holds, and the package's fault otherwise. The folder it unpacks into and the package's
+ * folder, which becomes the version's, are closed (0700), as an install over SSH makes them.
  */
 async function unpack(
   run: UpdateRun,
@@ -924,12 +941,18 @@ async function unpack(
   temp: string,
   top: string,
   deadline: number,
+  free: FreeBytes,
 ): Promise<string> {
   const tar = join(temp, "package.tar");
   let size = 0;
   const bounded = new Transform({
     transform(piece: Buffer, _encoding, done) {
       size += piece.length;
+      try {
+        switchSeam.beforeWrite?.(tar);
+      } catch (error) {
+        return done(error as Error);
+      }
       done(size > MAX_UNPACKED_BYTES ? new Error("Too large.") : null, piece);
     },
   });
@@ -942,12 +965,18 @@ async function unpack(
       createWriteStream(tar, { flags: "wx", mode: 0o600 }),
     );
     entries = listTar(tar);
-  } catch {
-    throw refuse("bad-package");
+  } catch (error) {
+    throw refuse(isFull(error) ? "disk-full" : "bad-package");
   }
   if (!entriesStayIn(entries, top)) throw refuse("bad-package");
   const into = join(temp, "unpacked");
   mkdirSync(into, { mode: 0o700 });
+  let fits = true;
+  try {
+    fits = free(temp) >= size;
+  } catch {
+    // The system does not say.
+  }
   const ran = await run(["tar", "-x", "-f", tar, "-C", into], { deadline, env: SYSTEM_ENV });
   let matches = false;
   try {
@@ -955,7 +984,7 @@ async function unpack(
   } catch {
     // A folder in it that can't be read.
   }
-  if (!matches) throw refuse("bad-package");
+  if (!matches) throw refuse(fits ? "bad-package" : "disk-full");
   const folder = join(into, top);
   chmodSync(folder, 0o700);
   return folder;
@@ -1101,11 +1130,13 @@ function tidy(root: string): void {
 
 /**
  * Points where a test acts in a run: between the two link changes that send an engine back, where
- * it stops the run; and just before the run takes the install lock at its start.
+ * it stops the run; just before the run takes the install lock at its start; and before each write
+ * of the package to `file`, where it stands in for a full disk.
  */
 export const switchSeam: {
   betweenLinks?: (() => void) | undefined;
   beforeInstallLock?: (() => void) | undefined;
+  beforeWrite?: ((file: string) => void) | undefined;
 } = {};
 
 /** What the link `previous` names, or undefined when there is none. */
@@ -1310,7 +1341,7 @@ async function switchWith(
       // Left as it is: `current` is what decides.
     }
     if (pending !== undefined) endSwitch(pending);
-    throw refuse("failed");
+    throw refusalFor(error);
   }
   if (service === undefined || pending === undefined) return { running: false };
   if (!migrates) {
@@ -1701,8 +1732,8 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
     if (values.back === true) await goBack(options, root, waits, say, answer);
     else await update(options, root, waits, say, answer, values.home, values.now === true);
   } catch (error) {
-    // An error of the computer's own may name a path the feed gave: only the fixed sentence is said.
-    throw error instanceof Refusal ? error : refuse("failed");
+    // An error of the computer's own may name a path the feed gave: only a fixed sentence is said.
+    throw refusalFor(error);
   } finally {
     try {
       letGo?.();
@@ -1792,7 +1823,8 @@ async function update(
     await download(fetch, release, archive, waits.download);
     say(`Downloaded ${to}.`);
     const top = `clawtrate-engine-${to}-${system}`;
-    const folder = await unpack(options.run, archive, temp, top, waits.unpack);
+    const free = options.free ?? freeBytes;
+    const folder = await unpack(options.run, archive, temp, top, waits.unpack, free);
     if (mac && options.team !== undefined) {
       await checkTeam(options.run, join(folder, "lib", "node"), options.team, waits.codesign);
     }
@@ -1803,12 +1835,13 @@ async function update(
     const service = serviceFor(options, root, home);
     if (migrates && service !== undefined) {
       // Before anything stops: the engine still runs, and answers the app that asked.
-      const room = roomFor(service.home, options.free ?? freeBytes);
+      const room = roomFor(service.home, free);
       if (room.free < room.needed) {
         const mb = (bytes: number) => `${Math.ceil(bytes / (1024 * 1024))} MB`;
-        throw refuse(
-          "no-room",
+        throw new Refusal(
           `${to} changes the engine's record, and there is not room to keep a copy of it first: ${mb(room.needed)} needed, ${mb(room.free)} free. Nothing is changed.`,
+          "no-room",
+          { missing: room.needed - room.free },
         );
       }
     }
