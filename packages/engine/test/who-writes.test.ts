@@ -408,6 +408,7 @@ const WRITES_NOT = [
   ...["message.react", "request.answer", "request.skip", "botTeam.stop"],
   // A chat's own name, place and model.
   ...["task.rename", "task.name.again", "task.pin", "task.mark", "task.unseen", "task.archive"],
+  ...["task.present"],
   ...["task.restore", "task.delete", "task.model.set"],
   // A file on from its first piece, by the person who began it.
   ...["file.put.piece", "file.put.end", "file.keep", "file.drop"],
@@ -511,6 +512,7 @@ describe("#3617: a device nobody marked, with a team", () => {
       "queued.send-now",
       "queued.take-back",
       "request.answer",
+      "task.present",
       "task.unseen",
       "tunnel.look",
       "turn.stop",

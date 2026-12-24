@@ -2293,6 +2293,7 @@ describe("#3617: what each role may ask for", () => {
       "t3code.look",
       "connection.understands",
       "task.unseen",
+      "task.present",
       "agents.look",
       "device.push.set",
       "device.push.clear",

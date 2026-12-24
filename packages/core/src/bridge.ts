@@ -2448,6 +2448,11 @@ export type ClawtrateBridge = {
    */
   haptic?(kind: HapticKind): void;
   /**
+   * Which task's chat is on screen, null for none, for the host to know whether somebody is at it
+   * (#5276). The desktop host on a Mac; absent everywhere else.
+   */
+  chatOnScreen?(key: string | null): void;
+  /**
    * The Mac's thermal state, now and as it changes (#3353): a moving wallpaper holds while it is
    * serious or critical. Absent where the host has none to give: the web preview and the iPhone app.
    */
@@ -6246,6 +6251,12 @@ export type BridgeSession = {
    * unread, until it is back. A session that can't say so leaves it as it is.
    */
   away?(on: boolean): void;
+  /**
+   * Somebody is at the chat of this open task, or, with null, at none (#5276): the same person's
+   * phones aren't told of its answer meanwhile. The host says it again while it is so. A session
+   * that can't say so leaves the phones as they are.
+   */
+  present?(key: string | null): void;
   dispose(): void;
 };
 

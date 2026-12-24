@@ -40,6 +40,12 @@ const stand = (page: Page) =>
     return host ? { shownBot: host.shownBot } : null;
   });
 
+/** The chat the page last told the host is on screen. */
+const chatOnScreen = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { clawtrateChatOnScreen(): string | null }).clawtrateChatOnScreen(),
+  );
+
 /** A task's session id, as the fixture's state has it. */
 const sessionOf = (page: Page, botId: string, key: string) =>
   page.evaluate(
@@ -134,6 +140,70 @@ test.describe("what the host is told and what a notification opens", () => {
     await page.keyboard.press("Escape");
     await expect(settingsPage(page)).toHaveCount(0);
     await expect.poll(async () => (await stand(page))?.shownBot).toBe("otto");
+  });
+
+  test("#5276: the host is told which chat is on screen, and none while Settings covers it", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&notify=on`);
+    const chat = () => chatOnScreen(page);
+    await expect.poll(chat).toMatch(/^agent:otto:/);
+    const shown = await chat();
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settingsPage(page).first()).toBeVisible();
+    await expect.poll(chat).toBeNull();
+    await page.keyboard.press("Escape");
+    await expect.poll(chat).toBe(shown);
+  });
+
+  test("#5276: a chat behind a file in the whole window, a dialog, a picture or the Work pane isn't on screen", async ({
+    page,
+  }) => {
+    const chat = () => chatOnScreen(page);
+    const DISK = "agent:otto:disk-space";
+    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&notify=on`);
+    await expect.poll(chat).toBe(DISK);
+    // A file beside the chat leaves it in sight; in the whole window it covers it.
+    const row = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("disk-report.md", { exact: true }) })
+      .locator(".bot-file-open");
+    await row.click();
+    await expect(page.getByTestId("artifact-reader")).toHaveAttribute("data-state", "content");
+    expect(await chat()).toBe(DISK);
+    await page.getByTestId("artifact-wide").click();
+    await expect(page.locator("[data-covers-window]")).toHaveCount(1);
+    await expect.poll(chat).toBeNull();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-covers-window]")).toHaveCount(0);
+    await expect.poll(chat).toBe(DISK);
+
+    await page.keyboard.press("ControlOrMeta+k");
+    await expect(page.locator("dialog[open]")).toHaveCount(1);
+    await expect.poll(chat).toBeNull();
+    await page.keyboard.press("Escape");
+    await expect.poll(chat).toBe(DISK);
+
+    // The pane beside the chat, then over it once the window is too narrow for both.
+    await page.setViewportSize({ width: 900, height: 900 });
+    await expect(page.getByRole("dialog", { name: "Work" })).toBeVisible();
+    await expect.poll(chat).toBeNull();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect.poll(chat).toBe(DISK);
+
+    // A picture opened larger, over the whole window.
+    await openFixture(page, `scene=artifact-diagram&${OTTO_DISK}&panel=closed`);
+    await page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("deploy-report.md", { exact: true }) })
+      .locator(".bot-file-open")
+      .click();
+    await expect.poll(chat).toBe(DISK);
+    await page.getByTestId("artifact-reader").locator(".md-diagram img").first().click();
+    await expect(page.getByTestId("picture-viewer")).toBeVisible();
+    await expect.poll(chat).toBeNull();
+    await page.keyboard.press("Escape");
+    await expect.poll(chat).toBe(DISK);
   });
 
   test("F-207: choosing a notification opens that very task, only on the gateway it came from", async ({

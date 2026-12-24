@@ -307,6 +307,25 @@ describe("a chat held open out of sight", () => {
     expect(back.unread).not.toBe(true);
   });
 
+  it("#5276: a window says somebody is at a chat only of one it has open as its own, and that nobody is once it closes", async () => {
+    const { address } = await engine([[]]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await until(me.client, (state) =>
+      state.tasksByBot[botId]?.find((task) => task.isMain),
+    );
+    const said = vi.spyOn(me.client, "present");
+    me.session.present!(key);
+    await me.apply({ type: "openSession", key, preview: true });
+    me.session.present!(key);
+    expect(said).not.toHaveBeenCalled();
+    await me.apply({ type: "openSession", key });
+    me.session.present!(key);
+    me.session.dispose();
+    me.session.present!(key);
+    expect(said.mock.calls).toEqual([[key], [null]]);
+  });
+
   it("#4268: a held chat the window opens as its own counts as read, as an open one does (the control)", async () => {
     const shown = await answered(async (me, key) => {
       await me.apply({ type: "openSession", key, preview: true });
