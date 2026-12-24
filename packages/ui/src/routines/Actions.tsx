@@ -151,8 +151,9 @@ export function useRoutineActions(
     [bridge, announce, tell, listedOn, gatewayId, target, connectedAt],
   );
 
+  /** Whether the run started. */
   const runNow = useCallback(
-    async (routine: Routine, pastWeek = false) => {
+    async (routine: Routine, pastWeek = false): Promise<boolean> => {
       putRun(routine.id, { status: "starting" });
       let result: RoutineRunNow;
       try {
@@ -170,7 +171,7 @@ export function useRoutineActions(
         putRun(routine.id, null);
         queued.current.add(routine.id);
         announce(`Queued ${routine.name}`);
-        return;
+        return true;
       }
       putRun(
         routine.id,
@@ -191,6 +192,7 @@ export function useRoutineActions(
           setTimeout(() => putRun(routine.id, null), 4000),
         );
       }
+      return false;
     },
     [bridge, announce, listedOn, gatewayId, target, connectedAt],
   );

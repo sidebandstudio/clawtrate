@@ -1473,7 +1473,7 @@ const TranscriptView = memo(function TranscriptView({
           ) : item.handedTo && !item.team ? (
             <HandedCard item={item} handed={item.handedTo} />
           ) : item.missedRun ? (
-            <MissedRunLine line={item.missedRun} />
+            <MissedRunLine line={item.missedRun} announce={onAnnounce} />
           ) : item.runsUsed !== undefined ? (
             <RunsUsedLine
               botId={bot.id}

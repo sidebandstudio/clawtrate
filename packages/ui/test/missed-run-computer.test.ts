@@ -75,7 +75,7 @@ it.each([
             children: createElement(OpenTaskContext.Provider, {
               value: () => {},
               children: [
-                createElement(MissedRunLine, { key: "line", line } as never),
+                createElement(MissedRunLine, { key: "line", line, announce: () => {} } as never),
                 createElement(BriefReply, { key: "brief", brief, sentAt: null }),
               ],
             }),
