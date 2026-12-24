@@ -7,7 +7,7 @@ export const NOTIFICATIONS_PAGE_WORDS = {
   from: "From",
   until: "Until",
   /** The iPhone's: it sends nothing of its own when its quiet hours end, so it promises nothing then. */
-  phoneQuietLine: "What needs you waits in Clawtrate until then.",
+  phoneQuietLine: "Pauses notifications during these hours. What needs you waits in Clawtrate.",
   iphone: "Your iPhone",
   iphoneRow: "Phone notifications",
   iphoneLine: "Set on the iPhone, in Clawtrate's Settings.",

@@ -3006,7 +3006,7 @@ describe("F-206: Notifications in iPhone Settings", () => {
     expect(nameOf(quiet())).toBe("Quiet hours");
     expect(quiet().props.isOn).toBe(false);
     expect(textOf(host(renderer, "quiet-hours-line")[0]!)).toBe(
-      "What needs you waits in Clawtrate until then.",
+      "Pauses notifications during these hours. What needs you waits in Clawtrate.",
     );
     expect([time("from"), time("to")]).toEqual([undefined, undefined]);
 
