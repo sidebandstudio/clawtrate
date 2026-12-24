@@ -28,6 +28,7 @@ export const ENGINE_HELP_STATES = [
   "folder",
   "model",
   "away",
+  "two-computers",
   "there-signed-out",
   "elsewhere",
   "space",
@@ -98,6 +99,7 @@ function botAnswer(subject: HelpSubject, state: EngineHelpState | null): HelpAns
         ...(turn && { turn: { ...turn.turn, failureKind: "model-refused" as const } }),
       };
     case "away":
+    case "two-computers":
       return {
         agents: [there],
         bot: { ...bot, elsewhere: true, computer: { name: LAPTOP, connected: false } },
@@ -158,7 +160,10 @@ export function engineHelp(
               : botAnswer(subject, asked),
             viewer,
             bot && (asked === "folder" ? { ...bot, missingFolder: MISSING_FOLDER } : bot),
-            chatsOwnModel(state, subject?.botId, subject?.run?.key),
+            {
+              chatsModel: chatsOwnModel(state, subject?.botId, subject?.run?.key),
+              twoConnected: asked === "two-computers",
+            },
           );
   return {
     status: "ready",

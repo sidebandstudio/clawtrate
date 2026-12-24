@@ -504,9 +504,15 @@ div.other-added p {
     display: inline;
   }
 
-  /* Under this Mac's background side's long line, the state starts a line of its own. */
+  /* Under this Mac's background side's long line, and where it is a sentence, the state starts a
+     line of its own. */
   .mh-sub.mh-sub-own {
     display: block;
+  }
+
+  /* There a sentence wraps in full. */
+  [data-machine="work"] .mh-sub-own > .mh-sub-word {
+    white-space: normal;
   }
 
   .mh-stop {

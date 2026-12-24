@@ -1,8 +1,8 @@
 // Settings › Computers: the computers that joined the engine in use to run its bots, as its shell
-// carries them (`workMachines`). Each row names the bots that work there and says Connected, or
-// when the engine last heard from it; its page lists those bots and ends in Remove, whose sheet says
-// which bots need a subscription chosen on the engine's computer. Add a computer makes the code
-// another computer joins with.
+// carries them (`workMachines`). Each row names the bots that work there and says Connected, when
+// the engine last heard from it, or that two computers have connected as it; its page lists those
+// bots and ends in Remove, whose sheet says which bots need a subscription chosen on the engine's
+// computer. Add a computer makes the code another computer joins with.
 import type { WorkCode, WorkMachine } from "@clawtrate/core";
 import { useState } from "react";
 import { runsComputer } from "../access.ts";
@@ -22,9 +22,11 @@ import { lastSeen } from "./PairedDevices.tsx";
 
 /** What the row's end, and its grey line at phone width, say of it. */
 export const workState = (machine: WorkMachine): { tone?: "ok"; word: string } =>
-  machine.connected
-    ? { tone: "ok", word: W.connectedWord }
-    : { word: lastSeen(machine.lastSeenAt) };
+  machine.twoConnected
+    ? { word: `${W.twoConnected(machine.name)}.` }
+    : machine.connected
+      ? { tone: "ok", word: W.connectedWord }
+      : { word: lastSeen(machine.lastSeenAt) };
 
 /** The bots that work on `machine`, in the app's order. */
 function useBotsOn(machine: WorkMachine) {
@@ -57,10 +59,10 @@ export function WorkRow({ machine, onOpen }: { machine: WorkMachine; onOpen: () 
         <span className="settings-card-title">{machine.name}</span>
         <small>
           {bots && W.workHere(names)}
-          <span className="mh-sub">
+          <span className={machine.twoConnected ? "mh-sub mh-sub-own" : "mh-sub"}>
             {bots && " "}
             <span className="mh-sub-word">
-              {bots && "· "}
+              {bots && !machine.twoConnected && "· "}
               <span className="settings-card-dot" data-tone={state.tone} aria-hidden="true" />
               {state.word}
             </span>
@@ -91,7 +93,14 @@ export function WorkPage({
     <div className="settings-cards mh-cards" data-testid="work-machine-page">
       <div className="facts settings-card">
         <div className="settings-card-row">
-          {machine.connected ? (
+          {machine.twoConnected ? (
+            <span className="settings-card-text">
+              <span className="settings-card-title other-wrap">
+                {W.twoConnected(machine.name)}.
+              </span>
+              <small>{W.twoConnectedLine(machine.name)}</small>
+            </span>
+          ) : machine.connected ? (
             <State tone="ok" word={W.connectedWord} />
           ) : (
             <span className="settings-card-text">
@@ -162,7 +171,11 @@ export function WorkRemoveSheet({
       : `${W.needSubscription(
           rows.map((row) => row.name),
           home,
-        )} ${W.foldersStay(rows.length, machine.name)}`;
+        )} ${
+          machine.twoConnected
+            ? W.foldersOnBoth(rows.length)
+            : W.foldersStay(rows.length, machine.name)
+        }`;
   const remove = () => {
     if (busy) return;
     setBusy(true);

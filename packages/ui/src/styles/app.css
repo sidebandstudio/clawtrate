@@ -2029,6 +2029,22 @@ button.thread-link:hover {
   font-weight: var(--weight-medium);
 }
 
+/* A line whose end says what to do shows whole, on as many rows as it needs, with the same space
+   at both ends. */
+.status-strip[data-whole] {
+  width: max-content;
+  height: auto;
+  min-height: 34px;
+  padding: 7px 13px;
+  border-radius: 17px;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.status-strip[data-whole] strong {
+  overflow-wrap: anywhere;
+}
+
 .strip-short {
   display: none;
 }

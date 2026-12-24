@@ -68,8 +68,11 @@ for (const size of SHOWN) {
 const STATES: {
   state: string;
   title: string;
+  /** The issue its check is of, where that isn't #1649. */
+  issue?: string;
   row: string;
   line: string;
+  reason?: string;
   fix?: string;
   instead?: string;
   access?: string;
@@ -131,6 +134,14 @@ const STATES: {
     title: "a bot on a computer that isn't connected says so",
     row: "computer",
     line: "This bot works on Spare laptop, which isn't connected.",
+  },
+  {
+    state: "two-computers",
+    title: "a bot on a computer two have connected as says so, and where to choose one",
+    issue: "#2531",
+    row: "computer",
+    line: "Two computers have connected as Spare laptop, where this bot works.",
+    reason: "Its runs wait until you choose one in Settings › Computers.",
   },
   {
     state: "there-signed-out",
@@ -198,7 +209,7 @@ test.describe("each state", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
 
   for (const each of STATES) {
-    test(`#1649: on the engine, ${each.title}`, async ({ page }) => {
+    test(`${each.issue ?? "#1649"}: on the engine, ${each.title}`, async ({ page }) => {
       const panel = await openHelp(page, {
         state: each.state,
         ...(each.access && { access: each.access }),
@@ -206,6 +217,7 @@ test.describe("each state", () => {
       });
       const row = panel.getByTestId(`help-${each.row}`);
       await expect(row).toContainText(each.line);
+      if (each.reason) await expect(row).toContainText(each.reason);
       if (each.fix) await expect(panel.getByTestId(`help-${each.row}-fix`)).toHaveText(each.fix);
       else await expect(panel.getByTestId(`help-${each.row}-fix`)).toHaveCount(0);
       if (each.instead)

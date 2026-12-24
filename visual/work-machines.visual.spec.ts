@@ -1,6 +1,7 @@
 // Settings › Computers on this Mac's engine with two computers that run its bots: the list, each
 // with its bots and its state; Add a computer with a work code made; a computer's page, connected
-// and away; and Remove, whose bots need a subscription chosen here, then the line once it is gone.
+// and away; and Remove, whose bots need a subscription chosen here, then the line once it is gone;
+// and the list, the page and Remove where two computers have connected as each.
 // And the same on an engine that runs no bots on another computer: it offers none, and a computer
 // that joined stays listed and can be removed.
 // The engine's shell and answers are the test's; every name, address and code is made up.
@@ -116,6 +117,15 @@ async function open(page: Page, theme: Theme, code: object = CODE, owner = true)
   return settings;
 }
 
+/** The engine's next shell: two computers have connected as each of these, connected now or not. */
+const twoConnected = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as Host).clawtrateFixture.setState((state) => ({
+      ...state,
+      workMachines: state.workMachines!.map((each) => ({ ...each, twoConnected: true as const })),
+    })),
+  );
+
 const workRow = (settings: ReturnType<Page["getByRole"]>, name: string) =>
   settings.locator('[data-machine="work"]').filter({ hasText: name });
 
@@ -219,6 +229,42 @@ for (const theme of ["dark", "light"] as const) {
         );
         await expect(settings.locator('[data-machine="work"]')).toHaveCount(1);
         await picture(page, name("removed"));
+      });
+
+      test("#2531: two computers have connected as one: its row, its page and Remove's question say so, connected or not", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme);
+        await twoConnected(page);
+        const rows = settings.locator('[data-machine="work"]');
+        const shown = settings.getByTestId("work-machine-page");
+        for (const [index, computer] of ["MacBook Pro", "MacBook Air"].entries()) {
+          const state = rows
+            .nth(index)
+            .locator(size.phone ? ".mh-sub-word" : ".settings-card-state");
+          await expect(state).toHaveText(
+            new RegExp(`Two computers have connected as ${computer}\\.$`),
+          );
+          // The whole sentence is seen: it ends before the row's chevron.
+          const said = (await state.boundingBox())!;
+          const chevron = (await rows.nth(index).locator(".mh-chev").boundingBox())!;
+          expect(said.x + said.width).toBeLessThanOrEqual(chevron.x);
+          await expect(state.locator(".settings-card-dot")).not.toHaveAttribute("data-tone");
+          await expect(rows.nth(index)).not.toContainText(/^Connected|Last seen/);
+        }
+        await picture(page, name("two-list"));
+
+        await workRow(settings, "MacBook Pro").first().locator(".mh-open").click();
+        await expect(shown.locator(".settings-card-row").first()).toHaveText(
+          "Two computers have connected as MacBook Pro.That can happen after a Mac is copied to a new one. Remove MacBook Pro here, then connect the one you want to keep.",
+        );
+        await picture(page, name("two-page"));
+
+        await settings.getByRole("button", { name: "Remove MacBook Pro from this Mac…" }).click();
+        await expect(page.getByTestId("work-machine-remove").getByRole("paragraph")).toHaveText(
+          "Marlow and Pip need a subscription on this Mac before they can work there. Their working folders stay on both computers, and each may hold work the other doesn't. Check both before you erase one.",
+        );
+        await picture(page, name("two-remove"));
       });
     });
   }
