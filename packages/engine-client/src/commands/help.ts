@@ -39,6 +39,8 @@ export interface HelpViewer {
   computer: string;
   /** The connection may change bots and the engine (`manage`). */
   manage: boolean;
+  /** The engine's computer isn't theirs to change (`cantRunComputer`): no sign-in and no install. */
+  cantRunComputer?: true;
   /** The owner's own app (`owner`): only it confirms a moved folder. */
   owner: boolean;
 }
@@ -53,10 +55,11 @@ const engineComputer = ({
     : computer;
 
 export const helpViewer = (
-  connection: Pick<ConnectionState, "computer" | "canManage" | "scopes">,
+  connection: Pick<ConnectionState, "computer" | "canManage" | "cantRunComputer" | "scopes">,
 ): HelpViewer => ({
   computer: engineComputer(connection),
   manage: connection.canManage,
+  ...(connection.cantRunComputer && { cantRunComputer: true }),
   owner: connection.scopes.includes("owner"),
 });
 
@@ -133,6 +136,8 @@ function programCheck(
 ): HelpCheck {
   const name = AGENT_NAMES[agent];
   const { computer, manage } = viewer;
+  const repairs = manage && viewer.cantRunComputer !== true;
+  const instead = manage ? fixOn(computer) : NOT_YOURS;
   const found = version === undefined ? "" : ` The engine found version ${version}.`;
   switch (state) {
     case "ready":
@@ -152,7 +157,7 @@ function programCheck(
           "Bots on it can't answer until it's signed in.",
           LOOK_SOURCE,
         ),
-        ...repair("sign-in", manage, NOT_YOURS, account),
+        ...repair("sign-in", repairs, instead, account),
       };
     case "not-found":
       return {
@@ -163,7 +168,7 @@ function programCheck(
           "Bots on it can't answer until it is.",
           LOOK_SOURCE,
         ),
-        ...repair("install", manage, NOT_YOURS, account),
+        ...repair("install", repairs, instead, account),
       };
     case "looking":
       return check(

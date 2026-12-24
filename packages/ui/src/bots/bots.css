@@ -1526,6 +1526,26 @@ select.input {
   color: var(--warn);
 }
 
+/* The same row where it opens nothing: coloured as the plain rows beside it. */
+.facts > .b-runs-on {
+  gap: 2px var(--space-3);
+  min-height: 48px;
+  padding: 6px 0;
+}
+
+.facts > .b-runs-on > .b-row-main > span {
+  color: inherit;
+}
+
+.facts > .b-runs-on > .b-open-value {
+  color: var(--text);
+}
+
+.facts dd.b-runs-on-line {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .facts dd small {
   display: block;
 }

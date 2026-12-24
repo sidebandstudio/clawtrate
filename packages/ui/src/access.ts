@@ -1,6 +1,24 @@
 import type { ConnectionState } from "@clawtrate/core";
 
 /**
+ * May this person change what the engine's computer runs: its programs, subscriptions, updates,
+ * codes and devices? With several people on the engine it says who may not (`cantRunComputer`), and
+ * a device nobody marked only reads. What they can't press is left out for them. With one person
+ * neither is ever said.
+ */
+export const runsComputer = (
+  connection: Pick<ConnectionState, "cantRunComputer" | "onlyReads">,
+): boolean => connection.cantRunComputer !== true && connection.onlyReads !== true;
+
+/**
+ * May this person make a code for a phone? With several people on the engine such a code is for its
+ * original owner's own devices (`ownersAlone`): another Owner adds theirs beside their name.
+ */
+export const letsPhonesIn = (
+  connection: Pick<ConnectionState, "cantRunComputer" | "onlyReads" | "ownersAlone">,
+): boolean => runsComputer(connection) && connection.ownersAlone !== true;
+
+/**
  * May this connection operate: send, stop, answer, create? It decides the
  * composer's form, Stop and every "New" control (conversation.md, section 3).
  * The engine grants it as `operate`. While the connection is down, the

@@ -5,6 +5,7 @@
 // another computer joins with.
 import type { WorkCode, WorkMachine } from "@clawtrate/core";
 import { useState } from "react";
+import { runsComputer } from "../access.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CommandLine } from "../ConnectScreen.tsx";
@@ -14,6 +15,7 @@ import { KEY_WORDS, keyLine, keyWordsOf, MakeNewKey, ownsEngine } from "../Engin
 import { ChevronIcon } from "../icons.tsx";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
+import { PAGE_TITLE } from "../settings/parts.tsx";
 import { ServerIcon } from "./machine-icons.tsx";
 import { MACHINES_WORDS as W } from "./machine-words.ts";
 import { lastSeen } from "./PairedDevices.tsx";
@@ -84,7 +86,7 @@ export function WorkPage({
   onRemove: () => void;
 }) {
   const bots = useBotsOn(machine);
-  const { botsElsewhere } = useClawtrateState();
+  const { botsElsewhere, connection } = useClawtrateState();
   return (
     <div className="settings-cards mh-cards" data-testid="work-machine-page">
       <div className="facts settings-card">
@@ -117,15 +119,17 @@ export function WorkPage({
           </div>
         </>
       )}
-      <button
-        type="button"
-        className="button mh-remove"
-        data-tone="danger"
-        data-size="sm"
-        onClick={onRemove}
-      >
-        {W.removeCode(machine.name, home)}
-      </button>
+      {runsComputer(connection) && (
+        <button
+          type="button"
+          className="button mh-remove"
+          data-tone="danger"
+          data-size="sm"
+          onClick={onRemove}
+        >
+          {W.removeCode(machine.name, home)}
+        </button>
+      )}
     </div>
   );
 }
@@ -179,6 +183,7 @@ export function WorkRemoveSheet({
       describedBy={line ? "work-remove-line" : undefined}
       onClose={onClose}
       testId="work-machine-remove"
+      fallbackFocus={PAGE_TITLE}
       role="alertdialog"
     >
       <div className="b-confirm">

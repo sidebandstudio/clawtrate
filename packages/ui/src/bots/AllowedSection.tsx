@@ -5,6 +5,7 @@
 import type { AllowedAction, Bot, BridgeCommand, KeptRules } from "@clawtrate/core";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Avatar } from "../Avatar.tsx";
+import { runsComputer } from "../access.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { homeInside } from "../computer-title.ts";
 import { availableMac, machineName } from "../format.ts";
@@ -157,16 +158,18 @@ export function AllowedSection({
   });
   const home = botHomes?.find((each) => each.current);
   const waiting = bots.some((bot) => mayRead(bot) && kept[here(bot.id)] === undefined);
+  // Several people on the engine: one shown only Macs they can't take away isn't told to remove one.
+  const removable = runsComputer(connection) || bots.some((bot) => bot.allowed !== undefined);
   const free = bots.filter((bot) => bot.permissions === "full");
   const never = neverAskWords(free.map((bot) => bot.name));
   return (
     <div ref={page} className="b-allowed" data-testid="allowed-section">
       {listed.some(hasRows) && (
         <p className="b-lead">
-          {allowedPageLead(
-            home && homeInside(home),
-            listed.some((bot) => keptBy(bot).found !== undefined),
-          )}
+          {allowedPageLead(home && homeInside(home), {
+            kept: listed.some((bot) => keptBy(bot).found !== undefined),
+            removes: removable,
+          })}
         </p>
       )}
       {listed.length === 0 && !waiting && <p className="b-hint">{ALLOWED_NONE}</p>}
@@ -198,8 +201,10 @@ export function AllowedSection({
                     ? {
                         title: macRowTitle(mac ?? machineName(connection), bot.macLevel),
                         off: mac === undefined,
-                        onRemove: () =>
-                          remove(bot, { type: "setBotComputer", on: false }, "Mac access off"),
+                        ...(runsComputer(connection) && {
+                          onRemove: () =>
+                            remove(bot, { type: "setBotComputer", on: false }, "Mac access off"),
+                        }),
                       }
                     : undefined
                 }

@@ -3955,6 +3955,19 @@ export interface Shell {
    * shows the limit and who may change it. Absent for everyone else, and from an older engine.
    */
   cantSetTurnLimit?: true;
+  /**
+   * With a team, to a connection whose role leaves the engine's computer to an Owner: its programs,
+   * subscriptions and updates, where a bot works, and the codes, devices and other computers. Its app
+   * offers none of them. A device that is nobody's is told `onlyReads` instead, and one that waits to
+   * be marked this.
+   */
+  cantRunComputer?: true;
+  /**
+   * With a team, to every connection but the original owner's: bringing bots over from another
+   * program, the Undo of what a bot added or changed for the owner, and a code for a phone, are
+   * theirs alone.
+   */
+  ownersAlone?: true;
 }
 
 /** The devices waiting for a yes, as connected devices are shown them. Any of them may say no. */
@@ -4135,6 +4148,8 @@ export interface DeviceSummary {
    * person who asks.
    */
   person?: PersonShown;
+  /** With a team: the engine refuses this connection the device's new name and its removal. */
+  cantChange?: true;
   /**
    * To that owner alone: they may say the device is theirs, as it is nobody's yet. `team` with a
    * team, where that lets it do more than approve their emails.

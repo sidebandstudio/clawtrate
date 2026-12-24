@@ -5,6 +5,7 @@
 import type { Bot, ListedDevice, WorkMachine } from "@clawtrate/core";
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { BackgroundEngineCard } from "../BackgroundEngine.tsx";
+import { letsPhonesIn } from "../access.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { homeInside } from "../computer-title.ts";
 import { ChevronIcon, PhoneIcon, PlusIcon } from "../icons.tsx";
@@ -187,6 +188,8 @@ export function ComputersList({
     connection.canManage,
     `${connection.gatewayId} ${connection.target} ${connection.hello}`,
   );
+  // What is paired is shown to who may read it; connecting a phone, to who may let one in.
+  const phoneGroup = phones && (paired || letsPhonesIn(connection));
   return (
     <div className="cp-list">
       <SettingsPage>
@@ -207,7 +210,7 @@ export function ComputersList({
           </p>
         )}
         {/* The page's one grey sentence closes its last group. */}
-        <SettingsGroup heading={computersWords.live} foot={phones ? null : computersWords.foot}>
+        <SettingsGroup heading={computersWords.live} foot={phoneGroup ? null : computersWords.foot}>
           <SettingsCard testId="machines">
             {machines.map((machine) => {
               const { homeId } = machine;
@@ -307,7 +310,7 @@ export function ComputersList({
             })}
           </SettingsCard>
         </SettingsGroup>
-        {phones &&
+        {phoneGroup &&
           (paired ? (
             // What is paired, by name: a press opens the computer's page, where each is listed.
             <SettingsGroup

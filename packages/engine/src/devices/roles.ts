@@ -50,7 +50,7 @@ const ownerDoes = (kind: string): string => (BARE.has(kind) ? "not allowed" : OW
  * Devices, codes and the other computers bots work on: an unassigned device may not ask for these
  * either. Any device may still revoke itself, and no other of the same person's (`server.ts`).
  */
-const PEOPLE_KINDS: ReadonlySet<string> = new Set([
+export const PEOPLE_KINDS: ReadonlySet<string> = new Set([
   "device.code.create",
   "device.revoke",
   "device.rename",
@@ -111,7 +111,7 @@ export const NOBODYS_KINDS: ReadonlySet<string> = new Set([
  * alone. Another Owner doesn't get them by that role, nor a device that is nobody's. A bot from a
  * Clawtrate file is made with `bot.create`, which a Manager may.
  */
-const IMPORT_KINDS: ReadonlySet<string> = new Set([
+export const IMPORT_KINDS: ReadonlySet<string> = new Set([
   "import.start",
   "import.stop",
   "import.settle",
@@ -123,10 +123,22 @@ const IMPORT_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * What a bot adds, or changes of the owner's settings, is the original owner's to ask for and allow,
+ * so its Undo is theirs too. (That of what a bot did to its own skill is judged as
+ * `bot.skill.undo`: the server's `judgedAs`.) So is a routine that is nobody's, which runs with
+ * their accounts once it is theirs.
+ */
+export const OWNERS_KINDS: ReadonlySet<string> = new Set([
+  "subscription.add.undo",
+  "setting.undo",
+  "checkin.claim",
+]);
+
+/**
  * The engine's computer, its programs, subscriptions and own settings: a team's owner alone, though
  * `manage` is enough without a team. An unassigned device is told to be marked first.
  */
-const COMPUTER_KINDS: ReadonlySet<string> = new Set([
+export const COMPUTER_KINDS: ReadonlySet<string> = new Set([
   "subscription.add",
   "subscription.rename",
   "subscription.remove",
@@ -190,13 +202,7 @@ export function roleRefusal(
   computer?: string,
 ): string | undefined {
   if (standing === undefined || standing === "original") return undefined;
-  if (IMPORT_KINDS.has(kind)) return OWNER_DOES;
-  // What a bot adds, or changes of the owner's settings, is the original owner's to ask for and
-  // allow, so its Undo is theirs too.
-  // (That of what a bot did to its own skill is judged as `bot.skill.undo`: the server's `judgedAs`.)
-  // So is a routine that is nobody's, which runs with their accounts once it is theirs.
-  if (kind === "subscription.add.undo" || kind === "setting.undo" || kind === "checkin.claim")
-    return OWNER_DOES;
+  if (IMPORT_KINDS.has(kind) || OWNERS_KINDS.has(kind)) return OWNER_DOES;
   if (standing === "owner") return undefined;
   if (PEOPLE_KINDS.has(kind)) return ownerDoes(kind);
   if (standing === "unassigned" && INVITE_KINDS.has(kind)) return OWNER_DOES;
@@ -210,6 +216,17 @@ export function roleRefusal(
   if (kind === "task.main.new") return NEW_MAIN_REFUSED;
   return kind === "task.delete" ? DELETE_REFUSED : undefined;
 }
+
+/**
+ * What a connection's app is told of these, so it offers none of what would be refused. One answer
+ * stands for all of `COMPUTER_KINDS` and `PEOPLE_KINDS`, and one for `IMPORT_KINDS` and
+ * `OWNERS_KINDS`. One kind goes by both: another Owner's `device.code.create` is refused by its call
+ * (`devices.ts`). A device that is nobody's is told `onlyReads`, which is more.
+ */
+export const runsComputer = (standing: Standing | undefined): boolean =>
+  standing === "unassigned" || roleRefusal(standing, "computer.set") === undefined;
+export const doesOwners = (standing: Standing | undefined): boolean =>
+  roleRefusal(standing, "setting.undo") === undefined;
 
 /**
  * Whether the approval is about this computer's use: a yes to it, an install it needs, or control

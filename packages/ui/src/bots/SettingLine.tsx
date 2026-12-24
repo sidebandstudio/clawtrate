@@ -14,6 +14,7 @@ import {
   type TranscriptItem,
 } from "@clawtrate/core";
 import { useState } from "react";
+import { runsComputer } from "../access.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { askingTurnedOffWords } from "../cards/stop-asking-words.ts";
 import { allowedOn, availableMac } from "../format.ts";
@@ -130,8 +131,11 @@ export function AddedLine({
     accounts.status === "ready",
     account === undefined ? 0 : botsOn(account, accounts.bindings).length,
     canChangeBots(state.connection),
-    state.engineAgents?.find((each) => each.agent === line.agent)?.canSignIn === true,
+    runsComputer(state.connection) &&
+      state.engineAgents?.find((each) => each.agent === line.agent)?.canSignIn === true,
   );
+  // With several people on the engine, its Undo is the original owner's alone.
+  const undoes = shows.undo && state.connection.ownersAlone !== true;
   const undo = () => {
     const { addId } = line;
     setPressed({ addId, refused: null });
@@ -156,7 +160,7 @@ export function AddedLine({
         {words}
         {shows.refused !== null && <span>{` ${UNDO_REFUSED} ${shows.refused}`}</span>}
       </p>
-      {(shows.undo || shows.signIn) && (
+      {(undoes || shows.signIn) && (
         <div className="name-line-actions">
           {shows.signIn && (
             <button
@@ -169,7 +173,7 @@ export function AddedLine({
               {FIRST_RUN_WORDS.signIn}
             </button>
           )}
-          {shows.undo && (
+          {undoes && (
             <button
               type="button"
               className="button"
@@ -246,7 +250,10 @@ export function SettingLine({
     stands ? pressed : null,
     canChangeBots(state.connection) &&
       // Its access to the Mac: only who may change that may put it back.
-      !(line.kind === "mac-view-only" && availableMac(state.connection) === undefined) &&
+      !(
+        line.kind === "mac-view-only" &&
+        (availableMac(state.connection) === undefined || !runsComputer(state.connection))
+      ) &&
       !(line.kind === "run-setting-changed" && levelGone(line, state.accounts.bindings)),
   );
   const undo = () => {
@@ -343,7 +350,7 @@ export function SettingChangeLine({
     pressed?.changeId === change.changeId ? pressed : null,
     // A setting of one device's app is undone by that device's person, whatever else they may change.
     (change.yours === undefined
-      ? canChangeBots(connection)
+      ? canChangeBots(connection) && connection.ownersAlone !== true
       : change.yours && connection.status === "connected") && !change.replaced,
   );
   const undo = () => {

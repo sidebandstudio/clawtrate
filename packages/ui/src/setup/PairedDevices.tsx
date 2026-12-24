@@ -146,6 +146,7 @@ type Pressed = { device: ListedDevice; which: string; stamp: DevicesStamp };
 export function PairedDevices({
   machine,
   canManage,
+  unmarked,
   connectedOn,
   botsSend = false,
   computer = "this computer",
@@ -155,6 +156,8 @@ export function PairedDevices({
 }: {
   machine: string;
   canManage: boolean;
+  /** Why a device that is nobody's isn't shown them. */
+  unmarked?: string | undefined;
   /** A bot may send email now, from any account there: a mark turns that off. */
   botsSend?: boolean;
   /** The engine's computer by its own name, as another device lists it. */
@@ -272,7 +275,7 @@ export function PairedDevices({
     <div className="facts settings-card" data-testid="paired-devices-not-allowed">
       <div className="settings-card-row">
         <span className="settings-card-text">
-          <small>{W.notAllowed(machine)}</small>
+          <small>{unmarked ?? W.notAllowed(machine)}</small>
         </span>
       </div>
     </div>
@@ -425,6 +428,10 @@ export function PairedDevices({
   const details = pairedDetails(listed.devices);
   // This app's own is never removed here: the one other is the last that could let it in again.
   const lastOther = needsWayBack && listed.self !== null && listed.devices.length === 2;
+  // Several people on the engine: one who can remove none of the devices isn't told to.
+  const removes =
+    !listed.devices.some((device) => device.cantChange) ||
+    listed.devices.some((device) => !device.cantChange && device.id !== listed.self);
   const pressedOn = (device: ListedDevice): Pressed => ({
     device,
     which: W.which(device.name, details.get(device.id) ?? null),
@@ -443,7 +450,7 @@ export function PairedDevices({
         </div>
       ) : (
         <>
-          <p className="settings-note pd-note">{W.unfamiliar}</p>
+          {removes && <p className="settings-note pd-note">{W.unfamiliar}</p>}
           <div className="facts settings-card">
             {listed.devices.map((device) => {
               const self = device.id === listed.self;
@@ -550,25 +557,27 @@ export function PairedDevices({
                             {device.mine ? W.unmark : W.mark}
                           </button>
                         )}
-                        <button
-                          type="button"
-                          className="button"
-                          data-testid="device-rename"
-                          ref={(button) => {
-                            if (button) renameButtons.current.set(device.id, button);
-                            else renameButtons.current.delete(device.id);
-                          }}
-                          aria-label={`${W.rename} ${which}`}
-                          aria-disabled={held || undefined}
-                          onClick={() => {
-                            if (held) return;
-                            setNote(null);
-                            setEditing({ ...pressedOn(device), draft: device.name });
-                          }}
-                        >
-                          {W.rename}
-                        </button>
-                        {!self && (
+                        {!device.cantChange && (
+                          <button
+                            type="button"
+                            className="button"
+                            data-testid="device-rename"
+                            ref={(button) => {
+                              if (button) renameButtons.current.set(device.id, button);
+                              else renameButtons.current.delete(device.id);
+                            }}
+                            aria-label={`${W.rename} ${which}`}
+                            aria-disabled={held || undefined}
+                            onClick={() => {
+                              if (held) return;
+                              setNote(null);
+                              setEditing({ ...pressedOn(device), draft: device.name });
+                            }}
+                          >
+                            {W.rename}
+                          </button>
+                        )}
+                        {!self && !device.cantChange && (
                           <button
                             type="button"
                             className="button"

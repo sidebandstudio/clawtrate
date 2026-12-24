@@ -25,6 +25,7 @@ import {
   LockIcon,
 } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
+import { unmarkedChangeWords } from "../others-chat-words.ts";
 import { FILE_TITLE, useInstructionsEditor } from "../bots/Instructions.tsx";
 import { Note } from "../bots/parts.tsx";
 import { useMarkdownPreview } from "../bots/Personality.tsx";
@@ -121,6 +122,11 @@ export function InstructionsTab({
               read={read}
               editor={editor}
               name={name}
+              locked={
+                connection.onlyReads
+                  ? unmarkedChangeWords(connection)
+                  : `Changing ${name}'s instructions needs admin access.`
+              }
               wide={wide}
               onWide={onWide}
               // A structured personality on the engine is read first.
@@ -201,6 +207,7 @@ function Sheet({
   read,
   editor,
   name,
+  locked,
   wide,
   onWide,
   startOnPreview = false,
@@ -208,6 +215,8 @@ function Sheet({
   read: InstructionRead;
   editor: Editor;
   name: string;
+  /** Why this connection can't change it, while it can't. */
+  locked: string;
   wide: boolean;
   onWide: (wide: boolean) => void;
   startOnPreview?: boolean;
@@ -463,7 +472,7 @@ function Sheet({
             {read.tooLong
               ? ""
               : needsAdmin
-                ? `. Changing ${name}'s instructions needs admin access.`
+                ? `. ${locked}`
                 : !editor.online
                   ? `. Connect to ${editor.place.where} to change it.`
                   : ""}

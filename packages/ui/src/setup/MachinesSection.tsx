@@ -24,6 +24,7 @@ import {
 } from "@clawtrate/core";
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { letsPhonesIn, runsComputer } from "../access.ts";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -76,6 +77,7 @@ import {
   useTurnedAway,
   WaitCard,
 } from "../OtherComputer.tsx";
+import { unmarkedListWords } from "../others-chat-words.ts";
 import { CommandLine } from "../ConnectScreen.tsx";
 import { KEY_WORDS, keyWordsOf, type KeyWords } from "../EngineKey.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
@@ -921,8 +923,11 @@ export function MachinePage({
         ? null
         : { name: here };
   const codes = machine.kind === "code" || connection.phoneCodes === true;
+  const runs = runsComputer(connection);
+  // Who may let no phone in is offered none here.
+  const lets = letsPhonesIn(connection);
   const phoneRow =
-    !live || letIn !== null
+    !live || !lets || letIn !== null
       ? null
       : codes && phoneTo
         ? "code"
@@ -1082,7 +1087,7 @@ export function MachinePage({
           announce={announce}
         />
       )}
-      {live && (
+      {live && lets && (
         <>
           <h4 className="b-group">{OTHER_WORDS.phones}</h4>
           {letIn !== null ? (
@@ -1131,21 +1136,24 @@ export function MachinePage({
               under={BACKGROUND_WORDS.sharingOffBack}
             />
           )}
-          <PairedDevices
-            machine={machine.kind === "here" ? here : homeInside(machine)}
-            canManage={connection.canManage}
-            botsSend={
-              connections?.accounts.some(({ bots }) =>
-                bots.some(({ send }) => send !== undefined),
-              ) === true
-            }
-            computer={shownComputer(connection.gatewayName ?? "") || undefined}
-            connectedOn={`${connection.gatewayId} ${connection.target} ${connection.hello}`}
-            needsWayBack={joining !== undefined && isThisMac(machine)}
-            joined={connection.joined?.deviceId}
-            announce={announce}
-          />
         </>
+      )}
+      {live && (runs || connection.canManage || connection.onlyReads) && (
+        <PairedDevices
+          machine={machine.kind === "here" ? here : homeInside(machine)}
+          canManage={connection.canManage}
+          unmarked={connection.onlyReads ? unmarkedListWords(connection) : undefined}
+          botsSend={
+            connections?.accounts.some(({ bots }) =>
+              bots.some(({ send }) => send !== undefined),
+            ) === true
+          }
+          computer={shownComputer(connection.gatewayName ?? "") || undefined}
+          connectedOn={`${connection.gatewayId} ${connection.target} ${connection.hello}`}
+          needsWayBack={joining !== undefined && isThisMac(machine)}
+          joined={connection.joined?.deviceId}
+          announce={announce}
+        />
       )}
       {onDetails && (
         <div className="facts settings-card">
@@ -1203,7 +1211,7 @@ export const fromOf = (machine: Machine, here: string) => (isThisMac(machine) ? 
 /** What the bots run on, the first run's page, opened again. */
 function AgentsRow({ agents, onClose }: { agents: number; onClose: () => void }) {
   const { connection } = useClawtrateState();
-  if (!connection.canManage || agents === 0) return null;
+  if (!connection.canManage || !runsComputer(connection) || agents === 0) return null;
   return (
     <div>
       <button
@@ -1628,9 +1636,15 @@ export function useEngineMachines({
   const canWork =
     connection.engine === true &&
     connection.canManage &&
+    runsComputer(connection) &&
     connection.status === "connected" &&
     botsElsewhere === true;
   const [removingWork, setRemovingWork] = useState(false);
+  // No longer for this person: what was open for it closes.
+  if (!runsComputer(connection) && (at.page === "add" || removingWork)) {
+    if (at.page === "add") setAt({ page: "list", added: true });
+    setRemovingWork(false);
+  }
   const [toOwnMark, setToOwnMark] = useState(initialOwnMark);
   if (toOwnMark) {
     setToOwnMark(false);

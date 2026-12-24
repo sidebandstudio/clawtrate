@@ -88,6 +88,8 @@ export type SettingsShown = {
   services?: boolean;
   /** What the bots used, and what is allowed without asking: listed unless false (`runsBots`). */
   runsBots?: boolean;
+  /** Computers has the way to connect a phone: found unless false (`runsComputer`). */
+  phones?: boolean;
 };
 
 /**

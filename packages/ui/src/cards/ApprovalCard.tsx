@@ -42,6 +42,7 @@ import { copyWhat } from "./raw-format.ts";
 import { allowedOn, availableMac, engineMachine, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { aboutItsMac, macAsk } from "../needs-you/words.ts";
+import { unmarkedAllowWords } from "../others-chat-words.ts";
 import { alwaysAllowedLine } from "../bots/rule-words.ts";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
@@ -422,7 +423,12 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
           </p>
         )}
         {card.you?.answer === false ? (
-          <p className="request-ended">{whoAllows(card, machine)}</p>
+          <>
+            <p className="request-ended">{whoAllows(card, machine)}</p>
+            {card.you.decline && installsAgain(card) && (
+              <ComputerActions card={card} remote={remote} install={install} stopOnly />
+            )}
+          </>
         ) : (
           mac && <ComputerActions card={card} remote={remote} install={install} />
         )}
@@ -521,14 +527,21 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
   );
 }
 
+/** Whether the card asks to install Clawtrate again for a bot that has its Mac: it has a Stop. */
+const installsAgain = ({ action }: Approval): boolean =>
+  action?.installClawtrate === true && action.reinstallFor !== undefined;
+
 function ComputerActions({
   card,
   remote,
   install,
+  stopOnly = false,
 }: {
   card: Approval;
   remote: string | undefined;
   install: boolean;
+  /** The engine takes this person's no and not their yes: Stop alone (`installsAgain`). */
+  stopOnly?: boolean;
 }) {
   const env = useCardEnv();
   const [busy, setBusy] = useState(false);
@@ -557,25 +570,27 @@ function ComputerActions({
     }
   };
   const consent = card.action?.computer === "consent";
-  const reinstall = install && card.action?.reinstallFor !== undefined;
+  const reinstall = installsAgain(card);
   return (
     <>
       <div className="request-actions">
-        <button
-          type="button"
-          className="button"
-          data-variant="primary"
-          {...off}
-          onClick={() => void send("allow-once")}
-        >
-          {reinstall
-            ? "Allow"
-            : consent
-              ? "Allow for this task"
-              : remote
-                ? `Open Settings on ${remote}`
-                : "Open System Settings"}
-        </button>
+        {!stopOnly && (
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            {...off}
+            onClick={() => void send("allow-once")}
+          >
+            {reinstall
+              ? "Allow"
+              : consent
+                ? "Allow for this task"
+                : remote
+                  ? `Open Settings on ${remote}`
+                  : "Open System Settings"}
+          </button>
+        )}
         {consent && (
           <button
             type="button"
@@ -639,6 +654,8 @@ function PendingApproval({
     ? availableMac(env.connection) !== undefined
     : env.connection.canManage;
   const notHere = view.ownSetting && !mayChange ? view.ownSetting.notHere : null;
+  // On a device that is nobody's yet, how it comes to allow it is the one line there.
+  const unmarked = notHere !== null && env.connection.onlyReads === true;
   const sendable: ReadonlySet<ApprovalDecision> =
     elsewhere || notHere || others
       ? new Set(mayDecline ? ["deny"] : [])
@@ -944,10 +961,14 @@ function PendingApproval({
               </span>
             </div>
           )}
-          {elsewhere && (
+          {elsewhere && !unmarked && (
             <p className="request-ended">This can only be allowed in Clawtrate on {elsewhere}.</p>
           )}
-          {notHere && <p className="request-ended">{notHere}</p>}
+          {notHere && (
+            <p className="request-ended">
+              {unmarked ? unmarkedAllowWords(env.connection) : notHere}
+            </p>
+          )}
           {others && !elsewhere && !notHere && (
             <p className="request-ended">
               {whoAllows(card, allowedOn(env.connection) ?? machineName(env.connection))}

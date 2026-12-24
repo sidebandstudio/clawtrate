@@ -1672,6 +1672,8 @@ const connection = object<ConnectionState>()({
   }),
   ownersDevice: FLAG,
   cantSetTurnLimit: FLAG,
+  cantRunComputer: FLAG,
+  ownersAlone: FLAG,
   onlyReads: FLAG,
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
   join: joinWait,

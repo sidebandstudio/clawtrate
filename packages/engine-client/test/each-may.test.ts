@@ -207,6 +207,31 @@ it("#3617: once such a device is marked its app may change bots again, and a new
   expect(marked.connection).not.toHaveProperty("onlyReads");
 });
 
+it("#3617: a Manager's and a Member's app are told what of the engine is not theirs to change, and the app of its owner nothing", async () => {
+  for (const role of ["manager", "member"] as const) {
+    const { owner, sam } = await team(true, role);
+    expect(sam.client.state.connection, role).toMatchObject({
+      ...{ cantRunComputer: true, ownersAlone: true, canManage: role === "manager" },
+    });
+    for (const word of ["cantRunComputer", "ownersAlone"])
+      expect(owner.client.state.connection).not.toHaveProperty(word);
+  }
+});
+
+it("#3617: what of the engine is not a person's to change follows what it last said, and goes with their new role", () => {
+  const read = { target: 1, hello: 1 } as unknown as Parameters<typeof foldShell>[2];
+  const shell = (more: Partial<Shell>) =>
+    ({ sequence: 1, tasks: [], bots: [], subscriptions: [], ...more }) as unknown as Shell;
+  const told = { cantRunComputer: true, ownersAlone: true } as const;
+  const manager = foldShell(initialState, shell(told), read);
+  expect(manager.connection).toMatchObject(told);
+  expect(foldShell(manager, shell(told), read)).toBe(manager);
+  const second = foldShell(manager, shell({ ownersAlone: true }), read);
+  expect(second.connection).toHaveProperty("ownersAlone", true);
+  expect(second.connection).not.toHaveProperty("cantRunComputer");
+  expect(foldShell(second, shell({}), read).connection).not.toHaveProperty("ownersAlone");
+});
+
 it("#3617: with one person on the engine nothing of it is in the app's state", async () => {
   const { me, botId, key } = await alone();
   await say(me, key, "Ripe plums");
@@ -222,6 +247,7 @@ it("#3617: with one person on the engine nothing of it is in the app's state", a
     /"(cantChange|cantDelete|cantChat|cantStartMain|notTold|run-stopped)"/,
   );
   expect(me.client.state).not.toHaveProperty("cantMakeBots");
-  expect(me.client.state.connection).not.toHaveProperty("onlyReads");
+  for (const word of ["onlyReads", "cantRunComputer", "ownersAlone"])
+    expect(me.client.state.connection).not.toHaveProperty(word);
   expect(JSON.stringify([transcripts, hits])).not.toContain('"from"');
 });
