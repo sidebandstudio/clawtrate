@@ -1290,6 +1290,14 @@ export class EngineRoom implements EnginePort {
   async beginFileSend(linkId: string, send: ChatFileSend): Promise<ChatSendOutcome | null> {
     if (!token(send.sendId) || typeof send.at !== "number")
       return { outcome: "failed", why: "refused" };
+    // As in `#send`, for the question it names.
+    const { eventId, sendId } = send;
+    if (eventId !== undefined) {
+      const { kept } = this.#host;
+      this.#open.get(`${linkId} ${eventId}`)?.settle("running");
+      if (kept.get(`late:${linkId} ${eventId}`) && !kept.get(`send:${sendId}`))
+        return { outcome: "failed", why: "too-late" };
+    }
     const link = this.#consume(send, linkId);
     return "outcome" in link ? link : null;
   }
