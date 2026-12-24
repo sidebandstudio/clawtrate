@@ -319,7 +319,7 @@ describe("T3 Code's row in Settings › Connections", () => {
     const listeners = new Set<() => void>();
     const sent: BridgeCommand[] = [];
     let says = look;
-    let marks = mark;
+    let marks: OwnMark | Promise<OwnMark> = mark;
     const opens: unknown[][] = [];
     const bridge = {
       info: { kind: "desktop", version: "1.0.0" },
@@ -372,6 +372,17 @@ describe("T3 Code's row in Settings › Connections", () => {
           says = now;
           marks = { kind: "mine" };
           state = { ...state, connection: { ...state.connection, ownersDevice: true } };
+          for (const told of listeners) told();
+          await settle();
+        }),
+      /** The app goes to another engine, which answers `then` of this device's mark. */
+      goes: (then: Promise<OwnMark>) =>
+        act(async () => {
+          marks = then;
+          state = {
+            ...state,
+            connection: { ...state.connection, gatewayId: "another", target: 2 },
+          };
           for (const told of listeners) told();
           await settle();
         }),
@@ -450,7 +461,7 @@ describe("T3 Code's row in Settings › Connections", () => {
       expect(more).toEqual([]);
       expect(button!.props["aria-label"]).toBe(`Mark ${here} as yours`);
       (button!.props.onClick as () => void)();
-      expect(shown.opens).toEqual([["gateway", false, "own-mark"]]);
+      expect(shown.opens).toEqual([["gateway", false, "own-mark-from-connections"]]);
       expect(shown.sent()).toEqual([]);
       await act(() => opened!.unmount());
     }
@@ -464,6 +475,15 @@ describe("T3 Code's row in Settings › Connections", () => {
       expect(shown.marks()).toEqual([]);
       await act(() => opened!.unmount());
     }
+  });
+
+  it("#4146: gone to another computer, the row offers nothing until that one has answered", async () => {
+    const shown = await row({ found: true, why: WHY }, {}, undefined, on("this Mac"), OFFERED);
+    expect(shown.marks()).toHaveLength(1);
+    await shown.goes(new Promise(() => {}));
+    expect(shown.asksMark()).toBe(2);
+    expect(shown.text()).toBe(`${T3_WORDS.name}${WHY}${T3_WORDS.off}`);
+    expect(shown.marks()).toEqual([]);
   });
 
   it("#4146: once it is marked, the row has its switch and no Mark as yours; a device that may turn it never asks", async () => {

@@ -7,6 +7,8 @@ import { atStart } from "../format.ts";
 
 /** This device's own row on its computer's page: its test id, and what Settings opens at. */
 export const OWN_MARK_ROW = "own-mark";
+/** The same row, opened from T3 Code's in Connections: Back leads there again. */
+export const OWN_MARK_FROM_CONNECTIONS = "own-mark-from-connections";
 
 /** A computer's own page in the iPhone's Settings. */
 const pageOf = (there: string) => `Settings › Computers${there && ` › ${there}`}`;

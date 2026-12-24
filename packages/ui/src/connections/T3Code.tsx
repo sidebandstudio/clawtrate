@@ -10,7 +10,7 @@ import { hereOf, machineName } from "../format.ts";
 import { OpenSettings } from "../settings-close.ts";
 import { RowState, SettingsRow, SettingsSwitchRow } from "../settings/parts.tsx";
 import { useMarkOffered } from "../setup/mark-offered.ts";
-import { OWN_MARK_ROW, OWN_MARK_WORDS } from "../setup/own-mark-words.ts";
+import { OWN_MARK_FROM_CONNECTIONS, OWN_MARK_WORDS } from "../setup/own-mark-words.ts";
 import { changeFailed, T3_WORDS } from "./words.ts";
 
 export type T3CodeSetting = {
@@ -113,7 +113,7 @@ export function useT3CodeRow(
                 className="button"
                 data-size="sm"
                 aria-label={OWN_MARK_WORDS.title(here)}
-                onClick={() => openSettings("gateway", false, OWN_MARK_ROW)}
+                onClick={() => openSettings("gateway", false, OWN_MARK_FROM_CONNECTIONS)}
               >
                 {OWN_MARK_WORDS.makeCode}
               </button>
