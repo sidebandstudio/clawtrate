@@ -57,7 +57,7 @@ export type SheetEnd =
   | { end: "completed"; activityType: string | null }
   | { end: "dismissed"; activityType: string | null }
   /** The chosen activity failed. */
-  | { end: "failed" }
+  | { end: "failed"; activityType: string | null }
   /** Cancelled before it was presented: nothing was shown. */
   | { end: "not-presented" }
   /**
@@ -82,6 +82,8 @@ export type ShareSystem = {
   cancel(id: string): void;
   /** Run `work` later, once (a delete tried again). */
   later(work: () => void): void;
+  /** iOS has adding to Photos off for the app, refused or restricted. Asks nothing. */
+  photosOff(): boolean;
 };
 
 /** Why a file read whole still didn't reach the share sheet, or what the sheet did. */
@@ -90,10 +92,16 @@ export const SHARE_WORDS = {
   noSheet: "The share sheet didn't open.",
   busy: "Another file's share sheet is open. Try again once it has closed.",
   activityFailed: "The app you chose couldn't take the file.",
+  /** Save Image failed with Photos off. iOS then leaves Save Image out, so only this says why. */
+  photosOff: "Photos access is off for Clawtrate. Turn it on in Settings.",
+  /** Save Image failed for another reason. */
+  notSavedToPhotos: "The picture couldn't be saved to Photos.",
 } as const;
 
 /** The share sheet's activity that saves to Files. */
 export const SAVE_TO_FILES = "com.apple.DocumentManagerUICore.SaveToFiles";
+/** The share sheet's Save Image, which adds a picture to Photos. */
+export const SAVE_IMAGE = "com.apple.UIKit.activity.SaveToCameraRoll";
 
 export function createSharing(system: ShareSystem): {
   share: ShareFile;
@@ -166,7 +174,10 @@ export function createSharing(system: ShareSystem): {
         case "not-presented":
           return "dismissed";
         case "failed":
-          throw new Error(SHARE_WORDS.activityFailed);
+          if (ended.activityType !== SAVE_IMAGE) throw new Error(SHARE_WORDS.activityFailed);
+          throw new Error(
+            system.photosOff() ? SHARE_WORDS.photosOff : SHARE_WORDS.notSavedToPhotos,
+          );
         case "no-screen":
           throw new Error(SHARE_WORDS.noSheet);
       }
