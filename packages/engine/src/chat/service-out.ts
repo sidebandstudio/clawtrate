@@ -192,9 +192,15 @@ export class ChatOut {
             "UPDATE chat_posts SET send_id = ?, state = 'written', why = NULL WHERE seq = ? AND part = ?",
           ).run(randomUUID(), seq, Number(part));
     });
+    // Its own alone: once a press came too late, the next one writes the answer's posts anew.
+    const rows = db
+      .prepare(
+        "SELECT send_id, part FROM chat_posts WHERE seq = ? AND state = 'written' ORDER BY part",
+      )
+      .all(seq);
     const thread = JSON.stringify([reply.linkId, reply.threadId]);
     const next = (this.#threads.get(thread) ?? Promise.resolve()).then(() =>
-      this.#parts(reply, seq, pieces, holds),
+      this.#parts(reply, seq, pieces, rows, holds),
     );
     const settled = next.catch(() => {});
     this.#threads.set(thread, settled);
@@ -208,6 +214,7 @@ export class ChatOut {
     { eventId, linkId, service, taskId, threadId }: ChatReply,
     seq: number,
     pieces: readonly Piece[],
+    rows: readonly Record<string, unknown>[],
     holds: () => boolean,
   ): Promise<boolean | "ended"> {
     const { alone, clock, db, files, socket, token } = this.#options;
@@ -218,11 +225,6 @@ export class ChatOut {
         sendId,
       );
     };
-    const rows = db
-      .prepare(
-        "SELECT send_id, part FROM chat_posts WHERE seq = ? AND state = 'written' ORDER BY part",
-      )
-      .all(seq);
     const until = clock.now() + CHAT_HOLD_MS;
     let ended = false;
     for (const row of rows) {
@@ -303,7 +305,6 @@ export class ChatOut {
       // Nothing goes after a gap: what follows is for the person to send.
       if (sent.outcome !== "posted") break;
     }
-    // Its own alone: once a press came too late, another may have written the answer's posts anew.
     const over = db.prepare(
       "UPDATE chat_posts SET state = 'failed' WHERE send_id = ? AND state = 'written'",
     );

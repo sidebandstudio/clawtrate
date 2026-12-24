@@ -157,26 +157,14 @@ describe("a post whose answer was lost", () => {
     expect(posts(service.sends)).toHaveLength(1);
   });
 
-  /** One post by itself, with what the service answers each time. `then` is what happens meanwhile. */
-  const alone = async (answers: ChatCallResult[], then = (_now: Now): void => {}) => {
+  /** What sends one answer by itself, and its posts. */
+  const sender = (now: Now, ask: ChatSocket["ask"]) => {
     const db = new DatabaseSync(":memory:");
     db.exec("CREATE TABLE chat_posts (send_id, seq, part, digest, state, why)");
-    const now: Now = { ms: 1_000, holds: true, token: { token: "t", until: 2_000 } };
-    const asked: unknown[] = [];
-    const socket: Pick<ChatSocket, "within" | "ask"> = {
-      within: async () => true,
-      ask: async (body) => {
-        asked.push(body);
-        if (asked.length === 2) return answers[1]!;
-        now.ms += 10;
-        then(now);
-        return answers[0]!;
-      },
-    };
     const out = new ChatOut({
       db,
       clock: { now: () => now.ms, after: () => () => {} },
-      socket: socket as ChatSocket,
+      socket: { within: async () => true, ask } as Pick<ChatSocket, "within" | "ask"> as ChatSocket,
       files: { give: async () => "unsent" },
       token: () => now.token,
       alone: () => true,
@@ -184,10 +172,24 @@ describe("a post whose answer was lost", () => {
       went: () => {},
       written: () => "",
     });
-    const reply = { linkId: "l", threadId: "1", eventId: "e", taskId: "t", text: "Yes." };
+    const reply = { linkId: "l", threadId: "1", taskId: "t", text: "Yes." };
     const place = { service: "slack", audience: "private", files: [] };
     const how = { seq: 1, holds: () => now.holds };
-    const told = await out.post({ ...reply, ...place } as never, how).catch(() => "unsure");
+    const post = (eventId: string) => out.post({ ...reply, ...place, eventId } as never, how);
+    return { db, post };
+  };
+  /** One post by itself, with what the service answers each time. `then` is what happens meanwhile. */
+  const alone = async (answers: ChatCallResult[], then = (_now: Now): void => {}) => {
+    const now: Now = { ms: 1_000, holds: true, token: { token: "t", until: 2_000 } };
+    const asked: unknown[] = [];
+    const { db, post } = sender(now, async (body) => {
+      asked.push(body);
+      if (asked.length === 2) return answers[1]!;
+      now.ms += 10;
+      then(now);
+      return answers[0]!;
+    });
+    const told = await post("e").catch(() => "unsure");
     return { asked, told, state: db.prepare("SELECT state FROM chat_posts").get()!.state };
   };
   interface Now {
@@ -233,6 +235,27 @@ describe("a post whose answer was lost", () => {
     const post = await alone(["lost", word({ outcome: "posted" })], then);
     expect(post).toMatchObject({ told: "unsure", state: "uncertain" });
     expect(post.asked).toHaveLength(1);
+  });
+
+  it("#5427: goes by its own press alone, also when the next one comes before the first was sent", async () => {
+    const asked: [string | undefined, string][] = [];
+    const now: Now = { ms: 1_000, holds: true, token: { token: "t", until: 2_000 } };
+    const { db, post } = sender(now, async (body) => {
+      const { eventId, sendId } = body as unknown as ChatSend;
+      asked.push([eventId, sendId]);
+      return eventId === "late" ? failed("too-late") : word({ outcome: "posted" });
+    });
+    const id = () => String(db.prepare("SELECT send_id FROM chat_posts").get()!.send_id);
+    const late = post("late");
+    const lateId = id();
+    db.exec("DELETE FROM chat_posts");
+    const next = post("next");
+    await late;
+    expect(await next).toBe(true);
+    expect(asked).toEqual([
+      ["late", lateId],
+      ["next", id()],
+    ]);
   });
 });
 
