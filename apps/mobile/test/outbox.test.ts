@@ -998,6 +998,28 @@ describe("drafts (F-073)", () => {
     expect(drafts.get(A)).toBe("Continue\nCheck the disk\nContinue");
   });
 
+  it("#1894: a refused send brings task A back ahead of task B when A had left the list", async () => {
+    const drafts = createDrafts(memoryStorage());
+    await drafts.ready;
+    drafts.set(A, "Consult these", undefined, ["a", "b"]);
+    const send = drafts.hold(A, drafts.get(A));
+    send.linked(["b"], "Consult these");
+    expect(drafts.taskKeys(A)).toEqual(["a"]);
+    send.back();
+    expect(drafts.taskKeys(A)).toEqual(["a", "b"]);
+  });
+
+  it("#1894: a refused send's tasks come back in the draft's order, with a task added since last", async () => {
+    const drafts = createDrafts(memoryStorage());
+    await drafts.ready;
+    drafts.set(A, "Consult these", undefined, ["a", "b", "c", "d"]);
+    const send = drafts.hold(A, drafts.get(A));
+    send.linked(["b", "d"], "Consult these");
+    drafts.set(A, "", undefined, [...drafts.taskKeys(A), "e"]);
+    send.back();
+    expect(drafts.taskKeys(A)).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
   it("F-389: an unnamed address cannot use the preceding address's private draft slot", async () => {
     const urlA = "wss://first.example.test";
     const urlB = "wss://second.example.test";
