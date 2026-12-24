@@ -657,6 +657,7 @@ export const STEP: Bound = flagged<Step>()({
   engineTool: id(66),
   engineTitle: text(128),
   existed: FLAG,
+  mayBeSaved: FLAG,
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });
 const closedCard = object<ClosedCard>()({
@@ -934,6 +935,7 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   ownerOnly: FLAG,
   accountsClosed: FLAG,
   byOwner: FLAG,
+  mailState: ENUM,
   ruleAsked: FLAG,
   setting: ENUM,
   declineLabel: NAME,

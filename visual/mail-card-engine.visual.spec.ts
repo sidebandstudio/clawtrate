@@ -209,6 +209,15 @@ const OWNER = ["read", "operate", "manage", "owner"];
 const DEVICE = ["read", "operate", "manage"];
 const MAY_DECLINE = { answer: false, decline: true };
 
+/** The same turn as the engine sends it to anyone but the person whose account the email is from. */
+function others(mailState: NonNullable<AgentRequest["mailState"]>): TaskRecord {
+  const held = record("answered", mailState, { optionId: "allow_once" });
+  const { action: _action, ...request } = held.requests[0]!;
+  const prompt = "Noor was asked about an email.";
+  const options = [{ id: "decline", label: "Don't send" }];
+  return { ...held, requests: [{ ...request, prompt, options, mailState }] };
+}
+
 const STATES = [
   {
     name: "waiting",
@@ -392,6 +401,26 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(row.locator(".bot-file-open")).toBeFocused();
       });
     }
+
+    test("#3617: someone else's email says how it ended and who was asked, and nothing of the email", async ({
+      page,
+    }) => {
+      for (const [state, title] of [
+        ["sending", "Sending…"],
+        ["not-sent", "Not sent"],
+        ["unconfirmed", "Not confirmed"],
+        ["sent", "Sent"],
+      ] as const) {
+        const card = await show(page, others(state), DEVICE, "dark");
+        await expect(card.getByRole("heading")).toHaveText([title]);
+        const more = state === "unconfirmed" ? " Gmail didn't say whether it went." : "";
+        await expect(card.locator(".mail-line")).toHaveText(
+          `Noor was asked about an email.${more}`,
+        );
+        await expect(card.getByRole("button")).toHaveCount(0);
+        if (state === "sent") await picture(card, `mail-card-others-dark-${size.name}.png`);
+      }
+    });
 
     test("#4176: a file with no preview opens to its facts with Save", async ({ page }) => {
       const card = await show(page, record("open", "waiting", null, WITH_FILES), OWNER, "dark");

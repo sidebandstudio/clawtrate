@@ -488,6 +488,18 @@ const SQL_NOT_FROM = `SELECT 1 FROM messages
            UNION ALL SELECT 1 FROM tasks
            WHERE id = ?1 AND title_person IS NOT NULL AND title_person IS NOT ?2
            LIMIT 1`;
+// Whose words it finds must count in `SQL_PEOPLE_IN` too, which closes the accounts there. The first
+// turn is the one with the lowest row: a queued one that is taken back is gone, and one that another is
+// sent ahead of comes after it. A turn whose agent was given its message is never removed.
+const SQL_BEGUN_BY_OTHER = `SELECT 1 FROM messages
+             JOIN people ON people.id = messages.person_id
+             JOIN tasks ON tasks.id = messages.task_id
+           WHERE messages.id = (SELECT message_id FROM turns WHERE task_id = ?1
+               ORDER BY turns.rowid LIMIT 1)
+             AND messages.task_id = ?1 AND messages.role = 'person' AND messages.via IS NULL
+             AND NOT ${PRESSED} AND (messages.by_client = 1 OR messages.unproven = 0)
+             AND tasks.source IS NULL AND NOT EXISTS (SELECT 1 FROM messages AS brought
+               WHERE brought.task_id = ?1 AND brought.source IS NOT NULL)`;
 const SQL_TITLE = "SELECT title_person, title_source FROM tasks WHERE id = ?";
 const SQL_REACTIONS = `SELECT id, reactions_json FROM messages
            WHERE id IN (SELECT value FROM json_each(?)) AND reactions_json IS NOT NULL`;
@@ -669,6 +681,7 @@ export function stateView(
       stmt(db, SQL_PEOPLE_IN)
         .all(taskId, forWork ? 1 : 0)
         .map((row) => speakerFrom(row).person),
+    begunByOther: (taskId) => stmt(db, SQL_BEGUN_BY_OTHER).get(taskId) !== undefined,
     allFrom: (taskId, person) => stmt(db, SQL_NOT_FROM).get(taskId, person) === undefined,
     namedFrom(taskId, person) {
       const row = stmt(db, SQL_TITLE).get(taskId);

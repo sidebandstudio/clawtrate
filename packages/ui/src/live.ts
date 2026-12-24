@@ -346,6 +346,9 @@ export function clawtrateToolRow(
       failed: `Tried to ${action} to ${to}`,
       title: to,
     };
+  // Someone else's draft, which may be there too: who it is to is not said here.
+  if (call.mayBeSaved === true)
+    return { action, running, done, failed: `Tried to ${action}`, title: null };
   const titled = TITLED[code];
   const title = titled ? titleText(call.engineTitle) : null;
   // A call that found what it makes already there says so: the row made nothing.

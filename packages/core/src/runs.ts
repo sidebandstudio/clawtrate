@@ -311,6 +311,11 @@ export type Step = {
    */
   existed?: true;
   /**
+   * With `engineTool`: a failed draft of someone else's account that Gmail may have saved all the
+   * same. This person isn't told who it is to, so there is no `engineTitle`.
+   */
+  mayBeSaved?: true;
+  /**
    * The raw call and result as known so far, inline when its JSON form is at
    * most `RAW_INLINE_LIMIT` characters (set at the tool's start and again when
    * it finishes). Otherwise null; read it with the client's `stepRaw` (bridge

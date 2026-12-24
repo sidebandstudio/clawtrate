@@ -1969,6 +1969,12 @@ export interface WorkItem {
    */
   existed?: true;
   /**
+   * On a failed `save_gmail_draft`, with a team, to everyone but the person whose account it is:
+   * Gmail may have saved the draft all the same. It is in the place of `engineTitle`, which says who
+   * the draft is to and goes to its person alone.
+   */
+  mayBeSaved?: true;
+  /**
    * On an item that completed: the files the person gave the bot that it read, where its agent's
    * program said it read them and each was still what they gave. None where the program said nothing
    * of it, on an item kept before the engine kept them, or for a bot on another machine.
@@ -2199,6 +2205,12 @@ export interface AgentRequest {
   secret?: true;
   /** An approval nobody answered before its run ended, so what it asked for never ran. */
   unanswered?: true;
+  /**
+   * With a team, on the card of an email to everyone but the person whose account it is, once it no
+   * longer waits: what became of the email, and nothing else of it. `not-sent` for every way it
+   * didn't go. Never kept: it is read from the email's own state as the card is sent.
+   */
+  mailState?: Extract<MailState, "sending" | "sent" | "not-sent" | "unconfirmed">;
   /**
    * Only the original owner may allow it, by their credential or on a device they marked as theirs;
    * any that may answer it may decline. The engine's cards for T3 Code (#49). An app that doesn't
