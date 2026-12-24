@@ -323,13 +323,15 @@ export function hitsFor<T extends { messageId: string }>(
 
 /**
  * A chat as `viewer` is told of it, with a team: whose it is when they can't write there, and what a
- * Member, or a device that is nobody's, can't do with it. `from` is who started each chat (`StateView.chatsFrom`).
+ * Member, or a device that is nobody's, can't do with it. `from` is who started each chat
+ * (`StateView.chatsFrom`), and `marked` gives it the viewer's own marks (`marksFor`).
  */
 export function chatFor<T extends Task>(
   state: StateView,
   task: T,
   viewer: Viewer,
   from: ReadonlyMap<string, string>,
+  marked: (task: T) => T,
 ): T {
   const person = stillHere(state, from.get(task.id));
   const own = isTheirs(viewer, person);
@@ -337,7 +339,7 @@ export function chatFor<T extends Task>(
   const member = viewer.standing === "member";
   const whose = own || nobodys ? undefined : shownAs(state, person, viewer);
   return {
-    ...task,
+    ...marked(task),
     ...(!own && { cantWrite: true as const, ...(whose && { whose }) }),
     ...((member || nobodys) && !own && { cantChange: true as const }),
     ...((member || nobodys) && { cantDelete: true as const }),

@@ -257,8 +257,13 @@ export interface Message {
    * app from before shows `text`, the whole sentence, without Undo.
    */
   change?: SettingChange;
-  /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
+  /**
+   * The emoji a person put on it, in the order they were added; empty for none. Never the bot's. With
+   * a team, only this connection's own person's.
+   */
   reactions: string[];
+  /** With a team, everyone's, each emoji once with who gave it; absent when it has none. */
+  reactedBy?: MessageReactions[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
   replyTo?: MessageReply;
   quotes?: MessageQuote[];
@@ -2226,6 +2231,12 @@ export interface PersonShown {
   you?: true;
   /** Nobody known: a message came from a device nobody marked. It says nothing else then. */
   unknown?: true;
+}
+
+/** An emoji on a message and who gave it, in the order they did (`Message.reactedBy`). */
+export interface MessageReactions {
+  emoji: string;
+  by: PersonShown[];
 }
 
 /** Someone in `people.list`: the original owner has no `id`, and no name until they gave one. */

@@ -52,6 +52,9 @@ import {
   titleEvents,
   UNTITLED,
 } from "../tasks/commands.ts";
+import { emojiOf, giverOf, type KeptReaction, marksOf } from "../tasks/marks.ts";
+import { stillHere } from "../devices/writes.ts";
+import { senderOf } from "./sender.ts";
 import { t3ClosedItem, t3LeftCalls } from "../t3code/record.ts";
 import { botNamed, MAX_REPLY_CHARS } from "../tools/message-bot.ts";
 import { retriedTurns } from "../tools/tool.ts";
@@ -1601,23 +1604,29 @@ const PERSON: Record<string, Decider> = {
 
   /**
    * A person's emoji put on a message, or with `remove` taken off: kept on the message and shown,
-   * in the order they were added. One person on the engine, so each is on or off, not counted. The
-   * bot is never told.
+   * in the order they were added, each person's on or off by itself. The bot is never told.
    */
   "message.react"(state, command) {
     const message = state.message(text(command, "messageId") ?? "");
     if (message === undefined) return { refused: NO_MESSAGE };
     const { emoji, remove = false } = command.payload;
     if (!isReaction(emoji) || typeof remove !== "boolean") return { refused: REACTION_NOT_ONE };
-    const on = message.reactions.includes(emoji);
+    const by = marksOf(state.team(), senderOf(command));
+    if (by === undefined) return NOTHING;
+    const kept = state.reactionsOn([message.id]).get(message.id) ?? [];
+    const same = (each: KeptReaction) => emojiOf(each) === emoji && giverOf(each) === by;
+    const on = kept.some(same);
     // Already as asked: nothing to write.
     if (on !== remove) return NOTHING;
-    if (!remove && message.reactions.length >= MAX_MESSAGE_REACTIONS) {
+    // Nobody can take off those of someone removed, so they don't count.
+    const counted = kept.filter((each) => giverOf(each) === stillHere(state, giverOf(each)));
+    const different = new Set(counted.map(emojiOf));
+    if (!remove && !different.has(emoji) && different.size >= MAX_MESSAGE_REACTIONS) {
       return { refused: REACTION_TOO_MANY };
     }
     const reactions = remove
-      ? message.reactions.filter((each) => each !== emoji)
-      : [...message.reactions, emoji];
+      ? kept.filter((each) => !same(each))
+      : [...kept, by === null ? emoji : { emoji, person: by }];
     const payload = { messageId: message.id, reactions };
     return { events: [{ kind: "message.reacted", taskId: message.taskId, payload }], effects: [] };
   },

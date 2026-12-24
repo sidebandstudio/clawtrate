@@ -2425,31 +2425,6 @@ describe("#3617: what each role may ask for", () => {
     expect(await request(peer, "call", "device.revoke", { deviceId })).toMatchObject({ ok: true });
   });
 
-  it("#3617: with a team, what one person has read is read for everyone, and a message's reactions are one set", async () => {
-    const e = engine();
-    addPerson(e.db);
-    const { taskId, messageId, turnId } = e.working(e.ada, OWNERS);
-    e.end(turnId);
-    const credential = deviceOf(e, "sam", DEVICES);
-    const server = await serve(e.record);
-    const sam = (await welcomed(server.port, { credential })).peer;
-    const me = await owner(server.port);
-    const seen = () => {
-      const task = e.record.shell().tasks.find(({ id }) => id === taskId)!;
-      const message = e.record.snapshot(taskId).messages.find(({ id }) => id === messageId)!;
-      return [task.unread, message.reactions];
-    };
-    const send = async (peer: Peer, kind: string, payload: Frame) =>
-      expect(await request(peer, "command", kind, payload)).toMatchObject({ ok: true });
-    await send(me, "task.mark", { taskId, unread: true });
-    await send(me, "message.react", { messageId, emoji: "👍" });
-    expect(seen()).toEqual([true, ["👍"]]);
-    await send(sam, "task.mark", { taskId, unread: false });
-    await send(sam, "message.react", { messageId, emoji: "🎉" });
-    await send(sam, "message.react", { messageId, emoji: "👍", remove: true });
-    expect(seen()).toEqual([false, ["🎉"]]);
-  });
-
   it("#3617: a Manager may add a bot from a Clawtrate file, and a Member may not", async () => {
     const e = engine();
     addPerson(e.db);
