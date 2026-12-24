@@ -37,6 +37,7 @@
     "test/fast-mode.test.ts",
     "test/profile-identity.test.ts",
     "test/bot-pictures.test.ts",
+    "test/failed-picture-tile.test.ts",
     "test/sent-picture-order.test.ts",
     "test/file-links.test.ts",
     "test/sideways-scroll.test.ts",

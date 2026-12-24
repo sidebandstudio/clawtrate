@@ -1,14 +1,14 @@
 // A picture the gateway attached to a bot's message. Only a checked transfer becomes an Image.
 import { toBase64, type ChatPicture } from "@clawtrate/core";
 import { useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { Image, Pressable, View } from "react-native";
+import { Image, Pressable, useWindowDimensions, View } from "react-native";
 import { screenStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { DISPLAY_PIXELS, type CheckedPicture, type PictureSlot } from "../inline-pictures.ts";
 import { pictureRatio } from "../presentation/sent-files.ts";
 import { useRuntime } from "../runtime.ts";
 import { collectPicture } from "../sent-pictures.ts";
-import { S, useTheme } from "../theme/index.ts";
-import { EyeIcon } from "./icons.tsx";
+import { accessibilitySize, S, useTheme } from "../theme/index.ts";
+import { EyeIcon, PictureMissingIcon } from "./icons.tsx";
 import { PictureViewer, pictureFrame } from "./SentFiles.tsx";
 import { Button, Txt } from "./ui.tsx";
 
@@ -85,6 +85,8 @@ function VisiblePicture({
   style: ReturnType<typeof pictureFrame>;
 }) {
   const { client, send, redact, previews, inlinePictures, engine } = useRuntime();
+  const { c } = useTheme();
+  const { fontScale } = useWindowDimensions();
   const [result, setResult] = useState<Read | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [decoded, setDecoded] = useState(false);
@@ -165,7 +167,33 @@ function VisiblePicture({
     (picture.prompt
       ? `Picture made from the description: ${redact(picture.prompt)}`
       : "A picture the bot handed over");
-  if (result && "error" in result)
+  if (result && "error" in result) {
+    const failed = `Couldn't show the picture. ${redact(result.error)}`;
+    const retry = () => {
+      setDecoded(false);
+      setOpen(false);
+      setResult(null);
+      setAttempt((n) => n + 1);
+    };
+    if (thumbnailLabel)
+      // The tile keeps its size, so its row doesn't wrap; the sentence is only spoken.
+      return (
+        <Pressable
+          testID="bot-picture-retry"
+          accessibilityRole="button"
+          accessibilityLabel={`${failed} Try again`}
+          onPress={() => retry()}
+          style={[style, { justifyContent: "center", alignItems: "center", gap: S["space-1"] }]}
+        >
+          <PictureMissingIcon color={c["text-muted"]} size={20} />
+          {/* At the accessibility sizes "Try again" no longer fits in the tile. */}
+          {!accessibilitySize(fontScale) && (
+            <Txt weight="medium" size={S["text-sm"]}>
+              Try again
+            </Txt>
+          )}
+        </Pressable>
+      );
     return (
       <View style={{ maxWidth: "86%", gap: 6, alignItems: "flex-start" }}>
         <Txt
@@ -174,20 +202,12 @@ function VisiblePicture({
           size={S["text-sm"]}
           color="text-muted"
         >
-          Couldn't show the picture. {redact(result.error)}
+          {failed}
         </Txt>
-        <Button
-          label="Try again"
-          testID="bot-picture-retry"
-          onPress={() => {
-            setDecoded(false);
-            setOpen(false);
-            setResult(null);
-            setAttempt((n) => n + 1);
-          }}
-        />
+        <Button label="Try again" testID="bot-picture-retry" onPress={retry} />
       </View>
     );
+  }
   if (!result)
     return (
       <View

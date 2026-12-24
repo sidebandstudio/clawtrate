@@ -53,6 +53,9 @@ export const SettingsIcon = (props: IconProps) => (
   <SystemIcon name="slider.horizontal.3" {...props} />
 );
 export const EyeIcon = (props: IconProps) => <SystemIcon name="eye" {...props} />;
+export const PictureMissingIcon = (props: IconProps) => (
+  <SystemIcon name="photo.trianglebadge.exclamationmark" {...props} />
+);
 export const StarIcon = (props: IconProps) => <SystemIcon name="star.fill" {...props} />;
 /** A task's settle circle: open, or filled with a check once settled. */
 export const SettleIcon = ({
