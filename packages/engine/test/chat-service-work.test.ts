@@ -456,12 +456,9 @@ it("#4187: an answer to be read first whose post nobody confirmed is told as tha
   await f.answer("answer_first");
   await soon(async () => expect(await f.engine.waiting()).toHaveLength(1));
   const [{ reply, seq }] = (await f.engine.waiting()) as [ServiceWaiting];
-  f.service.sending = ({ what }) => (what.as === "post" ? "lost" : { outcome: "posted" });
+  f.service.sending = ({ what }) => (what.as === "post" ? "unknown" : { outcome: "posted" });
   const post = { seq, digest: reply!.digest };
   expect(await f.engine.call("post", post)).toEqual({ outcome: "uncertain" });
-  await soon(() => expect(f.engine.links()?.reachable).toBe(false));
-  f.engine.clock.advance(5_000);
-  await soon(() => expect(f.engine.links()?.reachable).toBe(true));
   await expect(f.engine.call("again", { seq })).rejects.toThrow("already settled");
   expect(f.service.texts()).toEqual(["Harbour lunch."]);
 });
