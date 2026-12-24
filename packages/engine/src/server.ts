@@ -959,7 +959,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // Settings can be opened there too: it offers nothing of the engine's to change.
         ...{ cantMakeBots: true, cantRunComputer: true, ownersAlone: true },
       };
-    const { connections: accounts, bots, tasks, botTeams, ...shared } = shell;
+    const { connections: accounts, bots: all, tasks, botTeams, ...shared } = shell;
     const managing = seesMachines(connection);
     // Every bot of this shell goes by one answer of each program here, read once.
     const canAsk = managing ? options.canAsk?.() : undefined;
@@ -969,6 +969,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const joins = devices.joins();
     const links = options.serviceLinks?.shown(fromOf(connection.scopes ?? [], connection.deviceId));
     const member = isMember(connection);
+    // What bots may do without asking is on no page of a Member's, so none of it is sent there.
+    const bots = member ? all.map(({ allowed: _, allowedAt: _at, ...bot }) => bot) : all;
     const viewer = viewerOf(connection);
     const onlyReads = viewer.standing === "unassigned";
     const you = record.view((state) => viewerShown(state, viewer));

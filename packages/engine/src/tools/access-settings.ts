@@ -19,7 +19,7 @@ import { askedDoing, cantAskWhy, hooksOffLine, OWN, OWN_TOOLS } from "../bots/as
 import { isClosedTo } from "../bots/bot.ts";
 import { sameName, type BotRow } from "../bots/record.ts";
 import { AGENT_NAMES, type BotClosedTo, type CanAsk } from "../wire/frames.ts";
-import { changeSetting } from "./change-setting.ts";
+import { changeSetting, heldToOwner } from "./change-setting.ts";
 import { botNamed } from "./message-bot.ts";
 import { defineTool, refuse, type ToolContext } from "./tool.ts";
 
@@ -50,6 +50,7 @@ export const setMessagesFrom = defineTool({
   },
   ownCard: true,
   async run({ on, bot: named }, context) {
+    heldToOwner(context, "messages-from");
     const { bot, bots } = mine(context);
     const others = bots.filter(({ id }) => id !== bot.id);
     let to: BotClosedTo | null = on ? null : "all";
@@ -104,6 +105,8 @@ export const askAgain = defineTool({
   },
   ownCard: true,
   async run({ action }, context) {
+    // A miss answers with the whole list.
+    heldToOwner(context, "asks-again");
     const { bot } = mine(context);
     // This tool is only given here, so it speaks of what was allowed here.
     const allowed = bot.allowed.filter(({ on }) => on === undefined);
@@ -227,6 +230,8 @@ export const askBeforeEachUse = defineTool({
   },
   ownCard: true,
   async run({ name, on, bot: named }, context) {
+    // A miss answers with the names there are.
+    heldToOwner(context, "asks-first");
     const { bot, bots } = mine(context);
     const other = named === undefined ? bot : botNamed(bots, named);
     if (other?.id !== bot.id)

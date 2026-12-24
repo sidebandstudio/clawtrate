@@ -238,7 +238,7 @@ export function excerptWithoutOwn(text: string, own: string | null): string {
 }
 
 /** `value` with `hide` over its JSON text; the same value when nothing was hidden. */
-function hiddenIn<T>(value: T, hide: (text: string) => string): T {
+export function hiddenIn<T>(value: T, hide: (text: string) => string): T {
   if (value === undefined) return value;
   const json = JSON.stringify(value);
   const shown = hide(json);

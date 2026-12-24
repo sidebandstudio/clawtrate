@@ -110,6 +110,16 @@ function look(folder: string) {
   }
 }
 
+/** Whether `path`, just read in the bot's folder, is that file. */
+export function isKeptAlwaysFile(folder: string, path: string): boolean {
+  try {
+    const [kept, asked] = [entryAt(join(folder, FOLDER, NAME)), entryAt(join(folder, path))];
+    return kept !== undefined && kept.ino === asked?.ino && kept.dev === asked.dev;
+  } catch {
+    return false;
+  }
+}
+
 /** The entries kept in the bot's folder `folder`, or null when they can't be told for certain. */
 export function keptAlways(folder: string): KeptAlways | null {
   const found = look(folder);
