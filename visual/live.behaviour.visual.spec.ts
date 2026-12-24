@@ -1921,35 +1921,6 @@ test("F-467: Cmd/Ctrl+/ shows every keyboard shortcut; Escape closes the list an
 });
 
 test.describe("access", () => {
-  test("F-456: denied and expired requests keep the read tier", async ({ page }) => {
-    await open(page, "access-denied");
-    await expect(page.getByRole("region", { name: "Access" })).toContainText(
-      "The request was denied. Nothing changed. This device can still read.",
-    );
-    await open(page, "access-expired");
-    await expect(page.getByRole("region", { name: "Access" })).toContainText(
-      "The request expired before it was approved.",
-    );
-  });
-
-  test("F-456: when access arrives the composer takes the bar's place and the strip says Access granted", async ({
-    page,
-  }) => {
-    await open(page, "access-granted");
-    // The scene grants access 300 ms after it opens, and the request's controls go with
-    // it. Focus one if it is still there; on a loaded machine it may already be gone.
-    await page
-      .getByRole("button", { name: "Copy request id" })
-      .focus({ timeout: 200 })
-      .catch(() => {});
-    await expect(page.getByTestId("status-strip")).toContainText(
-      "Access granted· you can send, stop and answer",
-    );
-    await expect(page.getByRole("region", { name: "Access" })).toHaveCount(0);
-    await expect(field(page)).toBeVisible();
-    await expect(announcer(page)).toHaveText("You can now send, stop and answer");
-  });
-
   test("F-456: while a bot waits on the read tier, a note says this device can't see what it waits for", async ({
     page,
   }) => {

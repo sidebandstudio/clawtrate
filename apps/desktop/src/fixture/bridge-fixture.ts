@@ -194,7 +194,6 @@ export const SCENES = [
   "offline-down",
   "help-refused",
   "help-attempts",
-  "access-narrowed",
   "bots-16",
   "bots-100",
   ...LIVE_SCENES,
@@ -446,12 +445,6 @@ function scene(
   switch (name) {
     case "main":
       return { initial: base, steps: [] };
-    // A full pairing the gateway granted read alone (§8).
-    case "access-narrowed":
-      return {
-        initial: withConnection(base, { gatewayUrl: "wss://gateway.example", fullPairing: true }),
-        steps: [],
-      };
     case "connecting":
       return {
         initial: withConnection(idle(), { status: "connecting", gatewayUrl: GATEWAY_URL }),
@@ -821,13 +814,11 @@ export function createFixtureBridge(
   openedPictures: SavedFile[];
 } {
   const now = Date.now();
-  // Only OpenClaw upgrades a pairing, separates answering from writing, has the Computer Use
-  // plugin, or judges a bot's name from its edits of its own file. The engine keeps a retry's
-  // files itself.
+  // Only OpenClaw separates answering from writing, has the Computer Use plugin, or judges a
+  // bot's name from its edits of its own file. The engine keeps a retry's files itself.
   const gateway =
     options.gateway === true ||
     isBotNameScene(name) ||
-    name.startsWith("access-") ||
     name === "approval-readonly" ||
     name === "question-readonly" ||
     name.startsWith("not-run-computer-use") ||
