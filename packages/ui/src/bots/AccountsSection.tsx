@@ -12,6 +12,7 @@ import {
   type HostInfo,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { BackIcon, ChevronIcon, LockIcon } from "../icons.tsx";
@@ -120,15 +121,15 @@ export function useAccountsSection({
               ? '[data-open="existing"]'
               : null
         : null;
-    setPage(next);
-    setEditing(false);
-    setLabelError(null);
-    requestAnimationFrame(() =>
-      (
-        (opener ? document.querySelector<HTMLElement>(opener) : null) ??
-        document.querySelector<HTMLElement>("#b-section-title")
-      )?.focus(),
-    );
+    flushSync(() => {
+      setPage(next);
+      setEditing(false);
+      setLabelError(null);
+    });
+    (
+      (opener ? document.querySelector<HTMLElement>(opener) : null) ??
+      document.querySelector<HTMLElement>("#b-section-title")
+    )?.focus();
   };
   const back = (label: string, to: () => void) => (
     <button

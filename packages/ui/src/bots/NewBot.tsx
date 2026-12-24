@@ -475,50 +475,16 @@ export function NewBot({
       });
     onClose();
   };
-  // The new step's first field or heading takes focus once that step is drawn, in the frame after,
-  // but only if nothing else has taken it since the step changed: a person who tabs or clicks in at
-  // once keeps their place. The button that changed the step going away moves no focus, so it
-  // doesn't count, and neither does a focus that is gone by then or one on a step's heading.
-  const [stepFocus, setStepFocus] = useState<{
-    watch: { taken: boolean };
-    stop: () => void;
-  } | null>(null);
-  const focusStep = () => {
-    const watch = { taken: false };
-    const onFocus = () => {
-      watch.taken = true;
-    };
-    document.addEventListener("focusin", onFocus);
-    setStepFocus({ watch, stop: () => document.removeEventListener("focusin", onFocus) });
-  };
-  useEffect(() => {
-    if (stepFocus === null) return;
-    const frame = requestAnimationFrame(() => {
-      stepFocus.stop();
-      const dialog = document.querySelector<HTMLElement>('[data-testid="new-bot"]');
-      const held = document.activeElement;
-      if (
-        stepFocus.watch.taken &&
-        held instanceof HTMLElement &&
-        held !== document.body &&
-        dialog?.contains(held) &&
-        !held.matches("h2[tabindex], h3[tabindex]")
-      )
-        return;
-      (
-        dialog?.querySelector<HTMLElement>("[data-b-focus]") ??
-        dialog?.querySelector<HTMLElement>("h2")
-      )?.focus();
-    });
-    return () => {
-      cancelAnimationFrame(frame);
-      stepFocus.stop();
-    };
-  }, [stepFocus]);
+  // The new step's first field or heading takes focus in the press that shows it, never a frame
+  // later: a Tab pressed straight after goes on from there (#531).
   const setStep = (next: "look" | "account") => {
     remember(KEPT, { draft, step: next });
-    setStepState(next);
-    focusStep();
+    flushSync(() => setStepState(next));
+    const dialog = document.querySelector<HTMLElement>('[data-testid="new-bot"]');
+    (
+      dialog?.querySelector<HTMLElement>("[data-b-focus]") ??
+      dialog?.querySelector<HTMLElement>("h2")
+    )?.focus();
   };
 
   // Past the look only with a job: the bot is never made without one by this path.

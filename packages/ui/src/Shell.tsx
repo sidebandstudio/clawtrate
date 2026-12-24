@@ -1229,12 +1229,10 @@ export function Shell({
       wanted.target !== firstTarget
     )
       return;
-    const frame = requestAnimationFrame(() => {
-      const composer = mainRef.current?.querySelector<HTMLElement>(".composer-input");
-      composer?.focus();
-      if (composer && document.activeElement === composer) focusCreatedComposer.current = null;
-    });
-    return () => cancelAnimationFrame(frame);
+    // As it is drawn, never a frame later: a key pressed straight after is typed here (#531).
+    const composer = mainRef.current?.querySelector<HTMLElement>(".composer-input");
+    composer?.focus();
+    if (composer && document.activeElement === composer) focusCreatedComposer.current = null;
   }, [newBot, botComputer, taskKey, bot?.id, interactive, firstTarget, view, composerAsks]);
   useEffect(() => {
     if (!taskKey) return;

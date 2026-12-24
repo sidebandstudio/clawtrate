@@ -254,10 +254,10 @@ export function ModelPair({
     // An id the menu lists is that row: one the picker disables can't be had by typing it.
     const listed = menu.picker.find((m) => m.id === result.id);
     if (listed && !listed.available) return setTypedError("Not available");
+    backToSelect();
     stopTyping();
     setTypedId(result.id);
     onModel(result.id, listed);
-    requestAnimationFrame(backToSelect);
   };
 
   const rows: SelectRow[] = [];
@@ -353,8 +353,8 @@ export function ModelPair({
                   // Escape belongs to the field first, not the dialog around it.
                   event.preventDefault();
                   event.stopPropagation();
+                  backToSelect();
                   stopTyping();
-                  requestAnimationFrame(backToSelect);
                 }
               }}
             />
