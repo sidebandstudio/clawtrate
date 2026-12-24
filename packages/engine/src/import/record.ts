@@ -156,6 +156,8 @@ export interface ImportView {
    * bot work has settled, so a bot still being removed or put back holds it.
    */
   botOfSource(source: string): string | undefined;
+  /** A bot here, not removed, whose source ends so. */
+  botWithSourceEnd(end: string): string | undefined;
   /** The task brought over from `source`, while its bot holds its source. */
   taskOfSource(source: string): string | undefined;
   /** Whether the task is an imported chat's own, rather than one a person talks in that holds one. */
@@ -222,6 +224,12 @@ export function importView(db: DatabaseSync): ImportView {
     },
     botOfSource: (source) =>
       one(`SELECT id FROM bots WHERE source = ? AND ${HOLDS_SOURCE}`, source)?.id as string,
+    botWithSourceEnd: (end) =>
+      one(
+        "SELECT id FROM bots WHERE status <> 'removed' AND substr(source, ?) = ?",
+        -end.length,
+        end,
+      )?.id as string | undefined,
     taskOfSource: (source) =>
       one(
         `SELECT tasks.id FROM tasks JOIN bots ON bots.id = tasks.bot_id

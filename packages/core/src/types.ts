@@ -599,6 +599,8 @@ export type Bot = {
    * starts nothing until one is. Present and true only then.
    */
   needsSubscription?: true;
+  /** On the engine, its move here from another computer hasn't ended. Present and true only then. */
+  arriving?: true;
   /** On the engine, with a team, to a Member: it takes no message of theirs. */
   cantChat?: true;
   /** On the engine, with a team, to a Member: they can't start a new main chat with it. */

@@ -4,6 +4,8 @@
 import { initialState } from "@clawtrate/core";
 import type { ServerFrame, StoredEvent, Task } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
+import type { EngineClient } from "../src/client.ts";
+import { BOT_ADMIN_COMMANDS } from "../src/commands/bot-admin.ts";
 import { applyEvents, fromSnapshot } from "../src/fold/record.ts";
 import { foldShell } from "../src/fold/shell.ts";
 import { transcriptOf } from "../src/fold/transcript.ts";
@@ -130,6 +132,23 @@ describe("where a bot works", () => {
     expect(left).not.toHaveProperty("workMachines");
     expect(left.bots[0]).toMatchObject({ needsSubscription: true });
     expect(left.bots[0]).not.toHaveProperty("worksOn");
+    expect(left.bots[0]).not.toHaveProperty("arriving");
+  });
+
+  it("#2531: a bot whose move here hasn't ended says so in the state and to the delete dialog, and no other does", async () => {
+    const dialogOf = async (change: object) => {
+      const now = shell();
+      now.bots = [{ ...now.bots[0]!, ...change }] as never;
+      const state = foldShell(initialState, now, read);
+      const client = { state, bot: () => now.bots[0] } as unknown as EngineClient;
+      const facts = await BOT_ADMIN_COMMANDS.readBotDelete(
+        { type: "readBotDelete", botId: "pip" },
+        { client } as Parameters<typeof BOT_ADMIN_COMMANDS.readBotDelete>[1],
+      );
+      return [state.bots[0]?.arriving, facts.arriving];
+    };
+    expect(await dialogOf({ needsSubscription: true, arriving: true })).toEqual([true, true]);
+    expect(await dialogOf({ needsSubscription: true })).toEqual([undefined, undefined]);
   });
 
   it("#4529: a machine that brings its bots here says so in the state, and stops saying it once the engine does", () => {

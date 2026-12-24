@@ -1803,6 +1803,7 @@ const bot = flagged<Bot>()({
   archivedTasks: NUMBER,
   worksOn: ID,
   needsSubscription: FLAG,
+  arriving: FLAG,
   cantChat: FLAG,
   cantStartMain: FLAG,
 });

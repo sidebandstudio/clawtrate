@@ -250,7 +250,8 @@ export function RunsOnSheet({
               {error}
             </p>
           )}
-          <p className="b-hint">{W.moves(botName)}</p>
+          {/* One whose move here hasn't ended goes to none of these yet. */}
+          {!bot?.arriving && <p className="b-hint">{W.moves(botName)}</p>}
         </div>
       </div>
     </Dialog>

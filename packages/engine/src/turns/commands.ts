@@ -1812,6 +1812,10 @@ export const needsSubscription = (
 
 /** Why no subscription is chosen for a bot whose move here hasn't ended. */
 export const STILL_ARRIVING = "Finish moving it, or delete it.";
+/** The same while the computer it comes from, `there`, isn't connected. */
+export const arrivingAwayLine = (name: string, there = "The other computer"): string =>
+  `${there} can't be reached. Finish moving ${name} when it's back. If it's gone for good, ` +
+  `remove it in Settings › Computers, then choose a subscription for ${name}.`;
 
 /** Why such a bot starts nothing: a message to it is refused, and a routine is skipped. */
 export const noSubscriptionLine = (name: string): string =>

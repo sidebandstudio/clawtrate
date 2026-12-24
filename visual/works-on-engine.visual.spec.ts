@@ -374,6 +374,49 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
     });
 
+    test("#2531: a bot whose move here hasn't ended, from a computer that isn't connected, says how to go on when a subscription is chosen, and Delete says it may be the only full copy", async ({
+      page,
+    }) => {
+      await openFixture(page, CHAT);
+      await onEngine(page, { needsSubscription: true, arriving: true, isDefault: false });
+      // The engine's own refusal (`arrivingAwayLine` in packages/engine/src/turns/commands.ts).
+      const why =
+        "Spare laptop can't be reached. Finish moving Otto when it's back. If it's gone for good, remove it in Settings › Computers, then choose a subscription for Otto.";
+      await page.evaluate((why) => {
+        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          if (command.type === "changeBotAccount") throw new Error(why);
+          return invoke(command);
+        };
+      }, why);
+      await page
+        .getByTestId("needs-subscription-line")
+        .getByRole("button", { name: "Choose…" })
+        .click();
+      const sheet = page.getByTestId("runs-on");
+      await sheet.getByRole("radio", { name: /^Codex/ }).click();
+      await expect(sheet.getByRole("alert")).toHaveText(why);
+      await expect(sheet).not.toContainText("from its next task");
+      await picture(page, `works-on-arriving-away-dark-${size.name}.png`);
+      await sheet.getByRole("button", { name: "Close" }).click();
+      await expect(sheet).toHaveCount(0);
+
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const dialog = page.getByTestId("delete-bot");
+      const lead = dialog.locator("#b-delete-lead");
+      await expect(lead).toHaveText(
+        "This may be the only full copy of Otto. You can undo this for a few seconds after you delete Otto.",
+      );
+      await picture(page, `works-on-arriving-delete-dark-${size.name}.png`);
+      // With its folder the bot goes for good.
+      await dialog.getByRole("checkbox", { name: "Also remove this bot's folder" }).check();
+      await expect(lead).toHaveText(
+        "This may be the only full copy of Otto. Deleting it can't be undone.",
+      );
+      await picture(page, `works-on-arriving-delete-folder-dark-${size.name}.png`);
+    });
+
     test("#4485 F-046: a chat distinguishes a disconnected computer from a removed one and explains how to recover a waiting message", async ({
       page,
     }) => {

@@ -24,6 +24,7 @@ import { WebSocketServer } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import {
+  countsThereLine,
   UNREADABLE,
   fileTooLarge,
   FOLDER_GONE,
@@ -49,11 +50,12 @@ import {
   OTHER_SIGN_IN,
   skillAside,
   skillWaits,
+  thereAlready,
   type OwnBots,
   updateFirst,
 } from "../src/move.ts";
 import { createMachineHub, MOVE_ALLOW_MAX_MS, MOVE_ALLOW_MS } from "../src/remote.ts";
-import { noSubscriptionLine } from "../src/turns/commands.ts";
+import { arrivingAwayLine, noSubscriptionLine, STILL_ARRIVING } from "../src/turns/commands.ts";
 import { rulesNotHeldLine } from "../src/turns/runner.ts";
 import { processStartedAt } from "../src/update.ts";
 import type { Payload } from "../src/types.ts";
@@ -71,6 +73,7 @@ import {
   joinKey,
   leaveHome,
   readWork,
+  Said,
   setWork,
   startWork,
   WORK_HELD,
@@ -1472,7 +1475,13 @@ describe("moving this computer's bots to the engine it joined", () => {
       ),
     );
     const { id: botId } = await stoppedBeforeDrop(at, false);
-    const refused = { ok: false, reason: "Finish moving it, or delete it." };
+    // The computer it comes from isn't connected now.
+    const refused = {
+      ok: false,
+      reason:
+        "This Mac can't be reached. Finish moving Wren when it's back. If it's gone for good, " +
+        "remove it in Settings › Computers, then choose a subscription for Wren.",
+    };
     const chosen = { botId, subscription: "codex" };
     for (const [kind, payload] of [
       ["bot.update", chosen],
@@ -1482,7 +1491,19 @@ describe("moving this computer's bots to the engine it joined", () => {
     ] as const) {
       expect(await command(at.home.me, kind, payload), kind).toMatchObject(refused);
     }
-    expect(await wrenAtHome(at)).toMatchObject([{ id: botId, needsSubscription: true }]);
+    expect(await wrenAtHome(at)).toMatchObject([
+      { id: botId, needsSubscription: true, arriving: true },
+    ]);
+    // Connected again, its move can be finished now.
+    const back = at.startLink();
+    await at.allowed();
+    expect(await command(at.home.me, "bot.update", chosen)).toMatchObject({
+      ok: false,
+      reason: STILL_ARRIVING,
+    });
+    back.stop();
+    await back.running.done;
+    await at.unlinked();
 
     expect(await command(at.home.me, "bot.remove", { botId })).toMatchObject({ ok: true });
     await settle(async () =>
@@ -1494,7 +1515,196 @@ describe("moving this computer's bots to the engine it joined", () => {
     );
     expect(await command(at.home.me, "bot.update", chosen)).toMatchObject(refused);
     expect((await movedHome(at)).botId).toBe(botId);
-    expect(await wrenAtHome(at)).toMatchObject([{ id: botId, worksOn: at.machineId }]);
+    const [arrived] = await wrenAtHome(at);
+    expect(arrived).toMatchObject({ id: botId, worksOn: at.machineId });
+    expect(arrived).not.toHaveProperty("arriving");
+  });
+
+  /**
+   * A person at home removes this computer, which then joins that home again, and its engine starts
+   * as the app's. `allow` lets the machine it is now bring one bot.
+   */
+  async function removedAndBack(at: At, was = at.machineId) {
+    expect(await ask(at.home.me, "call", "machine.remove", { machineId: was })).toEqual({
+      value: null,
+    });
+    expect(await leaveHome(at.work)).toBe(true);
+    const code = await ask(at.home.me, "call", "machine.code.create");
+    const { port, engineId } = at.home.running;
+    await joinHome(
+      at.work,
+      { address: `ws://127.0.0.1:${port}`, engineId },
+      (code.value as { code: string }).code,
+      "This Mac",
+    );
+    const machineId = readWork(at.work).home!.id;
+    expect(machineId).not.toBe(was);
+    await at.restartMac(undefined, true);
+    const allow = () =>
+      settle(async () =>
+        expect(await ask(at.home.me, "call", "machine.move.allow", { machineId, bots: 1 })).toEqual(
+          { value: null },
+        ),
+      );
+    return { machineId, allow };
+  }
+
+  it("#2531: a computer removed before a bot's move ended and added again starts nothing for its old copy, and leaves the bot at home as it is", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const { id: botId } = await stoppedBeforeDrop(at, false);
+    const { machineId, allow } = await removedAndBack(at);
+    const chosen = { botId, subscription: "codex" };
+    expect(await command(at.home.me, "bot.update", chosen)).toMatchObject({ ok: true });
+    // It is refused by the name a person gave it there.
+    const atHome = async () => (await shellNow(at.home.me)).bots.find((bot) => bot.id === botId);
+    const name = "Wren at home";
+    expect(await command(at.home.me, "bot.rename", { botId, name })).toMatchObject({ ok: true });
+    await settle(async () => expect(await atHome()).toMatchObject({ name, status: "ready" }));
+    await writeMemory(at.home.me, botId, "Kept at home.");
+    const main = (await mainOf(at, botId)).id;
+    const said = await messagesOf(at.home.me, main);
+
+    // The old copy answers nothing and its routine doesn't run, and its chat says why, once.
+    const why = { ok: false, reason: noSubscriptionLine("Wren") };
+    const oldCopy = async () => {
+      const { bots } = await shellNow(at.mac.me);
+      expect(bots).toContainEqual(
+        expect.objectContaining({ id: at.wren, status: "ready", needsSubscription: true }),
+      );
+      expect(bots.find((bot) => bot.id === at.otto)).not.toHaveProperty("needsSubscription");
+      const message = { taskId: at.mainId, text: "Hi" };
+      expect(await command(at.mac.me, "message.send", message)).toMatchObject(why);
+      const { checkIns } = (await ask(at.mac.me, "read", "checkins.list", { botId: at.wren }))
+        .value as { checkIns: { id: string }[] };
+      const run = { checkInId: checkIns[0]!.id };
+      expect(await command(at.mac.me, "checkin.run", run)).toMatchObject(why);
+      const lines = (await messagesOf(at.mac.me, at.mainId)).filter(
+        ({ role }) => role === "system",
+      );
+      expect(lines).toEqual([
+        { role: "system", text: countsThereLine("Wren", undefined, undefined) },
+      ]);
+    };
+    await oldCopy();
+    await at.restartMac(undefined, true);
+    await oldCopy();
+
+    // Moved again, it is refused, and nothing at home changes.
+    const link = at.startLink();
+    await allow();
+    await expect(link.running.move([at.wren])).rejects.toThrow(thereAlready(name));
+    expect(await atHome()).toMatchObject({ name, status: "ready" });
+    expect(await wrenAtHome(at)).toEqual([]);
+    const memory = await ask(at.home.me, "read", "bot.file", { botId, name: "MEMORY.md" });
+    expect((memory.value as Frame).text).toContain("Kept at home.");
+    expect(await messagesOf(at.home.me, main)).toEqual(said);
+
+    // Once a person deletes the one at home, the old copy can move there.
+    expect(await command(at.home.me, "bot.remove", { botId })).toMatchObject({ ok: true });
+    await settle(async () => expect(await atHome()).toMatchObject({ status: "removed" }));
+    await allow();
+    const [moved] = await link.running.move([at.wren]);
+    expect(await wrenAtHome(at)).toMatchObject([
+      { id: moved!.botId, status: "ready", worksOn: machineId },
+    ]);
+  });
+
+  /** Wren on this computer as its engine has it now. */
+  const wrenHere = async (at: At) =>
+    (await shellNow(at.mac.me)).bots.find((bot) => bot.id === at.wren);
+  /** The lines Wren's chat has on this computer. */
+  const linesHere = async (at: At) =>
+    (await messagesOf(at.mac.me, at.mainId)).filter(({ role }) => role === "system");
+  const chooseHere = async (at: At) => {
+    const chosen = { botId: at.wren, subscription: "codex" };
+    expect(await command(at.mac.me, "bot.update", chosen)).toMatchObject({ ok: true });
+  };
+
+  it("#2531: an old copy a person chose a subscription for goes on working after a restart, a move refused there and another join", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    await stoppedBeforeDrop(at, false);
+    const { machineId, allow } = await removedAndBack(at);
+    await chooseHere(at);
+    await at.restartMac(undefined, true);
+    expect(await wrenHere(at)).not.toHaveProperty("needsSubscription");
+    const lines = await linesHere(at);
+    expect(lines).toHaveLength(1);
+
+    const link = at.startLink();
+    await allow();
+    await expect(link.running.move([at.wren])).rejects.toThrow(thereAlready("Wren"));
+    link.stop();
+    await link.running.done;
+    await at.unlinked();
+    await removedAndBack(at, machineId);
+    expect(await wrenHere(at)).not.toHaveProperty("needsSubscription");
+    expect(await linesHere(at)).toEqual(lines);
+  });
+
+  it("#2531: with the unfinished bot deleted at home before this computer joins again, choosing a subscription here brings its own copy back whole", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const { id: botId } = await stoppedBeforeDrop(at, false);
+    expect(await command(at.home.me, "bot.remove", { botId })).toMatchObject({ ok: true });
+    await settle(async () =>
+      expect(await wrenAtHome(at)).toMatchObject([{ id: botId, status: "removed" }]),
+    );
+    const said = await messagesOf(at.mac.me, at.mainId);
+    await removedAndBack(at);
+    expect(await wrenHere(at)).toMatchObject({ status: "ready", needsSubscription: true });
+    const line = { role: "system", text: countsThereLine("Wren", undefined, undefined) };
+    expect(await messagesOf(at.mac.me, at.mainId)).toEqual([...said, line]);
+
+    await chooseHere(at);
+    expect(await wrenHere(at)).not.toHaveProperty("needsSubscription");
+    await stillHere(at);
+    const memory = await ask(at.mac.me, "read", "bot.file", { botId: at.wren, name: "MEMORY.md" });
+    expect((memory.value as Frame).text).toContain("The launch is on Friday.");
+    const message = { taskId: at.mainId, text: "Go on." };
+    expect(await command(at.mac.me, "message.send", message)).toMatchObject({ ok: true });
+    await settle(async () =>
+      expect(await messagesOf(at.mac.me, at.mainId)).toEqual([
+        ...said,
+        line,
+        { role: "person", text: "Go on." },
+        { role: "bot", text: "Noted." },
+      ]),
+    );
+  });
+
+  it("#2531: a bot whose first part went with no answer counts as one that had started moving", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    // As the link says it once it is lost, to a home that takes all a bot has.
+    const sent: Payload[] = [];
+    const lost = (body: Payload) => {
+      sent.push(body);
+      return Promise.reject(new Said(MOVE_LOST));
+    };
+    const key = joinKey(readWork(at.work).home!);
+    const { own } = at.mac.running;
+    const home = [undefined, true, true, MOVED_LIMITS] as const;
+    const moving = moveOut(own!, lost, at.work, key, [at.wren], ...home);
+    await expect(moving).rejects.toThrow(MOVE_LOST);
+    expect(sent).toMatchObject([{ part: "bot", from: at.wren }]);
+    expect(await wrenHere(at)).not.toHaveProperty("needsSubscription");
+    await removedAndBack(at);
+    expect(await wrenHere(at)).toMatchObject({ status: "ready", needsSubscription: true });
+    expect(await linesHere(at)).toHaveLength(1);
+  });
+
+  it("#2531: a bot this computer let go of stays gone from it when it is removed at home and added again", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const { id } = await cutAfterDrop(at);
+    const { allow } = await removedAndBack(at);
+    expect((await shellNow(at.mac.me)).bots.find((bot) => bot.id === at.wren)).toMatchObject({
+      status: "removed",
+    });
+    const link = at.startLink();
+    await allow();
+    await expect(link.running.move([at.wren])).rejects.toThrow(MOVE_OTHER_JOIN);
+    const [wren, ...more] = await wrenAtHome(at);
+    expect(wren).toMatchObject({ id, status: "ready", needsSubscription: true });
+    expect(wren).not.toHaveProperty("arriving");
+    expect(more).toEqual([]);
   });
 
   it("#2531: a bot still arriving runs nothing at home after a restart, whatever was chosen for it or waits there, and its move can be finished", async () => {
@@ -2753,9 +2963,10 @@ describe("moving this computer's bots from the app, on a link held only while th
     expect(await routinesOf(at.home.me, wren)).toEqual([{ name: "Morning", enabled: false }]);
     // This computer leaves that home, whose bot then waits for no move.
     const chosen = { botId: wren, subscription: "codex" };
+    await linked(at.home.me, false);
     expect(await command(at.home.me, "bot.update", chosen)).toMatchObject({
       ok: false,
-      reason: "Finish moving it, or delete it.",
+      reason: arrivingAwayLine("Wren", "This Mac"),
     });
     expect(await ask(at.home.me, "call", "machine.remove", { machineId: at.machineId })).toEqual({
       value: null,
@@ -2877,6 +3088,15 @@ describe("moving this computer's bots from the app, on a link held only while th
       "office stopped answering part way. Move the bots again to finish.",
     );
     expect(named(MOVE_NOT_ALLOWED)).toBe("office hasn't allowed studio to bring bots.");
+    expect(named(thereAlready("Otto"))).toBe(
+      "office already has Otto, so the one on studio stays there. To move this one instead, delete Otto on office first. Its chats there go with it.",
+    );
+    expect(countsThereLine("Otto", "studio", "office")).toBe(
+      "Otto had started moving to office before studio joined office again. If Otto is still on office, that one counts. This one starts nothing until you choose a subscription for it.",
+    );
+    expect(countsThereLine("Otto", "studio", undefined)).toBe(
+      "Otto had started moving to another computer before studio joined that one again. If Otto is still there, that one counts. This one starts nothing until you choose a subscription for it.",
+    );
     expect(named(WORK_HELD)).toBe(
       "Clawtrate is already working for office, from another program on studio. Stop that program, then move the bots again.",
     );
