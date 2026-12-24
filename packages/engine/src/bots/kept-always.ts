@@ -123,8 +123,9 @@ export function keptAlways(folder: string): KeptAlways | null {
 }
 
 /**
- * Takes the `index`th entry out of the file, held to the `hash` it was listed with, and answers
- * what is left. A file that changed, or can't be read for certain any more, is left as it is.
+ * Takes the `index`th entry out of the file and answers what is left. The file is held to the `hash`
+ * it was listed with, here and once more just before the rename: nothing is written when either
+ * look finds another, or can't read it for certain.
  */
 export function removeKeptAlways(folder: string, index: number, hash: string): KeptAlways | null {
   const changed = () => new BotError("changed", "the file changed since it was listed");
@@ -133,7 +134,7 @@ export function removeKeptAlways(folder: string, index: number, hash: string): K
   const left = withoutEntry(found.text, index);
   if (left === undefined) throw changed();
   const { folders, mode } = found.there;
-  // Checked again just before the rename, as every write of a bot's file (`files.ts`).
+  // The second look, as before every write of a bot's file (`files.ts`).
   const unchanged = () => {
     if (look(folder)?.hash !== hash) throw changed();
   };

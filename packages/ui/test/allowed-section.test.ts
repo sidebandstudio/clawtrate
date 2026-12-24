@@ -6,11 +6,13 @@ import {
   type BotHome,
   type ClawtrateBridge,
   type ClawtrateState,
+  type KeptRules,
 } from "@clawtrate/core";
+import { createRequire } from "node:module";
 import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AllowedSection } from "../src/bots/AllowedSection.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { keptRuleRow } from "../src/bots/rule-words.ts";
@@ -28,6 +30,20 @@ vi.mock("react", async (importOriginal) => {
     ) => react.useSyncExternalStore(subscribe, get, server ?? get),
   };
 });
+
+type Instance = {
+  children: (Instance | string)[];
+  props: Record<string, unknown>;
+  findAllByProps(props: Record<string, unknown>): Instance[];
+};
+type Renderer = { root: Instance; update(element: unknown): void; unmount(): void };
+// The renderer the phone app's tests use, taken from where it is installed.
+const { create, act } = createRequire(import.meta.url)(
+  "../../../apps/mobile/node_modules/react-test-renderer",
+) as {
+  create(element: unknown, options: { createNodeMock(): unknown }): Renderer;
+  act(work: () => Promise<void> | void): Promise<void>;
+};
 
 const bot = (id: string, name: string, more: Partial<Bot> = {}): Bot =>
   ({ id, name, permissions: "ask", ...more }) as Bot;
@@ -73,6 +89,93 @@ function draw(bots: Bot[], scopes = ["read", "operate", "manage", "owner"], home
 const COMMAND = { kind: "command", command: "git status" } as const;
 const SEARCH = { kind: "tool", tool: "WebSearch" } as const;
 const AT = new Date(new Date().getFullYear(), 5, 14, 12).getTime();
+
+/** The page kept open over Scout, whose folder's entries `answer` gives, and moved between engines. */
+function open(answer: (engine: string) => Promise<KeptRules>, remove?: () => Promise<never>) {
+  // The keyboard is on the Remove pressed while its row is there, and then nowhere until it is put.
+  let keyboard: { isConnected: boolean } | "heading" | null = null;
+  vi.stubGlobal("document", {
+    get activeElement() {
+      return typeof keyboard === "string" || keyboard?.isConnected ? keyboard : null;
+    },
+    querySelector: () => ({ focus: () => void (keyboard = "heading") }),
+    getElementById: () => ({}),
+  });
+  const on = (gatewayId: string, target: number): ClawtrateState => ({
+    ...initialState,
+    bots: [bot("scout", "Scout", { keptAlways: ["claude"] })],
+    connection: {
+      ...initialState.connection,
+      status: "connected",
+      engine: true,
+      gatewayId,
+      target,
+      connectedAt: target,
+      scopes: ["read", "operate", "manage", "owner"],
+      canManage: true,
+    },
+  });
+  let state = on("studio", 1);
+  const listeners = new Set<() => void>();
+  const bridge = {
+    getState: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    invoke: ({ type }: { type: string }) =>
+      type === "removeKeptRule" && remove ? remove() : answer(state.connection.gatewayId!),
+  } as unknown as ClawtrateBridge;
+  const text = (node: Instance | string): string =>
+    typeof node === "string" ? node : node.children.map(text).join(" ");
+  return {
+    async draw() {
+      await act(async () => {
+        tree = create(
+          createElement(BridgeProvider, {
+            bridge,
+            children: createElement(AllowedSection, {
+              bots: state.bots,
+              announce: () => {},
+              onClose: () => {},
+            }),
+          }),
+          {
+            createNodeMock: () => ({
+              querySelectorAll: () =>
+                typeof keyboard !== "string" && keyboard?.isConnected ? [keyboard] : [],
+            }),
+          },
+        );
+      });
+    },
+    goTo: (engine: string, target: number) =>
+      act(async () => {
+        state = on(engine, target);
+        for (const listener of listeners) listener();
+      }),
+    press: (label: string) =>
+      act(async () => {
+        const named = () => tree!.root.findAllByProps({ "aria-label": label });
+        const [button] = named();
+        keyboard = {
+          get isConnected() {
+            return named().length > 0;
+          },
+        };
+        (button!.props.onClick as () => void)();
+      }),
+    text: () => text(tree!.root).replace(/\s+/g, " ").trim(),
+    keyboard: () => keyboard,
+  };
+}
+
+let tree: Renderer | null = null;
+afterEach(async () => {
+  if (tree) await act(() => tree!.unmount());
+  tree = null;
+  vi.unstubAllGlobals();
+});
 
 describe("#4315: Settings › Allowed without asking", () => {
   it("#4315: lists each bot that has any, with its day, or Earlier where the record can't say", () => {
@@ -164,6 +267,64 @@ describe("#4315: Settings › Allowed without asking", () => {
 
   it("#4443: says nothing of what Claude Code kept until its folder was looked in", () => {
     expect(draw([bot("otto", "Otto", { keptAlways: ["claude"] })]).text).toBe("");
+  });
+
+  it("#4443: going to another computer with a bot of the same name shows nothing of the first one's, nor an answer that comes in late", async () => {
+    const answers: { engine: string; give: (rule: string) => Promise<void> }[] = [];
+    let refuse = () => {};
+    const page = open(
+      (engine) =>
+        new Promise((resolve) => {
+          answers.push({
+            engine,
+            give: (rule) => act(async () => resolve({ rules: [rule], hash: engine })),
+          });
+        }),
+      () => new Promise((_, reject) => (refuse = () => reject(new Error("The file changed.")))),
+    );
+    await page.draw();
+    await answers[0]!.give("Bash(npm test)");
+    expect(page.text()).toContain("Scout");
+    expect(page.text()).toContain("npm test");
+    // The other computer's Scout, before its own entries are read.
+    await page.goTo("laptop", 2);
+    expect(page.text()).toBe("");
+    await answers[1]!.give("Bash(git pull)");
+    expect(page.text()).toContain("git pull");
+    expect(page.text()).not.toContain("npm test");
+    // Back, and away again before the first one has answered.
+    await page.goTo("studio", 3);
+    await page.goTo("laptop", 4);
+    expect(answers.map(({ engine }) => engine)).toEqual(["studio", "laptop", "studio", "laptop"]);
+    await answers[3]!.give("Bash(git push)");
+    await answers[2]!.give("Bash(npm run build)");
+    expect(page.text()).toContain("git push");
+    expect(page.text()).not.toContain("npm");
+    // Nor is it kept for when the app is back there: that is read again, and only once, also when a
+    // Remove pressed on the other one is refused by then.
+    await page.press("Remove from Scout: Run a command: git push");
+    await page.goTo("studio", 5);
+    expect(page.text()).not.toContain("npm run build");
+    await act(async () => refuse());
+    expect(answers).toHaveLength(5);
+  });
+
+  it("#4443: a bot whose Remove was refused stays with its error when nothing is left to list, on its own computer only", async () => {
+    let rules = ["Bash(npm test)"];
+    const page = open(
+      () => Promise.resolve({ rules, hash: "a" }),
+      () => {
+        rules = [];
+        return Promise.reject(new Error("The file changed."));
+      },
+    );
+    await page.draw();
+    await page.press("Remove from Scout: Run a command: npm test");
+    expect(page.text()).toBe("Scout The file changed.");
+    expect(page.keyboard()).toBe("heading");
+    await page.goTo("laptop", 2);
+    expect(page.text()).not.toContain("The file changed.");
+    expect(page.text()).toContain("Nothing yet.");
   });
 
   it.each([
