@@ -2367,7 +2367,6 @@ export function Conversation({
   online,
   current,
   inert = false,
-  granted,
   updatingWords = null,
   onFirstBot,
   firstConversation = false,
@@ -2452,8 +2451,6 @@ export function Conversation({
   current: boolean;
   /** Set while the Work drawer covers the conversation, so focus cannot land behind it. */
   inert?: boolean;
-  /** Access arrived a moment ago. */
-  granted: boolean;
   /** While OpenClaw updates on the gateway, what the strip says: said instead of "Reconnecting". */
   updatingWords?: string | null;
 }) {
@@ -2911,11 +2908,6 @@ export function Conversation({
       ? (updatingWords ?? "Reconnecting")
       : connection.status === "connected"
         ? "Connected"
-        : null,
-    granted
-      ? "You can now send, stop and answer"
-      : connection.upgrade.status === "pending"
-        ? "Access requested"
         : null,
     // No run waits on it, so the run's own words never say it.
     oldestCard?.kind === "service" ? (needs?.title ?? null) : null,

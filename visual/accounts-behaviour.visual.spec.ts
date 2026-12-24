@@ -597,8 +597,6 @@ test("a read-only connection shows a bot's settings with every value, and change
   await expect(page.getByTestId("effort-select")).toBeDisabled();
   await expect(page.getByTestId("bot-ask-first-switch")).toBeDisabled();
   await expect(settings.getByRole("button", { name: "Change account" })).toHaveCount(0);
-  // The engine gives a device its access when it is let in: nothing asks for more.
-  await expect(page.getByTestId("admin-bar")).toHaveCount(0);
 });
 
 test("F-480: Change model settled as the person moves to another bot leaves focus with them, not on that bot's model", async ({

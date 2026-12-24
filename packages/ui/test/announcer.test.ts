@@ -236,7 +236,6 @@ function view(bots: Bot[], bot: Bot | undefined, working: Run, connected = true)
       connection: state.connection,
       online: true,
       current: true,
-      granted: false,
       machine: "engine-a",
     }),
   });

@@ -735,7 +735,7 @@
           "name": "noVNC",
           "url": "https://github.com/novnc/noVNC",
           "license": "MPL-2.0",
-          "credit": "The noVNC authors build the VNC viewer used to watch and control a computer from the desktop and iPhone apps, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT)."
+          "credit": "The noVNC authors build the VNC viewer used to watch and control a computer from the iPhone app, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT)."
         },
         {
           "name": "pdf.js",

@@ -213,7 +213,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/runs.ts:emptyActivity.outbox": "static, an empty list copied on write",
   "packages/core/src/runs.ts:emptyActivity.questions": "static, an empty list copied on write",
   "packages/core/src/runs.ts:emptyActivity.approvals": "static, an empty list copied on write",
-  "packages/core/src/types.ts:initialScopeUpgrade.scopes": "static, an empty list copied on write",
   "packages/core/src/types.ts:initialConnectionState.scopes":
     "static, an empty list copied on write",
   "packages/core/src/types.ts:initialConnectionState.gatewayRequestedScopes":

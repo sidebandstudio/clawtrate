@@ -178,7 +178,6 @@ function view(transcript: Transcript) {
       connection: state.connection,
       online: true,
       current: true,
-      granted: false,
       machine: "engine-a",
     }),
   });

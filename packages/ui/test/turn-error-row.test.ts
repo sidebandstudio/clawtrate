@@ -141,7 +141,6 @@ function renderConversation(transcript: Transcript): string {
           connection: state.connection,
           online: true,
           current: true,
-          granted: false,
         }),
       }),
     );

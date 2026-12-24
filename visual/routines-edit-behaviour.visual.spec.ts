@@ -1580,8 +1580,6 @@ test.describe("1440", () => {
     await open(page, READ);
     await expect(view(page).getByRole("switch")).toHaveCount(0);
     await expect(view(page).getByTestId("new-routine")).toHaveCount(0);
-    // The engine gives a device its access when it is let in: there is nothing to ask for.
-    await expect(view(page).getByTestId("admin-bar")).toHaveCount(0);
     await row(page, "Morning digest").locator(".r-row-main").click({ button: "right" });
     await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(view(page).getByRole("button", { name: /^More for / })).toHaveCount(0);

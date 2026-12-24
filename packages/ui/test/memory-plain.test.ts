@@ -207,7 +207,6 @@ describe("a bot's memory page", () => {
     const html = render(USER, MEMORY, { canEdit: false });
     expect(words(html)).toContain("Prefer tea in the afternoon.");
     expect(buttons(html)).toEqual(["Back to settings", "About Otto's memory"]);
-    expect(html).not.toContain("admin-bar");
     expect(words(html)).not.toMatch(/access|Request/);
   });
 

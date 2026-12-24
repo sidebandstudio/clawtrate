@@ -1,10 +1,4 @@
-import {
-  ADMIN_SCOPE,
-  cleanJob,
-  NEEDS_A_JOB,
-  sameStamp,
-  type ClawtrateState,
-} from "@clawtrate/core";
+import { cleanJob, NEEDS_A_JOB, sameStamp, type ClawtrateState } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import {
   AccessibilityInfo,
@@ -206,8 +200,6 @@ function NewBot({
   const [working, setWorking] = useState(false);
   const [jobMissing, setJobMissing] = useState(false);
   const [problem, setProblem] = useState<"picture" | "create" | null>(null);
-  const [granted, setGranted] = useState(false);
-  const hadAdmin = useRef(connection.canManage);
   const { readingAccounts, refresh } = useRefreshAccounts(send, connected, connection.connectedAt);
   useEffect(() => {
     active.current = true;
@@ -215,23 +207,6 @@ function NewBot({
       active.current = false;
     };
   }, []);
-  useEffect(() => {
-    const newlyGranted =
-      admin &&
-      !hadAdmin.current &&
-      connection.upgrade.status === "approved" &&
-      connection.upgrade.scopes.includes(ADMIN_SCOPE);
-    hadAdmin.current = connection.canManage;
-    if (newlyGranted) {
-      setGranted(true);
-      announce("Admin access granted. You can change this now.");
-    }
-  }, [admin, connection.canManage, connection.upgrade]);
-  useEffect(() => {
-    if (!granted) return;
-    const timer = setTimeout(() => setGranted(false), 4000);
-    return () => clearTimeout(timer);
-  }, [granted]);
   const { currentRead, failed, ready, shared, on, answering } = botAccounts(state, stamp);
   const named =
     on === undefined
@@ -669,10 +644,6 @@ function NewBot({
           ) : !same ? (
             <Txt color="text-muted">
               {`Reopen New bot to use ${on ?? "this gateway"}. Your draft is kept.`}
-            </Txt>
-          ) : admin && granted ? (
-            <Txt accessibilityLiveRegion="polite">
-              Admin access granted. You can change this now.
             </Txt>
           ) : !admin ? (
             <Access connection={connection} testID="new-bot-access" need="admin" />

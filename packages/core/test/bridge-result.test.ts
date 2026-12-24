@@ -362,8 +362,6 @@ type TypeBefore =
   | "finishBot"
   | "changeBotAccount"
   | "setBotModel"
-  | "setModelDefaults"
-  | "putBackModelDefaults"
   | "putBackModel"
   | "setBotEffort"
   | "allowBotModel"

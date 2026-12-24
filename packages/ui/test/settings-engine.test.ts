@@ -406,14 +406,12 @@ describe("Settings on the engine", () => {
     const gateway = draw("accounts", false, [plain]);
     expect(gateway).toContain('data-open="connect"');
     expect(gateway).toContain('data-testid="existing-sign-in"');
-    expect(gateway).toContain('data-page="models"');
     expect(gateway).toContain("Your gateway signs in");
     expect(gateway).toContain("Default · Not used yet");
 
     const html = draw("accounts", true);
     expect(html).not.toContain('data-open="connect"');
     expect(html).not.toContain('data-testid="existing-sign-in"');
-    expect(html).not.toContain('data-page="models"');
     expect(html).not.toContain("gateway");
     // Providers: no line about adding, no default model, no New bots card.
     expect(html).not.toContain("isn't available yet");

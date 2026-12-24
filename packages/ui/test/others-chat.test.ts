@@ -187,7 +187,6 @@ function drawn(
           connection: now,
           online: now.status === "connected",
           current: true,
-          granted: false,
         }),
       }),
     );

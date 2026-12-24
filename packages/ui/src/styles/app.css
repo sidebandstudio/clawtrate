@@ -2730,13 +2730,6 @@ button.thread-link:hover {
   }
 }
 
-/* The host's note on where to run the command, one line above it. */
-.approve-note {
-  margin: 0 0 var(--space-2);
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-
 /* Motion ---------------------------------------------------------------- */
 
 @keyframes pulse {
@@ -3731,16 +3724,14 @@ button.thread-link:hover {
 
 .b-settings .settings-accounts .settings-account-rows .b-choice-title,
 .b-settings .settings-accounts .settings-account-rows .b-choice-title > .b-choice-name,
-.b-settings .settings-accounts .settings-card button.b-open .settings-card-text > span,
-.b-settings .settings-new-bots button.b-open .b-row-main > span {
+.b-settings .settings-accounts .settings-card button.b-open .settings-card-text > span {
   font-size: var(--text-base);
   font-weight: var(--weight-strong);
   line-height: 1.3;
   color: var(--text);
 }
 
-.b-settings .settings-accounts .settings-account-rows .b-choice-sub,
-.b-settings .settings-new-bots small {
+.b-settings .settings-accounts .settings-account-rows .b-choice-sub {
   font-size: var(--text-sm);
   line-height: 1.4;
   color: var(--text-muted);

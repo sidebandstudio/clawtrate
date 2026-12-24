@@ -1,8 +1,8 @@
 // Pieces the account screens share (docs/design/bots.md, section 2): notes,
 // results, the waiting line, commands and codes with their copy buttons, the
-// model and effort selects, the bar that says admin was granted, and the announcer.
+// model and effort selects, and the announcer.
 
-import { MAX_BOT_JOB_CHARS, NEEDS_A_JOB, type ConnectionState } from "@clawtrate/core";
+import { MAX_BOT_JOB_CHARS, NEEDS_A_JOB } from "@clawtrate/core";
 import { JOB_EXAMPLE, JOB_PROMPT, jobGiven } from "./setup-ask.ts";
 import {
   useCallback,
@@ -554,56 +554,6 @@ export function useAnnouncer(): [ReactNode, (text: string, still?: () => boolean
     </p>
   );
   return [node, announce];
-}
-
-/** Whether the request under way asks for admin. */
-export function askingAdmin(connection: ConnectionState): boolean {
-  return connection.upgrade.scopes.includes("operator.admin");
-}
-
-/**
- * "Admin access granted. You can change this now." for 4 seconds after the
- * grant, then the screen's own action takes the bar's place. Only while the
- * connection the grant came on still holds admin: a drop, a revoke or another
- * gateway ends it at once.
- */
-export function useGranted(connection: ConnectionState): boolean {
-  // The gateway address and device the grant came on, or null.
-  const [granted, setGranted] = useState<string | null>(null);
-  const [had, setHad] = useState(connection.canManage);
-  const on = `${connection.gatewayUrl ?? ""}\n${connection.deviceId ?? ""}`;
-  const live = connection.status === "connected" && connection.canManage;
-  if (connection.canManage !== had) {
-    setHad(connection.canManage);
-    if (connection.canManage && askingAdmin(connection) && connection.upgrade.status === "approved")
-      setGranted(on);
-  }
-  if (granted !== null && (!live || granted !== on)) setGranted(null);
-  useEffect(() => {
-    if (granted === null) return;
-    const timer = setTimeout(() => setGranted(null), 4000);
-    return () => clearTimeout(timer);
-  }, [granted]);
-  return granted !== null && live && granted === on;
-}
-
-export function GrantedBar() {
-  return (
-    <section
-      className="access-bar"
-      role="region"
-      aria-label="Access"
-      data-status="granted"
-      data-testid="admin-bar"
-    >
-      <div className="access-row">
-        <CheckIcon />
-        <span className="shelf-text" role="status">
-          <b>Admin access granted.</b> You can change this now.
-        </span>
-      </div>
-    </section>
-  );
 }
 
 /**
