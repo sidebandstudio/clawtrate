@@ -210,22 +210,31 @@ function rest(
 }
 
 /**
- * The model the run was refused, while the bot is still set to it and none of the runs in `going`,
- * begun later, is on it: the one end that is wrong until something is changed and that nothing else
- * here shows.
+ * The model the run was refused, while the bot, or the run's own chat, is still set to it; not for
+ * a chat archived since. It is the one end that is wrong until something is changed and that
+ * nothing else here shows. Which chat isn't said, and no tool changes its model.
  */
-function refusedModel(state: StateView, turn: Turn, going: readonly string[]): string | undefined {
-  const bot = state.bot(state.task(turn.taskId)?.botId ?? "");
-  if (bot === undefined || turn.failureKind !== "model-refused") return undefined;
-  const set = (run: Turn | undefined) =>
-    run !== undefined &&
-    (run.subscriptionId ?? bot.subscription) === bot.subscription &&
-    (run.model ?? null) === bot.model;
-  if (!set(turn) || going.some((id) => set(state.turn(id)))) return undefined;
-  return (
-    `${AGENT_NAMES[bot.agent]} wouldn't run the bot's model. refresh_models reads the models it ` +
-    "has now, and set_bot_model chooses another."
-  );
+function refusedModel(state: StateView, turn: Turn): string[] {
+  const task = state.task(turn.taskId);
+  const bot = state.bot(task?.botId ?? "");
+  if (bot === undefined || turn.failureKind !== "model-refused") return [];
+  if ((turn.subscriptionId ?? bot.subscription) !== bot.subscription) return [];
+  const refused = turn.model ?? null;
+  const wouldnt = `${AGENT_NAMES[bot.agent]} wouldn't run the`;
+  return [
+    ...(refused === bot.model
+      ? [
+          `${wouldnt} bot's model. refresh_models reads the models it has now, and set_bot_model ` +
+            "chooses another.",
+        ]
+      : []),
+    ...(refused !== null && refused === task?.model && task.archivedAt === null
+      ? [
+          `${wouldnt} model chosen in one of the bot's chats. Only the person can choose another, ` +
+            "in that chat's model menu.",
+        ]
+      : []),
+  ];
 }
 
 export const checkBot = defineTool({
@@ -296,11 +305,9 @@ export const checkBot = defineTool({
     const engine = `The computer Clawtrate runs on${named === undefined ? "" : `, ${quoted(named)},`}`;
     rest(answer, { at, chosen, engine }, found);
     const turn = failed && record.view((state) => state.turn(failed.id));
-    const itsModel =
-      turn && !failed.since
-        ? record.view((state) => refusedModel(state, turn, failed.going))
-        : undefined;
-    if (itsModel !== undefined) found.wrong.push(itsModel);
+    // Only a later run on that same model says that it runs now.
+    if (turn && !failed.same)
+      found.wrong.push(...record.view((state) => refusedModel(state, turn)));
     // A look that couldn't tell is no sign that the repair failed, nor that it worked.
     const { wrong, unknown, fine } = found;
     const well = wrong.length === 0 && unknown.length === 0;
