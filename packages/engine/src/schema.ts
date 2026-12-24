@@ -59,6 +59,9 @@ export const UNREAD_CHATS_MIGRATION = 121;
 /** Who made the code a person's device joined with (`devices/rows.ts`). Its number is given here alone. */
 export const MADE_BY_MIGRATION = 122;
 
+/** The messages by when they were sent, for a search (`tasks/state.ts`). */
+export const SEARCH_ORDER_MIGRATION = 123;
+
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
   {
@@ -2369,6 +2372,12 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // Who made the code a person's device joined with; null for a device of nobody recorded, and for
     // one that joined before this was kept.
     sql: "ALTER TABLE devices ADD COLUMN made_by TEXT;",
+  },
+  {
+    version: SEARCH_ORDER_MIGRATION,
+    // A search reads the newest messages first, a page at a time. Without it, each page goes through
+    // every message. The order they were stored in won't do: chats brought over are stored last.
+    sql: "CREATE INDEX messages_by_time ON messages (created_at, id);",
   },
 ];
 
