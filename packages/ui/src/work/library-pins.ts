@@ -32,15 +32,19 @@ export const pinsKey = (scope: string, botId: string) => `libraryPins:${scope}:$
 const WORKSPACE_PREFIX = "workspace:";
 const taskPin = (taskKey: string, path: string) => `task:${taskKey}:${path}`;
 
-/** A whole path, a path in the bot's confirmed workspace, or a file in this task alone. */
+/**
+ * A whole path, a path in the bot's confirmed workspace, or a file in this task alone, with the
+ * other computer it is on.
+ */
 export function taskFilePin(
-  file: Pick<TaskFile, "path" | "workspacePath">,
+  file: Pick<TaskFile, "path" | "workspacePath" | "worksOn">,
   list: Pick<TaskFileList, "root" | "folder">,
   taskKey: string,
 ): string | null {
   const at = file.workspacePath;
   let key: string;
-  if (at !== null && at.startsWith("/")) key = `path:${at}`;
+  if (file.worksOn !== undefined) key = `on:${file.worksOn}:${taskKey}:${file.path}`;
+  else if (at !== null && at.startsWith("/")) key = `path:${at}`;
   else if (at !== null && list.root) key = `path:${list.root.replace(/\/+$/, "")}/${at}`;
   // On the engine workspacePath is the display name, possibly shortened. path is exact and
   // relative to the bot's folder for files the engine confirms are inside it.

@@ -1076,18 +1076,22 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       void looking.then(resolve, () => resolve(undefined)).finally(cancelLate);
     });
   /**
-   * Each machine bots work on, with its agents' own sign-ins while its link says them, and whether
-   * it brings its own engine's bots here now.
+   * Each machine bots work on, with its agents' own sign-ins while its link says them, whether it
+   * brings its own engine's bots here now, and whether a bot there can send a file.
    */
   const shellMachines = (kinds: ReadonlySet<string>): ShellMachine[] =>
     devices.list(deviceConnected, "machines").map((machine) => {
-      const bringing = machines?.bringing(machine.id) === true && { bringing: true as const };
+      const sendsFiles = machines?.sendsFiles(machine.id);
+      const says = {
+        ...(machines?.bringing(machine.id) === true && { bringing: true as const }),
+        ...(sendsFiles !== undefined && { sendsFiles }),
+      };
       const signIns = machine.connected ? machines?.signIns(machine.id) : undefined;
-      if (signIns === undefined) return { ...machine, ...bringing };
+      if (signIns === undefined) return { ...machine, ...says };
       const agents = Object.entries(signIns)
         .filter(([agent]) => kinds.has(agent) && isOffered(agent))
         .map(([agent, state]) => ({ agent: agent as BotAgent, state }));
-      return { ...machine, agents, ...bringing };
+      return { ...machine, agents, ...says };
     });
   const mayCall = (connection: Connection, kind: string): boolean => {
     const needs = callScope(kind, options.macComputer, options.virtualScreen);
@@ -3264,10 +3268,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (frame.body.kind !== "agents") return connection.work?.receive(frame.body);
         // Its agents' sign-ins there are in the shell's machines: sent again only once they change,
         // and the hub takes only so many lists a minute. Nothing with remote turns off.
-        // So is whether a bot there can be held to ask first.
+        // So is whether a bot there can be held to ask first, and whether it can send a file.
         const says = () =>
           JSON.stringify([
             machines?.signIns(deviceId!),
+            machines?.sendsFiles(deviceId!),
             AGENTS.map((agent) => machines?.canAskEveryTime(deviceId!, agent)),
           ]);
         const said = says();

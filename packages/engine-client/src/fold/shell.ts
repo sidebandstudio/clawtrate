@@ -348,6 +348,7 @@ const machineOf = (machine: ShellMachine, offers: (agent: string) => boolean): W
       .map(({ agent, state }) => ({ agent, state })),
   }),
   ...(machine.bringing === true && { bringing: true }),
+  ...(typeof machine.sendsFiles === "boolean" && { sendsFiles: machine.sendsFiles }),
 });
 
 /** The running import's counts, as the shell carries them; none while none runs. */

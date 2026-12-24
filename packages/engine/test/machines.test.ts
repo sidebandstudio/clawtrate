@@ -1633,6 +1633,7 @@ describe("after a machine is removed", () => {
           name: NAME,
           createdAt: expect.any(Number),
           lastSeenAt: expect.any(Number),
+          sendsFiles: true,
           connected: true,
           ...(options.looks !== false && {
             agents: [
