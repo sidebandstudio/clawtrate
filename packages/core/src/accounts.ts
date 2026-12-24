@@ -13,7 +13,7 @@ import { openClawAtLeast } from "./gateway-version.ts";
 import type { FoundAccounts } from "./found-accounts.ts";
 import { type FastMode } from "./fast-mode.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
-import type { ClawtrateState, EngineAgent, ReadStamp } from "./types.ts";
+import type { ClawtrateState, EngineAgent, ReadStamp, WorkMachine } from "./types.ts";
 
 // Bounds --------------------------------------------------------------------------
 
@@ -717,17 +717,34 @@ export type AccountsState = {
 };
 
 /**
- * The accounts as a bot on `accountId` chooses its model from them: with that account's own list
- * (`GatewayAccount.models`) as its provider's, where it has one.
+ * The models `provider`'s program lists on the machine a bot works on (`Bot.worksOn`). Undefined
+ * for one that works on the engine's own computer, and while that machine has said none.
+ */
+export function modelsThere(
+  machines: readonly WorkMachine[] | undefined,
+  worksOn: string | undefined,
+  provider: string | null | undefined,
+): CatalogModel[] | undefined {
+  if (worksOn === undefined) return undefined;
+  const models = machines?.find((each) => each.id === worksOn)?.models;
+  const listed = models?.filter((each) => each.provider === provider);
+  return listed?.length ? listed : undefined;
+}
+
+/**
+ * The accounts as a bot on `accountId` chooses its model from them: with the models `there`, on the
+ * machine it works on (`modelsThere`), else that account's own list (`GatewayAccount.models`), as
+ * its provider's, where it has one.
  */
 export function withModelsOf(
   accounts: AccountsState,
   accountId: string | null | undefined,
+  there?: CatalogModel[],
 ): AccountsState {
-  const account = accounts.accounts.find((each) => each.id === accountId);
-  if (account?.models === undefined) return accounts;
-  const others = accounts.models.filter((each) => each.provider !== account.provider);
-  return { ...accounts, models: [...others, ...account.models] };
+  const own = there ?? accounts.accounts.find((each) => each.id === accountId)?.models;
+  if (own === undefined) return accounts;
+  const others = accounts.models.filter((each) => each.provider !== own[0]?.provider);
+  return { ...accounts, models: [...others, ...own] };
 }
 
 /** A bot whose own model its model list refuses for the tasks it starts (#799). */

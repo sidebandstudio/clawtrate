@@ -226,6 +226,11 @@ const stateParts: Row[] = [
     [max(DEVICE_REQUESTS, "requests"), max(DEVICE_REQUESTS, "requests.item.choices")],
     size(S, "deviceRequests"),
   ],
+  [
+    "Computers that run bots",
+    [max(S, "workMachines"), pool(S, "workMachines", "machineModels")],
+    size(S, "workMachines"),
+  ],
   ["Reads of tasks' last rows", [max(S, "quietTails")], size(S, "quietTails")],
 ];
 const state: Row[] = [

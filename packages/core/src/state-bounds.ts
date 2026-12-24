@@ -287,6 +287,8 @@ export const MAX_ID_CHARS = 1_024;
 export const MAX_NAME_CHARS = 256;
 /** The machines bots work on a client keeps, of one engine. */
 export const MAX_WORK_MACHINES = 64;
+/** The models of all those machines together. */
+export const MAX_MACHINE_MODELS = 1_024;
 /** A bot's `closedTo`: the engine names at most 64 bots, each id a folder name of at most 48. */
 export const MAX_CLOSED_TO_CHARS = 64 * 51 + 16;
 /** A step's title. */
@@ -2461,7 +2463,9 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       bringing: FLAG,
       sendsFiles: FLAG,
       twoConnected: FLAG,
+      models: list(MAX_MACHINE_MODELS, catalogModel, { pool: "machineModels" }),
     }),
+    { pools: { machineModels: MAX_MACHINE_MODELS } },
   ),
   botsElsewhere: FLAG,
   cantMakeBots: FLAG,
