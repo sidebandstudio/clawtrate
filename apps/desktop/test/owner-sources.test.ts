@@ -195,7 +195,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/scopes.ts:FULL_SCOPES": "static, six scopes",
   "packages/core/src/accounts.ts:SIGN_IN_BILLING":
     "static, the gateway's sign-ins known to be a plan or per token",
-  "packages/core/src/machines.ts:KNOWN_HOSTS": "static, the four exec hosts",
   "packages/core/src/bot-copy.ts:COPY_ITEMS": "static, the four items Duplicate can copy",
   "packages/core/src/bot-copy.ts:COPY_ROWS": "static, the eleven rows of a copy",
   "packages/core/src/chat-service.ts:CHAT_SERVICES": "static, the two services a bot can answer in",
