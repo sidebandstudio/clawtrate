@@ -567,6 +567,62 @@ describe("a bot's profile on the engine", () => {
     expect(skillFiles).toEqual([]);
   });
 
+  it("#5230: the Model row opens the bot's models, and a choice there changes the bot's model with the Mac's command", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    const value = () =>
+      view.root.find(
+        (node) => typeof node.type === "string" && node.props.testID === "profile-model-value",
+      );
+    await waitFor(() => tree(view).includes("Garden Small") && ids(view).includes("profile-model"));
+    await pressButton(view, "profile-model");
+    const rows = () =>
+      view.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "task-model-choice",
+      );
+    expect(ids(view)).toContain("profile-detail");
+    expect(rows().map((row) => modifierOf(row.props, "accessibilityLabel"))).toEqual([
+      "Codex picks, Garden Large today",
+      "Garden Large",
+      "Garden Small",
+    ]);
+    await act(async () => rows()[1]!.props.onPress({ nativeEvent: {} }));
+    expect(chosen.sent).toContainEqual({
+      type: "setBotModel",
+      botId: chosen.botId,
+      model: "garden-large",
+      effort: "low",
+      shownEffort: null,
+      stamp: chosen.stamp,
+    });
+    await waitFor(
+      () =>
+        chosen.client.state.accounts.bindings.find((each) => each.botId === chosen.botId)?.model ===
+        "garden-large",
+    );
+    // Saved, the page closes on the profile, which names the new model.
+    await waitFor(() => value().findByType("Text" as never).children[0] === "Garden Large");
+    expect(ids(view)).not.toContain("profile-detail");
+  });
+
+  it("#5230: the Model row is a plain fact for someone who may not change bots", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-model"));
+    act(() => {
+      chosen.engine.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, canManage: false },
+      }));
+    });
+    expect(ids(view)).not.toContain("profile-model");
+    const value = view.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "profile-model-value",
+    );
+    expect(value.findByType("Text" as never).children).toEqual(["Garden Small"]);
+    for (let up = value.parent; up; up = up.parent) expect(up.props.onPress).toBeUndefined();
+  });
+
   it("F-050: Delete bot… is the profile's last button, and deleting from its sheet takes the bot off the engine", async () => {
     const chosen = await pip();
     const view = await profile(chosen);

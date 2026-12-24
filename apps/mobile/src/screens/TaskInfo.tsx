@@ -32,6 +32,7 @@ import { ClockRow, ScreenFrame, useSidePaneIndicators } from "../components/Scre
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { contextValue, stampTime } from "../../../../packages/ui/src/format.ts";
 import { workPlace } from "../../../../packages/ui/src/bots/works-on-words.ts";
+import { botListStamp } from "../../../../packages/ui/src/stamp.ts";
 import {
   folderOf,
   formatSize,
@@ -75,7 +76,7 @@ import {
 import { taskModelHere, taskModelSummary } from "../presentation/task-model.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { handedOverEntries } from "../transcript.ts";
-import { TaskModel } from "./TaskModel.tsx";
+import { BotModel, TaskModel } from "./TaskModel.tsx";
 
 // Wait for a burst of file-tool results to settle, as the desktop Files tab does.
 const REFETCH_AFTER_MS = 600;
@@ -737,7 +738,7 @@ export function TaskInfo({
   besideChat = false,
   ownScreen = false,
   attachment,
-  model = false,
+  model,
 }: {
   state: ClawtrateState;
   opened: GatewayStamp;
@@ -752,8 +753,11 @@ export function TaskInfo({
   ownScreen?: boolean;
   attachment?: Attachment | undefined;
   onPreviewChat: ((reveal: BackReveal | null) => void) | undefined;
-  /** Opens at its Model page: Get help's Change model on a run of this chat (#5230). */
-  model?: boolean;
+  /**
+   * Opens at a Model page: Get help's Change model on a run of this chat (#5230), at the chat's own
+   * where it has one, else at its bot's.
+   */
+  model?: "task" | "bot" | undefined;
 }) {
   const indicators = useSidePaneIndicators(besideChat);
   const { c } = useTheme();
@@ -766,7 +770,9 @@ export function TaskInfo({
   );
   const [pages] = useState(() => new Map<string, { connectedAt: number; page: WorkspacePage }>());
   const [file, setFile] = useState<FileSelection | null>(attachment ?? null);
-  const [pickingModel, setPickingModel] = useState(model);
+  const [pickingModel, setPickingModel] = useState<"task" | "bot" | false>(model ?? false);
+  // The bot's page over a chat changes more than the chat: its title says whose it is.
+  const modelTitle = pickingModel === "bot" ? `${redact(bot.name)}'s model` : "Model";
   const canChooseModel =
     task !== undefined && taskModelHere(state, task, opened, state.connection.connectedAt);
   // On the engine a model goes by its name (desk rule 16).
@@ -902,7 +908,7 @@ export function TaskInfo({
                 testID="task-model-row"
                 accessibilityRole="button"
                 accessibilityLabel={`Model, ${summary}`}
-                onPress={() => setPickingModel(true)}
+                onPress={() => setPickingModel("task")}
                 style={{
                   minHeight: TOUCH.taskRow,
                   flexDirection: "row",
@@ -1118,7 +1124,7 @@ export function TaskInfo({
         <NavBar
           title={
             pickingModel
-              ? "Model"
+              ? modelTitle
               : fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))
           }
           // Over a chat, its first page's Back closes it and goes back to the chat.
@@ -1174,30 +1180,46 @@ export function TaskInfo({
             )}
             {status}
             {/* The choices are the system's own list, which scrolls itself. */}
-            <View testID="task-model-page" style={{ flex: 1 }}>
+            <View
+              testID={pickingModel === "bot" ? "bot-model-page" : "task-model-page"}
+              style={{ flex: 1 }}
+            >
               <View style={[styles.content, { paddingBottom: S["space-3"] }]}>
-                {!navBar && <LevelTitle text="Model" active />}
-                {!canChooseModel && (
+                {!navBar && <LevelTitle text={modelTitle} active />}
+                {pickingModel === "task" && !canChooseModel && (
                   <Txt color="text-muted">Waiting for the chat to reconnect.</Txt>
                 )}
               </View>
-              {canChooseModel && (
-                <TaskModel
-                  key={JSON.stringify([
-                    opened.target,
-                    opened.gatewayId,
-                    state.connection.connectedAt,
-                    task.botId,
-                    task.key,
-                    task.sessionId,
-                  ])}
-                  task={task}
+              {pickingModel === "bot" ? (
+                <BotModel
                   bot={bot}
-                  opened={opened}
-                  connection={state.connection}
-                  waiting={task.status === "running" || task.status === "waiting"}
+                  state={state}
+                  shown={
+                    state.connection.canManage
+                      ? botListStamp(state.connection, state.discovery)
+                      : null
+                  }
                   onSaved={() => setPickingModel(false)}
                 />
+              ) : (
+                canChooseModel && (
+                  <TaskModel
+                    key={JSON.stringify([
+                      opened.target,
+                      opened.gatewayId,
+                      state.connection.connectedAt,
+                      task.botId,
+                      task.key,
+                      task.sessionId,
+                    ])}
+                    task={task}
+                    bot={bot}
+                    opened={opened}
+                    connection={state.connection}
+                    waiting={task.status === "running" || task.status === "waiting"}
+                    onSaved={() => setPickingModel(false)}
+                  />
+                )
               )}
             </View>
           </ScreenFrame>
