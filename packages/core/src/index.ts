@@ -76,7 +76,6 @@ export * from "./task-actions.ts";
 export { REGENERATE_FAILED, type TaskNameOutcome } from "./task-names.ts";
 export * from "./task-model.ts";
 export * from "./machines.ts";
-export * from "./phone-code.ts";
 export * from "./other-computer.ts";
 export * from "./phone-wifi.ts";
 export * from "./paired-devices.ts";

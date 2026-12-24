@@ -35,6 +35,8 @@
 //   finish=release|release-failed   New bot's Finish answers, or is refused, on releaseFinish()
 //   admin=grant               a request for admin access is approved after a moment, or on
 //                             release if a test holds answers
+//   pairing=grant             a request for device access is approved after a moment, or on
+//                             release if a test holds answers
 //   defacct=1                 the gateway's default model names an account (openai:work)
 //   catalog=slow|fail|unsupported|big|latepicker|pickercut|partial|trimmed|xaimore
 //                             how "View more" and the picker load (bots.md section 9): the full
@@ -166,6 +168,7 @@ export type AccountParams = {
   /** `nosignins=1`: the gateway offers no sign-in and takes no key. */
   nosignins: boolean;
   admin: string | null;
+  pairing: string | null;
   bot: string | null;
   /** The gateway's default model names an account. */
   defacct: boolean;
@@ -287,6 +290,7 @@ export function accountParams(params: URLSearchParams): AccountParams {
     passkey: params.get("passkey") === "1",
     nosignins: params.get("nosignins") === "1",
     admin: params.get("admin"),
+    pairing: params.get("pairing"),
     bot: params.get("bot"),
     defacct: params.get("defacct") === "1",
     keyfails: params.get("keyfails") === "1",
@@ -402,6 +406,7 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   nosignins: false,
   passkey: false,
   admin: null,
+  pairing: null,
   bot: null,
   defacct: false,
   labels: null,
@@ -1519,12 +1524,49 @@ export function accountCommand(
   });
   switch (command.type) {
     case "requestAccess": {
-      if (command.tier !== "admin") return undefined;
       const upgrade = (patch: Partial<ClawtrateState["connection"]["upgrade"]>) =>
         set({
           ...get(),
           connection: { ...get().connection, upgrade: { ...get().connection.upgrade, ...patch } },
         });
+      if (command.tier === "pairing") {
+        const scopes = [
+          ...get().connection.scopes.filter((s) => s !== "operator.pairing"),
+          "operator.pairing",
+        ];
+        upgrade({
+          status: "requesting",
+          scopes,
+          requestId: null,
+          approveCommand: null,
+          error: null,
+        });
+        // The request's pending state and the owner's approval are answers a test can hold.
+        deferred(
+          () =>
+            upgrade({
+              status: "pending",
+              requestId: "8c2d4e6f-1a3b-4c5d-9e7f-0a1b2c3d4e5f",
+              approveCommand: "openclaw devices approve 8c2d4e6f-1a3b-4c5d-9e7f-0a1b2c3d4e5f",
+            }),
+          300,
+        );
+        if (params.pairing === "grant")
+          deferred(
+            () =>
+              set({
+                ...get(),
+                connection: {
+                  ...get().connection,
+                  scopes,
+                  upgrade: { ...get().connection.upgrade, status: "approved" },
+                },
+              }),
+            900,
+          );
+        return Promise.resolve();
+      }
+      if (command.tier !== "admin") return undefined;
       upgrade({
         status: "requesting",
         scopes: [...ADMIN_SCOPES],
@@ -1585,23 +1627,6 @@ export function accountCommand(
       if (params.catalog === "latepicker")
         (globalThis as unknown as { releasePicker: () => void }).releasePicker = () =>
           put((a) => ({ ...a, models: fixtureAccounts(Date.now(), NO_ACCOUNT_PARAMS).models }));
-      return Promise.resolve();
-    case "checkLock":
-      put((a) => ({
-        ...a,
-        bindings: a.bindings.map((b) =>
-          b.botId === command.botId && !["failed", "unavailable"].includes(b.evidence.status)
-            ? {
-                ...b,
-                evidence: {
-                  ...b.evidence,
-                  checkedAt: Date.now(),
-                  ...(b.evidence.status === "matched" ? { lastMatchAt: Date.now() } : {}),
-                },
-              }
-            : b,
-        ),
-      }));
       return Promise.resolve();
     case "startSignIn": {
       const method = accounts().methods.find((m) => m.id === command.methodId)!;
@@ -2677,14 +2702,6 @@ export function accountCommand(
       }));
       return Promise.resolve();
     }
-    case "removeBotFallbacks":
-      put((a) => ({
-        ...a,
-        bindings: a.bindings.map((b) =>
-          b.botId === command.botId ? { ...b, fallbacks: [], fallbacksUnwritten: false } : b,
-        ),
-      }));
-      return Promise.resolve();
     default:
       return undefined;
   }

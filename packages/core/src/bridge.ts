@@ -30,7 +30,6 @@ import {
   type ReferenceOrigin,
 } from "./memory.ts";
 import type { TaskNameOutcome } from "./task-names.ts";
-import type { BotGuidesAnswer } from "./guides.ts";
 import type { AppSettingAnswer, AppSettingAsk, PageSetting } from "./app-settings.ts";
 import type { DesktopUpdates, UpdateTrack } from "./desktop-updates.ts";
 import type { ChatLinkDelivery } from "./chat-link.ts";
@@ -58,7 +57,6 @@ import { type CreatedBot } from "./accounts-engine.ts";
 import type { ChatFileRead } from "./chat-files.ts";
 import type {
   ClaudeCodeCheck,
-  ClaudeCodeMade,
   ClaudeCodeMove,
   ClaudeCodeSetUpState,
   ClaudeCodeShown,
@@ -88,10 +86,6 @@ import {
 import { allowRefProblem, withoutProfile } from "./model-allow.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
 import { MAX_SIGN_IN_BYTES, type DesktopRead } from "./desktop.ts";
-import type { MachineFacts } from "./machine.ts";
-import { FULL_SCOPES } from "./scopes.ts";
-import { type DeviceDecision, type DeviceListRead, type ShownRequest } from "./device-approval.ts";
-import type { PhoneCodeAnswer, PhoneCodeRead, PhoneCodeRemoval } from "./phone-code.ts";
 import {
   MAX_OTHER_COMPUTER_LINK_CHARS,
   type BackgroundEngine,
@@ -151,7 +145,6 @@ import {
   MAX_ID_CHARS,
   MAX_MESSAGE_LINE_CHARS,
   MAX_NAME_CHARS,
-  MAX_PHONE_CODE_ID_CHARS,
 } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
 import {
@@ -202,20 +195,7 @@ import type {
   T3CodeLook,
 } from "./types.ts";
 import { GOOGLE_ABILITIES, GOOGLE_GROUPS, WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "./types.ts";
-import {
-  MAX_SETUP_CODE_TEXT_CHARS,
-  type SetupCodeAnswer,
-  type SetupCodeRead,
-  type SetupOffer,
-} from "./setup.ts";
-import {
-  CHECKIN_EVERY,
-  MAX_CHECKIN_EVERY_CHARS,
-  MAX_CHECKIN_KEPT,
-  MAX_CHECKIN_PROMPT_CHARS,
-  type CheckInDraft,
-  type CheckInRead,
-} from "./check-ins.ts";
+import type { SetupOffer } from "./setup.ts";
 import {
   BRIEF_READS,
   MAX_DRAFT_KEY_CHARS,
@@ -248,15 +228,12 @@ import {
   type RoutineSearch,
 } from "./search.ts";
 import { MAX_MENU_QUERY_CHARS, type MenuRow } from "./composer-menus.ts";
-import type { SettingsSearch } from "./gateway-schema.ts";
 import type { UsageBusy, UsageReport } from "./usage-engine.ts";
 import {
   holdsSecret,
   MAX_SETTING_LABEL_CHARS,
   settingPathProblem,
-  MAX_SETTINGS_QUERY_CHARS,
   type ReadValue,
-  type SettingChange,
   type SettingsStamp,
   type SettingValue,
 } from "./gateway-settings.ts";
@@ -272,18 +249,7 @@ import {
   type WorkCounts,
   type UsagePeriod,
 } from "./usage.ts";
-import {
-  DEFAULTS_CHOICES,
-  MAX_MACHINE_NAME_CHARS,
-  MAX_PATH_CHARS,
-  PLACEMENT_PARTS,
-  type ApprovalsFile,
-  type ConfigSave,
-  type DefaultsChoice,
-  type MachinesView,
-  type PlacementPart,
-  type PlacementParts,
-} from "./machines.ts";
+import { MAX_PATH_CHARS } from "./machines.ts";
 import {
   MAX_SHARED_NAMES,
   MAX_SHOWN_NAME_CHARS,
@@ -344,11 +310,6 @@ export type BridgeCommand =
   | { type: "disconnect"; gatewayUrl: string }
   /** A name for this gateway on this device; empty removes it. Never sent to the gateway. */
   | { type: "nameGateway"; gatewayUrl: string; name: string }
-  /** A pasted setup code (setup.md §13): the text goes to the host once, which reads it. */
-  | { type: "setupReadCode"; text: string }
-  /** Connect with the code the read `readId` found, and no other (`SetupCodeRead`). */
-  | { type: "setupConnectCode"; readId: string }
-  | { type: "setupCancelCode" }
   /**
    * Bots on another computer (`other-computer.ts`), answered by the desktop host on its engine:
    * read a pasted setup link, connect with it, go back to this computer's bots or to the other's,
@@ -516,10 +477,10 @@ export type BridgeCommand =
   | { type: "requestAccess"; tier?: "admin" | "pairing"; stamp?: GatewayStamp }
   /**
    * The one-time offer of full control (setup-effortless.md §6), for the gateway and device
-   * it was shown for: accept it (one request for the six), or "Keep current access".
+   * it was shown for: accept it (one request for the six).
    */
   | {
-      type: "requestFullControl" | "dismissFullControl";
+      type: "requestFullControl";
       gatewayUrl: string;
       deviceId: string;
       stamp: GatewayStamp;
@@ -590,8 +551,6 @@ export type BridgeCommand =
   | { type: "lookT3Code"; stamp: HelloStamp }
   /** Turns T3 Code on or off for every bot of the engine, its owner alone. One press, one write. */
   | { type: "setT3Code"; on: boolean; stamp: HelloStamp }
-  /** Clawtrate's guides in the bots' `AGENTS.md`, read now (guides.ts). */
-  | { type: "readBotGuides" }
   /**
    * Undo a background skill review's change, the gateway's own way, on the gateway `stamp` names
    * (OpenClaw 2026.11.10, admin): the bot and the review a skill note's mark names.
@@ -599,8 +558,6 @@ export type BridgeCommand =
   | { type: "undoSkillChange"; agentId: string; reviewId: string; stamp: GatewayStamp }
   /** "Show external channel chats": list chats from Discord, Telegram and other channels, or not. */
   | { type: "setShowChannelChats"; on: boolean }
-  /** "Show sessions from other tools": list sessions an API client, a routine or a plugin opened, or not. */
-  | { type: "setShowOtherToolSessions"; on: boolean }
   /** "Show the gateway's own bot": list the gateway's default bot beside the others, or not. */
   | { type: "setShowGatewayBot"; on: boolean }
   /**
@@ -1126,18 +1083,6 @@ export type BridgeCommand =
    */
   | { type: "claudeCodeMoves"; stamp: GatewayStamp }
   /**
-   * First-bot setup's and New bot's bot made on the plan: made with a Claude model the gateway
-   * lists, then moved as `useClaudeCode` is. Answered only by the desktop host, as it is.
-   */
-  | {
-      type: "createClaudeCodeBot";
-      name: string;
-      avatar: string | null;
-      job?: string;
-      stamp: GatewayStamp;
-      shown: ClaudeCodeShown;
-    }
-  /**
    * Sign in to Claude Code on the gateway's Mac: the host starts Claude Code's own sign-in, the
    * program its own check has just found signed out, and answers once its wait ends. Only the
    * stamp crosses: what is started, and how, is the host's alone. Answered only by the desktop
@@ -1165,8 +1110,6 @@ export type BridgeCommand =
    * kept nowhere; the rows go into the accounts' `models`.
    */
   | { type: "refreshModels"; provider: string; stamp: GatewayStamp }
-  /** Read one bot's stored order again: the lock's evidence. */
-  | { type: "checkLock"; botId: string }
   /** Start one of the gateway's sign-ins, for the bot the person works on (or null). */
   | { type: "startSignIn"; methodId: string; botId: string | null; signInId?: string }
   /** The code or address pasted back, or a company address. Sent once and kept nowhere. */
@@ -1293,7 +1236,6 @@ export type BridgeCommand =
       account: string;
       stamp: GatewayStamp;
     }
-  | { type: "removeBotFallbacks"; botId: string; stamp: GatewayStamp }
   /** Settings › Models: the defaults every bot uses (gateway-settings.md section 4.1). */
   | {
       type: "setModelDefaults";
@@ -1304,22 +1246,8 @@ export type BridgeCommand =
       changeId?: string;
     }
   | { type: "putBackModelDefaults"; stamp: GatewayStamp; changeId: string; restart?: boolean }
-  /**
-   * Settings › OpenClaw (gateway-settings.md sections 5 and 7): one edit of one setting, with the
-   * value its control was drawn from, on the connection the screen was drawn on.
-   */
-  | {
-      type: "changeGatewaySetting";
-      path: string;
-      value: SettingValue;
-      shown: ReadValue;
-      label?: string;
-      stamp: SettingsStamp;
-    }
   /** Save and restart: every waiting edit, in one write, on the connection the screen showed. */
   | { type: "saveGatewaySettings"; stamp: SettingsStamp }
-  /** All OpenClaw settings: the settings matching a search, read on the screen's connection. */
-  | { type: "searchGatewaySettings"; query: string; stamp: SettingsStamp }
   | { type: "discardGatewaySettings" }
   /** Keep one value of the conflict the screen showed: the other device's and the edit's own. */
   | {
@@ -1662,11 +1590,6 @@ export type BridgeCommand =
     }
   /** The settings Edit picture opens on, where the gateway has no bots plugin (reads only). */
   | { type: "readBotPicture"; botId: string; stamp: GatewayStamp }
-  // Check-ins (`check-ins.ts`). Saving needs admin.
-  | { type: "refreshCheckIns"; botId?: string }
-  /** The draft as `CheckInDraft` says. The outcome is `checkIns.save`. */
-  | ({ type: "saveCheckIn"; saveId: string; botId: string } & CheckInDraft)
-  | { type: "dismissCheckInSave"; saveId: string }
   /**
    * The rail's task actions (`task-actions.ts`). They act on any task the rail
    * lists, open in this view or not, and each stays at `operator.write`.
@@ -1764,8 +1687,6 @@ export type BridgeCommand =
   | { type: "desktopControl"; control: boolean }
   | { type: "desktopRead"; n: number }
   | { type: "desktopWrite"; n: number; data: string }
-  /** Where a task's bot runs its commands, and the named nodes' records, read now. */
-  | { type: "readMachine"; key: string; nodes: string[]; probe: boolean }
   /** A bot's usage, or every bot's (`botId` null), for a period in this person's time zone; read now. */
   | {
       type: "readUsage";
@@ -1981,76 +1902,6 @@ export type BridgeCommand =
   | { type: "searchFiles"; query: string; botId: string; search?: number; stamp?: HelloStamp }
   /** The palette closed: on the engine, its searches still waiting their turn are not sent. */
   | { type: "endFileSearches" }
-  // Where a bot runs and Machines (controls.md sections 14 and 15). Read now, never kept;
-  // writes are read back before they answer, and need admin (or pairing for names and removals).
-  /** One part of where a bot runs; the parts are read apart, so one that hangs holds back only itself. */
-  | { type: "readPlacement"; botId: string; part: PlacementPart }
-  | { type: "readMachines" }
-  | {
-      type: "setCommandMachine";
-      botId: string;
-      host: "gateway" | "node";
-      nodeId: string | null;
-      /** The configuration revision the page showed (the commands part's `configHash`). */
-      baseHash: string | null;
-    }
-  | { type: "setBotWorkspace"; botId: string; path: string }
-  | {
-      type: "setMachineDefaults";
-      machineId: string;
-      choice: DefaultsChoice;
-      expectedHash: string | null;
-    }
-  | { type: "renameMachine"; nodeId: string; name: string }
-  /** `stamp` is where Machines was read: a removal goes only to that gateway. */
-  | { type: "removeMachine"; nodeId: string; stamp: GatewayStamp }
-  | { type: "renameDevice"; deviceId: string; name: string }
-  | { type: "removeDevice"; deviceId: string; stamp: GatewayStamp }
-  /**
-   * Connect a phone (F-506), only on a host with its own dialog: the host shows it, then asks for
-   * a limited code on the very connection `stamp` names (its hello count); the code comes back as
-   * this command's answer only. Each of the three answers a value with a kind, never the
-   * gateway's words.
-   */
-  | { type: "makePhoneCode"; stamp: PhoneStamp }
-  /** What became of that code: used, and by which device, on the connection it came from. */
-  | { type: "readPhoneCodeUse"; setupId: string; stamp: PhoneStamp }
-  /** Remove the device that exactly that code let in, on the connection it came from. */
-  | { type: "removePhoneCodeDevice"; setupId: string; deviceId: string; stamp: PhoneStamp }
-  /** Waiting devices (setup-effortless.md §5): the list read again, the one opened by itself, a pick. */
-  | { type: "readDeviceRequests" }
-  | { type: "takeDevicePrompt"; requestId: string }
-  | {
-      type: "approveDevice";
-      requestId: string;
-      code: string;
-      scopes: string[];
-      listedOn: number;
-      stamp: GatewayStamp;
-      /** Answer without the gateway's words (Connect a phone's sheet, F-506). */
-      plain?: true;
-    }
-  /**
-   * Approve a device already paired that asks for more, whose sheet showed it holding `holds` and
-   * asking to add `adds`. No code: the gateway ties the request to that device.
-   */
-  | {
-      type: "approveMoreAccess";
-      requestId: string;
-      /** The request exactly as the sheet showed it: the press is bound to it. */
-      shown: ShownRequest;
-      listedOn: number;
-      stamp: GatewayStamp;
-      plain?: true;
-    }
-  | {
-      type: "refuseDevice";
-      requestId: string;
-      why: "not-mine" | "none-match";
-      listedOn: number;
-      stamp: GatewayStamp;
-      plain?: true;
-    }
   // Deleting a bot (`bot-delete.ts`). The read is `operator.read`; the delete needs admin.
   /** What the delete dialog lists for a bot, read now. */
   | { type: "readBotDelete"; botId: string }
@@ -2116,17 +1967,11 @@ export type BridgeCommand =
       references?: true;
     };
 
-/**
- * What each command answers with, looked up by its `type`. A command whose answer depends on more
- * than its type (`refreshCheckIns`, `readPlacement`) keeps a small conditional in its own entry.
- */
-export type BridgeResultByType<C extends BridgeCommand> = {
+/** What each command answers with, looked up by its `type`. */
+export type BridgeResultByType = {
   connect: void;
   disconnect: void;
   nameGateway: void;
-  setupReadCode: SetupCodeRead;
-  setupConnectCode: SetupCodeAnswer;
-  setupCancelCode: SetupCodeAnswer;
   otherComputerRead: OtherComputerRead;
   otherComputerConnect: OtherComputerAnswer;
   otherComputerCancel: boolean;
@@ -2188,17 +2033,14 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   keepPlace: void;
   requestAccess: void;
   requestFullControl: void;
-  dismissFullControl: void;
   sendMessage: { messageId: string };
   answerLateQuestion: { messageId: string };
   setReaction: void;
   setTurnLimit: void;
   lookT3Code: T3CodeLook;
   setT3Code: void;
-  readBotGuides: BotGuidesAnswer;
   undoSkillChange: { undone: boolean };
   setShowChannelChats: void;
-  setShowOtherToolSessions: void;
   setShowGatewayBot: void;
   readComposerMenu: MenuRow[];
   linkTasks: LinkedThread[];
@@ -2281,7 +2123,6 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoClaudeCode: ClaudeCodeUndo;
   switchToClaudeCode: ClaudeCodeSwitch;
   claudeCodeMoves: ClaudeCodeMove[];
-  createClaudeCodeBot: ClaudeCodeMade;
   signInClaudeCode: ClaudeCodeSignInEnd;
   cancelClaudeCodeSignIn: void;
   setUpClaudeCode: { started: boolean };
@@ -2336,7 +2177,6 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   };
   loadModelCatalog: ModelList;
   refreshModels: ModelRefresh;
-  checkLock: void;
   startSignIn: void;
   answerSignIn: void;
   cancelSignIn: { cancelled: boolean };
@@ -2362,12 +2202,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   changeBotAccount: void;
   setBotModel: void;
   moveBot: void;
-  removeBotFallbacks: void;
   setModelDefaults: void;
   putBackModelDefaults: void;
-  changeGatewaySetting: SettingChange;
   saveGatewaySettings: void;
-  searchGatewaySettings: SettingsSearch;
   discardGatewaySettings: void;
   settleGatewaySetting: void;
   putBackModel: void;
@@ -2437,14 +2274,6 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   releaseOpenClawUpdateHold: void;
   setBotPicture: { confirmed: boolean };
   readBotPicture: { read: string | null };
-  /** One bot's check-ins only when the command names the bot. */
-  refreshCheckIns: C extends { type: "refreshCheckIns" }
-    ? C extends { botId: string }
-      ? CheckInRead | null
-      : void
-    : never;
-  saveCheckIn: void;
-  dismissCheckInSave: void;
   newTask: { key: string };
   newMainTask: { key: string };
   listTaskModels: TaskModels;
@@ -2483,7 +2312,6 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   desktopControl: void;
   desktopRead: DesktopRead;
   desktopWrite: void;
-  readMachine: MachineFacts;
   readUsage: UsageReport | UsageBusy;
   setGoogleAccess: void;
   setGoogleSend: void;
@@ -2525,26 +2353,6 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   searchRoutines: RoutineSearch;
   searchFiles: FileSearch;
   endFileSearches: void;
-  /** The part the command names. */
-  readPlacement: C extends { type: "readPlacement"; part: infer P extends PlacementPart }
-    ? PlacementParts[P]
-    : never;
-  readMachines: MachinesView;
-  setCommandMachine: ConfigSave;
-  setBotWorkspace: { workspace: string | null; asTyped: boolean };
-  setMachineDefaults: ApprovalsFile;
-  renameMachine: void;
-  removeMachine: void;
-  renameDevice: void;
-  removeDevice: void;
-  makePhoneCode: PhoneCodeAnswer;
-  readPhoneCodeUse: PhoneCodeRead;
-  removePhoneCodeDevice: PhoneCodeRemoval;
-  readDeviceRequests: DeviceListRead;
-  takeDevicePrompt: { taken: boolean };
-  approveDevice: DeviceDecision;
-  approveMoreAccess: DeviceDecision;
-  refuseDevice: DeviceDecision;
   readBotDelete: BotDeleteRead;
   deleteBot: BotDeleteOutcome;
   finishBotDelete: BotDeleteOutcome;
@@ -2559,18 +2367,14 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   importBot: BotCopyOutcome;
 };
 
-export type BridgeResultFor<C extends BridgeCommand> = BridgeResultByType<C>[C["type"]];
+export type BridgeResultFor<C extends BridgeCommand> = BridgeResultByType[C["type"]];
 
 export type HostInfo = {
   kind: "desktop" | "web";
   version: string;
   /** The name this device gives the gateway when it pairs, for example "Clawtrate Desktop". */
   deviceName?: string;
-  /**
-   * Set when the host offers setup on its own computer (docs/design/setup.md):
-   * the first screen asks where OpenClaw runs. Absent on a host that keeps the
-   * address-and-token form as its first screen, as the web preview does by default.
-   */
+  /** Set by a host that runs on the person's own computer, for This Mac in Machines and updates. */
   setup?: SetupOffer;
   /**
    * Set on the first launch on the engine of an install that connected to an OpenClaw gateway,
@@ -3199,17 +3003,6 @@ function configuredModel(provider: string, value: unknown): string {
 function settingPath(value: unknown): string {
   if (typeof value !== "string" || settingPathProblem(value) !== null)
     throw new Error("invalid setting");
-  return value;
-}
-
-/** A setting's name as the screen shows it: one line, bounded. */
-function settingLabel(value: unknown): string {
-  if (
-    typeof value !== "string" ||
-    value.length > MAX_SETTING_LABEL_CHARS ||
-    [...value].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f)
-  )
-    throw new Error("invalid setting name");
   return value;
 }
 
@@ -4091,17 +3884,6 @@ function startRefOf(value: unknown): string {
   return value;
 }
 
-/** A phone code's setup id: a bounded string. */
-function setupIdOf(value: unknown): string {
-  if (typeof value !== "string" || value.length === 0 || value.length > MAX_PHONE_CODE_ID_CHARS)
-    throw new Error("invalid setup id");
-  return value;
-}
-
-/** Whether a device decision is to come back without the gateway's words. */
-const plainOf = (command: Record<string, unknown>): { plain?: true } =>
-  command.plain === true ? { plain: true } : {};
-
 /** A setting's value as a screen showed it, and whether the config held it. */
 function readValueOf(value: unknown): ReadValue {
   const shown = record(value, "shown value");
@@ -4249,37 +4031,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.tier === "admin" || command.tier === "pairing" ? { tier: command.tier } : {}),
         ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
       };
-    case "refreshCheckIns":
-      return command.botId === undefined
-        ? { type: command.type }
-        : { type: command.type, botId: botId(command.botId) };
-    case "saveCheckIn": {
-      const every = (value: unknown) =>
-        value === null ? null : shortText(value, MAX_CHECKIN_EVERY_CHARS, "cadence");
-      const prompt = (value: unknown) =>
-        value === null ? null : shortText(value, MAX_CHECKIN_PROMPT_CHARS, "prompt");
-      if (command.every !== null && !CHECKIN_EVERY.test(String(command.every)))
-        throw new Error("invalid check-in cadence");
-      const was = command.was as Record<string, unknown> | null;
-      if (!was || typeof was !== "object") throw new Error("invalid draft");
-      if (!Array.isArray(command.kept) || command.kept.length > MAX_CHECKIN_KEPT)
-        throw new Error("invalid draft");
-      return {
-        type: "saveCheckIn",
-        saveId: id(command.saveId, "save"),
-        botId: botId(command.botId),
-        stamp: gatewayStampOf(command.stamp),
-        every: every(command.every),
-        prompt: prompt(command.prompt),
-        was: { every: every(was.every), prompt: prompt(was.prompt) },
-        kept: command.kept.map((each: Record<string, unknown>) => ({
-          botId: botId(each?.botId),
-          every: shortText(each?.every, MAX_CHECKIN_EVERY_CHARS, "cadence"),
-        })),
-      };
-    }
-    case "dismissCheckInSave":
-      return { type: "dismissCheckInSave", saveId: id(command.saveId, "save") };
     case "refreshRoutines":
       return { type: command.type };
     case "readCalendarRuns":
@@ -4490,20 +4241,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: command.type, stamp: gatewayStampOf(command.stamp) };
     case "claudeCodeSetUp":
       return { type: "claudeCodeSetUp" };
-    case "createClaudeCodeBot":
-      return {
-        type: "createClaudeCodeBot",
-        shown: claudeCodeShownOf(command.shown),
-        name: shortText(command.name, 128, "name"),
-        avatar:
-          command.avatar === null || command.avatar === undefined
-            ? null
-            : shortText(command.avatar, 32_768, "picture"),
-        ...(command.job === undefined
-          ? {}
-          : { job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job") }),
-        stamp: gatewayStampOf(command.stamp),
-      };
     case "refreshAccounts":
       return {
         type: command.type,
@@ -4657,14 +4394,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         provider: providerId(command.provider),
         stamp: gatewayStampOf(command.stamp),
       };
-    case "checkLock":
-      return { type: command.type, botId: botId(command.botId) };
-    case "removeBotFallbacks":
-      return {
-        type: "removeBotFallbacks",
-        botId: botId(command.botId),
-        stamp: gatewayStampOf(command.stamp),
-      };
     case "setModelDefaults": {
       const edit =
         command.edit && typeof command.edit === "object" && !Array.isArray(command.edit)
@@ -4697,27 +4426,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     }
-    case "changeGatewaySetting": {
-      const value = settingValueOf(command.value);
-      return {
-        type: "changeGatewaySetting",
-        path: settingPath(command.path),
-        value,
-        shown: readValueOf(command.shown),
-        ...(command.label === undefined ? {} : { label: settingLabel(command.label) }),
-        stamp: phoneStampOf(command.stamp),
-      };
-    }
     case "saveGatewaySettings":
       return { type: "saveGatewaySettings", stamp: phoneStampOf(command.stamp) };
-    case "searchGatewaySettings":
-      if (typeof command.query !== "string" || command.query.length > MAX_SETTINGS_QUERY_CHARS)
-        throw new Error("invalid search");
-      return {
-        type: "searchGatewaySettings",
-        query: command.query,
-        stamp: phoneStampOf(command.stamp),
-      };
     case "discardGatewaySettings":
       return { type: "discardGatewaySettings" };
     case "settleGatewaySetting":
@@ -5355,7 +5065,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         throw new Error("invalid name");
       return { type: "nameGateway", gatewayUrl: command.gatewayUrl, name: command.name };
     case "requestFullControl":
-    case "dismissFullControl":
       if (
         typeof command.gatewayUrl !== "string" ||
         command.gatewayUrl.length > MAX_GATEWAY_URL_CHARS
@@ -5381,16 +5090,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "helpRepair":
     case "helpClose":
-    case "setupCancelCode":
       return { type: command.type };
-    case "setupConnectCode":
-      if (typeof command.readId !== "string" || command.readId.length > MAX_ID_CHARS)
-        throw new Error("That isn't a setup code Clawtrate can use.");
-      return { type: "setupConnectCode", readId: command.readId };
-    case "setupReadCode":
-      if (typeof command.text !== "string" || command.text.length > MAX_SETUP_CODE_TEXT_CHARS)
-        throw new Error("That isn't a setup code Clawtrate can use.");
-      return { type: "setupReadCode", text: command.text };
     case "otherComputerRead":
     case "otherComputerConnect":
       if (typeof command.text !== "string" || command.text.length > MAX_OTHER_COMPUTER_LINK_CHARS)
@@ -5640,8 +5340,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setT3Code":
       only(command, ["type", "on", "stamp"]);
       return { type: command.type, on: flag(command.on), stamp: phoneStampOf(command.stamp) };
-    case "readBotGuides":
-      return { type: "readBotGuides" };
     case "undoSkillChange":
       if (typeof command.reviewId !== "string" || !SKILL_REVIEW_ID.test(command.reviewId))
         throw new Error("invalid skill review");
@@ -5654,9 +5352,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setShowChannelChats":
       if (typeof command.on !== "boolean") throw new Error("invalid channel chats setting");
       return { type: "setShowChannelChats", on: command.on };
-    case "setShowOtherToolSessions":
-      if (typeof command.on !== "boolean") throw new Error("invalid other tools setting");
-      return { type: "setShowOtherToolSessions", on: command.on };
     case "setShowGatewayBot":
       if (typeof command.on !== "boolean") throw new Error("invalid gateway bot setting");
       return { type: "setShowGatewayBot", on: command.on };
@@ -6318,16 +6013,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         },
       };
     }
-    case "readMachine": {
-      const nodes = command.nodes;
-      if (!Array.isArray(nodes) || nodes.length > 8) throw new Error("invalid nodes");
-      return {
-        type: "readMachine",
-        key: sessionKey(command.key),
-        nodes: nodes.map((each) => id(each, "node")),
-        probe: command.probe === true,
-      };
-    }
     case "changeSidebar":
       return {
         type: "changeSidebar",
@@ -6603,27 +6288,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "endFileSearches":
       return { type: "endFileSearches" };
-    case "readPlacement":
-      return {
-        type: "readPlacement",
-        botId: botId(command.botId),
-        part: oneOf(command.part, PLACEMENT_PARTS, "part"),
-      };
-    case "readMachines":
-      return { type: "readMachines" };
-    case "setCommandMachine": {
-      if (command.host !== "gateway" && command.host !== "node") throw new Error("invalid host");
-      return {
-        type: "setCommandMachine",
-        botId: botId(command.botId),
-        host: command.host,
-        nodeId: command.host === "node" ? id(command.nodeId, "machine") : null,
-        baseHash:
-          command.baseHash === null || command.baseHash === undefined
-            ? null
-            : id(command.baseHash, "hash"),
-      };
-    }
     case "readBotCopy":
       return { type: "readBotCopy", botId: botId(command.botId) };
     case "readBotExport":
@@ -6687,116 +6351,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
-      };
-    case "setBotWorkspace":
-      return {
-        type: "setBotWorkspace",
-        botId: botId(command.botId),
-        path: shortText(command.path, MAX_PATH_CHARS, "path"),
-      };
-    case "setMachineDefaults": {
-      if (!DEFAULTS_CHOICES.includes(command.choice as DefaultsChoice))
-        throw new Error("invalid choice");
-      return {
-        type: "setMachineDefaults",
-        machineId: id(command.machineId, "machine"),
-        choice: command.choice as DefaultsChoice,
-        expectedHash:
-          command.expectedHash === null || command.expectedHash === undefined
-            ? null
-            : id(command.expectedHash, "hash"),
-      };
-    }
-    case "renameMachine":
-      return {
-        type: "renameMachine",
-        nodeId: id(command.nodeId, "machine"),
-        name: shortText(command.name, MAX_MACHINE_NAME_CHARS, "name"),
-      };
-    case "removeMachine":
-      return {
-        type: "removeMachine",
-        nodeId: id(command.nodeId, "machine"),
-        stamp: gatewayStampOf(command.stamp),
-      };
-    case "renameDevice":
-      return {
-        type: "renameDevice",
-        deviceId: id(command.deviceId, "device"),
-        name: shortText(command.name, MAX_MACHINE_NAME_CHARS, "name"),
-      };
-    case "removeDevice":
-      return {
-        type: "removeDevice",
-        deviceId: id(command.deviceId, "device"),
-        stamp: gatewayStampOf(command.stamp),
-      };
-    case "readDeviceRequests":
-      return { type: "readDeviceRequests" };
-    case "makePhoneCode":
-      return { type: "makePhoneCode", stamp: phoneStampOf(command.stamp) };
-    case "removePhoneCodeDevice":
-      return {
-        type: "removePhoneCodeDevice",
-        setupId: setupIdOf(command.setupId),
-        deviceId: id(command.deviceId, "device"),
-        stamp: phoneStampOf(command.stamp),
-      };
-    case "readPhoneCodeUse":
-      return {
-        type: "readPhoneCodeUse",
-        setupId: setupIdOf(command.setupId),
-        stamp: phoneStampOf(command.stamp),
-      };
-    case "takeDevicePrompt":
-      return { type: "takeDevicePrompt", requestId: id(command.requestId, "request") };
-    case "approveDevice": {
-      if (!Array.isArray(command.scopes) || command.scopes.length > FULL_SCOPES.length)
-        throw new Error("invalid scopes");
-      return {
-        type: "approveDevice",
-        requestId: id(command.requestId, "request"),
-        code: shortText(command.code, 16, "code"),
-        scopes: command.scopes.map((scope) => oneOf(scope, FULL_SCOPES, "scope")),
-        listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "listedOn"),
-        stamp: gatewayStampOf(command.stamp),
-        ...plainOf(command),
-      };
-    }
-    case "approveMoreAccess": {
-      const listOf = <T extends string>(value: unknown, options: readonly T[], what: string) => {
-        if (!Array.isArray(value) || value.length > options.length)
-          throw new Error(`invalid ${what}`);
-        return value.map((each) => oneOf(each, options, what));
-      };
-      const shown = record(command.shown, "request");
-      const digest = shown.originDigest;
-      if (digest !== null && (typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest)))
-        throw new Error("invalid origin");
-      return {
-        type: "approveMoreAccess",
-        requestId: id(command.requestId, "request"),
-        shown: {
-          deviceId: id(shown.deviceId, "device"),
-          publicKey: id(shown.publicKey, "key"),
-          roles: listOf(shown.roles, ["operator"] as const, "role"),
-          scopes: listOf(shown.scopes, FULL_SCOPES, "scope"),
-          originDigest: digest,
-          holds: listOf(shown.holds, FULL_SCOPES, "scope"),
-        },
-        listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "listedOn"),
-        stamp: gatewayStampOf(command.stamp),
-        ...plainOf(command),
-      };
-    }
-    case "refuseDevice":
-      return {
-        type: "refuseDevice",
-        requestId: id(command.requestId, "request"),
-        why: oneOf(command.why, ["not-mine", "none-match"] as const, "reason"),
-        listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "listedOn"),
-        stamp: gatewayStampOf(command.stamp),
-        ...plainOf(command),
       };
     default:
       throw new Error("unknown command");

@@ -9,31 +9,11 @@
 
 import { describe, expect, it } from "vitest";
 import { parseBridgeCommand } from "../src/bridge.ts";
-import { REDACTED_SECRET } from "../src/gateway-settings.ts";
 
 describe("#794: a settings patch", () => {
-  it("the bridge takes a setting's key, a JSON value, what was shown and the connection, and refuses the secret marker", () => {
+  it("the bridge takes a save and a settle only on the connection the screen showed", () => {
     const stamp = { gatewayId: "gateway-a", target: 1, hello: 2 };
     const shown = { value: 18790, set: true };
-    expect(
-      parseBridgeCommand({
-        type: "changeGatewaySetting",
-        path: "gateway.port",
-        value: 18800,
-        shown,
-        stamp,
-      }),
-    ).toEqual({ type: "changeGatewaySetting", path: "gateway.port", value: 18800, shown, stamp });
-    for (const bad of [
-      { path: "gateway..port", value: 1, shown },
-      { path: "__proto__.x", value: 1, shown },
-      { path: "gateway.port", value: REDACTED_SECRET, shown },
-      { path: "gateway.port", value: { token: REDACTED_SECRET }, shown },
-      { path: "gateway.port", value: "x".repeat(2_001), shown },
-      { path: "gateway.port", value: 1 },
-      { path: "gateway.port", value: 1, shown: { value: REDACTED_SECRET, set: true } },
-    ])
-      expect(() => parseBridgeCommand({ type: "changeGatewaySetting", ...bad, stamp })).toThrow();
     expect(parseBridgeCommand({ type: "saveGatewaySettings", stamp })).toEqual({
       type: "saveGatewaySettings",
       stamp,

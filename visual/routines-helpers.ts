@@ -89,12 +89,6 @@ export async function onEngine(page: Page): Promise<void> {
     clawtrateFixture.getState = () => fold(getState());
     // A new snapshot, so what is already drawn is drawn again from the folded state.
     clawtrateFixture.setState((state) => ({ ...state }));
-    // The engine doesn't answer a bot's own check-ins.
-    const send = clawtrateFixture.send.bind(clawtrateFixture);
-    clawtrateFixture.send = ((command: { type: string }) =>
-      command.type === "refreshCheckIns"
-        ? Promise.reject(new Error("This isn't available yet."))
-        : send(command as never)) as ClawtrateBridge["send"];
     const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
     clawtrateFixture.invoke = (async (command: Any) => {
       let answer: unknown;
