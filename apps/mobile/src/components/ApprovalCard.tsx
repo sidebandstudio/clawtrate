@@ -228,7 +228,8 @@ export function ApprovalCard({
       setBusy(null);
     }
   };
-  const always = mayAllow && decisions.has("allow-always");
+  // A draft is saved once or not at all, as on the desktop.
+  const always = !draft && mayAllow && decisions.has("allow-always");
   const ends = accountsLine(card, bot.name);
   const answer = (decision: ApprovalDecision, label: string, testID: string, primary = false) => (
     <Button

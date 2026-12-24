@@ -79,8 +79,11 @@ afterEach(async () => {
 const textOf = (node: ReactTestInstance | string): string =>
   typeof node === "string" ? node : node.children.map(textOf).join("");
 
-/** The card of `asked` on a phone that may answer it, and what its presses send. */
-async function drawn(asked: AgentRequest) {
+/**
+ * The card of `asked`, with `change`, on a phone that may answer it and change settings, and what its
+ * presses send.
+ */
+async function drawn(asked: AgentRequest, change: Partial<ReturnType<typeof approvalCard>> = {}) {
   const sent: BridgeCommand[] = [];
   const now = { ...OPENED, connectedAt: 5 };
   const state = {
@@ -91,6 +94,7 @@ async function drawn(asked: AgentRequest) {
       status: "connected",
       canOperate: true,
       canApprove: true,
+      canManage: true,
       engine: true,
     },
     discovery: { ...initialState.discovery, tasksRead: now },
@@ -107,7 +111,7 @@ async function drawn(asked: AgentRequest) {
         ThemeContext.Provider,
         { value: themeFor("dark") },
         createElement(ApprovalCard, {
-          card: approvalCard(asked, "otto"),
+          card: { ...approvalCard(asked, "otto"), ...change },
           bot: { id: "otto", name: "Otto" } as Parameters<typeof ApprovalCard>[0]["bot"],
           taskKey: "t1",
           opened: OPENED,
@@ -158,6 +162,13 @@ describe("#5191: a Gmail draft to approve on iPhone", () => {
       { type: "resolveApproval", approvalId: "u1:r1", decision: "allow-once" },
       { type: "resolveApproval", approvalId: "u1:r1", decision: "deny" },
     ]);
+  });
+
+  it("#5191: a draft waiting to be saved offers no Always allow, even when the engine offers it", async () => {
+    const card = await drawn(request(), {
+      allowedDecisions: ["allow-once", "allow-always", "deny"],
+    });
+    expect(card.buttons()).toEqual(["Save draft", "Don't save"]);
   });
 
   it("#5191: once answered, the draft can still be read inside the card, with nothing to press", async () => {
