@@ -1,4 +1,4 @@
-// The listener's calls to Discord with the bot login: the four of `ListenerCall`, the one that says
+// The listener's calls to Discord with the bot login: those of `ListenerCall`, the one that says
 // where the gateway is, and the one that says which role in a server is the app's. Each post is built
 // here from its words and its button alone, so whatever asks for one can't make it notify anyone, show
 // a preview or carry anything else.
@@ -95,7 +95,7 @@ export function createPosts(given: {
   const { login, now, origin } = given;
   /** Until when Discord wants no more calls of one kind in one channel, or at all. */
   const rests = new Map<string, number>();
-  /** Who was told that nothing runs, and until when that is enough. */
+  /** Who read a line that comes once an hour, and until when that is enough. */
   const told = new Map<string, number>();
   /** The app's role in each server where someone named one, and until when that is good. */
   const roles = new Map<string, { id: Promise<string | null>; until: number }>();
@@ -136,11 +136,20 @@ export function createPosts(given: {
     }
   };
 
-  /** A server's roles, null when Discord can't say now. */
-  const rolesOf = async (server: string): Promise<unknown[] | null> => {
-    const response = refused ? null : await ask("GET", `/guilds/${server}/roles`);
+  /** Discord wants no more calls of this kind for now, or none at all. Gives how long. */
+  const rested = (headers: Headers, kind: string): number => {
+    const ms = Math.ceil((Number(headers.get("retry-after")) || 1) * 1_000);
+    rests.set(headers.get("x-ratelimit-global") === "true" ? "all" : kind, now() + ms);
+    return ms;
+  };
+  /** A server's roles, or for how long not to ask again as Discord can't say now. */
+  const rolesOf = async (server: string): Promise<unknown[] | number> => {
+    const rest = (rests.get("all") ?? 0) - now();
+    const response = refused || rest > 0 ? null : await ask("GET", `/guilds/${server}/roles`);
     const all: unknown = await response?.json().catch(() => null);
-    return response?.status === 200 && Array.isArray(all) ? all : null;
+    if (response?.status === 200 && Array.isArray(all)) return all;
+    const ms = response?.status === 429 ? rested(response.headers, `roles ${server}`) : rest;
+    return Math.max(ms, MINUTE);
   };
 
   return {
@@ -149,8 +158,11 @@ export function createPosts(given: {
       const known = roles.get(server);
       if (known) return known.id;
       const id = rolesOf(server).then((all) => {
-        if (!all) made.until = now() + MINUTE;
-        const own = all?.map(record).find((one) => record(one?.tags)?.bot_id === me)?.id;
+        if (typeof all === "number") {
+          made.until = now() + all;
+          return null;
+        }
+        const own = all.map(record).find((one) => record(one?.tags)?.bot_id === me)?.id;
         return typeof own === "string" ? own : null;
       });
       const made = { id, until: now() + HOUR };
@@ -209,11 +221,9 @@ export function createPosts(given: {
       if (headers.get("x-ratelimit-remaining") === "0")
         rests.set(kind, now() + (Number(headers.get("x-ratelimit-reset-after")) || 0) * 1_000);
       if (status === 429) {
-        await response.body?.cancel();
+        await response.body?.cancel().catch(() => {});
         if (hourly !== undefined) told.delete(hourly);
-        const ms = Math.ceil((Number(headers.get("retry-after")) || 1) * 1_000);
-        rests.set(headers.get("x-ratelimit-global") === "true" ? "all" : kind, now() + ms);
-        return { ok: false, why: "slow-down", retryAfterMs: ms };
+        return { ok: false, why: "slow-down", retryAfterMs: rested(headers, kind) };
       }
       if (status === 204) return { ok: true, value: {} };
       if (status === 200 || status === 201) {

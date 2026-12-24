@@ -29,7 +29,9 @@ export function rolesIn(raw: Record<string, unknown>) {
   const { guild_id: server, mention_roles: named } = raw;
   const roles = Array.isArray(named) ? named.filter(snowflake) : [];
   const written = roles.length > 0 && snowflake(server) ? writtenIn(raw) : null;
-  return written && { server: String(server), channel: written.channel, user: written.user, roles };
+  if (!written) return null;
+  const { channel, id, user } = written;
+  return { id, server: String(server), channel, user, roles };
 }
 
 export function heardIn(raw: Record<string, unknown>, me: string): Heard | null {

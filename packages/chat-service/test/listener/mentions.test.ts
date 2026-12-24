@@ -882,12 +882,14 @@ describe("The role Discord made for the app", () => {
   const looked = () =>
     server.gateway.asked.filter(({ call }) => call === `GET /guilds/${SERVER}/roles`);
   const listens = async () => {
-    await server.ready(server.listen());
+    const listener = server.listen();
+    await server.ready(listener);
     server.gateway.roles.set(SERVER, [
       { id: SERVER },
       { id: OTHER, tags: { bot_id: EVE } },
       { id: OWN, tags: { bot_id: ME } },
     ]);
+    return listener;
   };
 
   it("#5461: whoever names it reads once an hour how to ask, and still what comes of asking", async () => {
@@ -929,25 +931,55 @@ describe("The role Discord made for the app", () => {
     expect(looked()).toHaveLength(1);
   });
 
-  it("#5461: a server is asked for its roles once an hour, or a minute later where Discord couldn't say", async () => {
+  it("#5461: a server is asked for its roles once an hour", async () => {
     await listens();
-    const all = server.gateway.roles.get(SERVER)!;
-    server.gateway.roles.delete(SERVER);
     names(OWN);
-    await soon(() => expect(looked()).toHaveLength(1));
-    server.gateway.roles.set(SERVER, all);
-    names(OWN);
-    // Last, so that everything before it was seen.
-    asks({ author: { id: EVE } });
-    await soon(() => expect(texts()).toEqual([LINES.serverNotLinked(`<@${EVE}>`)]));
-    expect(looked()).toHaveLength(1);
-    server.world.pass(2 * MINUTE);
-    names(OWN);
-    await soon(() => expect(texts()).toHaveLength(2));
+    await soon(() => expect(texts()).toHaveLength(1));
+    server.world.pass(50 * MINUTE);
     names(OWN, { author: { id: EVE } });
+    await soon(() => expect(texts()).toHaveLength(2));
+    expect(looked()).toHaveLength(1);
+    server.world.pass(11 * MINUTE);
+    names(OWN);
     await soon(() => expect(texts()).toHaveLength(3));
-    expect(texts().slice(1)).toEqual([LINES.pickApp(), LINES.pickApp()]);
     expect(looked()).toHaveLength(2);
+  });
+
+  it("#5461: where Discord can't say a server's roles it is asked again a minute later, or once it wants to be", async () => {
+    const listener = await listens();
+    const all = server.gateway.roles.get(SERVER)!;
+    const wait = { "retry-after": "300", "x-ratelimit-global": "true" };
+    for (const [index, refusal, after] of [
+      [1, { status: 503 }, 2],
+      [2, { status: 429, headers: wait }, 6],
+    ] as const) {
+      server.gateway.roles.set(SERVER, new Response("{}", refusal));
+      names(OWN);
+      await soon(() => expect(looked()).toHaveLength(index * 2 - 1));
+      server.gateway.roles.set(SERVER, all);
+      server.world.pass((after / 2 - 1) * MINUTE);
+      names(OWN);
+      // Last, so that everything before it was seen.
+      asks({ channel_id: OTHER_CHANNEL });
+      await soon(() => expect(listener.health()).toContain(`heard=${index} `));
+      expect([looked().length, texts().length]).toEqual([index * 2 - 1, index - 1]);
+      server.world.pass(after * MINUTE);
+      names(OWN);
+      await soon(() => expect(texts()).toHaveLength(index));
+      expect(looked()).toHaveLength(index * 2);
+      server.world.pass(61 * MINUTE);
+    }
+  });
+
+  it("#5461: the same message heard again after a restart gets no second line", async () => {
+    await listens();
+    const { d } = names(OWN);
+    await soon(() => expect(texts()).toEqual([LINES.pickApp()]));
+    await listens();
+    server.gateway.happen("MESSAGE_CREATE", d);
+    names(OWN, { author: { id: EVE }, channel_id: OTHER_CHANNEL });
+    await soon(() => expect(server.gateway.texts(OTHER_CHANNEL)).toHaveLength(1));
+    expect(texts()).toHaveLength(1);
   });
 });
 
