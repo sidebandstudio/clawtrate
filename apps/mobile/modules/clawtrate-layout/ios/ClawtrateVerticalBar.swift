@@ -71,8 +71,10 @@ final class ClawtrateBarView: ExpoView {
     super.didMoveToWindow()
     guard window == nil else { return updateBar() }
     // Switching sections moves the content between tabs and back into the window at once.
-    DispatchQueue.main.async { [weak self] in
-      if self?.window == nil { self?.updateBar() }
+    // Held strongly: React Native releases an unmounted Expo view before this runs, and the bar
+    // would keep its items, such as the open Duo's sections after a fold.
+    DispatchQueue.main.async { [self] in
+      if window == nil { updateBar() }
     }
   }
 

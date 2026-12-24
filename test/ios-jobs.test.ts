@@ -83,6 +83,7 @@ describe("the iOS job lists", () => {
       const open = [
         expect.stringMatching(/^on the engine: #3602:/),
         expect.stringMatching(/^on the engine: F-666:/),
+        expect.stringMatching(/^#3383:/),
         expect.stringMatching(/^on the engine: F-667:/),
         expect.stringMatching(/^on the engine: F-695 F-696:/),
         expect.stringMatching(/^#4632:/),
