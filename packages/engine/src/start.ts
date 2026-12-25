@@ -416,15 +416,18 @@ export class EngineHeldError extends Error {
   readonly detail: string;
   /** For a copy the disk had no room for: the room it needed and the room there was, in bytes. */
   readonly room: { needed: number; free: number } | undefined;
+  /** The record is as the migration left it: the copy to put back is gone (`failing`). */
+  readonly copyGone: boolean;
   constructor(
     why: "failing" | "no-copy",
     failures: number,
     detail: string,
     room?: { needed: number; free: number },
+    copyGone = false,
   ) {
     super(
       why === "failing"
-        ? `The engine failed to start ${failures} times in a row after changing its record, and put it back as it was.${detail === "" ? "" : ` The last failure: ${detail}`}`
+        ? `The engine failed to start ${failures} times in a row after changing its record, and ${copyGone ? "could not put it back: the copy it made first is gone or can't be used" : "put it back as it was"}.${detail === "" ? "" : ` The last failure: ${detail}`}`
         : `The engine could not keep a copy of its record before changing it${detail === "" ? "" : ` (${detail})`}, and changed nothing.`,
     );
     this.name = "EngineHeldError";
@@ -432,6 +435,7 @@ export class EngineHeldError extends Error {
     this.failures = failures;
     this.detail = detail;
     this.room = room;
+    this.copyGone = copyGone;
   }
 }
 
@@ -483,6 +487,7 @@ async function holdClosed(
         reads: SCHEMA_VERSION,
         detail: held.detail,
         ...(held.room && { needed: held.room.needed, free: held.room.free }),
+        ...(held.copyGone && { copyGone: true }),
         // Run by its own service: a restart of it, `service install`, tries again.
         service: options.runsOnItsOwn === true,
       };
@@ -683,7 +688,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         opened.db.close();
         homeLock = undefined;
         opened.lock.release();
-        throw new EngineHeldError(opened.why, opened.failures, opened.detail, opened.room);
+        const { why, failures, detail, room, copyGone } = opened;
+        throw new EngineHeldError(why, failures, detail, room, copyGone);
       }
       return await holdClosed(folder, opened, version, options, clock);
     }
@@ -736,9 +742,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         // Never opened to apps: the record goes back to as it was before this version migrated it.
         try {
           restoreOwn(folder, attempt, SCHEMA_VERSION, clock.now());
-          writeAttempt(folder, { ...attempt, reason: reasonOf(error) });
         } catch {
           // Put back by the version it came from, or held at a later start.
+        }
+        // Put back or not: a later start that holds says it.
+        try {
+          writeAttempt(folder, { ...attempt, reason: reasonOf(error) });
+        } catch {
+          // Its note stays as it was, without the reason.
         }
         throw error;
       }

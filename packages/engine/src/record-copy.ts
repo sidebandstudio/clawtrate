@@ -316,6 +316,12 @@ function listedMade(home: string, name: string, kind: Kind, list = readWritten(h
   return entry !== undefined && stillMade(home, entry);
 }
 
+/** Whether the list names `link` as the private second name of the copy `name`. */
+const paired = (list: Written[] | undefined, name: string, link: string): boolean =>
+  LINK_NAME.test(link) &&
+  list?.some((entry) => entry.kind === "copy" && entry.name === name && entry.link === link) ===
+    true;
+
 /**
  * Whether the copy `name` is still the very file made: it and its private second name `link`, both
  * on the list, are each still the file listed, untouched since, and one file. No restore writes a
@@ -323,17 +329,28 @@ function listedMade(home: string, name: string, kind: Kind, list = readWritten(h
  */
 export function isCopyOf(home: string, name: string, link: string): boolean {
   const list = readWritten(home);
-  const paired = list?.some(
-    (entry) => entry.kind === "copy" && entry.name === name && entry.link === link,
-  );
   return (
-    paired === true &&
-    LINK_NAME.test(link) &&
+    paired(list, name, link) &&
     listedMade(home, name, "copy", list) &&
     listedMade(home, link, "link", list) &&
     oneFile(home, name, link) &&
     !oneFile(home, name, RECORD)
   );
+}
+
+/**
+ * Gives the copy `name` its own name again when only that is gone, as when somebody removed it: the
+ * file made is still there by its private second name `link`, untouched. Never over another file.
+ */
+function nameAgain(home: string, name: string, link: string): void {
+  const list = readWritten(home);
+  if (!paired(list, name, link) || !ofForm(name, "copy")) return;
+  if (!listedMade(home, link, "link", list)) return;
+  try {
+    linkSync(join(home, link), join(home, name));
+  } catch {
+    // A file there already, or a name that can't be given: the copy is as it was found.
+  }
 }
 
 /** Whether `name` is a copy on the list of files written, and there. */
@@ -711,16 +728,20 @@ export const restoreSeam: {
   afterReplace?: (() => void) | undefined;
 } = {};
 
+/** A restore refused for want of its copy: gone, or not the very file made. Nothing has moved. */
+export class CopyGoneError extends Error {}
+
 /**
  * Puts the copy `name` back as the record in `home`, which no engine holds, and which the caller
  * holds the home's lock on (`record-switch.ts`) for all of it. Before anything moves, under the
  * record's exclusive lock: `check` looks at the record in place, and throws to stop it; the copy
  * must still be the very file made, untouched, and the same file as its private second name `link`
- * (`isCopyOf`). A restore refused leaves both as they were, for a later one. The copy itself is
- * never opened or written: the restore works on a file of its own, a clone of it where the file
- * system makes one and a whole copy where it does not, so the copy stays as it was made, for a
- * restore tried again, and no write-ahead or shared-memory file by its name is ever opened, read
- * or removed. The record in place, schema `migrated`, is set aside with its
+ * (`isCopyOf`), or the restore is refused with `CopyGoneError`. A copy that only lost its own
+ * name gets it back first (`nameAgain`). A restore refused leaves both as they were, for a later one.
+ * The copy itself is never opened or written: the restore works on a file of its own, a clone of it
+ * where the file system makes one and a whole copy where it does not, so the copy stays as it was
+ * made, for a restore tried again, and no write-ahead or shared-memory file by its name is ever
+ * opened, read or removed. The record in place, schema `migrated`, is set aside with its
  * write-ahead and shared-memory files under `asideName(migrated, <until>)`, kept `KEPT_MS` from
  * `at`. Devices removed and machines ended since the copy stay removed and ended, and the events'
  * counter never goes back, so no sequence is given out twice.
@@ -735,9 +756,10 @@ export function restoreRecord(
 ): Restored {
   const path = join(home, RECORD);
   const copy = join(home, name);
-  if (!isOwnCopy(home, name)) throw new Error("No copy of this home's to put back.");
+  if (link !== undefined) nameAgain(home, name, link);
+  if (!isOwnCopy(home, name)) throw new CopyGoneError("No copy of this home's to put back.");
   if (!listedMade(home, name, "copy") || (link !== undefined && !isCopyOf(home, name, link))) {
-    throw new Error("The copy is not the one made.");
+    throw new CopyGoneError("The copy is not the one made.");
   }
   {
     const db = openStopped(path);

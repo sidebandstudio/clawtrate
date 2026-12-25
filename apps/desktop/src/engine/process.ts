@@ -109,7 +109,8 @@ export class EnginePortTakenError extends Error {
 
 /**
  * The engine didn't start: it holds its record closed, as it was before this version changed it
- * (`failing`), or unchanged for want of a copy (`no-copy`). Told apart from a start still under
+ * (`failing`; as this version changed it where the copy is gone), or unchanged for want of a copy
+ * (`no-copy`). Told apart from a start still under
  * way and from an engine that can't be reached by this code alone.
  */
 export class EngineHeldError extends Error {
@@ -120,7 +121,7 @@ export class EngineHeldError extends Error {
   constructor(why: EngineHeld["why"], held: Omit<EngineHeld, "type" | "code" | "why"> = {}) {
     super(
       why === "failing"
-        ? "The engine failed to start after changing its record, and put it back as it was."
+        ? `The engine failed to start after changing its record, and ${held.copyGone ? "could not put it back" : "put it back as it was"}.`
         : "The engine could not keep a copy of its record before changing it.",
     );
     this.name = "EngineHeldError";
@@ -139,16 +140,18 @@ const isHeld = (data: unknown): data is EngineHeld => {
     whole(failed.failures) &&
     whole(failed.needed) &&
     whole(failed.free) &&
+    (failed.copyGone === undefined || failed.copyGone === true) &&
     (failed.reason === undefined ||
       (typeof failed.reason === "string" && failed.reason.length <= 500))
   );
 };
 
 /** What the held engine's fields carry on, past its code. */
-const heldFields = ({ failures, reason, needed, free }: EngineHeld) => ({
+const heldFields = ({ failures, reason, needed, free, copyGone }: EngineHeld) => ({
   ...(failures !== undefined && { failures }),
   ...(reason !== undefined && { reason }),
   ...(needed !== undefined && free !== undefined && { needed, free }),
+  ...(copyGone && { copyGone }),
 });
 
 const isPortTaken = (data: unknown): data is EnginePortTaken => {
@@ -470,6 +473,14 @@ export function heldDetail(held: Omit<EngineHeld, "type" | "code">): string {
     }
     const detail = held.reason === undefined ? "" : ` (${clause(held.reason)})`;
     return `Clawtrate couldn't keep a copy of its records before this update changes them${detail}, so nothing was changed. Try again, or reinstall the version of Clawtrate you had before.`;
+  }
+  if (held.copyGone) {
+    // The version before can't open these records, so going back to it is no way out.
+    const last =
+      held.reason === undefined
+        ? "Try again."
+        : `The last failure: ${clause(held.reason)}. Fix that and try again.`;
+    return `Clawtrate's engine failed to start ${held.failures ?? 3} times after this update and stopped trying. It couldn't put its records back as they were, because the copy it made first is gone or can't be used. The records are still here, changed for this version, so the version you had before can't open them. ${last} If that doesn't help, install a newer version of Clawtrate once there is one.`;
   }
   const failed = `Clawtrate's engine failed to start ${held.failures ?? 3} times after this update, so it put its records back as they were and stopped trying.`;
   return held.reason === undefined

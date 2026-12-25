@@ -34,6 +34,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { openHomeRecord } from "./home.ts";
 import {
+  CopyGoneError,
   copyWith,
   isCopyOf,
   isOwnCopy,
@@ -327,7 +328,10 @@ type Decided =
   | { mode: "open"; db: DatabaseSync }
   /** Migrated, or a migration of an earlier start of this version not committed: closed until it commits. */
   | { mode: "closed"; db: DatabaseSync; attempt: Attempt }
-  /** Holds the record, not migrated, and stays closed: `status` says why. */
+  /**
+   * Holds the record and stays closed: `status` says why. Not migrated, but where the copy it would
+   * put back is gone (`copyGone`): then as the migration left it, whole and never opened to apps.
+   */
   | {
       mode: "held";
       db: DatabaseSync;
@@ -337,6 +341,7 @@ type Decided =
       schema: number;
       /** For a copy the disk had no room for: the room it needed and the room there was. */
       room?: { needed: number; free: number };
+      copyGone?: true;
     };
 
 /** The file every start and every restore in a home holds for all it does there. */
@@ -506,6 +511,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
     why: "failing" | "no-copy",
     detail: string,
     room?: { needed: number; free: number },
+    copyGone = false,
   ): Decided => {
     if (why === "failing" && mine !== undefined) writeAttempt(home, { ...mine, held: true });
     const db = holdRaw(recordPath);
@@ -517,6 +523,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       detail,
       schema: schemaOf(db),
       ...(room && { room }),
+      ...(copyGone && { copyGone }),
     };
   };
   let attempt: Attempt | undefined;
@@ -568,8 +575,16 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       // An earlier start of this version migrated it and ended before it committed.
       if (mine.failures >= MAX_FAILED_STARTS) {
         db.close();
-        restoreOwn(home, mine, schema, now);
-        return held("failing", mine.reason ?? "");
+        let copyGone = false;
+        try {
+          restoreOwn(home, mine, schema, now);
+        } catch (error) {
+          // Nothing to put back: held as the migration left it, for a restart to try again on, or a
+          // later version to open. A file in the copy's place is left as it is.
+          if (!(error instanceof CopyGoneError)) throw error;
+          copyGone = true;
+        }
+        return held("failing", mine.reason ?? "", undefined, copyGone);
       }
       attempt = { ...mine, failures: mine.failures + 1 };
       writeAttempt(home, attempt);
