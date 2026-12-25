@@ -6720,6 +6720,75 @@ describe("the iOS app", () => {
   );
 
   it(
+    "#1753: on the engine: on iPhone at the largest text size, Edit order keeps each bot's handle on screen, a drag on a handle moves its bot up, and Done keeps that order on Home",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const names = ["Agrimony", "Alkanet"];
+      onTestFinished(() => engineRemoveBots(url, credential, names));
+      const ids = await engineBots(url, credential, names);
+      const form = process.env.CLAWTRATE_IOS_FORM === "duo" ? "duo-folded" : "iphone";
+      /** The boxes of two ids once the first is above the second. */
+      const inOrder = (what: string, top: string, below: string) =>
+        waitForLayout(
+          what,
+          (at) => {
+            const [a, b] = [at.get(top)?.[0], at.get(below)?.[0]];
+            return a && b && a.y2 <= b.y1 ? { top: a, below: b } : null;
+          },
+          { describe: (at) => whereAre(at, top, below) },
+        );
+      const middle = ({ x1, y1, x2, y2 }: { x1: number; y1: number; x2: number; y2: number }) =>
+        `${Math.round((x1 + x2) / 2)}, ${Math.round((y1 + y2) / 2)}`;
+      const handle = (id: string) => `order-handle-${id}`;
+      try {
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ fresh: true, engine: true });
+        await steps("1753-open", [
+          waitFor({ id: "home" }, 120_000),
+          ...ids.map((id) => homeRow({ id: `bot-${id}` }, LARGEST_TEXT_SCROLL_MS)),
+          scrollTo({ id: "home-sort" }, "UP", LARGEST_TEXT_SCROLL_MS),
+          tap({ id: "home-sort" }),
+          waitFor("Edit order", 20_000),
+          tap("Edit order"),
+          ...ids.map((id) => waitFor({ id: handle(id) }, 20_000)),
+          still,
+        ]);
+        // The editor opens in Home's order: whichever bot it shows second is dragged above the other.
+        const shown = await layout();
+        const [upper, lower] = [...ids].sort(
+          (a, b) => shown.get(handle(a))![0]!.y1 - shown.get(handle(b))![0]!.y1,
+        ) as [string, string];
+        const before = await inOrder("Edit order's handles", handle(upper), handle(lower));
+        const editor = shown.get("order-editor")![0]!;
+        for (const box of [before.top, before.below]) {
+          expect(box.x1).toBeGreaterThanOrEqual(editor.x1);
+          expect(box.x2).toBeLessThanOrEqual(editor.x2);
+          expect(box.x2 - box.x1).toBeGreaterThanOrEqual(TOUCH.roundButton - 1);
+        }
+        await shoot(`1753-order-ax5-${form}`);
+        await steps("1753-drag", [
+          { swipe: { start: middle(before.below), end: middle(before.top), duration: 650 } },
+          still,
+        ]);
+        await inOrder("the handles after the drag", handle(lower), handle(upper));
+        await shoot(`1753-order-dragged-ax5-${form}`);
+        await steps("1753-done", [
+          tap({ id: "order-done" }),
+          waitGone({ id: "order-editor" }, 20_000),
+          homeRow({ id: `bot-${upper}` }, LARGEST_TEXT_SCROLL_MS),
+        ]);
+        await inOrder("Home's rows after Done", `bot-${lower}`, `bot-${upper}`);
+        await shoot(`1753-home-after-ax5-${form}`);
+      } finally {
+        await reset(() => textSize("large"));
+      }
+    },
+  );
+
+  it(
     "on the engine: F-048 F-049 F-265: on iPhone, a held bot's Duplicate… keeps a refused name with its reason and opens the copy, Share… opens the share sheet with the bot's file, and New bot's Import a bot file… opens the import sheet",
     { tags: ["engine"] },
     async () => {
