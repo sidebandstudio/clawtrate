@@ -1,7 +1,7 @@
 // The Clawtrate tool that installs an agent's program, as Install in the first run and in
 // Settings › Providers does, with the same call (`agent.install`). It starts at once when the
 // owner's own message began the run, else after a card. On Windows it always asks: there the maker's
-// script may run where the PC's PowerShell runs none, so the person is told that, and the address,
+// script may run where the PC's PowerShell runs none, so the card names the maker and the address
 // before anything is downloaded. The call waits until the install has ended.
 // A Stop, or the run's end, before the installer has begun means nothing is installed. Once it has
 // begun a Stop ends only the wait, and the line in the task says how the install ended. On Windows

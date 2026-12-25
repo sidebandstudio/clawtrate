@@ -557,7 +557,8 @@ export interface AgentWork {
   /**
    * `agent.install` for a bot's run. Until its installer starts, aborting `signal` keeps it from
    * starting, unless a person's own call has come to wait on the same install. `began` is called
-   * as the installer starts: from then on nothing ends it.
+   * as the installer starts: from then on only its time limit and the engine's close end it, and
+   * those only on Windows.
    */
   installUnlessStopped(
     agent: BotAgent,
@@ -578,7 +579,8 @@ export interface AgentWork {
    * From its first moment every call is refused and starts nothing, and no timer of this module is
    * left armed. Looks and sign-ins under way end; a fetch in flight is stopped; an installer that
    * has started is left to finish, and nothing of this engine watches or ends it. On Linux, in a
-   * scope of its own, it outlives the engine's service too, and the next engine follows it.
+   * scope of its own, it outlives the engine's service too, and the next engine follows it. On
+   * Windows it ends here, with everything it started.
    */
   close(): Promise<void>;
   /**
