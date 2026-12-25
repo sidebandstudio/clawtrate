@@ -3793,15 +3793,16 @@ describe("the iOS app", () => {
       const { url, credential } = engine;
       const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
       const pictures = await shoot();
-      const take = async (name: string) => {
-        if (!pictures) return;
-        await shoot(`frame-${name}-${duo ? "folded" : "iphone"}`, "dark");
-        if (!canUnfold) return;
+      if (canUnfold && duoTouchTool) onTestFinished(stopDuoTouch);
+      const take = async (name: string, check?: () => Promise<void>) => {
+        if (pictures) await shoot(`frame-${name}-${duo ? "folded" : "iphone"}`, "dark");
+        if (!canUnfold || (!pictures && !check)) return;
         try {
           for (const posture of ["upright", "wide"] as const) {
             await duoPosture(posture);
             await pause(1200);
-            await shoot(`frame-${name}-${posture}`, "dark");
+            if (pictures) await shoot(`frame-${name}-${posture}`, "dark");
+            await check?.();
           }
         } finally {
           await reset(() => duoPosture("folded"));
@@ -3942,20 +3943,35 @@ describe("the iOS app", () => {
         expect(row).toBeDefined();
         const shape = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
         expect(shape).toBeDefined();
+        // The body is centred and as wide as the window less the inset away from the rail; the scope
+        // row runs from the body's edge to the rail.
         expect(Math.abs(body!.x1 + body!.x2 - shape.width)).toBeLessThanOrEqual(2);
+        const side =
+          shape.bar === "left"
+            ? shape.safe.right
+            : shape.bar === "right"
+              ? shape.safe.left
+              : Math.max(shape.safe.left, shape.safe.right);
+        expect(Math.abs(body!.x1 - side)).toBeLessThanOrEqual(2);
         const rail = shape.bar === "none" ? 0 : shape.safe[shape.bar];
-        if (rail > 0 && shape.bar === "right") {
-          expect(Math.abs(row!.x1 - body!.x1)).toBeLessThanOrEqual(2);
-          expect(row!.x2).toBeLessThanOrEqual(shape.width - rail + 2);
-          expect(row!.x2).toBeLessThan(body!.x2);
-        } else if (rail > 0 && shape.bar === "left") {
-          expect(row!.x1).toBeGreaterThanOrEqual(rail - 2);
-          expect(Math.abs(row!.x2 - body!.x2)).toBeLessThanOrEqual(2);
-          expect(body!.x1).toBeLessThan(row!.x1);
-        } else {
-          expect(Math.abs(row!.x1 + row!.x2 - shape.width)).toBeLessThanOrEqual(2);
-        }
-        await take("search");
+        expect(Math.abs(row!.x1 - (shape.bar === "left" ? rail : body!.x1))).toBeLessThanOrEqual(2);
+        expect(
+          Math.abs(row!.x2 - (shape.bar === "right" ? shape.width - rail : body!.x2)),
+        ).toBeLessThanOrEqual(2);
+        await take("search", async () => {
+          if (!duoTouchTool) return;
+          // Open, Search is the list beside the chat, whose prompt centres on the rest of the window.
+          const {
+            screen,
+            entries: [scopes, prompt],
+          } = await waitForDuoLabels({ id: "search-scopes" }, idleChat);
+          const divider = 2 * prompt!.frame.x + prompt!.frame.width - screen.width;
+          const open = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
+          const start = scopes!.frame.x - (open.bar === "left" ? open.safe.left : 0);
+          const end = divider - scopes!.frame.x - scopes!.frame.width;
+          expect(Math.abs(start - end), JSON.stringify({ start, end })).toBeLessThanOrEqual(2);
+          expect(start).toBeLessThanOrEqual(18);
+        });
 
         // Also capture the other screens that use the frame when pictures were requested.
         if (pictures) {
