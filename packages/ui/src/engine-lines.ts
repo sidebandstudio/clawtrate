@@ -377,10 +377,14 @@ export function engineLineWords(
       );
     case "folder-settings-off": {
       const parts = line.missing.flatMap((part) => FOLDER_PARTS[part] ?? []);
+      const { skills } = line;
+      const some = skills === "some" && parts.length === 0 ? "some of " : "";
+      if (skills === "some" && !some) parts.push("some of its skills");
+      else if (skills === "some" || skills === "all") parts.push("skills");
       const missing = parts.join(", ").replace(/, (?=[^,]*$)/u, " and ");
       return plain(
         `${bot}'s folder has Claude Code settings that don't go with Ask before changes. ${bot} works ` +
-          `without them${missing && `, and without the folder's ${missing}`}.`,
+          `without them${missing && `, and without ${some}the folder's ${missing}`}.`,
       );
     }
     case "blocked":

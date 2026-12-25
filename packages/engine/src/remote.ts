@@ -14,9 +14,14 @@ import {
   ENGINE_TICKET,
   FOLDER_PARTS,
   FolderSettingsError,
+  isAboutOffers,
   settingsRefusalOf,
   ENGINE_TICKET_ARGUMENT,
+  PROGRAM_NEEDS,
+  ProgramNeedsError,
   TOOLS_MAX,
+  untriedOf,
+  UntriedVersionError,
   tokensUsed,
   usageCount,
 } from "@clawtrate/agents";
@@ -449,6 +454,7 @@ function fitsEvent(event: Members): boolean {
         maybe(failure.tooLong, (flag) => flag === true) &&
         maybe(failure.acted, (flag) => flag === true) &&
         maybe(failure.rulesNotHeld, (flag) => flag === true) &&
+        maybe(failure.folderChanged, (flag) => flag === true) &&
         maybe(failure.free, (flag) => flag === true) &&
         (failure.kind !== "no_answer" || isText(failure.step))
       );
@@ -493,7 +499,8 @@ function fitsEvent(event: Members): boolean {
                 Array.isArray(missing) &&
                 missing.length <= FOLDER_PARTS.length &&
                 missing.every((part) => FOLDER_PARTS.includes(part)),
-            )) ||
+            ) &&
+            maybe(notice.skills, (skills) => skills === "some" || skills === "all")) ||
           notice.kind === "engine_tools_ready")
       );
     }
@@ -537,7 +544,8 @@ function actionOf(value: unknown): RequestAction | undefined {
     ...(paths !== undefined && { paths: [...(paths as string[])] }),
     ...(tool !== undefined && { tool: tool as string }),
     ...(reason !== undefined && { reason: shortened(reason as string) }),
-    ...(exact === true && { exact: true }),
+    // Reading what a tool server offers is never exact: its tool's name says nothing of the server.
+    ...(exact === true && !(isText(tool) && isAboutOffers(tool)) && { exact: true }),
   };
 }
 
@@ -555,7 +563,7 @@ const FIELDS: Record<string, readonly string[]> = {
 const FLAGS: Record<string, readonly string[]> = {
   session: ["conversationGone", "retired"],
   request: ["textCut", "ownerOnly", "ruleAsked", "secret", "unanswered"],
-  failure: ["requestLimit", "tooLong", "acted", "rulesNotHeld"],
+  failure: ["requestLimit", "tooLong", "acted", "rulesNotHeld", "folderChanged"],
 };
 /** Those of `keys` that `from` has and those of `flags` true in it, and nothing else of it. */
 const only = (from: unknown, keys: readonly string[] = [], flags: readonly string[] = []) => {
@@ -597,7 +605,7 @@ function namedFields(event: Members, rules: BotRules | undefined): Members {
       const said = {
         warning: ["text"],
         tool_server_failed: ["name"],
-        folder_settings_off: ["helpers", "mark", "missing"],
+        folder_settings_off: ["helpers", "mark", "missing", "skills"],
       }[kind as string];
       return { ...named, notice: only(event.notice, ["kind", ...(said ?? [])]) };
     }
@@ -1489,6 +1497,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               if (body.ok === true) return waiting.resolve(body.value);
               const reason = isText(body.reason) ? body.reason : "The machine refused.";
               const refusal = settingsRefusalOf(body.folderSettings);
+              const needs = PROGRAM_NEEDS.find((each) => each === body.programNeeds);
+              const untried = untriedOf(body.programUntried);
               waiting.reject(
                 body.rulesNotHeld === true
                   ? new RulesNotHeldThereError(
@@ -1499,7 +1509,12 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                     ? new CantAskEveryTimeError()
                     : refusal !== undefined
                       ? new FolderSettingsError(refusal)
-                      : (notCarriedOf(body.notCarried) ?? new Error(reason)),
+                      : (notCarriedOf(body.notCarried) ??
+                        (needs !== undefined
+                          ? new ProgramNeedsError(reason, needs)
+                          : untried !== undefined
+                            ? new UntriedVersionError(reason, untried)
+                            : new Error(reason))),
               );
               return;
             }

@@ -1488,6 +1488,20 @@ describe("a person's files, sent to Claude Code", () => {
     expect(of(watched.events, "message").at(-1)?.text).toBe("fixture simple ok");
   });
 
+  it("#5080: comes to a bot with rules as to any other", async () => {
+    const recording = expecting("simple/claude_transcript.ndjson", "prompt.offer:1", (text) => [
+      image,
+      { type: "text", text: `${line(notes)}\n\n${text}` },
+    ]);
+    const played = play(recording);
+    const watched = await open(played, { rules: { deny: ["shell", "Read"] } });
+    const [text] = prompts(loadRecording("simple/claude_transcript.ndjson"));
+    await watched.session.startTurn({ turnId: "t1", text: text!, files: [picture, notes] });
+    await watched.closed();
+    played.player.finish();
+    expect(of(watched.events, "message").at(-1)?.text).toBe("fixture simple ok");
+  });
+
   it("names a picture past the model's size by its path, as any other file", async () => {
     const recording = expecting(
       "simple/claude_transcript.ndjson",

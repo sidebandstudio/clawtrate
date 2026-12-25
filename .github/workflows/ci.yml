@@ -242,10 +242,10 @@ jobs:
   # macos-package.
   macos:
     needs: changes
-    if: needs.changes.outputs.macos == 'true'
+    if: needs.changes.outputs.macos == 'true' && github.event_name != 'pull_request'
     runs-on: macos-15
     timeout-minutes: 45
-    steps:
+    steps: &macos-steps
       - uses: actions/checkout@v7
       - *pnpm
       - *node
@@ -278,14 +278,34 @@ jobs:
       - run: pnpm test:desktop-updates
         timeout-minutes: 5
 
+  # The same job for a pull request. It starts once lint, types and unit tests are green, and pull
+  # requests hold at most three Macs at a time: the last digit of the number picks one of three
+  # lines, and a pull request's own Mac jobs stand in different ones. The merge queue and main
+  # keep the other Macs and never wait here.
+  macos-pr:
+    needs: [changes, lint, typecheck, test]
+    if: >-
+      !cancelled() && needs.changes.outputs.macos == 'true' &&
+      github.event_name == 'pull_request' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    concurrency:
+      group: >-
+        mac-of-three-${{ (endsWith(github.event.number, '0') || endsWith(github.event.number, '3') || endsWith(github.event.number, '6') || endsWith(github.event.number, '9')) && '1' ||
+        (endsWith(github.event.number, '1') || endsWith(github.event.number, '4') || endsWith(github.event.number, '7')) && '2' ||
+        '3' }}
+      queue: max
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps: *macos-steps
+
   # Unsigned Mac packaging, ad hoc signed and not notarized.
   # Pull requests build only the runner's architecture; pushes to main build both arm64 and x64.
   macos-package:
     needs: changes
-    if: needs.changes.outputs.macos-package == 'true'
+    if: needs.changes.outputs.macos-package == 'true' && github.event_name != 'pull_request'
     runs-on: macos-15
     timeout-minutes: 45
-    steps:
+    steps: &macos-package-steps
       - uses: actions/checkout@v7
       - *pnpm
       - *node
@@ -307,6 +327,23 @@ jobs:
           name: mac-packaged-results
           path: test-results/
           retention-days: 3
+
+  # The same for a pull request, as macos-pr.
+  macos-package-pr:
+    needs: [changes, lint, typecheck, test]
+    if: >-
+      !cancelled() && needs.changes.outputs.macos-package == 'true' &&
+      github.event_name == 'pull_request' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    concurrency:
+      group: >-
+        mac-of-three-${{ (endsWith(github.event.number, '0') || endsWith(github.event.number, '3') || endsWith(github.event.number, '6') || endsWith(github.event.number, '9')) && '2' ||
+        (endsWith(github.event.number, '1') || endsWith(github.event.number, '4') || endsWith(github.event.number, '7')) && '3' ||
+        '1' }}
+      queue: max
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps: *macos-package-steps
 
   # A single spec or a website-only run needs one runner. Main uses five for the light
   # scenes left by a verified queue run. Full runs check the text records and rule checks,
@@ -463,13 +500,25 @@ jobs:
       # Both whole files, each case listed with its outcome, so one that is skipped shows as skipped.
       # The Windows-only cases run the read's script and the process list's script in Windows
       # PowerShell, each with a stand-in for one command that fails: nothing reads the real taskbar
-      # or the machine's processes.
+      # or the machine's processes. A run that skips a case passes, so the count is checked: each of
+      # the 78 must run and pass. The one case that needs a POSIX user id is skipped.
       - name: Check the taskbar overlay read and its diagnostics on Windows
-        run: pnpm exec vitest run ./test/windows.test.ts ./test/packaged-overlay-diagnostics.test.ts --reporter=verbose
+        run: |
+          pnpm exec vitest run ./test/windows.test.ts ./test/packaged-overlay-diagnostics.test.ts --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\overlay.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\overlay.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 78 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 78 cases of the taskbar overlay read and its diagnostics to pass on Windows; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
       # Skipped elsewhere: the update folders made by Windows PowerShell in a temporary folder of the
-      # test's own, a file downloaded into them, and each one's access list read back.
+      # test's own, a file downloaded into them, and each one's access list read back. A run that
+      # skips a case passes, so the count is checked: each of the 3 must run and pass.
       - name: Check the update folders' access lists on Windows
-        run: pnpm exec vitest run ./apps/desktop/test/update/windows-download-acl.test.ts --reporter=verbose
+        run: |
+          pnpm exec vitest run ./apps/desktop/test/update/windows-download-acl.test.ts --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\download-acl.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\download-acl.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 3 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 3 cases of the update folders' access lists to pass on Windows; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
       # Skipped elsewhere: the update helper's install guard, cut from the helper's own script and
       # run in Windows PowerShell against registrations in hives of the test's own, loaded from
       # files in its temporary folder, and folders made there, one also reached by a drive letter
@@ -511,6 +560,19 @@ jobs:
           if ($ran.numPassedTests -ne 1 -or $ran.numFailedTests -ne 0) {
             throw "Expected the case for a start that migrates an older record on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
           }
+      # Every test file named <what>.windows.test.ts, each whole. A new one needs no change here: the
+      # plan starts this job for it by its name, and test/ci-windows-gate.test.ts fails when a case
+      # that runs only on Windows is in any other file no step here runs. A skipped case passes, so
+      # the step reads the report: every such file must have run, and every case of each passed.
+      - name: Check every *.windows.test.ts file on Windows
+        run: |
+          $files = @(git ls-files -- ":(glob)**/*.windows.test.*")
+          pnpm exec vitest run .windows.test. --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\windows-files.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\windows-files.json" | ConvertFrom-Json
+          if ($files.Count -eq 0 -or $ran.testResults.Count -ne $files.Count -or -not $ran.success -or $ran.numPassedTests -ne $ran.numTotalTests) {
+            throw "Expected every case of the $($files.Count) *.windows.test files to run and pass on Windows; $($ran.numPassedTests) of $($ran.numTotalTests) cases in $($ran.testResults.Count) files passed."
+          }
+        timeout-minutes: 10
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - uses: actions/cache@v6
         with:
@@ -518,9 +580,15 @@ jobs:
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
       - run: node -e "require('electron')"
         working-directory: apps/desktop
-      # The variable makes a missing binary fail the check instead of skipping it.
+      # The variable makes a missing binary fail the check instead of skipping it. A run that skips
+      # a case passes, so the count is checked: each of the 8 must run and pass.
       - name: Check Electron's secure storage across a restart on Windows
-        run: pnpm exec vitest run apps/desktop/test/windows-secure-storage.test.ts
+        run: |
+          pnpm exec vitest run apps/desktop/test/windows-secure-storage.test.ts --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\secure-storage.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\secure-storage.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 8 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 8 cases of Electron's secure storage across a restart to pass on Windows; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
         env:
           CLAWTRATE_WINDOWS_SAFE_STORAGE_TESTS: "1"
       # Skipped elsewhere: Tailscale's command line found only at its installer's full path, in a
@@ -551,6 +619,26 @@ jobs:
       # It takes about a minute. A stuck app should cost minutes, not the job's whole limit.
       - run: pnpm test:desktop-updates
         timeout-minutes: 5
+
+  # The one check of the windows job's that takes about two minutes, on a runner of its own.
+  windows-probe:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      # The repository's line endings, as on macOS and Linux.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - *pnpm
+      - *node
+      - *install
+      - uses: actions/cache@v6
+        with:
+          path: ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
+      - run: node -e "require('electron')"
+        working-directory: apps/desktop
       # Skipped elsewhere: the upgrade trial's first-window probe in Windows PowerShell 5.1, against
       # Electron windows of the test's own, each on a data folder in a temporary folder. The variable
       # makes another machine or a missing binary fail the check instead of skipping it. A run that
@@ -749,10 +837,13 @@ jobs:
         older-clients,
         e2e-engine,
         macos,
+        macos-pr,
         macos-package,
+        macos-package-pr,
         visual-linux,
         engine-package,
         windows,
+        windows-probe,
         windows-package,
         keychain,
       ]

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { shortAddress, webAddress } from "@clawtrate/core/web-address";
+import { forgetGoogleReadIn } from "../connections/google-models.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { page } from "../log.ts";
 import { broughtMarks, keptWriter } from "../moved-writer.ts";
@@ -453,6 +454,10 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
              JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
            WHERE turns.task_id = tasks.id AND turns.status IN ('finished', 'failed', 'stopped')
            ORDER BY turns.rowid DESC LIMIT 1) END AS last_failure,
+         (tasks.status = 'failed' AND EXISTS (SELECT 1 FROM retries
+           WHERE retries.task_id = tasks.id AND retries.state = 'scheduled'
+             AND retries.turn_id = (SELECT turns.id FROM turns WHERE turns.task_id = tasks.id
+               ORDER BY turns.rowid DESC LIMIT 1))) AS waits_for_reset,
          (SELECT turns.works_on FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'queued' AND turns.works_on IS NOT NULL
            ORDER BY turns.rowid LIMIT 1) AS waits_for,
@@ -488,6 +493,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       filesRev: Number(row.files_rev),
       ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
       ...(row.last_failure === "machine-away" && { cutOff: true as const }),
+      ...(row.waits_for_reset === 1 && { waitsForReset: true as const }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
       ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
       ...openRequestsOf(row, open.get(String(row.id)) ?? []),
@@ -550,24 +556,23 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
     const title_person = titlePerson(db, titledBy);
     setTask(db, event, { title, title_source: source, title_person });
     // A person's name is the person's doing: the task is read for them.
-    if (source === "person") markRead(db, String(event.taskId), titledBy);
+    if (source === "person") markRead(db, String(event.taskId), titledBy, event.occurredAt);
   },
   "task.pinned"(db, event) {
     setTask(db, event, { pinned: event.payload.pinned === true ? 1 : 0 });
-    markRead(db, String(event.taskId), event.payload.speaker);
+    markRead(db, String(event.taskId), event.payload.speaker, event.occurredAt);
   },
   "task.marked"(db, event) {
-    const marked = event.payload.unread === true && event.payload.byPerson === true;
     setTask(db, event, {});
-    markAs(db, String(event.taskId), event.payload, marked ? event.occurredAt : null);
+    markAs(db, String(event.taskId), event.payload, event.occurredAt);
   },
   "task.archived"(db, event) {
     setTask(db, event, { archived_at: event.occurredAt });
-    markRead(db, String(event.taskId), event.payload.speaker);
+    markRead(db, String(event.taskId), event.payload.speaker, event.occurredAt);
   },
   "task.restored"(db, event) {
     setTask(db, event, { archived_at: null });
-    markRead(db, String(event.taskId), event.payload.speaker);
+    markRead(db, String(event.taskId), event.payload.speaker, event.occurredAt);
   },
   /** What its turns run on, from its next one: each field given, null being the bot's. */
   "task.model.set"(db, event) {
@@ -620,6 +625,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
     db.prepare("DELETE FROM events WHERE task_id = ? AND sequence < ?").run(taskId, event.sequence);
     const deleted = db.prepare("DELETE FROM tasks WHERE id = ?").run(taskId);
     if (deleted.changes !== 1) throw new Error(`${event.kind} names no task`);
+    forgetGoogleReadIn(db, taskId);
   },
 };
 

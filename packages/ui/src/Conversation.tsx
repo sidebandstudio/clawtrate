@@ -165,6 +165,7 @@ import {
   shelfMessages,
   statusLineFor,
   steersOutside,
+  stopNotice,
   withOpenQuestions,
   folderWords,
   type FolderWords,
@@ -239,6 +240,7 @@ import { OldDrafts } from "./OldDrafts.tsx";
 import { FollowingContext } from "./brief/Repeat.tsx";
 import { drawnBrief } from "./brief/words.ts";
 import { itemIdentity, NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
+import { moveFloor, pressPlace } from "./press-place.ts";
 import { keepShown, landOn, prepareHistoryJump, rowAtEdge, turnAtLine } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
@@ -505,18 +507,6 @@ function TaskTranscript({
       </div>
     </div>
   );
-}
-
-/** Only the floor moves. Passing its position through the scroller's style
- * would make the browser revisit the visible messages on every change. */
-function moveFloor(scroller: HTMLElement, top: number) {
-  // Among the scroller's own last children, since a mark can be drawn after the floor (Repeat.tsx).
-  // Read from the end: this runs on every scroll, and a search would walk the whole transcript.
-  for (let child = scroller.lastElementChild; child; child = child.previousElementSibling)
-    if (child instanceof HTMLElement && child.classList.contains("transcript-floor")) {
-      child.style.top = `${top}px`;
-      return;
-    }
 }
 
 /**
@@ -939,6 +929,9 @@ const TranscriptView = memo(function TranscriptView({
   const following = useRef(opensAt === null);
   const followTop = useRef<number | null>(null);
   const lastTop = useRef(0);
+  // What a pointer that is down here has pressed. Until it is up, the end is still followed, and
+  // the view goes to it only after.
+  const [press] = useState(pressPlace);
   // The transcript's floor keeps the scrollable area at least one
   // view below where the end was put, so the browser never clamps the scroll
   // under a followed end when the content shrinks or the view grows. A clamp
@@ -949,15 +942,20 @@ const TranscriptView = memo(function TranscriptView({
   // Only a place the view can rest at becomes the floor. An elastic bounce reports scroll
   // positions past either end; kept as the floor, one past the end would make itself reachable,
   // and every bounce would add empty space below the last message.
-  const pinAt = useCallback((top: number | null) => {
-    const element = scroller.current;
-    const held =
-      top === null || !element
-        ? top
-        : Math.min(Math.max(top, 0), element.scrollHeight - element.clientHeight);
-    followTop.current = held;
-    if (element) moveFloor(element, held ?? 0);
-  }, []);
+  const pinAt = useCallback(
+    (top: number | null) => {
+      const element = scroller.current;
+      const held =
+        top === null || !element
+          ? top
+          : Math.min(Math.max(top, 0), element.scrollHeight - element.clientHeight);
+      followTop.current = held;
+      if (!element) return;
+      if (press.holding()) press.pin(held ?? 0);
+      else moveFloor(element, held ?? 0);
+    },
+    [press],
+  );
   const holdingQuestion = useRef(false);
   const toEnd = useCallback(() => {
     const element = scroller.current;
@@ -1017,7 +1015,7 @@ const TranscriptView = memo(function TranscriptView({
   const follow = useCallback(() => {
     const element = scroller.current;
     // A jump that opened a fold puts the view itself: its scroll is still to be seen (onScroll).
-    if (!element || element.querySelector(`[${JUMP_OPENED}]`)) return;
+    if (!element || press.holding() || element.querySelector(`[${JUMP_OPENED}]`)) return;
     // The browser reports a scroll a frame late, so an update can arrive before it. A view
     // moved up from where the end was put was scrolled away by the reader, and onScroll will
     // stop following it: so does this, instead of pulling it back (#3402).
@@ -1042,7 +1040,7 @@ const TranscriptView = memo(function TranscriptView({
     pinAt(null);
     following.current = false;
     setAtEnd(false);
-  }, [toEnd, pinAt]);
+  }, [toEnd, pinAt, press]);
 
   // The page before what is shown, read when the reader reaches the top (#1670), one at a time.
   // Its top in view asks by itself only once for each first item: a read that brought nothing is
@@ -1156,7 +1154,7 @@ const TranscriptView = memo(function TranscriptView({
       !element.querySelector(`[${JUMP_OPENED}]`);
     const near = kept || (distance < 1 && element.scrollTop > lastTop.current);
     lastTop.current = element.scrollTop;
-    if (kept && distance > 1 && !holdingQuestion.current) toEnd();
+    if (kept && distance > 1 && !holdingQuestion.current && !press.holding()) toEnd();
     else if (near) pinAt(element.scrollTop);
     // Just up from the end, the floor stays where the end was put, so content shrinking below
     // the reader can't clamp their place.
@@ -1166,7 +1164,7 @@ const TranscriptView = memo(function TranscriptView({
     setAtEnd(near);
     setFarFromEnd(!near && distance >= element.clientHeight);
     if (near) setSeenActivity(activity);
-  }, [activity, toEnd, pinAt, askEarlier, keepPlace]);
+  }, [activity, toEnd, pinAt, askEarlier, keepPlace, press]);
   useEffect(() => {
     onScrollRef.current = onScroll;
   }, [onScroll]);
@@ -1311,7 +1309,7 @@ const TranscriptView = memo(function TranscriptView({
       }),
     [task.key, jumpToLatest, toPlace],
   );
-  useHoldPlace(scroller, following, followTop, follow, firstDrawn, holdPlace);
+  useHoldPlace(scroller, following, followTop, follow, press, firstDrawn, holdPlace);
   // Opened where the reader of the kept view was; at the window's start when the kept window no
   // longer holds it. The place is held from here, so this comes after what holds it.
   useLayoutEffect(() => {
@@ -1679,10 +1677,11 @@ const TranscriptView = memo(function TranscriptView({
                     ])}
                     messageId={thread.messageId}
                     onClose={() => {
-                      const from = thread.from;
+                      // While the thread still has the keyboard, never a frame later: a key
+                      // pressed straight after goes on from there (#531). The chat stays where the
+                      // reader left it, even with what opened the thread scrolled away.
+                      thread.from?.focus({ preventScroll: true });
                       setThread(null);
-                      // The chat stays where the reader left it, even with what opened the thread scrolled away.
-                      requestAnimationFrame(() => from?.focus({ preventScroll: true }));
                     }}
                   />
                 </MessageProvider>
@@ -3055,21 +3054,8 @@ export function Conversation({
   const stopNotices: Notice[] =
     transcript && bot
       ? transcript.runs.flatMap((run) => {
-          // Each refusal by when it came: the next one is said, also in the words of one dismissed.
-          const id = `${run.id}:${run.stopErrorAt ?? ""}:${run.stopError}`;
-          return run.stopError && !dismissedStops.has(id)
-            ? [
-                {
-                  id,
-                  ...(run.stopUnconfirmed
-                    ? {
-                        title: `${bot.name} may still be working.`,
-                        reason: "Clawtrate couldn't confirm that it stopped.",
-                      }
-                    : { title: `Couldn't stop ${bot.name}.`, reason: run.stopError }),
-                },
-              ]
-            : [];
+          const notice = stopNotice(run, bot.name);
+          return notice && !dismissedStops.has(notice.id) ? [notice] : [];
         })
       : [];
 

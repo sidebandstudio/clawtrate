@@ -302,10 +302,13 @@ async function using(
       throw error instanceof KeychainUnavailable ? error : new GoogleRefused(-1);
     });
     check();
-    // The bot is marked before anything is asked of Google, whatever comes back.
-    if (ability === "calendar-read" && !record.countCalendarRead(connectionId, botId))
+    // The bot and this chat are marked before anything is asked of Google, whatever comes back.
+    if (
+      ability === "calendar-read" &&
+      !record.countCalendarRead(connectionId, botId, context.taskId)
+    )
       throw new ReadsUsedUp();
-    if (ability === "read") record.markGmailRead(botId);
+    if (ability === "read") record.markGmailRead(botId, context.taskId);
     sent = token;
     return token;
   };

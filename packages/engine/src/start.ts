@@ -25,11 +25,12 @@ import { settingChange } from "./bots/own-settings.ts";
 import { createOwnSkills } from "./bots/own-skills.ts";
 import { canAsk } from "./bots/can-ask.ts";
 import {
-  BOT_DECIDERS,
   botCreate,
   botUpdate,
   heldToAsking,
   moveFromTwoLine,
+  onceChosen,
+  STARTS_ON_AGENT,
 } from "./bots/record.ts";
 import { settingChangeBot } from "./setting-changes.ts";
 import type { TrashPlace } from "./bots/trash.ts";
@@ -134,6 +135,7 @@ import {
 } from "./turns/runner.ts";
 import { createLimitReads } from "./subscriptions/limit-reads.ts";
 import type { Command, CommitResult } from "./types.ts";
+import { DECIDERS } from "./commands.ts";
 import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
 import { updateRuns } from "./update.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type Worker } from "./worker.ts";
@@ -416,15 +418,18 @@ export class EngineHeldError extends Error {
   readonly detail: string;
   /** For a copy the disk had no room for: the room it needed and the room there was, in bytes. */
   readonly room: { needed: number; free: number } | undefined;
+  /** The record is as the migration left it: the copy to put back is gone (`failing`). */
+  readonly copyGone: boolean;
   constructor(
     why: "failing" | "no-copy",
     failures: number,
     detail: string,
     room?: { needed: number; free: number },
+    copyGone = false,
   ) {
     super(
       why === "failing"
-        ? `The engine failed to start ${failures} times in a row after changing its record, and put it back as it was.${detail === "" ? "" : ` The last failure: ${detail}`}`
+        ? `The engine failed to start ${failures} times in a row after changing its record, and ${copyGone ? "could not put it back: the copy it made first is gone or can't be used" : "put it back as it was"}.${detail === "" ? "" : ` The last failure: ${detail}`}`
         : `The engine could not keep a copy of its record before changing it${detail === "" ? "" : ` (${detail})`}, and changed nothing.`,
     );
     this.name = "EngineHeldError";
@@ -432,6 +437,7 @@ export class EngineHeldError extends Error {
     this.failures = failures;
     this.detail = detail;
     this.room = room;
+    this.copyGone = copyGone;
   }
 }
 
@@ -483,6 +489,7 @@ async function holdClosed(
         reads: SCHEMA_VERSION,
         detail: held.detail,
         ...(held.room && { needed: held.room.needed, free: held.room.free }),
+        ...(held.copyGone && { copyGone: true }),
         // Run by its own service: a restart of it, `service install`, tries again.
         service: options.runsOnItsOwn === true,
       };
@@ -649,7 +656,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const asksFirst = (agent: unknown) => canAskFirst(agents, agent);
     const keepsAsking = heldToAsking(asksFirst);
     // A bot's change of its own list is held to the same as a person's.
-    const updateBot = keepsAsking(botUpdate(canAskOf));
+    const onlyFree = (agent: unknown) => programs?.foundOnlyFree(agent);
+    const updateBot = keepsAsking(onceChosen(botUpdate(canAskOf), onlyFree));
     // A subscription's home is never the engine's own folder or inside it. A bot's add is undone
     // only while its own last look hasn't found it signed in.
     const deciders = {
@@ -657,10 +665,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         engineHome: folder,
         signedIn: (subscription) => programs?.foundSignedIn(subscription) === true,
       }),
-      "bot.create": botCreate(asksFirst),
+      ...Object.fromEntries(
+        STARTS_ON_AGENT.map((kind) => [kind, onceChosen(DECIDERS[kind]!, onlyFree)]),
+      ),
+      "bot.create": onceChosen(botCreate(asksFirst), onlyFree),
       "bot.update": updateBot,
-      "bot.relocate": keepsAsking(BOT_DECIDERS["bot.relocate"]!),
-      "bot.runs-on.undo": keepsAsking(BOT_DECIDERS["bot.runs-on.undo"]!),
+      "bot.relocate": keepsAsking(onceChosen(DECIDERS["bot.relocate"]!, onlyFree)),
+      "bot.runs-on.undo": keepsAsking(onceChosen(DECIDERS["bot.runs-on.undo"]!, onlyFree)),
       "setting.change.bot": settingChangeBot(updateBot),
       "bot.setting.change": settingChange(asksFirst),
       "move.said": moveSaid(asksFirst),
@@ -683,7 +694,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         opened.db.close();
         homeLock = undefined;
         opened.lock.release();
-        throw new EngineHeldError(opened.why, opened.failures, opened.detail, opened.room);
+        const { why, failures, detail, room, copyGone } = opened;
+        throw new EngineHeldError(why, failures, detail, room, copyGone);
       }
       return await holdClosed(folder, opened, version, options, clock);
     }
@@ -736,9 +748,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         // Never opened to apps: the record goes back to as it was before this version migrated it.
         try {
           restoreOwn(folder, attempt, SCHEMA_VERSION, clock.now());
-          writeAttempt(folder, { ...attempt, reason: reasonOf(error) });
         } catch {
           // Put back by the version it came from, or held at a later start.
+        }
+        // Put back or not: a later start that holds says it.
+        try {
+          writeAttempt(folder, { ...attempt, reason: reasonOf(error) });
+        } catch {
+          // Its note stays as it was, without the reason.
         }
         throw error;
       }
@@ -1229,6 +1246,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           },
         },
         ...(machines && { machines, machineName: names.machine }),
+        computerName: names.own,
       });
       const turns = runner;
       worker = record.startWorker({

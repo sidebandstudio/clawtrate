@@ -23,6 +23,7 @@ import {
   type CheckInRun,
   type EngineRecord,
 } from "../src/index.ts";
+import { APP_SETTINGS } from "../src/app-settings.ts";
 import { canAsk } from "../src/bots/can-ask.ts";
 import { botUpdate } from "../src/bots/record.ts";
 import {
@@ -808,6 +809,26 @@ describe("#3873: a bot sets how long a reply may take", () => {
     expect(limit(s)).toBe(50);
     expect(s.lines()).toEqual([]);
   });
+});
+
+it("#5467: no setting a bot can change, in the engine or in the app, chooses OpenCode's free models", async () => {
+  const s = setting();
+  const turnId = s.asked();
+  const change = (name: string, to: unknown) =>
+    s.commit("setting.change.bot", {
+      ...{ botId: "ada", taskId: s.taskId(), turnId, setting: name, of: "every-bot", to },
+      freeModels: true,
+    });
+  for (const name of ["free-models", "freeModels", "free_models"])
+    expect(change(name, true).receipt.status, name).toBe("refused");
+  for (const name of Object.keys(SETTINGS)) change(name, true);
+  expect(change("turn-limit", 20).receipt.status).toBe("accepted");
+  await s.call(setRunTimeLimit, { minutes: 25, freeModels: true });
+  expect(s.record.view((state) => state.settings())).toEqual({ turnLimitMinutes: 25 });
+  expect(JSON.stringify(APP_SETTINGS)).not.toMatch(/free/i);
+  // The person's own choice, for contrast, is kept.
+  s.ok("settings.set", { freeModels: true });
+  expect(s.record.view((state) => state.settings().freeModels)).toBe(true);
 });
 
 describe("#3873: a bot changes its own access", () => {

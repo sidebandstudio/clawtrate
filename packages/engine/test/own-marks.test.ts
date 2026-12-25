@@ -323,6 +323,46 @@ describe("#3617: each person has their own read marks", () => {
     expect(await each()).toEqual({ ...all, kit: [], sam: [] });
   });
 
+  it("#5649: the days count from when the routine's own person last opened or marked one of its chats, whoever marks one since", async () => {
+    const e = await engine();
+    e.team();
+    const schedule = { kind: "once", at: 86_400_000 };
+    const routine = { botId: "ada", name: "Morning", text: "Plan", target: "new-task", schedule };
+    for (const [who, other] of [
+      ["sam", "me"],
+      ["sam", "kit"],
+      ["me", "kit"],
+    ] as const) {
+      const checkInId = e.done("checkin.create", routine, FROM[who]).receipt.made[0]!;
+      const chats = Array.from({ length: UNREAD_RUNS + 1 }, () => {
+        const { events } = e.done("checkin.run", { checkInId });
+        const { taskId, payload } = events.find(({ kind }) => kind === "message.sent")!;
+        const turnId = e.turnOf(String(payload.messageId));
+        e.done("turn.begin", { turnId, subscriptionId: "codex", canSteer: false });
+        e.say(turnId);
+        e.end(turnId);
+        return taskId!;
+      });
+      const named = (now: number) => {
+        const read = e.record.readers()["checkins.unread"]!({ now });
+        const { routines } = (read as { value: { routines: Frame[] } }).value;
+        return routines.some((each) => each.checkInId === checkInId);
+      };
+      const from = (at: number, said: string) =>
+        expect([named(at + UNREAD_FOR - 1), named(at + UNREAD_FOR)], said).toEqual([false, true]);
+      const mark = (by: Person, unread: boolean) =>
+        e.done("task.mark", { taskId: chats[0]!, unread }, FROM[by]).events[0]!.occurredAt;
+      const opened = mark(who, false);
+      from(opened, `${who} opened one`);
+      // The other one's own mark of the same chat moves nothing, nor does what they do there.
+      mark(other, true);
+      mark(other, false);
+      e.done("task.pin", { taskId: chats[0]!, pinned: true }, FROM[other]);
+      from(opened, `${other} marked it after ${who}`);
+      from(mark(who, true), `${who} marked it unread`);
+    }
+  });
+
   it("#5463: what someone else writes or answers in a run's chat isn't its person opening it, and what they do themselves is", async () => {
     const e = await engine();
     const schedule = { kind: "once", at: 86_400_000 };

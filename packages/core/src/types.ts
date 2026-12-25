@@ -815,6 +815,11 @@ export type Task = {
    */
   cutOff?: true;
   /**
+   * On the engine, its last run stopped on a plan's limit and its message waits to go again at the
+   * reset: `status` is `idle` meanwhile, and `failed` again when it won't go.
+   */
+  waitsForReset?: true;
+  /**
    * On the engine, while a request of it is open: how its last run ended, by that run's id, which
    * `status` can't say while an earlier run's request keeps it waiting. `asks`: a request of its own is open.
    */
@@ -1483,8 +1488,17 @@ export type EngineAgent = {
   installUnfinished: boolean;
   /** Signed out where this session can't reach the program's sign-in: it goes by code. */
   signedOutBecause?: "unreachable";
+  /**
+   * With `unknown`: not signed in, and all it can run are its own free models, which the person has
+   * `chosen` to use here or not yet (`offered`).
+   */
+  freeModels?: "offered" | "chosen";
   /** The program's version, when the look learned it. */
   version?: string;
+  /** What the program is too old for: any bot (`runs`), or one that asks before changes. */
+  programNeeds?: "runs" | "asks";
+  /** The first number of the program's version, when that is a later one no bot runs on yet. */
+  programUntried?: number;
   signingIn: boolean;
   /** How the last sign-in the engine started ended. */
   lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;
@@ -1864,10 +1878,11 @@ export type EngineLine =
   | { kind: "folder-tools-off" }
   /** `folder-asks-each`: it asks about every command, for its folder's own settings. */
   | { kind: "folder-asks-each" }
-  /** `folder-settings-off`: it works without those, and without `missing` of its folder. */
+  /** `folder-settings-off`: it works without those, and `missing` and `skills` of its folder. */
   | {
       kind: "folder-settings-off";
       missing: readonly ("helpers" | "commands" | "tools" | "plugins")[];
+      skills?: "some" | "all";
     }
   /**
    * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,

@@ -34,6 +34,7 @@ import {
 } from "react";
 import { useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
+import { pressPlace } from "./press-place.ts";
 import { rowAtEdge } from "./reading-line.ts";
 import { copyText } from "./clipboard.ts";
 import { wordsShown } from "./cards/question-draft.ts";
@@ -1337,6 +1338,7 @@ export function ThreadView({
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(false);
   const followTop = useRef<number | null>(null);
+  const [press] = useState(pressPlace);
   const toEnd = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
@@ -1355,7 +1357,7 @@ export function ThreadView({
   // it: so does this, instead of pulling it back (#3489).
   const follow = useCallback(() => {
     const element = scroller.current;
-    if (!element) return;
+    if (!element || press.holding()) return;
     if (
       followTop.current !== null &&
       followTop.current - element.scrollTop >= 1 &&
@@ -1366,8 +1368,8 @@ export function ThreadView({
       return;
     }
     toEnd();
-  }, [toEnd]);
-  useHoldPlace(scroller, following, followTop, follow);
+  }, [toEnd, press]);
+  useHoldPlace(scroller, following, followTop, follow, press);
   const lastTop = useRef(0);
   const onScroll = () => {
     const element = scroller.current!;
@@ -1379,7 +1381,7 @@ export function ThreadView({
       following.current && followTop.current !== null && followTop.current - element.scrollTop < 1;
     const down = element.scrollTop > lastTop.current;
     lastTop.current = element.scrollTop;
-    if (kept && distance > 1) return toEnd();
+    if (kept && distance > 1 && !press.holding()) return toEnd();
     following.current = kept || (distance < 1 && down);
     followTop.current = following.current ? element.scrollTop : null;
   };

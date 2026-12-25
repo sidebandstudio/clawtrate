@@ -50,6 +50,7 @@ import {
   modelsQueryOptions,
   NO_SESSION_PERSISTENCE_REFUSED,
   refusedOption,
+  refusesCommands,
   SIGN_IN_BROWSER,
   type QueryLike,
   type RunQuery,
@@ -58,12 +59,19 @@ import { notAsked, notHeldLine, RulesNotHeldError } from "../rules.ts";
 import { readClaudeLimits } from "./limits.ts";
 import { readClaudeModels } from "./models.ts";
 import { folderLook, FolderSettingsError, type FolderSetup, heldFolder } from "./plain.ts";
-import { asksBeforeChanges, asksForAll, ClaudeSession, LOOK_MS } from "./session.ts";
+import {
+  asksBeforeChanges,
+  asksForAll,
+  ClaudeSession,
+  LOOK_MS,
+  type SessionDeps,
+} from "./session.ts";
 import {
   answersOnlyOn,
   askingOn,
   asksEveryTimeOn,
   asksFirstOn,
+  skillCommandsOn,
   stampOf,
   VERSION_READ_MS,
 } from "./version.ts";
@@ -276,6 +284,13 @@ export class ClaudeAdapter implements AgentAdapter {
     const newUuid = this.#options.newUuid ?? randomUUID;
     const clock = this.#options.clock ?? SYSTEM_CLOCK;
     const engineTickets = this.#options.engineTickets;
+    // Of the program itself before each start, and never as last known: it updates itself.
+    const again = async () => skillCommandsOn(await this.#readVersion(executable, input));
+    let skillCommands: SessionDeps["skillCommands"];
+    if (refusesCommands(input) && input.answersOnly !== true) {
+      input.beforeActing?.();
+      skillCommands = { now: await again(), again };
+    }
     return new ClaudeSession(input, {
       executable,
       run,
@@ -285,6 +300,7 @@ export class ClaudeAdapter implements AgentAdapter {
       ...(strict && { strict }),
       holds: () => this.#readAsks(executable, input),
       heldFolder: () => this.#heldFolder(input),
+      ...(skillCommands && { skillCommands }),
       ...(engineTickets === undefined ? {} : { engineTickets }),
     });
   }

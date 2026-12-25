@@ -38,7 +38,7 @@
     - button "Total tokens – Not reported"
     - button "API equivalent – Not reported" [pressed]
     - button "Cached input – Not reported"
-    - button "About how usage is calculated"
+    - button "How usage is calculated"
   - button "Claude Code" [disabled]
   - status: Not reported The work in this range didn't report what it used.
   - text: Daily · Oct 18 – Nov 16

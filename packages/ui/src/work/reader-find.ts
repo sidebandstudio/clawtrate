@@ -160,7 +160,8 @@ export const marksOf = (found: Found, match: Range): Range[] => found.split?.get
 const FRAME = ".docx-header, .docx-footer";
 
 /**
- * Every occurrence of `needle` in the text drawn under `root`, letter case ignored, up to `limit`.
+ * Every occurrence of `needle` in the text drawn under `root`, letter case ignored: the first
+ * `limit` in the order drawn.
  * The needle is plain text: nothing in it is a pattern. A match never runs from one block into the
  * next (one line of code into the next, a paragraph into a list), except from a Word paragraph's
  * part before a new page into its part after it, past any header or footer drawn between them, and
@@ -174,9 +175,17 @@ export function findMatches(root: Element, needle: string, limit = MAX_FIND_MATC
   let more = false;
   const split = new Map<Range, Range[]>();
   const cache = new Map<Element, boolean>();
-  /** Text to search, its nodes, and where a part after a new page joins it past a frame. */
-  type Run = { text: string; nodes: { node: Text; start: number }[]; gaps: number[] };
-  const empty = (): Run => ({ text: "", nodes: [], gaps: [] });
+  /**
+   * Text to search, its nodes, where a part after a new page joins it past a frame, and the
+   * headers and footers drawn there, each searched where it falls.
+   */
+  type Run = {
+    text: string;
+    nodes: { node: Text; start: number }[];
+    gaps: number[];
+    frames: { at: number; side: Run }[];
+  };
+  const empty = (): Run => ({ text: "", nodes: [], gaps: [], frames: [] });
   let run = empty();
   let runBlock: Element | null = null;
   // A header's or footer's text, searched apart.
@@ -205,6 +214,9 @@ export function findMatches(root: Element, needle: string, limit = MAX_FIND_MATC
       from !== -1;
       from = text.indexOf(query, from + query.length)
     ) {
+      // Matches are kept in the order drawn, so the limit keeps the first: a frame drawn inside
+      // the paragraph before this match is searched before it.
+      while (of.frames[0] && of.frames[0].at <= from) search(of.frames.shift()!.side);
       if (ranges.length === limit) {
         more = true;
         break;
@@ -220,13 +232,21 @@ export function findMatches(root: Element, needle: string, limit = MAX_FIND_MATC
           [from, ...cuts].map((start, index) => rangeOf(of, start, cuts[index] ?? to)),
         );
     }
+    for (const frame of of.frames) search(frame.side);
   };
   const searchBody = () => {
     search(run);
     run = empty();
   };
   const searchSide = () => {
-    search(side);
+    // A paragraph a page splits may go on past the frame: the frame waits in it. Any other body
+    // drawn before the frame ends there, so it is searched first.
+    if (run.nodes.length && runBlock?.hasAttribute("data-continues"))
+      run.frames.push({ at: run.text.length, side });
+    else {
+      searchBody();
+      search(side);
+    }
     side = empty();
   };
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
@@ -270,8 +290,6 @@ export function findMatches(root: Element, needle: string, limit = MAX_FIND_MATC
     searchSide();
     searchBody();
   }
-  // A paragraph run on past a frame is searched after the frame: back in the order drawn.
-  ranges.sort((a, b) => a.compareBoundaryPoints(Range.START_TO_START, b));
   return split.size ? { ranges, more, split } : { ranges, more };
 }
 

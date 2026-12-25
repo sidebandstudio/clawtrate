@@ -139,6 +139,19 @@ describe("the words of the engine's lines", () => {
       ],
     ] as const)
       expect(said({ kind: "folder-settings-off", missing })).toBe(`${words}${then}`);
+    for (const [missing, skills, then] of [
+      [[], "some", "some of the folder's skills"],
+      [[], "all", "the folder's skills"],
+      [["tools"], "some", "the folder's connected tools and some of its skills"],
+      [["helpers", "commands"], "some", "the folder's helpers, commands and some of its skills"],
+      [["helpers", "commands"], "all", "the folder's helpers, commands and skills"],
+    ] as const)
+      expect(said({ kind: "folder-settings-off", missing, skills })).toBe(
+        `${words}, and without ${then}.`,
+      );
+    // A newer engine's word it doesn't know is left out.
+    const newer = { kind: "folder-settings-off", missing: [], skills: "few" };
+    expect(said(newer as unknown as EngineLine)).toBe(`${words}.`);
   });
 
   it("#4093: says a bot's move to another model, its Undo, and a subscription it checked", () => {

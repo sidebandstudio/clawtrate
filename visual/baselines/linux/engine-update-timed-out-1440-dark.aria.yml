@@ -1,4 +1,4 @@
-- dialog "Engine update":
-  - group "Engine update":
-    - status: Couldn't update the engine. The engine hasn't come back after 5 minutes.
+- dialog "Clawtrate update":
+  - group "Clawtrate update":
+    - status: Couldn't update Clawtrate on Devbox. Clawtrate on Devbox hasn't come back after 5 minutes.
     - button "Try again"

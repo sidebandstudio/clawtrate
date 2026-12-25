@@ -829,6 +829,22 @@ button.b-choice[data-held] {
   color: var(--text-faint);
 }
 
+/* A row with Set up at its end, where the others say their state. */
+.b-choice-set-up {
+  display: flex;
+  align-items: center;
+}
+
+.b-choice-set-up > .b-choice {
+  flex: 1;
+  min-width: 0;
+}
+
+.b-choice-set-up > .button {
+  flex: none;
+  margin-right: 14px;
+}
+
 /* "Let the gateway choose": set apart from the accounts, its whole line readable. */
 .b-choices.b-gw {
   margin-top: 12px;
@@ -3643,12 +3659,8 @@ pre.instructions-text {
   text-wrap: pretty;
 }
 
-/* Settings › Providers, one subscription: the lone Remove… clear of the card above it, and the
-   line naming where its bots move wrapped as a paragraph is (rule 26). */
-.b-subscription-remove {
-  margin-top: 12px;
-}
-
+/* Settings › Providers, one subscription: the line naming where its bots move, wrapped as a paragraph
+   is (rule 26). */
 .b-subscription-moves {
   text-wrap: pretty;
 }

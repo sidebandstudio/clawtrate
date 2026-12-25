@@ -60,7 +60,7 @@ export const INSTALL_ENDS: Partial<Record<Failure, (name: string, where: string)
 
 export const FIRST_RUN_WORDS = {
   welcome: "Welcome to Clawtrate",
-  lead: "Your bots run on an agent you already have, on your own plan.",
+  lead: "Your bots run on an agent on your computer, with your own plan or free models.",
   /** While none of the programs is on the computer, and until the first one set up is ready. */
   leadNone: "Your bots run on your own Claude or ChatGPT plan. Set up the one you have.",
   part: "What your bots run on",
@@ -78,6 +78,8 @@ export const FIRST_RUN_WORDS = {
   unreachable: (name: string, where: string) =>
     `${atStart(where)} won't let Clawtrate reach ${name}'s sign-in.`,
   unchecked: (name: string) => `Couldn't check ${name}.`,
+  untried: (name: string, version: number) => `${name} ${version} doesn't work with Clawtrate yet.`,
+  updateFirst: (name: string, computer: string) => `Update ${name} on ${computer} to use it.`,
   ready: "Ready",
   setUp: "Set up",
   signIn: "Sign in",
@@ -102,6 +104,9 @@ export const FIRST_RUN_WORDS = {
   otherWays: "Other ways",
   runCommand: (maker: string, shell: string) =>
     `Run ${maker}'s command in ${shell}, then press Check again.`,
+  /** OpenCode's own sign-in, which takes any provider. */
+  anotherProvider: (shell: string) =>
+    `To use another provider, run this command in ${shell}, then press Check again.`,
   slow: "Installing is taking longer than usual.",
   slowLine: "It may still finish by itself. Press Check again in a minute.",
   signInLater: (account: string) => `With your ${account}, in your browser.`,
@@ -140,6 +145,13 @@ export const FIRST_RUN_WORDS = {
   /** The program has no key store on the computer to keep a sign-in in. */
   noKeyStore: (name: string, where: string) =>
     `${name} can't save its sign-in on ${where} by itself. Other ways has its command.`,
+  // OpenCode with no sign-in: its own free models, once the person says so.
+  useFreeModels: "Use free models",
+  freeModelsLine:
+    "The companies behind these models may use your chats to improve them. " +
+    "Don't send anything private.",
+  noFreeModels: "Couldn't load the free models.",
+  usesFreeModels: "Uses OpenCode's free models",
   openThePage: "Open the page",
   waitingForEntry: "Waiting for you to enter the code",
   expired: "This code has expired.",

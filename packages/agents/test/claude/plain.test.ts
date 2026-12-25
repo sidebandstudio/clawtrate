@@ -514,6 +514,35 @@ describe("what a bot that asks first works with", () => {
     expect((await heldFolder(folder, env)).missing).toEqual(missing);
   });
 
+  const OFF = { [SHARED]: '{"env":{}}' };
+  const PATHS = ".claude/skills/paths";
+  const alone = { [`${PATHS}/SKILL.md`]: skill(""), [`${PATHS}/bin/a`]: "" };
+
+  it.each<[Files, string | undefined, string[]]>([
+    [{ ...OFF, [SKILL]: skill("") }, undefined, []],
+    [{ ...OFF, ...alone }, "all", []],
+    [{ ...OFF, ...alone, [SKILL]: skill("") }, "some", []],
+    [{ ...alone, [SKILL]: skill("") }, undefined, []],
+    [{ [LOCAL]: '{"env":{}}', ...alone }, undefined, []],
+    [{ ...OFF, [`${PATHS}/bin/a`]: "" }, undefined, []],
+    [{ [PLUGIN]: "{}", ".claude/skills/packed/SKILL.md": skill("") }, undefined, ["plugins"]],
+    [{ [PLUGIN]: "{}", ...alone }, "all", ["plugins"]],
+  ])("#5080: tells whether some or all of its skills are left out, %#", async (files, out, not) => {
+    const { folder, env } = bot(files);
+    const { missing, skillsOut } = await heldFolder(folder, env);
+    expect(skillsOut).toBe(out);
+    expect(missing ?? []).toEqual(not);
+  });
+
+  it("#5080: a skill further up by the name of a nearer one isn't left out", async () => {
+    const { folder, env } = bot({ ...OFF, [`${PATHS}/SKILL.md`]: skill("") });
+    put(dirname(folder), alone);
+    expect((await heldFolder(folder, env)).skillsOut).toBeUndefined();
+    put(folder, { [`${PATHS}/bin/a`]: "" });
+    expect((await heldFolder(folder, env)).skillsOut).toBe("all");
+    expect((await heldFolder(folder, env, true)).skillsOut).toBe("all");
+  });
+
   it.each([
     [
       SHARED,
@@ -551,7 +580,7 @@ async function session(
     commands = [],
     clock,
   }: {
-    version?: string;
+    version?: string | (() => string);
     applies?: () => Promise<void>;
     more?: Partial<OpenSessionInput>;
     commands?: readonly { name: string; aliases?: readonly string[]; builtin?: true }[];
@@ -587,7 +616,7 @@ async function session(
   };
   const adapter = new ClaudeAdapter({
     run: run as never,
-    startProgram: saysVersion(() => version),
+    startProgram: saysVersion(typeof version === "string" ? () => version : version),
     ...(clock && { clock }),
     log: () => {},
   });
@@ -1013,6 +1042,24 @@ describe("a bot that asks before changes", () => {
     expect(notices(plain)).toEqual([]);
   });
 
+  it("#5080: says that skills are left out, and again once it is all of them", async () => {
+    const e = await session({
+      ".claude/settings.json": ENV,
+      [SKILL]: skill(""),
+      ".claude/skills/paths/SKILL.md": skill(""),
+      ".claude/skills/paths/bin/a": "",
+    });
+    await e.turn();
+    const off = { kind: "folder_settings_off", helpers: false, missing: [] };
+    const some = { ...off, mark: "some-skills", skills: "some" };
+    expect(notices(e)).toEqual([some]);
+    e.frame({ type: "result", subtype: "success", is_error: false, result: "", session_id: "s" });
+    rmSync(join(e.folder, ".claude", "skills", "menus"), { recursive: true });
+    await vi.waitFor(() => expect(e.events.at(-1)).toMatchObject({ type: "turn_ended" }));
+    await e.turn();
+    expect(notices(e)).toEqual([some, { ...off, mark: "all-skills", skills: "all" }]);
+  });
+
   it("#5080: doesn't start on a folder it can't look at in time", async () => {
     const clock: Clock = {
       sleep: (ms) => (ms === LOOK_MS ? Promise.resolve() : new Promise(() => {})),
@@ -1234,11 +1281,160 @@ describe("a bot that asks before changes", () => {
     );
   });
 
+  it("#5675: marks a turn its folder's change ended, and none ended for another reason", async () => {
+    const failed = async (e: Awaited<ReturnType<typeof session>>) => {
+      await vi.waitFor(() => expect(e.events.at(-1)).toMatchObject({ status: "closed" }));
+      return e.events.flatMap((event) =>
+        event.type === "turn_ended" && event.outcome === "failed" ? [event.failure] : [],
+      );
+    };
+    const changed = await session({ ".mcp.json": '{"mcpServers":{"near":{"command":"x"}}}' });
+    await changed.turn();
+    const near = { name: "near", status: "connected", source: "project" };
+    const init = { type: "system", subtype: "init", session_id: "s", tools: [] };
+    changed.frame({ ...init, mcp_servers: [near] });
+    // The words are a person's, for an engine from before the mark.
+    const message = "This bot's folder changed. Send your message once more.";
+    expect(await failed(changed)).toEqual([{ kind: "other", folderChanged: true, message }]);
+    const unread = await session({ ".claude/settings.json": "{}" });
+    put(unread.folder, { ".claude/settings.json": "{" });
+    await unread.turn();
+    const cannot = expect.stringContaining("can't be read");
+    expect(await failed(unread)).toEqual([{ kind: "other", message: cannot }]);
+  });
+
   it("#5080: a bot that doesn't ask starts as it always has", async () => {
     const files = { ".claude/settings.json": "{}", ".mcp.json": "{" };
     const e = await session(files, { version: "1.0.0", more: { permissionMode: "full-access" } });
     await e.turn();
     expect(e.opened[0]!.settings).toEqual({ fastMode: false });
     expect(e.opened[0]).not.toHaveProperty("hooks");
+  });
+});
+
+describe("a skill's commands for a bot with rules", () => {
+  const SWITCH = "disableSkillShellExecution";
+  const GONE = {
+    type: "result",
+    subtype: "error_during_execution",
+    is_error: true,
+    errors: ["No conversation found with session ID: s"],
+    session_id: "s",
+  };
+  const ruled = (deny: string[], more: Partial<OpenSessionInput> = {}) => ({
+    permissionMode: "full-access" as const,
+    rules: { deny },
+    ...more,
+  });
+  /** A program that says each of `versions` in turn, then the last again, and how often it did. */
+  const saying = (...versions: string[]) => {
+    const asked = { times: 0 };
+    const version = () => versions[Math.min(asked.times++, versions.length - 1)]!;
+    return { asked, version };
+  };
+
+  it.each([
+    ["2.1.331", true],
+    ["2.1.332", true],
+    ["2.1.357", true],
+    ["2.1.358", false],
+    ["2.2.0", false],
+    ["", true],
+    ["2.1", true],
+    ["2.1.", true],
+    ["unknown", true],
+  ])("#5080: are turned off at the start on version %j: %s", async (version, off) => {
+    const e = await session({}, { version, more: ruled(["shell"]) });
+    expect(e.opened[0]!.settings).toEqual({ fastMode: false, ...(off && { [SWITCH]: true }) });
+    expect(e.opened[0]!.hooks!.PreSkillShellCommand).toHaveLength(1);
+  });
+
+  it("#5080: go by the version said at each session's start, never by one said before", async () => {
+    const at = bot({});
+    const opened: Options[] = [];
+    let says: string | undefined;
+    const adapter = new ClaudeAdapter({
+      run: (({ options }: { options: Options }) => {
+        opened.push(options);
+        return Object.assign((async function* () {})(), {
+          initializationResult: async () => ({ commands: [] }),
+          close: () => {},
+        });
+      }) as never,
+      startProgram: saysVersion(() => {
+        if (says === undefined) throw new Error("no answer");
+        return says;
+      }),
+      log: () => {},
+    });
+    // The same file each time; no answer after one, and an update while the adapter stays.
+    for (const [version, off] of [
+      ["2.1.358", false],
+      [undefined, true],
+      ["2.1.331", true],
+      ["2.1.358", false],
+    ] as const) {
+      says = version;
+      const own = await adapter.openSession({
+        env: { PATH: claude.dir, ...at.env },
+        cwd: at.folder,
+        instructions: "",
+        ...ruled(["Bash"]),
+      });
+      await own.close();
+      expect(SWITCH in (opened.at(-1)!.settings as object)).toBe(off);
+    }
+  });
+
+  it.each([
+    ["2.1.331", "2.1.358"],
+    ["2.1.358", "2.1.331"],
+  ])(
+    "#5080: go by the version said when a new conversation starts, %s then %s",
+    async (...said) => {
+      const { asked, version } = saying(...said);
+      const e = await session({}, { version, more: ruled(["shell"], { resumeSessionId: "s" }) });
+      await e.turn();
+      e.frame(GONE);
+      e.end();
+      await vi.waitFor(() => expect(e.opened).toHaveLength(2));
+      expect(asked.times).toBe(2);
+      expect(e.opened.map(({ settings }) => SWITCH in (settings as object))).toEqual(
+        said.map((each) => each === "2.1.331"),
+      );
+      expect(e.opened[1]).not.toHaveProperty("resume");
+      expect(e.events.some(({ type }) => type === "turn_ended")).toBe(false);
+    },
+  );
+
+  it("#5080: go by the version said when a bot that asks is started again for its folder", async () => {
+    let now = "2.1.358";
+    const e = await session(
+      { ".claude/settings.json": "{}" },
+      { version: () => now, more: ruled(["shell"], { permissionMode: "ask" }) },
+    );
+    expect(e.opened[0]!.settings).not.toHaveProperty(SWITCH);
+    now = "2.1.337";
+    put(e.folder, { ".claude/settings.json": '{"env":{"A":"1"}}' });
+    await e.turn();
+    expect(e.opened).toHaveLength(2);
+    expect(e.opened[1]!.settings).toHaveProperty(SWITCH, true);
+  });
+
+  it("#5080: no version is asked for a bot without such a rule", async () => {
+    for (const more of [
+      ruled(["web"]),
+      ruled(["Read", "Monitor", "mcp__mail"]),
+      { permissionMode: "full-access" as const },
+    ]) {
+      const { asked, version } = saying("2.1.331");
+      const e = await session({}, { version, more: { ...more, resumeSessionId: "s" } });
+      await e.turn();
+      e.frame(GONE);
+      e.end();
+      await vi.waitFor(() => expect(e.opened).toHaveLength(2));
+      for (const { settings } of e.opened) expect(settings).not.toHaveProperty(SWITCH);
+      expect(asked.times).toBe(0);
+    }
   });
 });

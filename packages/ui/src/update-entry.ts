@@ -3,6 +3,8 @@
 // precedence over the engine so its action stays in the same place.
 
 import type { DesktopUpdateSnapshot, UpdateTrack } from "@clawtrate/core";
+import { cutEnd } from "@clawtrate/core/web-address";
+import { atStart } from "./format.ts";
 import { downloadBlocked, restartCapability } from "./update-restart.ts";
 import { showUpdateFooter } from "./Updates.tsx";
 
@@ -26,8 +28,10 @@ export type UpdateEntry = {
     | "install-failed";
   /** The visible words. */
   text: string;
-  /** The accessible name: the visible words first. */
+  /** The accessible name, which begins with the visible words, so asking for them finds it. */
   name: string;
+  /** An engine's in full, with Clawtrate and the computer named: its tooltip and description. */
+  full?: string;
   tone: "plain" | "ready" | "warn";
   icon: "download" | "restart" | "clock" | "warn" | "busy" | "check";
   press: "updates" | "panel" | "none";
@@ -36,6 +40,9 @@ export type UpdateEntry = {
 };
 
 const OPEN = ". Open Updates";
+
+/** The longest name of a computer the button shows whole. */
+export const BUTTON_NAME_CHARS = 20;
 
 /** Null while the update has nothing to say: the button is not shown. */
 export function updateEntry(
@@ -48,6 +55,8 @@ export function updateEntry(
   engineUpdated = false,
   /** The engine's own update waits for its bots before it restarts. */
   engineWaits = false,
+  /** The computer that engine runs on, as `machineName` names it; `own` for this computer's own. */
+  on: { name: string; own?: boolean } = { name: "your computer" },
 ): UpdateEntry | null {
   const named = (text: string, version?: string, press: UpdateEntry["press"] = "updates") =>
     `${text}${version ? `: Clawtrate ${version}` : ""}${press === "updates" ? OPEN : ""}`;
@@ -64,14 +73,47 @@ export function updateEntry(
     !showUpdateFooter(s, pending) ||
     (s.state.kind === "downloading" && s.state.background)
   ) {
+    // This computer's own is named Clawtrate: "Update this Mac" would sound like macOS.
+    const its = on.own ? "Clawtrate" : cutEnd(on.name, BUTTON_NAME_CHARS);
+    const engine = (
+      kind: UpdateEntry["state"],
+      text: string,
+      full: string,
+      icon: UpdateEntry["icon"],
+    ): UpdateEntry => ({
+      state: kind,
+      text,
+      name: text,
+      full,
+      tone: "plain",
+      icon,
+      press: "panel",
+    });
+    // A name cut short, or one that ends that way itself, has its "…" already.
+    const goingOn = (words: string) => `${words.replace(/…$/, "")}…`;
     if (engineWaits)
-      return entry("engine-waiting", "Engine update waiting", "busy", "plain", undefined, "panel");
+      return engine(
+        "engine-waiting",
+        on.own ? "Update waiting" : `${atStart(its)} update waiting`,
+        `Clawtrate update waiting on ${on.name}`,
+        "busy",
+      );
     if (engineUpdating)
-      return entry("engine-updating", "Updating engine…", "busy", "plain", undefined, "panel");
+      return engine(
+        "engine-updating",
+        goingOn(`Updating ${its}`),
+        goingOn(`Updating Clawtrate on ${on.name}`),
+        "busy",
+      );
     if (engineUpdated)
-      return entry("engine-updated", "Engine updated", "check", "plain", undefined, "panel");
+      return engine(
+        "engine-updated",
+        `${atStart(its)} updated`,
+        `Clawtrate updated on ${on.name}`,
+        "check",
+      );
     return engineOfferOrFailure
-      ? entry("engine", "Engine update", "download", "plain", undefined, "panel")
+      ? engine("engine", `Update ${its}`, `Update Clawtrate on ${on.name}`, "download")
       : null;
   }
   const state = s.state;
@@ -111,9 +153,10 @@ export function updateEntry(
     case "handoff-failed":
       return entry("install-failed", "Couldn't install", "warn", "warn");
     case "failed":
+      // A failed check looks again by itself, so nothing needs the person: no amber (standard, 13).
       return state.stage === "download"
         ? entry("download-failed", "Download failed", "warn", "warn")
-        : entry("check-failed", "Couldn't check", "warn", "warn");
+        : entry("check-failed", "Couldn't check", "warn");
     default:
       return null;
   }

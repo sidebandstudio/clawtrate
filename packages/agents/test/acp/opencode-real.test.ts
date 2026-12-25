@@ -366,7 +366,7 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
     for (let run = 0; run < 2; run += 1) {
       const { session } = await start();
       const launch = launches.at(-1)!;
-      const port = launch.args.find((arg) => arg.startsWith("--port="))!.slice("--port=".length);
+      const port = launch.args[launch.args.indexOf("--port") + 1]!;
       runs.push({
         launch,
         session,

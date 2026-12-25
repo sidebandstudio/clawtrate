@@ -717,7 +717,7 @@ describe("what the app says when its engine can't start", () => {
     const words = [
       "Clawtrate's engine failed to start 3 times after this update, so it put its records back as they were and stopped trying. The last failure: Port 4790 is in use by another program; the engine keeps its port for its devices. Fix that and try again, or reinstall the version of Clawtrate you had before.",
       "Clawtrate's engine failed to start 3 times after this update, so it put its records back as they were and stopped trying. Try again, or reinstall the version of Clawtrate you had before.",
-      "Clawtrate needs 200 MB free to keep a copy of its records before this update changes them, and this Mac has 1 MB. Nothing was changed. Free some space, then try again.",
+      `Clawtrate needs 200 MB free to keep a copy of its records before this update changes them, and ${process.platform === "darwin" ? "this Mac" : "this computer"} has 1 MB. Nothing was changed. Free some space, then try again.`,
       "Clawtrate couldn't keep a copy of its records before this update changes them (EACCES), so nothing was changed. Try again, or reinstall the version of Clawtrate you had before.",
     ];
     for (const [at, held] of helds.entries()) {
@@ -747,6 +747,21 @@ describe("what the app says when its engine can't start", () => {
     }
   });
 
+  it("#5641: calls the computer a Mac only on a Mac when there is too little space for the copy", () => {
+    const held = { why: "no-copy", needed: 200 * 1024 * 1024, free: 1024 * 1024 } as const;
+    for (const [platform, here] of [
+      ["win32", "this computer"],
+      ["darwin", "this Mac"],
+      ["linux", "this computer"],
+    ] as const) {
+      const { dialog, boxes } = fakeDialog([1]);
+      tryAgainWhenHeld(dialog, held, platform);
+      expect(boxes[0]).toMatchObject({
+        detail: `Clawtrate needs 200 MB free to keep a copy of its records before this update changes them, and ${here} has 1 MB. Nothing was changed. Free some space, then try again.`,
+      });
+    }
+  });
+
   it("carries the engine's fields on a held start, never its words, and asks with them on a restart", async () => {
     const { engine, channels } = supervised();
     const sent = {
@@ -760,6 +775,23 @@ describe("what the app says when its engine can't start", () => {
     await expect(engine.ready).rejects.toMatchObject({
       held: { why: "failing", failures: 3, reason: "Port 4790 is in use." },
     });
+  });
+
+  it("#5640: says the records can't be put back when their copy is gone, and never to go back to the version before", async () => {
+    const { engine, channels } = supervised();
+    const sent = { why: "failing", failures: 3, reason: "Port 4790 is in use.", copyGone: true };
+    channels[0]!.port2.postMessage({ type: "failed", code: "HELD", ...sent });
+    const held = await engine.ready.catch((error: unknown) => error as EngineHeldError);
+    expect(held).toMatchObject({ code: "HELD", held: sent });
+    const gone =
+      "Clawtrate's engine failed to start 3 times after this update and stopped trying. It couldn't put its records back as they were, because the copy it made first is gone or can't be used. The records are still here, changed for this version, so the version you had before can't open them.";
+    const after = "If that doesn't help, install a newer version of Clawtrate once there is one.";
+    expect(heldDetail((held as EngineHeldError).held)).toBe(
+      `${gone} The last failure: Port 4790 is in use. Fix that and try again. ${after}`,
+    );
+    expect(heldDetail({ why: "failing", failures: 3, copyGone: true })).toBe(
+      `${gone} Try again. ${after}`,
+    );
   });
 
   it("leaves on its other button, Esc or a close box", async () => {

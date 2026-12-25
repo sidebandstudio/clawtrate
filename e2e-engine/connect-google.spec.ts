@@ -362,7 +362,7 @@ test("#3683: once sign-in is off, a saved account's access still goes off and th
     for (const ability of [gmail, drafts])
       await expect(ability).toHaveAttribute("aria-checked", "true");
     await expect(add).toHaveCount(0);
-    await expect(account.getByRole("switch", { name: "Read calendar" })).toBeDisabled();
+    await expect(account.getByRole("switch", { name: "Read calendar" })).toHaveCount(0);
     const manage = page.getByRole("button", { name: "Manage Google" });
     await manage.click();
     const more = page.getByTestId("connections-more");

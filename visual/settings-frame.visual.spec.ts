@@ -11,6 +11,7 @@ import {
   settingsPage,
   SIZES,
 } from "./fixture.ts";
+import { engineSubscriptions } from "./engine-subscriptions.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 import { pairedMac } from "./paired-mac.ts";
 
@@ -27,6 +28,7 @@ const GROUPS = [
 
 async function open(page: Page, theme: "dark" | "light", more = "") {
   await openFixture(page, `${ENGINE}${more}`, theme);
+  await engineSubscriptions(page);
   // The bots may be let use the Mac they live on.
   await page.evaluate(() => {
     const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -223,6 +225,73 @@ for (const size of [WIDE, PHONE])
       if (size.phone) await page.getByRole("button", { name: "Back to settings" }).click();
       await list.getByRole("button", { name: "Computer use", exact: true }).click();
       await expect(settings.locator(".cu-mac-pointer")).toHaveCSS("stroke-width", "0.9px");
+    });
+  });
+
+/** How light what `of` finds looks on the page, 0 to 1, with everything it stands on under it. */
+const lightness = (of: Locator) =>
+  of.evaluate((element) => {
+    const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 });
+    const paint = context.getContext("2d")!;
+    const under: Element[] = [];
+    for (let at: Element | null = element; at; at = at.parentElement) under.unshift(at);
+    for (const each of under) {
+      paint.fillStyle = getComputedStyle(each).backgroundColor;
+      paint.fillRect(0, 0, 1, 1);
+    }
+    const [red, green, blue] = [...paint.getImageData(0, 0, 1, 1).data].map((part) =>
+      part <= 10 ? part / 255 / 12.92 : ((part / 255 + 0.055) / 1.055) ** 2.4,
+    );
+    return 0.2126 * red! + 0.7152 * green! + 0.0722 * blue!;
+  });
+
+/** The contrast between two such: 1 for the same, 21 for black on white. */
+const contrast = (one: number, other: number) =>
+  (Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05);
+
+for (const theme of ["dark", "light"] as const)
+  test.describe(`settings frame, its controls ${theme}`, () => {
+    test.use(contextFor(WIDE, theme));
+
+    test("#5506: the half in use is lighter than its bar, and a menu and a time stand out from their card", async ({
+      page,
+    }) => {
+      const settings = await open(page, theme, "&languages=several");
+      // Each bot may be let see the Mac or use it, so its row has the choice between the two.
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+        fixture.setState((state) => ({
+          ...state,
+          bots: state.bots.map((bot) => ({ ...bot, macLevel: "control" as const })),
+        }));
+      });
+      const list = page.getByRole("navigation", { name: "Settings" });
+      const go = (name: string) => list.getByRole("button", { name, exact: true }).click();
+      for (const name of ["Connections", "Computer use"]) {
+        await go(name);
+        const bar = settings.locator(".b-section-body").getByRole("radiogroup").first();
+        await expect(bar).toBeVisible();
+        const chosen = bar.getByRole("radio", { checked: true });
+        expect(await lightness(chosen), name).toBeGreaterThan(await lightness(bar));
+      }
+      for (const [name, control] of [
+        ["Voice", ".voice-select"],
+        ["Notifications", ".quiet-hours-time .input"],
+      ] as const) {
+        await go(name);
+        // The times stand there while quiet hours are on.
+        if (name === "Notifications")
+          await settings.getByRole("switch", { name: "Quiet hours" }).click();
+        const field = settings.locator(control).first();
+        await expect(field).toBeVisible();
+        const [its, card] = [
+          await lightness(field),
+          await lightness(settings.locator(".sp-card", { has: page.locator(control) })),
+        ];
+        // On a dark card lighter, on a light one darker, and clearly so on both.
+        expect(its > card, name).toBe(theme === "dark");
+        expect(contrast(its, card), name).toBeGreaterThan(1.15);
+      }
     });
   });
 

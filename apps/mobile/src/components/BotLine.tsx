@@ -48,7 +48,9 @@ import {
   requestSetupAsk,
   type SetupAsk,
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
+import { programNames } from "../../../../packages/ui/src/bots/runs-on-words.ts";
 import { availableMac } from "../../../../packages/ui/src/format.ts";
+import { useYesToChange } from "../decides-itself.ts";
 import type { BotOwnLine } from "../presentation/engine-lines.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
@@ -85,7 +87,9 @@ export function BotLine({
   const mine = pressed?.id === id ? pressed : null;
   // The phone has no read-only host of its own: the connection says it all.
   const canChange = canChangeBots(state.connection);
-  const undo = () => {
+  const yesTo = useYesToChange();
+  // `withoutAsking`: the person's yes to Undo of a move back to an agent that decides that itself.
+  const undo = (withoutAsking?: string) => {
     setPressed({ id, refused: null });
     const stamp = gatewayStamp(state.connection);
     void send(
@@ -96,7 +100,13 @@ export function BotLine({
           : line.kind === "skill-learned"
             ? { type: "undoLearnedSkill", botId: line.botId, changeId: line.changeId, stamp }
             : line.kind === "runs-on-changed"
-              ? { type: "undoRunsOn", botId: line.botId, changeId: line.changeId, stamp }
+              ? {
+                  type: "undoRunsOn",
+                  botId: line.botId,
+                  changeId: line.changeId,
+                  ...(withoutAsking === undefined ? {} : { withoutAsking }),
+                  stamp,
+                }
               : line.kind === "bot-setting-changed"
                 ? { type: "undoBotSetting", botId: line.botId, changeId: line.changeId, stamp }
                 : line.kind === "run-setting-changed"
@@ -201,6 +211,15 @@ export function BotLine({
   }
   if (line.kind === "runs-on-changed") {
     const shows = skillLineShows(line, mine, canChange);
+    const { agent, subscription } = line.from;
+    const back = () =>
+      yesTo(
+        state,
+        state.bots.find((each) => each.id === line.botId),
+        agent,
+        programNames(state.accounts.accounts)(agent, subscription, "inside"),
+        undo,
+      );
     return (
       <Frame
         words={runsOnLineWords(line, { id: makerId, name: maker }, shows.undoing)}
@@ -213,7 +232,7 @@ export function BotLine({
               testID="runs-on-line-undo"
               label={redact(runsOnUndoWords(line))}
               small
-              onPress={undo}
+              onPress={back}
             />
           </Buttons>
         )}

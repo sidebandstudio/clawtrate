@@ -24,8 +24,9 @@ import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
+import { passGoogleRead, passNamedReads } from "./connections/google-models.ts";
 import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
-import { broughtIn, HEARD_SERVICE, type Outside } from "./chat/tables.ts";
+import { broughtIn, HEARD_SERVICE, othersFiles, type Outside } from "./chat/tables.ts";
 import { ownerName, PEOPLE_PROJECTORS } from "./devices/people.ts";
 import type { Role } from "./devices/roles.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
@@ -709,6 +710,7 @@ export function stateView(
       return row !== undefined && row.title_source !== "person" && words;
     },
     heardService: () => stmt(db, SQL_HEARD_SERVICE).get() !== undefined,
+    othersFiles: () => othersFiles(db),
     chatService(taskId) {
       const via = stmt(db, SQL_VIA).get(taskId)?.via;
       return via == null ? undefined : (via as ChatService);
@@ -985,6 +987,11 @@ export const PROJECTORS: Record<string, Projector> = {
     const elsewhere =
       typeof event.payload.fromTask === "string" && event.payload.unfinished === undefined;
     if (event.payload.others === true || elsewhere) broughtIn(db, String(event.taskId), "words");
+    // What was read of a Google account there counts as read here. A line that gives a bot team's
+    // open chat names the chats itself; a routine has a mark of its own.
+    if (elsewhere && chatNote == null) passGoogleRead(db, event.payload.fromTask, event.taskId);
+    passNamedReads(db, event);
+    passGoogleRead(db, event.payload.checkInId, event.taskId);
     if (handed !== undefined) handOff(db, event, handed);
     if (typeof event.payload.via === "string") writeMeta(db, HEARD_SERVICE, 1);
     copyFiles(db, event);
@@ -1013,8 +1020,14 @@ export const PROJECTORS: Record<string, Projector> = {
       event.payload.via === undefined &&
       !late;
     // One a bot sent carries whose words it is from, who didn't read the task.
+    const byClient = event.payload.byClient === true;
     if (byPerson)
-      markRead(db, String(event.taskId), event.payload.byClient === true && event.payload.speaker);
+      markRead(
+        db,
+        String(event.taskId),
+        byClient && event.payload.speaker,
+        byClient ? event.occurredAt : null,
+      );
     if (typeof startsTurn !== "string") return;
     queueTurn(db, event, startsTurn, text(event, "messageId"));
     refreshTask(db, event);
@@ -1033,7 +1046,7 @@ export const PROJECTORS: Record<string, Projector> = {
       messageId,
     );
     db.prepare("UPDATE tasks SET last_sequence = ? WHERE id = ?").run(event.sequence, event.taskId);
-    markRead(db, String(event.taskId), event.payload.speaker);
+    markRead(db, String(event.taskId), event.payload.speaker, event.occurredAt);
   },
   /** The people's reactions on the message, as they are now; none clears the column. */
   "message.reacted"(db, event) {
@@ -1072,8 +1085,15 @@ export const PROJECTORS: Record<string, Projector> = {
       kind,
       (db: DatabaseSync, event: StoredEvent) => {
         TURN_PROJECTORS[kind]?.(db, event);
+        // An answer given by what the person allowed for good: nobody was there.
+        const nobody = (event.payload.answer as Payload | undefined)?.standing === true;
         if (typeof event.payload.stoppedFrom !== "string")
-          markRead(db, String(event.taskId), event.payload.speaker);
+          markRead(
+            db,
+            String(event.taskId),
+            event.payload.speaker,
+            nobody ? null : event.occurredAt,
+          );
       },
     ]),
   ),

@@ -401,7 +401,7 @@ it("F-748: an owner sees the update for a service on this Mac, but not the bundl
       }),
     ).replace(/<[^>]*>/g, "");
   };
-  expect(row(paired)).toContain("Updating restarts the engine on Devbox for about a minute.");
+  expect(row(paired)).toContain("Updating restarts Clawtrate on Devbox for about a minute.");
   expect(row(owner)).toContain("Updating restarts the engine on this Mac for about a minute.");
   expect(row({ ...owner, bundledEngine: true })).toBe("");
   expect(row({ ...paired, bundledEngine: true })).toBe("");

@@ -742,12 +742,7 @@ describe("Settings › Providers", () => {
 
   it("draws nothing the engine doesn't give yet", () => {
     const html = settings();
-    for (const missing of [
-      "See usage",
-      "Add a subscription",
-      "isn't available yet",
-      "Default model",
-    ])
+    for (const missing of ["Add a subscription", "isn't available yet", "Default model"])
       expect(html, missing).not.toContain(missing);
   });
 });
@@ -1102,7 +1097,7 @@ describe("a bot whose subscription is used up", () => {
       ...emptyActivity,
       sessionKey: "agent:juniper:task",
       status: "ready",
-      items: [],
+      items: [{ id: "m1", role: "user", blocks: [] }],
       runs: [run],
       outbox: [],
       error: null,

@@ -6,4 +6,7 @@
     - text: T3 Code Only the owner can turn this on or off. If that's you, mark this Mac as yours first.
     - button "Mark this Mac as yours": Mark as yours
     - text: "Off"
+  - group "Get started":
+    - heading "Get started" [level=4]
+    - button "Looking for another app?": Looking for another app? Find a way to work with an app you haven't connected.
   - status

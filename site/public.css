@@ -2386,6 +2386,10 @@ summary::-webkit-details-marker {
   background: #84f4de;
   color: #061c17;
 }
+.first-open {
+  margin-top: 18px;
+  max-width: 43ch;
+}
 [data-chip] {
   margin-top: 18px;
   color: var(--sub);

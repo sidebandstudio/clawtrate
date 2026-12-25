@@ -3,6 +3,7 @@ import { stmt } from "../statements.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
 import { broughtByCalls, broughtByYes } from "../chat/tables.ts";
+import { passGoogleRead } from "../connections/google-models.ts";
 import { localPerson } from "../connections/record.ts";
 import { callOf } from "../calls/record.ts";
 import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
@@ -1440,8 +1441,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   // The target task's own event projects its state. This copy reaches the sender's followers, and
   // keeps that a call was given the reply, and whose words it holds, which nothing else says.
-  "handoff.target"(db, { payload, occurredAt }) {
+  "handoff.target"(db, { taskId, payload, occurredAt }) {
     if (payload.targetEnd !== "replied") return;
+    passGoogleRead(db, payload.taskId, taskId);
     db.prepare(
       `UPDATE handoffs SET reply_back = ?, person_id = ?, allowed = ?, unproven = ?, given_at = ?
        WHERE task_id = ?`,

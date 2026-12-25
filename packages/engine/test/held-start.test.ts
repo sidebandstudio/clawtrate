@@ -28,7 +28,9 @@ import { askControl, type ControlAnswer } from "../src/control.ts";
 import { HomeInUseError } from "../src/home.ts";
 import {
   isOwnCopy,
+  KEPT_MS,
   removeCopies,
+  removeExpired,
   restoreSeam,
   schemaOf,
   SWITCH_FILE,
@@ -684,6 +686,180 @@ describe("a restore that ended just after it replaced the record", () => {
     }
     expect(mode).toBe("held");
     expect(rowsAt(record)).toEqual(before);
+  });
+});
+
+/** 2.0.0 started `times` on `home`, each start ended before it committed, as one killed is. */
+function endedStarts(home: string, times = MAX_FAILED_STARTS): Attempt {
+  for (let now = 1; now <= times; now += 1) {
+    const opened = openForStart(home, { version: "2.0.0", now });
+    opened.db.close();
+    opened.lock.release();
+    expect(opened.mode).toBe("closed");
+  }
+  return readAttempt(home)!;
+}
+
+/** What `status` prints for `home`, and its JSON. */
+async function statusSaid(home: string): Promise<{ words: string; json: { held?: object } }> {
+  const said = async (...more: string[]) => {
+    const out: string[] = [];
+    const stdout = new Writable({
+      write: (chunk: Buffer, _encoding, done) => (out.push(chunk.toString("utf8")), done()),
+    });
+    const argv = ["--home", home, ...more];
+    expect(await runStatus({ argv, personHome: home, platform, stdout })).toBe(1);
+    return out.join("");
+  };
+  return { words: await said(), json: JSON.parse(await said("--json")) as { held?: object } };
+}
+
+/** The files a copy and the list of them are, each with its bytes. */
+const copyFiles = (home: string): Record<string, string> =>
+  Object.fromEntries(
+    readdirSync(home)
+      .filter((name) => /^record\.(before|after)-|^\.record-cop|^record-copies/.test(name))
+      .sort()
+      .map((name) => [name, readFileSync(join(home, name)).toString("base64")]),
+  );
+
+describe("three failed starts whose copy is gone", () => {
+  const both = (home: string, { copy, copyLink }: Attempt) => {
+    for (const name of [copy, copyLink!]) rmSync(join(home, name));
+  };
+  const ways: Record<string, (home: string, made: Attempt) => void> = {
+    "removed by both its names": both,
+    "removed at its date": (home) => removeExpired(home, KEPT_MS + 2),
+    "removed after a restore that stopped half-way": (home, made) => {
+      restoreSeam.beforeReplace = () => {
+        throw new Error("ended");
+      };
+      onTestFinished(() => (restoreSeam.beforeReplace = undefined));
+      expect(() => openForStart(home, { version: "2.0.0", now: 8 })).toThrow("ended");
+      restoreSeam.beforeReplace = undefined;
+      both(home, made);
+    },
+    "there without its private second name": (home, { copyLink }) => rmSync(join(home, copyLink!)),
+    "another file in its place": (home, { copy }) => {
+      rmSync(join(home, copy));
+      writeFileSync(join(home, copy), "theirs");
+    },
+    "written over": (home, { copy }) => writeFileSync(join(home, copy), "theirs"),
+    "there with the list of copies gone": (home) => rmSync(join(home, WRITTEN_FILE)),
+  };
+  for (const [way, take] of Object.entries(ways)) {
+    it(`#5640: holds the record as it is and says so, and a restart tries again and opens: ${way}`, async () => {
+      const { home, record } = oldHome();
+      const made = endedStarts(home);
+      take(home, made);
+      const [rows, files] = [rowsAt(record), copyFiles(home)];
+      const held = await startEngine(options(home, { clock: manualClock(), runsOnItsOwn: true }));
+      onTestFinished(() => held.close());
+      // The answer an app from before `copyGone` reads too: held, and `failing`.
+      expect(await status(home)).toEqual({
+        ok: false,
+        reason: "held",
+        why: "failing",
+        version: "2.0.0",
+        failures: MAX_FAILED_STARTS,
+        schema: SCHEMA_VERSION,
+        reads: SCHEMA_VERSION,
+        detail: "",
+        copyGone: true,
+        service: true,
+      });
+      const { words, json } = await statusSaid(home);
+      expect(words).toBe(
+        "The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed. It could not put its record back as it was before the update, because the copy it made first is gone or can't be used. The record is still there, changed for 2.0.0, and the version before can't read it. The last failure: it ended before it said why. To try again once the cause is fixed, run `clawtrate-engine service install`. If it still can't start, install a newer version once there is one.\n",
+      );
+      expect(json.held).toMatchObject({ why: "failing", copyGone: true });
+      await held.close();
+      // Nothing of the record or of what is in the copy's place is removed or changed, and the
+      // record is still one no app was let in on.
+      expect(rowsAt(record)).toEqual(rows);
+      expect(markAt(record)).toBe(BEFORE);
+      expect(copyFiles(home)).toEqual(files);
+      expect(readAttempt(home)).toEqual({ ...made, held: true });
+      // Tried again: closed until it commits, its starts counted from none.
+      const clock = manualClock();
+      const again = startEngine(options(home, { clock }));
+      await until(home, "settling");
+      expect(readAttempt(home)?.failures).toBe(1);
+      clock.advance(CLOSED_MS);
+      await (await again).close();
+      expect(markAt(record)).toBe(SCHEMA_VERSION);
+      expect(readAttempt(home)).toBeUndefined();
+    });
+  }
+
+  it("#5640: puts the record back from a copy only whose own name was removed", async () => {
+    const { home, record, before } = oldHome();
+    const made = endedStarts(home);
+    rmSync(join(home, made.copy));
+    const held = await startEngine(options(home, { clock: manualClock() }));
+    onTestFinished(() => held.close());
+    const said = await status(home);
+    expect(said).toMatchObject({ reason: "held", why: "failing", schema: BEFORE });
+    expect(said).not.toHaveProperty("copyGone");
+    await held.close();
+    expect(rowsAt(record)).toEqual(before);
+    // Put back whole, so both of the copy's names go, as after any restore.
+    expect(existsSync(join(home, made.copy)) || existsSync(join(home, made.copyLink!))).toBe(false);
+  });
+
+  it("#5640: says the last failure's reason, tries again on each restart, and holds again after three more", async () => {
+    const { home, record } = oldHome();
+    const taken = createServer();
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const { port } = taken.address() as { port: number };
+    onTestFinished(() => new Promise<void>((resolve) => taken.close(() => resolve())));
+    const start = () => startEngine(options(home, { clock: manualClock(), ...heldTo(port) }));
+    const made = endedStarts(home, 1);
+    for (const name of [made.copy, made.copyLink!]) rmSync(join(home, name));
+    // All but the receipts of each start's own checks.
+    const rows = () => ({ ...rowsAt(record), receipts: [] });
+    const migrated = rows();
+    for (const from of [2, 1]) {
+      for (let failure = from; failure <= MAX_FAILED_STARTS; failure += 1) {
+        await expect(start()).rejects.toThrow(PortTakenError);
+        expect(readAttempt(home)).toMatchObject({
+          failures: failure,
+          reason: expect.stringContaining(`${port}`),
+        });
+        expect(markAt(record)).toBe(BEFORE);
+      }
+      const held = await start();
+      onTestFinished(() => held.close());
+      expect(await status(home)).toMatchObject({
+        why: "failing",
+        failures: MAX_FAILED_STARTS,
+        copyGone: true,
+        detail: expect.stringContaining(`${port}`),
+      });
+      await held.close();
+    }
+    expect(rows()).toEqual(migrated);
+  });
+
+  it("#5640: is refused by the version before, untouched, and opened by a later one", () => {
+    const { home, record } = oldHome();
+    const made = endedStarts(home);
+    for (const name of [made.copy, made.copyLink!]) rmSync(join(home, name));
+    const rows = rowsAt(record);
+    const held = openForStart(home, { version: "2.0.0", now: 8 });
+    held.db.close();
+    held.lock.release();
+    expect(held).toMatchObject({ mode: "held", copyGone: true });
+    writeSwitch({ from: "1.0.0", to: "2.0.0", kept: undefined, home, schema: BEFORE });
+    expect(() => openForStart(home, { version: "1.0.0", reads: BEFORE, now: 9 })).toThrow(
+      RecordTooNewError,
+    );
+    expect(rowsAt(record)).toEqual(rows);
+    const later = openForStart(home, { version: "2.0.1", now: 10 });
+    later.db.close();
+    later.lock.release();
+    expect(later.mode).toBe("open");
+    expect(markAt(record)).toBe(SCHEMA_VERSION);
   });
 });
 

@@ -19,8 +19,12 @@ import {
   engineCard,
   engineCheckDue,
   sshHome,
+  updatedElsewhere,
+  updatedSaid,
+  updateName,
   workingBots,
   type EngineCard,
+  type EngineResult,
 } from "./engine-update.ts";
 import { EngineScene } from "./EngineScene.tsx";
 import { Code } from "./setup/FirstRun.tsx";
@@ -364,27 +368,31 @@ function BuildDetails({
 
 /** The rail consumes a confirmed update immediately. A surface that was open when it arrived
  * keeps that same result until closed, another update starts, or we change machines. */
-export function useEngineResult(open: boolean) {
+export function useEngineResult(open: boolean): EngineResult | null {
   const current = useClawtrateSelector(
-    ({ engineUpdate, connection }) => ({ ...gatewayStamp(connection), update: engineUpdate }),
+    ({ engineUpdate, connection }) => ({
+      ...gatewayStamp(connection),
+      update: engineUpdate,
+      there: updatedElsewhere(connection),
+    }),
     shallowEqual,
   );
-  const { update } = current;
-  const [seen, setSeen] = useState<(GatewayStamp & { to: string }) | null>(null);
+  const { update, there } = current;
+  const [seen, setSeen] = useState<(GatewayStamp & EngineResult) | null>(null);
   if (!open || (update && (update.phase !== "updated" || update.atNextStart))) {
     if (seen) setSeen(null);
     return null;
   }
   if (update?.phase === "updated") {
     if (current.gatewayId !== null && (seen?.to !== update.to || !sameStamp(seen, current)))
-      setSeen({ ...gatewayStamp(current), to: update.to });
-    return update.to;
+      setSeen({ ...gatewayStamp(current), to: update.to, there });
+    return { to: update.to, there };
   }
   if (seen && !sameStamp(seen, current)) {
     setSeen(null);
     return null;
   }
-  return seen?.to ?? null;
+  return seen;
 }
 
 /**
@@ -400,14 +408,12 @@ export function EngineUpdate({
   engine: ReturnType<typeof useDesktopUpdateSnapshot>["engine"];
   quiet?: boolean;
   visible?: boolean;
-  result?: string | null;
+  result?: EngineResult | null;
 }) {
   const state = useClawtrateState();
   const bridge = useBridge();
   const card: EngineCard | null =
-    result !== null
-      ? { title: `Engine updated to ${result}.`, actions: [] }
-      : engineCard(engine, state);
+    result !== null ? { title: updatedSaid(result), actions: [] } : engineCard(engine, state);
   const scene = result !== null ? "updated" : repairFor(state.engineUpdate);
   const row = useRef<HTMLDivElement>(null);
   // When the illustration replaces the focused button in a short window, keep the
@@ -417,7 +423,7 @@ export function EngineUpdate({
       row.current.scrollIntoView({ block: "nearest" });
   }, [visible, scene]);
   const version =
-    result ??
+    result?.to ??
     (state.engineUpdate?.phase === "rolled-back"
       ? state.engineUpdate.version
       : state.connection.serverVersion);
@@ -435,7 +441,7 @@ export function EngineUpdate({
       aria-busy={card.busy}
       tabIndex={-1}
       role="group"
-      aria-label="Engine update"
+      aria-label={updateName(result ? result.there : updatedElsewhere(state.connection))}
     >
       <div className="settings-card-text">
         {visible && scene && <EngineScene phase={scene} version={version} />}
@@ -466,20 +472,22 @@ export function EngineUpdate({
                     .invoke(
                       send === "dismiss"
                         ? { type: "dismissEngineUpdate" }
-                        : send === "ssh"
-                          ? {
-                              type: "machineUpdateEngine",
-                              homeId: sshHome(state.connection) ?? "",
-                              ...(stops && { stops }),
-                            }
-                          : send === "now"
-                            ? { type: "updateEngine", now: true }
-                            : { type: "updateEngine" },
+                        : send === "check"
+                          ? { type: "checkEngineUpdate" }
+                          : send === "ssh"
+                            ? {
+                                type: "machineUpdateEngine",
+                                homeId: sshHome(state.connection) ?? "",
+                                ...(stops && { stops }),
+                              }
+                            : send === "now"
+                              ? { type: "updateEngine", now: true }
+                              : { type: "updateEngine" },
                     )
                     .catch(() => {});
                 }}
               >
-                {label}
+                <span>{label}</span>
               </button>
             ))}
           </div>
@@ -502,23 +510,25 @@ export function EngineUpdate({
 }
 
 /**
- * "Engine updated to …" in the rail's notice once the engine came back on its new version. The
- * state it came from is put away at once; the notice stays until it is closed.
+ * That the update went through, in the rail's notice once the engine came back on its new version.
+ * The state it came from is put away at once; the notice stays until it is closed. The window may be
+ * on its way to another computer by then, so it keeps the name of the one it is about.
  */
 export function EngineUpdatedNotice() {
-  const { engineUpdate } = useClawtrateState();
+  const { engineUpdate, connection } = useClawtrateState();
   const bridge = useBridge();
   const to =
     engineUpdate?.phase === "updated" && !engineUpdate.atNextStart ? engineUpdate.to : null;
-  const [shown, setShown] = useState<string | null>(null);
-  if (to !== null && to !== shown) setShown(to);
+  const there = updatedElsewhere(connection);
+  const [shown, setShown] = useState<EngineResult | null>(null);
+  if (to !== null && (to !== shown?.to || there !== shown.there)) setShown({ to, there });
   useEffect(() => {
     if (to !== null) void bridge.invoke({ type: "dismissEngineUpdate" }).catch(() => {});
   }, [to, bridge]);
   if (shown === null) return null;
   return (
     <div className="rail-notice" data-tone="info" role="status" data-testid="engine-updated">
-      <span>Engine updated to {shown}.</span>
+      <span>{updatedSaid(shown)}</span>
       <button
         type="button"
         className="icon-button"

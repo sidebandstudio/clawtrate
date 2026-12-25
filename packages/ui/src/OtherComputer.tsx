@@ -44,12 +44,12 @@ import { Creature } from "./Avatar.tsx";
 import { backgroundStopped } from "./background-engine.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { choseElsewhere } from "./chat-link-ready.ts";
-import { Dialog } from "./bots/Dialog.tsx";
+import { Dialog, FromSettings } from "./bots/Dialog.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { homeInside, otherInside } from "./computer-title.ts";
 import { CommandLine } from "./ConnectScreen.tsx";
 import { KEY_WORDS, keyWordsOf } from "./EngineKey.tsx";
-import { ENGINE_RESTARTING } from "./engine-update.ts";
+import { restartingOn, restartingSaid } from "./engine-update.ts";
 import { marksOnOf, PHONE_SHEET_WORDS, usePressOnAsk } from "./PhoneCodeSheet.tsx";
 import { clockTime, daysAgo, fullDate, hereOf, machineName } from "./format.ts";
 import { ChevronIcon, CloseIcon, MachineIcon } from "./icons.tsx";
@@ -646,7 +646,7 @@ export function useWait(connection: ConnectionState) {
 
 /**
  * Opens Tailscale's check prompt, and asks for a fresh check once one ended: for `check`, a
- * machine's own (its `id`), else the window's.
+ * machine's own (its `id`, or its `target` while it is first added), else the window's.
  */
 const CheckPrompt = createContext<{
   show: (check?: MachineCheck) => void;
@@ -698,19 +698,27 @@ export function TailscaleCheckProvider({
         setOpen(true);
       },
       // A try Try again starts may open the prompt again for its own check. A machine's own is
-      // tried again on that machine only: paired again if its session there ended.
+      // tried again on that machine only: added again while it isn't kept, which needs no code or
+      // key typed before, or paired again if its session there ended.
       again: (check?: MachineCheck) => {
         setOpened(null);
         clear();
-        const homeId = check?.id;
-        if (homeId === undefined) return void bridge.send({ type: "retry" });
-        if (list.current?.find((each) => each.id === homeId)?.revoked)
-          return void bridge.invoke({ type: "machineConnectAgain", homeId, by: THIS_WINDOW }).then(
+        const press = (
+          command:
+            | { type: "machineAdd"; name: string }
+            | { type: "machineConnectAgain"; homeId: string },
+        ) =>
+          void bridge.invoke({ ...command, by: THIS_WINDOW }).then(
             (answer) => {
               if (answer?.state === "busy") turnAway();
             },
             () => {},
           );
+        if (check?.target !== undefined) return press({ type: "machineAdd", name: check.target });
+        const homeId = check?.id;
+        if (homeId === undefined) return void bridge.send({ type: "retry" });
+        if (list.current?.find((each) => each.id === homeId)?.revoked)
+          return press({ type: "machineConnectAgain", homeId });
         void bridge.send({ type: "retryBotHome", homeId });
       },
     }),
@@ -1164,10 +1172,12 @@ const MODIFIERS = new Set(["Alt", "Control", "Meta", "Shift"]);
 export function OtherComputerSheetProvider({
   here,
   onSsh,
+  settingsOpen = false,
   children,
 }: {
   here: string;
   onSsh?: () => void;
+  settingsOpen?: boolean;
   children: ReactNode;
 }) {
   const bridge = useBridge();
@@ -1307,25 +1317,27 @@ export function OtherComputerSheetProvider({
       </CodeAddUnderWay.Provider>
       {open && (
         <OpenedLinkTaker.Provider value={taker}>
-          <ConnectOtherSheet
-            key={open.at}
-            here={here}
-            initial={open.link}
-            adding={adding}
-            onAdd={add}
-            onConnected={open.onConnected}
-            again={open.again}
-            missed={open.again || open.link ? null : missed}
-            onSsh={
-              onSsh &&
-              (() => {
-                // Closed first: the keyboard is back where it was before the next sheet takes it.
-                flushSync(close);
-                onSsh();
-              })
-            }
-            onClose={close}
-          />
+          <FromSettings.Provider value={settingsOpen}>
+            <ConnectOtherSheet
+              key={open.at}
+              here={here}
+              initial={open.link}
+              adding={adding}
+              onAdd={add}
+              onConnected={open.onConnected}
+              again={open.again}
+              missed={open.again || open.link ? null : missed}
+              onSsh={
+                onSsh &&
+                (() => {
+                  // Closed first: the keyboard is back where it was before the next sheet takes it.
+                  flushSync(close);
+                  onSsh();
+                })
+              }
+              onClose={close}
+            />
+          </FromSettings.Provider>
         </OpenedLinkTaker.Provider>
       )}
     </SheetOpener.Provider>
@@ -1779,7 +1791,7 @@ export function footWords(
 ): string | null {
   if (!connection.engine || connection.status === "connected") return null;
   if (stage === "opening" || stage === "slow" || stage === "trying")
-    return restarting ? ENGINE_RESTARTING : waitLine(stage, machineName(connection));
+    return restarting ? restartingSaid(connection) : waitLine(stage, machineName(connection));
   return stage === "unreached" && connection.wait === undefined && connection.status !== "error"
     ? OTHER_WORDS.notResponding
     : null;
@@ -1838,7 +1850,7 @@ export function WaitCard({
               (stopped
                 ? OTHER_WORDS.failed(other.name)
                 : (unreached?.title ??
-                  (restart ? ENGINE_RESTARTING : waitLine(stage, other.name))))}
+                  (restart ? restartingOn(other.name) : waitLine(stage, other.name))))}
           </span>
           {checked === null &&
             (stopped ? (
