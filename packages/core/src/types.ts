@@ -30,7 +30,7 @@ import { initialUsage, type UsageState } from "./usage.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { MachineResult, MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined, TunnelState } from "./phone-wifi.ts";
-import type { JoinedNotice, MarkedNotice } from "./paired-devices.ts";
+import type { AlreadyNotice, JoinedNotice, MarkedNotice } from "./paired-devices.ts";
 import type { EngineWork } from "./move-bots.ts";
 import type { ComputerAsks } from "./computer-asks.ts";
 import type { Joining, JoinWait } from "./joining.ts";
@@ -2351,6 +2351,8 @@ export type ClawtrateState = {
   deviceMarked?: MarkedNotice;
   /** A press paired anew with that computer's engine, as its key was another: said once. */
   newEngine?: { id: string; name: string };
+  /** The computer in use was added just now, with devices marked already: said once, then dismissed. */
+  markedAlready?: AlreadyNotice;
   /** Another device joined as this person: said until they close it or the device is gone. */
   deviceJoined?: JoinedNotice;
   computerUseUndo?: ComputerUseUndo;

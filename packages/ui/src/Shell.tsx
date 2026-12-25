@@ -104,7 +104,7 @@ import { leaveTaskModelRequest, setTaskModelOpener } from "./task-model-request.
 import { waitingLine, waitingMachine, workPlace } from "./bots/works-on-words.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
-import { OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
+import { MARKED_DEVICES, OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
 import { FirstRun } from "./setup/FirstRun.tsx";
 import { BringBotsOver, type View as BringView } from "./import/BringBotsOver.tsx";
 import { BringNotice } from "./import/BringParts.tsx";
@@ -1110,6 +1110,30 @@ export function Shell({
     // Once each, by its id: a name read again says nothing new.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [newEngineId]);
+  // And on a computer just added, that devices are marked there already.
+  const already =
+    dialogShown || inert || themeNotice.notice || marked !== undefined || newEngine !== undefined
+      ? undefined
+      : state.markedAlready;
+  const alreadyId = already?.id;
+  const alreadySaid = useRef<string>(undefined);
+  useEffect(() => {
+    if (already === undefined || already.id === alreadySaid.current) return;
+    alreadySaid.current = already.id;
+    const { gatewayId } = state.connection;
+    themeNotice.tell({
+      text: OWN_MARK_WORDS.already(already.count, already.computer),
+      tone: "info",
+      stays: true,
+      action: {
+        label: OWN_MARK_WORDS.seeAlready(already.count),
+        onSelect: () => onOpenSettings("gateway", false, MARKED_DEVICES),
+      },
+      ...(gatewayId !== null && { on: gatewayId }),
+    });
+    void bridge.send({ type: "dismissDeviceMarked", id: already.id });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alreadyId]);
   // The same for the bots others deleted.
   useDeletedNotice(
     !dialogShown &&
@@ -1117,7 +1141,8 @@ export function Shell({
       !themeNotice.notice &&
       saying === undefined &&
       marked === undefined &&
-      newEngine === undefined,
+      newEngine === undefined &&
+      already === undefined,
     themeNotice.tell,
   );
   const mac = isMac();

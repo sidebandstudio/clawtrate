@@ -2420,6 +2420,11 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     computer: NAME,
     app: FLAG,
   }),
+  markedAlready: object<NonNullable<ClawtrateState["markedAlready"]>>()({
+    id: ID,
+    computer: NAME,
+    count: NUMBER,
+  }),
   deviceJoined: object<NonNullable<ClawtrateState["deviceJoined"]>>()({
     id: ID,
     name: NAME,
