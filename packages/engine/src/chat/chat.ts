@@ -69,6 +69,8 @@ const OPEN = "state <> 'settled' AND state <> 'claimed'";
 const LINE = "chat:line:";
 /** The id of the command that ends a message because its link changed, by its number. */
 const CHANGED = "chat:changed:";
+/** What `chat_offers` has as the line of a press that settled a card: the button's own name. */
+const PRESS = "line IN ('post', 'dont')";
 
 /** One place at a service and the one person heard there, each by the service's stable id. */
 export interface ChatPlace {
@@ -164,6 +166,7 @@ export interface ChatMessage extends ChatPlace {
 
 export interface ChatReply extends ChatPlace {
   linkId: string;
+  /** The message it answers, or the press on Post it goes by. */
   eventId: string;
   taskId: string;
   text: string;
@@ -1168,11 +1171,25 @@ export class Chat {
    * The linked person pressed Post or Don't post on the card only they were shown, in the place
    * itself. `card` is the digest: this one answer, in these words, for this thread. False when it
    * settled nothing, as when Clawtrate was first. An answer they asked to read first has no card
-   * there, and is sent from Clawtrate alone.
+   * there, and is sent from Clawtrate alone. `eventId` is the press's own: the same one again is
+   * taken once.
    */
-  press(place: ChatPlace, linkId: string, card: string, post: boolean): boolean {
+  press(place: ChatPlace, linkId: string, card: string, post: boolean, eventId: string): boolean {
     const link = this.#linkOf(linkId);
     if (link === undefined || !linked(link, place)) return false;
+    const had = this.#db
+      .prepare(
+        `SELECT seq, outcome FROM chat_events JOIN chat_offers o USING (seq)
+         WHERE o.card = ? AND o.link_id = ? AND ${PRESS}`,
+      )
+      .get(eventId, linkId);
+    // The service hands one over again as nothing of it arrived. What it made of its card goes again
+    // too, and an engine that stopped meanwhile left the post undone.
+    if (had?.outcome === "failed" || had?.outcome === "uncertain") this.#unpress(linkId, eventId);
+    else if (had !== undefined) {
+      this.#db.prepare("UPDATE chat_cards SET gone = 0 WHERE seq = ?").run(Number(had.seq));
+      return true;
+    }
     const row = this.#db
       .prepare(
         "SELECT seq FROM chat_events WHERE link_id = ? AND answer_digest = ? AND state = 'asking'",
@@ -1181,10 +1198,62 @@ export class Chat {
     const seq = Number(row?.seq);
     if (row === undefined || this.#live(seq)?.place.audience !== "shared") return false;
     // The claim is made before this returns; what becomes of the post is written when it is known.
-    if (post) void this.#deliver(seq, { pressed: card }).catch(() => {});
-    else this.#end(seq);
+    if (post) void this.#deliver(seq, { pressed: card, eventId }).catch(() => {});
+    else
+      transaction(this.#db, () => {
+        this.#press(seq, eventId, "dont");
+        this.#settle(seq, "ended");
+      });
     const { state } = this.#db.prepare("SELECT state FROM chat_events WHERE seq = ?").get(seq)!;
     return state !== "asking";
+  }
+
+  /** The press an answer was settled by, or is going out by. */
+  pressed(seq: number): string | undefined {
+    const row = this.#db
+      .prepare(`SELECT card FROM chat_offers WHERE seq = ? AND ${PRESS}`)
+      .get(seq);
+    return row && String(row.card);
+  }
+
+  /** The press that counts for an answer now. None: its person went by Clawtrate. */
+  #press(seq: number, eventId?: string, line: "post" | "dont" = "post"): void {
+    this.#db.prepare(`DELETE FROM chat_offers WHERE seq = ? AND ${PRESS}`).run(seq);
+    if (eventId === undefined) return;
+    this.#db
+      .prepare(
+        `INSERT INTO chat_offers (card, link_id, thread_id, seq, line, used, at)
+         SELECT ?, link_id, ifnull(thread_id, ''), seq, ?, 1, ? FROM chat_events WHERE seq = ?`,
+      )
+      .run(eventId, line, this.#options.clock.now(), seq);
+  }
+
+  /**
+   * The service took nothing that came of this press: its person was told that it won't run or said
+   * no after it, either side started again meanwhile, or it was handed over again, as nothing of it
+   * had arrived. Its answer waits for them again, with the card they pressed. False when it is no
+   * press that counts.
+   */
+  #unpress(linkId: string, eventId: string): boolean {
+    return transaction(this.#db, () => {
+      const row = this.#db
+        .prepare(
+          `DELETE FROM chat_offers WHERE card = ? AND link_id = ? AND ${PRESS} RETURNING seq, line`,
+        )
+        .get(eventId, linkId);
+      if (row === undefined) return false;
+      const seq = Number(row.seq);
+      const { changes } = this.#db
+        .prepare(
+          `UPDATE chat_events SET state = 'asking', outcome = NULL WHERE seq = ?
+             AND (state = 'claimed' OR outcome IN ('failed', 'uncertain', ?))`,
+        )
+        .run(seq, row.line === "dont" ? "ended" : "failed");
+      if (changes === 0) return true;
+      this.#db.prepare("DELETE FROM chat_posts WHERE seq = ?").run(seq);
+      this.#db.prepare("UPDATE chat_cards SET gone = 0 WHERE seq = ?").run(seq);
+      return true;
+    });
   }
 
   /**
@@ -1253,9 +1322,11 @@ export class Chat {
 
   /**
    * The person was told that this message won't run, as the engine's word came too late. One that
-   * waited for Start and that they started goes on, and is given back.
+   * waited for Start and that they started goes on, and is given back. Of a press on Post or Don't
+   * post nothing is left.
    */
   late(linkId: string, eventId: string): number | undefined {
+    if (this.#unpress(linkId, eventId)) return undefined;
     const row = this.#db
       .prepare(
         `SELECT seq, received_at - provider_at > ? AND (state <> 'waiting' OR begun = 1) AS started
@@ -1655,14 +1726,16 @@ export class Chat {
 
   /**
    * Takes the one claim an event has and hands its reply over. The last check, the claim and the
-   * hand-over are one synchronous step. A claim is never given back, so nothing is posted twice:
-   * with no `digest` or press, `from` asks again for what `post` knows surely didn't go.
+   * hand-over are one synchronous step. A claim is given back only with a press of which the service
+   * took nothing (`#unpress`), so nothing is posted twice: with no `digest` or press, `from` asks
+   * again for what `post` knows surely didn't go.
    */
   async #deliver(
     seq: number,
-    approval?: { from: From; digest?: string } | { pressed: string },
+    approval?: { from: From; digest?: string } | { pressed: string; eventId: string },
   ): Promise<ChatOutcome | undefined> {
     const db = this.#db;
+    const press = approval && "pressed" in approval ? approval.eventId : undefined;
     const retried = approval !== undefined && "from" in approval && approval.digest === undefined;
     const claimed = transaction(db, () => {
       const where = "e.state = 'settled' AND e.outcome = 'failed'";
@@ -1686,12 +1759,13 @@ export class Chat {
       const asks = place.audience === "shared" || digest !== null;
       if (asks && (named !== current || (first && current !== digest))) return undefined;
       db.prepare("UPDATE chat_events SET state = 'claimed', outcome = NULL WHERE seq = ?").run(seq);
+      this.#press(seq, press);
       const { eventId, messageId } = live;
       const { taskId } = this.#state.message(messageId)!;
       const reply: ChatReply = {
         ...place,
         linkId: link.id,
-        eventId,
+        eventId: press ?? eventId,
         taskId,
         ...answer,
         previews: false,
@@ -1706,6 +1780,8 @@ export class Chat {
     const sent = await this.#posted(claimed.reply, seq);
     // Closing: it stays claimed, and the next process asks what became of it (`left`).
     if (this.#stop.signal.aborted) return undefined;
+    // Its press came too late. What the answer waits for now, or goes out by, isn't this one's.
+    if (this.pressed(seq) !== press) return undefined;
     const outcome =
       sent === true ? "posted" : sent === false ? "failed" : sent === "ended" ? sent : "uncertain";
     this.#posting(seq, outcome);

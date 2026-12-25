@@ -236,6 +236,51 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("ssh-page"));
       });
 
+      if (theme === "dark") {
+        /** As a press just connected to another Clawtrate on homelab than the one known. */
+        const another = async (page: Page) => {
+          await page.evaluate(() => {
+            const { clawtrateFixture } = window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              };
+            };
+            clawtrateFixture.setState((state) => ({
+              ...state,
+              newEngine: { id: "engine-1", name: "homelab" },
+            }));
+          });
+          const notice = page.getByTestId("rail-notice");
+          await expect(notice).toContainText(
+            "Clawtrate on homelab isn't the one this Mac knew, so its bots and chats may be different.",
+          );
+          return notice;
+        };
+
+        test("#5462: a computer whose Clawtrate has changed is said on its page until it is dismissed", async ({
+          page,
+        }) => {
+          const settings = await open(page, theme, onBox());
+          await machinePage(page, settings, "ssh");
+          const notice = await another(page);
+          await picture(page, name("new-engine"));
+          await notice.getByRole("button", { name: "Dismiss notice" }).click();
+          await expect(notice).toHaveCount(0);
+        });
+
+        test("#5462: a computer whose Clawtrate has changed is said beside the chat", async ({
+          page,
+        }) => {
+          await openFixture(
+            page,
+            `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected`,
+            theme,
+          );
+          await another(page);
+          await picture(page, name("new-engine-chat"));
+        });
+      }
+
       /** The SSH machine's page with its phone's code asked for, answered with `phone`. */
       const phonePage = async (page: Page, phone: unknown, joins = false) => {
         const settings = await open(page, theme, onBox(), null, phone, joins);

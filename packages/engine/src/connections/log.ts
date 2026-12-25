@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { readMeta, writeMeta } from "../schema.ts";
+import { dayOf } from "../turns/run-limit.ts";
 import type { Reader } from "../types.ts";
 import type {
   BotAccess,
@@ -156,6 +158,27 @@ export function beginAccess(
       id,
     );
   };
+}
+
+/** At most this many calendar reads go to Google in a day for one account, for all its bots. */
+export const MAX_CALENDAR_READS = 100;
+
+/** The day Google counts by, wherever this computer is: from midnight Pacific time to the next. */
+export const googleDay = (at: number) => dayOf(at, "America/Los_Angeles");
+
+/**
+ * Counts a calendar read about to go to Google, whatever comes back; false, with nothing counted,
+ * once the account has had the day's. Kept apart from the log, which is trimmed and doesn't say
+ * whether a failed read ever went.
+ */
+export function countCalendarRead(db: DatabaseSync, connectionId: string): boolean {
+  const key = `calendar_reads:${connectionId}`;
+  const { from } = googleDay(Date.now());
+  const [day, count] = JSON.parse(readMeta(db, key) ?? "[0,0]") as [number, number];
+  const before = day === from ? count : 0;
+  if (before >= MAX_CALENDAR_READS) return false;
+  writeMeta(db, key, JSON.stringify([from, before + 1]));
+  return true;
 }
 
 /** A press on Send that was refused: whose email and card it was, and who pressed. */
