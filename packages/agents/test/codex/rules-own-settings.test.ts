@@ -53,9 +53,11 @@ describe("#4320: a bot on Codex with rules runs with the person's own Codex sett
   it("#5080: while a bot asks first, its session runs with the person's own Codex settings too", () => {
     for (const rules of [undefined, { deny: ["mcp__clawtrate"] }, { deny: ["web"] }]) {
       const input = { ...base, permissionMode: "ask" as const, ...(rules && { rules }) };
-      expect(folderSettings(codexLaunch(input, "codex").args)).toEqual(setAside("/bots/ada"));
+      expect(folderSettings(codexLaunch(input, { path: "codex" }).args)).toEqual(
+        setAside("/bots/ada"),
+      );
     }
-    const full = codexLaunch({ ...base, permissionMode: "full-access" }, "codex");
+    const full = codexLaunch({ ...base, permissionMode: "full-access" }, { path: "codex" });
     expect(folderSettings(full.args)).toEqual([]);
   });
 
