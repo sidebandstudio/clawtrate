@@ -40,8 +40,9 @@ import {
   statOf,
   unitText,
 } from "./mac-unit.ts";
+import { CLOSED_MS } from "./record-switch.ts";
 import { Refusal, type RefusalReason } from "./refusal.ts";
-import { defaultServeHome } from "./serve.ts";
+import { closedLine, defaultServeHome } from "./serve.ts";
 import { shellWord } from "./shell-word.ts";
 import { PORT_TAKEN_EXIT, PortTakenError } from "./start.ts";
 
@@ -787,11 +788,11 @@ const lingerJson = (user: string, lingering: Lingering) => ({
 /** One JSON object, on its own line. */
 const jsonLine = (value: object): string => `${JSON.stringify(value)}\n`;
 
-/** The version the engine on `home` runs, or why it could not be learned. */
+/** The version the engine on `home` runs, or why it could not be learned; `held`: by its service. */
 async function runningVersion(
   options: ServiceOptions,
   home: string,
-): Promise<{ version: string; unknown?: never } | { version?: never; unknown: RefusalReason }> {
+): Promise<{ version?: string; unknown?: RefusalReason; held?: boolean }> {
   let answer: ControlAnswer;
   try {
     answer = await options.ask(home);
@@ -800,8 +801,13 @@ async function runningVersion(
     return { unknown: error instanceof NoEngineError ? "no-engine" : "failed" };
   }
   if (answer.ok && typeof answer.version === "string") return { version: answer.version };
+  if (isHeld(answer) && answer.service === true) return { held: true };
   return { unknown: !answer.ok && answer.reason === "busy" ? "busy" : "failed" };
 }
+
+/** Whether the answer is an engine's that stays closed to apps until it is started again (`HeldStart`). */
+const isHeld = (answer: ControlAnswer | undefined): answer is ControlAnswer & { ok: false } =>
+  answer?.ok === false && answer.reason === "held";
 
 /** Whether an engine answers on `home`'s control socket. */
 const answering = (options: ServiceOptions, home: string): Promise<ControlAnswer | undefined> =>
@@ -935,8 +941,8 @@ async function install(
   if (found.kind === "other") throw leftAlone(system, found.what);
   const ask = () => answering(options, home);
   const stateNow = async () => system.stateOf(await starter(system.state));
-  const finish = (first: string): Promise<void> =>
-    finishInstall(options, system, { home, homeFlag, json }, first, notCarried);
+  const finish = (first: string, retried = false): Promise<void> =>
+    finishInstall(options, system, { home, homeFlag, json }, first, notCarried, retried);
   if (found.kind === "ours" && found.text === text) {
     // The same unit: started when the system has not loaded it or it is not running. One whose
     // runs end on a taken port, its engine not answering, is started afresh and watched below.
@@ -946,6 +952,15 @@ async function install(
     // The same unit after an update: the engine it runs is of another version, so it is started
     // again, once, on this one.
     const older = state === "running" ? await runningVersion(options, home) : undefined;
+    // Its service's engine stays closed until a restart, which tries again. Nothing is asked in
+    // between, and a start still under way says so instead (`settling`): it is left to finish.
+    if (older?.held === true) {
+      await runAll(starter, system, system.restart, options.stopWaitMs);
+      return finish(
+        `The engine was staying closed to apps, so its service in ${system.file} is started again.`,
+        true,
+      );
+    }
     if (older?.version !== undefined && older.version !== options.version) {
       await runAll(starter, system, system.restart, options.stopWaitMs);
       return finish(
@@ -1065,14 +1080,17 @@ function loggedTakenPort(home: string): number | undefined {
 
 /**
  * Watches the service just started, for at most `watchMs`: the port its engine said was taken
- * when a run of it ended with `PORT_TAKEN_EXIT`, with the system's last answer to `state`.
+ * when a run of it ended with `PORT_TAKEN_EXIT`, with the system's last answer to `state`, and the
+ * engine's own. One `retried` is waited for past its time closed (`CLOSED_MS`), to say whether it
+ * opened.
  */
 async function watchStart(
   options: ServiceOptions,
   system: System,
   home: string,
-): Promise<{ taken: number | undefined; said: ServiceRun }> {
-  const until = Date.now() + (options.watchMs ?? PORT_WATCH_MS);
+  retried: boolean,
+): Promise<{ taken: number | undefined; said: ServiceRun; answer?: ControlAnswer | undefined }> {
+  const until = Date.now() + (options.watchMs ?? PORT_WATCH_MS + (retried ? CLOSED_MS : 0));
   for (;;) {
     // Each look is held to the watch's time left (a second at least), so a stalled system program
     // can't hold the install long past it.
@@ -1080,9 +1098,10 @@ async function watchStart(
     const ended = system.ended(said);
     if (ended === PORT_TAKEN_EXIT) return { taken: loggedTakenPort(home), said };
     const left = until - Date.now();
-    if (ended !== undefined || left <= 0 || (await answering(options, home)) !== undefined) {
-      return { taken: undefined, said };
-    }
+    const over = ended !== undefined || left <= 0;
+    const answer = over && !retried ? undefined : await answering(options, home);
+    const undecided = retried && answer?.ok === false && !isHeld(answer);
+    if (over || (answer !== undefined && !undecided)) return { taken: undefined, said, answer };
     await sleep(Math.min(PORT_WATCH_STEP_MS, left));
   }
 }
@@ -1093,8 +1112,9 @@ async function finishInstall(
   { home, homeFlag, json }: Omit<InstallHome, "moves">,
   first: string,
   notCarried: { notCarried?: string[] },
+  retried: boolean,
 ): Promise<void> {
-  const { taken } = await watchStart(options, system, home);
+  const { taken, answer } = await watchStart(options, system, home, retried);
   if (taken !== undefined) {
     options.stdout.write(
       json
@@ -1119,17 +1139,21 @@ async function finishInstall(
         installed: true,
         running,
         unit: system.file,
+        ...(isHeld(answer) && { held: { why: answer.why } }),
         ...(lingering !== undefined && lingerJson(options.user, lingering)),
         ...notCarried,
       }),
     );
     return;
   }
-  const lines = [
-    first,
-    `The engine is starting in ${home}; its log is ${join(home, SERVICE_LOG)}.`,
-    `To let a device in, run: ${options.program ?? PROGRAM_NAME} pair${homeFlag}`,
-  ];
+  const typed = options.program ?? PROGRAM_NAME;
+  const starting = `The engine is starting in ${home}; its log is ${join(home, SERVICE_LOG)}.`;
+  const pair = `To let a device in, run: ${typed} pair${homeFlag}`;
+  const lines = [first];
+  if (!retried) lines.push(starting, pair);
+  else if (answer?.ok === true) lines.push("It is open to apps now.", pair);
+  else if (isHeld(answer)) lines.push(closedLine(answer, typed).trimEnd());
+  else lines.push(starting, `To see whether it opened, run: ${typed} status${homeFlag}`);
   if (lingering === undefined) lines.push("It runs while you are logged in on this Mac.");
   else lines.push(lingerLine(options.user, lingering));
   options.stdout.write(`${lines.join("\n")}\n`);
