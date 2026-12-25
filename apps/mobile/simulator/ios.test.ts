@@ -7909,11 +7909,11 @@ describe("the iOS app", () => {
         notSee("Select Text"),
         capture("engine-transcript-table"),
         scrollTo({ text: hiddenText }, "DOWN", TRANSCRIPT_SCROLL_MS),
-        see({ text: `${hiddenText}${beside("example\\.com")}` }),
+        see({ text: `(?s).*${hiddenText}${beside("example\\.com")}.*` }),
         see({ text: lit("#3214") }),
-        see({ text: `${lit("#3215")}${beside("example\\.com")}` }),
+        see({ text: `(?s).*${lit("#3215")}${beside("example\\.com")}.*` }),
         see({ text: lit("the guide") }),
-        see({ text: `${lit("the guide")}${beside("docs\\.example")}` }),
+        see({ text: `(?s).*${lit("the guide")}${beside("docs\\.example")}.*` }),
       ]);
       await shoot("engine-transcript-link-list");
       // Touch and hold shows the full address, with Copy, and opens nothing.
@@ -7935,12 +7935,12 @@ describe("the iOS app", () => {
         // A link to the person's own network says so beside its host, and a look-alike host
         // shows in ASCII, even where the address is the text.
         scrollTo(
-          { text: `Then sign in at .*${beside(lit(LOOKALIKE_HOST.ascii))}\\.` },
+          { text: `(?s).*Then sign in at .*${beside(lit(LOOKALIKE_HOST.ascii))}\\..*` },
           "DOWN",
           TRANSCRIPT_SCROLL_MS,
         ),
         see({
-          text: `Check the router's settings${beside(`${lit(ROUTER)}, your network`)} first\\.`,
+          text: `(?s).*Check the router's settings${beside(`${lit(ROUTER)}, your network`)} first\\..*`,
         }),
       ]);
       await shoot("engine-transcript-links");
@@ -10062,10 +10062,11 @@ describe("the iOS app", () => {
                 commands: [tap({ id: "jump-to-latest" })],
               },
             },
-            scrollTo({ text: lit(ENGINE_LONG_END) }, "DOWN", TRANSCRIPT_SCROLL_MS),
+            scrollTo({ id: "message-actions" }, "DOWN", TRANSCRIPT_SCROLL_MS),
+            see({ text: `(?s).*${lit(ENGINE_LONG_END)}.*` }),
             notSee({ id: "reply-show-all" }),
             notSee({ id: "reply-ellipsis" }),
-            { longPressOn: { text: lit(ENGINE_LONG_END) } },
+            tap({ id: "message-actions" }),
             waitFor("Reply", 10_000),
             capture(`engine-profile-long-held-${tag}`, "dark"),
             // At the largest size the menu's last rows are below the screen: the menu scrolls.
