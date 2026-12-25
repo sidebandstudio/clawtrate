@@ -770,6 +770,8 @@ GitHub requires one result, `check`, so a pull request can skip work without wai
 
 The [merge queue](https://github.com/sidebandstudio/clawtrate/queue/main) tests each change with the latest `main` and any entries ahead of it. Requiring authors to update their branches after every merge used to restart passing checks across the open pull requests. The queue keeps that work on the combined commit.
 
+GitHub runs only a few Mac jobs at a time for the whole repository, so pull requests give way to the queue. A pull request has Mac jobs of its own, `macos-pr` and `macos-package-pr`, with the steps of `macos` and `macos-package`. They start once lint, types and unit tests have passed, and pull requests hold at most three Macs at a time, in three waiting lines picked by the last digit of the number. The packaged first run and the two proofs stand in the same lines. The queue, `main`, releases and runs by hand never wait in them. A separate job is needed because GitHub has one `needs` for every event, and the queue would wait too.
+
 A push to `main` can reuse full suites the queue passed on that same commit. The [verification step](../.github/scripts/queue-checks.ts) checks the commit, parent and job results. Missing evidence means running the jobs again. Daily runs cover every platform together. [Testing](development/testing.md) explains the local commands, the separate workflows and what runs after a merge.
 
 The [first-run workflow](../.github/workflows/first-run.yml) starts the packaged Mac app on a fresh runner. The [site workflow](../.github/workflows/site.yml) publishes the website and the beta feed from `main`. Only its deploy job can write to Pages. Release builds stay on the maintainer's Mac.
