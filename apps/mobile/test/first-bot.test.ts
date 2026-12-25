@@ -21,6 +21,7 @@ import { useFirstBot } from "../src/presentation/first-bot.ts";
 import { randomLook } from "../src/presentation/new-bot.ts";
 import { createSetupAsks } from "../src/setup-asks.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
+import { creates, engineCreates } from "./fixtures/engine-creates.ts";
 import { plainBot } from "./fixtures/plain-state.ts";
 
 vi.mock("react-native", async () => ({
@@ -330,6 +331,30 @@ it.each([["juniper"], [undefined]])(
     expect(p.send.mock.calls.filter(([cmd]) => cmd.type === "sendSetupMessage")).toHaveLength(1);
   },
 );
+
+it("#1430: Send pressed again after a lost answer goes under the same id and opens the bot made", async () => {
+  const p = await phone();
+  p.send.mockImplementation(engineCreates(p.send.getMockImplementation()!));
+  await p.submit();
+  expect(p.flow.first?.note).toBe("Could not create the bot. Please try again.");
+  await p.submit();
+  const [first, again] = creates(p.send);
+  expect(first!.commandId).toEqual(expect.any(String));
+  expect(again!.commandId).toBe(first!.commandId);
+  expect(p.read().bots.map((bot) => bot.name)).toEqual(["Juniper"]);
+  expect(p.ask()).toMatchObject({ state: "send", firstMessage: text });
+});
+
+it("#1430: in first setup a Send after the form changed is a new Create, under a new id", async () => {
+  const p = await phone();
+  p.send.mockImplementation(engineCreates(p.send.getMockImplementation()!));
+  await p.submit();
+  await act(async () => p.host("first-bot-name").props.onChangeText("Pip"));
+  await p.submit();
+  const [first, other] = creates(p.send);
+  expect(other).toMatchObject({ name: "Pip", commandId: expect.any(String) });
+  expect(other!.commandId).not.toBe(first!.commandId);
+});
 
 it("F-005: a bot with the same name but a different reserved ID cannot take the message", async () => {
   const p = await phone();

@@ -322,6 +322,15 @@
   flex: 1;
 }
 
+/* Other ways, under a step's button: its words level with the step's. */
+.b-disclosure.fr-other {
+  margin: 8px 0 0 -6px;
+}
+
+.fr-other > .b-disclosure-body {
+  padding-left: 6px;
+}
+
 .fr-code {
   display: flex;
   align-items: center;

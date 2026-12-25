@@ -18,6 +18,7 @@ import { existsSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { checkAskFirst, checkRules } from "@clawtrate/agents";
+import { botMovedLine } from "./bots/ask-words.ts";
 import { BOT_FOLDER } from "./bots/bot.ts";
 import { BotError, hashText, isDeviceName, isOwnName, PLAIN_NAME } from "./bots/files.ts";
 import {
@@ -106,7 +107,7 @@ export const skillAside = (name: string): string =>
 export const skillWaits = (name: string): string =>
   `That bot's own skill named ${name} is still in its archive. If the bot has a newer skill named ${name}, rename or remove that one. Then send the bot a message, and move it.`;
 export const UNREADABLE = "Some of that bot couldn't be read, so it can't move.";
-/** The app shows this much of a sentence (`MAX_MOVE_REASON_CHARS` in the core). */
+/** A sentence is at most this long, so the app shows it whole (`MAX_MOVE_REASON_CHARS` in the core). */
 const SENTENCE_CHARS = 500;
 /** A file's name in a sentence is at most this long, and shorter beside a bot's long name. */
 const NAME_IN_WORDS_CHARS = 100;
@@ -847,6 +848,41 @@ export function ownBots(options: {
 
 export type Ask = (body: Payload) => Promise<unknown>;
 
+/** One bot as it goes to its home, told as in `moveOut`; refused before anything of it goes. */
+export function leavingFor(
+  own: OwnBots,
+  parent: string,
+  joinKey: string,
+  from: string,
+  weekLimits = false,
+  askFirst = false,
+  limits: readonly unknown[] = [],
+  names?: DiskNames,
+): Leaving {
+  own.bringBack(from, parent);
+  const leaving = own.read(from, names);
+  if (typeof leaving === "string") throw new MoveRefused(leaving);
+  // Only the engine it was dropped for holds what came of it: another would take it as removed.
+  if (leaving.dropped && leaving.joinKey !== null && leaving.joinKey !== joinKey)
+    throw new OtherJoin(leaving.joinKey ? MOVE_OTHER_JOIN : MOVE_UNKNOWN_JOIN);
+  // Refused before anything goes: the person updates that engine. Only one whose weekly limit
+  // alone keeps it here is told that removing the limit helps too.
+  if (!leaving.dropped) {
+    const missing = MOVED_LIMITS.filter(
+      (limit) => isLimited(leaving, limit) && !limits.includes(limit),
+    );
+    if (leaving.bot.askFirst !== undefined && !askFirst) throw new MoveRefused(MOVE_NO_ASK_FIRST);
+    if (missing.some((limit) => limit !== "weekLimit")) throw new MoveRefused(MOVE_NO_LIMITS);
+    if (leaving.weekLimited && !weekLimits) throw new MoveRefused(MOVE_NO_WEEK_LIMIT);
+    if (missing.length > 0) throw new MoveRefused(MOVE_NO_LIMITS);
+  }
+  // A folder renames only within its disk: refused before anything goes.
+  if (leaving.folder !== undefined && statSync(leaving.folder).dev !== statSync(parent).dev) {
+    throw new MoveRefused(OTHER_DISK);
+  }
+  return leaving;
+}
+
 /**
  * The machine's side of a move, for each bot in turn: its parts to the home, each confirmed before
  * the next; its drop here; then its arrival there. `parent` is the folder `work` runs the home's
@@ -873,27 +909,7 @@ export async function moveOut(
     compareVersions(homeVersion, "0.2.190") < 0;
   const moved: Moved[] = [];
   for (const from of botIds) {
-    own.bringBack(from, parent);
-    const leaving = own.read(from, names);
-    if (typeof leaving === "string") throw new MoveRefused(leaving);
-    // Only the engine it was dropped for holds what came of it: another would take it as removed.
-    if (leaving.dropped && leaving.joinKey !== null && leaving.joinKey !== joinKey)
-      throw new OtherJoin(leaving.joinKey ? MOVE_OTHER_JOIN : MOVE_UNKNOWN_JOIN);
-    // Refused before anything goes: the person updates that engine. Only one whose weekly limit
-    // alone keeps it here is told that removing the limit helps too.
-    if (!leaving.dropped) {
-      const missing = MOVED_LIMITS.filter(
-        (limit) => isLimited(leaving, limit) && !limits.includes(limit),
-      );
-      if (leaving.bot.askFirst !== undefined && !askFirst) throw new MoveRefused(MOVE_NO_ASK_FIRST);
-      if (missing.some((limit) => limit !== "weekLimit")) throw new MoveRefused(MOVE_NO_LIMITS);
-      if (leaving.weekLimited && !weekLimits) throw new MoveRefused(MOVE_NO_WEEK_LIMIT);
-      if (missing.length > 0) throw new MoveRefused(MOVE_NO_LIMITS);
-    }
-    // A folder renames only within its disk: refused before anything goes.
-    if (leaving.folder !== undefined && statSync(leaving.folder).dev !== statSync(parent).dev) {
-      throw new MoveRefused(OTHER_DISK);
-    }
+    const leaving = leavingFor(own, parent, joinKey, from, weekLimits, askFirst, limits, names);
     const key = { from, born: leaving.born };
     const { bot, tasks, dropped } = leaving;
     // Earlier builds kept no join. Ask for the landing by source without giving this home the bot's settings.
@@ -1340,6 +1356,7 @@ export function moveLander(options: {
             commit("checkin.enable", { checkInId: made.id });
           }
         }
+        commit("move.said", { botId: row.id, from: machineName?.(machineId) });
         return said;
       }
     }
@@ -1380,6 +1397,26 @@ export const MOVE_DECIDERS: Record<string, Decider> = {
       return { refused: MOVE_NOT_TAKEN };
     }
     return { events: [{ kind: "bot.arrived", payload: { botId, machineId } }], effects: [] };
+  },
+
+  /** Said once in its main chat, as the bot stands with its routines turned on again. */
+  "move.said"(state, command, newId) {
+    const { botId, from } = command.payload;
+    const row = state.bot(String(botId));
+    const main = row && state.mainTask(row.id);
+    if (row === undefined || main === undefined) return { events: [], effects: [] };
+    const shown = {
+      ...(typeof from === "string" && { from }),
+      permissions: row.permissions,
+      ...((row.rules !== null || row.askFirst.length > 0) && { rules: true as const }),
+      routines: state.checkInsOn(row.id),
+    };
+    const text = botMovedLine(row.name, shown);
+    const kind = "bot-moved";
+    return {
+      events: [line(state, main.id, text, newId, { kind, botId: row.id, ...shown })],
+      effects: [],
+    };
   },
 
   /**

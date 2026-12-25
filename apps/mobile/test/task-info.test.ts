@@ -449,6 +449,22 @@ describe("Task details", () => {
     expect(texts(renderer).some((text) => /Checked|Checking/.test(text))).toBe(false);
   });
 
+  it("#1488: with files handed over and none in the workspace, Files doesn't say No files yet", async () => {
+    const handed = {
+      items: [
+        {
+          id: "reply",
+          timestamp: 1,
+          files: [{ artifactId: "map", name: "Map.pdf", mimeType: "application/pdf", size: 3 }],
+        },
+      ],
+      runs: [],
+    };
+    const renderer = await draw(TASK, listed([]), false, state, handed);
+    expect(byId(renderer, "task-handed-over-files")).toHaveLength(1);
+    expect(texts(renderer)).not.toContain("No files yet");
+  });
+
   it("F-448: with no files and the connection gone, still says when the list was last checked, with no sort or Refresh (#2432)", async () => {
     const renderer = await draw(TASK, listed([]), false);
     await renderer.redraw({

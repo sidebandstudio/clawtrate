@@ -11,6 +11,7 @@ import {
 } from "@clawtrate/core";
 import { clockTime, computerLabel, daysAgo, machineName, stampTime } from "../format.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
+import { tooOldLine } from "./rule-words.ts";
 import { RUNS_ON_WORDS, signedOut, subscriptionGroups, subscriptionName } from "./runs-on-words.ts";
 import { engineState, ENGINE_AGENT_NAMES } from "./words.ts";
 
@@ -33,6 +34,9 @@ export const WORKS_ON_WORDS = {
   nothingSignedIn: (machine: string) => `Nothing is signed in on ${machine} yet.`,
   /** A machine linked that has said nothing of its sign-ins, as one on an older build. */
   notReported: (machine: string) => `${machine} hasn't said what is signed in there`,
+  /** Under a bot's model menu while its machine's models aren't known: `here` is whose are shown. */
+  noModels: (machine: string, here: string) =>
+    `${machine}'s models aren't known here yet. These are ${here}'s.`,
   notConnected: (machine: string) => `${machine} isn't connected`,
   seen: (when: string) => `last seen ${when}`,
   movedNote: (bot: string, machine: string) => `${bot} works on ${machine} from its next task`,
@@ -203,7 +207,7 @@ export function moveSheet({
   picked,
   nameOf = subscriptionName,
 }: {
-  bot: Pick<Bot, "id" | "name" | "worksOn" | "needsSubscription">;
+  bot: Pick<Bot, "id" | "name" | "worksOn" | "needsSubscription" | "askFirst" | "rules">;
   to: string | null;
   machines: readonly WorkMachine[];
   accounts: Pick<AccountsState, "accounts" | "bindings">;
@@ -247,6 +251,9 @@ export function moveSheet({
       : null;
   const chosen =
     kept?.account ?? (pick === null && choices.length === 1 ? choices[0]!.account : null);
+  // What is signed in there is chosen, and Clawtrate there can't ask about the bot's list yet.
+  const there = target?.agents?.find((each) => `${each.agent}:${each.agent}` === chosen);
+  const tooOld = there?.tooOldToAsk ? tooOldLine(bot, there.tooOldToAsk, name) : null;
   const notReported = target?.connected === true && target.agents === undefined;
   const states =
     away !== null
@@ -254,9 +261,7 @@ export function moveSheet({
       : notReported
         ? [WORKS_ON_WORDS.notReported(name)]
         : choices.length > 0
-          ? gone === null
-            ? []
-            : [gone]
+          ? [gone, tooOld].filter((line) => line !== null)
           : target?.agents?.length
             ? target.agents.map(({ agent }) => WORKS_ON_WORDS.notSignedIn(agentWord(agent), name))
             : [WORKS_ON_WORDS.nothingSignedIn(name)];
@@ -268,7 +273,7 @@ export function moveSheet({
     chosen,
     states,
     away,
-    canMove: chosen !== null && chosen !== current && connection.canManage,
+    canMove: chosen !== null && chosen !== current && tooOld === null && connection.canManage,
     title: same ? RUNS_ON_WORDS.sheetTitle(bot.name) : WORKS_ON_WORDS.moveTitle(bot.name, name),
     lead: same
       ? WORKS_ON_WORDS.runsOnLead(bot.name)

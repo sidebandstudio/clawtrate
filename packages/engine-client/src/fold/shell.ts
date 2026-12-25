@@ -24,8 +24,10 @@ import { connectionsOf } from "./connections.ts";
 import { serviceLinksOf, serviceWaitsIn } from "./service-links.ts";
 import {
   offeredBy,
+  type BotCheckIns,
   type DeviceTunnel,
   type Shell,
+  type ShellChanges,
   type ShellAgent,
   type ShellBot,
   type ShellMachine,
@@ -48,7 +50,7 @@ const TASK_STATUS: Record<string, TaskStatus> = {
 };
 
 /** A bot as the screens draw it; `avatarUrl` its picture file as last read, null for none. */
-export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
+export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | null = null): Bot {
   return {
     id: bot.id,
     name: bot.name,
@@ -99,6 +101,7 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     ...(bot.runsADay !== undefined && { runsADay: bot.runsADay }),
     ...(bot.weekLimit !== undefined && { weekLimit: bot.weekLimit && { ...bot.weekLimit } }),
     ...(bot.usedAt !== undefined && { usedAt: bot.usedAt }),
+    ...(bot.checkIns ? { routinesOn: bot.checkIns } : {}),
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
     ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
     ...(bot.needsSubscription === true && { needsSubscription: true as const }),
@@ -285,7 +288,14 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
     ...(task.lastMessageAt === null && { noMessages: true as const }),
-    ...(task.status === "failed" && task.cutOff === true && { cutOff: true as const }),
+    ...(task.cutOff === true && { cutOff: true as const }),
+    ...(task.lastRun && {
+      lastRun: {
+        id: task.lastRun.turnId,
+        status: task.lastRun.status === "failed" ? ("failed" as const) : ("done" as const),
+        ...(task.lastRun.asks === true && { asks: true as const }),
+      },
+    }),
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
     ...(task.activityAt !== undefined &&
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
@@ -364,7 +374,11 @@ const machineOf = (
   ...(machine.agents && {
     agents: machine.agents
       .filter(({ agent }) => offers(agent))
-      .map(({ agent, state }) => ({ agent, state })),
+      .map(({ agent, state, tooOldToAsk }) => ({
+        agent,
+        state,
+        ...(tooOldToAsk && { tooOldToAsk: [...tooOldToAsk] }),
+      })),
   }),
   ...(machine.bringing === true && { bringing: true }),
   ...(typeof machine.sendsFiles === "boolean" && { sendsFiles: machine.sendsFiles }),
@@ -386,12 +400,12 @@ const importOf = (shell: Shell): EngineImport | undefined => {
 };
 
 /** A bot is shown once its folder is made, and until it is removed. */
-export const shownBots = (shell: Shell): ShellBot[] =>
+export const shownBots = (shell: Shell): Shell["bots"] =>
   shell.bots.filter((bot) => bot.status === "ready" || bot.status === "failed");
 
 export function foldShell(
   state: ClawtrateState,
-  shell: Shell,
+  shell: Shell & { changed?: ShellChanges },
   read: ReadStamp,
   pictureOf: (bot: ShellBot) => string | null = () => null,
   /** The app shows what waits from Slack and Discord (`EngineClientOptions.showsServiceWaits`). */
@@ -518,7 +532,9 @@ export function foldShell(
   const serviceLinks = serviceLinksOf(state, shell);
   const botTeams = botTeamsOf(shell);
   const sameTeams = JSON.stringify(botTeams) === JSON.stringify(state.botTeams);
+  const taskNews = shell.changed?.news;
   if (
+    taskNews === undefined &&
     serviceLinks === state.serviceLinks &&
     connections === state.connections &&
     people === state.people &&
@@ -564,6 +580,7 @@ export function foldShell(
     ...(makesNone && { cantMakeBots: true as const }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
+    ...(taskNews && { taskNews }),
     discovery: sameDiscovery ? held : discovery,
     ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
     ...((state.t3Code === true) === t3Code ? {} : { t3Code }),

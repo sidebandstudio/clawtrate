@@ -344,7 +344,10 @@ export type BridgeCommand =
    * The engine that runs in the background on this Mac (`connection.backgroundEngine`), answered by
    * the desktop host alone, each for the person's press: look at it now; connect to it again
    * (`sharing`: the button said it turns its sharing on); open Clawtrate without it; and remove it
-   * from this app while the app is open on it. `drawn`: what the screen showed when it was pressed.
+   * from this app while the app is open on it; and, only for the one in its usual folder, start it
+   * where it stopped, and update it, which goes on after the answer (`BackgroundEngine.update`).
+   * `backgroundEngineLoginItems` opens the page of System Settings where macOS lists what may run in
+   * the background. `drawn`: what the screen showed when it was pressed.
    * `backgroundEngineCheck` is a screen's own look as it opens, which only tells what it finds, and
    * `backgroundEngineCancel` ends its wait for a yes (`BackgroundEngine.join`), and answers as
    * `otherComputerCancel` does.
@@ -355,6 +358,9 @@ export type BridgeCommand =
   | { type: "backgroundEngineConnect"; drawn: BackgroundEngineDrawn; sharing: boolean }
   | { type: "backgroundEngineWithout"; drawn: BackgroundEngineDrawn }
   | { type: "backgroundEngineRemove"; drawn: BackgroundEngineDrawn }
+  | { type: "backgroundEngineStart"; drawn: BackgroundEngineDrawn }
+  | { type: "backgroundEngineUpdate"; drawn: BackgroundEngineDrawn }
+  | { type: "backgroundEngineLoginItems" }
   /**
    * A phone on the same Wi-Fi (`phone-wifi.ts`), answered by the desktop host for this computer's
    * own engine: turn its listener on the local network on and make a code for it, remove the phone
@@ -1979,6 +1985,9 @@ export type BridgeResultByType = {
   backgroundEngineConnect: BackgroundEngineAnswer;
   backgroundEngineWithout: BackgroundEngineAnswer;
   backgroundEngineRemove: BackgroundEngineAnswer;
+  backgroundEngineStart: BackgroundEngineAnswer;
+  backgroundEngineUpdate: BackgroundEngineAnswer;
+  backgroundEngineLoginItems: void;
   phoneWifiCode: PhoneWifiCode;
   phoneWifiOn: WifiOn;
   phoneAddressCode: PhoneAddressCode;
@@ -5009,12 +5018,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "backgroundEngineCheck":
     case "backgroundEngineCancel":
     case "backgroundEngineLook":
+    case "backgroundEngineLoginItems":
       return { type: command.type };
     case "backgroundEngineConnect":
       if (typeof command.sharing !== "boolean") throw new Error("Invalid sharing.");
       return { type: command.type, drawn: drawnOf(command.drawn), sharing: command.sharing };
     case "backgroundEngineWithout":
     case "backgroundEngineRemove":
+    case "backgroundEngineStart":
+    case "backgroundEngineUpdate":
       return { type: command.type, drawn: drawnOf(command.drawn) };
     case "otherComputerPhoneCode":
       if (command.retry === undefined) return { type: command.type };

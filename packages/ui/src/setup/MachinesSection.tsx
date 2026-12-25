@@ -1909,7 +1909,12 @@ export function useEngineMachines({
           foot: null,
           body: (
             <>
-              <WorkPage machine={working} home={home} onRemove={() => setRemovingWork(true)} />
+              <WorkPage
+                machine={working}
+                home={home}
+                onRemove={() => setRemovingWork(true)}
+                onClose={onClose}
+              />
               {removingWork && (
                 <WorkRemoveSheet
                   machine={working}

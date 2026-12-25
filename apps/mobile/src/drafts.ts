@@ -293,6 +293,8 @@ type Holding = {
   /** The exact sent body for matching a creation. In memory only. */
   body: string;
   taskKeys: readonly string[];
+  /** The draft's task keys when these were linked: their order if they come back. In memory only. */
+  drafted: readonly string[];
   /** The skill or command sent in front of them. */
   chip: MenuRow | null;
   /** A new task's bot, until the creation is known. */
@@ -599,8 +601,15 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     const draft = returnedDraft(now, [{ words: each.text, chip: each.chip }]);
     assign(key, draft.text);
     assignChip(key, draft.chip);
-    if (each.taskKeys.length > 0)
-      assignTasks(key, [...new Set([...each.taskKeys, ...getTaskKeys(key)])]);
+    if (each.taskKeys.length === 0) return;
+    const rank = (task: string) => {
+      const at = each.drafted.indexOf(task);
+      return at === -1 ? each.drafted.length : at;
+    };
+    assignTasks(
+      key,
+      [...new Set([...each.taskKeys, ...getTaskKeys(key)])].sort((a, b) => rank(a) - rank(b)),
+    );
   };
 
   /** Who the gateway is, and what became of each send. */
@@ -804,6 +813,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         text,
         body: bodyOf(chip, text),
         taskKeys: NO_TASKS,
+        drafted: NO_TASKS,
         chip,
         bot: bot ?? null,
         id: null,
@@ -827,6 +837,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         linked: (keys, body) => {
           if (each.ended || keys.length === 0) return;
           each.taskKeys = keys;
+          each.drafted = getTaskKeys(key);
           each.body = body;
           assignTasks(
             key,

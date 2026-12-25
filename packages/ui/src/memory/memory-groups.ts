@@ -15,6 +15,7 @@ export const profileOffLine = (bot: string) =>
   `${bot} doesn't use your profile, so About you isn't shown here.`;
 export const NOTES = "Notes";
 export const notesLine = (bot: string) => `Files ${bot} wrote for itself.`;
+export const BACK_TO_MEMORY = "Back to memory";
 export const USES_PROFILE = "Uses your profile";
 /** What a forgotten item's Undo stands beside: "Forgot “…”", cut at 60 characters. */
 export const forgotLine = (text: string) =>
@@ -107,6 +108,9 @@ export const ownNotes = (files: readonly MemoryFile[]): MemoryFile[] =>
 /** A note's name: its path in the bot's memory, with no ending and nothing that turns the line round. */
 export const noteName = (path: string): string =>
   path.replace(/^memory\/|\.md$/gi, "").replace(/\p{Bidi_Control}/gu, "");
+
+/** An open note's title: the last part of its name, "schedule" for watering/schedule. */
+export const noteTitle = (path: string): string => noteName(path).split("/").at(-1)!;
 
 /** A note's day in the list, with its year when that is another one. */
 export const noteTime = (at: number, now = Date.now()): string =>

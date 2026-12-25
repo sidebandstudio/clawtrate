@@ -1127,14 +1127,16 @@ export class EngineRoom implements EnginePort {
     );
   }
 
-  /** Who it is, asked once. The sign-in that told us is given back in the same step. */
+  /**
+   * Who it is, asked once. The sign-in that told us is kept nowhere, and it isn't given back:
+   * Discord counts that as the app being removed, which ends every link that person has.
+   */
   async #finishDiscord(request: string, code: string, until: number): Promise<ChatFinished | null> {
     const { settings } = this.#parts;
     const { applicationId: id, clientSecret: secret } = settings.discord!;
     const discord = createDiscord(this.#parts.fetch);
-    const basic = { id, secret };
     const answer = await discord("token", {
-      basic,
+      basic: { id, secret },
       form: {
         grant_type: "authorization_code",
         code,
@@ -1144,11 +1146,6 @@ export class EngineRoom implements EnginePort {
     const bearer = answer.ok ? answer.value.access_token : null;
     if (typeof bearer !== "string") return null;
     const me = await discord("me", { bearer });
-    const revoked = await discord("revoke", {
-      basic,
-      form: { token: bearer, token_type_hint: "access_token" },
-    });
-    if (!revoked.ok) this.#parts.log("A Discord sign-in wasn't revoked.");
     const senderId = me.ok ? stableId(me.value.id) : null;
     if (!me.ok || !senderId) return null;
     const place = await this.#parts.installation(`discord:${senderId}`).install({

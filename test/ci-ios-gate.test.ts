@@ -153,10 +153,16 @@ describe("the iOS workflow's gate", () => {
     expect(missing, "files the Simulator checks import that ios.yml's paths leave out").toEqual([]);
   });
 
-  it("lists the engine's packages, which the phone runs on", () => {
+  it("lists the core's source and the engine's packages, which the phone runs on, and not the interface's", () => {
+    expect(PATHS).toContain("packages/core/src/**");
     expect(PATHS).toContain("packages/engine*/**");
-    for (const file of ["packages/engine/package.json", "packages/engine-client/package.json"])
+    for (const file of [
+      "packages/core/src/index.ts",
+      "packages/engine/package.json",
+      "packages/engine-client/package.json",
+    ])
       expect(covered.has(file), file).toBe(true);
+    expect([...covered].filter((file) => file.startsWith("packages/ui/"))).toEqual([]);
   });
 
   it("#2761: a Mac driver, packaging or released-client edit keeps its own checks without booting a phone", () => {
@@ -219,7 +225,12 @@ describe("the iOS workflow's gate", () => {
 
   it("lists nothing else that a pull request's checks don't import", () => {
     const imported = importedByChecks();
-    const own = [".github/workflows/ios.yml", "apps/mobile/**", "packages/engine*/**"];
+    const own = [
+      ".github/workflows/ios.yml",
+      "apps/mobile/**",
+      "packages/core/src/**",
+      "packages/engine*/**",
+    ];
     for (const path of included.filter((path) => !own.includes(path)))
       expect(
         tracked(`:(glob)${path}`).some((file) => imported.has(file)),
@@ -260,7 +271,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
       "if: github.event_name != 'pull_request' && !needs.resolve.outputs.check",
       `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '["engine-1", "engine-2", "engine-3", "engine-4", "engine-5", "engine-6", "engine-7", "engine-8", "engine-9", "engine-10", "engine-11", "engine-12", "engine-13", "engine-14", "engine-15", "duo-1", "duo-2"]')) }}`,
       "EXPO_PUBLIC_CLAWTRATE_BRIEFS: ${{ contains(needs.resolve.outputs.check, 'F-724') && '1' || '' }}",
-      "if: startsWith(matrix.job, 'duo-') || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)",
+      `if: "startsWith(matrix.job, 'duo-') || startsWith(needs.resolve.outputs.check, 'on the engine: F-622') || (inputs.duo && needs.resolve.outputs.check)"`,
       "if: needs.resolve.outputs.check",
       "CHECK: ${{ needs.resolve.outputs.check }}",
       "ONE_CHECK: ${{ steps.one.outputs.pattern }}",
@@ -358,7 +369,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     expect(steps[one - 2]!.run).toBe("pnpm install --frozen-lockfile");
     expect(steps[one - 1]).toEqual({
       name: "Select iPhone Duo on iOS 27.1",
-      if: "startsWith(matrix.job, 'duo-') || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)",
+      if: "startsWith(matrix.job, 'duo-') || startsWith(needs.resolve.outputs.check, 'on the engine: F-622') || (inputs.duo && needs.resolve.outputs.check)",
       run: [
         'echo "CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo" >> "$GITHUB_ENV"',
         'echo "CLAWTRATE_IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-1" >> "$GITHUB_ENV"',
@@ -369,6 +380,10 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
         "",
       ].join("\n"),
     });
+    // The beginning it looks for is one the Duo's checks have, and none of the ordinary iPhone's.
+    const begins = (title: string) => title.startsWith("on the engine: F-622");
+    expect(DUO_JOBS.flat().filter(begins)).toHaveLength(4);
+    expect(ENGINE_JOBS.flat().filter(begins)).toEqual([]);
     expect(one).toBeLessThan(steps.findIndex((step) => step.run === "pnpm mobile:build"));
     expect(checks.run).toContain("pattern=$ONE_CHECK\n");
     expect(checks.run).toContain('--testNamePattern="$pattern"');

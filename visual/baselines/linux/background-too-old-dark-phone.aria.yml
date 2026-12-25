@@ -10,11 +10,8 @@
   - status
   - status:
     - heading "Your bots on this Mac need an update" [level=2]
-    - paragraph: "They run version 1.4.0. To update, run this in Terminal:"
-  - code: ~/.local/bin/clawtrate-engine update
-  - button "Copy command"
-  - status
-  - button "Try again"
+    - paragraph: They run version 1.4.0, which is too old for this Clawtrate.
+  - button "Update"
   - button "Open without them"
   - button "Routines"
   - button "This Mac, not connected."

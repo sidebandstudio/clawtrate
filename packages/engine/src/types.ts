@@ -502,6 +502,8 @@ export interface StateView
   openRequests(taskId: string): AgentRequest[];
   /** Every chat's open requests, one of a running turn before others, then oldest first. */
   everyOpenRequest(): AgentRequest[];
+  /** The questions still open that other runs of the turn's routine asked; none for any other turn. */
+  routineQuestions(turnId: string): AgentRequest[];
   /** Every request of the turn, in the order they came. */
   requestsOf(turnId: string): AgentRequest[];
   /** The cards of the emails the turn's calls asked to send, oldest first. */

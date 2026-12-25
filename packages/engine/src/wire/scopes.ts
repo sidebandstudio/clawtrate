@@ -327,6 +327,9 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "device.here": "read",
   "device.rename": "manage",
   "device.owner.set": "owner",
+  // Another device's mark, taken back and never given: it lowers what that device may do, and whoever
+  // manages the devices may remove it anyway.
+  "device.owner.unmark": "manage",
   // The calling device asks to be marked as the owner's own; only the owner can mark it.
   "device.owner.ask": "read",
   // The calling device's own mark, and no other's: read, or taken back.

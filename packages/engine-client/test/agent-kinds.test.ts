@@ -289,9 +289,9 @@ describe("a turn the agent refused for one model choice", () => {
     });
   });
 
-  it("#5230: names the computer a missing or signed-out agent was on, when it was another one", () => {
+  it("#5230: names the computer a missing or signed-out agent, or a refused model, was on, when it was another one", () => {
     const there = { worksOn: "m1" };
-    for (const failureKind of ["not-found", "not-signed-in"]) {
+    for (const failureKind of ["not-found", "not-signed-in", "model-refused"]) {
       const failed = { failureKind, failureMessage: "No." };
       expect(ended(failed, there)).toMatchObject({ kind: failureKind, worksOn: "m1" });
       expect(ended(failed)).not.toHaveProperty("worksOn");

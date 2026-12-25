@@ -1135,6 +1135,60 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     );
   });
 
+  it.each([
+    ["any tool", {}, "everything on Pip's list", ["connected", "shell", "web"]],
+    [
+      "commands and the web",
+      { askFirst: true as const },
+      "running programs and using the web",
+      ["shell", "web"],
+    ],
+  ])(
+    "#2531: a bot isn't moved to a computer whose Clawtrate is too old to ask first about %s on its list, and the refusal names it",
+    async (_, able, what, tooOldToAsk) => {
+      const agent = Object.assign(
+        new ScriptedAgent({ turns: [], capabilities: { permissionModes: [...MODES], ...able } }),
+        { look: async () => ({ found: true, signedIn: true }) as const },
+      );
+      const at = await machineAndHome(
+        agent,
+        "works_on = NULL, subscription_chosen = 1",
+        undefined,
+        {
+          record: listed(["shell", "web", "mcp__mail__send"]),
+          agent: "claude",
+        },
+      );
+      const move = () =>
+        command(at.me, "bot.relocate", {
+          botId: at.botId,
+          worksOn: at.machineId,
+          subscription: "claude",
+        });
+      await settle(async () => {
+        at.me.send({ t: "follow", stream: "shell" });
+        const shell = await until(at.me, (frame) => frame.t === "shell");
+        at.me.send({ t: "unfollow", stream: "shell" });
+        expect(shell.machines).toMatchObject([
+          { agents: [{ agent: "claude", state: "ready", tooOldToAsk }] },
+        ]);
+      });
+      const refused = (doing: string) => ({
+        ok: false,
+        reason: `Clawtrate on Spare laptop is too old to ask first about ${doing}. Update it there, then choose it.`,
+      });
+      expect(await move()).toMatchObject(refused(what));
+      expect(await botNow(at.me, "Pip")).not.toHaveProperty("worksOn");
+      const keep = (askFirst: string[]) =>
+        command(at.me, "bot.update", { botId: at.botId, askFirst });
+      expect(await keep(["web"])).toMatchObject({ ok: true });
+      expect(await move()).toMatchObject(refused("using the web"));
+      // With nothing on its list, it goes.
+      expect(await keep([])).toMatchObject({ ok: true });
+      expect(await move()).toMatchObject({ ok: true });
+    },
+  );
+
   it("#5080: a bot whose computer has a Clawtrate from before commands and the web could be asked about isn't offered them, and with them on its list doesn't run and says to update it there", async () => {
     const claude = "agent = 'claude', subscription = 'claude', subscription_chosen = 1";
     const before = new ScriptedAgent({

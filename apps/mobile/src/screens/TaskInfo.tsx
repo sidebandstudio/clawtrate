@@ -1040,7 +1040,7 @@ export function TaskInfo({
                 online={online}
               />
             )}
-            {emptyList && <Txt>No files yet</Txt>}
+            {emptyList && !handedOver?.length && <Txt>No files yet</Txt>}
             {(["modified", "read"] as const).map((kind) => {
               const entries = sorted.filter((entry) => entry.kind === kind);
               if (entries.length === 0) return null;

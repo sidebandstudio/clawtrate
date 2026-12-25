@@ -32,7 +32,6 @@ import {
   OtherJoin,
   RemovedThere,
   updateFirst,
-  type Moved,
   type OwnBots,
 } from "./move.ts";
 import { MOVE_ALLOW_MS, MOVE_BOTS_MAX } from "./remote.ts";
@@ -133,6 +132,13 @@ export function moveWords(here = "the engine's computer", there = `the computer 
   };
 }
 
+/** What follows why one of several bots can't go: none of the others went without it. */
+function withoutIt({ bots, cantGo, moved }: ShellMove): string {
+  const bot = bots.find((each) => each.id === cantGo);
+  if (bot === undefined) return "";
+  return `${moved === 0 ? " None of the bots moved." : ""} Take ${bot.name} out to move the others.`;
+}
+
 export interface KeptWork {
   /**
    * The computer joined, and the words that name it, go only to a device that `manages`, as the
@@ -230,22 +236,18 @@ export function keepWork(options: {
     });
 
   /**
-   * Moves one bot, asking again while the link comes up, and while the home has yet to allow it:
-   * a person there can allow it only while this computer is linked, and the allowance ends with
-   * the link.
+   * What `ask` of the link answers, asked again while the link comes up, and while the home has yet
+   * to allow a move: a person there can allow it only while this computer is linked, and the
+   * allowance ends with the link.
    */
-  const moveOne = async (
-    work: Work,
-    botId: string,
-    moving: ShellMove,
-  ): Promise<Moved | undefined> => {
+  const askingAgain = async <T>(moving: ShellMove, ask: () => Promise<T>): Promise<T> => {
     const began = clock.now();
     let refusedSince: number | undefined;
     for (;;) {
       try {
-        const [moved] = await work.move([botId]);
+        const answer = await ask();
         delete moving.waitsForAllow;
-        return moved;
+        return answer;
       } catch (error) {
         const said = error instanceof Said ? error.message : undefined;
         const now = clock.now();
@@ -265,8 +267,11 @@ export function keepWork(options: {
     const startedOn = joined;
     const ended = new AbortController();
     let work: Work | undefined;
+    // Left here already, with no word yet that they arrived: finished whatever the others can.
+    const left = new Set(own.unconfirmed().map((bot) => bot.id));
+    let checked = false;
     try {
-      work = startWork({
+      const link = startWork({
         home,
         agents,
         env,
@@ -274,9 +279,20 @@ export function keepWork(options: {
         signal: AbortSignal.any([stop.signal, ended.signal]),
         ...(log && { log }),
       });
-      for (const bot of moving.bots) {
+      work = link;
+      for (const [at, bot] of moving.bots.entries()) {
+        if (!checked && !left.has(bot.id)) {
+          checked = true;
+          const rest = moving.bots.slice(at);
+          const going = rest.filter((each) => !left.has(each.id)).map((each) => each.id);
+          const cant = await askingAgain(moving, () => link.check(going));
+          if (cant !== undefined) {
+            if (rest.length > 1) moving.cantGo = cant.botId;
+            throw new MoveRefused(cant.reason);
+          }
+        }
         try {
-          const moved = await moveOne(work, bot.id, moving);
+          const [moved] = await askingAgain(moving, () => link.move([bot.id]));
           if (moved?.closedToAll) bot.closedToAll = true;
         } catch (error) {
           // Its move ended there, and the bots after it go on.
@@ -325,7 +341,7 @@ export function keepWork(options: {
             bots: move.bots.map((bot) =>
               bot.otherJoin === undefined ? bot : { ...bot, otherJoin: said(bot.otherJoin) },
             ),
-            ...(move.reason !== undefined && { reason: said(move.reason) }),
+            ...(move.reason !== undefined && { reason: said(move.reason) + withoutIt(move) }),
           },
         }),
       };

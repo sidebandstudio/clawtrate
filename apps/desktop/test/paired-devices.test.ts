@@ -105,13 +105,13 @@ const listed = async (host: PairedDevicesHost) => {
 };
 
 describe("Paired devices on the host", () => {
-  it("#4146: the owner's app says a device is theirs, and that it isn't, read back from the engine; one on another computer can't", async () => {
+  it("#4146: the owner's app says a device is theirs, and that it isn't, read back from the engine; one on another computer can't say it is", async () => {
     const { box, host, client, own, phoneA, use } = await onBox();
     const marks = async () =>
       Object.fromEntries(
         (await listed(host)).devices.map(({ id, mine, mayMark }) => [id, mine ?? mayMark]),
       );
-    // This app is a paired device: it is told of no mark, and the engine takes none from it.
+    // This app is a paired device: nothing is marked yet, and the engine takes no mark from it.
     expect(new Set(Object.values(await marks()))).toEqual(new Set([undefined]));
     const read = await listed(host);
     expect(await host.mark(read.stamp, own.id, true, undefined, page)).toEqual({
@@ -153,6 +153,39 @@ describe("Paired devices on the host", () => {
     // On a list read since, nothing is sent.
     expect(await host.mark(read.stamp, phoneA.id, true, code, page)).toEqual({ kind: "stale" });
     expect(writes).toHaveLength(2);
+  });
+
+  it("#4146: on another computer the app is told which of the others are marked, and takes that back", async () => {
+    const { box, host, client, own, phoneA, phoneB } = await onBox();
+    const mark = async (device: PairedDevice) => {
+      const phone = await deviceClient(box, device);
+      const { code } = (await phone.call("device.owner.ask", {})) as { code: string };
+      await box.owner.call("device.owner.set", { deviceId: device.id, ownerDevice: true, code });
+      return code;
+    };
+    const code = await mark(phoneA);
+    const writes = counted(client);
+    const mine = async () => {
+      const { devices } = await listed(host);
+      // None can be marked from here, whatever is marked.
+      expect(devices.some(({ mayMark }) => mayMark !== undefined)).toBe(false);
+      return devices.filter((device) => device.mine).map(({ id }) => id);
+    };
+    expect(await mine()).toEqual([phoneA.id]);
+    const read = await listed(host);
+    for (const id of [phoneA.id, phoneB.id, own.id])
+      expect(await host.mark(read.stamp, id, true, code, page)).toEqual({
+        kind: "failed",
+        reason: "not-allowed",
+      });
+    writes.length = 0;
+    expect(await host.mark(read.stamp, phoneA.id, false, undefined, page)).toEqual({
+      kind: "done",
+    });
+    expect(writes).toEqual([{ kind: "device.owner.unmark", payload: { deviceId: phoneA.id } }]);
+    expect(await mine()).toEqual([]);
+    // Its pairing stays: only the mark is gone.
+    expect(await letIn(box, phoneA)).toBe(true);
   });
 
   it("lists every device with when it paired and whether it is connected, and marks only this app's own", async () => {

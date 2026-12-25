@@ -8,7 +8,7 @@
 import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
 import type { ComputerAsk, ComputerAsks } from "./computer-asks.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
-import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
+import type { BackgroundEngine, BackgroundEngineUpdate, OtherComputer } from "./other-computer.ts";
 import type { LanState, PhoneJoined, TunnelState } from "./phone-wifi.ts";
 import {
   MAX_JOIN_COMMAND_CHARS,
@@ -1234,6 +1234,14 @@ const engineLine = union<EngineLine, "kind">("kind")({
     by: ENUM,
     device: LINE_NAME,
   }),
+  "bot-moved": object<Extract<EngineLine, { kind: "bot-moved" }>>()({
+    kind: ENUM,
+    botId: ID,
+    from: LINE_NAME,
+    permissions: ENUM,
+    rules: FLAG,
+    routines: NUMBER,
+  }),
   // The engine cuts a job in a line to 300 characters (`LINE_JOB_CHARS`), as a made bot's: room
   // for its quotes and six JSON characters each keeps them whole, whatever they are.
   "bot-setting-changed": object<Extract<EngineLine, { kind: "bot-setting-changed" }>>()({
@@ -1707,6 +1715,7 @@ const connection = object<ConnectionState>()({
     sharing: FLAG,
     service: FLAG,
     launcher: FLAG,
+    update: object<BackgroundEngineUpdate>()({ state: ENUM, why: ENUM, missing: NUMBER }),
     offer: ENUM,
     lists: FLAG,
     app: ENUM,
@@ -1734,6 +1743,7 @@ const bot = flagged<Bot>()({
   createdAt: NUMBER,
   renameId: ID,
   permissions: ENUM,
+  routinesOn: NUMBER,
   closedTo: json(MAX_CLOSED_TO_CHARS),
   canUseMac: FLAG,
   macLevel: ENUM,
@@ -1933,6 +1943,7 @@ const task = flagged<Task>()({
   filesRev: NUMBER,
   noMessages: FLAG,
   cutOff: FLAG,
+  lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
   activityAt: NUMBER,
   teamChat: object<TeamChat>()({
@@ -2065,6 +2076,7 @@ const catalogModel = object<CatalogModel>()({
   defaultLevel: ENUM,
   supportsFast: FLAG,
   today: NAME,
+  note: NAME,
 });
 const account = object<GatewayAccount>()({
   id: ID,
@@ -2405,6 +2417,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   discovery,
   bots: list(MAX_BOTS, bot),
   tasksByBot: map(MAX_BOTS, MAX_ID_CHARS, list(MAX_LISTED_TASKS, task, { pool: "tasks" })),
+  taskNews: list(MAX_LISTED_TASKS, ID),
   transcripts: map(MAX_TRACKED_TASKS, MAX_ID_CHARS, TRANSCRIPT),
   unroutedApprovals: list(MAX_UNROUTED, APPROVAL),
   unroutedApprovalsOmitted: NUMBER,
@@ -2458,7 +2471,11 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       lastSeenAt: NUMBER,
       agents: list(
         8,
-        object<NonNullable<WorkMachine["agents"]>[number]>()({ agent: ENUM, state: ENUM }),
+        object<NonNullable<WorkMachine["agents"]>[number]>()({
+          agent: ENUM,
+          state: ENUM,
+          tooOldToAsk: list(3, ENUM),
+        }),
       ),
       bringing: FLAG,
       sendsFiles: FLAG,
@@ -2653,6 +2670,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       state: ENUM,
       waitsForAllow: FLAG,
       reason: text(MAX_MOVE_REASON_CHARS),
+      cantGo: ID,
     }),
   }),
   engineUpdate: union<EngineUpdateState, "phase">("phase")({

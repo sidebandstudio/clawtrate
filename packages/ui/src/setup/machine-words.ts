@@ -495,6 +495,14 @@ export const MACHINES_WORDS = {
       ? "No bots work here yet"
       : `${namesInLine(names)} ${names.length === 1 ? "works" : "work"} here`,
   botsHere: "Bots that work here",
+  /** Under a bot that works there: whether it asks, and how many of its routines are on, if any. */
+  botLine: (permissions: "full" | "ask" | undefined, routines = 0) =>
+    [
+      permissions && (permissions === "ask" ? "Asks before changes" : "Works without asking"),
+      routines > 0 && `${routines} ${routines === 1 ? "routine" : "routines"} on`,
+    ]
+      .filter(Boolean)
+      .join(" · "),
   noBotsHere: "No bots work here yet.",
   /** Remove's sheet: the bots that start no work on the home until a subscription is chosen. */
   needSubscription: (names: readonly string[], home: string) =>

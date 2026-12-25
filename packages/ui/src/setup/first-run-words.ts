@@ -47,13 +47,15 @@ export const AGENT_FACTS: Readonly<
  */
 export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro", "copilot"];
 
-/** How an install that didn't finish ended, first in its sentence. */
+/** Why there is no install yet, under its title. */
 export const INSTALL_ENDS: Partial<Record<Failure, (name: string, where: string) => string>> = {
   "download-failed": () => "The download didn't finish.",
   "installer-failed": () => "Its installer stopped with an error.",
   "still-not-found": (name, where) =>
     `The installer finished, but ${name} still isn't on ${where}.`,
   "cannot-start": () => "The installer couldn't be started.",
+  unfinished: () => "Its last install was cut off.",
+  busy: () => "Try again in a few minutes.",
 };
 
 export const FIRST_RUN_WORDS = {
@@ -92,13 +94,14 @@ export const FIRST_RUN_WORDS = {
     `With ${maker}'s own installer. It keeps going if you leave this page.`,
   installed: "Installed",
   install: (name: string) => `Install ${name}`,
-  cantInstall: (where: string, maker: string, shell: string) =>
-    `Clawtrate can't install it on ${where} yet. Run ${maker}'s command in ${shell}, then press Check again.`,
-  unfinished: (maker: string, shell: string) =>
-    `Its last install didn't finish. Run ${maker}'s command in ${shell}, then press Check again.`,
+  cantInstall: (where: string, maker: string) =>
+    `Clawtrate can't install it on ${where} yet. Other ways has ${maker}'s command.`,
   didntInstall: (name: string) => `${name} didn't finish installing.`,
-  tryOrRun: (name: string, shell: string) =>
-    `Try again, or run ${name}'s command in ${shell}, then press Check again.`,
+  /** Another copy of the app or another engine started it. */
+  beingInstalled: (name: string) => `${name} is being installed already.`,
+  otherWays: "Other ways",
+  runCommand: (maker: string, shell: string) =>
+    `Run ${maker}'s command in ${shell}, then press Check again.`,
   slow: "Installing is taking longer than usual.",
   slowLine: "It may still finish by itself. Press Check again in a minute.",
   signInLater: (account: string) => `With your ${account}, in your browser.`,

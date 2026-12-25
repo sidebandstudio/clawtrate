@@ -38,7 +38,7 @@ async function connections(
   {
     says,
     google = true,
-  }: { says?: "refuse" | "wait" | "late"; google?: boolean | "offered" | "mixed" } = {},
+  }: { says?: "refuse" | "wait" | "late" | "not"; google?: boolean | "offered" | "mixed" } = {},
 ) {
   await openFixture(
     page,
@@ -294,9 +294,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await service(page, "discord:880000000000000001", "Discord");
         await expect(page.getByTestId("link-link-discord")).toContainText("#rota");
         await expect(page.getByTestId("service-can-do")).toContainText(SEND_FILES);
-        await expect(page.getByTestId("service-can-do")).toContainText(
-          "Answers in Discord come from Clawtrate and say the bot's name.",
-        );
+        // Discord shows every answer as Clawtrate's.
+        await expect(page.getByTestId("service-can-do")).not.toContainText("Use its own name");
         await expect(page.getByTestId("service-can-do")).toContainText(
           "Use /ask in a channel. You alone see each answer first.",
         );
@@ -560,6 +559,77 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await over.getByRole("button", { name: "Done" }).click();
         await expect(over).toHaveCount(0);
         await expect(refusal).toHaveCount(0);
+      });
+
+      test("#5428: a link that couldn't be made is said once on the list, also before its service has a row there", async ({
+        page,
+      }) => {
+        const section = page.getByRole("region", { name: "Connections" });
+        // Beside what a screen reader is told.
+        const ended = section.locator(".cx-second, .cx-answer", {
+          hasText: "Couldn't link. Nothing changed.",
+        });
+        const confirm = page.getByTestId("link-confirm");
+        const link = confirm.getByRole("button", { name: "Link", exact: true });
+        // With a link there already, its row says it.
+        for (const scene of ["mention", "confirm"]) {
+          await connections(page, scene, theme, { says: "not" });
+          await expect(section.locator('[data-page^="connection:slack"]')).toHaveCount(
+            scene === "mention" ? 1 : 0,
+          );
+          await link.click();
+          await expect(confirm).toHaveCount(0);
+          await settle(page);
+          await expect(ended).toHaveCount(1);
+          await expect(section.getByRole("alert")).toHaveCount(0);
+          await expect(section).not.toContainText("Nothing was linked.");
+          // By bot there is no such row.
+          await page.getByRole("radio", { name: "By bot" }).click();
+          await expect(ended).toHaveCount(1);
+          await page.getByRole("radio", { name: "By app" }).click();
+          await expect(ended).toHaveCount(1);
+        }
+      });
+
+      test("#5428: once a link is unlinked, nothing says how one ended before that", async ({
+        page,
+      }) => {
+        await connections(page, "mention", theme, { says: "not" });
+        const section = page.getByRole("region", { name: "Connections" });
+        const ended = section.getByText("Couldn't link. Nothing changed.");
+        await page
+          .getByTestId("link-confirm")
+          .getByRole("button", { name: "Link", exact: true })
+          .click();
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await page
+          .getByRole("button", { name: "Unlink, Your direct messages with Clawtrate" })
+          .click();
+        await page
+          .getByTestId("confirm")
+          .getByRole("button", { name: "Unlink", exact: true })
+          .click();
+        await expect(page.getByTestId("service-slack")).toContainText(
+          "Unlinked. Linking again starts over.",
+        );
+        await expect(ended).toHaveCount(0);
+        await page.getByRole("button", { name: "Back to Connections" }).click();
+        await settle(page);
+        await expect(ended).toHaveCount(0);
+      });
+
+      test("#5428: a refusal that says why a link couldn't be made stays beside that it wasn't", async ({
+        page,
+      }) => {
+        await connections(page, "mention", theme, { says: "refuse" });
+        const confirm = page.getByTestId("link-confirm");
+        await confirm.getByRole("button", { name: "Link", exact: true }).click();
+        await expect(confirm.getByRole("alert")).toHaveText(REFUSED);
+        await engineStep(page, "refused");
+        await expect(confirm).toHaveCount(0);
+        const section = page.getByRole("region", { name: "Connections" });
+        await expect(section).toContainText("Couldn't link. Nothing changed.");
+        await expect(section.getByRole("alert")).toHaveText(REFUSED);
       });
 
       test("#4187: channels Slack gave no name for are told apart by when they were linked, with Open in Slack beside each", async ({

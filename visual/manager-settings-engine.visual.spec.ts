@@ -234,6 +234,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const runsOn = where.locator(".b-runs-on");
       await expect(runsOn.locator("dd")).toHaveText(["Codex", "Signed in on MacBook Air"]);
       await expect(where.getByRole("button")).toHaveCount(0);
+      await expect(page.getByTestId("bot-settings").getByTestId("models-unknown")).toHaveText(
+        "MacBook Air's models aren't known here yet. These are studio's.",
+      );
       await runsOn.scrollIntoViewIfNeeded();
       await picture(page, name("bot"));
     });

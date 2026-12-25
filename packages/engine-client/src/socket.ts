@@ -82,7 +82,8 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
       (isObject(f.changed) &&
         numbers(f.changed, ["nth", "of"]) &&
         Array.isArray(f.changed.at) &&
-        Array.isArray(f.changed.gone))),
+        Array.isArray(f.changed.gone) &&
+        (f.changed.news === undefined || Array.isArray(f.changed.news)))),
   "task.events": (f) =>
     strings(f, ["taskId"]) &&
     arrays(f, ["events"]) &&

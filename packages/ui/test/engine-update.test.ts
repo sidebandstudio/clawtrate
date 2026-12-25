@@ -140,12 +140,13 @@ describe("F-790: the engine's update card", () => {
       line: "Couldn't reach the update server.",
       actions: [{ label: "Try again", send: "update", filled: true }],
     });
-    // The command inside the sentence, only where running it can help.
+    // The command under Other ways, only where running it can help.
     expect(
       engineCard(behind, at({ phase: "failed", reason: "not-available", asked: true })),
     ).toEqual({
       title: "Couldn't update the engine.",
-      line: ["This engine is too old to update from the app, so run ", " on Devbox once."],
+      line: "This engine is too old to update from here.",
+      otherWays: "Devbox",
       actions: [],
     });
     expect(
@@ -154,7 +155,8 @@ describe("F-790: the engine's update card", () => {
         at({ phase: "failed", reason: "not-supported" }, 0, "done", { computer: "this Mac" }),
       ),
     ).toMatchObject({
-      line: ["This Mac can't update its engine from the app, so run ", " there."],
+      line: "This Mac can't update its engine from the app.",
+      otherWays: "this Mac",
       actions: [],
     });
     expect(engineCard(behind, at({ phase: "failed", reason: "not-packaged" }))).toEqual({
@@ -281,23 +283,36 @@ describe("F-790: the engine's update, drawn", () => {
     expect(draw(at({ phase: "updating" }))).toContain('aria-busy="true"');
     expect(draw(at())).not.toContain("aria-busy");
     expect(draw(at())).not.toContain("clawtrate-engine");
-    expect(draw(at({ phase: "failed", reason: "not-available", asked: true }))).toContain(
-      "so run <code>",
-    );
+  });
+
+  it("#5412: keeps the command under Other ways, closed, where only that helps", () => {
+    for (const asked of [{}, { asked: true as const }]) {
+      const html = draw(at({ phase: "failed", reason: "not-available", ...asked }));
+      const [shown, closed] = html.split('<details class="b-disclosure">');
+      expect(shown).toContain("This engine is too old to update from here.");
+      expect(shown).not.toContain("clawtrate-engine");
+      expect(closed).toContain("Other ways</summary>");
+      expect(closed!.replace(/<[^>]*>/g, "")).toContain(
+        "Run this in Terminal on Devbox.clawtrate-engine updateCopy",
+      );
+    }
+    expect(draw(at({ phase: "failed", reason: "no-feed", asked: true }))).not.toContain("<details");
   });
 });
 
 describe("the engine is asked before Update engine is offered", () => {
   const title = "Engine 0.0.9 is behind Clawtrate 0.1.0";
 
-  it("offers nothing while the check is out, and only the command where it got no answer", () => {
+  it("offers nothing while the check is out, and says why with only Other ways where it got no answer", () => {
     for (const update of [undefined, { phase: "checking" }] as const)
       expect(engineCard(behind, at(update))).toEqual({ title, actions: [] });
-    for (const reason of ["not-available", "not-allowed", "not-connected"] as const)
+    for (const [reason, line] of [
+      ["not-available", "This engine is too old to update from here."],
+      ["not-allowed", "This device isn't allowed to update the engine."],
+    ] as const)
       expect(engineCard(behind, at({ phase: "failed", reason }))).toEqual({
-        title,
-        line: ["Run ", " on Devbox."],
-        actions: [],
+        ...{ title, line },
+        ...{ otherWays: "Devbox", actions: [] },
       });
     // An update the person asked for still says why it failed.
     expect(
@@ -307,6 +322,19 @@ describe("the engine is asked before Update engine is offered", () => {
     expect(engineCheckDue(null, at())).toBe(false);
     expect(engineCheckDue(behind, at(AVAILABLE))).toBe(false);
     expect(engineCheckDue(behind, at({ phase: "failed", reason: "not-available" }))).toBe(false);
+  });
+
+  it("#5412: a check the connection cut off is made again, and never says the engine isn't connected", () => {
+    const cut = { phase: "failed", reason: "not-connected" } as const;
+    expect(engineCard(behind, at(cut))).toEqual({ title, actions: [] });
+    expect(engineCheckDue(behind, at(cut))).toBe(true);
+    // Away, there is no card, and nothing is asked.
+    expect(engineCheckDue(null, at(cut))).toBe(false);
+    // An update the person asked for says why it failed, and waits for Try again.
+    expect(engineCheckDue(behind, at({ ...cut, asked: true }))).toBe(false);
+    expect(engineCard(behind, at({ ...cut, asked: true }))).toMatchObject({
+      line: "The engine isn't connected.",
+    });
   });
 
   type Node = { type: string; children: (Node | string)[] | null };
@@ -384,11 +412,14 @@ describe("the engine is asked before Update engine is offered", () => {
     });
   });
 
-  it("says to run the command, as before the update from the app, where the engine has no such call or refuses it", async () => {
-    for (const refusal of [new NotAvailable(), new EngineRefusal("not allowed")])
+  it("says why, with the command under Other ways, where the engine has no such call or refuses it", async () => {
+    for (const [refusal, why] of [
+      [new NotAvailable(), "This engine is too old to update from here."],
+      [new EngineRefusal("not allowed"), "This device isn't allowed to update the engine."],
+    ] as const)
       expect(await card(() => Promise.reject(refusal))).toEqual({
-        text: `${title}Run clawtrate-engine update on Devbox.`,
-        buttons: [],
+        text: `${title}${why}Other waysRun this in Terminal on Devbox.clawtrate-engine updateCopy`,
+        buttons: ["Copy"],
         calls: ["engine.update.check"],
       });
   });

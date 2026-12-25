@@ -303,6 +303,16 @@ describe("Change model on a run its agent wouldn't run on its model", () => {
     expect(opened).toEqual(["ada's chat t1", "ada's chat t1"]);
   });
 
+  it("#4240: names the model as the computer the run was on does, where that was another one", async () => {
+    const garden = { id: "m1", name: "Garden Mac", connected: true, lastSeenAt: 9 };
+    const models = MODELS.map((each) => ({ ...each, name: `${each.id} there` }));
+    const state = stateWith({}, { workMachines: [{ ...garden, models }] });
+    expect((await card({ ...REFUSED, worksOn: "m1" }, state)).said()).toContain(
+      "The agent wouldn't run bravo/small there for this turn.",
+    );
+    expect((await card(REFUSED, state)).said()).not.toContain("there for this turn");
+  });
+
   it("#5230: opens the bot's model where the chat has none of its own, from both", async () => {
     const opened = asked();
     const state = stateWith({}, { help });

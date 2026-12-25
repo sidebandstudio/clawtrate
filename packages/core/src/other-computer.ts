@@ -43,11 +43,15 @@ export type BackgroundEngine = {
   sharing?: boolean;
   /**
    * Stopped: whether this Mac has the service that starts it at login (`service install`'s launch
-   * agent), and the program's link on the person's `PATH`. Only that each file is there. Open: the
-   * link alone, and only while it is there.
+   * agent, for this engine's own folder), and whether the app can start it (`backgroundEngineStart`).
+   * Too old, and `launcher` alone: whether the app can update it (`backgroundEngineUpdate`). Open:
+   * whether the program's link on the person's `PATH` is there. `launcher` is left out for no, but
+   * while it is stopped.
    */
   service?: boolean;
   launcher?: boolean;
+  /** Not open: an update of it under way, whoever began it, or the one from here that failed. */
+  update?: BackgroundEngineUpdate;
   /** Why the app doesn't join it by itself, and leaves that to the person. */
   offer?:
     | "device-removed"
@@ -73,6 +77,41 @@ export type BackgroundEngine = {
    * how the last wait there ended.
    */
   join?: JoinWait;
+};
+
+/** Why an update of this Mac's background engine didn't go through; each has a sentence of the app's. */
+export type BackgroundUpdateWhy =
+  | "no-feed"
+  | "bad-signature"
+  | "bad-feed"
+  | "bad-download"
+  | "bad-package"
+  /** No release for this kind of Mac. */
+  | "no-file"
+  /** The newest release is the one it runs, or an older one. */
+  | "newest"
+  | "busy"
+  | "no-room"
+  | "disk-full"
+  | "no-copy"
+  /** The new version didn't start, and the one before runs again. */
+  | "rolled-back"
+  /** An earlier update there is neither finished nor undone. */
+  | "unfinished"
+  | "not-packaged"
+  /** The new version is in place, and its engine still runs the one before. */
+  | "restart"
+  /** Anything else, and one that ended without saying how. */
+  | "failed";
+
+/**
+ * Where an update of it stands. `waiting`: it goes on once the bots at work finish. `missing`: with
+ * `no-room`, how many bytes more have to be free.
+ */
+export type BackgroundEngineUpdate = {
+  state: "running" | "waiting" | "failed";
+  why?: BackgroundUpdateWhy;
+  missing?: number;
 };
 
 /**
@@ -121,8 +160,24 @@ export type BackgroundEngineAnswer =
   | { kind: "busy"; message: string }
   /** It didn't connect, and nothing is left there: "Couldn't connect. Press Try again." */
   | { kind: "failed" }
+  /**
+   * Start: it doesn't run. `port`: with `port-in-use`, the port another program has. `loginItems`:
+   * macOS lists it as Clawtrate in Login Items, where switched off it doesn't start.
+   */
+  | { kind: "not-started"; why: BackgroundStartWhy; port?: number; loginItems?: true }
   /** Nothing was done, and pressing again won't change that: `message` says what to do instead. */
   | { kind: "refused"; message: string };
+
+/** Why this Mac's background engine didn't start. */
+export type BackgroundStartWhy =
+  | "port-in-use"
+  /** Nobody is logged in at this Mac's screen, where its service runs. */
+  | "no-session"
+  /** The program that starts it isn't done yet. */
+  | "slow"
+  /** It was started, and answers nothing yet. */
+  | "no-answer"
+  | "failed";
 
 /** What a press that did nothing says (`BackgroundEngineAnswer`'s `message`). */
 export const BACKGROUND_ENGINE_SAYS = {

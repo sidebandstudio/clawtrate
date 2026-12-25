@@ -41,6 +41,7 @@ import {
 } from "../src/presentation/new-bot.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
+import { creates, engineCreates } from "./fixtures/engine-creates.ts";
 import { plainBot } from "./fixtures/plain-state.ts";
 import { NewBotSheet } from "../src/screens/NewBot.tsx";
 import { Creature } from "../src/components/Creature.tsx";
@@ -391,39 +392,27 @@ describe("New bot on iPhone", () => {
     expect(ui.host("new-bot-name").props.autoFocus).toBe(focused);
   });
 
-  it("#4815: a long job's last line ends above the buttons once still, however fast its lines come", async () => {
-    type Scrolled = { nativeEvent: { contentOffset: { y: number } } };
+  it("#4815: a long job's last line ends above the buttons once still, however fast its lines come and before its scrolls say where they went", async () => {
     // In the window the sheet's scroll runs from 100 to the buttons at 400. In its content the job
-    // field starts at 200, and each line it grows by comes before a scroll could finish.
+    // field starts at 200. Each line it grows by comes once the layout has the last scroll, but
+    // before the sheet's scroll events have said where it went: they say nothing here.
     let bottom = 430;
     let at = 0;
-    let moving: number | undefined;
-    let report = (_event: Scrolled) => {};
-    const scrolled = (y: number) => {
-      at = y;
-      moving = undefined;
-      report({ nativeEvent: { contentOffset: { y } } });
-    };
     const ui = await sheet("openai/model", true, {
       nodes: (node) => {
-        const props = node.props as { testID?: string; onScroll?: (event: Scrolled) => void };
-        if (node.type === "ScrollView") {
-          report = props.onScroll!;
+        if (node.type === "ScrollView")
           return {
             measureInWindow: (done: (...at: number[]) => void) => done(0, 100, 390, 300),
-            // An animated scroll is halfway when the next line comes, and has reported nothing.
-            scrollTo: ({ y, animated }: { y: number; animated: boolean }) => {
-              if (!animated) return scrolled(y);
-              at = (at + y) / 2;
-              moving = y;
-            },
+            getInnerViewRef: () => ({}),
+            scrollTo: ({ y }: { y: number }) => void (at = y),
           };
-        }
-        return props.testID === "new-bot-job"
+        return (node.props as { testID?: string }).testID === "new-bot-job"
           ? {
               isFocused: () => true,
               measureInWindow: (done: (...at: number[]) => void) =>
                 done(0, 300 - at, 390, bottom - 200),
+              measureLayout: (_content: object, done: (...at: number[]) => void) =>
+                done(0, 200, 390, bottom - 200),
             }
           : null;
       },
@@ -432,7 +421,6 @@ describe("New bot on iPhone", () => {
       bottom += 50;
       await act(async () => ui.host("new-bot-job").props.onContentSizeChange());
     }
-    if (moving !== undefined) scrolled(moving);
     expect(100 + bottom - at).toBeLessThanOrEqual(400);
   });
 
@@ -811,6 +799,47 @@ describe("New bot on iPhone", () => {
     await gateway.job();
     await gateway.press("new-bot-next");
     expect(gateway.text()).not.toContain("Ask me first");
+  });
+
+  it("#1430: Create pressed again after a lost answer goes under the same id and opens the bot made", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    ui.send.mockImplementation(engineCreates(ui.send.getMockImplementation()!));
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(ui.text()).toContain("Could not create the bot. Please try again.");
+    await ui.press("new-bot-create");
+    const [first, again] = creates(ui.send);
+    expect(first!.commandId).toEqual(expect.any(String));
+    expect(again!.commandId).toBe(first!.commandId);
+    expect(ui.created).toHaveBeenCalledExactlyOnceWith(
+      "test-bot",
+      newBotSetup(
+        "test-bot",
+        JOB,
+        { gatewayId: stamp.gatewayId, target: stamp.target },
+        true,
+        true,
+      ),
+    );
+  });
+
+  it("#1430: a Create after the form changed is a new Create, under a new id", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    ui.send.mockImplementation(engineCreates(ui.send.getMockImplementation()!));
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    await ui.press("new-bot-back");
+    await ui.type("Other bot");
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    const [first, other] = creates(ui.send);
+    expect(other).toMatchObject({ name: "Other bot", commandId: expect.any(String) });
+    expect(other!.commandId).not.toBe(first!.commandId);
+    expect(ui.created).toHaveBeenCalledOnce();
   });
 
   it.each([

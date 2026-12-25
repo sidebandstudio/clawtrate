@@ -1674,7 +1674,7 @@ describe("#3873: a bot installs an agent's program", () => {
     e.stand.hold.catch(() => undefined);
     e.stand.children[0]!.exit(0);
     expect(refusal(await e.ended(1), "install")).toBe(
-      "The installer finished. Clawtrate couldn't check whether Codex is there. Look in Settings › Providers.",
+      "The installer finished. Clawtrate couldn't check whether Codex is there. Look in Settings › Computers, under What your bots run on.",
     );
   });
 
@@ -1768,7 +1768,7 @@ describe("#3873: a bot installs an agent's program", () => {
     await linux.say(INSTALL);
     let shown = await linux.ended(1);
     expect(refusal(shown, "install")).toBe(
-      "Clawtrate can't install Codex on the bot's computer. Settings › Providers shows the command to run there.",
+      "Clawtrate can't install Codex on the bot's computer. Settings › Computers shows how to do it, under What your bots run on.",
     );
     expect(linux.stand.fetched).toEqual([]);
 
@@ -1780,7 +1780,7 @@ describe("#3873: a bot installs an agent's program", () => {
     await e.say(INSTALL);
     shown = await e.ended(1);
     expect(refusal(shown, "install")).toBe(
-      "Codex is being installed already. Look again in a minute, in Settings › Providers.",
+      "Codex is being installed already. Look again in a few minutes, in Settings › Computers, under What your bots run on.",
     );
     // The person's own install is theirs: no line gives it to the bot.
     e.stand.looks.codex = SIGNED_OUT;

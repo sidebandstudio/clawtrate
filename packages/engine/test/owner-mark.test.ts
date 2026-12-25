@@ -363,6 +363,40 @@ describe("#4146: a device and its own mark", () => {
     });
   });
 
+  it("#4146: a device that manages the others is told which are marked, and takes that back, and never gives a mark", async () => {
+    const s = await server();
+    const mac = await device(s.port, s.me);
+    const laptop = await device(s.port, s.me, "Laptop");
+    const seen = async (peer: Peer) => {
+      const rows = (await ask(peer, "read", "devices.list")).value as unknown as Frame[];
+      return rows.filter((row) => "mayUnmark" in row).map(({ id }) => id);
+    };
+    const unmark = (peer: Peer, payload: Frame) =>
+      ask(peer, "call", "device.owner.unmark", payload);
+    expect(await seen(laptop.peer)).toEqual([]);
+    for (const each of [mac, laptop]) await markOwn(s.me, each.peer, each.id);
+    // Its own mark is told and taken back apart; and an app from before is told nothing it would draw.
+    expect(await seen(laptop.peer)).toEqual([mac.id]);
+    expect(await seen(mac.peer)).toEqual([laptop.id]);
+    expect(await seen(s.me)).toEqual([]);
+    expect(JSON.stringify(await ask(laptop.peer, "read", "devices.list"))).not.toContain(
+      "ownerDevice",
+    );
+    // Exactly one device, and one that is there.
+    for (const payload of [
+      {},
+      { deviceId: "device-none" },
+      { deviceId: mac.id, ownerDevice: true },
+      { deviceId: mac.id, code: "ABCD2345" },
+    ])
+      expect(await unmark(laptop.peer, payload)).toEqual({ refused: "No such device." });
+    expect(await own(mac.peer)).toEqual({ value: { mine: true } });
+    expect(await unmark(laptop.peer, { deviceId: mac.id })).toEqual({ value: null });
+    expect(await own(mac.peer)).toMatchObject({ value: { mine: false } });
+    expect(await own(laptop.peer)).toEqual({ value: { mine: true } });
+    expect(await seen(laptop.peer)).toEqual([]);
+  });
+
   it("#4146: a mark from the app needs the code that device shows", async () => {
     const s = await server();
     const mac = await device(s.port, s.me);

@@ -272,6 +272,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const runsOn = group.locator('[data-bs="subscription"]');
       await expect(runsOn).toContainText("Claude Code");
       await expect(runsOn).toContainText("Signed in on MacBook Air");
+      // That computer's models aren't known yet: the line under the menu comes a moment later.
+      await expect(tab.getByTestId("models-unknown")).toHaveText(
+        "MacBook Air's models aren't known here yet. These are this Mac's.",
+      );
       await picture(page, `works-on-moved-dark-${size.name}.png`);
     });
 
@@ -685,6 +689,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(tab.locator('[data-bs="subscription"]')).toContainText(
         "Two computers have connected as MacBook Air",
       );
+      // That computer's models aren't known yet: the line under the menu comes a moment later.
+      await expect(tab.getByTestId("models-unknown")).toBeVisible();
       await tab.getByTestId("works-on").click();
       for (const { name } of MACHINES)
         await expect(page.getByRole("menuitemradio", { name: new RegExp(`^${name}`) })).toHaveText(

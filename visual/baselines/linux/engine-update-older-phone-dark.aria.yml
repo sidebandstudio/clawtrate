@@ -1,6 +1,4 @@
 - dialog "Engine update":
   - group "Engine update":
-    - status:
-      - text: Engine 0.0.9 is behind Clawtrate 0.1.0 Run
-      - code: clawtrate-engine update
-      - text: on Devbox.
+    - status: Engine 0.0.9 is behind Clawtrate 0.1.0 This engine is too old to update from here.
+    - group: Other ways

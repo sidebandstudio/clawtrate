@@ -14,6 +14,7 @@ import {
   type Transcript,
   type GatewayStamp,
 } from "@clawtrate/core";
+import { useStartHere } from "./BackgroundEngine.tsx";
 import { sayInAppearance } from "./appearance/AppearanceSection.tsx";
 import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
 import { themePanel } from "./appearance/theme-panel.ts";
@@ -2358,6 +2359,7 @@ export function Shell({
   const { connected: online, current } = liveFlags(state, phase, taskKey);
   // On the engine, the wait for it: one through every try, as the window has seen it.
   const wait = useWait(state.connection);
+  const startHere = useStartHere(state.connection.backgroundEngine);
   const connectionStrip = stripFor(
     state,
     phase,
@@ -2778,6 +2780,7 @@ export function Shell({
                               }
                               onReload={reload}
                               onOpenComputer={onOpenComputer}
+                              start={startHere}
                             />
                           )
                         }

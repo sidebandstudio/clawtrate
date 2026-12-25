@@ -321,6 +321,87 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`new-bot-models-engine-dark-${size.name}.png`);
     });
 
+    test("#5402: each free model says so in the Model menu, and what its maker may do with chats", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
+      await onEngine(page, true);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        const model = (id: string, name: string, note?: string) => ({
+          provider: "opencode",
+          id,
+          name,
+          available: true,
+          levels: [],
+          defaultLevel: null,
+          supportsFast: false,
+          ...(note === undefined ? {} : { note }),
+        });
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: [
+              ...state.accounts.accounts,
+              {
+                ...state.accounts.accounts[0]!,
+                id: "opencode:opencode",
+                provider: "opencode",
+                title: "OpenCode",
+                detail: "Through OpenCode on this Mac.",
+              },
+            ],
+            models: [
+              ...state.accounts.models,
+              model("default", "OpenCode picks", "Free. The model's maker may use your chats."),
+              model("bravo/large", "bravo/large"),
+              model("opencode/one", "opencode/one", "Free"),
+              model("opencode/two", "opencode/two", "Free. Its maker may use your chats."),
+              model(
+                "opencode/three",
+                "opencode/three",
+                "Free. Its maker may use your chats. Don't send anything private.",
+              ),
+            ],
+          },
+        }));
+      });
+      await page.keyboard.press("ControlOrMeta+n");
+      await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+      await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+      await page.getByRole("button", { name: "Next" }).click();
+      const choices = newBot(page).getByRole("radiogroup", { name: "Subscriptions" });
+      await choices.locator('[data-value="opencode:opencode"]').click();
+      await newBot(page).getByTestId("model-select").click();
+      const row = (name: string) =>
+        page.getByRole("menu", { name: "Model" }).getByRole("menuitemradio", { name, exact: true });
+      await expect(row("bravo/large")).toHaveText("bravo/large");
+      await expect(row("opencode/one")).toHaveAccessibleDescription("Free");
+      await expect(row("opencode/two")).toHaveAccessibleDescription(
+        "Free. Its maker may use your chats.",
+      );
+      // Read whole, on as many lines as it takes.
+      const note = row("opencode/three").locator(".menu-note");
+      await expect(note).toHaveText(
+        "Free. Its maker may use your chats. Don't send anything private.",
+      );
+      expect(await note.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-free-models-dark-${size.name}.png`);
+      // Chosen, its line stays under the select, which it describes.
+      await row("opencode/two").click();
+      const line = "Free. Its maker may use your chats.";
+      await expect(newBot(page).getByTestId("model-note")).toHaveText(line);
+      await expect(newBot(page).getByTestId("model-select")).toHaveAccessibleDescription(line);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-free-model-chosen-dark-${size.name}.png`);
+    });
+
     test("New bot's Runs on step with no accounts", async ({ page }) => {
       await emptyAccountStep(page, true);
       await page.mouse.move(0, 0);

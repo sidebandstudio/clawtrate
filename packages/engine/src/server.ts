@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
-import { ASK_FIRST_TOOLS, ASKS_HELD, DECLINES } from "@clawtrate/agents";
+import { ASK_FIRST_TOOLS, asksHeld, ASKS_HELD, DECLINES } from "@clawtrate/agents";
 import { FOLLOW_LOOK_MS, type AgentWork } from "./agents/setup.ts";
 import {
   appSettingChange,
@@ -525,6 +525,8 @@ interface Connection {
   rows: ReadonlyMap<string, string> | undefined;
   /** How many shells it was sent since the whole one (`ShellChanges`). */
   nth: number;
+  /** The tasks in which a run ended or a request opened since the last of them. */
+  news: Set<string>;
   /** Each followed task, with the last sequence this connection has of it. */
   tasks: Map<string, number>;
   /** Each followed task's unfollow of `live`. */
@@ -887,6 +889,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         .map((each) => ({
           ...each,
           ...(each.person !== undefined && madeByShown(each.id, caller)),
+          // Its own mark is asked for and taken back apart from the list.
+          ...(caller?.deviceId !== undefined &&
+            caller.deviceId !== each.id &&
+            roleRefusal(caller.role, "device.owner.unmark") === undefined &&
+            isOwners([], each.id) && { mayUnmark: true as const }),
           ...((roleRefusal(caller?.role, "device.rename") !== undefined ||
             isKeptFrom(caller?.role, each.id)) && {
             cantChange: true as const,
@@ -1182,6 +1189,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       looking ??= look().finally(() => (looking = undefined));
       void looking.then(resolve, () => resolve(undefined)).finally(cancelLate);
     });
+  /** The kinds `agent` asks about before each use that Clawtrate on that machine is too old for. */
+  const tooOldToAsk = (machineId: string, agent: string): string[] => {
+    const there = machines?.adapter(machineId, { botId: "", agent, subscription: agent });
+    if (there === undefined) return [];
+    const held = asksHeld(agent, there.capabilities());
+    return asksHeld(agent).filter((kind) => !held.includes(kind));
+  };
   /**
    * Each machine bots work on, with its agents' own sign-ins while its link says them, whether it
    * brings its own engine's bots here now, whether a bot there can send a file, and the mark of the
@@ -1200,7 +1214,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (signIns === undefined) return { ...machine, ...says };
       const agents = Object.entries(signIns)
         .filter(([agent]) => kinds.has(agent) && isOffered(agent))
-        .map(([agent, state]) => ({ agent: agent as BotAgent, state }));
+        .map(([agent, state]) => {
+          const cant = tooOldToAsk(machine.id, agent);
+          return { agent: agent as BotAgent, state, ...(cant.length > 0 && { tooOldToAsk: cant }) };
+        });
       return { ...machine, agents, ...says };
     });
   const mayCall = (connection: Connection, kind: string): boolean => {
@@ -1939,6 +1956,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     shellViews.set(key, view);
     const { frame } = view;
     const held = connection.rows;
+    const told = [...connection.news];
+    connection.news.clear();
     if (connection.changes)
       connection.rows = view.rows ??= new Map(
         frame.tasks.map((task) => [task.id, JSON.stringify(task)]),
@@ -1951,7 +1970,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     );
     const gone = [...held.keys()].filter((id) => !rows.has(id));
     const tasks = at.map((place) => frame.tasks[place]!);
-    return JSON.stringify({ ...frame, tasks, changed: { nth, at, gone, of: rows.size } });
+    const news = told.filter((id) => rows.has(id));
+    const changed = { nth, at, gone, of: rows.size, ...(news.length > 0 && { news }) };
+    return JSON.stringify({ ...frame, tasks, changed });
   };
   const sendShell = (connection: Connection, text = nextShell(connection)): void => {
     connection.shellOut = "out";
@@ -3160,7 +3181,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * What `bot.relocate` finds where it would move a bot, as the command comes: for a machine bots work
    * on, its name, whether it runs turns and is linked, whether two computers have connected on its
    * join, whether it has said its sign-ins, and the agents signed in there, each by its kind as the
-   * one sign-in a machine runs; for this engine (null), its own signed-in subscriptions.
+   * one sign-in a machine runs, with what Clawtrate there is too old to ask about (`tooOldToAsk`);
+   * for this engine (null), its own signed-in subscriptions.
    */
   const thereNow = (worksOn: unknown): Payload => {
     if (worksOn === null) return { known: true, ready: readyHere() };
@@ -3168,6 +3190,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (machine === undefined) return { known: false };
     const linked = machines?.linked(machine.id) === true;
     const signIns = linked ? machines!.signIns(machine.id) : undefined;
+    const ready = Object.entries(signIns ?? {}).flatMap(([agent, state]) =>
+      state === "ready" ? [agent] : [],
+    );
     return {
       known: true,
       name: names.machine(machine.id) ?? machine.name,
@@ -3175,8 +3200,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       two: machine.twoConnected === true,
       connected: machine.connected && linked,
       reported: signIns !== undefined,
-      ready: Object.entries(signIns ?? {}).flatMap(([agent, state]) =>
-        state === "ready" ? [agent] : [],
+      ready,
+      tooOldToAsk: Object.fromEntries(
+        ready.map((agent) => [agent, tooOldToAsk(machine.id, agent)]),
       ),
     };
   };
@@ -3676,6 +3702,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       changes: false,
       rows: undefined,
       nth: 0,
+      news: new Set(),
       tasks: new Map(),
       live: new Map(),
       unseen: new Set(),
@@ -4067,6 +4094,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       tasksGone();
     }
     if (inShell(event)) queueShell();
+    if (
+      event.kind === "turn.ended" ||
+      (event.kind === "request.changed" && event.payload.status === "open")
+    )
+      for (const { rows, news } of connections) if (rows) news.add(event.taskId!);
     markUnread(event);
     notify(event);
     if (event.taskId === null) return;

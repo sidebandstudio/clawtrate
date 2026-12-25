@@ -45,6 +45,7 @@ import {
 import {
   createAgentWork,
   setUpStarter,
+  type StartSetUpProgram,
   SIGN_IN_END_WAIT_MS,
   type SetUpChild,
   type SetUpEnd,
@@ -313,6 +314,8 @@ function setUpWork(
     env?: Record<string, string>;
     platform?: NodeJS.Platform;
     home?: string;
+    /** Starts the installers and sign-ins in place of the stand-in. */
+    start?: StartSetUpProgram;
     /** Stand-in adapters in place of the two over stand-in programs. */
     agents?: ReadonlyMap<string, AgentAdapter>;
   } = {},
@@ -329,7 +332,7 @@ function setUpWork(
   const home = options.home ?? realpathSync(tempDir("person-"));
   const fetcher = fetchStand();
   const setUp = {
-    start: stand.start,
+    start: options.start ?? stand.start,
     platform: options.platform ?? "darwin",
     home,
     fetch: fetcher.get,
@@ -365,13 +368,16 @@ function setUpWork(
   const lockFile = (agent: "claude" | "codex") => installLockFile(home, INSTALLERS[agent]!);
   const records = (agent: "claude" | "codex") =>
     startRecord(dirname(lockFile(agent)), INSTALLERS[agent]!.starts);
+  /** An install a bot's `install_agent` asks for. */
+  const byBot = (agent: "claude" | "codex") =>
+    work.installUnlessStopped(agent, new AbortController().signal, () => {});
   const attempts = () => {
     const root = join(cwd, "installs");
     return existsSync(root) ? readdirSync(root) : [];
   };
   return {
     ...{ work, folder, cwd, env, home, claude, codex, stand, fetcher, clock, call, entry },
-    ...{ addSubscription, lockFile, records, attempts, record, path },
+    ...{ addSubscription, lockFile, records, attempts, record, path, byBot },
   };
 }
 
@@ -1989,13 +1995,13 @@ describe("what a row shows", () => {
 
 describe("an install's start on record", () => {
   it("is busy while young, unfinished once older, and gone when the program is found", async () => {
-    const { work, folder, stand, clock, call, entry, records } = setUpWork();
+    const { work, folder, stand, clock, call, entry, records, byBot } = setUpWork();
     records("claude").reserve(clock.now());
     expect(await call("agent.install", { agent: "claude" })).toEqual({
       value: { result: "failed", reason: "busy" },
     });
     clock.advance(INSTALL_HOLD_MS);
-    expect(await call("agent.install", { agent: "claude" })).toEqual({
+    expect(await byBot("claude")).toEqual({
       value: { result: "failed", reason: "unfinished" },
     });
     expect(entry("claude")).toMatchObject({ state: "not-found", installUnfinished: true });
@@ -2008,6 +2014,95 @@ describe("an install's start on record", () => {
     expect(entry("claude").installUnfinished).toBe(false);
     await work.lookAll();
     expect(stand.launches).toEqual([]);
+  });
+
+  it("#5403: once older, gives way to a person's install, and never to a bot's", async () => {
+    const { stand, fetcher, clock, call, records, byBot } = setUpWork();
+    const old = records("claude").reserve(clock.now())!;
+    clock.advance(INSTALL_HOLD_MS);
+    expect(await byBot("claude")).toEqual({ value: { result: "failed", reason: "unfinished" } });
+    expect(fetcher.asked).toEqual([]);
+    expect(records("claude").names()).toEqual([old.name]);
+
+    const pressed = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    const [now, ...more] = records("claude").names();
+    expect(more).toEqual([]);
+    expect(now).not.toBe(old.name);
+    stand.children[0]!.exit(1);
+    expect(await pressed).toEqual({ value: { result: "failed", reason: "installer-failed" } });
+    expect(records("claude").names()).toEqual([]);
+  });
+
+  it("#5403: stays when the installer couldn't be fetched, so the next look still tells of it", async () => {
+    const { fetcher, stand, clock, call, records } = setUpWork();
+    const old = records("claude").reserve(clock.now())!;
+    clock.advance(INSTALL_HOLD_MS);
+    fetcher.answer = () => answer(404);
+    expect(await call("agent.install", { agent: "claude" })).toEqual({
+      value: { result: "failed", reason: "download-failed" },
+    });
+    expect(records("claude").names()).toEqual([old.name]);
+    expect(stand.launches).toEqual([]);
+  });
+
+  it("#5403: whose installer still runs holds the lock: a person's install is busy", async () => {
+    const { stand, clock, call, records } = setUpWork();
+    records("claude").reserve(clock.now());
+    clock.advance(INSTALL_HOLD_MS);
+    const pressed = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    stand.children[0]!.exit(LOCK_BUSY);
+    expect(await pressed).toEqual({ value: { result: "failed", reason: "busy" } });
+    expect(records("claude").names()).toHaveLength(1);
+  });
+
+  it("#5403: however old, answers busy while the installer this engine started still runs", async () => {
+    const { stand, fetcher, clock, call, records, byBot } = setUpWork();
+    const late = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    const left = records("claude").names();
+    clock.advance(INSTALL_LIMIT_MS);
+    expect(await late).toEqual({ value: { result: "failed", reason: "timed-out" } });
+    // Older than the ten minutes, and its installer is still there.
+    const asked = fetcher.asked.length;
+    const busy = { value: { result: "failed", reason: "busy" } };
+    expect(await call("agent.install", { agent: "claude" })).toEqual(busy);
+    expect(await byBot("claude")).toEqual(busy);
+    expect(fetcher.asked).toHaveLength(asked);
+    expect(records("claude").names()).toEqual(left);
+    expect(stand.launches).toHaveLength(1);
+
+    // Seen to end: a person's press goes on.
+    stand.children[0]!.exit(null);
+    const again = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(2));
+    stand.children[1]!.exit(1);
+    expect(await again).toEqual({ value: { result: "failed", reason: "installer-failed" } });
+  });
+
+  it("#5403: gives way once that installer has ended, though its process id is another program's now", async () => {
+    // Each program gets the id of one that runs: this test's own.
+    const programs: EventEmitter[] = [];
+    const spawn = () => {
+      const program = Object.assign(new EventEmitter(), { pid: process.pid, kill: () => true });
+      programs.push(program);
+      return program;
+    };
+    const start = setUpStarter(spawn as unknown as Parameters<typeof setUpStarter>[0]);
+    const { clock, call } = setUpWork({ start });
+    const late = call("agent.install", { agent: "claude" });
+    await until(() => expect(programs).toHaveLength(1));
+    clock.advance(INSTALL_LIMIT_MS);
+    expect(await late).toEqual({ value: { result: "failed", reason: "timed-out" } });
+    expect(await call("agent.install", { agent: "claude" })).toEqual({
+      value: { result: "failed", reason: "busy" },
+    });
+    programs[0]!.emit("exit", 1, null);
+    const again = call("agent.install", { agent: "claude" });
+    await until(() => expect(programs).toHaveLength(2));
+    programs[1]!.emit("exit", 1, null);
+    expect(await again).toEqual({ value: { result: "failed", reason: "installer-failed" } });
   });
 
   it("is left in place, with its script, when the engine stops waiting at the limit", async () => {

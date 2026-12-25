@@ -289,6 +289,62 @@ describe("what notifies (docs/design/notifications.md, section 3)", () => {
   });
 });
 
+describe("a run between two lists of the engine", () => {
+  const listed = (tasks: Task[], taskNews?: readonly string[]) => ({
+    ...state({ marlow: tasks }),
+    ...(taskNews && { taskNews }),
+  });
+  const events = (before: NoticeState, after: NoticeState) =>
+    noticesBetween(before, after, VIEW).map(({ taskKey, event, requestId }) => [
+      taskKey,
+      event,
+      ...(requestId === undefined ? [] : [requestId]),
+    ]);
+  const asks = task(A, {
+    status: "waiting",
+    waitingFor: "question",
+    asking: { requestId: "q1", kind: "question", prompt: "Which?", createdAt: 1 },
+  });
+
+  it("#5332: a chat first listed with its run over, failed or waiting notifies as any other, and only for news", () => {
+    const cases: [Task, unknown[]][] = [
+      [task(A, { status: "done" }), [A, "finished"]],
+      [task(A, { status: "failed" }), [A, "failed"]],
+      [asks, [A, "question", "q1"]],
+    ];
+    for (const [first, notice] of cases) {
+      expect(events(listed([]), listed([first], [A]))).toEqual([notice]);
+      // Its bot is as new as the chat.
+      expect(events(state({}), listed([first], [A]))).toEqual([notice]);
+      // Brought back from the archive, or first shown to this person.
+      expect(events(listed([]), listed([first]))).toEqual([]);
+      expect(events(listed([]), listed([first], [B]))).toEqual([]);
+    }
+    expect(events(listed([]), listed([running()], [A]))).toEqual([]);
+    expect(events(listed([]), listed([task(A, { status: "stopped" })], [A]))).toEqual([]);
+    const anothers = task(A, { status: "done", cantWrite: true });
+    expect(events(listed([]), listed([anothers], [A]))).toEqual([]);
+  });
+
+  it("#5332: a chat whose next run ended as the one before notifies again, once", () => {
+    for (const [status, event] of [
+      ["done", "finished"],
+      ["failed", "failed"],
+    ] as const) {
+      const row = task(A, { status });
+      const after = listed([row], [A]);
+      expect(events(listed([row], [A]), after)).toEqual([[A, event]]);
+      expect(events(listed([task(A)]), after)).toEqual([[A, event]]);
+      // The same list still: only a message or the title came since.
+      expect(events(after, { ...after, tasksByBot: { marlow: [{ ...row, title: "B" }] } })).toEqual(
+        [],
+      );
+    }
+    // Another run ended, and the question asked before it still waits.
+    expect(events(listed([asks]), listed([asks], [A]))).toEqual([]);
+  });
+});
+
 describe("who is looking (section 2)", () => {
   const before = state({ marlow: [running(A)], pip: [running(B)] });
   const after = state({
@@ -428,6 +484,16 @@ describe("one notification per event (section 2)", () => {
       "taskKey",
       "title",
     ]);
+  });
+
+  it("#5349: a question that closes after its run was over tells of no finished run", () => {
+    const asking = { requestId: "q1", kind: "question" as const, prompt: "Which?", createdAt: 1 };
+    const waits = { status: "waiting" as const, waitingFor: "question" as const };
+    const done = task(A, { status: "done" });
+    expect(between(task(A, { ...waits, asking }), done)).toEqual([]);
+    // Its run still under way: that one finished.
+    const live = task(A, { ...waits, asking: { ...asking, live: true } });
+    expect(between(live, done).map((each) => each.event)).toEqual(["finished"]);
   });
 
   it("#3783: [q1, a2, q1] on one task tells of q1 and a2, once each", () => {

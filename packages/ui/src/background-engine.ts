@@ -5,10 +5,21 @@
 import {
   connectionEnded,
   type BackgroundEngine,
+  type BackgroundEngineAnswer,
+  type BackgroundEngineUpdate,
+  type BackgroundUpdateWhy,
   type BotHome,
   type ClawtrateState,
   type ConnectionState,
 } from "@clawtrate/core";
+import {
+  MAKE_ROOM,
+  UPDATE_REASONS,
+  updateBusy,
+  updateDiskFull,
+  updateNoRoom,
+  updateUnfinished,
+} from "@clawtrate/engine/update-words";
 import { ENGINE_AGENT_NAMES } from "./bots/words.ts";
 import { JOIN_WORDS, waitingJoin } from "./join-words.ts";
 
@@ -23,17 +34,45 @@ export const BACKGROUND_WORDS = {
   /** Beside the app's own bots, where only a start or a press looks again. */
   noAnswerBeside: "If this goes on, restart this Mac.",
   stopped: "Your bots on this Mac aren't running",
-  stoppedBoth: "To start them, restart this Mac. Or run this in Terminal:",
-  stoppedLauncher: "To start them, run this in Terminal:",
+  /** With no program there for Start. */
   stoppedService: "To start them, restart this Mac.",
-  start: `${ENGINE_PROGRAM} service install`,
+  /** Without the service too: set up another way than the app's own. */
+  stoppedByHand:
+    "Clawtrate can't start them from here. Start them the way they were set up, then press Try again.",
+  start: "Start",
+  startingNow: "Starting…",
+  startFailed: {
+    "port-in-use": (port: number | undefined) =>
+      port === undefined
+        ? "Another program on this Mac is in the way. Quit it, or restart this Mac, then press Try again."
+        : `Another program on this Mac is in the way (port ${port}). Quit it, or restart this Mac, then press Try again.`,
+    "no-session": () => "Nobody is logged in at this Mac's screen. Log in there, then try again.",
+    slow: () => "They're taking long to start. Try again in a minute.",
+    "no-answer": () => "They were started, but don't respond yet. Try again in a minute.",
+    failed: () => "They didn't start. If this goes on, restart this Mac.",
+  },
+  /** The same two where macOS lists them as Clawtrate in Login Items, and may have them off. */
+  checkLoginItems: {
+    "no-answer":
+      "They were started, but don't respond yet. Check that Clawtrate is on in Login Items, then press Try again.",
+    failed: "They didn't start. Check that Clawtrate is on in Login Items, then press Try again.",
+  },
+  openLoginItems: "Open Login Items",
   held: "Your bots on this Mac couldn't finish updating",
   heldLine: "To see why and how to go back, run this in Terminal:",
   status: `${ENGINE_PROGRAM} status`,
   tooOld: "Your bots on this Mac need an update",
   tooOldLine: (version: string | undefined) =>
-    `${version === undefined ? "" : `They run version ${version}. `}To update, run this in Terminal:`,
-  update: `${ENGINE_PROGRAM} update`,
+    version === undefined
+      ? "Their version is too old for this Clawtrate."
+      : `They run version ${version}, which is too old for this Clawtrate.`,
+  /** After it, where the app can't update them: set up another way than its own. */
+  updateByHand: "Update them the way they were set up, then press Try again.",
+  update: "Update",
+  updating: "Updating…",
+  updatingLine: "This can take a few minutes.",
+  /** While bots there work: the update's restart would stop them. */
+  updateWaits: "Bots are still working, so the update waits until they finish.",
   tooNew: "Clawtrate needs an update",
   tooNewLine: (version: string, app: string) =>
     `Your bots on this Mac run version ${version}. This app is ${app}.`,
@@ -101,19 +140,72 @@ export const BACKGROUND_WORDS = {
 
 const W = BACKGROUND_WORDS;
 
-/** What a button does: look again, connect, open Settings › Updates, or open without them. */
+const HERE = "on this Mac";
+const LATER = "Try again later.";
+/** Why an update there didn't go through, where the engine's own update has words for it in those. */
+const UPDATE_FAILED: Record<BackgroundUpdateWhy, (missing: number | undefined) => string> = {
+  "no-feed": () =>
+    `${UPDATE_REASONS["no-feed"]} Check your internet connection, then press Try again.`,
+  "bad-signature": () => `${UPDATE_REASONS["bad-signature"]} ${LATER}`,
+  "bad-feed": () => `${UPDATE_REASONS["bad-feed"]} ${LATER}`,
+  "bad-download": () => `${UPDATE_REASONS["bad-download"]} Press Try again.`,
+  "bad-package": () => `${UPDATE_REASONS["bad-package"]} Press Try again.`,
+  "no-file": () => `There's no new version for this kind of Mac yet. ${LATER}`,
+  newest: () => `There's no newer version for them yet. ${LATER}`,
+  busy: () => `${updateBusy(HERE)} Wait until it's done, then press Try again.`,
+  "no-room": (missing) => updateNoRoom(HERE, missing),
+  "disk-full": () => `${updateDiskFull(HERE)} ${MAKE_ROOM}`,
+  "no-copy": () =>
+    "Your data couldn't be backed up first, so the update wasn't installed. Make sure this Mac has free space, then press Try again.",
+  "rolled-back": () =>
+    `The new version didn't start, so they went back to the one before. ${LATER}`,
+  unfinished: () => updateUnfinished(HERE),
+  "not-packaged": () => `Clawtrate can't update them from here. ${W.updateByHand}`,
+  restart: () => "The new version is installed. To use it, restart this Mac.",
+  failed: () => "The update didn't go through. Try again in a minute.",
+};
+export const updateFailedWords = ({ why = "failed", missing }: BackgroundEngineUpdate): string =>
+  UPDATE_FAILED[why](missing);
+
+/** Why a press didn't go through. `loginItems`: with the way to Login Items, which may be why. */
+export type Failed = { words: string; loginItems?: true | undefined };
+
+/** Why they didn't start, as Start's answer has it. */
+export const startFailedWords = ({
+  why,
+  port,
+  loginItems,
+}: Extract<BackgroundEngineAnswer, { kind: "not-started" }>): Failed =>
+  loginItems && (why === "failed" || why === "no-answer")
+    ? { words: W.checkLoginItems[why], loginItems }
+    : { words: W.startFailed[why](port) };
+
+/**
+ * What a button does: look again, start or update the bots, connect, open Settings › Updates, or
+ * open without them.
+ */
 export type BackgroundPress =
   | { send: "look" }
+  | { send: "start" }
+  | { send: "update" }
   | { send: "connect"; sharing: boolean }
   | { send: "updates" }
   | { send: "without" };
 
-export type BackgroundButton = BackgroundPress & { label: string };
+/** `busy`: what it does goes on already, and its label says so. */
+export type BackgroundButton = BackgroundPress & { label: string; busy?: true };
+
+/** What a button says while its press runs, where that takes long. */
+export const RUNNING_LABELS: Partial<Record<BackgroundPress["send"], string>> = {
+  start: W.startingNow,
+  update: W.updating,
+};
 
 /**
  * One state or offer, as a screen draws it: `kind` "state" for an engine whose bots can't be shown
  * (section 1), "offer" for one that is open and waits on the person to connect (section 2). `main`
- * is the filled button; `without`, the grey Open without them under or beside it.
+ * is the filled button; `without`, the grey Open without them under or beside it. `failed`: why what
+ * the button does didn't go through, as the state has it.
  */
 export type BackgroundRow = {
   kind: "state" | "offer";
@@ -124,10 +216,15 @@ export type BackgroundRow = {
   command: string | null;
   main: BackgroundButton | null;
   without: boolean;
+  failed?: string;
 };
 
 const LOOK_NOW: BackgroundButton = { send: "look", label: W.tryNow };
 const LOOK_AGAIN: BackgroundButton = { send: "look", label: W.tryAgain };
+
+/** An update of it goes on: whatever state its restart puts it in meanwhile. */
+const updates = ({ update }: BackgroundEngine): boolean =>
+  update !== undefined && update.state !== "failed";
 
 /** The words of a state other than open. `on`: the app shows these bots, and may open without them. */
 function stateRow(engine: BackgroundEngine, on: boolean, app: string): BackgroundRow {
@@ -137,24 +234,36 @@ function stateRow(engine: BackgroundEngine, on: boolean, app: string): Backgroun
     command: string | null,
     main: BackgroundButton | null,
   ): BackgroundRow => ({ kind: "state", moving: false, title, line, command, main, without: on });
+  if (updates(engine))
+    return {
+      ...row(W.tooOld, engine.update!.state === "waiting" ? W.updateWaits : W.updatingLine, null, {
+        send: "update",
+        label: W.updating,
+        busy: true,
+      }),
+      moving: true,
+    };
   switch (engine.state) {
     case "no-answer":
       return row(W.noAnswer, on ? W.noAnswerLine : W.noAnswerBeside, null, LOOK_NOW);
     case "stopped": {
       const { service = false, launcher = false } = engine;
-      const line = launcher
-        ? service
-          ? W.stoppedBoth
-          : W.stoppedLauncher
-        : service
-          ? W.stoppedService
-          : null;
-      return row(W.stopped, line, launcher ? W.start : null, LOOK_AGAIN);
+      if (launcher) return row(W.stopped, null, null, { send: "start", label: W.start });
+      return row(W.stopped, service ? W.stoppedService : W.stoppedByHand, null, LOOK_AGAIN);
     }
     case "held":
       return row(W.held, W.heldLine, W.status, LOOK_AGAIN);
-    case "too-old":
-      return row(W.tooOld, W.tooOldLine(engine.version), W.update, LOOK_AGAIN);
+    case "too-old": {
+      const { version, launcher = false, update } = engine;
+      const line = W.tooOldLine(version);
+      if (!launcher) return row(W.tooOld, `${line} ${W.updateByHand}`, null, LOOK_AGAIN);
+      if (update === undefined)
+        return row(W.tooOld, line, null, { send: "update", label: W.update });
+      return {
+        ...row(W.tooOld, line, null, { send: "update", label: W.tryAgain }),
+        failed: updateFailedWords(update),
+      };
+    }
     case "too-new":
       return row(
         W.tooNew,
@@ -335,6 +444,7 @@ export function notYetOf(connection: ConnectionState, homes?: readonly BotHome[]
 export function backgroundFoot(connection: ConnectionState): string | null {
   const { backgroundEngine: engine, status, otherComputer } = connection;
   if (engine?.app !== "on" || status === "connected" || otherComputer?.current) return null;
+  if (updates(engine)) return null;
   if (engine.state === "stopped") return W.notRunning;
   if (engine.state === "starting" || engine.state === "no-answer") return null;
   return engine.state !== "open" || engine.offer !== undefined || connectionEnded(connection)
@@ -359,8 +469,18 @@ export const awayWords = (connection: ConnectionState): string =>
   connection.scopes.includes("owner") && botsInApp(connection)
     ? "was asleep or Clawtrate was closed"
     : "was away";
-/** Its bots are shown and it stopped: only a look helps, at once, as often as one is asked for. */
+/** What the foot says while an update of it goes on, the app on it: null else. */
+export const backgroundUpdating = ({
+  backgroundEngine: engine,
+  status,
+  otherComputer,
+}: ConnectionState): string | null =>
+  engine?.app === "on" && updates(engine) && status !== "connected" && !otherComputer?.current
+    ? W.updating
+    : null;
+/** Its bots are shown and it stopped: a look helps at once, as often as one is asked for, or Start. */
 export const backgroundStopped = (connection: ConnectionState) =>
   onBackground(connection) &&
   connection.status !== "connected" &&
-  connection.backgroundEngine?.state === "stopped";
+  connection.backgroundEngine?.state === "stopped" &&
+  !updates(connection.backgroundEngine);

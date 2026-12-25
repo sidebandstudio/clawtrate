@@ -522,6 +522,11 @@ export interface TurnRunner {
   /** For the record's worker: what a person sends that puts a turn back to work (`wakes`). */
   readonly wakes: NonNullable<WorkerOptions["wakes"]>;
   /**
+   * Whether the turn only waits on calls of the engine's tools that ask: it does nothing else
+   * (`noteWait`), and its program itself asks nothing.
+   */
+  onlyAsks(turnId: string): boolean;
+  /**
    * Closes every open agent session and opens no more; waits for those still opening up to
    * `SESSION_OPEN_WAIT_MS`.
    */
@@ -3417,6 +3422,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       effect.kind === "request.respond" || effect.kind === "turn.steer"
         ? String(effect.payload.taskId)
         : undefined,
+    onlyAsks(turnId) {
+      const turn = [...active.values()].find((each) => each.id === turnId);
+      return turn?.waitingSince !== undefined && turn.asking.size === 0;
+    },
     closeBot,
     reopen(botId) {
       outdatings.set(botId, (outdatings.get(botId) ?? 0) + 1);

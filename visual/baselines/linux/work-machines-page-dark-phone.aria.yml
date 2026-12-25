@@ -4,7 +4,8 @@
   - heading "MacBook Pro" [level=3]
   - text: Connected
   - heading "Bots that work here" [level=4]
-  - text: Marlow Pip
+  - button "Marlow Works without asking"
+  - button "Pip Asks before changes · 2 routines on"
   - button "Remove MacBook Pro from this Mac…"
   - status
 - status

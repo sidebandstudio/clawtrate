@@ -1363,6 +1363,19 @@ export type TaskLine =
    */
   | { kind: "asking-turned-off"; botId: string; by: "owner" | "device"; device?: string }
   /**
+   * `bot-moved`: the bot arrived here, in its main chat once, from the computer called `from` then,
+   * where it keeps working. The rest is as it arrived: its `permissions`, whether it had `rules` or
+   * an Ask first list, and how many of its `routines` were on.
+   */
+  | {
+      kind: "bot-moved";
+      botId: string;
+      from?: string;
+      permissions: BotPermissions;
+      rules?: true;
+      routines: number;
+    }
+  /**
    * `run-setting-changed`: the task's bot changed its own effort with `set_effort`, or turned its
    * own fast mode off with `set_fast_mode`, in the one `bot.update` the bot's settings send. It
    * keeps what was there (`from`) and what the change set (`to`). An effort's `from` is null where
@@ -3201,6 +3214,10 @@ export interface ShellModel {
   defaultEffort: string | null;
   /** The program says this model can run in its faster, costlier mode. */
   fast: boolean;
+  /** What to know before choosing it, a line in Clawtrate's own words: one of OpenCode's free models. */
+  note?: string;
+  /** The same beside the agent's own pick while that is this model: which one it picks can change. */
+  pickNote?: string;
 }
 
 /** The most models an agent's list holds; the rest are cut. */
@@ -3334,10 +3351,16 @@ export interface ShellTask extends Task {
    */
   waitsForOthers?: true;
   /**
-   * While it is `failed` because its latest run's machine disconnected before that run's end was
-   * known (`machine-away`): a notification says only that.
+   * While it is `failed`, or its `lastRun` is, because that run's machine disconnected before its
+   * end was known (`machine-away`): a notification says only that.
    */
   cutOff?: true;
+  /**
+   * With `openRequests` in it: how its last run ended, which its `status` can't say while an earlier
+   * run's request keeps it waiting. Absent for a stopped run. `asks`: a request of its own is open.
+   * An app from before it ignores it.
+   */
+  lastRun?: { turnId: string; status: "finished" | "failed"; asks?: true };
   /**
    * The machine bots work on its next queued run is bound to, by its session's id, to a connection
    * with `manage` alone (`Shell.machines`): that run waits for it there, and runs nowhere else.
@@ -3896,7 +3919,15 @@ export interface DeviceMarkAccess {
  * on an older build. Only one signed in there runs a bot there.
  */
 export interface ShellMachine extends DeviceSummary {
-  agents?: { agent: BotAgent; state: Exclude<AgentState, "looking"> }[];
+  agents?: {
+    agent: BotAgent;
+    state: Exclude<AgentState, "looking">;
+    /**
+     * What that agent asks about before each use on a newer Clawtrate, by kind (`AskKind`), and not
+     * on the one there; absent for none, and from older engines.
+     */
+    tooOldToAsk?: string[];
+  }[];
   /** It brings its own engine's bots here now (`MachineHub.bringing`); absent from older engines. */
   bringing?: true;
   /**
@@ -3933,6 +3964,11 @@ export interface ShellChanges {
   at: number[];
   /** The tasks no longer listed. */
   gone: string[];
+  /**
+   * The listed tasks in which a run ended or a request opened since the shell before, when there
+   * are any: one can stand there as it did, or be new, and the person is told of it all the same.
+   */
+  news?: string[];
   /** How many tasks the new list has. A client that comes to another number, or missed one, follows again. */
   of: number;
 }
@@ -4087,8 +4123,8 @@ export interface ShellWork {
 
 /**
  * A move of this engine's bots to the engine this computer joined. They go one at a time in the
- * order given, and a move stops at the first that can't: `moved` counts those whose move ended,
- * having gone, been removed there or been left for the original computer to finish.
+ * order given, each still here checked before the first of those leaves, and a move stops at the
+ * first that can't: `moved` counts those whose move ended, having gone, been removed there or been left for the original computer to finish.
  */
 export interface ShellMove {
   /** Made for each `bots.move`, which answers it. */
@@ -4113,6 +4149,11 @@ export interface ShellMove {
   waitsForAllow?: true;
   /** Why it stopped, in the engine's words. */
   reason?: string;
+  /**
+   * The bot of several that can't go, which stopped it before any still here had left: the others
+   * go once it is taken out.
+   */
+  cantGo?: string;
 }
 
 /**
@@ -4221,6 +4262,11 @@ export interface DeviceSummary {
   activeAt?: number;
   /** Only the owner on the engine's own computer sees which pairings they marked. */
   ownerDevice?: true;
+  /**
+   * To a device of the owner's that manages the others: this other one is marked as the owner's, and
+   * the one asking may take that back (`device.owner.unmark`).
+   */
+  mayUnmark?: true;
   /**
    * With a team, whose it is, for someone else's than the owner's: by name, and `you` for the
    * person who asks.

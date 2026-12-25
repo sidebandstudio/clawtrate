@@ -989,9 +989,11 @@ function simctlLimit(args: string[]): number {
     case "ui":
       if (args[3] && (args[2] === "appearance" || args[2] === "content_size")) return 4 * 60_000;
       return 60_000;
-    // Seconds, but for the first one after a cold boot: it gave no answer for 60 s in run
-    // 51097572553, before the app had ever opened. Below the five-minute hook limit, as above.
+    // Seconds, but for the first one after a cold boot: a terminate gave no answer for 60 s in run
+    // 51097572553, before the app had ever opened, and so did a keychain reset in run 51621865062.
+    // Below the five-minute hook limit, as above.
     case "terminate":
+    case "keychain":
       return 4 * 60_000;
     // A read or a screenshot, each answered in seconds.
     default:

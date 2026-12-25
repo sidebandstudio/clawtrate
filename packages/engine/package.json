@@ -32,7 +32,9 @@
     "./safe-file-name": "./src/safe-file-name.ts",
     "./delete-words": "./src/bots/delete-words.ts",
     "./ask-words": "./src/bots/ask-words.ts",
-    "./update-words": "./src/update-words.ts"
+    "./update-words": "./src/update-words.ts",
+    "./update-lock": "./src/update-lock.ts",
+    "./mac-unit": "./src/mac-unit.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",

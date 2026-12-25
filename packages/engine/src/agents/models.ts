@@ -1,7 +1,12 @@
 // The models an agent's program listed, as the engine keeps and shows them. The texts come from a
 // program on the person's computer: each is made one line and cut, and the list is bounded; a
 // model or an effort whose id cannot be named as it is is left out. Nothing here refuses.
-import { cleanText as cleanAny, type AgentModel } from "@clawtrate/agents";
+import {
+  cleanText as cleanAny,
+  freeModelLine,
+  freePickLine,
+  type AgentModel,
+} from "@clawtrate/agents";
 import {
   MODEL_DESCRIPTION_MAX_CHARS,
   MODEL_EFFORTS_MAX,
@@ -25,9 +30,13 @@ function nameOf(value: unknown, fallback: string): string {
 
 /**
  * A model as the record keeps it: as the shell shows it, and, for a model that can run fast, what
- * its program takes for that mode, which a turn sends and the shell does not show.
+ * its program takes for that mode, which a turn sends and the shell does not show. What its program
+ * said of its price is kept, and the shell shows the line made of it then (`note`).
  */
-export type KeptModel = ShellModel & { fastTier?: string };
+export type KeptModel = Omit<ShellModel, "note" | "pickNote"> & {
+  fastTier?: string;
+  free?: boolean;
+};
 
 /** The program's list as the record keeps it; null when the program gave none. */
 export function shellModels(given: readonly AgentModel[] | undefined): KeptModel[] | null {
@@ -38,7 +47,7 @@ export function shellModels(given: readonly AgentModel[] | undefined): KeptModel
   for (const model of given as readonly unknown[]) {
     if (models.length === MODELS_MAX) break;
     if (typeof model !== "object" || model === null) continue;
-    const { id, name, description, isDefault, efforts, defaultEffort, fast, fastTier } =
+    const { id, name, description, isDefault, efforts, defaultEffort, fast, fastTier, free } =
       model as Partial<AgentModel>;
     const said =
       typeof description === "string" ? cleanAny(description, MODEL_DESCRIPTION_MAX_CHARS) : "";
@@ -59,6 +68,7 @@ export function shellModels(given: readonly AgentModel[] | undefined): KeptModel
       defaultEffort: isId(defaultEffort) && listed.includes(defaultEffort) ? defaultEffort : null,
       fast: fast === true,
       ...(fast === true && isId(fastTier) ? { fastTier } : {}),
+      ...(typeof free === "boolean" ? { free } : {}),
     });
   }
   return models;
@@ -81,9 +91,13 @@ export function effortOn(
   return efforts[Math.floor((efforts.length - 1) / 2)]!;
 }
 
-/** The list as the shell shows it: without what only a turn sends. */
+/** The list as the shell shows it: without what only a turn sends, and with each one's `note`. */
 export const shownModels = (models: readonly KeptModel[]): ShellModel[] =>
-  models.map(({ fastTier: _fastTier, ...shown }) => shown);
+  models.map(({ fastTier: _fastTier, free, ...shown }) => {
+    const model = { id: shown.id, ...(free === undefined ? {} : { free }) };
+    const note = freeModelLine(model);
+    return note === undefined ? shown : { ...shown, note, pickNote: freePickLine(model)! };
+  });
 
 /**
  * A subscription's kept list, as JSON, and when it was read, as a row shows them: no time while it

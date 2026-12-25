@@ -65,6 +65,26 @@ describe("the words of the engine's lines", () => {
     expect(said({ ...renamed, undone: true })).toBe("Back to Ada.");
   });
 
+  it("#2531: says where the bot moved here from, how it works, and what of it is on", () => {
+    const moved = { kind: "bot-moved", botId: "ada", permissions: "ask", routines: 0 } as const;
+    const here = "Ada moved here from MacBook, and keeps working there.";
+    const from = "MacBook";
+    expect(said({ ...moved, from, rules: true, routines: 2 })).toBe(
+      `${here} It asks before changes, has rules of its own, and 2 of its routines are on.`,
+    );
+    expect(said({ ...moved, from, routines: 1 })).toBe(
+      `${here} It asks before changes, and one of its routines is on.`,
+    );
+    expect(said({ ...moved, from })).toBe(`${here} It asks before changes.`);
+    expect(said({ ...moved, from, rules: true })).toBe(
+      `${here} It asks before changes and has rules of its own.`,
+    );
+    expect(said({ ...moved, from, permissions: "full", routines: 1 })).toBe(
+      `${here} It works without asking, and one of its routines is on.`,
+    );
+    expect(said(moved)).toBe("Ada moved here. It asks before changes.");
+  });
+
   it("#3190: says the bot can't use Clawtrate's tools, naming the program and what to change", () => {
     expect(said({ kind: "tools-shadowed", agent: "claude" })).toBe(
       "Ada can't use Clawtrate's tools: Claude Code has another tool server named “clawtrate”. " +
@@ -334,6 +354,7 @@ describe("the words of the engine's lines", () => {
     expect(imports).toEqual([
       'import { nameInWords, type EngineLine, type LimitLowered, type RunsOnSide } from "@clawtrate/core";',
       'import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";',
+      'import { botMovedLine } from "@clawtrate/engine/ask-words";',
       'import { subscriptionNameOf, type NamePlace } from "@clawtrate/engine/subscription-name";',
       'import { botChangedWords } from "./bots/changed-words.ts";',
       'import { blockedWords } from "./bots/rule-words.ts";',
@@ -345,6 +366,7 @@ describe("the words of the engine's lines", () => {
       "../src/bots/rule-words.ts",
       "../src/bots/words.ts",
       "../src/cards/stop-asking-words.ts",
+      "../../engine/src/bots/ask-words.ts",
       "../../engine/src/wire/subscription-name.ts",
     ]) {
       const words = readFileSync(new URL(file, import.meta.url), "utf8");

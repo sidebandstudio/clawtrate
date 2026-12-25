@@ -330,24 +330,6 @@ test.describe("The engine's first run at 1440", () => {
     await picture(page, "sign-in-unfinished", "1440");
   });
 
-  test("an install that didn't finish says how, with Try again and Check again", async ({
-    page,
-  }) => {
-    await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
-    await answers(page, { installAgent: { result: "failed", reason: "download-failed" } });
-    await agentRow(page, "codex").getByRole("button", { name: "Set up" }).click();
-    const codex = agentRow(page, "codex");
-    await expect(codex).toContainText("Codex didn't finish installing.");
-    await expect(codex).toContainText(
-      "The download didn't finish. Try again, or run Codex's command in Terminal, then press Check again.",
-    );
-    await expect(codex.locator("code")).toHaveText(COMMANDS.codex);
-    await expect(codex.getByRole("link")).toHaveCount(0);
-    await expect(codex.getByRole("button", { name: "Try again" })).toBeVisible();
-    await expect(codex.getByRole("button", { name: "Check again" })).toBeVisible();
-    await picture(page, "install-unfinished", "1440");
-  });
-
   test("taking longer than usual: Check again only", async ({ page }) => {
     await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
     await answers(page, { installAgent: { result: "failed", reason: "timed-out" } });
@@ -357,22 +339,96 @@ test.describe("The engine's first run at 1440", () => {
     await expect(codex.getByRole("button")).toHaveText(["Check again"]);
     await picture(page, "install-slow", "1440");
   });
-
-  test("where the engine can't install, the maker's command and Check again", async ({ page }) => {
-    const line = "irm https://claude.ai/install.ps1 | iex";
-    await firstRun(
-      page,
-      [row("claude", "not-found", { canInstall: false, installCommand: line })],
-      "this PC",
-    );
-    await agentRow(page, "claude").getByRole("button", { name: "Set up" }).click();
-    const claude = agentRow(page, "claude");
-    await expect(claude).toContainText("Clawtrate can't install it on this PC yet.");
-    await expect(claude.locator("code")).toHaveText(line);
-    expect(await calls(page)).toEqual([]);
-    await picture(page, "by-hand", "1440");
-  });
 });
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`The engine's first run, an install that wasn't made, at ${size.name}`, () => {
+    test.use(contextFor(size));
+    const otherWays = (page: Page, agent: string) =>
+      agentRow(page, agent).locator("details", { hasText: "Other ways" });
+
+    test("Try again is the one button, and the maker's command waits under Other ways", async ({
+      page,
+    }) => {
+      await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
+      await answers(page, { installAgent: { result: "failed", reason: "download-failed" } });
+      await agentRow(page, "codex").getByRole("button", { name: "Set up" }).click();
+      const codex = agentRow(page, "codex");
+      await expect(codex).toContainText("Codex didn't finish installing.");
+      await expect(codex.locator(".fr-step[data-at=now] .fr-line").first()).toHaveText(
+        "The download didn't finish.",
+      );
+      await expect(codex.getByRole("button")).toHaveText(["Try again"]);
+      await expect(codex.locator("code")).toBeHidden();
+      await expect(codex.getByRole("link")).toHaveCount(0);
+      await picture(page, "install-unfinished", size.name);
+
+      await otherWays(page, "codex").locator("summary").click();
+      await expect(codex.locator("code")).toHaveText(COMMANDS.codex);
+      await expect(codex).toContainText(
+        "Run OpenAI's command in Terminal, then press Check again.",
+      );
+      await picture(page, "install-other-ways", size.name);
+      await codex.getByRole("button", { name: "Check again" }).click();
+      await codex.getByRole("button", { name: "Set up" }).click();
+      expect((await calls(page)).map((call) => (call as { type: string }).type)).toEqual([
+        "installAgent",
+        "refreshAccounts",
+        "installAgent",
+      ]);
+    });
+
+    test("one that was cut off says so, and Try again asks the engine again", async ({ page }) => {
+      const cut = { installUnfinished: true };
+      await firstRun(page, [row("claude", "not-found"), row("codex", "not-found", cut)]);
+      await answers(page, { installAgent: { result: "failed", reason: "unfinished" } });
+      const codex = agentRow(page, "codex");
+      await codex.getByRole("button", { name: "Set up" }).click();
+      await expect(codex).toContainText("Its last install was cut off.");
+      await expect(codex.getByRole("button")).toHaveText(["Try again"]);
+      await picture(page, "install-cut-off", size.name);
+      await codex.getByRole("button", { name: "Try again" }).click();
+      expect(await calls(page)).toEqual([
+        { type: "installAgent", agent: "codex" },
+        { type: "installAgent", agent: "codex" },
+      ]);
+    });
+
+    test("one that another copy is making says to try again in a minute", async ({ page }) => {
+      await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
+      await answers(page, { installAgent: { result: "failed", reason: "busy" } });
+      const codex = agentRow(page, "codex");
+      await codex.getByRole("button", { name: "Set up" }).click();
+      await expect(codex).toContainText("Codex is being installed already.");
+      await expect(codex).toContainText("Try again in a few minutes.");
+      await expect(codex.getByRole("button")).toHaveText(["Try again"]);
+      await picture(page, "install-busy", size.name);
+    });
+
+    test("where the engine can't install, Other ways has the maker's command", async ({ page }) => {
+      const line = "irm https://claude.ai/install.ps1 | iex";
+      await firstRun(
+        page,
+        [row("claude", "not-found", { canInstall: false, installCommand: line })],
+        "this PC",
+      );
+      await agentRow(page, "claude").getByRole("button", { name: "Set up" }).click();
+      const claude = agentRow(page, "claude");
+      await expect(claude).toContainText(
+        "Clawtrate can't install it on this PC yet. Other ways has Anthropic's command.",
+      );
+      await expect(claude.getByRole("button")).toHaveText(["Check again"]);
+      await expect(claude.locator("code")).toBeHidden();
+      await picture(page, "by-hand", size.name);
+      await otherWays(page, "claude").locator("summary").click();
+      await expect(claude.locator("code")).toHaveText(line);
+      await expect(claude).toContainText(
+        "Run Anthropic's command in PowerShell, then press Check again.",
+      );
+      expect(await calls(page)).toEqual([]);
+    });
+  });
+}
 
 for (const size of SIZES.filter(({ name }) => name === "800" || name === "phone")) {
   test.describe(`The engine's first run, a long list, at ${size.name}`, () => {

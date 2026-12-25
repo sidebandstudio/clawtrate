@@ -1670,10 +1670,10 @@ describe("after a machine is removed", () => {
     const opened: string[] = [];
     const permissionModes: PermissionMode[] = ["read-only", "ask", "auto-edit", "full-access"];
     const signedIn: Record<string, boolean> = { claude: true, codex: options.codexThere === true };
+    const capabilities = { permissionModes, askFirst: true, asksShellAndWeb: true } as const;
     const there = (agent: string): AgentAdapter => ({
       kind: agent,
-      capabilities: () =>
-        new ScriptedAgent({ turns: [], capabilities: { permissionModes } }).capabilities(),
+      capabilities: () => new ScriptedAgent({ turns: [], capabilities }).capabilities(),
       ...(options.looks !== false && {
         look: async () => ({ found: true, signedIn: signedIn[agent] === true }),
       }),
@@ -1914,15 +1914,11 @@ describe("after a machine is removed", () => {
     return shells;
   };
   /** A machine's own word on its agents: Claude Code, signed in there as `claude` says. */
-  const agentsSaid = (machine: Peer, claude: string) =>
-    machine.send({
-      t: "work",
-      body: {
-        kind: "agents",
-        agents: { claude: new ScriptedAgent({ turns: [] }).capabilities() },
-        signIns: { claude },
-      },
-    });
+  const agentsSaid = (machine: Peer, claude: string) => {
+    const capabilities = { askFirst: true, asksShellAndWeb: true } as const;
+    const agents = { claude: new ScriptedAgent({ turns: [], capabilities }).capabilities() };
+    machine.send({ t: "work", body: { kind: "agents", agents, signIns: { claude } } });
+  };
 
   it("F-046: what a machine says of its agents sends the shell again only when its sign-ins change, and only so often", async () => {
     const at = await movable();

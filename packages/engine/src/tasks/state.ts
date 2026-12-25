@@ -118,6 +118,46 @@ const BRIEF = `(tasks.started_by_bot = tasks.bot_id AND messages.role = 'person'
   AND messages.ordinal = (SELECT MIN(first.ordinal) FROM messages AS first
     WHERE first.task_id = messages.task_id))`;
 
+const SEARCHED = `messages.id, messages.task_id, messages.role, messages.created_at,
+    messages.check_in_id, messages.from_bot, messages.via, messages.source, messages.line_json,
+    tasks.bot_id, tasks.title,
+    ${BRIEF} AS brief,
+    CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")} END AS hit`;
+const SEARCHED_PAGE = `WHERE messages.role <> 'system' AND (? IS NULL OR tasks.bot_id = ?)
+    AND (? IS NULL OR messages.created_at < ?
+    OR (messages.created_at = ? AND messages.id < ?))
+  ORDER BY messages.created_at DESC, messages.id DESC LIMIT ?`;
+
+/** One page of a search, the newest messages first, read by `messages_by_time` and no other way. */
+const SEARCH_PAGE = `SELECT ${SEARCHED}
+  FROM messages INDEXED BY messages_by_time JOIN tasks ON tasks.id = messages.task_id
+  ${SEARCHED_PAGE}`;
+
+/**
+ * The same page of one bot's search, read from its own tasks: their messages are put in order, then
+ * the text of that page alone is read. By time, a bot with few messages costs a walk past everyone's.
+ */
+const BOT_SEARCH_PAGE = `SELECT ${SEARCHED}
+  FROM (SELECT messages.rowid AS place
+    FROM tasks CROSS JOIN messages ON messages.task_id = tasks.id ${SEARCHED_PAGE}) AS page
+  CROSS JOIN messages ON messages.rowid = page.place JOIN tasks ON tasks.id = messages.task_id
+  ORDER BY messages.created_at DESC, messages.id DESC`;
+
+/** The most messages of a bot whose search starts from its own; with more, by time is sooner. */
+const BOT_SEARCH_MESSAGES = 20_000;
+
+/** How a page of the search of `botId`, or of every bot, is read. */
+export function searchPage(db: DatabaseSync, botId: string | null): string {
+  if (botId === null) return SEARCH_PAGE;
+  const { count } = db
+    .prepare(
+      `SELECT COUNT(*) AS count FROM (SELECT 1 FROM tasks
+         CROSS JOIN messages ON messages.task_id = tasks.id WHERE tasks.bot_id = ? LIMIT ?)`,
+    )
+    .get(botId, BOT_SEARCH_MESSAGES + 1)!;
+  return Number(count) > BOT_SEARCH_MESSAGES ? SEARCH_PAGE : BOT_SEARCH_PAGE;
+}
+
 /** Claude Code's tool that opens a web page: its request says the tool, then the address. */
 const WEB_PAGE_TOOL = "WebFetch";
 
@@ -220,6 +260,30 @@ function openRequests(db: DatabaseSync): {
   const asks = new Map<string, ShellAsking>();
   for (const [taskId, { row, running }] of picked) asks.set(taskId, askingOf(row, running));
   return { asks, open };
+}
+
+/** How the last run of a task with these open requests ended (`ShellTask.lastRun`). */
+function lastRunOf(
+  db: DatabaseSync,
+  taskId: string,
+  open: readonly ShellOpenRequest[],
+): Pick<ShellTask, "lastRun" | "cutOff"> | undefined {
+  if (open.length === 0) return undefined;
+  const last = stmt(
+    db,
+    `SELECT turns.id, turns.status, turns.failure_kind FROM turns
+       JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
+     WHERE turns.task_id = ? AND turns.status IN ('finished', 'failed', 'stopped')
+     ORDER BY turns.rowid DESC LIMIT 1`,
+  ).get(taskId);
+  if (last === undefined || last.status === "stopped") return undefined;
+  const turnId = String(last.id);
+  const status = last.status === "failed" ? "failed" : "finished";
+  const asks = open.some((each) => each.turnId === turnId);
+  return {
+    lastRun: { turnId, status, ...(asks && { asks }) },
+    ...(last.failure_kind === "machine-away" && { cutOff: true }),
+  };
 }
 
 /** An open request as the list carries it, from its row; `running` while its turn still is. */
@@ -427,6 +491,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
       ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
       ...openRequestsOf(row, open.get(String(row.id)) ?? []),
+      ...lastRunOf(db, String(row.id), open.get(String(row.id)) ?? []),
       activityAt: row.activity_at === null ? null : Number(row.activity_at),
       ...(routines.has(String(row.id)) && { routine: routines.get(String(row.id))! }),
       ...(runs.has(String(row.id)) && { routineRun: runs.get(String(row.id))! }),
@@ -684,18 +749,7 @@ export const TASK_READERS: Record<string, Reader> = {
     // The newest messages after the cursor, at most `SEARCH_SCAN_ROWS`; the text only of a match.
     // The engine's own lines are not searched.
     const scanned = withFold(db)
-      .prepare(
-        `SELECT messages.id, messages.task_id, messages.role, messages.created_at,
-           messages.check_in_id, messages.from_bot, messages.via, messages.source,
-           messages.line_json, tasks.bot_id, tasks.title,
-           ${BRIEF} AS brief,
-           CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")} END AS hit
-         FROM messages JOIN tasks ON tasks.id = messages.task_id
-         WHERE messages.role <> 'system' AND (? IS NULL OR tasks.bot_id = ?)
-           AND (? IS NULL OR messages.created_at < ?
-           OR (messages.created_at = ? AND messages.id < ?))
-         ORDER BY messages.created_at DESC, messages.id DESC LIMIT ?`,
-      )
+      .prepare(searchPage(db, botId))
       .all(folded, botId, botId, ...afterValues(pages.after), SEARCH_SCAN_ROWS);
     const rows = scanned.filter((row) => row.hit !== null);
     const cursor = (row: Record<string, unknown>) => ({

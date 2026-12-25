@@ -9,8 +9,10 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
+/** A search went through every message for each page before `SEARCH_ORDER_MIGRATION`. */
+export const BEFORE_SEARCH_ORDER = "DROP INDEX messages_by_time;";
 /** No record kept who made the code a device joined with before `MADE_BY_MIGRATION`. */
-export const BEFORE_MADE_BY = "ALTER TABLE devices DROP COLUMN made_by;";
+export const BEFORE_MADE_BY = `${BEFORE_SEARCH_ORDER} ALTER TABLE devices DROP COLUMN made_by;`;
 /** Every mark was the chat's own, for everyone, before its migration (`UNREAD_CHATS_MIGRATION`). */
 export const BEFORE_UNREAD_CHATS = `${BEFORE_MADE_BY} DROP TABLE unread_chats;`;
 /** No record kept whose a routine of several people's words is before `KEPT_FOR_MIGRATION`. */
@@ -249,7 +251,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_MADE_BY;
+export const BEFORE_LAST_MIGRATION = BEFORE_SEARCH_ORDER;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

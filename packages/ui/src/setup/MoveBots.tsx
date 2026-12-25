@@ -151,7 +151,10 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
   const to = joinedTo(here, engineWork?.computer);
   // The move the sheet shows: one running or stopped as it opens, or the one it started.
   const [following, setFollowing] = useState(move && move.state !== "moved" ? move.id : null);
-  const [chosen, setChosen] = useState(() => new Set(bots.map((bot) => bot.id)));
+  // The ticks: every bot, or those of a move that one of them kept here.
+  const [chosen, setChosen] = useState(
+    () => new Set((move?.cantGo ? move.bots : bots).map((bot) => bot.id)),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const shown = move?.id === following ? move : undefined;
@@ -169,9 +172,12 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
         else setError(answer.kind === "refused" ? answer.reason : W.startFailed);
       });
   };
-  const errorLine = error && (
+  // One of its bots can't go: the choice again, to take it out.
+  const chooseAgain = shown?.cantGo !== undefined;
+  const why = error ?? (chooseAgain ? shown.reason : null);
+  const errorLine = why && (
     <p className="form-error" role="alert">
-      {error}
+      {why}
     </p>
   );
 
@@ -196,7 +202,7 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
       </Sheet>
     );
   }
-  if (shown !== undefined) {
+  if (shown !== undefined && !chooseAgain) {
     const left = shown.bots.slice(shown.moved).map((bot) => bot.id);
     return (
       <Sheet title={W.title} testId="move-bots" onClose={onClose}>

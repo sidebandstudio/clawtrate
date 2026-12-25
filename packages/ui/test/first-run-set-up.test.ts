@@ -38,7 +38,8 @@ describe("Set up under way", () => {
     expect(title(row("claude", "not-found", true), { install: "pending" })).toBe(
       "Installing Claude Code…",
     );
-    expect(title(row("codex", "not-found"), { install: "busy" })).toBe("Installing Codex…");
+    // One running in another copy is not this press's: the row says so, with Try again.
+    expect(title(row("codex", "not-found"), { install: "busy" })).toBeNull();
     expect(title(row("claude", "not-found"), {})).toBeNull();
   });
 

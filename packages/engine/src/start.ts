@@ -1245,6 +1245,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         record,
         clock,
         recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
+        // A bot asks before a step on this Mac's screen: a later answer would find another screen.
+        mayEnd: (turnId) => turns.onlyAsks(turnId) && tools?.usedMac(turnId) !== true,
         ...(machines && {
           away: (botId) => {
             const machine = record.view((state) => state.bot(botId)?.worksOn ?? null);

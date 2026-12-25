@@ -567,6 +567,18 @@ export function effortFor(model: CatalogModel | undefined, keep?: string | null)
 /** Under "Codex picks" in a model menu, the model it runs now: "GPT A today". */
 export const todayNote = (name: string): string => `${name} today`;
 
+/** Under a model in a menu: that it can't be chosen, else the model it runs now and what to know. */
+export function modelNote(
+  model: Pick<CatalogModel, "available" | "today" | "note">,
+): string | undefined {
+  if (!model.available) return "Not available";
+  const says = [
+    ...(model.today ? [todayNote(model.today)] : []),
+    ...(model.note ? [model.note] : []),
+  ];
+  return says.length === 0 ? undefined : says.join(" · ");
+}
+
 /** Under a bot's own model menu: which chats run on its model. */
 export const BOT_MODEL_NOTE = "For new chats, and for chats without a model of their own.";
 

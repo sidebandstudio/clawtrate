@@ -1074,6 +1074,7 @@ if (OUT)
       test(`#3523: ${name}`, async ({ browser }) => {
         const page = await recording(browser, motion);
         await counter(page);
+        // The page's own clock: the video shows what moves as it is drawn.
         await page.goto(`/?${SCENE}&theme=dark`);
         await expect(briefs(page)).toHaveCount(3);
         await section(page, "Monday brief", "Today").evaluate((element) =>
@@ -2533,6 +2534,7 @@ if (OUT)
           },
         });
         const page = await context.newPage();
+        // The page's own clock: the video shows what moves as it is drawn.
         await page.goto(`/?${SCENE}&theme=dark`);
         await expect(briefs(page)).toHaveCount(3);
         const unit = mondayUnit(page);

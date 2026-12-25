@@ -1022,7 +1022,7 @@ export function useConnectionsSection({
           />
         )}
         {signInCard}
-        {services.refused}
+        {services.refused(by === "app" || t3Alone)}
         {t3.refused}
         {over === null && services.card}
       </>

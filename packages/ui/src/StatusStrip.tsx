@@ -14,6 +14,7 @@ import {
 } from "./OtherComputer.tsx";
 import { detailText } from "./strip-detail.ts";
 import { ENGINE_RESTARTING } from "./engine-update.ts";
+import { OpenLoginItems, type StartHere } from "./BackgroundEngine.tsx";
 import { BACKGROUND_WORDS, backgroundStopped, onBackground } from "./background-engine.ts";
 
 export { DETAIL_SHOWN_CHARS, detailText } from "./strip-detail.ts";
@@ -90,9 +91,10 @@ export type Strip = {
   /**
    * `tryAgain`: the host stopped trying, and a press starts it again; `restart`: this computer's
    * own engine stopped responding, and a press starts it again at once; `computer`: what to do is on
-   * the page of the computer in use, which a press opens.
+   * the page of the computer in use, which a press opens; `start`: this Mac's background bots
+   * stopped, and a press starts them (`StartHere`).
    */
-  action: "retry" | "reload" | "reconnect" | "tryAgain" | "restart" | "computer" | null;
+  action: "retry" | "reload" | "reconnect" | "tryAgain" | "restart" | "computer" | "start" | null;
   /** Show the host's retry countdown in the text. */
   countdown: boolean;
   /** The wait for the engine: its bot at work beside the line, in place of the dot. */
@@ -138,13 +140,13 @@ export function stripFor(
       action: "tryAgain",
       countdown: false,
     };
-  // This Mac's background bots, the app on them: their engine stopped. The app can't restart it.
+  // This Mac's background bots, the app on them: their engine stopped.
   if (backgroundStopped(connection))
     return {
       tone: "danger",
       text: BACKGROUND_WORDS.stopped,
       more: null,
-      action: "tryAgain",
+      action: connection.backgroundEngine?.launcher ? "start" : "tryAgain",
       countdown: false,
     };
   switch (connection.status) {
@@ -287,6 +289,7 @@ export function StatusStrip({
   onRetry,
   onReload,
   onOpenComputer,
+  start,
   detailOpen = false,
   figure = null,
 }: {
@@ -296,6 +299,8 @@ export function StatusStrip({
   onReload: () => void;
   /** Opens the page of the computer in use (`computer`). */
   onOpenComputer?: (() => void) | undefined;
+  /** This Mac's background bots' Start (`start`). */
+  start?: StartHere | undefined;
   /** Whether the gateway's message starts open. */
   detailOpen?: boolean;
   /** For a wait (`scene`): the bot at work, in place of the dot. */
@@ -345,6 +350,7 @@ export function StatusStrip({
       ? `Reconnecting in ${seconds}s`
       : "Reconnecting…"
     : strip.text;
+  const starts = strip.action === "start" ? start : undefined;
   return (
     <>
       <div
@@ -394,26 +400,40 @@ export function StatusStrip({
           <button
             type="button"
             className="button"
+            aria-disabled={starts?.running || undefined}
             onClick={
-              strip.action === "reload"
-                ? onReload
-                : strip.action === "computer"
-                  ? onOpenComputer
-                  : onRetry
+              starts
+                ? starts.press
+                : strip.action === "reload"
+                  ? onReload
+                  : strip.action === "computer"
+                    ? onOpenComputer
+                    : onRetry
             }
           >
-            {strip.action === "retry"
-              ? "Retry now"
-              : strip.action === "reconnect"
-                ? "Reconnect"
-                : strip.action === "restart"
-                  ? OTHER_WORDS.restartEngine
-                  : strip.action === "computer"
-                    ? OTHER_WORDS.openMachineSettings
-                    : OTHER_WORDS.tryAgain}
+            {starts && !starts.failed
+              ? starts.running
+                ? BACKGROUND_WORDS.startingNow
+                : BACKGROUND_WORDS.start
+              : strip.action === "retry"
+                ? "Retry now"
+                : strip.action === "reconnect"
+                  ? "Reconnect"
+                  : strip.action === "restart"
+                    ? OTHER_WORDS.restartEngine
+                    : strip.action === "computer"
+                      ? OTHER_WORDS.openMachineSettings
+                      : OTHER_WORDS.tryAgain}
           </button>
         )}
       </div>
+      {/* Why Start didn't go through: whole, where the strip's own line would cut it. */}
+      {starts?.failed && (
+        <div className="status-strip-detail" data-testid="status-strip-failed">
+          <p role="alert">{starts.failed.words}</p>
+          {starts.failed.loginItems && <OpenLoginItems />}
+        </div>
+      )}
       {/* Outside the live region: opened on request, never announced by itself. */}
       {detail && open && (
         <div
