@@ -23,6 +23,9 @@ import { noteTop, onTopSince, OnTopSince, opened } from "./on-top.ts";
  */
 export const DialogsWait = createContext(false);
 
+/** Whether the dialogs inside open from Settings: a sheet there has its title at the left. */
+export const FromSettings = createContext(false);
+
 /**
  * Only the dialog in use shows: one it opened over stays open, as it was, out of sight, until it is
  * the last again (bots.css; a page stays in sight behind the sheets over it).
@@ -85,6 +88,7 @@ export function Dialog({
   // The control that opened it, as it was when the dialog first rendered.
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
   const [since] = useState(() => () => onTopSince(ref.current));
+  const fromSettings = useContext(FromSettings);
   const waits = useContext(DialogsWait);
   const waitsNow = useRef(waits);
   useEffect(() => {
@@ -134,6 +138,7 @@ export function Dialog({
       ref={ref}
       className="b-dialog"
       data-kind={kind}
+      data-from={fromSettings ? "settings" : undefined}
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
       role={role}

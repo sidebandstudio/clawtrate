@@ -35,6 +35,7 @@ vi.mock("../src/bots/Dialog.tsx", async () => {
   return {
     Dialog: ({ testId, children }: { testId: string; children: React.ReactNode }) =>
       react.createElement("dialog", { "data-testid": testId }, children),
+    FromSettings: react.createContext(false),
   };
 });
 vi.mock("react-dom", async (actual) => ({

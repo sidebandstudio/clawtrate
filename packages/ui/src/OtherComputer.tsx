@@ -44,7 +44,7 @@ import { Creature } from "./Avatar.tsx";
 import { backgroundStopped } from "./background-engine.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { choseElsewhere } from "./chat-link-ready.ts";
-import { Dialog } from "./bots/Dialog.tsx";
+import { Dialog, FromSettings } from "./bots/Dialog.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { homeInside, otherInside } from "./computer-title.ts";
 import { CommandLine } from "./ConnectScreen.tsx";
@@ -1172,10 +1172,12 @@ const MODIFIERS = new Set(["Alt", "Control", "Meta", "Shift"]);
 export function OtherComputerSheetProvider({
   here,
   onSsh,
+  settingsOpen = false,
   children,
 }: {
   here: string;
   onSsh?: () => void;
+  settingsOpen?: boolean;
   children: ReactNode;
 }) {
   const bridge = useBridge();
@@ -1315,25 +1317,27 @@ export function OtherComputerSheetProvider({
       </CodeAddUnderWay.Provider>
       {open && (
         <OpenedLinkTaker.Provider value={taker}>
-          <ConnectOtherSheet
-            key={open.at}
-            here={here}
-            initial={open.link}
-            adding={adding}
-            onAdd={add}
-            onConnected={open.onConnected}
-            again={open.again}
-            missed={open.again || open.link ? null : missed}
-            onSsh={
-              onSsh &&
-              (() => {
-                // Closed first: the keyboard is back where it was before the next sheet takes it.
-                flushSync(close);
-                onSsh();
-              })
-            }
-            onClose={close}
-          />
+          <FromSettings.Provider value={settingsOpen}>
+            <ConnectOtherSheet
+              key={open.at}
+              here={here}
+              initial={open.link}
+              adding={adding}
+              onAdd={add}
+              onConnected={open.onConnected}
+              again={open.again}
+              missed={open.again || open.link ? null : missed}
+              onSsh={
+                onSsh &&
+                (() => {
+                  // Closed first: the keyboard is back where it was before the next sheet takes it.
+                  flushSync(close);
+                  onSsh();
+                })
+              }
+              onClose={close}
+            />
+          </FromSettings.Provider>
         </OpenedLinkTaker.Provider>
       )}
     </SheetOpener.Provider>
