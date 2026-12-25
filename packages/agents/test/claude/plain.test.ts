@@ -580,7 +580,7 @@ async function session(
     commands = [],
     clock,
   }: {
-    version?: string;
+    version?: string | (() => string);
     applies?: () => Promise<void>;
     more?: Partial<OpenSessionInput>;
     commands?: readonly { name: string; aliases?: readonly string[]; builtin?: true }[];
@@ -616,7 +616,7 @@ async function session(
   };
   const adapter = new ClaudeAdapter({
     run: run as never,
-    startProgram: saysVersion(() => version),
+    startProgram: saysVersion(typeof version === "string" ? () => version : version),
     ...(clock && { clock }),
     log: () => {},
   });
@@ -1287,5 +1287,132 @@ describe("a bot that asks before changes", () => {
     await e.turn();
     expect(e.opened[0]!.settings).toEqual({ fastMode: false });
     expect(e.opened[0]).not.toHaveProperty("hooks");
+  });
+});
+
+describe("a skill's commands for a bot with rules", () => {
+  const SWITCH = "disableSkillShellExecution";
+  const GONE = {
+    type: "result",
+    subtype: "error_during_execution",
+    is_error: true,
+    errors: ["No conversation found with session ID: s"],
+    session_id: "s",
+  };
+  const ruled = (deny: string[], more: Partial<OpenSessionInput> = {}) => ({
+    permissionMode: "full-access" as const,
+    rules: { deny },
+    ...more,
+  });
+  /** A program that says each of `versions` in turn, then the last again, and how often it did. */
+  const saying = (...versions: string[]) => {
+    const asked = { times: 0 };
+    const version = () => versions[Math.min(asked.times++, versions.length - 1)]!;
+    return { asked, version };
+  };
+
+  it.each([
+    ["2.1.331", true],
+    ["2.1.332", true],
+    ["2.1.357", true],
+    ["2.1.358", false],
+    ["2.2.0", false],
+    ["", true],
+    ["2.1", true],
+    ["2.1.", true],
+    ["unknown", true],
+  ])("#5080: are turned off at the start on version %j: %s", async (version, off) => {
+    const e = await session({}, { version, more: ruled(["shell"]) });
+    expect(e.opened[0]!.settings).toEqual({ fastMode: false, ...(off && { [SWITCH]: true }) });
+    expect(e.opened[0]!.hooks!.PreSkillShellCommand).toHaveLength(1);
+  });
+
+  it("#5080: go by the version said at each session's start, never by one said before", async () => {
+    const at = bot({});
+    const opened: Options[] = [];
+    let says: string | undefined;
+    const adapter = new ClaudeAdapter({
+      run: (({ options }: { options: Options }) => {
+        opened.push(options);
+        return Object.assign((async function* () {})(), {
+          initializationResult: async () => ({ commands: [] }),
+          close: () => {},
+        });
+      }) as never,
+      startProgram: saysVersion(() => {
+        if (says === undefined) throw new Error("no answer");
+        return says;
+      }),
+      log: () => {},
+    });
+    // The same file each time; no answer after one, and an update while the adapter stays.
+    for (const [version, off] of [
+      ["2.1.358", false],
+      [undefined, true],
+      ["2.1.331", true],
+      ["2.1.358", false],
+    ] as const) {
+      says = version;
+      const own = await adapter.openSession({
+        env: { PATH: claude.dir, ...at.env },
+        cwd: at.folder,
+        instructions: "",
+        ...ruled(["Bash"]),
+      });
+      await own.close();
+      expect(SWITCH in (opened.at(-1)!.settings as object)).toBe(off);
+    }
+  });
+
+  it.each([
+    ["2.1.331", "2.1.358"],
+    ["2.1.358", "2.1.331"],
+  ])(
+    "#5080: go by the version said when a new conversation starts, %s then %s",
+    async (...said) => {
+      const { asked, version } = saying(...said);
+      const e = await session({}, { version, more: ruled(["shell"], { resumeSessionId: "s" }) });
+      await e.turn();
+      e.frame(GONE);
+      e.end();
+      await vi.waitFor(() => expect(e.opened).toHaveLength(2));
+      expect(asked.times).toBe(2);
+      expect(e.opened.map(({ settings }) => SWITCH in (settings as object))).toEqual(
+        said.map((each) => each === "2.1.331"),
+      );
+      expect(e.opened[1]).not.toHaveProperty("resume");
+      expect(e.events.some(({ type }) => type === "turn_ended")).toBe(false);
+    },
+  );
+
+  it("#5080: go by the version said when a bot that asks is started again for its folder", async () => {
+    let now = "2.1.358";
+    const e = await session(
+      { ".claude/settings.json": "{}" },
+      { version: () => now, more: ruled(["shell"], { permissionMode: "ask" }) },
+    );
+    expect(e.opened[0]!.settings).not.toHaveProperty(SWITCH);
+    now = "2.1.337";
+    put(e.folder, { ".claude/settings.json": '{"env":{"A":"1"}}' });
+    await e.turn();
+    expect(e.opened).toHaveLength(2);
+    expect(e.opened[1]!.settings).toHaveProperty(SWITCH, true);
+  });
+
+  it("#5080: no version is asked for a bot without such a rule", async () => {
+    for (const more of [
+      ruled(["web"]),
+      ruled(["Read", "Monitor", "mcp__mail"]),
+      { permissionMode: "full-access" as const },
+    ]) {
+      const { asked, version } = saying("2.1.331");
+      const e = await session({}, { version, more: { ...more, resumeSessionId: "s" } });
+      await e.turn();
+      e.frame(GONE);
+      e.end();
+      await vi.waitFor(() => expect(e.opened).toHaveLength(2));
+      for (const { settings } of e.opened) expect(settings).not.toHaveProperty(SWITCH);
+      expect(asked.times).toBe(0);
+    }
   });
 });

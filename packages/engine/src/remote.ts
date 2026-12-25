@@ -14,6 +14,7 @@ import {
   ENGINE_TICKET,
   FOLDER_PARTS,
   FolderSettingsError,
+  isAboutOffers,
   settingsRefusalOf,
   ENGINE_TICKET_ARGUMENT,
   TOOLS_MAX,
@@ -538,7 +539,8 @@ function actionOf(value: unknown): RequestAction | undefined {
     ...(paths !== undefined && { paths: [...(paths as string[])] }),
     ...(tool !== undefined && { tool: tool as string }),
     ...(reason !== undefined && { reason: shortened(reason as string) }),
-    ...(exact === true && { exact: true }),
+    // Reading what a tool server offers is never exact: its tool's name says nothing of the server.
+    ...(exact === true && !(isText(tool) && isAboutOffers(tool)) && { exact: true }),
   };
 }
 

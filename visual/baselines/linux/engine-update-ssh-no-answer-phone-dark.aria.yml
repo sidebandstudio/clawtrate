@@ -1,5 +1,5 @@
 - dialog "Engine update":
   - group "Engine update":
-    - status: Couldn't update the engine. Clawtrate couldn't get an answer from Devbox. Otto is working, so updating now stops it.
+    - status: Couldn't update Clawtrate on Devbox. Clawtrate couldn't get an answer from Devbox. Otto is working, so updating now stops it.
     - button "Try again"
     - group: Other ways

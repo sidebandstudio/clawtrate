@@ -295,6 +295,8 @@ export interface StateView
   namedFrom(taskId: string, person: string): boolean;
   /** Whether a message ever came to this engine through Slack or Discord (`chat/`), also once deleted. */
   heardService(): boolean;
+  /** Whether a file a bot was given, or another bot sent it, may be someone else's (`chat/tables.ts`). */
+  othersFiles(): boolean;
   /** The service a message in the task came through, if any did. */
   chatService(taskId: string): ChatService | undefined;
   /** Whether the turn was given words from Slack or Discord of another chat, by a tool or a brief's list. */

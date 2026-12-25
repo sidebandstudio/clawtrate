@@ -80,7 +80,14 @@ export {
   SIGN_IN_BROWSER,
 } from "./claude/launch.ts";
 export { blockedBy, HELPER_TOOLS, QUIET_TOOLS, WEB_TOOLS } from "./claude/asks.ts";
-export { CODEX_HOME_VARIABLE, CODEX_PLANS, CODEX_SIGN_IN, findCodex } from "./codex/launch.ts";
+export {
+  CODEX_HOME_VARIABLE,
+  CODEX_PLANS,
+  CODEX_SIGN_IN,
+  codexStartEnv,
+  findCodex,
+  findCodexProgram,
+} from "./codex/launch.ts";
 export {
   cleanName,
   NAME_DEADLINE_MS,

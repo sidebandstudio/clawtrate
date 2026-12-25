@@ -36,6 +36,22 @@ const earlier = (me: Peer) => ({
   gatewayId: "0f0e0d0c-0b0a-4908-8706-050403020100",
 });
 
+describe("OpenCode's free models, on the engine", () => {
+  it("#5467: choosing them is the engine's setting, and then its agents are looked at afresh", async () => {
+    const { me } = await task();
+    const before = frames(me, "agents.look").length;
+    await me.apply({ type: "useFreeModels" });
+    expect(frames(me, "settings.set").map((frame) => frame.payload)).toEqual([
+      { freeModels: true },
+    ]);
+    expect(
+      frames(me, "agents.look")
+        .slice(before)
+        .map((frame) => frame.payload),
+    ).toEqual([{ fresh: true }]);
+  });
+});
+
 describe("the turn time limit, on the engine", () => {
   it("is the engine's, set from Settings and read back from its shell", async () => {
     const { me } = await task();

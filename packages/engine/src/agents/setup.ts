@@ -99,7 +99,7 @@ import {
   type InstallerGet,
   type Reservation,
 } from "./install.ts";
-import { installedBy, installLine, signedInBy, signInCommand } from "./installers.ts";
+import { installLine, signedInBy, signInCommand } from "./installers.ts";
 
 /** How long a look's checks have; a look cut short finds nothing and nothing acts on it. */
 export const LOOK_DEADLINE_MS = 20_000;
@@ -511,8 +511,12 @@ export interface AgentWork {
    * `signInOf` can't be called.
    */
   foundSignedIn(subscription: Subscription): boolean;
-  /** Whether the last finished look at the agent's own program found only its own free models. */
-  foundOnlyFree(agent: unknown): boolean;
+  /**
+   * Whether the last finished look at the agent's own program found only its own free models;
+   * undefined while none has finished since the engine started. Read while a write decides, as
+   * `foundSignedIn` is.
+   */
+  foundOnlyFree(agent: unknown): boolean | undefined;
   /**
    * Whether an install of it is under way, from its call on, or one it follows; `installing` is
    * only of an installer.
@@ -1136,8 +1140,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return shownList(state?.models, state?.modelsAt, agent);
   };
 
-  const list = (away = false): ShellAgent[] =>
-    kinds.map((agent): ShellAgent => {
+  const list = (away = false): ShellAgent[] => {
+    const freeModels = record.view((view) => view.settings().freeModels) ? "chosen" : "offered";
+    return kinds.map((agent): ShellAgent => {
       const seen = defaults.get(agent);
       const line = installLine(agent, platform) ?? null;
       const by = signedInBy(agent);
@@ -1160,12 +1165,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(looking || seen.signedOutBecause === undefined
           ? {}
           : { signedOutBecause: seen.signedOutBecause }),
+        ...(looking || seen.onlyFree === undefined ? {} : { freeModels }),
         ...(looking || seen.version === undefined ? {} : { version: seen.version }),
         ...storedModels(agent, agent),
         lookedAt: seen?.lookedAt ?? null,
         canAskFirst: canAskFirst(agents, agent),
-        // Only a kind whose line the engine runs; a person-run line is shown, never run here.
-        canInstall: canInstallHere && known && installedBy(agent) === "engine",
+        canInstall: canInstallHere && known && INSTALLERS[agent] !== undefined,
         canSignIn:
           everyApp &&
           (away ? canSignInAway : canSignInHere) &&
@@ -1192,6 +1197,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(looking || seen.checkFailed === undefined ? {} : { checkFailed: seen.checkFailed }),
       };
     });
+  };
 
   /**
    * A subscription's own sign-in, as the last finished look of it found it: a default one's from
@@ -1354,10 +1360,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (answer === "cut" || cut.signal.aborted) return unfinished("timed-out");
         if ("couldNotLook" in answer) return unfinished("could-not-look");
         const looked = stateOf(answer);
-        // On Windows, whether a sign-in may start the program a session would.
+        // On Windows, whether a sign-in may start the program a session would: found within the
+        // same deadline, since a PATH folder on a share may never answer.
         if (windows !== undefined) {
-          const program = answer.found && (await windowsSignInProgram(target.agent, env, windows));
-          startsHere.set(target.agent, typeof program === "string");
+          const program = answer.found
+            ? await Promise.race([windowsSignInProgram(target.agent, env, windows), cutShort])
+            : undefined;
+          if (program === "cut" || cut.signal.aborted) return unfinished("timed-out");
+          startsHere.set(target.agent, program !== undefined);
         }
         let askLimits = false;
         if (answer.found && !stale(target)) {
@@ -1705,7 +1715,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (closed) return CLOSING;
     if (setUp === undefined) return notAvailable;
     if (!isAgent(agent) || !kinds.includes(agent)) return { refused: agentRefusal(agent) };
-    if (!canInstallHere || installedBy(agent) !== "engine") {
+    if (!canInstallHere || INSTALLERS[agent] === undefined) {
       return { value: { result: "failed", reason: "not-supported" } };
     }
     // Before anything is fetched: the installer's PATH is made of this home.
@@ -1818,7 +1828,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    * The check right before a sign-in's start: the program is the one a session of the agent starts
    * (the first on the agents' PATH), the arguments exactly its sign-in's, the folder the engine's
    * home, and the environment exactly a session's (the agents' own, with a named subscription's
-   * home variable). It throws before anything starts.
+   * home variable, and on Windows what Codex's own launcher would set). It throws before anything
+   * starts.
    */
   const checkSignIn = async (
     target: Target,
@@ -1826,10 +1837,6 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     away = false,
   ): Promise<void> => {
     const sign = SIGN_INS[target.agent];
-    const program =
-      windows === undefined
-        ? await programOnPath(sign.program, env)
-        : await windowsSignInProgram(target.agent, env, windows);
     // A home for a kind with no home of its own is never started.
     if (target.home !== undefined && sign.homeVariable === null)
       throw new Error("refusing a sign-in the engine doesn't start");
@@ -1837,15 +1844,20 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       target.home === undefined || sign.homeVariable === null
         ? { ...env }
         : { ...env, [sign.homeVariable]: target.home };
+    const found =
+      windows === undefined
+        ? undefined
+        : await windowsSignInProgram(target.agent, session, windows);
+    const program = windows === undefined ? await programOnPath(sign.program, env) : found?.path;
     // Away, its arguments are its away sign-in's, and nothing opens a browser here.
-    const expected = away ? { ...session, BROWSER: SIGN_IN_BROWSER } : session;
+    const expected = away ? { ...session, BROWSER: SIGN_IN_BROWSER } : (found?.env ?? session);
     const args = away ? sign.away : sign.args;
     if (
       program === undefined ||
       args === undefined ||
       (windows === undefined
         ? launch.command !== program
-        : !sameWindowsProgram(launch.command, program, windows)) ||
+        : !(await sameWindowsProgram(launch.command, program, windows))) ||
       !sameList(launch.args, args) ||
       launch.cwd !== cwd ||
       launch.windowsVerbatimArguments !== undefined ||
@@ -2180,7 +2192,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       const seen = named.get(id);
       return seen?.state === "ready" && !homeChanged && seen.identity === homeIdentity;
     },
-    foundOnlyFree: (agent) => defaults.get(agent as BotAgent)?.onlyFree === true,
+    foundOnlyFree: (agent) => {
+      const seen = defaults.get(agent as BotAgent);
+      return seen === undefined || seen.state === "unchecked" ? undefined : seen.onlyFree === true;
+    },
     async endSignInOf(id) {
       const going = signIns.get(id);
       if (going !== undefined) endSignIn(going.target, going, "not-finished", true, "stopped");
@@ -2216,7 +2231,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       }
     },
     callers: {
-      async "agents.look"(payload) {
+      async "agents.look"(payload, _signal, caller) {
         if (closed) return CLOSING;
         // A person's press looks afresh; a look the app asks for by itself may be answered with
         // one from a moment ago.
@@ -2229,7 +2244,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
               .map((agent) => look(defaultTarget(agent), true, true)),
           );
           if (closed) return CLOSING;
-          return { value: { agents: list() } };
+          // Each row as the shell shows it to the one who asks.
+          return { value: { agents: list(caller?.signsInByCode === true) } };
         }
         const target = targetOf(payload.subscription);
         if (typeof target === "string") return { refused: target };

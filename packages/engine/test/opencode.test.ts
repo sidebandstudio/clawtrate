@@ -13,7 +13,9 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { OPENCODE_LINE, signInNeededLine } from "../src/agents/installers.ts";
+import { OPENCODE_LINES, signInNeededLine } from "../src/agents/installers.ts";
+import { onceChosen } from "../src/bots/record.ts";
+import { IMPORT_DECIDERS } from "../src/import/record.ts";
 import { startEngine, type ShellAgent } from "../src/index.ts";
 import { ASKS_FIRST_TEXT } from "../src/situation.ts";
 import {
@@ -69,11 +71,11 @@ function setUpStand() {
   };
 }
 
-async function engineWith(adapter: AgentAdapter) {
+async function engineWith(adapter: AgentAdapter, home = join(tempDir("engine-opencode-"), "home")) {
   const setUp = setUpStand();
   const fetched: string[] = [];
   const engine = await startEngine({
-    home: join(tempDir("engine-opencode-"), "home"),
+    home,
     ownerSecret: SECRET,
     agents: new Map([["opencode", adapter]]),
     env: { PATH: tempDir("path-") },
@@ -84,8 +86,9 @@ async function engineWith(adapter: AgentAdapter) {
       home: tempDir("person-"),
       fetch: async (url) => {
         fetched.push(String(url));
-        throw new Error("never fetched");
+        throw new Error("nothing is fetched here");
       },
+      canRun: () => true,
     },
   });
   onTestFinished(() => engine.close());
@@ -151,22 +154,194 @@ describe("released", () => {
 });
 
 describe("OpenCode, offered", () => {
-  it("not on this computer: its own install line to copy, which the engine never runs", async () => {
+  it("#5467: not on this computer: the engine offers to install it, from its maker's own address", async () => {
     const { adapter } = openCode({ found: false }, []);
     const { peer, setUp, fetched } = await engineWith(adapter);
     const row = rowOf(await shellWith(peer, settled))!;
     expect(row).toMatchObject({
       state: "not-found",
-      installCommand: OPENCODE_LINE,
-      canInstall: false,
+      installCommand: OPENCODE_LINES.posix,
+      canInstall: true,
       signInCommand: "opencode auth login",
       canSignIn: false,
       installing: false,
     });
-    const asked = await send(peer, "call", "agent.install", { agent: "opencode" });
-    expect(asked).toMatchObject({ ok: true, value: { result: "failed", reason: "not-supported" } });
-    expect(setUp.started).toEqual([]);
+    expect(OPENCODE_LINES).toEqual({
+      posix: "curl -fsSL https://opencode.ai/install | bash -s -- --version 1.19.6",
+      windows: "npm install -g opencode-ai@1",
+    });
     expect(fetched).toEqual([]);
+    const asked = await send(peer, "call", "agent.install", { agent: "opencode" });
+    expect(asked).toMatchObject({
+      ok: true,
+      value: { result: "failed", reason: "download-failed" },
+    });
+    expect(fetched).toEqual(["https://opencode.ai/install"]);
+    expect(setUp.started).toEqual([]);
+  });
+
+  it("#5467: with only its own free models, they are offered until the person chooses them, and stay chosen", async () => {
+    const { adapter } = openCode({ found: true, onlyFree: true, models: MODELS }, []);
+    const { engine, peer } = await engineWith(adapter);
+    const row = rowOf(await shellWith(peer, settled))!;
+    // Never ready, before or after: it isn't signed in.
+    expect(row).toMatchObject({ state: "unknown", freeModels: "offered" });
+    expect(await send(peer, "command", "settings.set", { freeModels: false })).toMatchObject({
+      ok: false,
+    });
+    const later = await owner(engine.port);
+    later.send({ t: "follow", stream: "shell" });
+    expect(rowOf(await shellWith(later, settled))).toMatchObject({ freeModels: "offered" });
+    expect(await send(peer, "command", "settings.set", { freeModels: true })).toMatchObject({
+      ok: true,
+    });
+    const chosen = await shellWith(later, (frame) => rowOf(frame)?.freeModels === "chosen");
+    expect(rowOf(chosen)).toMatchObject({ state: "unknown" });
+    expect(chosen.settings).toMatchObject({ freeModels: true });
+    // Another setting's change leaves it.
+    await send(peer, "command", "settings.set", { turnLimitMinutes: 7 });
+    const after = await shellWith(
+      later,
+      (frame) => (frame.settings as Frame | undefined)?.turnLimitMinutes === 7,
+    );
+    expect(rowOf(after)).toMatchObject({ freeModels: "chosen" });
+  });
+
+  it("#5467: no bot is made on its free models or moved to them before they are chosen", async () => {
+    const { adapter } = openCode({ found: true, onlyFree: true, models: MODELS }, []);
+    const { peer } = await engineWith(adapter);
+    await shellWith(peer, settled);
+    const bot = { name: "Otto", job: "Helps.", agent: "opencode" };
+    const waits = { ok: false, reason: "OpenCode isn't set up yet." };
+    expect(await send(peer, "command", "bot.create", bot)).toMatchObject(waits);
+    const { botId } = await botOn(peer, { name: "Cody", agent: "codex", model: "gpt-x" });
+    const move = { botId, agent: "opencode" };
+    expect(await send(peer, "command", "bot.update", move)).toMatchObject(waits);
+    await send(peer, "command", "settings.set", { freeModels: true });
+    expect(await send(peer, "command", "bot.create", bot)).toMatchObject({ ok: true });
+    expect(await send(peer, "command", "bot.update", move)).toMatchObject({ ok: true });
+  });
+
+  it("#5467: after a start, the kept models say whether they wait to be chosen, until a look has finished", async () => {
+    const bot = { name: "Otto", job: "Helps.", agent: "opencode" };
+    const waits = { ok: false, reason: "OpenCode isn't set up yet." };
+    const own = (id: string, free?: boolean) => ({
+      ...MODELS[0]!,
+      ...{ id: `opencode/${id}`, name: id },
+      ...(free === undefined ? {} : { free }),
+    });
+    /** The answer to a first bot after a restart, with no look since, of an engine that kept `look`. */
+    const madeAfter = async (look: AgentLook, choose = false) => {
+      const home = join(tempDir("engine-opencode-"), "home");
+      const first = await engineWith(openCode(look, []).adapter, home);
+      await shellWith(first.peer, settled);
+      if (choose) await send(first.peer, "command", "settings.set", { freeModels: true });
+      await first.engine.close();
+      const { adapter } = openCode(look, []);
+      const never = { ...adapter, look: () => new Promise<never>(() => {}) };
+      const { engine } = await engineWith(never, home);
+      return send(await owner(engine.port), "command", "bot.create", bot);
+    };
+    const free: AgentLook = {
+      found: true,
+      onlyFree: true,
+      models: [own("one-free", true), own("two")],
+    };
+    expect(await madeAfter(free)).toMatchObject(waits);
+    expect(await madeAfter(free, true)).toMatchObject({ ok: true });
+    // Signed in to OpenCode's own provider, or with another one's models.
+    const paid = {
+      found: true,
+      signedIn: true,
+      models: [own("one-free", true), own("big", false)],
+    };
+    expect(await madeAfter(paid as AgentLook)).toMatchObject({ ok: true });
+    expect(await madeAfter({ found: true, models: MODELS })).toMatchObject({ ok: true });
+    // Nothing kept: nothing is known yet.
+    expect(await madeAfter({ found: false })).toMatchObject(waits);
+  });
+
+  it("#5467: a bot already on it keeps running once only its free models are left, chosen or not", async () => {
+    const looks: { now: AgentLook } = { now: { found: true, signedIn: true, models: MODELS } };
+    const { adapter } = openCode(looks.now, [[{ type: "say", pieces: ["Hello."] }]]);
+    const { peer } = await engineWith({ ...adapter, look: async () => looks.now });
+    await shellWith(peer, settled);
+    const { botId, taskId } = await botOn(peer);
+    looks.now = { found: true, onlyFree: true, models: MODELS };
+    peer.send({ t: "call", id: "look", kind: "agents.look", payload: { fresh: true } });
+    await shellWith(peer, (frame) => rowOf(frame)?.freeModels === "offered");
+    const update = { botId, model: "bravo/small" };
+    expect(await send(peer, "command", "bot.update", update)).toMatchObject({ ok: true });
+    expect(await send(peer, "command", "message.send", { taskId, text: "Hi" })).toMatchObject({
+      ok: true,
+    });
+    const end = ((await ended(peer)).events as { kind: string; payload: Frame }[]).find(
+      (event) => event.kind === "turn.ended",
+    )!;
+    expect(end.payload).toMatchObject({ status: "finished" });
+  });
+
+  it("#5467: a bot already on its free models makes no other bot there before they are chosen, and none comes from a copy or an import", async () => {
+    const looks: { now: AgentLook } = { now: { found: true, signedIn: true, models: MODELS } };
+    const makes = (name: string): ScriptStep[] => [
+      { type: "tool", id: "one", tool: "make_bot", input: { name, job: "Fly." }, tell: true },
+    ];
+    const { adapter } = openCode(looks.now, [makes("Scout"), makes("Scout")]);
+    const { peer } = await engineWith({ ...adapter, look: async () => looks.now });
+    await shellWith(peer, settled);
+    const { botId } = await botOn(peer, { permissions: "full" });
+    peer.send({ t: "follow", stream: "shell" });
+    const { tasks } = await shellWith(peer, () => true);
+    const taskId = String((tasks as Frame[]).find((each) => each.isMain === true)?.id);
+    peer.send({ t: "follow", stream: "task", taskId });
+    looks.now = { found: true, onlyFree: true, models: MODELS };
+    peer.send({ t: "call", id: "look", kind: "agents.look", payload: { fresh: true } });
+    await shellWith(peer, (frame) => rowOf(frame)?.freeModels === "offered");
+    const waits = { ok: false, reason: "OpenCode isn't set up yet." };
+    const copy = { botId, name: "Otto Two" };
+    expect(await send(peer, "command", "bot.duplicate", copy)).toMatchObject(waits);
+    // What the bot's own tool told it, once its turn is over.
+    const asks = async () => {
+      await send(peer, "command", "message.send", { taskId, text: "Make a bot for flights." });
+      const told: unknown[] = [];
+      await until(peer, (frame) => {
+        if (frame.t === "task.events") told.push(...(frame.events as unknown[]));
+        return JSON.stringify(told).includes('"turn.ended"');
+      });
+      return JSON.stringify(told);
+    };
+    expect(await asks()).toContain(waits.reason);
+    await send(peer, "command", "settings.set", { freeModels: true });
+    expect(await asks()).toContain("Made Scout, id scout.");
+    expect(await send(peer, "command", "bot.duplicate", copy)).toMatchObject({ ok: true });
+
+    // An import is refused before anything of it starts.
+    const start = onceChosen(IMPORT_DECIDERS["import.start"]!, (agent) => agent === "opencode");
+    const brings = (agent: unknown, freeModels?: true) =>
+      start(
+        { settings: () => ({ freeModels }), runningImport: () => undefined } as never,
+        {
+          id: "i",
+          at: 1,
+          payload: { home: `openclaw-${"0".repeat(16)}`, bots: ["one"], agent },
+        } as never,
+        () => "new",
+      );
+    for (const agent of ["opencode", { one: "opencode" }]) {
+      expect(brings(agent)).toEqual({ refused: waits.reason });
+      expect(brings(agent, true)).toMatchObject({ made: ["new"] });
+    }
+    expect(brings("codex")).toMatchObject({ made: ["new"] });
+  });
+
+  it("#5467: signed in, or with another provider's models, nothing is said of its free ones", async () => {
+    for (const look of [
+      { found: true, signedIn: true, models: MODELS },
+      { found: true, models: MODELS },
+    ] as const) {
+      const { peer } = await engineWith(openCode(look, []).adapter);
+      expect(rowOf(await shellWith(peer, settled))).not.toHaveProperty("freeModels");
+    }
   });
 
   it("there: signed in, signed out or not known, as its look says, and its sign-in left to its own command", async () => {
@@ -361,7 +536,7 @@ describe("OpenCode, offered", () => {
       failureMessage: signInNeededLine("opencode"),
     });
     expect(signInNeededLine("opencode")).toBe(
-      "OpenCode isn't signed in. Run opencode auth login in Terminal, then try again.",
+      "OpenCode isn't signed in. Sign in to it in Settings, then try again.",
     );
   });
 

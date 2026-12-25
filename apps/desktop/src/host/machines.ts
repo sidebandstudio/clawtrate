@@ -782,7 +782,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           state: machine.check!.link === null ? "ended" : "waiting",
           name: shownName(machine),
           key: machine.check!.key,
-          ...(machine.id === "" ? {} : { id: machine.id }),
+          ...(machine.id === "" ? { target: machine.name } : { id: machine.id }),
         }
       : null;
 
