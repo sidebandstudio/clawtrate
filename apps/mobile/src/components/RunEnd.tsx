@@ -8,7 +8,8 @@
 // (`UsedUp`): which one is used up and until when, and Move to another of its agent's; once
 // moved, that the bot runs on it, with Try again. No fault, so a plain card, as the memory
 // receipt's, with no triangle. Before the move it can also have the message go again at the reset
-// (`sendAtReset`), the engine's own wait; a card whose message waits says so, with Cancel.
+// (`sendAtReset`), the engine's own wait; a card whose message waits says so, with Cancel, and
+// one whose wait ended unsent says why, as the Mac's.
 // Try again sends what the desktop's does (`turnErrorOf`): the same message as a new run, on the
 // gateway the chat was opened on, with write held, once per press; a refusal is said under it,
 // scrubbed. Raw is read from core when it opens and shown scrubbed.
@@ -31,6 +32,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } 
 import { AccessibilityInfo, AppState, findNodeHandle, Pressable, View } from "react-native";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
+import { awayWords } from "../../../../packages/ui/src/background-engine.ts";
 import {
   carryOnWith,
   RUNS_ON_WORDS,
@@ -572,6 +574,16 @@ export function TurnError({
             onPress={() => setAtReset(true)}
           />
         </View>
+      )}
+      {!used && (run?.atReset?.state === "missed" || run?.atReset?.state === "not-sent") && (
+        <Txt testID="turn-error-not-tried-at-reset" size={S["text-sm"]} color="text-muted">
+          {RUNS_ON_WORDS.notTriedAt(
+            untilWords(run.atReset.at, run.endedAt ?? now),
+            run.atReset.state === "missed"
+              ? `${state.connection.computer ?? "this computer"} ${awayWords(state.connection)}`
+              : `${env.bot} couldn't run`,
+          )}
+        </Txt>
       )}
       {row.notes.split("\n").flatMap((note) =>
         note
