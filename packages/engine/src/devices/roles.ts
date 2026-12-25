@@ -132,14 +132,15 @@ export const IMPORT_KINDS: ReadonlySet<string> = new Set([
  * so its Undo is theirs too. (That of what a bot did to its own skill is judged as
  * `bot.skill.undo`: the server's `judgedAs`.) So is a routine that is nobody's, which runs with
  * their accounts once it is theirs, and the end of what Claude Code kept in a bot's folder, which
- * holds their own answers to it. To read that isn't refused: it answers everyone else that it can't
- * be told (`bots/work.ts`).
+ * holds their own answers to it: to read that isn't refused, it answers everyone else that it can't
+ * be told (`bots/work.ts`). And so is the mark of one of their devices, taken back from another.
  */
 export const OWNERS_KINDS: ReadonlySet<string> = new Set([
   "subscription.add.undo",
   "setting.undo",
   "checkin.claim",
   "bot.kept-always.remove",
+  "device.owner.unmark",
 ]);
 
 /**

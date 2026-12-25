@@ -88,6 +88,8 @@ function engine() {
   ];
   const said: string[] = [];
   const gone = new Set<string>();
+  /** Marked as the owner's, as another computer of theirs is told. */
+  const marked = new Set<string>();
   let hold = false;
   let release: () => void = () => {};
   let holdRead = false;
@@ -99,12 +101,15 @@ function engine() {
         holdRead = false;
         await new Promise<void>((resolve) => (releaseRead = resolve));
       }
-      return devices.filter((device) => !gone.has(device.id)).map((d) => ({ ...d }));
+      return devices
+        .filter((device) => !gone.has(device.id))
+        .map((d) => ({ ...d, ...(marked.has(d.id) && { mayUnmark: true }) }));
     },
     call: async (kind: string, payload: { deviceId: string; name?: string }) => {
       if (hold) await new Promise<void>((resolve) => (release = resolve));
       const device = devices.find((each) => each.id === payload.deviceId)!;
       if (kind === "device.rename") device.name = payload.name!;
+      if (kind === "device.owner.unmark") marked.delete(device.id);
     },
   } as unknown as DevicesOn["client"];
   const host = pairedDevicesHost(() => ({ client, self: null }));
@@ -113,6 +118,8 @@ function engine() {
       if (command.type === "pairedDevices") return host.list(() => true);
       if (command.type === "pairedDeviceRename")
         return host.rename(command.stamp!, command.deviceId!, command.name!, () => true);
+      if (command.type === "pairedDeviceMark")
+        return host.mark(command.stamp!, command.deviceId!, false, undefined, () => true);
       throw new Error(command.type);
     },
   } as unknown as ClawtrateBridge;
@@ -120,6 +127,7 @@ function engine() {
     connection,
     said,
     gone,
+    marked,
     holdWrites: () => (hold = true),
     release: () => release(),
     holdNextRead: () => (holdRead = true),
@@ -411,4 +419,35 @@ describe("Paired devices: where the keyboard goes after a name field closes (#27
         expect(focusables.some((node) => node.focused > 0)).toBe(false);
       }
     });
+});
+
+describe("Paired devices: where the keyboard goes once Not mine is gone from its row (#4146)", () => {
+  const unmark = async (at: Engine, id: string, focus: object, meanwhile = () => {}) => {
+    at.marked.add(id);
+    await mount(at);
+    page.activeElement = focus;
+    at.holdWrites();
+    await press(within(row(id)!, "device-mark")[0]!);
+    // Not before it is through.
+    expect(page.activeElement).toBe(focus);
+    meanwhile();
+    await act(async () => at.release());
+  };
+
+  it("#4146: to the Rename of that same device, and to the heading once its row is gone", async () => {
+    await unmark(engine(), "ipad-2", page.body);
+    expect(within(row("ipad-2")!, "device-mark")).toEqual([]);
+    renameFocused("ipad-2");
+    await act(() => tree!.unmount());
+    const at = engine();
+    await unmark(at, "ipad-1", page.body, () => at.gone.add("ipad-1"));
+    expect(row("ipad-1")).toBeUndefined();
+    expect(focusedNow()).toMatchObject({ id: "paired-devices-title" });
+  });
+
+  it("#4146: focus the person put somewhere else meanwhile stays there", async () => {
+    const elsewhere = { type: "input", props: { "aria-label": "Search" } };
+    await unmark(engine(), "ipad-2", elsewhere);
+    expect(page.activeElement).toBe(elsewhere);
+  });
 });

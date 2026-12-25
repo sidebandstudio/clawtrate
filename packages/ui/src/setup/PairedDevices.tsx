@@ -2,7 +2,8 @@
 // engine, each with Rename, and Remove after a confirmation; never Remove for this app's own
 // device. The owner's app on the engine's own computer also says which are theirs: "This is mine"
 // asks once, with the code that device shows, "Not mine" doesn't, and a device of someone else's
-// has neither. The host reads the list and sends each change only on the list it was pressed on
+// has neither. Another device of theirs that manages these has "Not mine" on each that is marked.
+// The host reads the list and sends each change only on the list it was pressed on
 // (`paired-devices.ts`); this screen draws what it is given and says only what is known.
 //
 // What is open here (a confirmation, a name being typed, the list's actions) belongs to one
@@ -211,6 +212,17 @@ export function PairedDevices({
     if (active !== null && active !== document.body) return;
     (renameButtons.current.get(pending.id) ?? heading.current)?.focus();
   }, [editing, boundTo]);
+  // "Not mine" goes from its row with the mark where only the engine's computer can give one: the
+  // keyboard goes to that row's Rename then, once the press is through, in the same way.
+  const unmarkedAt = useRef<{ id: string; on: string } | null>(null);
+  useEffect(() => {
+    const was = unmarkedAt.current;
+    if (pending !== null || was === null) return;
+    unmarkedAt.current = null;
+    const active = document.activeElement;
+    if (was.on !== boundTo || (active !== null && active !== document.body)) return;
+    (renameButtons.current.get(was.id) ?? heading.current)?.focus();
+  }, [pending, boundTo]);
   // Another connection or grant: nothing open on the last one stays.
   const [shownFor, setShownFor] = useState(boundTo);
   if (shownFor !== boundTo) {
@@ -360,6 +372,7 @@ export function PairedDevices({
     if (action === "mark" && !isMarkCode(code)) return turnCodeAway(W.markCodeForm);
     const lived = life.current;
     setCodeNote(null);
+    if (action === "unmark") unmarkedAt.current = { id: device.id, on: boundTo };
     setPending(action);
     bridge
       .invoke(

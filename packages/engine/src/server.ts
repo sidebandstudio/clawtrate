@@ -889,6 +889,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         .map((each) => ({
           ...each,
           ...(each.person !== undefined && madeByShown(each.id, caller)),
+          // Its own mark is asked for and taken back apart from the list.
+          ...(caller?.deviceId !== undefined &&
+            caller.deviceId !== each.id &&
+            roleRefusal(caller.role, "device.owner.unmark") === undefined &&
+            isOwners([], each.id) && { mayUnmark: true as const }),
           ...((roleRefusal(caller?.role, "device.rename") !== undefined ||
             isKeptFrom(caller?.role, each.id)) && {
             cantChange: true as const,

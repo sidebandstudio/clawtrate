@@ -575,6 +575,26 @@ describe("#4146: the owner's own devices", () => {
     expect(within(row("phone-1"), "device-mark")).toEqual([]);
   });
 
+  it("#4146: from another computer a marked device says Yours, and Not mine takes that back with no question", async () => {
+    const marks: Record<string, object> = { "phone-1": { mayUnmark: true } };
+    const at = engine(marks, "tablet-1");
+    await mount(at);
+    const first = () => textOf(row("phone-1").findAllByType("small")[0]!);
+    expect(first()).toMatch(/^Yours · Connected · Joined /);
+    // This app's own row says nothing of its mark here, and no other can be marked from here.
+    expect(within(row("tablet-1"), "device-mark")).toEqual([]);
+    const mark = within(row("phone-1"), "device-mark")[0]!;
+    expect(textOf(mark)).toBe("Not mine");
+    expect(mark.props["aria-label"]).toBe("Not mine: Phone");
+    delete marks["phone-1"];
+    await press(mark);
+    expect(all("device-mark-confirm")).toEqual([]);
+    expect(at.writes()).toEqual([["device.owner.unmark@1", { deviceId: "phone-1" }]]);
+    expect(at.said).toEqual(["Phone isn't marked as yours any more"]);
+    expect(first()).toMatch(/^Connected · Joined /);
+    expect(within(row("phone-1"), "device-mark")).toEqual([]);
+  });
+
   const NEWER = "This iPhone can't be marked as yours yet. It needs a newer version of the app.";
   const OPEN_IT = "To mark this iPhone as yours, open Clawtrate on it first.";
   const smalls = (id = "phone-1") => row(id).findAllByType("small").map(textOf);

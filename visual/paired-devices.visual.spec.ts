@@ -441,6 +441,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     const own = (devices: unknown[]) => ({ ...listed(devices), self: null });
     const NOBODYS = { ...PHONE_NEW, name: "Phone", mayMark: "alone" };
     const MINE = { ...PHONE_NEW, name: "Phone", mine: true };
+    const NOBODY_THERE = { ...PHONE_NEW, name: "Phone" };
 
     test("#4146: This is mine asks once, then the row begins with Yours and has Not mine", async ({
       page,
@@ -503,6 +504,29 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         },
       ]);
       await picture(page, name("mine"));
+    });
+
+    test("#4146: from another computer each marked device says Yours, and Not mine takes that back at once", async ({
+      page,
+    }) => {
+      const pad = { ...IPAD, mine: true };
+      const { section } = await open(
+        page,
+        [listed([OWN, MINE, pad, PHONE_OLD]), listed([OWN, NOBODY_THERE, pad, PHONE_OLD])],
+        [{ kind: "done" }],
+      );
+      await expect(row(section, MINE.id)).toContainText("Yours · Connected");
+      await expect(row(section, pad.id)).toContainText("Yours · ");
+      // This app's own row and an unmarked one have no button for it, as a mark is never given here.
+      await expect(section.getByRole("button", { name: /^(Not mine|This is mine)/ })).toHaveCount(
+        2,
+      );
+      await picture(page, name("marked-there"));
+      await row(section, MINE.id).getByTestId("device-mark").click();
+      await expect(row(section, MINE.id)).not.toContainText("Yours");
+      expect(await sentOf(page, "pairedDeviceMark")).toEqual([
+        { type: "pairedDeviceMark", stamp: STAMP, deviceId: MINE.id, mine: false },
+      ]);
     });
 
     test("#4146: with a team the question also says it can read the accounts and manage the team", async ({

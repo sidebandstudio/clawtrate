@@ -15,7 +15,7 @@ export type ListedDevice = {
   lastSeenAt: number;
   /** Whether it is connected now. */
   connected: boolean;
-  /** The owner said it is theirs. Only their app on the engine's own computer is told. */
+  /** It is marked as the owner's, and this app may take that back. Told to the owner's devices alone. */
   mine?: true;
   /** With a team, the engine refuses this app its new name and, without `mayRemove`, its removal. */
   cantChange?: true;
