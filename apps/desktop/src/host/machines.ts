@@ -1900,7 +1900,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (pairs) {
       let paired: PairedDevice | null = null;
       let socket: EngineSocket | null = null;
-      let sent = false;
       const pairing = createEngineClient({
         pair: { code: given?.link.code ?? code, name: deviceName },
         onPaired: (session) => (paired = session),
@@ -1910,9 +1909,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           socket = opened;
           keyed = undefined;
           const send = opened.send.bind(opened);
+          let sent = false;
           opened.send = (data) => {
-            // Its first words are the code.
-            if (!sent && Date.now() >= sendBy) return opened.close();
+            // Its first words are the code, on each connection until it is let in: an engine from
+            // before the wait is told them twice.
+            if (!sent && paired === null && Date.now() >= sendBy) return opened.close();
             sent = true;
             if (given) given.sent = true;
             send(data);

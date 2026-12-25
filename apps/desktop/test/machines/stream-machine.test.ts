@@ -154,6 +154,29 @@ it("#2195: a code that a check held near its five minutes is never sent, and the
   expect(fake.codes).toHaveLength(2);
 });
 
+it("#2195: a code that ran out before an earlier engine asks to hear it once more isn't sent again", async () => {
+  const heard: string[] = [];
+  const earlier = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  onTestFinished(() => void earlier.close());
+  await once(earlier, "listening");
+  let dialled = 0;
+  earlier.on("connection", (socket) => {
+    dialled++;
+    socket.on("message", (data) => {
+      heard.push(String(data));
+      vi.setSystemTime(Date.now() + 4.6 * 60_000);
+      socket.send(JSON.stringify({ t: "refused", reason: "malformed" }));
+    });
+  });
+  const { port: leadsTo } = earlier.address() as AddressInfo;
+  const { runtime, run, fake } = await pc({ leadsTo, key: undefined });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => void vi.useRealTimers());
+  expect((await run(() => runtime.add("box"))).status).toBe("stopped");
+  expect(dialled).toBe(2);
+  expect(heard).toEqual([expect.stringContaining(fake.codes[0]!)]);
+});
+
 it("#2195: a check on a dial left unanswered ends the try, and is said to have ended", async () => {
   const answered = Promise.withResolvers<"approved" | "expired">();
   const check = { link: PAGE, answered: answered.promise, at: "dial" };
