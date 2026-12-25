@@ -1402,6 +1402,28 @@ let signIns = 0;
  */
 /** New bot's `create=pending`: whether Finish removing has ended the earlier bot's removal. */
 let pendingFinished = false;
+/** As the engine answers a new bot made from a bot's suggestion: its receipt on that card's line. */
+const withReceipt = (
+  transcripts: ClawtrateState["transcripts"],
+  press: { messageId: string } | undefined,
+  receipt: { botId: string; name: string },
+): ClawtrateState["transcripts"] =>
+  press === undefined
+    ? transcripts
+    : Object.fromEntries(
+        Object.entries(transcripts).map(([key, open]) => [
+          key,
+          {
+            ...open,
+            items: open.items.map((item) =>
+              item.messageId === press.messageId && item.engineLine?.kind === "bot-proposed"
+                ? { ...item, engineLine: { ...item.engineLine, receipt } }
+                : item,
+            ),
+          },
+        ]),
+      );
+
 /** New bot's `create=failed-once` and `create=account-unchecked-once`: whether a Create has been refused yet. */
 let refusedOnce = false;
 
@@ -2019,6 +2041,7 @@ export function accountCommand(
               },
             ],
             tasksByBot: { ...state.tasksByBot, [id]: [] },
+            transcripts: withReceipt(state.transcripts, command.proposal, { botId: id, name }),
             accounts: {
               ...state.accounts,
               creation: {
