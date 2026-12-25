@@ -114,17 +114,18 @@ const SHARED = "EXISTS (SELECT 1 FROM people)";
 /** The files of an item's bot that came with it as it was imported. */
 const IMPORTED = `SELECT 1 FROM bot_references WHERE imported = 1 AND removed_at IS NULL
   AND bot_id = (SELECT bot_id FROM tasks WHERE id = items.task_id)`;
-/** The file an item read is in that folder of the bot's, as the program names it. */
+/** The path an item read, as its program names it, goes through a folder of that name. */
 const under = (folder: string) =>
-  `'/' || replace(detail_json ->> '$', '\\', '/') LIKE '%/${folder}/%'`;
+  `'/' || replace(trim(detail_json ->> '$'), '\\', '/') LIKE '%/${folder}/%'`;
 // The first of a turn's calls that showed its bot something from outside: a command, a web page or
 // another server's tool, or one of the engine's that may. What a command or another server's tool
 // showed can't be told, so each counts. One the person was asked about counts by their answer. In
 // real work a helper that started without asking brought nothing by itself: each of its own calls
 // counts as the bot's do. In any other run its calls aren't all told of, so its start counts.
-// Reading a file someone else may have given the bot counts too: one that came with an imported bot,
-// and, once anyone else was on the engine, each it was given or another bot sent it, as nothing keeps
-// whose those were. A search of files says none it read, so with any such file it counts.
+// Reading a file someone else may have given the bot counts too: one that came with an imported bot, or
+// may have, and, once anyone else was on the engine, each it was given or another bot sent it, as
+// nothing keeps whose those were. A search of files says none it read, so with any such file it
+// counts.
 const SQL_BROUGHT = `SELECT CASE WHEN kind = 'command' THEN 'command'
     WHEN kind = 'search' OR title IN (${inList(WEB_TOOLS)}) THEN 'page' ELSE 'words' END AS how
   FROM items WHERE turn_id = ?1 AND (?2 IS NULL OR id = ?2)
@@ -139,9 +140,10 @@ const SQL_BROUGHT = `SELECT CASE WHEN kind = 'command' THEN 'command'
             WHERE turns.id = items.turn_id AND messages.work IS NOT NULL))
         AND NOT EXISTS (SELECT 1 FROM requests
           WHERE requests.turn_id = items.turn_id AND requests.item_id = items.id)
-        OR title = 'Read' AND (${SHARED} AND (${under(REFERENCES_FOLDER)} OR ${under(RECEIVED_FOLDER)})
-          OR EXISTS (${IMPORTED} AND name IN
-            (SELECT value ->> 'name' FROM json_each(items.files_read_json))))
+        OR title = 'Read' AND status <> 'failed'
+          AND (${SHARED} AND (${under(REFERENCES_FOLDER)} OR ${under(RECEIVED_FOLDER)})
+            OR ${under(REFERENCES_FOLDER)} AND EXISTS (${IMPORTED} AND (items.files_read_json IS NULL
+              OR name IN (SELECT value ->> 'name' FROM json_each(items.files_read_json)))))
         OR title IN ('Grep', 'LSP') AND (${SHARED} OR EXISTS (${IMPORTED})) END
   ORDER BY ordinal LIMIT 1`;
 

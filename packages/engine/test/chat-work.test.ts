@@ -1737,6 +1737,7 @@ describe("a file the bot looks at", () => {
   const ALONE = {};
   const TEAM = { team: true };
   const IMPORTED = { imported: true };
+  const REFUSED = { team: true, refused: true };
   it.each([
     ["Read", "references/rota.md", ALONE, "nothing"],
     ["Read", "received/tides.md", ALONE, "nothing"],
@@ -1745,6 +1746,9 @@ describe("a file the bot looks at", () => {
     ["Read", "references/rota.md", TEAM, "the accounts"],
     ["Read", "received/tides.md", TEAM, "the accounts"],
     ["Read", "/bots/Otto/References/rota.md", TEAM, "the accounts"],
+    ["Read", " references/rota.md", TEAM, "the accounts"],
+    // It was shown nothing.
+    ["Read", "references/rota.md", REFUSED, "nothing"],
     // A search says none of the files it read.
     ["Grep", "Monday", TEAM, "the accounts"],
     // Its own notes stay its own, and a list of names shows no words.
@@ -1752,18 +1756,20 @@ describe("a file the bot looks at", () => {
     ["Glob", "references/*", TEAM, "nothing"],
     // Nobody knows who wrote what came with an imported bot.
     ["Read", "references/rota.md", IMPORTED, "the accounts"],
+    ["Read", "/bots/Otto/References/rota.md", IMPORTED, "the accounts"],
     ["Grep", "Monday", IMPORTED, "the accounts"],
     ["Read", "notes.md", IMPORTED, "nothing"],
-  ] as [string, string, { team?: true; imported?: true }, string][])(
+  ] as [string, string, { team?: true; imported?: true; refused?: true }, string][])(
     "#4187: %s of %s closes, with %j, %s",
-    async (title, detail, { imported = false, ...options }, closes) => {
+    async (title, detail, { imported = false, refused = false, ...options }, closes) => {
       const { f, linked } = await atWork(options);
       const folder = join(f.before().botsRoot, linked.botId);
       const { hash, size } = addReferenceFile(folder, "rota.md", "Noor rows on Monday.", []);
       f.record.giveReference(linked.botId, "rota.md", T0, hash, size, [], imported);
       const call = { type: "work", id: "file", kind: "tool_call", title, detail } as const;
       const reads = title === "Read" ? { reads: [detail] } : {};
-      const { turnId } = f.ask(linked, [{ ...call, ...reads, status: "completed" }, calendar()]);
+      const status = refused ? "failed" : "completed";
+      const { turnId } = f.ask(linked, [{ ...call, ...reads, status }, calendar()]);
       await vi.waitFor(() =>
         expect(f.calls(turnId).length + f.requests(turnId).length).not.toBe(0),
       );
