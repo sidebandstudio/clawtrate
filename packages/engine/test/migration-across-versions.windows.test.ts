@@ -14,11 +14,11 @@
 // limit set.
 import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:net";
-import { readdirSync } from "node:fs";
+import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord } from "../src/record.ts";
 import {
@@ -226,6 +226,8 @@ async function killedWhileClosed(home: string): Promise<void> {
     ],
     { stdio: ["ignore", "pipe", "inherit"] },
   );
+  // Also when the case times out: it never ends by itself.
+  onTestFinished(() => void child.kill("SIGKILL"));
   const ended = new Promise<number | null>((resolve) => child.once("exit", resolve));
   await new Promise<void>((resolve, reject) => {
     let said = "";
@@ -284,6 +286,27 @@ describe("#312: a start of one version on a migration another version left uncom
     expect(await launch(home, "2.0.1", 3)).toEqual(shown);
     expect(kept(record)).toEqual(was);
   }, 60_000);
+
+  it("of the same schema, whose copy is gone, takes the record as it is and opens it, and never holds to a copy it can't put back", async () => {
+    const before = SCHEMA_VERSION - 1;
+    const { home, record, before: was } = await olderHome(before);
+    const made = leftUncommitted(home, record, "2.0.0", before, SCHEMA_VERSION);
+    rmSync(join(home, made.name));
+    // Nothing to migrate and nothing to go back to: open at once, 2.0.0's note cleared.
+    const opened = openForStart(home, { version: "2.0.1", now: 1 });
+    opened.db.close();
+    opened.lock.release();
+    expect(opened.mode).toBe("open");
+    expect(readAttempt(home)).toBeUndefined();
+    expect(schemaOf(record)).toEqual({ schema: SCHEMA_VERSION, opened: SCHEMA_VERSION });
+    expect(kept(record)).toEqual(was);
+    expect(await launch(home, "2.0.1", 2)).toEqual({
+      bots: ["Ada", "Bo"],
+      tasks: was.tasks.length,
+      turnLimit: TURN_LIMIT,
+    });
+    expect(kept(record)).toEqual(was);
+  });
 
   it("of a newer schema, keeps the copy from before the first migration, puts it back when its start fails, and a restart opens twice", async () => {
     const [from, middle] = [SCHEMA_VERSION - 2, SCHEMA_VERSION - 1];

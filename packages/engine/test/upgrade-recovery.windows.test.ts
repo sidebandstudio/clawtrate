@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord } from "../src/record.ts";
 import { copyName, KEPT_MS, latestAside, latestCopy } from "../src/record-copy.ts";
@@ -161,6 +161,8 @@ async function killedWhileClosed(home: string): Promise<void> {
     ],
     { stdio: ["ignore", "pipe", "inherit"] },
   );
+  // Also when the case times out: it never ends by itself.
+  onTestFinished(() => void child.kill("SIGKILL"));
   const ended = new Promise<number | null>((resolve) => child.once("exit", resolve));
   await new Promise<void>((resolve, reject) => {
     let said = "";

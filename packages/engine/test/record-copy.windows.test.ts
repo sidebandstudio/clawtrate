@@ -418,16 +418,24 @@ const bytesOf = (path: string): string | undefined =>
 /**
  * Each flush of a file opened by name, each close of one, and each name given a file, by a rename
  * or a second name, in order, until the test ends, with the bytes a file held as it was flushed and
- * as it was named. Every call goes on to the system's own, so each
- * flush is a real one; one of a file `fails` takes then throws, as a disk that can't write it does.
+ * as it was named. Every call goes on to the system's own, so each flush is a real one; one of a
+ * file `fails` takes then throws, as a disk that can't write it does. A folder's flush the system
+ * refuses, as Windows does, by its open or by the flush, is one that is not `ok`.
  */
 function diskSteps(fails: (name: string) => boolean = () => false): DiskStep[] {
   const steps: DiskStep[] = [];
   const open = new Map<number, { path: string; writable: boolean }>();
   const { openSync, fsyncSync, closeSync, renameSync, linkSync } = fs;
   fs.openSync = (...args: Parameters<typeof openSync>) => {
-    const fd = openSync(...args);
     const [path, flags] = args;
+    let fd: number;
+    try {
+      fd = openSync(...args);
+    } catch (error) {
+      if (lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true)
+        steps.push({ flushed: String(path), writable: false, ok: false, bytes: undefined });
+      throw error;
+    }
     const writable =
       typeof flags === "number"
         ? (flags & (fs.constants.O_WRONLY | fs.constants.O_RDWR)) !== 0
@@ -494,6 +502,18 @@ function flushedEach(steps: readonly DiskStep[], named: (name: string) => boolea
   return given.length;
 }
 
+/** Each time a file was given a name `named` takes, the flush of `folder` that came right after. */
+const folderFlushes = (
+  steps: readonly DiskStep[],
+  folder: string,
+  named: (name: string) => boolean,
+): boolean[] =>
+  steps.flatMap((step, at) => {
+    if (!("named" in step) || !named(basename(step.as))) return [];
+    const next = steps[at + 1];
+    return [next !== undefined && "flushed" in next && next.flushed === folder];
+  });
+
 /** Whether `file` in `folder` is a draft of the list that names the copy `name`. */
 const namesCopy = (folder: string, file: string, name: string): boolean =>
   /^\.record-copies-[0-9a-f]{12}$/.test(file) &&
@@ -521,6 +541,12 @@ describe("what the update writes", () => {
     expect(flushedEach(steps, (name) => name === copy.link)).toBe(1);
     expect(flushedEach(steps, (name) => name === "record.sqlite")).toBe(1);
     expect(flushedEach(steps, (name) => name === WRITTEN_FILE)).toBeGreaterThanOrEqual(5);
+    // Then the folder that holds the name, before anything counts on it.
+    for (const name of [copy.name, "record.sqlite", WRITTEN_FILE]) {
+      const flushes = folderFlushes(steps, folder, (each) => each === name);
+      expect(flushes.length, name).toBeGreaterThanOrEqual(1);
+      expect(flushes, name).not.toContain(false);
+    }
     // As it was: the copy back as the record, and the record it replaced set aside.
     expect(recordSchema(folder)).toBe(50);
     const back = new DatabaseSync(join(folder, "record.sqlite"));
