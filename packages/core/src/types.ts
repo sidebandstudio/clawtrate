@@ -540,6 +540,12 @@ export type Bot = {
     connected: boolean | "needs-update" | "needs-update-there";
     shellAndWeb?: "needs-update-there";
   };
+  /**
+   * Only bots on some models can use a Google account. On the engine, in its words: why the bot can't
+   * be given a model or a subscription marked `noGoogle` (`choice`), and why its access can't be
+   * turned on with the model it has (`access`). Absent for a bot neither is about.
+   */
+  google?: { choice?: string; access?: string };
   /** On the engine, what the bot does without asking, as the person answered "Always allow". */
   allowed?: AllowedAction[];
   /**

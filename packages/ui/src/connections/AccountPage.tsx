@@ -184,6 +184,7 @@ export function AccountPage({
               {whoElse}
             </p>
           )}
+          <ModelLine bot={bot} />
           <div className="cx-permissions">
             <SettingsCard testId="access-abilities">
               <AbilityRows
@@ -252,6 +253,16 @@ export function AccountPage({
   );
 }
 
+const MODEL_LINE = "cx-model-line";
+
+/** Why none of a bot's access can be turned on: once on a page, over its switches, which name it. */
+export const ModelLine = ({ bot }: { bot: Bot }) =>
+  bot.google?.access === undefined ? null : (
+    <p className="cx-line cx-changers" id={MODEL_LINE} data-testid="access-model">
+      {bot.google.access}
+    </p>
+  );
+
 /** A bot's abilities on an account, one row each: the same on the account's page and the bot's. */
 export function AbilityRows({
   account,
@@ -276,7 +287,9 @@ export function AbilityRows({
   // Allowed before the bot's setup changed: shown off, with a line, until it's turned on again.
   const renew = renewFor(account, bot.id);
   // Then nothing can be turned on, and what is on can still go off.
-  const off = googleOff(account, offer);
+  // The same on a model that may not use an account, which the page says once (`ModelLine`).
+  const onModel = bot.google?.access === undefined;
+  const off = googleOff(account, offer) || !onModel;
   return (
     <>
       {ABILITY_ORDER.map((ability) => {
@@ -315,6 +328,7 @@ export function AbilityRows({
                 testId={`access-${ability}`}
                 on={on}
                 disabled={!on && (!offered || off)}
+                describedBy={onModel ? undefined : MODEL_LINE}
                 busy={busy}
                 onToggle={() => onToggle(ability, on)}
               />
@@ -324,7 +338,13 @@ export function AbilityRows({
         );
       })}
       {send ? (
-        <SendRow account={account} bot={bot} busy={busy} {...send} />
+        <SendRow
+          account={account}
+          bot={bot}
+          busy={busy}
+          {...send}
+          canAsk={send.canAsk && onModel}
+        />
       ) : (
         <SendUnavailable asks={sendOf(account, bot.id) === "ask"} />
       )}
@@ -363,7 +383,10 @@ export function AccessEnd({
           />
         </div>
       ) : (
-        !googleOff(account, offer) && <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
+        !googleOff(account, offer) &&
+        bot.google?.access === undefined && (
+          <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
+        )
       )}
       {((send && mayAsk(account, send.canAsk)) || sendOf(account, bot.id) === "ask") && (
         <p className="cx-line cx-lock">

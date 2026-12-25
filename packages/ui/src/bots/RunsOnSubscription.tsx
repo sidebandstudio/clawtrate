@@ -138,16 +138,26 @@ export function RunsOnSheet({
     bot && connection.askFirst && !(chosen && agent === binding.provider)
       ? moveLine(bot, agent, connection.askFirst.on, botName)
       : null;
+  // Why the bot can't have the subscription: only bots on some models can use a Google account.
+  const held = (account: GatewayAccount) =>
+    account.noGoogle && !(chosen && account.id === binding.account)
+      ? bot?.google?.choice
+      : undefined;
   const [moving, setMoving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Where the list shown was read: a move goes with its stamp.
   const shownOn = accounts.readOn ?? shownStamp(connection);
   const move = async (account: GatewayAccount) => {
     if (moving !== null || (chosen && account.id === binding.account)) return;
+    if (held(account) !== undefined) return;
     setMoving(account.id);
     setError(null);
     // The same agent keeps the bot's model; another starts on that agent's own default.
-    const same = account.provider === binding.provider;
+    const offered = withModelsOf(accounts, account.id);
+    const only = bot?.google?.choice !== undefined;
+    const same =
+      account.provider === binding.provider &&
+      !(only && offered.models.some((each) => each.id === binding.model && each.noGoogle));
     try {
       await bridge.invoke({
         type: "changeBotAccount",
@@ -155,9 +165,7 @@ export function RunsOnSheet({
         account: account.id,
         provider: account.provider,
         model:
-          (same ? binding.model : null) ??
-          firstModel(withModelsOf(accounts, account.id), account.provider) ??
-          "",
+          (same ? binding.model : null) ?? firstModel(offered, account.provider, false, only) ?? "",
         effort: same ? binding.effort : null,
         stamp: await screenStamp(bridge, shownOn),
       });
@@ -210,6 +218,7 @@ export function RunsOnSheet({
                     const shown = parts.filter(Boolean).join(" · ");
                     const logo = engineAgentLogo(account.provider);
                     const current = chosen && account.id === binding.account;
+                    const why = held(account);
                     return (
                       <li key={account.id}>
                         <button
@@ -218,7 +227,7 @@ export function RunsOnSheet({
                           role="radio"
                           aria-checked={current}
                           aria-describedby={stops ? stopsId : undefined}
-                          aria-disabled={!admin || undefined}
+                          aria-disabled={!admin || why !== undefined || undefined}
                           data-account={account.id}
                           data-b-focus={current ? "" : undefined}
                           onClick={() => {
@@ -244,6 +253,7 @@ export function RunsOnSheet({
                                 )}
                               </span>
                             )}
+                            {why && <span className="b-choice-sub b-wrap">{why}</span>}
                           </span>
                           <CheckIcon className="b-tick" />
                         </button>
