@@ -1,6 +1,7 @@
 // How an ACP agent's program is found and started. What differs between agents is in its
 // `AcpAgent`; the rest is the same for every one.
 
+import { join } from "node:path";
 import type {
   AgentModel,
   AskPart,
@@ -58,6 +59,26 @@ export interface AcpAgent {
   readonly npmSettings?: Readonly<Record<string, string>>;
   /** Variables of every start of the program, a look's runs too, whatever the environment says. */
   readonly everyStart?: Readonly<Record<string, string>>;
+  /**
+   * For a program that installs something of its own as it starts, which a look's short run doesn't
+   * wait for: what keeps such a run from it (`shortRunEnv`). Never a bot's session. With a plugin
+   * the person added, the runs wait for that and install what is missing, so all of them are as the
+   * person set the program up.
+   */
+  readonly shortRun?: {
+    /** The run that lists those plugins, and whether what it printed says there is none. */
+    readonly plugins: {
+      readonly args: readonly string[];
+      readonly none: (stdout: string) => boolean;
+    };
+    /** npm's own setting: the run fetches nothing. */
+    readonly npmOffline: string;
+    /**
+     * The variable of the folder the program keeps its locks in. A run that needs nothing of the
+     * person's from there has one of the engine's own, `folder` in the one it runs in.
+     */
+    readonly state: { readonly variable: string; readonly folder: string };
+  };
   /**
    * The variable the program reads its settings and sign-in folder from; none when it has no one
    * such folder, and then a session cannot be given a `home`.
@@ -329,6 +350,28 @@ export interface AcpAgent {
 /** Whether `env` sets npm's variable `name`, which npm reads in any case. */
 export const setsForNpm = (env: Readonly<Record<string, string>>, name: string): boolean =>
   Object.keys(env).some((key) => key.toLowerCase() === name);
+
+/**
+ * The environment of a look's short run of `agent` (`AcpAgent.shortRun`), over `env`; with `cwd`,
+ * for one that has a state folder of the engine's own there. That folder never goes without
+ * `npmOffline`: two runs would then install into one folder and not see each other's lock.
+ */
+export function shortRunEnv(
+  { shortRun }: AcpAgent,
+  env: Readonly<Record<string, string>>,
+  cwd?: string,
+): Readonly<Record<string, string>> {
+  if (shortRun === undefined) return env;
+  const { npmOffline, state } = shortRun;
+  const own = {
+    [npmOffline]: "true",
+    ...(cwd !== undefined && { [state.variable]: join(cwd, state.folder) }),
+  };
+  const names = new Set(Object.keys(own).map((name) => name.toLowerCase()));
+  // npm reads its variables in any case, and the last one counts.
+  const rest = Object.entries(env).filter(([name]) => !names.has(name.toLowerCase()));
+  return { ...Object.fromEntries(rest), ...own };
+}
 
 /** The program's own free models are used up: `until` when, in milliseconds since the epoch. */
 export interface FreeLimit {

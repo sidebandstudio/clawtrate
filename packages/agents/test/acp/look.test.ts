@@ -10,6 +10,7 @@ import {
   COULD_NOT_LOOK,
   type LookInput,
   type ProgramCall,
+  type ProgramLaunch,
   type ProgramResult,
 } from "../../src/index.ts";
 import { AcpAdapter, LOOK_VERSION_DEADLINE_MS } from "../../src/acp/adapter.ts";
@@ -49,6 +50,10 @@ const PRICED = told("opencode/big-pickle", NOTHING);
 /** Its own model, as a session opened with none names it. */
 const OWN = "bravo/large";
 
+/** `opencode debug info`, with the plugins it lists. */
+const info = (...plugins: string[]) =>
+  `opencode version: 1.19.6\nos: Darwin 25.0.0 arm64\nterminal: unknown\nplugins:\n${plugins.length === 0 ? "none" : plugins.map((each) => `- ${each}`).join("\n")}\n`;
+
 type Answer = ProgramResult | "never" | "throws";
 
 /**
@@ -67,7 +72,8 @@ const versionRun = (call: ProgramCall, printed: string | null = "1.19.6\n") =>
     : undefined;
 
 /**
- * An adapter whose look's runs answer as given, by their first argument, keeping each call; the
+ * An adapter whose look's runs answer as given, by their first argument, keeping each call, and
+ * apart from them the one that lists the person's plugins (`listed`), none unless given; the
  * session it opens for its own model names `OWN`.
  */
 function looking(
@@ -75,6 +81,7 @@ function looking(
     auth?: Answer;
     models?: Answer;
     prices?: Answer;
+    plugins?: Answer;
     own?: "none" | "fails";
     version?: string | null;
   } = {},
@@ -83,13 +90,17 @@ function looking(
   /** Every run, its version's too, by its first argument. */
   const runs: string[] = [];
   const calls: ProgramCall[] = [];
+  const listed: ProgramCall[] = [];
   const programs: ScriptedAcp[] = [];
+  /** The starts of those. */
+  const launches: ProgramLaunch[] = [];
   const adapter = new AcpAdapter({
     agent: OPENCODE,
     version: "0.0.0-test",
     host: { platform: "darwin", exists: () => false },
     ...(programPath !== undefined && { programPath }),
-    start: () => {
+    start: (launch) => {
+      launches.push(launch);
       const config = CONFIG.flatMap((option) =>
         option.id !== "model"
           ? [option]
@@ -109,9 +120,11 @@ function looking(
       runs.push(call.args[0]!);
       const version = versionRun(call, answers.version);
       if (version !== undefined) return version;
-      calls.push(call);
-      const result =
-        call.args[0] === "auth"
+      const lists = call.args[0] === "debug";
+      (lists ? listed : calls).push(call);
+      const result = lists
+        ? (answers.plugins ?? { code: 0, stdout: info() })
+        : call.args[0] === "auth"
           ? (answers.auth ?? { code: 0, stdout: SIGNED_IN })
           : call.args.includes("--verbose")
             ? (answers.prices ?? { code: 0, stdout: PRICED })
@@ -123,7 +136,7 @@ function looking(
       };
     },
   });
-  return { adapter, calls, programs, runs };
+  return { adapter, calls, launches, listed, programs, runs };
 }
 
 const lookOf = (more: Partial<LookInput> = {}): LookInput => ({
@@ -157,6 +170,11 @@ describe("a look at OpenCode", () => {
     const cwd = tempDir("engine-cwd-");
     const look = await adapter.look(lookOf({ env: given, cwd }));
     const env = { ...given, npm_config_audit: "false", OPENCODE_DISABLE_SHARE: "1" };
+    const short = {
+      ...env,
+      npm_config_offline: "true",
+      XDG_STATE_HOME: join(cwd, "opencode-state"),
+    };
     expect(look).toEqual({
       found: true,
       signedIn: true,
@@ -169,13 +187,14 @@ describe("a look at OpenCode", () => {
     const program = join(folder, "opencode");
     expect(calls).toEqual([
       { command: program, args: ["auth", "list"], cwd, env, stdin: "" },
-      { command: program, args: ["models"], cwd, env, stdin: "" },
+      { command: program, args: ["models"], cwd, env: short, stdin: "" },
       {
-        ...{ command: program, args: ["models", "opencode", "--verbose"], cwd, env, stdin: "" },
+        ...{ command: program, args: ["models", "opencode", "--verbose"], cwd, stdin: "" },
+        env: short,
         keepChars: 2_000_000,
       },
       // The session it opened for that is removed, so the person's list doesn't keep it.
-      { command: program, args: ["session", "delete", "ses_look"], cwd, env, stdin: "" },
+      { command: program, args: ["session", "delete", "ses_look"], cwd, env: short, stdin: "" },
     ]);
     // The session told no instructions, given no tool and no prompt, and closed.
     expect(programs).toHaveLength(1);
@@ -184,6 +203,75 @@ describe("a look at OpenCode", () => {
     });
     expect(programs[0]!.sentOf("session/prompt")).toEqual([]);
     expect(programs[0]!.stops).toBe(1);
+  });
+
+  it("#5810: its short runs install nothing, whatever the person's npm says, and a bot's session is started as they set it", async () => {
+    const cwd = tempDir("engine-cwd-");
+    const theirs = {
+      ...{ PATH: withProgram(), NPM_CONFIG_OFFLINE: "false", npm_config_cache: "/their/cache" },
+      XDG_STATE_HOME: "/their/state",
+    };
+    const { adapter, calls, launches, listed } = looking();
+    const set = ({
+      env,
+      args,
+    }: {
+      env: Readonly<Record<string, string>>;
+      args: readonly string[];
+    }) => [
+      args[0],
+      Object.entries(env)
+        .filter(([name]) => /offline|cache|state/iu.test(name))
+        .toSorted(([a], [b]) => (a < b ? -1 : 1)),
+    ];
+    const offline = ["npm_config_offline", "true"];
+    const cache = ["npm_config_cache", "/their/cache"];
+    const asTheySet = [["NPM_CONFIG_OFFLINE", "false"], ["XDG_STATE_HOME", "/their/state"], cache];
+    const short = [["XDG_STATE_HOME", join(cwd, "opencode-state")], cache, offline];
+    const look = await adapter.look(lookOf({ env: theirs, cwd }));
+    expect(look).toMatchObject({ found: true, models: [{}, { id: OWN, isDefault: true }, {}] });
+    expect(listed.map(({ args }) => args)).toEqual([["debug", "info"]]);
+    expect(listed.map(set)).toEqual([["debug", short]]);
+    expect(calls.map(set)).toEqual([
+      ["auth", asTheySet],
+      ["models", short],
+      ["models", short],
+      ["session", short],
+    ]);
+    // Its own model can come from the person's state folder.
+    expect(launches.map(set)).toEqual([
+      ["acp", [["XDG_STATE_HOME", "/their/state"], cache, offline]],
+    ]);
+    for (const permissionMode of ["ask", "full-access", undefined] as const) {
+      const bots = looking();
+      await bots.adapter.openSession({
+        ...{ cwd, instructions: "", env: theirs, model: OWN },
+        ...(permissionMode && { permissionMode }),
+      });
+      expect(bots.launches.map(set)).toEqual([["acp", asTheySet]]);
+    }
+  });
+
+  it("#5810: with a plugin of the person's, or no answer to that, its runs are as they set it", async () => {
+    const theirs = { PATH: withProgram(), XDG_STATE_HOME: "/their/state" };
+    for (const plugins of [
+      { code: 0, stdout: info("my-provider") },
+      { code: 0, stdout: info("file:///their/plugin/none", "none") },
+      { code: 0, stdout: "" },
+      { code: 1, stdout: info() },
+      "throws",
+    ] as const) {
+      const { adapter, calls, launches } = looking({ plugins });
+      expect(await adapter.look(lookOf({ env: theirs }))).toMatchObject({
+        models: [{}, { id: OWN, isDefault: true }, {}],
+      });
+      expect(calls.map(({ args }) => args[0])).toEqual(["auth", "models", "models", "session"]);
+      expect(launches).toHaveLength(1);
+      for (const { env } of [...calls, ...launches]) {
+        expect(env).toMatchObject(theirs);
+        expect(env).not.toHaveProperty("npm_config_offline");
+      }
+    }
   });
 
   it("reads no models, and opens no session, when the engine keeps the list it has", async () => {

@@ -45,7 +45,7 @@ import {
 } from "../rules.ts";
 import { startPrintedSignIn } from "./device-sign-in.ts";
 import { lacksKeyStore } from "./key-store.ts";
-import { acpLaunch, findAcpProgram, type AcpAgent } from "./launch.ts";
+import { acpLaunch, findAcpProgram, shortRunEnv, type AcpAgent } from "./launch.ts";
 import { newLocalAccess, putFile, type LocalAccess } from "./local-access.ts";
 import { askLocal } from "./local-status.ts";
 import type { OpenCodeRule } from "./opencode-rules.ts";
@@ -557,19 +557,42 @@ export class AcpAdapter implements AgentAdapter {
     // A folder of its own is only ever given through the agent's own variable.
     if (input.home !== undefined && agent.homeVariable === undefined) return COULD_NOT_LOOK;
     const start = this.#options.startProgram ?? spawnProgram;
-    const resultOf = (args: readonly string[], signal = input.signal, more = {}) => {
-      const launch = acpLaunch({ ...agent, args }, program, input, host);
+    const resultOf = (
+      args: readonly string[],
+      env: LookInput["env"],
+      signal = input.signal,
+      more = {},
+    ) => {
+      const launch = acpLaunch({ ...agent, args }, program, { ...input, env }, host);
       return runProgram(start, { ...launch, stdin: "", ...more }, agent.name, signal);
     };
+    let leaves: Promise<boolean> | undefined;
+    /**
+     * Whether this look's runs leave what the program installs to a bot's start (`shortRun`): only
+     * where it says that the person added no plugin. Asked once a run needs it.
+     */
+    const leavesInstall = () =>
+      (leaves ??= (async () => {
+        if (agent.shortRun === undefined) return false;
+        const { args, none } = agent.shortRun.plugins;
+        const { code, stdout } = await resultOf(args, shortRunEnv(agent, input.env, input.cwd));
+        return code === 0 && none(stdout);
+      })().catch(() => false));
+    /** Of a run that would begin to install what the program needs, and end before it is done. */
+    const short = async () =>
+      (await leavesInstall()) ? shortRunEnv(agent, input.env, input.cwd) : input.env;
     /** One short run of the program with `args`: what it printed, or undefined when it failed. */
-    const runOf = async (args: readonly string[]): Promise<string | undefined> => {
-      const { code, stdout } = await resultOf(args);
+    const runOf = async (
+      args: readonly string[],
+      env?: LookInput["env"],
+    ): Promise<string | undefined> => {
+      const { code, stdout } = await resultOf(args, env ?? (await short()));
       return code === 0 ? stdout : undefined;
     };
     /** Its own models with their prices, a long list: only whole, as one cut names too few. */
     const pricesOf = async (args: readonly string[], signal: AbortSignal) => {
       const kept = { keepChars: PRICES_KEEP_CHARS };
-      const { code, stdout, stdoutCut } = await resultOf(args, signal, kept);
+      const { code, stdout, stdoutCut } = await resultOf(args, await short(), signal, kept);
       return code === 0 && !stdoutCut ? stdout : undefined;
     };
     const run = async (): Promise<AgentLook> => {
@@ -581,7 +604,7 @@ export class AcpAdapter implements AgentAdapter {
         const before = this.#said;
         /** What its version keeps from it: as a start in this look read it since, if one did. */
         const needed = () => (this.#said === before ? early : this.#cannot(this.#said!.version));
-        const said = agent.signInList && (await runOf(agent.signInList.args));
+        const said = agent.signInList && (await runOf(agent.signInList.args, input.env));
         let signedIn = agent.signInByLoad
           ? await this.#signedInByLoad(program, input, host)
           : said === undefined
@@ -622,7 +645,11 @@ export class AcpAdapter implements AgentAdapter {
         // A new install's first list is the one it came with, and the next run's the current one.
         if (isFree !== undefined && isFree.size > 0)
           models = models.filter((model) => !prices!.of(model.id) || isFree.has(model.id));
-        const own = await this.#ownModel(program, input, host, runOf, asked).catch(() => undefined);
+        // Its own model can come from the person's state folder.
+        const env = (await leavesInstall()) ? shortRunEnv(agent, input.env) : input.env;
+        const own = await this.#ownModel(program, { ...input, env }, host, runOf, asked).catch(
+          () => undefined,
+        );
         return {
           found: true,
           ...known,

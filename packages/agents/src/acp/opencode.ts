@@ -738,6 +738,10 @@ export function openCodeSignedIn(stdout: string): boolean | undefined {
   return lines.some((line) => line.startsWith("●"));
 }
 
+/** Whether `opencode debug info` says that the person added no plugin. */
+export const openCodeNoPlugins = (stdout: string): boolean =>
+  /^plugins:\r?\nnone\r?$/mu.test(stdout);
+
 export const OPENCODE: AcpAgent = {
   kind: "opencode",
   name: "OpenCode",
@@ -746,6 +750,12 @@ export const OPENCODE: AcpAgent = {
   // On its first start OpenCode installs a package of its own, and npm's check of it can keep
   // OpenCode from answering for minutes.
   npmSettings: { [NPM_AUDIT]: "false" },
+  // A look's short runs don't wait for that package, so they leave it to a bot's start.
+  shortRun: {
+    plugins: { args: ["debug", "info"], none: openCodeNoPlugins },
+    npmOffline: "npm_config_offline",
+    state: { variable: "XDG_STATE_HOME", folder: "opencode-state" },
+  },
   // No chat is put on a page of OpenCode's, also when the person's own OpenCode shares every chat.
   // The binding says so too, for a version from before the variable (1.1.26).
   everyStart: { [OPENCODE_NO_SHARING]: "1" },
