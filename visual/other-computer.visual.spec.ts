@@ -8,6 +8,7 @@ import { test, type Page } from "@playwright/test";
 import type { BotHome, ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
+  escapeSettings,
   expect,
   NOW,
   openFixture,
@@ -292,6 +293,47 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await add.getByRole("textbox").fill("homelab");
       await add.getByRole("button", { name: "Add", exact: true }).click();
       await expect(page.getByTestId("machine-run")).toBeVisible();
+    });
+
+    test("#5649: Settings opened over Add a computer shows, and the sheet is back with what was typed once it closes; opened from Settings, the sheet shows over it", async ({
+      page,
+    }) => {
+      await open(page);
+      const overSsh = async () => {
+        await page.evaluate((link) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { openLink(link: string): void };
+          };
+          clawtrateFixture.openLink(link);
+        }, LINK);
+        const sheet = page.getByTestId("other-computer");
+        await sheet.getByRole("button", { name: "Where do I get one?" }).click();
+        await sheet.getByRole("button", { name: "Connect over SSH" }).click();
+        await expect(sheet).toHaveCount(0);
+      };
+      await overSsh();
+      const add = page.getByTestId("add-machine");
+      await add.getByRole("textbox").fill("homelab");
+      await page.keyboard.press("ControlOrMeta+,");
+      const settings = settingsPage(page);
+      await expect(settings.first()).toBeVisible();
+      await expect(add).toBeHidden();
+      await settings
+        .getByRole("button", { name: /^Computers/ })
+        .first()
+        .click();
+      await escapeSettings(page);
+      await expect(add).toBeVisible();
+      await expect(add.getByRole("textbox")).toHaveValue("homelab");
+      await expect(add.getByRole("textbox")).toBeFocused();
+      await add.getByRole("button", { name: "Close" }).click();
+      await expect(add).toHaveCount(0);
+
+      await page.keyboard.press("ControlOrMeta+,");
+      await expect(settings.first()).toBeVisible();
+      await overSsh();
+      await expect(add).toBeVisible();
+      await expect(add.getByRole("textbox")).toBeFocused();
     });
 
     test("#5452: a setup left while it ran opens again once it failed, from a link's sheet and from Settings, until that is closed", async ({

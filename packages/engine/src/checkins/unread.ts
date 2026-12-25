@@ -15,12 +15,32 @@ export const MOST_UNREAD = 10_000;
 /** Where the time is kept that both count from. */
 const COUNT_FROM = "routine-count-from:";
 
+/** Where the time is kept that a chat's own person last opened or marked one of the routine's. */
+const OPENED_AT = "routine-opened-at:";
+
 /** The routine's unopened runs, and their days, count from `at` on. */
 export const countFrom = (db: DatabaseSync, checkInId: string, at: number): void =>
   writeMeta(db, COUNT_FROM + checkInId, at);
 
 export function forgetCount(db: DatabaseSync, checkInId: string): void {
-  db.prepare("DELETE FROM meta WHERE key = ?").run(COUNT_FROM + checkInId);
+  db.prepare("DELETE FROM meta WHERE key IN (?, ?)").run(
+    COUNT_FROM + checkInId,
+    OPENED_AT + checkInId,
+  );
+}
+
+/**
+ * The chat's own person opened it at `at`, marked it or did something there: kept when a routine's
+ * run started it.
+ */
+export function openedByTheirs(db: DatabaseSync, taskId: string, at: number): void {
+  const routine = db
+    .prepare(
+      `SELECT id FROM check_ins WHERE id =
+         (SELECT check_in_id FROM messages WHERE task_id = ? ORDER BY ordinal LIMIT 1)`,
+    )
+    .get(taskId);
+  if (routine !== undefined) writeMeta(db, OPENED_AT + String(routine.id), at);
 }
 
 /**
@@ -108,9 +128,9 @@ const SQL_RUNS = `SELECT runs.fired_at, turns.status, people.id AS person, tasks
  * The routine's last runs that their person left unread, in a row, and whose their chats are, null
  * for the original owner's; undefined when there is nothing to say at `now`. One opened, put away or
  * deleted ends the row, and so does one they wrote in or answered, though the bot said more since.
- * The days count anew from when that was done. A run that ended with nothing to read, or waits for
- * an answer, counts neither way. A routine that did something in the row is left out: work done
- * isn't unread.
+ * The days count anew from when they last did any of it, whatever anyone else did there. A run that
+ * ended with nothing to read, or waits for an answer, counts neither way. A routine that did
+ * something in the row is left out: work done isn't unread.
  */
 function leftUnread(
   db: DatabaseSync,
@@ -118,7 +138,8 @@ function leftUnread(
   now: number,
 ): { runs: number; person: string | null } | undefined {
   const from = Number(readMeta(db, COUNT_FROM + checkInId) ?? 0);
-  let since = from;
+  const opened = readMeta(db, OPENED_AT + checkInId);
+  let since = Math.max(from, Number(opened ?? 0));
   let [runs, counted] = [0, 0];
   let oldest = 0;
   let person: string | null | undefined;
@@ -127,12 +148,11 @@ function leftUnread(
     const under = run.status === "queued" || run.status === "running";
     const acted = run.acted_at === null ? undefined : Number(run.acted_at);
     if (run.put_away !== 1 && acted === undefined && (under || run.says === 0)) continue;
-    if (run.put_away === 1 || run.unread === 0 || run.by_hand === 1) {
-      since = Math.max(since, Number(run.updated_at ?? 0));
-      break;
-    }
-    if (acted !== undefined) {
-      since = Math.max(since, acted);
+    const marked = run.put_away === 1 || run.unread === 0 || run.by_hand === 1;
+    if (marked || acted !== undefined) {
+      // Done before that time was kept: the chat's last change is the nearest to a mark's.
+      if (opened === undefined)
+        since = Math.max(since, Number(marked ? (run.updated_at ?? 0) : acted));
       break;
     }
     if (run.status !== "finished" || run.asks === 1) continue;

@@ -92,7 +92,7 @@ export function UnreadRunsLine({
   /** In a list each button names its routine. */
   named: boolean;
   onEdit: () => void;
-  /** The line went with the focus in it. */
+  /** The line went with the focus in it, and nothing else has the focus since. */
   onLeft: () => void;
 }) {
   const line = useRef<HTMLDivElement>(null);
@@ -100,11 +100,13 @@ export function UnreadRunsLine({
   if (runs === null) return null;
   const busy = routine.id in actions.pending;
   const held = () => line.current?.contains(document.activeElement) === true;
+  const free = () => !document.activeElement || document.activeElement === document.body || held();
   const pause = async () => {
     if (busy) return;
     const had = held();
-    // One that didn't go through leaves the line, and the focus, where they are.
-    if ((await actions.setEnabled(routine, false)) && had) onLeft();
+    // One that didn't go through leaves the line, and the focus, where they are. A person who went on
+    // to something else before the engine answered stays there.
+    if ((await actions.setEnabled(routine, false)) && had && free()) onLeft();
   };
   const keep = () => {
     const had = held();

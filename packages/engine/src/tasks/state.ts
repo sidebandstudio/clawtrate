@@ -550,24 +550,23 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
     const title_person = titlePerson(db, titledBy);
     setTask(db, event, { title, title_source: source, title_person });
     // A person's name is the person's doing: the task is read for them.
-    if (source === "person") markRead(db, String(event.taskId), titledBy);
+    if (source === "person") markRead(db, String(event.taskId), titledBy, event.occurredAt);
   },
   "task.pinned"(db, event) {
     setTask(db, event, { pinned: event.payload.pinned === true ? 1 : 0 });
-    markRead(db, String(event.taskId), event.payload.speaker);
+    markRead(db, String(event.taskId), event.payload.speaker, event.occurredAt);
   },
   "task.marked"(db, event) {
-    const marked = event.payload.unread === true && event.payload.byPerson === true;
     setTask(db, event, {});
-    markAs(db, String(event.taskId), event.payload, marked ? event.occurredAt : null);
+    markAs(db, String(event.taskId), event.payload, event.occurredAt);
   },
   "task.archived"(db, event) {
     setTask(db, event, { archived_at: event.occurredAt });
-    markRead(db, String(event.taskId), event.payload.speaker);
+    markRead(db, String(event.taskId), event.payload.speaker, event.occurredAt);
   },
   "task.restored"(db, event) {
     setTask(db, event, { archived_at: null });
-    markRead(db, String(event.taskId), event.payload.speaker);
+    markRead(db, String(event.taskId), event.payload.speaker, event.occurredAt);
   },
   /** What its turns run on, from its next one: each field given, null being the bot's. */
   "task.model.set"(db, event) {
