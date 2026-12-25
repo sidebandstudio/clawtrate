@@ -199,6 +199,7 @@ describe("#3617: the sidebar offers each person what they may do", () => {
       const page = createElement(RoutinesView, {
         ...{ state, owner: state.connection.gatewayId, nav: ROUTINES_HOME },
         ...{ onNav() {}, onClose() {}, onOpenTask() {}, narrow: false, phone: false },
+        reading: { shown: true, kept: new Set<string>(), read() {} },
       });
       return markup(page, state);
     };

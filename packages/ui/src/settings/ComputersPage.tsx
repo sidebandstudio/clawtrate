@@ -198,12 +198,25 @@ export function ComputersList({
         {removed && (
           <p className="settings-note mh-removed" role="status" data-testid="machine-removed">
             {removed.line}
-            {removed.lingerOffCommand && (
+            {(removed.lingerOffCommand || removed.tailscaleOff) && (
               <>
                 <InfoTip id={infoId} about={removed.line} />
                 <InfoCard id={infoId} block>
-                  {W.lingering}
-                  <Code line={removed.lingerOffCommand} />
+                  {/* What the line speaks of comes first. */}
+                  {removed.tailscaleOff && (
+                    <>
+                      {removed.tailscaleOff.line}
+                      {removed.tailscaleOff.commands.map((command) => (
+                        <Code key={command} line={command} />
+                      ))}
+                    </>
+                  )}
+                  {removed.lingerOffCommand && (
+                    <>
+                      {W.lingering}
+                      <Code line={removed.lingerOffCommand} />
+                    </>
+                  )}
                 </InfoCard>
               </>
             )}

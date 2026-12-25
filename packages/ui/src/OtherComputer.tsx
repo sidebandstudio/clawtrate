@@ -39,7 +39,7 @@ import {
   type ReactNode,
 } from "react";
 import { Creature } from "./Avatar.tsx";
-import { backgroundStopped } from "./background-engine.ts";
+import { backgroundStopped, ENGINE_PROGRAM } from "./background-engine.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { choseElsewhere } from "./chat-link-ready.ts";
 import { Dialog } from "./bots/Dialog.tsx";
@@ -1535,7 +1535,7 @@ export function ConnectOtherBody({
             <span className="settings-card-text">
               <span className="settings-card-title">{OTHER_WORDS.noWindow}</span>
               <small>
-                In a terminal there, run <code>clawtrate-engine pair</code> and copy the link it
+                In a terminal there, run <code>{ENGINE_PROGRAM} pair</code> and copy the link it
                 prints.
               </small>
             </span>

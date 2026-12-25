@@ -255,6 +255,8 @@ export interface StartEngineOptions {
    * while `IN_APP_UPDATE` is off.
    */
   update?: StartUpdate;
+  /** This engine's program as a person types it on this computer (`typedProgram`). */
+  program?: string;
   /**
    * The port stays the one from the last start, kept in the record whatever points at it, or
    * `fallback` when none is kept; `free` is asked before listening, and a port it says is held
@@ -801,6 +803,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     });
     asked = askedUpdates({
       ...{ record, updates, version, computer: names.own, clock },
+      ...(options.program !== undefined && { program: options.program }),
       runs: () => options.programRoot !== undefined && updateRuns(options.programRoot),
       // Every engine but the desktop app's own is started with the program.
       inApp: options.update === undefined,

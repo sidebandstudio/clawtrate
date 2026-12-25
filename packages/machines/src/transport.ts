@@ -670,12 +670,18 @@ export type RemoveStep =
  * `lingerOffCommand` is the line an administrator may run to turn it off (`loginctl disable-linger
  * <user>`, built by the package from the user the script read and checked); otherwise null.
  * Remove never turns lingering off itself.
+ *
+ * `tailscaleOffCommands`, only when there are any, is what the engine's record of Tailscale still
+ * held once the engine was stopped: an entry `tunnel off` could not remove, or an add Tailscale may
+ * still finish. Each is the command that removes one entry by hand on the box. Remove runs none of
+ * them, and nothing on Tailscale keeps it from going on.
  */
 export type RemoveResult =
   | {
       readonly state: "removed";
       readonly lingering: Lingering | null;
       readonly lingerOffCommand: string | null;
+      readonly tailscaleOffCommands?: readonly string[];
     }
   | { readonly state: "remove-failed"; readonly at: RemoveStep }
   | { readonly state: "bad-name" };

@@ -196,7 +196,7 @@ export function BotMessageCardView({
   const landed = useLanded(LIVE_STATES.has(shown));
   const first = firstLineOf(card.text);
   const openExchange = useContext(WorkLinksContext)?.openExchange;
-  const { ref, open, onToggle } = useOpenWhile(waiting, env.taskKey, `messaged:${card.id}`);
+  const { ref, open } = useOpenWhile(waiting, env.taskKey, `messaged:${card.id}`);
   const [exchange, setExchange] = useState<CardExchange | null>(null);
   const { asked, reply, more = false } = exchange ?? {};
   // Said of a folded card too, so it opens on this and not on a line the answer then replaces.
@@ -329,7 +329,6 @@ export function BotMessageCardView({
       data-landed={landed.on ? "" : undefined}
       id={domId}
       data-testid="messaged-card"
-      onToggle={onToggle}
     >
       <LineSummary
         bot={recipientBot}

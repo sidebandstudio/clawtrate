@@ -429,6 +429,8 @@ export type BridgeCommand =
   | { type: "ownMarkDrop" }
   /** The notice of another device marked as the owner's own was said (`deviceMarked`). */
   | { type: "dismissDeviceMarked"; id: string }
+  /** The notice of a computer whose engine is another one now was said (`newEngine`). */
+  | { type: "dismissNewEngine"; id: string }
   /**
    * The notice of another device that joined as this person was closed (`deviceJoined`), and Remove on
    * it, once confirmed: on the engine that told of it, which need not be the one in use. The host answers Remove on
@@ -2009,6 +2011,7 @@ export type BridgeResultByType = {
   ownMarkTerminal: boolean;
   ownMarkDrop: PairedDeviceChange;
   dismissDeviceMarked: void;
+  dismissNewEngine: void;
   dismissDeviceJoined: void;
   removeDeviceJoined: PairedDeviceChange;
   workCode: WorkCode;
@@ -5089,6 +5092,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "ownMarkEnd":
     case "dismissDeviceMarked":
       return { type: command.type, id: id(command.id, "mark") };
+    case "dismissNewEngine":
+      return { type: command.type, id: id(command.id, "engine") };
     case "dismissDeviceJoined":
     case "removeDeviceJoined":
       return { type: command.type, id: id(command.id, "device") };

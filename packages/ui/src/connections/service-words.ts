@@ -40,9 +40,8 @@ export const SERVICE_WORDS = {
     "Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.",
   add: (service: ChatServiceName) => `Add to ${SERVICE_NAMES[service]}`,
   more: (service: ChatServiceName) => `Manage ${SERVICE_NAMES[service]}`,
-  workspace: { slack: "Slack workspace", discord: "Discord server" },
-  unnamedWorkspace: { slack: "A Slack workspace", discord: "A Discord server" },
-  directDiscord: "Direct messages in Discord",
+  workspace: "Slack workspace",
+  unnamedWorkspace: "A Slack workspace",
   links: "Links",
   canDo: "What a linked bot can do",
   answerName: "Answer from its own files",
@@ -261,7 +260,7 @@ export const SERVICE_WORDS = {
   mentionAdd: "If Slack says Clawtrate isn't in the channel, press Add Them.",
   signedInAs: "Signed in to Discord as",
   place: "Place",
-  openInSlack: "Open in Slack",
+  openIn: (service: ChatServiceName) => `Open in ${SERVICE_NAMES[service]}`,
   laterIgnored: "A later mention was ignored.",
   linkedTitle: (bot: string) => `${bot} is linked`,
   linkedDirect: (bot: string, service: ChatServiceName) =>
@@ -291,14 +290,14 @@ export const askUseMeans = (bot: string, service: ChatServiceName): string[] => 
   ...SERVICE_WORDS.toolsMeans(bot, service).slice(1),
 ];
 
-/** Where a page's links are: the workspace or server by name, or the person's own Discord messages. */
-export function workspaceTitle(
-  link: Pick<ServiceLinkPlace, "service" | "workspace" | "direct">,
-): string {
-  if (link.workspace !== null) return link.workspace;
-  return link.service === "discord" && link.direct
-    ? SERVICE_WORDS.directDiscord
-    : SERVICE_WORDS.unnamedWorkspace[link.service];
+/** Where a page's links are: the Slack workspace, or the places in Discord, which names no server. */
+export function whereWords(links: readonly ServiceLink[], now = Date.now()): string {
+  const [first] = links;
+  if (first?.service === "slack") return first.workspace ?? SERVICE_WORDS.unnamedWorkspace;
+  const places = links.filter((each) => !each.direct).map((each) => placeName(each, now));
+  if (links.some((each) => each.direct)) places.unshift("Direct messages");
+  else if (first?.place === null) places[0] = capital(places[0]!);
+  return places.length > 2 ? `${places[0]} and ${places.length - 1} more` : places.join(" and ");
 }
 
 /** Why no bot can be linked, or null when one can. */
@@ -343,22 +342,30 @@ type Named = Pick<ServiceLinkPlace, "place" | "direct"> &
 const linkedWhen = (at: number, now: number) =>
   daysAgo(at, now) === 0 ? `at ${clockTime(at)}` : `on ${listDay(at, now)} at ${clockTime(at)}`;
 
-/** A place whose name the service didn't give, in a sentence: a linked channel by when it was. */
+/** A channel whose name the service didn't give, in a sentence: a linked one by when it was. */
 const unnamed = (link: Named, now: number) =>
-  link.direct
-    ? "a direct message"
-    : link.linkedAt === undefined
-      ? "a channel"
-      : `the channel ${link.by ?? "you"} linked ${linkedWhen(link.linkedAt, now)}`;
+  link.linkedAt === undefined
+    ? "a channel"
+    : `the channel ${link.by ?? "you"} linked ${linkedWhen(link.linkedAt, now)}`;
 
 /** The place a link answers in, as its row's title: "#rota", or the person's conversation. */
 export function placeTitle(link: ServiceLink, now = Date.now()): string {
   if (link.place !== null) return link.place;
-  if (link.service === "slack" && link.direct)
+  if (link.direct)
     return link.by === null
       ? "Your direct messages with Clawtrate"
       : `${link.by}'s direct messages with Clawtrate`;
   return capital(unnamed(link, now).replace(/^the /, ""));
+}
+
+/** What tells a place from another of the same name beside it, after that name: when it was linked. */
+export function apart(link: ServiceLink, beside: readonly ServiceLink[], now = Date.now()): string {
+  const title = placeTitle(link, now);
+  const twin = beside.some((each) => each.id !== link.id && placeTitle(each, now) === title);
+  // One the service gave no name for says so already.
+  return twin && (link.direct || link.place !== null)
+    ? `, linked ${linkedWhen(link.linkedAt, now)}`
+    : "";
 }
 
 /**
@@ -369,17 +376,17 @@ export const placeName = (link: Named, now = Date.now()): string =>
   link.place ?? unnamed(link, now);
 
 /**
- * The place in a sentence: "your Slack messages", "#rota in Discord". With the workspace, as an
+ * The place in a sentence: "your Slack messages", "#rota in Discord". With a named workspace, as an
  * unlink names it: "your Slack messages in Harbour Press".
  */
 export function placeWords(
   link: Named & Pick<ServiceLinkPlace, "service" | "workspace">,
   withWorkspace = false,
 ): string {
-  if (link.service === "slack" && link.direct)
-    return withWorkspace && link.workspace !== null
-      ? `your Slack messages in ${link.workspace}`
-      : "your Slack messages";
+  if (link.direct) {
+    const messages = `your ${SERVICE_NAMES[link.service]} messages`;
+    return withWorkspace && link.workspace !== null ? `${messages} in ${link.workspace}` : messages;
+  }
   return `${placeName(link)} in ${SERVICE_NAMES[link.service]}`;
 }
 
@@ -389,9 +396,10 @@ export function movedWords(
   from: string,
   to: string,
 ): string {
-  if (link.service === "slack" && link.direct)
-    return `Your Slack messages now go to ${to}, not ${from}.`;
-  return `${capital(placeWords(link))} now goes to ${to}, not ${from}.`;
+  if (link.direct)
+    return `Your ${SERVICE_NAMES[link.service]} messages now go to ${to}, not ${from}.`;
+  const where = placeWords(link);
+  return `${link.place === null ? capital(where) : where} now goes to ${to}, not ${from}.`;
 }
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);

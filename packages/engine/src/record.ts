@@ -325,6 +325,11 @@ export class EngineRecord {
     return finish;
   }
 
+  /** Counts a calendar read about to go to Google; false once the account has had the day's. */
+  countCalendarRead(connectionId: string): boolean {
+    return transaction(this.#db, () => access.countCalendarRead(this.#db, connectionId));
+  }
+
   /** Someone's refused press on an email's Send, one entry for each email and device. */
   logRefusedPress(press: access.RefusedPress): void {
     transaction(this.#db, () => access.logPress(this.#db, press));

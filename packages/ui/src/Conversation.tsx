@@ -3006,7 +3006,7 @@ export function Conversation({
     section.addEventListener("focusin", onFocus);
     return () => section.removeEventListener("focusin", onFocus);
   }, []);
-  useLayoutEffect(() => {
+  useEffect(() => {
     const gone = lastFocus.current;
     if (!gone || gone.isConnected) return;
     const active = document.activeElement;

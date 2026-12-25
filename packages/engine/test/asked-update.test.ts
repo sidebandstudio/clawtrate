@@ -86,8 +86,9 @@ function engineRecord(permissions: "full" | "ask" = "full") {
   const ended = (turnId: string) => ok("turn.end", { turnId, status: "finished" });
   const stand = program();
   /** The engine's updates, as each start makes them. */
-  const engineAt = (version: string, inApp = false) =>
+  const engineAt = (version: string, inApp = false, program?: string) =>
     askedUpdates({
+      ...(program !== undefined && { program }),
       ...{ inApp, runs: () => left.runs },
       record,
       updates: updateCallers({ record, home: "/engine/home", start: stand.start }),
@@ -691,5 +692,21 @@ describe("#3873: a bot's update across the engine's restart", () => {
       });
     }
     expect(s.said()).toEqual([]);
+  });
+
+  it("#5474: names the program with its folder where the engine knows it, in the answer and in the chat", async () => {
+    const s = engineRecord();
+    const says =
+      "mini-2 can't update Clawtrate from the app, so run ~/.local/bin/clawtrate-engine update there.";
+    const engine = s.engineAt("1.0.0", false, "~/.local/bin/clawtrate-engine");
+    expect(engine.why({ result: "failed", reason: "not-supported" })).toBe(says);
+    const run = s.asked();
+    await s.call(updateClawtrate, { when: "idle" }, undefined, engine);
+    s.ended(run);
+    await expect.poll(() => s.stand.updates.length).toBe(1);
+    s.stand.updates[0]!.answer('{"refused":"not-supported"}\n');
+    await expect
+      .poll(() => s.said().at(-1))
+      .toBe(`The update to 1.1.0 didn't go through. ${says} ${STILL}`);
   });
 });
