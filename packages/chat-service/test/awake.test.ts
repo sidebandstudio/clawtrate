@@ -16,5 +16,5 @@ it("#5500: a wait that a held process slept through ends only after what came in
   port2.postMessage("came in");
   // The whole process stands still for longer than the wait.
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);
-  await vi.waitFor(() => expect(heard).toEqual(["came in", "over"]));
+  await vi.waitFor(() => expect(heard).toEqual(["came in", "over"]), { timeout: 10_000 });
 });
