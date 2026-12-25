@@ -332,7 +332,7 @@ if (refusal === null)
       spawnSync("reg", ["add", RUN, "/v", APP_ID, "/d", signInCommand(dir), "/f"]);
       expect(value(RUN, APP_ID)).toBe(signInCommand(dir));
       mkdirSync(join(MARK, ".."), { recursive: true });
-      writeFileSync(MARK, "");
+      writeFileSync(MARK, "added");
     }
 
     test("#5665: an update keeps the entry at sign-in, and an uninstall takes away only its own, with off in Windows left as it was", async () => {
@@ -375,7 +375,16 @@ if (refusal === null)
       // The app reads which install it is from what the installer registered.
       expect(await list.look()).toMatchObject({ entry: null, forOne: moved, forEveryone: null });
 
+      // For everyone, in this account's own folder: the app there is the new one already.
       addEntry(moved);
+      install("/S", "/allusers", `/D=${moved}`);
+      expect(existsSync(join(moved, "Clawtrate.exe"))).toBe(true);
+      expect(value(RUN, APP_ID)).toBeNull();
+      expect(existsSync(MARK)).toBe(false);
+      expect(await list.look()).toMatchObject({ entry: null, forOne: null, forEveryone: moved });
+
+      install("/S", "/currentuser", `/D=${user}`);
+      addEntry(user);
       install("/S", "/allusers", `/D=${machine}`);
       expect(value(RUN, APP_ID)).toBeNull();
       expect(existsSync(MARK)).toBe(false);
