@@ -10,6 +10,7 @@ import {
   type AccountsState,
   type AvatarChoice,
   type BotCreationState,
+  type BotTeamPress,
   type BridgeCommand,
   type GatewayStamp,
 } from "@clawtrate/core";
@@ -17,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   createCommand,
   type CreateChoices,
+  type SuggestedBot,
 } from "../../../../packages/ui/src/bots/first-request.ts";
 import {
   CREATE_AND_SET_UP,
@@ -94,6 +96,8 @@ export type NewBotDraft = {
   permissions?: "full" | "ask";
   /** The Create a press sent on the engine and no answer ended (`engineCreate`). */
   tried: TriedCreate | null;
+  /** The card of a bot's suggestion it was opened from, which its Create names. */
+  suggested?: BotTeamPress | undefined;
 };
 
 export const freshNewBot = (): NewBotDraft => ({
@@ -146,16 +150,34 @@ export function newBotSetup(
 
 export function useNewBotDraft(gatewayId: string | null) {
   const [draft, setDraft] = useState(freshNewBot);
+  // The person's own draft, put by while New bot holds a bot's suggestion.
+  const own = useRef<NewBotDraft | null>(null);
   const [gateway, setGateway] = useState(gatewayId);
   if (gatewayId !== null && gatewayId !== gateway) {
     setGateway(gatewayId);
+    // The card is on the engine it was read from: what was filled in stays, as the person's own.
     if (gateway !== null)
-      setDraft((current) => ({ ...current, account: null, submittedJob: null }));
+      setDraft((current) => ({
+        ...current,
+        account: null,
+        submittedJob: null,
+        suggested: undefined,
+      }));
   }
+  const ownAgain = (current: NewBotDraft, otherwise: NewBotDraft) =>
+    current.suggested ? (own.current ?? freshNewBot()) : otherwise;
   return {
     draft,
     patch: (patch: Partial<NewBotDraft>) => setDraft((current) => ({ ...current, ...patch })),
-    reset: () => setDraft(freshNewBot()),
+    reset: () => setDraft((current) => ownAgain(current, freshNewBot())),
+    /** New bot filled in with a bot's suggestion. */
+    suggest: ({ name, job, proposal }: Pick<SuggestedBot, "name" | "job" | "proposal">) =>
+      setDraft((current) => {
+        if (!current.suggested) own.current = current;
+        return { ...freshNewBot(), name, job, suggested: proposal };
+      }),
+    /** New bot was left: a suggestion's draft goes with it, and the person's own is back. */
+    leave: () => setDraft((current) => ownAgain(current, current)),
   };
 }
 

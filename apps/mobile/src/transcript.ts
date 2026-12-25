@@ -43,6 +43,7 @@ import {
   type ActionCall,
   type CallSteps,
   type ChatServiceName,
+  type EngineLine,
   type FeedEntry,
   type InterSessionMessage,
   type PersonShown,
@@ -66,6 +67,7 @@ import { createKept } from "./presentation/kept.ts";
 import { isMessagedStep } from "./presentation/messaged.ts";
 import { shownEngineLine, type BotOwnLine } from "./presentation/engine-lines.ts";
 import { proposalSummary, type Proposed } from "../../../packages/ui/src/brief/proposals.ts";
+import { BOT_PROPOSAL_WORDS, isEarlier } from "../../../packages/ui/src/bots/bot-proposal-words.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
 import { aboutItsMac, macAsk } from "../../../packages/ui/src/needs-you/words.ts";
@@ -165,6 +167,13 @@ export type ChatRow =
       id: string;
       line: Proposed;
       bot: string;
+      messageId: string | undefined;
+    }
+  /** A new bot the bot suggested, the chat's newest suggestion or one a bot was made from (`BotProposal`). */
+  | {
+      kind: "bot-proposal";
+      id: string;
+      line: Extract<EngineLine, { kind: "bot-proposed" }>;
       messageId: string | undefined;
     }
   /**
@@ -816,6 +825,21 @@ export function chatRows(
         summary
           ? { kind: "engine-line", id: item.id, before: summary.text, path: null, after: "" }
           : { kind: "brief-proposal", id: item.id, line, bot: botName, messageId: item.messageId },
+      );
+      continue;
+    }
+    if (item.engineLine?.kind === "bot-proposed") {
+      const line = item.engineLine;
+      rows.push(
+        line.receipt === null && isEarlier(line, transcript.items)
+          ? {
+              kind: "engine-line",
+              id: item.id,
+              before: BOT_PROPOSAL_WORDS.earlier(botName, line.name),
+              path: null,
+              after: "",
+            }
+          : { kind: "bot-proposal", id: item.id, line, messageId: item.messageId },
       );
       continue;
     }

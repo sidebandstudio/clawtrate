@@ -1,4 +1,10 @@
-import { cleanJob, NEEDS_A_JOB, sameStamp, type ClawtrateState } from "@clawtrate/core";
+import {
+  cleanJob,
+  isProposalRefused,
+  NEEDS_A_JOB,
+  sameStamp,
+  type ClawtrateState,
+} from "@clawtrate/core";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import {
   AccessibilityInfo,
@@ -201,7 +207,8 @@ function NewBot({
   const autoChosen = useRef(false);
   const [working, setWorking] = useState(false);
   const [jobMissing, setJobMissing] = useState(false);
-  const [problem, setProblem] = useState<"picture" | "create" | null>(null);
+  // `said`: the engine's own sentence, where the card New bot was opened from can't be used any more.
+  const [problem, setProblem] = useState<"picture" | "create" | { said: string } | null>(null);
   const { readingAccounts, refresh } = useRefreshAccounts(send, connected, connection.connectedAt);
   useEffect(() => {
     active.current = true;
@@ -316,7 +323,15 @@ function NewBot({
         !finish && engine && plan?.account
           ? engineCreate(
               draft.tried,
-              { ...plan, account: plan.account, name: draft.name.trim(), job, avatar, permissions },
+              {
+                ...plan,
+                account: plan.account,
+                name: draft.name.trim(),
+                job,
+                avatar,
+                permissions,
+                ...(draft.suggested && { proposal: draft.suggested }),
+              },
               picture,
               stamp,
             )
@@ -348,9 +363,13 @@ function NewBot({
     } catch (error) {
       // Refused: the next press is a new Create.
       if (createOutcome(error) === "refused") setDraft({ tried: null });
+      const said = error instanceof Error ? error.message : String(error);
+      // What is filled in stays, as the person's own: the next press makes an ordinary bot of it.
+      const cardGone = draft.suggested !== undefined && isProposalRefused(said);
+      if (cardGone) setDraft({ suggested: undefined });
       if (live()) {
-        setProblem("create");
-        announce("Could not create the bot");
+        setProblem(cardGone ? { said } : "create");
+        announce(cardGone ? said : "Could not create the bot");
       }
     } finally {
       pending.current = false;
@@ -411,9 +430,11 @@ function NewBot({
   const note =
     problem === "picture"
       ? PICTURE_FAILED
-      : creation?.status === "checking" && !creation.slow
-        ? `Checking whether ${redact(creation.name)} was created…`
-        : foot.note;
+      : typeof problem === "object" && problem !== null
+        ? problem.said
+        : creation?.status === "checking" && !creation.slow
+          ? `Checking whether ${redact(creation.name)} was created…`
+          : foot.note;
   const page = (
     <ScreenFrame
       testID="new-bot"

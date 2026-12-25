@@ -201,17 +201,24 @@ describe("the engine's lines on iPhone", () => {
     expect(rowsFor([IN_THE_WAY, line])).toEqual(rowsFor([IN_THE_WAY]));
   });
 
-  it("#5686: says in words which bot a bot suggested, and that it was made once it is", () => {
+  it("#5777: a bot's suggestion of a new bot is its card; an older one in the chat is one line, unless a bot was made from it", () => {
     const line: Extract<Line, { kind: "bot-proposed" }> = {
       ...{ kind: "bot-proposed", botId: "ada", proposalId: "p", name: "Maple" },
       ...{ job: "Plans the week.", receipt: null },
     };
-    expect(whole(shownEngineLine(line, "Ada"))).toBe(
-      "Suggested a new bot: Maple. It isn't made yet. You can make it in New bot.",
-    );
-    const made = { ...line, receipt: { botId: "willow", name: "Willow" } };
-    expect(whole(shownEngineLine(made, "Ada"))).toBe("Created Willow.");
-    expect(rowsFor([line, made])).toHaveLength(2);
+    const next = { ...line, proposalId: "next", name: "Willow" };
+    const made = { ...line, proposalId: "made", receipt: { botId: "fern", name: "Fern" } };
+    expect(rowsFor([line, made, next])).toEqual([
+      {
+        kind: "engine-line",
+        id: "0",
+        before: "Ada suggested a bot called Maple.",
+        path: null,
+        after: "",
+      },
+      { kind: "bot-proposal", id: "1", line: made, messageId: undefined },
+      { kind: "bot-proposal", id: "2", line: next, messageId: undefined },
+    ]);
   });
 
   it("#4531: only the newest proposal can be answered and a receipt keeps the days and time that were saved", () => {

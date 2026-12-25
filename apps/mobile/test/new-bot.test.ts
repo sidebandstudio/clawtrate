@@ -8,6 +8,7 @@ import {
   firstChoice,
   initialAccountsState,
   initialState,
+  BOT_PROPOSAL_ANSWERED,
   NEEDS_A_JOB,
   setupMessage,
   type AvatarChoice,
@@ -107,6 +108,8 @@ const account: GatewayAccount = {
 const stamp = { gatewayId: "gateway-1", target: 4, connectedAt: 35 };
 const drawn: ReactTestRenderer[] = [];
 const JOB = "Keeps my reading list.";
+/** The card of a bot's suggestion New bot is opened from. */
+const SUGGESTION = { messageId: "m-maple", proposalId: "p-maple" };
 // The look New bot starts from is random: each check starts from the first of every list.
 beforeEach(() => {
   vi.spyOn(Math, "random").mockReturnValue(0);
@@ -223,6 +226,7 @@ async function sheet(
   });
   const created = vi.fn();
   const focus = vi.fn();
+  let drafts!: ReturnType<typeof useNewBotDraft>;
   const runtime = {
     send,
     redact: (text: string) => text,
@@ -232,6 +236,7 @@ async function sheet(
   } as unknown as Runtime;
   function Screens() {
     const draftState = useNewBotDraft(state.connection.gatewayId);
+    drafts = draftState;
     return open
       ? createElement(NewBotSheet, {
           state,
@@ -309,6 +314,18 @@ async function sheet(
     },
     refreshResult: (next: Promise<void> | null) => {
       refreshResult = next;
+    },
+    /** "Set it up" on a bot's suggestion, which opens New bot. */
+    suggest: async (suggested: Parameters<typeof drafts.suggest>[0]) => {
+      await act(async () => drafts.suggest(suggested));
+      open = true;
+      await revise();
+    },
+    /** New bot is left, as the stack says when its screen goes. */
+    leave: async () => {
+      open = false;
+      await act(async () => drafts.leave());
+      await revise();
     },
   };
 }
@@ -1005,6 +1022,65 @@ describe("New bot on iPhone", () => {
     await untouched.press("new-bot-gateway-choice");
     await untouched.press("new-bot-create");
     expect(untouched.host("new-bot-name").props.value).toBe("");
+  });
+
+  it("#5777: New bot opened from a bot's suggestion is filled in, and its Create names the card", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    expect(ui.host("new-bot-name").props.value).toBe("Maple");
+    expect(ui.host("new-bot-job").props.value).toBe(JOB);
+    expect(ui.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: "createBot" }));
+    await ui.type("Willow");
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(creates(ui.send)).toEqual([
+      expect.objectContaining({ name: "Willow", job: JOB, proposal: SUGGESTION }),
+    ]);
+  });
+
+  it("#5777: with the card used elsewhere meanwhile, New bot says the engine's sentence and keeps what is there, and the next press makes an ordinary bot", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    const answer = ui.send.getMockImplementation()!;
+    ui.send.mockImplementation(async (command) => {
+      if (command.type === "createBot" && command.proposal) throw new Error(BOT_PROPOSAL_ANSWERED);
+      return answer(command);
+    });
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(ui.text()).toContain(BOT_PROPOSAL_ANSWERED);
+    expect(ui.text()).not.toContain("Could not create the bot");
+    expect(ui.created).not.toHaveBeenCalled();
+    await ui.press("new-bot-back");
+    expect(ui.host("new-bot-name").props.value).toBe("Maple");
+    expect(ui.host("new-bot-job").props.value).toBe(JOB);
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    const [refused, ordinary] = creates(ui.send);
+    expect(refused).toMatchObject({ name: "Maple", proposal: SUGGESTION });
+    expect(ordinary).toMatchObject({ name: "Maple", job: JOB });
+    expect(ordinary).not.toHaveProperty("proposal");
+    expect(ordinary!.commandId).not.toBe(refused!.commandId);
+    expect(ui.created).toHaveBeenCalledOnce();
+  });
+
+  it("#5777: a suggestion goes when New bot is left or makes its bot, and the person's own draft is there again", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    await ui.type("Fern");
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    expect(ui.host("new-bot-name").props.value).toBe("Maple");
+    await ui.leave();
+    await ui.setOpen(true);
+    expect(ui.host("new-bot-name").props.value).toBe("Fern");
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(ui.created).toHaveBeenCalledOnce();
+    expect(ui.host("new-bot-name").props.value).toBe("Fern");
+    // The person's own stays when New bot is left.
+    await ui.leave();
+    await ui.setOpen(true);
+    expect(ui.host("new-bot-name").props.value).toBe("Fern");
   });
 
   it("F-692: with no accounts, points to desktop Settings › Accounts and reads accounts again in place", async () => {

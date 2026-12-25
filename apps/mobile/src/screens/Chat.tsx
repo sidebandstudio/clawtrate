@@ -127,6 +127,7 @@ import {
 import { Outgoing } from "../components/Outgoing.tsx";
 import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { EngineLine } from "../components/EngineLine.tsx";
+import { BotProposal, type SetUpBot } from "../components/BotProposal.tsx";
 import { BriefProposal } from "../components/BriefProposal.tsx";
 import { BotLine } from "../components/BotLine.tsx";
 import { SystemLine } from "../components/SystemLine.tsx";
@@ -318,7 +319,8 @@ function redactRow(
       details: row.details && excerpt(row.details),
     };
   // Undo sends the line's own names: `BotLine` scrubs only what it shows.
-  if (row.kind === "bot-line" || row.kind === "brief-proposal") return row;
+  if (row.kind === "bot-line" || row.kind === "brief-proposal" || row.kind === "bot-proposal")
+    return row;
   // Undo sends the item's own words: `MemoryReceipt` scrubs only what it shows.
   if (row.kind === "memory-receipt") return row;
   // The model is the gateway's text, and the record shows it.
@@ -559,6 +561,7 @@ function RowView({
   ending,
   messaged,
   mainChat,
+  setUpBot,
   first = false,
 }: {
   row: ShownRow;
@@ -592,6 +595,8 @@ function RowView({
   };
   /** A `make_bot` call that failed outside its bot's main chat: that bot, and opening the chat. */
   mainChat?: { name: string; open: () => void } | null;
+  /** "Set it up" on a bot's suggestion of a new bot. */
+  setUpBot?: SetUpBot | undefined;
   /** The row starts the transcript. */
   first?: boolean;
 }) {
@@ -866,6 +871,8 @@ function RowView({
       return <EngineLine words={row} />;
     case "brief-proposal":
       return <BriefProposal key={row.line.proposalId} row={row} taskKey={taskKey} />;
+    case "bot-proposal":
+      return <BotProposal row={row} setUp={setUpBot} />;
     case "bot-line":
       return <BotLine line={row.line} maker={row.maker} makerId={row.makerId} />;
     case "event":
@@ -1002,6 +1009,7 @@ export function Chat({
   onRules,
   onNewChat,
   onOwnMark,
+  onSetUpBot,
   arrive = null,
   covered = false,
   syncPhase: phase = "none",
@@ -1039,6 +1047,8 @@ export function Chat({
   onNewChat?: (() => void) | undefined;
   /** Opens this device's row in Settings, where it can be marked as the owner's. */
   onOwnMark?: (() => void) | undefined;
+  /** Opens New bot filled in from a bot's suggestion. */
+  onSetUpBot?: SetUpBot | undefined;
   sidebar?: Sidebar | undefined;
   duo?: boolean;
   /** Opened from a Messaged card: the run its message started, whose card comes into view open. */
@@ -2429,6 +2439,7 @@ export function Chat({
               reduce,
               row.kind === "turn-error" || row.kind === "run-line" ? ending : null,
               row.kind === "outgoing" ? shelf.notes : null,
+              row.kind === "bot-proposal" && may.writes,
               view,
               mainChat?.bot.name,
               mainChat?.key,
@@ -2458,6 +2469,7 @@ export function Chat({
                     open: () => onOpen({ botId: mainChat.bot.id, key: mainChat.key, runId: null }),
                   }
                 }
+                setUpBot={may.writes ? onSetUpBot : undefined}
                 first={index === 0}
               />
             ),
