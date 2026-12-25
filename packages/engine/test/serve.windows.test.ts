@@ -457,7 +457,10 @@ describe("serve on Windows", () => {
     });
     expect(await status(personHome, home, check)).toContain("listens on 127.0.0.1:");
     expect(idle.filter((socket) => !socket.destroyed)).toHaveLength(8);
+    // One that made its file and never asked is cut too, and its file goes.
+    writeFileSync(controlProof(home, idle[0]!), "");
     await Promise.all(cut);
+    await expect.poll(() => proofsIn(home)).toEqual([]);
   }, 15_000);
 
   it("#2107: no proof file stays: a command's, an ended client's, or one from before a start", async () => {
