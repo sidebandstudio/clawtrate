@@ -467,8 +467,8 @@ export const MACHINES_WORDS = {
   phoneLater: "Connecting a phone",
   // A phone's code from a machine added over SSH, when its engine made none.
   noPhone: (name: string) =>
-    `Your phone can't reach ${name} yet. Check that Tailscale is on and signed in on ${name}, then press Try again.`,
-  phoneFailed: "Couldn't make a code for your phone. Press Try again.",
+    `Your other devices can't reach ${name} yet. Check that Tailscale is on and signed in on ${name}, then press Try again.`,
+  phoneFailed: "Couldn't make a code. Press Try again.",
   details: "Details",
   /** What another computer is called here, with Rename; and its own name under one of the person's. */
   nameRow: "Name",
@@ -573,10 +573,15 @@ export const MACHINES_WORDS = {
       ? "No bots work here yet"
       : `${namesInLine(names)} ${names.length === 1 ? "works" : "work"} here`,
   botsHere: "Bots that work here",
-  /** Under a bot that works there: whether it asks, and how many of its routines are on, if any. */
-  botLine: (permissions: "full" | "ask" | undefined, routines = 0) =>
+  /**
+   * Under a bot that works there: whether it asks, or that its agent `decides`, and how many of its
+   * routines are on, if any.
+   */
+  botLine: (permissions: "full" | "ask" | undefined, routines = 0, decides?: string) =>
     [
-      permissions && (permissions === "ask" ? "Asks before changes" : "Works without asking"),
+      decides !== undefined
+        ? `${decides} decides by itself when it asks`
+        : permissions && (permissions === "ask" ? "Asks before changes" : "Works without asking"),
       routines > 0 && `${routines} ${routines === 1 ? "routine" : "routines"} on`,
     ]
       .filter(Boolean)

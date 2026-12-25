@@ -3,14 +3,25 @@
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ClawtrateBridge, ClawtrateState, MessageSearch, SearchedTo } from "@clawtrate/core";
+import {
+  emptyActivity,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type MessageSearch,
+  type SearchedTo,
+} from "@clawtrate/core";
 import { olderGroup, SEARCH_PARTS, wholeReply, type MessagesState } from "../src/search/rules.ts";
 
 type Instance = {
   props: Record<string, unknown> & { children?: unknown };
   findAllByProps(props: Record<string, unknown>): Instance[];
 };
-type Renderer = { root: Instance; toJSON(): unknown; unmount(): void };
+type Renderer = {
+  root: Instance;
+  toJSON(): unknown;
+  update(element: unknown): void;
+  unmount(): void;
+};
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
@@ -72,27 +83,44 @@ const part = (texts: string[], to?: number, excluded: string[] = []): MessageSea
 });
 
 /** The window over an engine that answers each part of a search when the test says so. */
-async function open() {
+async function open(onOpen: (target: unknown) => void = () => {}) {
+  const reopened: { key: string; answer(error?: Error): void }[] = [];
+  /** What was asked of the app beside those: a chat's history opened or closed. */
+  const sent: unknown[] = [];
   const asked: {
     query: string;
     readsOn?: true;
     after?: SearchedTo;
     answer(reply: MessageSearch | Error): void;
   }[] = [];
-  const opened: unknown[] = [];
   bridge = {
     info: { engine: true },
-    invoke: (command: { type: string; query: string; readsOn?: true; after?: SearchedTo }) =>
-      command.type === "searchMessages"
-        ? new Promise((resolve, reject) =>
-            asked.push({
-              query: command.query,
-              ...(command.readsOn && { readsOn: true }),
-              ...(command.after && { after: command.after }),
-              answer: (reply) => (reply instanceof Error ? reject(reply) : resolve(reply)),
+    subscribe: () => () => {},
+    send: async (command: unknown) => void sent.push(command),
+    invoke: (command: {
+      type: string;
+      key: string;
+      query: string;
+      readsOn?: true;
+      after?: SearchedTo;
+    }) =>
+      command.type === "restoreTask"
+        ? new Promise<void>((resolve, reject) =>
+            reopened.push({
+              key: command.key,
+              answer: (error) => (error ? reject(error) : resolve()),
             }),
           )
-        : Promise.resolve({ status: "searched", botId: "ada", paths: [], truncated: false }),
+        : command.type === "searchMessages"
+          ? new Promise((resolve, reject) =>
+              asked.push({
+                query: command.query,
+                ...(command.readsOn && { readsOn: true }),
+                ...(command.after && { after: command.after }),
+                answer: (reply) => (reply instanceof Error ? reject(reply) : resolve(reply)),
+              }),
+            )
+          : Promise.resolve({ status: "searched", botId: "ada", paths: [], truncated: false }),
   } as unknown as ClawtrateBridge;
   const state = {
     connection: {
@@ -108,9 +136,10 @@ async function open() {
     tasksByBot: {},
     transcripts: {},
   } as unknown as ClawtrateState;
+  const window = (now: ClawtrateState) =>
+    createElement(SearchPalette, { state: now, mac: true, onOpen, onClose() {} });
   await act(async () => {
-    const onOpen = (target: unknown) => void opened.push(target);
-    tree = create(createElement(SearchPalette, { state, mac: true, onOpen, onClose() {} }));
+    tree = create(window(state));
   });
   const options = () =>
     tree!.root
@@ -118,6 +147,10 @@ async function open() {
       .filter(({ props }) => typeof props.id === "string");
   return {
     asked,
+    reopened,
+    sent,
+    /** The app has news: `change` over what the window was opened with. */
+    news: (change: object) => act(() => tree!.update(window({ ...state, ...change }))),
     type: async (text: string) => {
       await act(() => {
         const [field] = tree!.root.findAllByProps({ role: "combobox" });
@@ -142,7 +175,6 @@ async function open() {
           stopPropagation: nothing,
         });
       }),
-    opened,
     /** Each row in order, by its name without whose it is and when, the selected one marked. */
     rows: () =>
       options().map(
@@ -207,7 +239,8 @@ describe("a search that reads on by itself", () => {
   });
 
   it("#5362: the selection and every row stay where they are while older messages come in", async () => {
-    const at = await open();
+    const opened: unknown[] = [];
+    const at = await open((target) => opened.push(target));
     await at.type("plum");
     await at.answer(part(["First"], NOVEMBER));
     await at.answer(part(["Second"], NOVEMBER - 1));
@@ -221,14 +254,14 @@ describe("a search that reads on by itself", () => {
     await at.answer(part(["Third"], NOVEMBER - 30));
     // Enter again while it reads: nothing is opened and nothing more is asked.
     await at.key("Enter");
-    expect(at.opened).toEqual([]);
+    expect(opened).toEqual([]);
     expect(at.asked).toHaveLength(SEARCH_PARTS + 2);
     expect(at.rows()).toEqual(["First", "Second", "> Searching…", "Third"]);
     await at.answer(part(["Fourth"]));
     expect(at.rows()).toEqual(["First", "Second", "> Searched all messages.", "Third", "Fourth"]);
     expect(at.shown()).not.toContain("Searched back");
     await at.key("Enter");
-    expect(at.opened).toEqual([]);
+    expect(opened).toEqual([]);
   });
 
   it("#5362: a message with the very words, found in a later part, stands below everything found before", async () => {
@@ -291,4 +324,83 @@ it("#5362: a chat left out of several parts of a search counts once", () => {
   const replies = [part(["two"], NOVEMBER, ["s2"])];
   const whole = wholeReply(part(["one"], NOVEMBER, ["s1", "s2"]), { replies, reading: false });
   expect(whole.archivedExcluded).toBe(2);
+});
+
+it("#5364: a settled chat found by its name says so, and is reopened before it opens; a refusal shows on it", async () => {
+  const opened: unknown[] = [];
+  const at = await open((target) => opened.push(target));
+  await at.type("garden");
+  const chat = { key: "g", botId: "ada", sessionId: "g", title: "Garden", preview: null };
+  const theirs = { ...chat, key: "h", title: "Garden of Sam", cantChange: true as const };
+  const settled = [chat, theirs].map((each) => ({ ...each, archivedAt: 1, updatedAt: null }));
+  await at.answer({ ...part([]), settled });
+  expect(at.shown()).toContain("Ada · Settled");
+  expect(at.shown()).not.toContain("Garden of Sam");
+  await at.press("Task Garden, settled, Ada");
+  expect(at.reopened.map(({ key }) => key)).toEqual(["g"]);
+  expect(opened).toEqual([]);
+  await act(async () => at.reopened[0]!.answer(new Error("Only a Manager can.")));
+  expect(at.shown()).toContain("reopen Garden");
+  expect(at.shown()).toContain("Only a Manager can");
+  await at.press("Try again");
+  await act(async () => at.reopened[1]!.answer());
+  expect(opened).toEqual([{ kind: "task", botId: "ada", key: "g" }]);
+});
+
+it("#5364: a message in a settled chat opens at that message, once the chat is reopened and its messages are read", async () => {
+  const opened: unknown[] = [];
+  const at = await open((target) => opened.push(target));
+  await at.type("plum");
+  const reply = part(["A plum", "No plum"]);
+  const hits = reply.hits.map((hit) => ({ ...hit, settled: true as const }));
+  await at.answer({ ...reply, hits });
+  expect(at.shown()).toContain(" · Settled");
+  const [name, other] = tree!.root
+    .findAllByProps({ role: "option" })
+    .map(({ props }) => String(props["aria-label"]))
+    .filter((label) => label.startsWith("Message in Garden, settled"));
+  await at.press(name!);
+  expect(at.reopened.map(({ key }) => key)).toEqual(["chat"]);
+  // Nothing of it is asked for while it is still settled.
+  expect(at.sent).toEqual([]);
+  await act(async () => at.reopened[0]!.answer());
+  expect(at.sent).toEqual([{ type: "openSession", key: "chat", preview: true }]);
+  expect(opened).toEqual([]);
+  const messageId = name!.includes("A plum") ? "A plum-0" : "No plum-1";
+  const items = [
+    { id: "row", messageId, role: "user", timestamp: NOVEMBER, blocks: [], text: "A plum" },
+  ];
+  const chat = {
+    ...emptyActivity,
+    ...{ sessionKey: "chat", sessionId: "chat", status: "ready", hasMore: false, items },
+  };
+  const tasksByBot = { ada: [{ key: "chat", botId: "ada", sessionId: "chat", title: "Garden" }] };
+  await at.news({ tasksByBot, transcripts: { chat } });
+  expect(opened).toMatchObject([{ kind: "message", botId: "ada", key: "chat", messageId }]);
+  // One that is no longer in the chat says so where it was pressed, and opens nothing.
+  await at.press(other!.replace(", settled", ""));
+  expect(at.shown()).toContain("isn't in the conversation's loaded messages");
+  expect(opened).toHaveLength(1);
+});
+
+it("#5364: a chat settled on another device while a result in it stands is reopened too", async () => {
+  const at = await open();
+  await at.type("plum");
+  const listed = { key: "chat", botId: "ada", sessionId: "chat", title: "Garden" };
+  await at.news({ tasksByBot: { ada: [listed] } });
+  await at.answer(part(["A plum"]));
+  expect(at.shown()).not.toContain("Settled");
+  await at.news({ tasksByBot: { ada: [] } });
+  expect(at.shown()).toContain(" · Settled");
+  const [name] = tree!.root
+    .findAllByProps({ role: "option" })
+    .map(({ props }) => String(props["aria-label"]));
+  expect(name).toMatch(/^Message in Garden, settled/);
+  await at.press(name!);
+  expect(at.reopened.map(({ key }) => key)).toEqual(["chat"]);
+  // What the app still holds of it isn't searched for the message before it is reopened.
+  const chat = { ...emptyActivity, sessionKey: "chat", sessionId: "chat", status: "ready" };
+  await at.news({ transcripts: { chat: { ...chat, hasMore: false, items: [] } } });
+  expect(at.shown()).toContain("Opening…");
+  expect(at.sent).toEqual([]);
 });

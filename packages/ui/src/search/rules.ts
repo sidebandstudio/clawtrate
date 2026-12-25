@@ -77,6 +77,9 @@ export const SEARCH_WORDS = {
   tasksStaleStatus: "Couldn't load the task list. Searched the titles of the tasks loaded before.",
   opening: "Opening…",
   openLatest: "Open the task at its latest",
+  /** After the bot or sender of a result in a settled chat, and after its title as it is read. */
+  settled: "Settled",
+  settledTitle: (title: string) => `${title}, settled`,
   loadFailed: (why: string) => `Couldn't load this conversation: ${why}.`,
 } as const;
 

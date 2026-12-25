@@ -12,10 +12,16 @@ import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { selectContents, type CopyResult } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
-import { programThere } from "./background-engine.ts";
+import { ENGINE_PROGRAM } from "./background-engine.ts";
 import { Confirm } from "./bots/Dialog.tsx";
 import { shallowEqual, useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
-import { engineCard, engineCheckDue, workingBots, type EngineCard } from "./engine-update.ts";
+import {
+  engineCard,
+  engineCheckDue,
+  sshHome,
+  workingBots,
+  type EngineCard,
+} from "./engine-update.ts";
 import { EngineScene } from "./EngineScene.tsx";
 import { Code } from "./setup/FirstRun.tsx";
 import {
@@ -444,7 +450,7 @@ export function EngineUpdate({
         </div>
         {card.actions.length > 0 && (
           <div className="settings-actions">
-            {card.actions.map(({ label, send, filled }) => (
+            {card.actions.map(({ label, send, stops, filled }) => (
               <button
                 ref={focusResultOnRemoval}
                 key={label}
@@ -460,9 +466,15 @@ export function EngineUpdate({
                     .invoke(
                       send === "dismiss"
                         ? { type: "dismissEngineUpdate" }
-                        : send === "now"
-                          ? { type: "updateEngine", now: true }
-                          : { type: "updateEngine" },
+                        : send === "ssh"
+                          ? {
+                              type: "machineUpdateEngine",
+                              homeId: sshHome(state.connection) ?? "",
+                              ...(stops && { stops }),
+                            }
+                          : send === "now"
+                            ? { type: "updateEngine", now: true }
+                            : { type: "updateEngine" },
                     )
                     .catch(() => {});
                 }}
@@ -480,7 +492,7 @@ export function EngineUpdate({
             </summary>
             <div className="b-disclosure-body">
               <small>Run this in Terminal on {card.otherWays}.</small>
-              <Code line={`${programThere(state.connection, state.botHomes)} update`} />
+              <Code line={`${ENGINE_PROGRAM} update`} />
             </div>
           </details>
         )}

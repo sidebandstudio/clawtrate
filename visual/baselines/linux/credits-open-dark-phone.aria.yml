@@ -1,6 +1,6 @@
 - status
 - region "Credits and licenses":
-  - button "Back to Advanced"
+  - button "Back to Advanced": Advanced
   - heading "Credits and licenses" [level=3]
   - paragraph: Clawtrate is MIT licensed and built on open-source software, specifications, typefaces, and icon sets.
   - region "Core upstream projects":

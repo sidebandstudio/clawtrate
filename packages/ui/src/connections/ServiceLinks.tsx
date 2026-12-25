@@ -22,7 +22,6 @@ import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
-  BackIcon,
   BlocksIcon,
   DownloadIcon,
   EyeIcon,
@@ -36,6 +35,7 @@ import {
   WarnIcon,
 } from "../icons.tsx";
 import {
+  BackTo,
   SettingsCard,
   SettingsGroup,
   SettingsOpenRow,
@@ -57,7 +57,6 @@ import {
 } from "./ServiceDialogs.tsx";
 import { ServiceMark } from "./service-marks.tsx";
 import {
-  apart,
   askUseMeans,
   endedNote,
   filesWords,
@@ -66,8 +65,8 @@ import {
   noBotsLine,
   onlySaysOver,
   placeName,
-  placeTitle,
-  placeWords,
+  placeTitleBeside,
+  placeWordsBeside,
   SERVICE_NAMES,
   SERVICE_WORDS,
   troubleLine,
@@ -132,8 +131,8 @@ const switchAt = (which: "use" | "read", linkId: string) => {
 };
 
 /**
- * Where the links are, in the order the engine lists them: by workspace in Slack. Discord gives no
- * server's name to tell two apart by, so all of it is one.
+ * Where the links are, in the order the engine lists them: by workspace in Slack. A server's name in
+ * Discord isn't always known, so all of it is one.
  */
 export function serviceGroups(state: ServiceLinksState | undefined) {
   const groups = new Map<
@@ -621,18 +620,7 @@ export function useServiceLinks({
     </button>
   );
 
-  const crumb = (
-    <button
-      type="button"
-      className="icon-button b-back"
-      data-variant="quiet"
-      aria-label={`Back to ${ACCESS_WORDS.section}`}
-      onClick={() => go(null)}
-    >
-      <BackIcon />
-      {ACCESS_WORDS.section}
-    </button>
-  );
+  const crumb = <BackTo name={ACCESS_WORDS.section} onClick={() => go(null)} />;
 
   const addRow = (
     <SettingsRow
@@ -686,7 +674,6 @@ export function useServiceLinks({
         title: SERVICE_NAMES[service],
         mark: <ServiceMark service={service} size={20} tile />,
         back: crumb,
-        backTo: ACCESS_WORDS.section,
         body: (
           <SettingsPage>
             <SettingsGroup foot={transit}>
@@ -828,7 +815,7 @@ export function useServiceLinks({
     // Over already: it is only listed still, so taking it off asks nothing.
     const past = trouble === "moved" || trouble === "ended" || trouble === "unrevoked";
     const away = past ? SERVICE_WORDS.takeOff : SERVICE_WORDS.unlink;
-    const title = `${placeTitle(link)}${apart(link, group.links)}`;
+    const title = placeTitleBeside(link, group.links);
     const row = (
       <SettingsRow
         icon={face ? <Avatar bot={face} className="cx-link-face" /> : undefined}
@@ -982,7 +969,7 @@ export function useServiceLinks({
     const to = over.to;
     void run(
       () => bridge.invoke({ type: "changeServiceLinkBot", linkId, botId: to, reviewed, stamp }),
-      movedWords(moving, botName(fromId), botName(to)),
+      movedWords(moving, group.links, botName(fromId), botName(to)),
     ).then(answered);
   };
   /** Unlinks it, or takes one that is over already (`past`) off the list. */
@@ -994,10 +981,7 @@ export function useServiceLinks({
       () => bridge.invoke({ type: "unlinkService", linkId, reviewed, stamp }),
       past
         ? SERVICE_WORDS.takenOff
-        : SERVICE_WORDS.unlinkDone(
-            botName(link.botId),
-            `${placeWords(link, true)}${apart(link, group.links)}`,
-          ),
+        : SERVICE_WORDS.unlinkDone(botName(link.botId), placeWordsBeside(link, group.links, true)),
     ).then((done) => {
       answered();
       // The button pressed went with its row.
@@ -1022,7 +1006,6 @@ export function useServiceLinks({
       title: SERVICE_NAMES[service],
       mark: <ServiceMark service={service} size={20} tile />,
       back: crumb,
-      backTo: ACCESS_WORDS.section,
       actions: (
         <button
           ref={moreButton}
@@ -1142,7 +1125,7 @@ export function useServiceLinks({
           {picking && (
             <PickBot
               link={picking}
-              where={`${placeWords(picking)}${apart(picking, group.links)}`}
+              where={placeWordsBeside(picking, group.links)}
               bots={bots}
               state={links}
               onPick={(to) =>
@@ -1155,7 +1138,7 @@ export function useServiceLinks({
             <MoveConfirm
               link={moving}
               title={SERVICE_WORDS.moveTitle(
-                `${placeWords(moving)}${apart(moving, group.links)}`,
+                placeWordsBeside(moving, group.links),
                 botName(moving.botId),
                 botName(over.to),
               )}
@@ -1213,7 +1196,7 @@ export function useServiceLinks({
             <Confirm
               title={SERVICE_WORDS.unlinkTitle(
                 botName(unlinking.botId),
-                `${placeWords(unlinking, true)}${apart(unlinking, group.links)}`,
+                placeWordsBeside(unlinking, group.links, true),
               )}
               text={
                 <>

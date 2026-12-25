@@ -1,13 +1,13 @@
 - status
 - region "This Mac Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "This Mac Your bots" [level=3]
   - text: Bots work while this Mac is awake. Running
   - button "Bring your bots over None found on this Mac yet"
-  - heading "Phones and other apps" [level=4]
-  - text: Connect a phone
-  - button "About Connect a phone"
-  - text: Once you let phones in, they can connect on the same Wi-Fi as this Mac.
+  - heading "Phones and other computers" [level=4]
+  - text: Connect a phone or computer
+  - button "About Connect a phone or computer"
+  - text: Once you let devices in, they can connect on the same Wi-Fi as this Mac.
   - button "Try again"
   - alert: Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.
   - text: "To remove every phone and app at once, including this one, run this in Terminal:"

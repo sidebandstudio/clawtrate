@@ -27,7 +27,7 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "studio Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "studio Your bots" [level=3]
   - status: Couldn't connect to studio. Remove it and add it again with a new setup code.
   - button "Details"

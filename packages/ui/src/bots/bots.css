@@ -1967,7 +1967,6 @@ button.b-open > .icon {
 }
 
 .b-nav-head > .b-nav-back .icon,
-.b-section-head > .b-back > .icon-24,
 .b-nav-item > .icon:first-child {
   width: 18px;
   height: 18px;
@@ -2066,11 +2065,6 @@ button.b-open > .icon {
 
 .b-section-head .b-back {
   margin-left: -6px;
-}
-
-/* Back to the section list exists only where the list is not beside the section. */
-.b-section-head [data-b="to-nav"] {
-  display: none;
 }
 
 .b-choice-title .mono {
@@ -2877,10 +2871,6 @@ button.b-open > .icon {
   .b-section-foot {
     padding-left: var(--space-4);
     padding-right: var(--space-4);
-  }
-
-  .b-section-head [data-b="to-nav"] {
-    display: grid;
   }
 
   .b-pair {

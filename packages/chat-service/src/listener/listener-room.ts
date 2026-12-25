@@ -24,6 +24,8 @@ import {
 
 /** Longer than the listener itself waits for Discord. */
 export const CALL_MS = 12_000;
+/** The person waits for their link meanwhile, which needs no server's name. */
+const SERVER_MS = 2_000;
 /** Longer than a file may take, and how long one piece of it may, from the engine or to Discord. */
 const FILE_MS = 6 * MINUTE;
 const PIECE_MS = 30_000;
@@ -150,7 +152,7 @@ export class ListenerRoom implements ListenerPort {
   async call(given: ListenerCall): Promise<CallAnswer> {
     const call = callOf(given);
     if (!call || call.call === "file") return { ok: false, why: "refused" };
-    return this.#ask(call, CALL_MS).answer;
+    return this.#ask(call, call.call === "server" ? SERVER_MS : CALL_MS).answer;
   }
 
   #ask(
@@ -263,7 +265,10 @@ export class ListenerRoom implements ListenerPort {
 const FAILURES = ["permission-missing", "place-gone", "refused", "slow-down", "too-long"] as const;
 function answerOf(value: unknown): CallAnswer {
   const answer = record(value);
-  if (answer?.ok === true) return { ok: true, value: { id: record(answer.value)?.id } };
+  if (answer?.ok === true) {
+    const { id, name } = record(answer.value) ?? {};
+    return { ok: true, value: { id, ...(typeof name === "string" && { name }) } };
+  }
   if (answer?.ok !== false) return { ok: null };
   const why = FAILURES.find((one) => one === answer.why) ?? "refused";
   const { retryAfterMs } = answer;

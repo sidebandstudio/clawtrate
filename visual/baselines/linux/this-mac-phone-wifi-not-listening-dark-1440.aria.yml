@@ -27,20 +27,20 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "This Mac Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "This Mac Your bots" [level=3]
   - text: Bots work while Clawtrate is open and this Mac is awake. Running
   - button "Bring your bots over None found on this Mac yet"
-  - heading "Phones and other apps" [level=4]
-  - text: Connect a phone Makes a setup code to scan.
+  - heading "Phones and other computers" [level=4]
+  - text: Connect a phone or computer Makes a setup code to scan or copy.
   - button "Make a code"
-  - dialog "Connect a phone":
-    - heading "Connect a phone" [level=2]
+  - dialog "Connect a phone or computer":
+    - heading "Connect a phone or computer" [level=2]
     - button "Close"
-    - paragraph: A phone needs a way to reach this Mac.
+    - paragraph: It needs a way to reach this Mac.
     - text: On the same Wi-Fi
     - button "About On the same Wi-Fi"
-    - text: Your phone connects when it's on the same Wi-Fi as this Mac.
+    - text: Connects when it's on the same Wi-Fi as this Mac.
     - button "Try again"
     - alert: Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.
     - button "Have a secure address?"

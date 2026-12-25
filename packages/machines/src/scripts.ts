@@ -3,7 +3,7 @@
 // against its pattern and quoted by `shellQuote`; no value is ever put into a script's text. Each
 // script is one line with no `'`, so `shellQuote` leaves it whole and any shell a person signs in
 // with hands it to `sh` unchanged.
-import { shellQuote } from "./checks.ts";
+import { NO_PROGRAM, shellQuote } from "./checks.ts";
 import { ENGINE_PROGRAM } from "./look.ts";
 
 /** The command for `script` with its checked `args`: `sh -c '<script>' sh '<arg>' …`. */
@@ -133,6 +133,12 @@ export const INSTALL_SCRIPT = [
 
 /** The engine's installed program, as the scripts name it. */
 const PROGRAM = `"$HOME/${ENGINE_PROGRAM}"`;
+/**
+ * Runs the program in the script's place. Where there is none the script itself says so: `exec`
+ * then ends with 127 in most shells, but with 126 in macOS's `sh`.
+ */
+const program = (words: string) =>
+  `[ -e ${PROGRAM} ] || exit ${NO_PROGRAM}; exec ${PROGRAM} ${words}`;
 
 /** The login shell's one word: the program and its arguments, `$` kept for it to expand `HOME`. */
 const SERVICE_INSTALL_WORD = `"\\$HOME/${ENGINE_PROGRAM} service install --json"`;
@@ -148,22 +154,28 @@ const SERVICE_INSTALL_WORD = `"\\$HOME/${ENGINE_PROGRAM} service install --json"
 export const SERVICE_INSTALL_SCRIPT = `case \${SHELL:-/bin/sh} in */csh|*/tcsh) exec "$SHELL" -c ${SERVICE_INSTALL_WORD};; *) exec "\${SHELL:-/bin/sh}" -lc ${SERVICE_INSTALL_WORD};; esac`;
 
 /** `tunnel on --json`: the engine's own entry on Tailscale. No arguments. */
-export const TUNNEL_ON_SCRIPT = `exec ${PROGRAM} tunnel on --json`;
+export const TUNNEL_ON_SCRIPT = program("tunnel on --json");
 /** `tunnel off`: it takes no `--json`; only its exit code is read. No arguments. */
-export const TUNNEL_OFF_SCRIPT = `exec ${PROGRAM} tunnel off`;
+export const TUNNEL_OFF_SCRIPT = program("tunnel off");
 /** `status --json`. No arguments. */
-export const STATUS_SCRIPT = `exec ${PROGRAM} status --json`;
+export const STATUS_SCRIPT = program("status --json");
 /** `pair --here --json`: a code for the box itself, redeemed through the forward. No arguments. */
-export const PAIR_SCRIPT = `exec ${PROGRAM} pair --here --json`;
+export const PAIR_SCRIPT = program("pair --here --json");
 /**
  * `pair --tailscale --json`: a code for the address the engine's own Tailscale entry serves it at,
  * the one `keepRunning` turned on (the engine adds its own entry when it has none, as `tunnel on`
  * does). Never a host kept from an earlier `pair --host`: with `--tailscale` the engine reads and
  * writes no `serve.json`, and asks nothing. No arguments.
  */
-export const PHONE_PAIR_SCRIPT = `exec ${PROGRAM} pair --tailscale --json`;
+export const PHONE_PAIR_SCRIPT = program("pair --tailscale --json");
+/** An update's first line: this connection got there, and the update begins. */
+export const UPDATE_BEGUN = "clawtrate-update-begun";
+/** `update --now --json`: the engine's own update, which stops the turns at work. No arguments. */
+export const UPDATE_NOW_SCRIPT = `echo ${UPDATE_BEGUN}; ${program("update --now --json")}`;
+/** The same without `--now`: an engine that knows the word waits for its turns, one from before it doesn't. No arguments. */
+export const UPDATE_SCRIPT = `echo ${UPDATE_BEGUN}; ${program("update --json")}`;
 /** `service uninstall --json`. No arguments. */
-export const SERVICE_UNINSTALL_SCRIPT = `exec ${PROGRAM} service uninstall --json`;
+export const SERVICE_UNINSTALL_SCRIPT = program("service uninstall --json");
 
 /** The engine's record of what it added on Tailscale, in its home: the engine's `TUNNEL_RECORD`. */
 export const TUNNEL_RECORD = "tunnel.json";
@@ -210,6 +222,8 @@ export const SCRIPTS = [
   STATUS_SCRIPT,
   PAIR_SCRIPT,
   PHONE_PAIR_SCRIPT,
+  UPDATE_NOW_SCRIPT,
+  UPDATE_SCRIPT,
   SERVICE_UNINSTALL_SCRIPT,
   REMOVE_SCRIPT,
 ] as const;

@@ -1,6 +1,6 @@
 // What a wait in the Simulator checks says when it runs out (#1218), that a wait for something to
-// go looks once more after it runs out (#5286), how screen reads parse, retry and keep failure
-// artifacts (#2015), and when a flow is run again (#1709).
+// show or go looks once more after it runs out (#5286, #5528), how screen reads parse, retry and
+// keep failure artifacts (#2015), and when a flow is run again (#1709).
 
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +13,7 @@ import {
   screenText,
   steps,
   until,
+  waitFor,
   waitForLayout,
   waitGone,
   whereAre,
@@ -58,43 +59,59 @@ describe("until", () => {
   });
 });
 
-describe("waitGone", () => {
+describe("waitFor and waitGone", () => {
+  const stop = { id: "stop" };
+  const alone: Step = { extendedWaitUntil: { visible: stop, timeout: 60_000 } };
   /**
    * Run `step` as Maestro does on a slow runner, where each read of the screen takes 25 s and
-   * shows it as it was when the read began, against Stop that goes at `goneAt`. A wait reads until
-   * its time is up and stands on its last read, even one that began before Stop went (#5286).
+   * shows it as it was when the read began, against Stop, there when `there` says so. A wait reads
+   * until its time is up and stands on its last read, even one that began before Stop showed or
+   * went (#5286, #5528).
    */
-  function run(step: Step, goneAt: number) {
+  function run(step: Step, there: (at: number) => boolean) {
     let now = 0;
     let reads = 0;
-    const shown = () => {
-      reads += 1;
-      const was = now < goneAt;
-      now += 25_000;
-      return was;
-    };
     const passes = (command: Step): boolean => {
       if (typeof command === "string") throw new Error(`Unexpected command ${command}`);
       const [name, args] = Object.entries(command)[0] as [string, Record<string, unknown>];
       if (name === "runFlow") return (args.commands as Step[]).every(passes);
       if (name !== "extendedWaitUntil") throw new Error(`Unexpected command ${name}`);
-      expect(args.notVisible).toEqual({ id: "stop" });
+      const shows = "visible" in args;
+      expect(shows ? args.visible : args.notVisible).toEqual(stop);
       const end = now + (args.timeout as number);
-      let gone: boolean;
+      let met: boolean;
       do {
-        gone = !shown();
-      } while (!gone && now < end);
-      return gone || args.optional === true;
+        reads += 1;
+        met = there(now) === shows;
+        now += 25_000;
+      } while (!met && now < end);
+      return met || args.optional === true;
     };
     return { passed: passes(step), reads };
   }
+  const goesAt = (at: number) => (now: number) => now < at;
+  const showsAt = (at: number) => (now: number) => now >= at;
 
   it("#5286: passes when Stop goes as the wait runs out, by one look after the wait's last read", () => {
-    expect(run(waitGone({ id: "stop" }, 60_000), 60_000)).toEqual({ passed: true, reads: 4 });
+    expect(run(waitGone(stop, 60_000), goesAt(60_000))).toEqual({ passed: true, reads: 4 });
   });
 
   it("#5286: still fails when Stop is there at that last look", () => {
-    expect(run(waitGone({ id: "stop" }, 60_000), Infinity)).toEqual({ passed: false, reads: 4 });
+    expect(run(waitGone(stop, 60_000), goesAt(Infinity))).toEqual({ passed: false, reads: 4 });
+  });
+
+  it("#5528: passes when Stop shows as the wait runs out, where one wait alone failed", () => {
+    expect(run(alone, showsAt(55_000))).toEqual({ passed: false, reads: 3 });
+    expect(run(waitFor(stop, 60_000), showsAt(55_000))).toEqual({ passed: true, reads: 4 });
+  });
+
+  it("#5528: still fails when Stop never shows", () => {
+    expect(run(waitFor(stop, 60_000), showsAt(Infinity))).toEqual({ passed: false, reads: 4 });
+  });
+
+  it("#5528: takes one read more than one wait alone when Stop is already there", () => {
+    expect(run(alone, showsAt(0))).toEqual({ passed: true, reads: 1 });
+    expect(run(waitFor(stop, 60_000), showsAt(0))).toEqual({ passed: true, reads: 2 });
   });
 });
 
@@ -316,6 +333,66 @@ describe("saveScreen and waitForLayout", () => {
     expect(readFileSync(join(output, "screen-reads/screenshots/handles-before.png"), "utf8")).toBe(
       "png-bytes",
     );
+  });
+});
+
+describe("steps when Maestro doesn't list the device", () => {
+  /** A stand-in for Maestro: its first run says `first` and fails, a later one passes. */
+  function standIn(name: string, first: string) {
+    const bin = tempDir();
+    dirs.push(join(import.meta.dirname, "../build/maestro", name));
+    writeFileSync(join(bin, "first"), first);
+    writeFileSync(
+      join(bin, "maestro"),
+      `#!/bin/sh
+dir=$(dirname "$0")
+echo "$4" >> "$dir/runs"
+if [ ! -e "$dir/ran" ]; then
+  touch "$dir/ran"
+  cat "$dir/first" >&2
+  exit 1
+fi
+echo 'Tap on id: reconnect... COMPLETED'
+`,
+      { mode: 0o700 },
+    );
+    vi.stubEnv("CLAWTRATE_IOS_MAESTRO", join(bin, "maestro"));
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    vi.stubEnv("CLAWTRATE_IOS_BUNDLE", "dev.clawtrate.checks");
+    vi.stubEnv("CLAWTRATE_IOS_MAESTRO_TEMP", tempDir());
+    return () => readFileSync(join(bin, "runs"), "utf8").trim().split("\n");
+  }
+
+  // Maestro 2.12.1's two ways of saying it while it picks the device, each from a CI run.
+  it.each([
+    "Device with id F0F79E19-0C78-4EF3-8518-73B8C0F5FC08 is not connected",
+    "Device 1F81BA29-2D55-4995-95C4-10661667E52A was requested, but it is not connected.",
+  ])(
+    "#1816: a flow whose device Maestro doesn't list runs once more with the driver reinstalled: %s",
+    async (said) => {
+      const runs = standIn("device-not-listed", `${said}\n`);
+      await expect(steps("device-not-listed", [{ tapOn: { id: "reconnect" } }])).resolves.toContain(
+        "reconnect... COMPLETED",
+      );
+      expect(runs()).toEqual(["--no-reinstall-driver", "--reinstall-driver"]);
+    },
+  );
+
+  it("#1816: a step that fails on words saying not connected fails the flow without running it again", async () => {
+    const runs = standIn(
+      "step-not-connected",
+      ` > Flow flow
+Tap on id: reconnect... COMPLETED
+Assert that "Device is not connected" is visible... FAILED
+`,
+    );
+    await expect(
+      steps("step-not-connected", [
+        { tapOn: { id: "reconnect" } },
+        { assertVisible: "Device is not connected" },
+      ]),
+    ).rejects.toThrow(/^Steps "step-not-connected" failed:\n > Flow flow\nTap on id: reconnect/);
+    expect(runs()).toEqual(["--no-reinstall-driver"]);
   });
 });
 

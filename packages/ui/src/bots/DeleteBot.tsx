@@ -598,7 +598,7 @@ export function DeleteBot({
                     return;
                   // Enter deletes only once the name matches; otherwise it does nothing.
                   event.preventDefault();
-                  if (canDelete) send(facts, ticked);
+                  if (canDelete && !event.repeat) send(facts, ticked);
                 }}
               />
             </label>

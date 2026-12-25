@@ -122,6 +122,50 @@ it("#5450: a channel in Discord goes by its name, on one line, for whoever links
   await soon(() => expect(engine.links()?.links).toMatchObject([{ by: "sam", place: null }]));
 });
 
+it("#5485: a channel's Discord server goes by its name, on one line, for whoever linked it alone, and until the link goes", async () => {
+  const service = await chatService();
+  const config = { origin: service.origin, discordKey: discord().key };
+  const first = await chatEngine(service, { config });
+  const { home } = first;
+  const links = () => first.links()?.links;
+  service.placeName = "#general";
+  // With no name, or nothing it can read, the channel is linked all the same.
+  for (const said of [null, undefined, 5, "Bandsite", {}, { server: 5 }, { server: "\u2028" }]) {
+    service.linkedAs = said;
+    const linkId = await first.link(DISCORD_CHANNEL.placeId);
+    await soon(() => expect(links()).toMatchObject([{ place: "#general", workspace: null }]));
+    await first.call("unlink", { linkId });
+    await soon(() => expect(links()).toEqual([]));
+  }
+  service.linkedAs = { server: "Band\u2028site" };
+  const linkId = await first.link(DISCORD_CHANNEL.placeId);
+  const named = { place: "#general", workspace: "Band site" };
+  await soon(() => expect(links()).toMatchObject([{ id: linkId, ...named }]));
+  await first.call("unlink", { linkId });
+  await soon(() => expect(links()).toEqual([]));
+  await first.close();
+  const record = () => new DatabaseSync(join(home, "record.sqlite"));
+  const gone = record();
+  expect(gone.prepare("SELECT * FROM chat_service_links").all()).toEqual([]);
+  gone.close();
+
+  const again = await chatEngine(service, { home, config });
+  await again.link(DISCORD_CHANNEL.placeId);
+  await again.close();
+  const db = record();
+  addPerson(db, "sam", "owner");
+  db.exec("UPDATE chat_links SET person_id = 'sam'");
+  db.exec("UPDATE chat_service_links SET person_id = 'sam'");
+  expect(db.prepare("SELECT workspace FROM chat_service_links").all()).toEqual([
+    { workspace: "Band site" },
+  ]);
+  db.close();
+  const other = await chatEngine(service, { home, config });
+  await soon(() =>
+    expect(other.links()?.links).toMatchObject([{ by: "sam", place: null, workspace: null }]),
+  );
+});
+
 it("#4187: the engine says of each link what can be changed there beside its bot: real work, in a private conversation alone", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);

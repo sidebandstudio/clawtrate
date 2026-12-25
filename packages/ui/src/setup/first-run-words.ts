@@ -1,6 +1,6 @@
 // The words of the engine's first-run page, "What your bots run on". `where` is the computer the
 // bots run on as the app says it: "this Mac", "this PC", or the computer's name.
-import type { AgentInstallEnd, EngineAgentKind } from "@clawtrate/core";
+import type { AgentInstallEnd, EngineAgentKind, SignInAccount } from "@clawtrate/core";
 import { atStart } from "../format.ts";
 
 type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
@@ -42,8 +42,8 @@ export const AGENT_FACTS: Readonly<
 };
 
 /**
- * The agents a person installs and signs in to in a terminal of their own: their row shows the
- * command to run and Check again.
+ * The agents a person installs and signs in to in a terminal of their own where the engine can't:
+ * their row shows the command to run and Check again.
  */
 export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro", "copilot"];
 
@@ -135,6 +135,11 @@ export const FIRST_RUN_WORDS = {
   codeRefused: "That code didn't work. Open the sign-in page again for a new one.",
   deviceStart: "Sign in with a code on OpenAI's page.",
   deviceLine: "Enter this code on OpenAI's page.",
+  /** Before the code, where the agent has to be told: with `SIGN_IN_ACCOUNTS`, a button each. */
+  signInHow: (name: string) => `How do you sign in to ${name}?`,
+  /** The program has no key store on the computer to keep a sign-in in. */
+  noKeyStore: (name: string, where: string) =>
+    `${name} can't save its sign-in on ${where} by itself. Other ways has its command.`,
   openThePage: "Open the page",
   waitingForEntry: "Waiting for you to enter the code",
   expired: "This code has expired.",
@@ -151,4 +156,25 @@ export const FIRST_RUN_WORDS = {
   skip: "Skip for now",
   set: "You're set. Start makes your first bot.",
   start: "Start",
+};
+
+/** Before the code of a sign-in that has one: whose page it goes in. */
+export const DEVICE_START: Partial<Record<EngineAgentKind, string>> = {
+  codex: FIRST_RUN_WORDS.deviceStart,
+  kiro: "Sign in with a code on Amazon's page, which Kiro uses.",
+  copilot: "Sign in with a code on GitHub's page.",
+};
+
+/** The kinds of account a sign-in can be told, by their own names. */
+export const SIGN_IN_ACCOUNTS: Readonly<Record<SignInAccount, string>> = {
+  google: "Google",
+  github: "GitHub",
+  "builder-id": "AWS Builder ID",
+};
+
+/** Beside the code. */
+export const DEVICE_LINE: Partial<Record<EngineAgentKind, string>> = {
+  codex: FIRST_RUN_WORDS.deviceLine,
+  kiro: "Enter this code on Amazon's page.",
+  copilot: "Enter this code on GitHub's page.",
 };

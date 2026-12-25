@@ -1,6 +1,6 @@
 - status
 - region "Computers":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Computers" [level=3]
   - button "Add computer"
   - text: This app can't be let back in yet It needs a yes on another device, and there isn't one. An administrator of this Mac can make your account an administrator too. Then press Connect again. Your account can be changed back afterwards.
@@ -11,7 +11,7 @@
     - text: Running
   - group "Paired with this Mac":
     - heading "Paired with this Mac" [level=4]
-    - button "Phones and other apps Paired": Phones and other apps iPhone Paired
+    - button "Phones and other computers Paired": Phones and other computers iPhone Paired
     - paragraph: Open a computer to check its connection or switch to it.
   - link "Get the iPhone app on TestFlight":
     - /url: https://testflight.apple.com/join/eHGeScRV

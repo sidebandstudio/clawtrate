@@ -1,5 +1,6 @@
 // A machine reached over SSH, over a made-up transport in front of a real engine in this process,
 // next to this Mac's engine as the app runs it.
+import { ScriptedAgent } from "@clawtrate/agents";
 import {
   botMainConversation,
   GIVE_UP_MS,
@@ -28,9 +29,12 @@ import { withOtherComputer, sealedComputerStore } from "../../src/host/other-com
 import { startHostRuntime } from "../../src/host/runtime.ts";
 import { runsBeside, type RunsHere } from "../../src/host/same-computer.ts";
 import { answerMachineCommand } from "../../src/main/machine-commands.ts";
+import { STAYS_MS } from "../../src/host/update-over-ssh.ts";
 import { pairedDevicesHost } from "../../src/host/paired-devices.ts";
 import { answerOtherComputerCommand } from "../../src/main/other-computer-commands.ts";
 import {
+  botsAtWork,
+  chatsReadNow,
   createEngineClient,
   createEngineSession,
   createStartRecovery,
@@ -116,6 +120,8 @@ async function app(
   /** Where it runs; by default this computer has no engine's folder of its own. */
   runsHere: RunsHere = runsBeside({ home: join(tempDir("beside-"), "none") }),
   giveUpMs?: number,
+  /** Its engine shows its key, which the app then keeps. */
+  keyed = false,
 ) {
   const computers = await withOtherComputer({
     local,
@@ -133,7 +139,7 @@ async function app(
     revokeWaitMs: 2_000,
     retryFirstMs,
     quietRetryMs: QUIET_MS,
-    open: showingNoKey(open),
+    open: keyed ? throughSocket : showingNoKey(open),
     ...(restartRetryMs === undefined ? {} : { restartRetryMs }),
     ...(joinWaitMs === undefined ? {} : { joinWaitMs }),
     ...(giveUpMs === undefined ? {} : { giveUpMs }),
@@ -145,15 +151,16 @@ async function app(
 /**
  * The machine's sockets, as each is when it opens: every frame after the welcome but a refusal held
  * until `list()` settles (a late bot list), its close until `close()` does, and its welcome answered as
- * another version would while `refuse()`.
+ * another version would while `refuse()`, or saying that it is on `version()`.
  */
 type Holds = {
   list?: () => Promise<void>;
   close?: () => Promise<void>;
   refuse?: () => boolean;
+  version?: () => string;
 };
 const heldSockets =
-  ({ list, close, refuse }: Holds) =>
+  ({ list, close, refuse, version }: Holds) =>
   (socketPath: string, url: string): EngineSocket => {
     const inner = throughSocket(socketPath, url);
     const held = list?.() ?? Promise.resolve();
@@ -180,6 +187,10 @@ const heldSockets =
       if (welcome && refuse?.())
         return outer.onmessage?.({
           data: JSON.stringify({ t: "refused", reason: "protocol" }),
+        } as never);
+      if (welcome && version)
+        return outer.onmessage?.({
+          data: JSON.stringify({ ...JSON.parse(String(event.data)), version: version() }),
         } as never);
       if (welcome || kind === "refused") return outer.onmessage?.(event as never);
       later = later.then(() => held).then(() => outer.onmessage?.(event as never));
@@ -214,9 +225,9 @@ function gatedStore() {
 }
 
 /** This Mac, a box with Ada, and the app with `store` and `open`, in use on the box. */
-async function onBoxWith(store: MachineStore, open: Holds) {
+async function onBoxWith(store: MachineStore, open: Holds, runs?: Parameters<typeof engineBox>[1]) {
   const local = await thisMac();
-  const box = await engineBox();
+  const box = await engineBox({}, runs);
   await seedBox(box.owner);
   const fake = boxTransport(box, {});
   const runtime = await app(local, fake.transport, store, 20, heldSockets(open));
@@ -1444,6 +1455,75 @@ describe("a machine reached over SSH", () => {
     expect(runtime.client.state.connection.wait?.gaveUp?.why).toBe("host-unknown");
   });
 
+  it("#5442: stops at once when it shows another key than the one known, and only a press tries it again", async () => {
+    const { fake, runtime } = await inUse({}, 50);
+    const wait = () => runtime.client.state.connection.wait;
+    const { line } = hostKey("one");
+    fake.kept.push(line);
+    fake.say.shows = "two";
+    await fake.drop();
+    await until(runtime.client.store, (state) => state.connection.wait?.gaveUp !== undefined);
+    const result = {
+      ...{ state: "ssh-failed", hostKey: true },
+      forget: "ssh-keygen -R box.example -f ~/.ssh/known_hosts",
+    };
+    const card = { why: "other-key", result };
+    expect(wait()).toMatchObject({ failed: 1, gaveUp: card });
+    expect(runtime.client.state.connection.retryAt).toBeNull();
+
+    // Its own key again, or not: nothing is tried by itself, and the card stays.
+    fake.say.shows = "one";
+    const tries = triesOf(fake);
+    await pause(QUIET_MS * 3);
+    expect(triesOf(fake)).toBe(tries);
+    expect(wait()?.gaveUp).toEqual(card);
+
+    // Try again, on a computer that is off, or shows that key still: the card stays, untried.
+    const pressed = async () => {
+      const before = runOf(runtime.client.state);
+      runtime.connectAgain(undefined, "w1");
+      await until(runtime.client.store, (state) => {
+        const run = runOf(state);
+        return run?.status !== "running" && run?.results !== before?.results;
+      });
+    };
+    for (const away of [{ down: true }, { down: false, shows: "two" }]) {
+      Object.assign(fake.say, away);
+      await pressed();
+      const after = triesOf(fake);
+      await pause(QUIET_MS * 3);
+      expect(triesOf(fake)).toBe(after);
+      expect(wait()?.gaveUp).toEqual(card);
+    }
+    expect(fake.kept).toEqual([line]);
+
+    // Its known key: connected as usual, and the card goes.
+    fake.say.shows = "one";
+    await pressed();
+    const { connection } = await onMachine(runtime);
+    expect(connection.wait).toBeUndefined();
+    expect(fake.calls).not.toContain("key");
+  });
+
+  it("#5442: asks for the person's OK in place of that card once the old key was forgotten", async () => {
+    const { fake, runtime } = await inUse({}, 50);
+    fake.kept.push(hostKey("one").line);
+    fake.say.shows = "two";
+    await fake.drop();
+    await until(runtime.client.store, (state) => state.connection.wait?.gaveUp !== undefined);
+    fake.kept.length = 0;
+    runtime.connectAgain(undefined, "w1");
+    await until(
+      runtime.client.store,
+      (state) => state.connection.wait?.gaveUp?.why === "host-unknown",
+    );
+    await until(runtime.client.store, (state) => runOf(state)?.status === "stopped");
+    expect(runOf(runtime.client.state)?.results.connect).toMatchObject({
+      key: hostKey("two").key,
+    });
+    expect(fake.kept).toEqual([]);
+  });
+
   it("keeps trying, without giving up, when ssh can't connect for now", () => {
     expect(lasting({ state: "unreachable" })).toBeNull();
     expect(lasting({ state: "ssh-failed" })).toBeNull();
@@ -2508,5 +2588,435 @@ describe("a computer this one never signed in to", () => {
     expect(stopOf(runtime)).toEqual(CHANGED);
     expect(shownKeyOf(other)).toBeNull();
     expect(fake.kept).toEqual([hostKey("one").line]);
+  });
+});
+
+describe("#5412: the machine's engine updated over SSH", () => {
+  /** No program can listen on it, so a forward there ends as it is dialled. */
+  const NOBODY = 0;
+  const OLD = "0.2.60";
+  const NEW = "0.3.0";
+  /** In use on a box whose engine is on `OLD`, and whose update ends as the test says. */
+  async function tooOld(from = OLD) {
+    const engine = { version: from };
+    /** What each new connection's list of chats waits for. */
+    let list = Promise.resolve();
+    const store = sealedMachineStore(join(tempDir("kept-"), "machine"), fakeBox());
+    const asks = { type: "ask", id: "q", kind: "question", prompt: "Which bed?" } as const;
+    const made = await onBoxWith(
+      store,
+      { version: () => engine.version, list: () => list },
+      new Map([["codex", new ScriptedAgent({ turns: [[asks]] })]]),
+    );
+    const { runtime, fake, box } = made;
+    await until(
+      runtime.client.store,
+      (state) => state.connection.serverVersion === from && chatsReadNow(state),
+    );
+    fake.calls.length = 0;
+    const homeId = runtime.client.state.botHomeId!;
+    const said = Promise.withResolvers<object | "cut">();
+    fake.say.update = said.promise;
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    return {
+      ...made,
+      ...{ homeId, said, session, engine },
+      /** `stops`: the card named the bots at work. */
+      press: (id = homeId, stops?: true) =>
+        answerMachineCommand(
+          { type: "machineUpdateEngine", homeId: id, ...(stops && { stops }) },
+          runtime,
+          () => true,
+          noOpen,
+        ),
+      update: () => runtime.client.state.engineUpdate,
+      shows: (pick: (update: ClawtrateState["engineUpdate"]) => boolean) =>
+        until(runtime.client.store, (state) => pick(state.engineUpdate) && state),
+      runs: (count: number) =>
+        vi.waitFor(() =>
+          expect(fake.calls.filter((call) => call.startsWith("update"))).toHaveLength(count),
+        ),
+      /** Ada starts to work on something, and asks: she waits for the answer. */
+      async works() {
+        const ada = runtime.client.state.bots[0]!.id;
+        const { key } = botMainConversation(ada, runtime.client.state.tasksByBot[ada] ?? []);
+        const hi = { type: "sendMessage", text: "Hi", mode: "auto" } as const;
+        await session.apply({ type: "openSession", key });
+        await session.apply({ ...hi, key, attachmentIds: [] });
+        await until(runtime.client.store, ({ tasksByBot }) =>
+          tasksByBot[ada]?.some(({ status }) => status === "waiting"),
+        );
+      },
+      /** Its connection goes, and it is connected again, its list of chats held until `read`. */
+      async again(read = Promise.resolve()) {
+        list = read;
+        const { store } = runtime.client;
+        const went = until(store, ({ connection }) => connection.status !== "connected");
+        await fake.drop();
+        await went;
+        await onMachine(runtime);
+      },
+      /** The update there restarts the engine, on `version`. */
+      async restart(version: string) {
+        await box.restart(() => void (engine.version = version));
+      },
+    };
+  }
+
+  it("looks that it is the engine it knows, runs its update once however often it is pressed, and says the version it came back on", async () => {
+    const { fake, runtime, press, update, shows, runs, restart, said, session } = await tooOld();
+    await press();
+    await press();
+    expect(update()).toEqual({ phase: "updating", stopsBots: true });
+    await runs(1);
+    await press();
+    // Its own connection there stays as it was: the look has one of its own, which is closed first.
+    expect(fake.calls).toEqual(["status", "forward", "close", "update-waits"]);
+    expect(runtime.client.state.connection.status).toBe("connected");
+    await restart(NEW);
+    said.resolve({ updated: true, from: OLD, to: NEW });
+    await shows((each) => each?.phase === "updated");
+    expect(update()).toEqual({ phase: "updated", from: OLD, to: NEW });
+    // The home's own row says the same, and once it was said it is put away.
+    expect(runtime.client.state.botHomes?.find((home) => home.current)?.engineUpdate).toEqual(
+      update(),
+    );
+    await session.apply({ type: "dismissEngineUpdate" });
+    expect(update()).toBeUndefined();
+    await runs(1);
+  });
+
+  it("outlives a connection cut in the middle: it is still under way on the new connection, and ends by what that shows", async () => {
+    const { fake, runtime, press, update, shows, runs, restart, said } = await tooOld();
+    const waits = heldWaits(STAYS_MS);
+    await press();
+    await runs(1);
+    // The network goes: the forward and the command's own connection with it.
+    const [forward] = fake.forwards;
+    await forward!.front.close();
+    forward!.end();
+    said.resolve("cut");
+    await shows((each) => each?.phase === "restarting");
+    await onMachine(runtime);
+    await shows((each) => each?.phase === "updating");
+    await press();
+    await restart(NEW);
+    await until(runtime.client.store, (state) => state.connection.serverVersion === NEW);
+    expect(update()).toEqual({ phase: "restarting" });
+    await vi.waitFor(() => {
+      waits.pass(STAYS_MS);
+      expect(update()).toEqual({ phase: "updated", from: OLD, to: NEW });
+    });
+    await runs(1);
+  });
+
+  it("runs nothing where another engine answers, by its id or by the key kept for it", async () => {
+    const byId = await tooOld();
+    byId.fake.say.engineId = "0b7c4f2e-9a1d-4c3b-8e5f-6a7b8c9d0e1f";
+    await byId.press();
+    const other = { phase: "failed", reason: "not-connected", asked: true, ssh: "other" };
+    await byId.shows((each) => each?.phase === "failed");
+    expect(byId.update()).toEqual(other);
+    await byId.runs(0);
+
+    // The same id said over SSH, at an engine that can't show the key.
+    const local = await thisMac();
+    const box = await engineBox();
+    const key = box.owner.engineKey!;
+    const fake = boxTransport(box, { key });
+    const store = sealedMachineStore(join(tempDir("kept-"), "machine"), fakeBox());
+    const none = undefined;
+    const runtime = await app(local, fake.transport, store, 20, none, none, none, none, none, true);
+    runtime.add("box");
+    expect((await ended(runtime)).status).toBe("done");
+    await onMachine(runtime);
+    await until(runtime.client.store, chatsReadNow);
+    expect((await store.load())?.key).toBe(key);
+    const press = () => runtime.updateEngine(runtime.client.state.botHomeId!, false);
+    const over = async () =>
+      (
+        await until(
+          runtime.client.store,
+          (state) => state.engineUpdate?.phase !== "updating" && state,
+        )
+      ).engineUpdate;
+    fake.say.update = Promise.resolve({ refused: "busy" });
+    const stranger = await engineBox();
+    // An engine answers only to its own port's name, so the stranger is dialled by its own.
+    fake.say.leadsTo = fake.say.port = stranger.engine.port;
+    press();
+    expect(await over()).toEqual(other);
+    expect(fake.calls).not.toContain("update-waits");
+    // A forward that drops shows nothing: nobody else is known to answer there.
+    delete fake.say.port;
+    fake.say.leadsTo = NOBODY;
+    press();
+    expect(await over()).toEqual({ ...other, ssh: "no-answer" });
+    expect(fake.calls).not.toContain("update-waits");
+    // The one it knows shows it.
+    delete fake.say.leadsTo;
+    press();
+    expect(await over()).toMatchObject({ reason: "busy", ssh: "ran" });
+    expect(fake.calls).toContain("update-waits");
+  });
+
+  it("says whether signing in failed or no answer came, with nothing run, and trying again goes over SSH again", async () => {
+    const { fake, press, update, shows, runs, said } = await tooOld();
+    const failed = { phase: "failed", reason: "not-connected", asked: true };
+    for (const [say, ssh] of [
+      [{ down: "Permission denied (publickey).\n" }, "sign-in"],
+      [{ down: "Host key verification failed.\n" }, "sign-in"],
+      [{ down: true }, "no-answer"],
+      [{ stopped: true }, "no-answer"],
+      [{ port: 0 }, "no-answer"],
+    ] as const) {
+      Object.assign(fake.say, say);
+      await press();
+      await shows((each) => each?.phase === "failed");
+      expect(update(), JSON.stringify(say)).toEqual({ ...failed, ssh });
+      for (const key of Object.keys(say)) delete fake.say[key as keyof typeof fake.say];
+    }
+    await runs(0);
+    // Another app's update holds the engine's one place for it.
+    said.resolve({ refused: "busy" });
+    await press();
+    await shows((each) => each?.phase === "failed" && each.reason === "busy");
+    expect(update()).toEqual({ phase: "failed", reason: "busy", asked: true, ssh: "ran" });
+    await runs(1);
+  });
+
+  it("runs nothing when a bot started since the card was drawn, and asks again", async () => {
+    const { fake, press, update, shows, runs, works } = await tooOld();
+    const holding = Promise.withResolvers<void>();
+    fake.say.hold = holding.promise;
+    await press();
+    await vi.waitFor(() => expect(fake.calls).toContain("forward"));
+    await works();
+    expect(update()).toMatchObject({ phase: "updating" });
+    holding.resolve();
+    // The engine's own state counts again, so the card names the bot now.
+    await shows((each) => each?.phase !== "updating");
+    expect(update()).toBeUndefined();
+    await runs(0);
+    // The person was told whom it stops.
+    await press(undefined, true);
+    await runs(1);
+    expect(fake.calls).toContain("update");
+    expect(update()).toEqual({ phase: "updating", stopsBots: true });
+  });
+
+  it("#5589: runs nothing before the chats were read on this connection, and names the bot at work once they are", async () => {
+    const { press, update, shows, runs, works, again, runtime } = await tooOld();
+    await works();
+    const read = Promise.withResolvers<void>();
+    await again(read.promise);
+    await press();
+    await shows((each) => each?.phase !== "updating");
+    expect(update()).toBeUndefined();
+    await runs(0);
+    read.resolve();
+    await until(runtime.client.store, chatsReadNow);
+    expect(botsAtWork(runtime.client.state)).toBe(true);
+    await press(undefined, true);
+    await runs(1);
+  });
+
+  it("#5589: runs nothing when it was connected again since the press, and does on the next one", async () => {
+    const { fake, press, update, shows, runs, again, runtime } = await tooOld();
+    const looking = Promise.withResolvers<void>();
+    fake.say.hold = looking.promise;
+    await press();
+    await vi.waitFor(() => expect(fake.calls).toContain("forward"));
+    delete fake.say.hold;
+    await again();
+    await until(runtime.client.store, chatsReadNow);
+    looking.resolve();
+    await shows((each) => each?.phase !== "updating");
+    expect(update()).toBeUndefined();
+    await runs(0);
+    await press();
+    await runs(1);
+  });
+
+  it("says that bots starting now are stopped only of an engine that can't wait for them", async () => {
+    for (const [from, stops, stopsBots] of [
+      ["0.2.192", undefined, true],
+      ["0.2.193", undefined, false],
+      ["0.2.193", true, true],
+    ] as const) {
+      const { press, update, runs, fake } = await tooOld(from);
+      await press(undefined, stops);
+      await runs(1);
+      expect(update()).toEqual({ phase: "updating", ...(stopsBots && { stopsBots }) });
+      expect(fake.calls.at(-1)).toBe(stops ? "update" : "update-waits");
+    }
+  });
+
+  it("puts away how it ended once the engine was updated another way", async () => {
+    const { press, update, shows, restart, said, runtime } = await tooOld();
+    said.resolve({ refused: "no-feed" });
+    await press();
+    await shows((each) => each?.phase === "failed");
+    // The same engine again changes nothing about it.
+    await restart(OLD);
+    await onMachine(runtime);
+    expect(update()).toMatchObject({ reason: "no-feed" });
+    await restart(NEW);
+    await until(runtime.client.store, (state) => state.connection.serverVersion === NEW);
+    expect(update()).toBeUndefined();
+  });
+
+  /** Its update gave up on both versions: no engine runs there until `back`, on `version` then. */
+  async function neither() {
+    const made = await tooOld();
+    const { box, engine, fake, press, runs, said, shows } = made;
+    await press();
+    await runs(1);
+    const away = Promise.withResolvers<void>();
+    const restarted = box.restart(away.promise);
+    await shows((each) => each?.phase === "restarting");
+    fake.say.stopped = true;
+    said.resolve({ refused: "not-running" });
+    await shows((each) => each?.phase === "failed");
+    fake.calls.length = 0;
+    onTestFinished(async () => {
+      away.resolve();
+      await restarted;
+    });
+    return {
+      ...made,
+      /** What the update there says the next time. */
+      says(): (said: object | "cut") => void {
+        const next = Promise.withResolvers<object | "cut">();
+        fake.say.update = next.promise;
+        return next.resolve;
+      },
+      async back(version: string) {
+        engine.version = version;
+        delete fake.say.stopped;
+        away.resolve();
+        await restarted;
+      },
+    };
+  }
+  const DOWN = { phase: "failed", reason: "not-running", asked: true, ssh: "down" };
+
+  it("says that neither version started, and that it went back once the old one answers after all", async () => {
+    const { update, shows, back } = await neither();
+    expect(update()).toEqual(DOWN);
+    await back(OLD);
+    await shows((each) => each?.phase === "rolled-back");
+  });
+
+  it("tries again with no engine there, by the same command once however often it is pressed, and says the version it came back on", async () => {
+    const { fake, press, update, shows, runs, says, back } = await neither();
+    const answers = says();
+    await press();
+    await press();
+    expect(update()).toEqual({ phase: "updating" });
+    await runs(1);
+    await press();
+    // Only SSH is needed: no forward to an engine, and the command that waits for bots.
+    expect(fake.calls).toEqual(["status", "update-waits"]);
+    answers({ updated: true, from: OLD, to: NEW });
+    await shows((each) => each?.phase === "restarting");
+    await back(NEW);
+    await shows((each) => each?.phase === "updated");
+    expect(update()).toEqual({ phase: "updated", from: OLD, to: NEW });
+    await runs(1);
+  });
+
+  it("is as it was when neither version starts again, and can be tried once more, also after another failure", async () => {
+    const { fake, press, update, shows, runs, says } = await neither();
+    let count = 0;
+    for (const [answer, state] of [
+      [{ refused: "not-running" }, DOWN],
+      // It is on the newest one already, and that doesn't run.
+      [{ updated: false, current: OLD }, DOWN],
+      [{ refused: "busy" }, { ...DOWN, reason: "busy", ssh: "ran" }],
+      [{ refused: "not-running" }, DOWN],
+    ] as const) {
+      const answers = says();
+      await press();
+      expect(update()).toEqual({ phase: "updating" });
+      await runs(++count);
+      answers(answer);
+      await shows((each) => each?.phase === "failed");
+      expect(update()).toEqual(state);
+    }
+    // SSH doesn't get in: nothing is run, and the next press goes on from there.
+    fake.say.down = "Permission denied (publickey).\n";
+    await press();
+    await shows((each) => each?.phase === "failed");
+    expect(update()).toEqual({ ...DOWN, reason: "not-connected", ssh: "sign-in" });
+    await runs(count);
+    delete fake.say.down;
+    says();
+    await press();
+    await runs(count + 1);
+  });
+
+  it("runs nothing on trying again once the engine it knows answers there: that one's state counts", async () => {
+    const { fake, press, shows, runs } = await neither();
+    delete fake.say.stopped;
+    await press();
+    await shows((each) => each === undefined);
+    await runs(0);
+  });
+
+  it("runs nothing on trying again where another engine answers by then", async () => {
+    const { fake, press, update, shows, runs } = await neither();
+    delete fake.say.stopped;
+    fake.say.engineId = "0b7c4f2e-9a1d-4c3b-8e5f-6a7b8c9d0e1f";
+    await press();
+    await shows((each) => each?.phase === "failed" && each.ssh !== "down");
+    expect(update()).toEqual({ ...DOWN, reason: "not-connected", ssh: "other" });
+    await runs(0);
+  });
+
+  it("says why its update refused, and that it went back, as the update from the app does", async () => {
+    for (const [answer, state] of [
+      [
+        { refused: "no-room", missing: 5 },
+        {
+          phase: "failed",
+          reason: "failed",
+          asked: true,
+          detail: "no-room",
+          missing: 5,
+          ssh: "ran",
+        },
+      ],
+      [{ refused: "rolled-back" }, { phase: "rolled-back", version: OLD, ssh: "ran" }],
+      [
+        { refused: "not-running" },
+        { phase: "failed", reason: "not-running", detail: "unfinished", asked: true, ssh: "ran" },
+      ],
+      [
+        { updated: false, current: OLD },
+        { phase: "current", current: OLD, asked: true },
+      ],
+    ] as const) {
+      const { press, update, shows, said } = await tooOld();
+      said.resolve(answer);
+      await press();
+      await shows((each) => each?.phase !== "updating");
+      expect(update()).toEqual(state);
+    }
+  });
+
+  it("starts nothing on a machine it doesn't know, and lets go of the command once the machine is forgotten", async () => {
+    const { fake, runtime, press, runs, homeId } = await tooOld();
+    await press("home-gone");
+    expect(fake.calls).toEqual([]);
+    await press();
+    await runs(1);
+    const forgot = { type: "machineForget", homeId } as const;
+    expect(await answerMachineCommand(forgot, runtime, () => true, noOpen)).toMatchObject({
+      state: "removed",
+    });
+    expect(runtime.client.state.engineUpdate).toBeUndefined();
+    await runs(1);
   });
 });

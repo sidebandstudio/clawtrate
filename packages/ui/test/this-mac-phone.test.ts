@@ -129,11 +129,11 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
 
   it("without Tailscale, panel 4 is the same Wi-Fi, with its line, Turn on and its i", () => {
     const html = offer({ kind: "offer" });
-    expect(html).toContain("A phone needs a way to reach this Mac.");
+    expect(html).toContain("It needs a way to reach this Mac.");
     expect(html).toContain("On the same Wi-Fi");
-    expect(html).toContain("Your phone connects when it's on the same Wi-Fi as this Mac.");
+    expect(html).toContain("Connects when it's on the same Wi-Fi as this Mac.");
     expect(html).toContain(
-      "Away from this Wi-Fi your phone can't reach this Mac. With Tailscale it can, from anywhere.",
+      "Away from this Wi-Fi it can't reach this Mac. With Tailscale it can, from anywhere.",
     );
     expect(html).toContain(">Turn on</button>");
     expect(html).not.toContain("Turning on…");
@@ -177,7 +177,7 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
     expect(computerName(owner())).toBe("homelab");
     expect(computerName(owner({ gatewayName: null }))).toBe("this Mac");
     const html = sheet(wifiCode);
-    expect(html).toContain("Connect a phone");
+    expect(html).toContain("Connect a phone or computer");
     expect(html).toContain("Scan this with Clawtrate on your iPhone");
     expect(html).toContain(`It leads to homelab on your Wi-Fi. Expires at ${at}.`);
     expect(html).toContain(">Copy code</button>");
@@ -211,7 +211,7 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
     const html = sheet(wifiCode, { deviceId: "device-1", name: "iPhone" });
     expect(html).toContain("iPhone is connected");
     expect(html).toContain("It can do everything in Clawtrate on this Mac.");
-    expect(html).toContain("If that wasn't your phone, remove it.");
+    expect(html).toContain("If that wasn't yours, remove it.");
     expect(html).toContain(">Remove</button>");
     expect(html).toContain(">Done</button>");
     expect(html).not.toContain(PHONE_SHEET_WORDS.scan);
@@ -255,12 +255,12 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
       );
     const off = cards({ on: false, listening: false });
     expect(off).toContain(WIFI_WORDS.phone);
-    expect(off).toContain("Makes a setup code to scan.");
+    expect(off).toContain("Makes a setup code to scan or copy.");
     expect(off).toContain(">Make a code</button>");
     expect(off).not.toContain("Reachable on your Wi-Fi");
     const on = cards({ on: true, listening: true });
     expect(on).toContain("Reachable on your Wi-Fi");
-    expect(on).toContain("Phones on the same Wi-Fi as this Mac.");
+    expect(on).toContain("Devices on the same Wi-Fi as this Mac.");
     expect(on).toContain(">Turn off sharing…</button>");
   });
 
@@ -302,13 +302,13 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
           onDone() {},
         }),
       );
-    expect(panel(null)).toContain("If that wasn't your phone, remove it.");
+    expect(panel(null)).toContain("If that wasn't yours, remove it.");
     const failed = panel("failed");
     expect(failed).toContain("Couldn't remove iPhone. It may still be connected. Press Try again.");
     expect(failed).toContain(">Try again</button>");
     expect(failed).toContain("iPhone is connected");
     expect(failed).toContain(">Done</button>");
-    expect(failed).not.toContain("If that wasn't your phone, remove it.");
+    expect(failed).not.toContain("If that wasn't yours, remove it.");
   });
 
   it("reads Making a code… while a code is made, on the row and on the sheet", () => {
@@ -425,7 +425,7 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
     expect(fields("https://mac.example.com", "busy")).toContain(">Making a code…</button>");
     expect(fields("https://mac.example.com", "failed")).toContain(">Try again</button>");
     expect(fields("https://mac.example.com", "failed")).toContain(
-      "Couldn't make a code for your phone. Press Try again.",
+      "Couldn't make a code. Press Try again.",
     );
     expect(addressReady("https://mac.example.com")).toBe(true);
     expect(addressReady("http://mac.example.com")).toBe(false);
@@ -487,10 +487,10 @@ describe("#2112: a phone With Tailscale, on This PC and This Mac", () => {
 
   it("on This PC, panel 4 is With Tailscale alone: its line, its i, and Turn on as the one filled button", () => {
     const html = withTailscale({ kind: "idle" });
-    expect(html).toContain("A phone needs a way to reach this PC.");
+    expect(html).toContain("It needs a way to reach this PC.");
     expect(html).not.toContain("On the same Wi-Fi");
     expect(html).toContain("With Tailscale");
-    expect(html).toContain("Your phone connects from anywhere when it uses Tailscale too.");
+    expect(html).toContain("Connects from anywhere when it uses Tailscale too.");
     expect(html).toContain(
       "Turn on adds one secure address for this PC to Tailscale. Only devices on your Tailscale network can reach it, and each still needs a setup code.",
     );
@@ -514,7 +514,7 @@ describe("#2112: a phone With Tailscale, on This PC and This Mac", () => {
   it("reads each state on its button: Turn on, Make a code once on, and the busy words while asked", () => {
     expect(button(withTailscale({ kind: "idle" }), "Turn on")).toBeDefined();
     const on = withTailscale({ kind: "idle" }, tunnelOn);
-    expect(on).toContain("It's on, so your phone can connect from anywhere with Tailscale.");
+    expect(on).toContain("It's on, so your devices can connect from anywhere with Tailscale.");
     expect(button(on, "Make a code")).not.toContain("aria-disabled");
     const turning = button(withTailscale({ kind: "busy" }), "Turning on…");
     expect(turning).toContain('aria-disabled="true"');
@@ -604,7 +604,7 @@ describe("#2112: a phone With Tailscale, on This PC and This Mac", () => {
       ]),
       pc(),
     );
-    expect(html).toContain("Connect a phone");
+    expect(html).toContain("Connect a phone or computer");
     expect(html).toContain(">Make a code</button>");
     expect(html).not.toContain("Sharing");
   });
@@ -614,7 +614,7 @@ describe("#2112: a phone With Tailscale, on This PC and This Mac", () => {
       render(createElement(ThisMacSharing, { connection }), connection);
     const on = card(pc(tunnelOn));
     expect(on).toContain("Reachable with Tailscale");
-    expect(on).toContain("Phones on your Tailscale network.");
+    expect(on).toContain("Devices on your Tailscale network.");
     expect(on).toContain(">Turn off Tailscale…</button>");
     expect(on).toContain(">Turn off sharing…</button>");
     expect(on).not.toContain("Wi-Fi");
@@ -650,7 +650,7 @@ describe("#2112: a phone With Tailscale, on This PC and This Mac", () => {
     const asking = body({ kind: "asking" });
     expect(asking).toContain("Turn off Tailscale?");
     expect(asking).toContain(
-      "Phones that connect with Tailscale can't reach this PC until you turn it on again. They aren't removed.",
+      "Devices that connect with Tailscale can't reach this PC until you turn it on again. They aren't removed.",
     );
     expect(button(asking, "Turn off")).toContain('data-tone="danger"');
     expect(button(asking, "Cancel")).toBeDefined();

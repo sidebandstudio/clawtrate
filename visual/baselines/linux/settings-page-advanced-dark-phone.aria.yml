@@ -1,6 +1,6 @@
 - status
 - region "Advanced":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Advanced" [level=3]
   - group "Inside a run":
     - heading "Inside a run" [level=4]

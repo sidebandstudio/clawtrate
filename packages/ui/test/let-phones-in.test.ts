@@ -1,4 +1,4 @@
-// Let phones in, on this Mac's page: what it asks for, and what helps once that didn't work.
+// Let devices in, on this Mac's page: what it asks for, and what helps once that didn't work.
 // Mounted, on a made-up bridge.
 import {
   initialState,
@@ -90,28 +90,28 @@ const closed = { kind: "not-let-in", tailscale: "not-running" } as const;
 const lost = { kind: "not-let-in", wifi: { kind: "no-key", why: "gone" } } as const;
 const unreadable = { kind: "not-let-in", wifi: { kind: "no-key", why: "unreadable" } } as const;
 
-describe("letting phones in, on this Mac's page", () => {
+describe("letting devices in, on this Mac's page", () => {
   it("#4124: after Tailscale didn't work, Use Wi-Fi instead lets phones in over the Wi-Fi with that press", async () => {
     await open("tailscale", [closed]);
-    expect(labels()).toEqual(["Let phones in"]);
-    await press("Let phones in");
+    expect(labels()).toEqual(["Let devices in"]);
+    await press("Let devices in");
     expect(alerts()).toEqual([
       "Tailscale isn't running on this Mac. Open it, then press Try again.",
     ]);
     expect(labels()).toEqual(["Try again", "Use Wi-Fi instead"]);
     await press("Use Wi-Fi instead");
     expect(asked).toEqual([letIn("tailscale"), letIn("wifi")]);
-    expect(labels()).toEqual(["Letting phones in…"]);
+    expect(labels()).toEqual(["Letting devices in…"]);
     expect(text()).toContain("on the same Wi-Fi as this Mac.");
     // Another press meanwhile asks for nothing more.
-    await press("Letting phones in…");
+    await press("Letting devices in…");
     expect(asked).toHaveLength(2);
   });
 
   it("#4124: when the Wi-Fi doesn't work either, the page says why for the Wi-Fi, and Try again asks for it", async () => {
     const taken = { kind: "not-let-in", wifi: { kind: "port-taken", port: 4791 } } as const;
     await open("tailscale", [closed, taken]);
-    await press("Let phones in");
+    await press("Let devices in");
     await press("Use Wi-Fi instead");
     expect(alerts()).toEqual([
       "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.",
@@ -123,15 +123,15 @@ describe("letting phones in, on this Mac's page", () => {
 
   it("#4124: a Wi-Fi that is on already isn't offered instead of Tailscale", async () => {
     await open("tailscale", [closed], false);
-    await press("Let phones in");
+    await press("Let devices in");
     expect(labels()).toEqual(["Try again"]);
   });
 
   it("#4124: with its key lost, the page asks before it makes a new one, then lets phones in without another press", async () => {
     await open("wifi", [lost, { kind: "done" }]);
-    await press("Let phones in");
+    await press("Let devices in");
     expect(alerts()).toEqual([
-      "This Mac lost the key your devices check. To let phones in, make a new key.",
+      "This Mac lost the key your devices check. To let devices in, make a new key.",
     ]);
     expect(labels()).toEqual(["Try again", "Make a new key"]);
     await press("Make a new key");
@@ -143,12 +143,12 @@ describe("letting phones in, on this Mac's page", () => {
     await press("Make a new key");
     expect(asked).toEqual([letIn("wifi"), newKey, letIn("wifi")]);
     expect(text()).not.toContain("Make a new key?");
-    expect(labels()).toEqual(["Letting phones in…"]);
+    expect(labels()).toEqual(["Letting devices in…"]);
   });
 
   it("#4124: a key that can't be read keeps Try again, with Make a new key beside it", async () => {
     await open("wifi", [unreadable, { kind: "done" }]);
-    await press("Let phones in");
+    await press("Let devices in");
     expect(alerts()).toEqual([
       "Clawtrate can't read the key your devices check. Restart this Mac, then press Try again.",
     ]);
@@ -164,9 +164,9 @@ describe("letting phones in, on this Mac's page", () => {
       { kind: "old-key" },
       { kind: "busy", message: "Wait." },
     ]);
-    await press("Let phones in");
+    await press("Let devices in");
     await press("Make a new key");
-    const page = "This Mac lost the key your devices check. To let phones in, make a new key.";
+    const page = "This Mac lost the key your devices check. To let devices in, make a new key.";
     const line =
       "Clawtrate isn't allowed to move the old key. An administrator of this Mac has to move the folder “lan” out of the folder “.clawtrate-engine” in your home folder. Then press Try again.";
     for (const [label, words] of [
@@ -185,11 +185,11 @@ describe("letting phones in, on this Mac's page", () => {
 
   it("#4124: opened again, the page says nothing of the press that failed before", async () => {
     await open("tailscale", [closed]);
-    await press("Let phones in");
+    await press("Let devices in");
     expect(alerts()).toHaveLength(1);
     await act(() => shown.unmount());
     await open("tailscale", []);
     expect(alerts()).toEqual([]);
-    expect(labels()).toEqual(["Let phones in"]);
+    expect(labels()).toEqual(["Let devices in"]);
   });
 });

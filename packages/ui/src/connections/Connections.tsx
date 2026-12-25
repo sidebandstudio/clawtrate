@@ -20,12 +20,12 @@ import { flushSync } from "react-dom";
 import { BACKGROUND_WORDS } from "../background-engine.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Avatar } from "../Avatar.tsx";
-import { BackIcon, HistoryIcon, PlusIcon } from "../icons.tsx";
+import { HistoryIcon, PlusIcon } from "../icons.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { changersLine } from "../bots/changed-words.ts";
 import { DeletedBots } from "../bots/DeletedBots.tsx";
 import { chatBotId } from "../selection.ts";
-import { SettingsPage } from "../settings/parts.tsx";
+import { BackTo, SettingsPage } from "../settings/parts.tsx";
 import {
   AccountPage,
   AccountsDialog,
@@ -716,18 +716,7 @@ export function useConnectionsSection({
       foot: null,
     };
 
-  const crumb = (
-    <button
-      type="button"
-      className="icon-button b-back"
-      data-variant="quiet"
-      aria-label={`Back to ${ACCESS_WORDS.section}`}
-      onClick={() => go({ page: "list" })}
-    >
-      <BackIcon />
-      {ACCESS_WORDS.section}
-    </button>
-  );
+  const crumb = <BackTo name={ACCESS_WORDS.section} onClick={() => go({ page: "list" })} />;
 
   if (services.page) return services.page;
 
@@ -760,7 +749,6 @@ export function useConnectionsSection({
     return {
       title: ACCESS_WORDS.activity,
       back: crumb,
-      backTo: ACCESS_WORDS.section,
       actions: <ActivityFilter bots={bots} value={of} onChange={setFilter} />,
       body: (
         <ActivityPage
@@ -784,7 +772,6 @@ export function useConnectionsSection({
       title: ACCESS_WORDS.google,
       mark: <GoogleMark size={26} tile />,
       back: crumb,
-      backTo: ACCESS_WORDS.section,
       actions: more && (
         <MoreButton
           buttonRef={moreButton}
@@ -863,7 +850,6 @@ export function useConnectionsSection({
       title: pageBot.name,
       mark: <Avatar bot={pageBot} className="cx-bot-face" />,
       back: crumb,
-      backTo: ACCESS_WORDS.section,
       body: (
         <>
           <BotPage

@@ -128,7 +128,7 @@ const DISCORD: OwnLink = {
   id: "link-discord",
   service: "discord",
   workspaceId: "880000000000000001",
-  // Discord sends no server's name.
+  // Known only where the app was added to the server.
   workspace: null,
   placeId: "880000000000000002",
   place: "#rota",
@@ -304,11 +304,12 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
         links: [
           SLACK,
           { ...ANSWERS.discord, id: "link-discord-direct", offers: ["use"] },
-          DISCORD,
+          { ...DISCORD, workspace: "Harbour Press" },
           {
             ...DISCORD,
             id: "link-discord-other",
             workspaceId: "880000000000000011",
+            workspace: "Night crew",
             placeId: "880000000000000012",
             botId: "otto",
             linkedAt: LINKED_AT + 68 * 60_000,

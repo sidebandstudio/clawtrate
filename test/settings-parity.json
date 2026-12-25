@@ -138,6 +138,7 @@
     "importStop",
     "importUndo",
     "linkServiceChannel",
+    "machineUpdateEngine",
     "machineUse",
     "machineVerify",
     "moveAllow",

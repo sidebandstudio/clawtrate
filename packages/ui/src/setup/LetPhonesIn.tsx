@@ -1,4 +1,4 @@
-// Let phones in, on this Mac's page in Settings › Computers (#4124): while no phone can reach this
+// Let devices in, on this Mac's page in Settings › Computers (#4124): while no phone can reach this
 // Mac's background engine, the button that turns on the one way the engine has for them, Tailscale
 // or the Wi-Fi. The host turns it on (`backgroundEngineLetIn`); once the engine says a phone can get
 // in, the row that makes its code takes this card's place.

@@ -167,7 +167,7 @@ export type BackgroundEngineAnswer =
    * macOS lists it as Clawtrate in Login Items, where switched off it doesn't start.
    */
   | { kind: "not-started"; why: BackgroundStartWhy; port?: number; loginItems?: true }
-  /** Let phones in: that way isn't on, and why, as a kind of its own. */
+  /** Let devices in: that way isn't on, and why, as a kind of its own. */
   | { kind: "not-let-in"; tailscale: TailscaleProblem }
   | { kind: "not-let-in"; wifi: WifiProblem }
   /** Make a new key: the engine isn't allowed to move the old one, so none was made. */
@@ -192,11 +192,11 @@ type PhoneWays = {
   lan?: { on: boolean; listening: boolean } | null;
 };
 
-/** Whether an engine that could let phones in says none can reach it, by either way. */
+/** Whether an engine that could let devices in says none can reach it, by either way. */
 export const phonesOut = ({ tunnel, lan }: PhoneWays): boolean =>
   tunnel?.on === false && lan?.listening !== true;
 
-/** The one way Let phones in turns on. */
+/** The one way Let devices in turns on. */
 export type LetInWay = "tailscale" | "wifi";
 
 /**
@@ -293,7 +293,7 @@ export type OtherComputerAnswer =
   | { kind: "gone" };
 
 /**
- * "Connect a phone" there: a link to that computer, made by its engine. On a machine reached over
+ * "Connect a phone or computer" there: a link to that computer, made by its engine. On a machine reached over
  * SSH, `made` also carries the Tailscale name the link leads to and the code's id (never the code)
  * once its engine gives one, and a code its engine didn't make is `refused`, with the machines
  * package's `state` (and `at`). For an app on that engine's own computer, `port-taken` names the

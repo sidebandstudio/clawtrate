@@ -726,27 +726,26 @@ export class EngineRoom implements EnginePort {
       case "finish":
         return this.#finish(frame.request, frame.code);
       case "link": {
-        const { linkId, placeId } = frame;
-        const shown = face(frame.face);
-        const request = this.#request(frame.request);
-        if (!token(linkId) || typeof placeId !== "string" || !shown) throw new Refused("refused");
-        if (request.through && !kept.get(`link:${request.through.linkId}`))
-          throw new Refused("expired");
-        const place = [request.private, request.shared?.place].find(
-          (one) => one?.placeId === placeId,
-        );
-        if (request.stage !== "finished" || !place) throw new Refused("refused");
-        if (kept.get(`link:${linkId}`)) throw new Refused("used");
+        const { linkId, place, shown } = this.#toLink(frame);
         if (!this.#count("calls")) throw new Refused("full");
-        // Here first: from the moment the installation has it, a message can come.
-        kept.put(`link:${linkId}`, { installationId: place.installationId } satisfies Link);
+        // Here first: an "end" finds it, and once the installation has it a message can come. So the
+        // name is asked for before that, as a message could be there before the answer to this.
+        const link: Link = { installationId: place.installationId };
+        kept.put(`link:${linkId}`, link);
+        const server = await this.#serverName(place);
+        const stood = kept.get(`link:${linkId}`) !== undefined;
+        kept.delete(`link:${linkId}`);
+        if (!stood) throw new Refused("expired");
+        // What it is made of may have been given up meanwhile too.
+        this.#toLink(frame);
+        kept.put(`link:${linkId}`, link);
         const linked: boolean | null = await this.#parts
           .installation(place.installationId)
           .link({
             linkId,
             engineId: this.#id,
             request: frame.request as string,
-            placeId,
+            placeId: place.placeId,
             face: shown,
           })
           .catch(() => null);
@@ -754,7 +753,7 @@ export class EngineRoom implements EnginePort {
           kept.delete(`link:${linkId}`);
           // It may have it and only the answer was lost: then it ends there too.
           if (linked === null) {
-            kept.put(`ending:${linkId}`, { installationId: place.installationId } satisfies Link);
+            kept.put(`ending:${linkId}`, link);
             this.#wake(this.#parts.now() + MINUTE);
           }
           throw new Refused("refused");
@@ -763,7 +762,7 @@ export class EngineRoom implements EnginePort {
         // That was of the sign-in before this one.
         const old = `left:${place.workspaceId}`;
         if (kept.get<Left>(old)?.now === "unrevoked") kept.delete(old);
-        return null;
+        return server ? { server } : null;
       }
       case "face": {
         const shown = face(frame.face);
@@ -816,6 +815,28 @@ export class EngineRoom implements EnginePort {
       default:
         throw new Refused("refused");
     }
+  }
+
+  /** What a `link` names, while it can still be linked. */
+  #toLink({ face: given, linkId, placeId, request: name }: Record<string, unknown>) {
+    const { kept } = this.#host;
+    const shown = face(given);
+    const request = this.#request(name);
+    if (!token(linkId) || !shown) throw new Refused("refused");
+    if (request.through && !kept.get(`link:${request.through.linkId}`))
+      throw new Refused("expired");
+    const place = [request.private, request.shared?.place].find((one) => one?.placeId === placeId);
+    if (request.stage !== "finished" || !place) throw new Refused("refused");
+    if (kept.get(`link:${linkId}`)) throw new Refused("used");
+    return { linkId, place, shown };
+  }
+  /** What a Discord server is called, where the app was added to it. Passed on and kept nowhere here. */
+  async #serverName({ audience, service, workspaceId: server }: ChatServicePlace): Promise<string> {
+    if (service !== "discord" || audience !== "shared") return "";
+    const { listener } = this.#parts;
+    const answer = await listener.call({ call: "server", server }).catch(() => null);
+    const name = answer?.ok ? answer.value.name : "";
+    return typeof name === "string" ? name.slice(0, 100) : "";
   }
 
   /** Tells the installation that a link is over, and keeps that in mind until it has it. */

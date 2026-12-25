@@ -1,6 +1,6 @@
 - status
 - region "Your Claude plan":
-  - button "Back to accounts"
+  - button "Back to accounts": Accounts
   - heading "Your Claude plan" [level=3]
   - paragraph: Runs Claude Code on the computer that runs your gateway.
   - status: Juniper is set to run through Claude Code on the computer that runs your gateway.

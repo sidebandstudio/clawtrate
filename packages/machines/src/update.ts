@@ -1,33 +1,76 @@
-// Update: the box's engine brought to the app's own version, when it is older. The engine's own
-// `update` command is not used: the app keeps a box on the app's version.
-import { compareVersions } from "@clawtrate/engine/version";
+// Update: the box's own `clawtrate-engine update`, for an engine too old to be asked by the app. The
+// engine takes its signed feed's newest release, one update at a time, and goes back to the version
+// it ran when the new one doesn't come up; the app only starts it and reads how it ended.
 import { boxNamed } from "./box.ts";
-import { checkPackage } from "./package.ts";
-import { install, lookUsable } from "./install.ts";
-import { serviceInstall } from "./keep.ts";
-import type { Looked, StopSignal, Transport, UpdateResult } from "./transport.ts";
+import { answered, callOptions, isVersion, isWhole, noProgram } from "./checks.ts";
+import {
+  lastJsonObject,
+  scriptCommand,
+  UPDATE_BEGUN,
+  UPDATE_NOW_SCRIPT,
+  UPDATE_SCRIPT,
+} from "./scripts.ts";
+import type { Answer, StopSignal, Transport, UpdateResult } from "./transport.ts";
 
+/**
+ * Past every wait of the engine's own update (`UPDATE_WAITS`), the way back included: of one that
+ * waits for no bot, and of one that may.
+ */
+export const UPDATE_TIMEOUT_MS = 20 * 60_000;
+export const UPDATE_WAITING_TIMEOUT_MS = 35 * 60_000;
+
+/** One of the engine's words for why it refused (`refusal.ts`). */
+const REASON_PATTERN = /^[a-z][a-z-]{0,31}$/;
+
+/**
+ * `now` stops the turns at work; without it an engine from 0.2.193 on waits for them first.
+ * `onCheck` is as in `connect`. An abort rejects with the signal's reason, and ends only this end:
+ * the update goes on there, as after a connection that was cut.
+ */
 export async function update(
   transport: Transport,
   name: string,
-  looked: Looked,
-  pkg: unknown,
-  options: { signal?: StopSignal } = {},
+  options: { now: boolean; signal?: StopSignal; onCheck?: (link: string | null) => void },
 ): Promise<UpdateResult> {
+  const { signal, onCheck } = options;
   const box = boxNamed(transport, name);
   if (box === null) return { state: "bad-name" };
-  const checked = checkPackage(pkg);
-  if (checked === null) return { state: "no-package" };
-  if (!lookUsable(looked)) return { state: "install-failed", at: "look" };
-  const there = looked.engine?.version ?? null;
-  // A version the box reports is only compared: one it can't say is treated as older.
-  if (there !== null && compareVersions(there, checked.version) >= 0) {
-    return { state: "updated", version: there, changed: false };
-  }
-  // The look's claim is set aside: the install runs, whatever the box said.
-  const installed = await install(transport, name, { ...looked, engine: null }, checked, options);
-  if (installed.state !== "installed") return installed;
-  const service = await serviceInstall(box, looked, options.signal);
-  if (service.state !== "running") return service;
-  return { state: "updated", version: installed.version, changed: true };
+  const run = async (script: string, timeoutMs: number) => {
+    const answer = await box.run(
+      scriptCommand(script, []),
+      callOptions(timeoutMs, signal, onCheck),
+    );
+    answered(answer, onCheck);
+    return ended(answer);
+  };
+  if (!options.now) return run(UPDATE_SCRIPT, UPDATE_WAITING_TIMEOUT_MS);
+  const now = await run(UPDATE_NOW_SCRIPT, UPDATE_TIMEOUT_MS);
+  // An engine from before `--now` refuses the word before it does anything, and never waits.
+  return now.state === "refused" && now.reason === "usage"
+    ? run(UPDATE_SCRIPT, UPDATE_TIMEOUT_MS)
+    : now;
 }
+
+/** How the command ended, by its last line. */
+function ended(answer: Answer): UpdateResult {
+  if (noProgram(answer)) return { state: "not-installed" };
+  if (!answer.stdout.split("\n").some((line) => line.trimEnd() === UPDATE_BEGUN))
+    return { state: "not-reached" };
+  if (!isWhole(answer) || answer.code === 255) return { state: "no-answer" };
+  const said = lastJsonObject(answer.stdout);
+  const { updated, from, to, current, refused, missing } = said ?? {};
+  if (answer.code === 0) {
+    if (updated === true && isVersionText(from) && isVersionText(to))
+      return { state: "updated", from, to };
+    if (updated === false && isVersionText(current)) return { state: "current", version: current };
+  } else if (typeof refused === "string" && REASON_PATTERN.test(refused))
+    return {
+      state: "refused",
+      reason: refused,
+      ...(typeof missing === "number" && missing > 0 && { missing }),
+    };
+  return { state: "cut-off" };
+}
+
+const isVersionText = (value: unknown): value is string =>
+  typeof value === "string" && isVersion(value);

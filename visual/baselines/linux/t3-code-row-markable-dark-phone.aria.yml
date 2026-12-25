@@ -1,5 +1,5 @@
 - region "Connections":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Connections" [level=3]
   - group "Connected apps":
     - heading "Connected apps" [level=4]

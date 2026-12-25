@@ -74,8 +74,10 @@ import {
   duoTouchTool,
   foldTool,
   hasDuoLabel,
+  holdDuo,
   scrollDuoUntilVisible,
   stopDuoTouch,
+  swipeDuoRight,
   tapDuo,
   waitForDuoGone,
   waitForDuoLabels,
@@ -2180,6 +2182,19 @@ describe("the iOS app", () => {
         { status: "skipped-busy", taskId: null },
         { status: "sent", turn: { state: "running" } },
       ]);
+      // The same at the largest text size, where the skipped run's reason wraps.
+      textSize("accessibility-extra-extra-extra-large");
+      try {
+        await picturedSteps("engine-routine-largest", [
+          scrollTo(run, "UP", LARGEST_TEXT_SCROLL_MS),
+          capture("engine-routine-largest-run"),
+          scrollTo(skipped, "DOWN", LARGEST_TEXT_SCROLL_MS),
+          scrollTo({ id: "routine-run-.*", text: ".*, Running" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+          capture("engine-routine-largest-skipped"),
+        ]);
+      } finally {
+        await reset(() => textSize("large"));
+      }
       await engineGoOn(url, credential, burnet!);
       await engineGoOn(url, credential, burnet!);
       const ended = await until("the run's turn to end", async () => {
@@ -5675,35 +5690,35 @@ describe("the iOS app", () => {
         await duoPosture("upright");
         const fold = { id: `pane-fold-${otto}` };
         const row = { id: `pane-task-${backup}` };
-        await picturedSteps("engine-duo-list-held", [
-          waitFor({ id: "conversation-list" }),
-          see(fold),
-          see(row),
-          capture("engine-duo-list-unfolded"),
-          tap(fold),
-          waitGone(row),
-          see(fold),
-          capture("engine-duo-list-folded"),
-          tap(fold),
-          waitFor(row),
-          { swipe: { from: row, direction: "RIGHT" } },
-          waitFor({ id: `swipe-settle-${backup}`, text: "Settle" }, 10_000),
-          capture("engine-duo-list-swiped"),
-          // A tap on a row closes the one swiped open, and opens nothing.
-          tap(row),
-          waitGone({ id: `swipe-settle-${backup}` }),
-          { longPressOn: row },
-          waitFor(SETTLE_ROW, 10_000),
-          see("Rename"),
-        ]);
+        const settle = { id: `swipe-settle-${backup}` };
+        // Beside a chat, the list is Home. Its All tasks brings the grouped list beside the chat.
+        const allTasks = { id: "home-all" };
+        await waitForDuoLabels(allTasks);
+        tapDuo(allTasks);
+        await waitForDuoLabels(fold, row);
+        await shoot("engine-duo-list-unfolded");
+        tapDuo(fold);
+        await waitForDuoGone(row);
+        await waitForDuoLabels(fold);
+        await shoot("engine-duo-list-folded");
+        tapDuo(fold);
+        await waitForDuoLabels(row);
+        swipeDuoRight(row);
+        const swiped = await waitForDuoLabels(settle);
+        expect(swiped.entries[0]!.label).toBe("Settle");
+        await shoot("engine-duo-list-swiped");
+        // A tap on a row closes the one swiped open, and opens nothing.
+        tapDuo(row);
+        await waitForDuoGone(settle);
+        holdDuo(row);
+        const { screen } = await waitForDuoLabels(new RegExp(`^${SETTLE_ROW}`), /^Rename$/);
         await shoot("engine-duo-list-held");
-        await steps("engine-duo-list-held-cancel", [
-          closeMenu,
-          waitGone("Rename", 10_000),
-          waitFor(row),
-        ]);
+        // In the chat's pane, away from the row and its menu.
+        tapDuo({ point: { x: Math.round(screen.width * 0.75), y: Math.round(screen.height / 2) } });
+        await waitForDuoGone(/^Rename$/);
+        await waitForDuoLabels(row);
       } finally {
-        await reset(() => duoPosture("folded"));
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );
@@ -8347,6 +8362,24 @@ describe("the iOS app", () => {
           still,
         ]);
         expect(keyboard(await layout()), "the keyboard as New bot opens").toEqual([]);
+        // On a 375-point iPhone SE, Name opens behind the pinned Next, and a tap on it lands on
+        // Next. Drag the form up, slowly so it doesn't coast, until Name is clear of the buttons.
+        for (let drag = 0; ; drag += 1) {
+          const at = await layout();
+          const [field] = at.get("new-bot-name") ?? [];
+          const [foot] = at.get("new-bot-foot") ?? [];
+          if (field && foot && field.y2 <= foot.y1) break;
+          if (!field || !foot || drag === 3)
+            throw new Error(
+              `Name stays behind New bot's buttons: ${whereAre(at, "new-bot-name", "new-bot-foot")}`,
+            );
+          // Past the overlap, room for the touch to travel before the form starts to scroll.
+          const from = foot.y1 - 8;
+          const to = from - (field.y2 - foot.y1) - 32;
+          await steps(`1837-name-clear-${drag + 1}`, [
+            { swipe: { start: `8,${from}`, end: `8,${to}`, duration: 1_500 } },
+          ]);
+        }
         await steps("1837-name", [
           tap({ id: "new-bot-name" }),
           // A fresh device's first keyboard shows its tip about sliding to type.

@@ -173,6 +173,8 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
     appId: "A0CLAWTRATE" as string | undefined,
     /** What the place a person uses the app in is called there. */
     placeName: "",
+    /** What it answers once a place is linked: with a Discord channel, its server's name. */
+    linkedAs: null as unknown,
     socket: undefined as WebSocket | undefined,
     links: new Map<string, ChatServicePlace>(),
     faces: new Map<string, string>(),
@@ -441,7 +443,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
         asked.delete(call.request);
         s.links.set(call.linkId, place);
         s.faces.set(call.linkId, call.face.name);
-        return void say(null);
+        return void say(s.linkedAs);
       }
       case "face":
         if (!s.links.has(call.linkId)) return refuse("refused");

@@ -25,6 +25,9 @@ import {
   TRUE_COMMAND,
   TUNNEL_OFF_SCRIPT,
   TUNNEL_ON_SCRIPT,
+  UPDATE_BEGUN,
+  UPDATE_NOW_SCRIPT,
+  UPDATE_SCRIPT,
   type Answer,
   type ReleasePackage,
   type Transport,
@@ -300,6 +303,7 @@ export async function engineBox(
     | "markAdministrator"
     | "markProgram"
   > & { home?: string; port?: number } = {},
+  runs = agents(),
 ) {
   // Short, for the control socket's path when there is one.
   const home = options.home ?? join(tempDir("box-"), options.control ? "h" : "home");
@@ -307,7 +311,7 @@ export async function engineBox(
     startEngine({
       home,
       ownerSecret: SECRET,
-      agents: agents(),
+      agents: runs,
       env: {},
       computer: { host: "box", os: "Ubuntu 24.04", arch: "x64" },
       ...options,
@@ -416,6 +420,10 @@ export type Say = {
   service?: Record<string, unknown>;
   /** The engine there doesn't run. */
   stopped?: boolean;
+  /** Another engine's id, in place of its own, as `status` there says it. */
+  engineId?: string;
+  /** What the engine's own update there prints as it ends, or that it is cut off; it has begun. */
+  update?: Promise<object | "cut">;
   /** The removal script's lines. */
   remove?: Record<string, string>;
   /** The box is off the network: every `ssh` fails as one that can't connect, or in these words. */
@@ -479,9 +487,9 @@ const json = (value: unknown) => answer({ stdout: `${JSON.stringify(value)}\n` }
 /**
  * A transport whose box is `box`, answering as `say` says at each call (a test may change it). It
  * records what ran, by a short name (`true`, `look`, `install`, `service`, `tunnel-on`, `status`,
- * `forward`, `pair`, `phone`, `close`, `tunnel-off`, `uninstall`, `remove`; `key`, its SSH key
- * read), each code `pair` made, what the box's engine let in when removal started, and the lines in
- * the known hosts (`kept`).
+ * `forward`, `pair`, `phone`, `update` (`--now`), `update-waits`, `close`, `tunnel-off`,
+ * `uninstall`, `remove`; `key`, its SSH key read), each code `pair` made, what the box's engine let
+ * in when removal started, and the lines in the known hosts (`kept`).
  */
 export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Say = {}) {
   const calls: string[] = [];
@@ -511,6 +519,8 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
     [scriptCommand(TUNNEL_OFF_SCRIPT, [])]: "tunnel-off",
     [scriptCommand(SERVICE_UNINSTALL_SCRIPT, [])]: "uninstall",
     [scriptCommand(REMOVE_SCRIPT, [])]: "remove",
+    [scriptCommand(UPDATE_NOW_SCRIPT, [])]: "update",
+    [scriptCommand(UPDATE_SCRIPT, [])]: "update-waits",
   };
   const installing = scriptCommand(INSTALL_SCRIPT, []);
   /** Each `onCheck` a call was given, as `ssh` could still call it late. */
@@ -572,7 +582,7 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
               : {
                   running: true,
                   port: say.port ?? box.engine.port,
-                  engineId: box.engine.engineId,
+                  engineId: say.engineId ?? box.engine.engineId,
                   version: "1.4.0",
                 },
           );
@@ -619,6 +629,21 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
                 host: PHONE_HOST,
                 expiresAt: "2026-12-10T12:05:00.000Z",
               });
+        case "update":
+        case "update-waits": {
+          const said = await new Promise<object | "cut">((resolve, reject) => {
+            const signal = options.signal!;
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            void say.update!.then(resolve);
+          });
+          const begun = `${UPDATE_BEGUN}\n`;
+          return said === "cut"
+            ? answer({ code: 255, stdout: begun })
+            : answer({
+                code: "refused" in said ? 1 : 0,
+                stdout: `${begun}${JSON.stringify(said)}\n`,
+              });
+        }
         case "tunnel-off":
           devicesAtRemoval.push(await box.devices());
           return answer();

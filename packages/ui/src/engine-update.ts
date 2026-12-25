@@ -5,6 +5,7 @@ import type {
   ClawtrateState,
   EngineUpdateDetail,
   EngineUpdateFailure,
+  EngineUpdateSsh,
   EngineUpdateState,
 } from "@clawtrate/core";
 import {
@@ -20,7 +21,7 @@ import {
   updateUnfinished,
 } from "@clawtrate/engine/update-words";
 import { runsComputer } from "./access.ts";
-import { machineName } from "./format.ts";
+import { hereOf, machineName } from "./format.ts";
 
 /** What the window says in place of its lost connection while the engine restarts on its update. */
 export const ENGINE_RESTARTING = "Engine restarting…";
@@ -38,10 +39,18 @@ export type EngineCard = {
   line?: string;
   /** What holds all the same, under it. */
   still?: string;
-  /** The computer to run `clawtrate-engine update` on, under Other ways. */
+  /** The computer to run the engine's update on by its command, under Other ways. */
   otherWays?: string;
-  /** `update` waits for the bots at work, `now` stops them, `dismiss` puts the state away. */
-  actions: Array<{ label: string; send: "update" | "now" | "dismiss"; filled?: true }>;
+  /**
+   * `update` waits for the bots at work, `now` stops them, `ssh` goes over SSH and with `stops`,
+   * where the card names the bots at work, stops them, `dismiss` puts the state away.
+   */
+  actions: Array<{
+    label: string;
+    send: "update" | "now" | "ssh" | "dismiss";
+    stops?: true;
+    filled?: true;
+  }>;
   busy?: true;
 };
 
@@ -95,7 +104,21 @@ const DETAILS: Record<EngineUpdateDetail, (on: string, missing: number | undefin
   unexpected: (on) => updateUnexpected(on),
 };
 
-const TRY_AGAIN = { label: "Try again", send: "update", filled: true } as const;
+/** Trying again goes the way the update went. `stops`: the card names the bots that stops. */
+const tryAgain = (update: { ssh?: EngineUpdateSsh }, stops: boolean): EngineCard["actions"][0] => ({
+  ...{ label: "Try again", send: update.ssh ? "ssh" : "update", filled: true },
+  ...(update.ssh && stops && { stops }),
+});
+
+/** What of an update over SSH went otherwise than its reason says. */
+const SSH_FAILURES: Partial<Record<EngineUpdateSsh, (on: string) => string>> = {
+  "sign-in": (on) => `Clawtrate couldn't sign in to ${on} over SSH.`,
+  "no-answer": (on) => `Clawtrate couldn't get an answer from ${on}.`,
+};
+
+/** The computer in use, by its home, when it was added over SSH: its engine can be updated that way. */
+export const sshHome = ({ machine }: ClawtrateState["connection"]): string | undefined =>
+  machine?.list?.find((each) => each.current && !each.revoked)?.id;
 
 /**
  * A check the engine gave no answer: it has no such call (switched off, or from before it), this
@@ -162,10 +185,22 @@ export function engineCard(
   const On = machineName(state.connection, true);
   const unanswered =
     update?.phase === "failed" && update.asked !== true && NO_ANSWER.includes(update.reason);
-  if (!unanswered)
+  // It can't update when the app asks it, and SSH gets in there.
+  const overSsh =
+    update?.phase === "failed" &&
+    !update.ssh &&
+    (update.reason === "not-available" || update.reason === "not-supported") &&
+    sshHome(state.connection) !== undefined;
+  // Not said of an engine that isn't there after its update: that a bot works, or that it runs.
+  const gone =
+    update?.phase === "failed" && !!update.ssh && state.connection.status !== "connected";
+  const names = gone ? null : workingBots(state);
+  const stops =
+    names &&
+    `${names.who} ${names.one ? "is working, so updating now stops it." : "are working, so updating now stops them."}`;
+  if (!unanswered && !overSsh)
     switch (update?.phase) {
-      case "waiting": {
-        const names = workingBots(state);
+      case "waiting":
         return {
           title: names
             ? `The engine updates once ${names.who} ${names.one ? "finishes" : "finish"}.`
@@ -175,13 +210,15 @@ export function engineCard(
             { label: "Cancel", send: "dismiss" },
           ],
         };
-      }
       case "updating":
         return {
           title: `Updating the engine on ${on}…`,
           line: update.waitsForBots
             ? "Waiting for the bots to finish before restarting. Updating now stops them."
             : "Downloading and checking the new version.",
+          ...(update.stopsBots && {
+            still: "Bots that start working now are stopped when the engine restarts.",
+          }),
           // Not while the connection is lost: Update now couldn't reach the engine.
           actions:
             update.waitsForBots && state.connection.status === "connected"
@@ -194,24 +231,48 @@ export function engineCard(
       case "rolled-back":
         return {
           title: updateBackSaid(on, update.version),
-          actions: [TRY_AGAIN],
+          ...(update.ssh && stops && { still: stops }),
+          actions: [tryAgain(update, names !== null)],
         };
       case "failed": {
         const { why, retry, otherWays } = FAILURES[update.reason];
-        const { detail, missing } = update;
+        const { detail, missing, ssh } = update;
+        if (ssh === "other")
+          return {
+            title: `A different Clawtrate answers on ${on} now, so ${hereOf(state.connection)} didn't update it.`,
+            actions: [],
+          };
+        if (ssh === "down")
+          return {
+            title: `Clawtrate on ${on} didn't start again after the update.`,
+            line: "Its bots and chats are still there. Clawtrate keeps looking for it.",
+            otherWays: on,
+            actions: [tryAgain(update, false)],
+          };
+        // It may still be updating there: nothing is offered over it.
+        if (ssh && update.reason === "not-running" && !detail)
+          return {
+            title: `The engine on ${on} isn't answering yet.`,
+            line: `Clawtrate keeps looking for it. Check that ${on} is on and online.`,
+            actions: [],
+          };
         return {
           title: "Couldn't update the engine.",
           line: update.cutOff
             ? `The update on ${on} was cut off. Try again to finish it.`
             : detail
               ? DETAILS[detail](on, missing)
-              : why(on, On),
+              : ssh && update.reason === "failed"
+                ? updateUnexpected(on)
+                : ((ssh && SSH_FAILURES[ssh]?.(on)) ?? why(on, On)),
           // Known for these two alone: nothing was switched yet.
-          ...((detail === "no-room" || detail === "disk-full") && {
-            still: `${On} still runs the version it had.`,
-          }),
-          ...(otherWays && { otherWays: on }),
-          actions: retry ? [TRY_AGAIN] : [],
+          ...((detail === "no-room" || detail === "disk-full") &&
+            !gone && {
+              still: `${On} still runs the version it had.`,
+            }),
+          ...(ssh && retry && stops && { still: stops }),
+          ...((otherWays || (ssh && SSH_FAILURES[ssh])) && { otherWays: on }),
+          actions: retry ? [tryAgain(update, names !== null)] : [],
         };
       }
     }
@@ -220,7 +281,7 @@ export function engineCard(
   // The check is out: nothing is offered until the engine answers it.
   if (update === undefined || unasked(update) || update.phase === "checking")
     return { title, actions: [] };
-  if (unanswered)
+  if (unanswered && !overSsh)
     return { title, line: FAILURES[update.reason].why(on, On), otherWays: on, actions: [] };
   if (update.phase === "current")
     return {
@@ -233,12 +294,20 @@ export function engineCard(
       title: `${update.to} is installed. The engine starts on it the next time it restarts.`,
       actions: [],
     };
-  const names = workingBots(state);
+  const line = stops ?? `Updating restarts the engine on ${on} for about a minute.`;
+  if (overSsh)
+    return {
+      ...{ title, line },
+      // Waiting for them isn't offered: before 0.2.193 an engine can't.
+      actions: [
+        names
+          ? { label: "Update now", send: "ssh", stops: true, filled: true }
+          : { label: "Update engine", send: "ssh", filled: true },
+      ],
+    };
   return {
     title,
-    line: names
-      ? `${names.who} ${names.one ? "is working, so updating now stops it." : "are working, so updating now stops them."}`
-      : `Updating restarts the engine on ${on} for about a minute.`,
+    line,
     actions: names
       ? [
           {
