@@ -254,8 +254,19 @@ export const backToBots = (): Step[] => [navBack(), waitFor(chatMore), navBack("
 export const waitFor = (selector: Selector | string, ms = 60_000): Step => ({
   extendedWaitUntil: { visible: selector, timeout: ms },
 });
+/**
+ * Wait up to `ms` for `selector` to go, then look once more. Maestro stands on its last read of
+ * the screen, and on a slow runner one read can take much of the wait: a read that began before
+ * the element went, and ended past the deadline, would fail the wait although it has gone (#5286).
+ * The last look is the check's, and its timeout of 0 gives it one read and no time of its own.
+ */
 export const waitGone = (selector: Selector | string, ms = 60_000): Step => ({
-  extendedWaitUntil: { notVisible: selector, timeout: ms },
+  runFlow: {
+    commands: [
+      { extendedWaitUntil: { notVisible: selector, timeout: ms, optional: true } },
+      { extendedWaitUntil: { notVisible: selector, timeout: 0 } },
+    ],
+  },
 });
 /**
  * The label of each press a `tapUntilGone`, `tapUntilShown` or `holdUntilShown` makes, in order,
