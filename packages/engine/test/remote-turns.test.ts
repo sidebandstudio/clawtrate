@@ -4160,6 +4160,24 @@ describe("the home's remote adapter", () => {
     expect(said("search", search)).toHaveProperty("action", search);
   });
 
+  it("#5080: what a bot on another computer wants to read from a connected service is said as that computer says it", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const action = { kind: "tool", tool: "mcp__shelf" };
+    // The last as Clawtrate from before these words says it.
+    for (const prompt of [
+      "Read from shelf: note://one",
+      "List what shelf offers",
+      "ReadMcpResourceTool",
+    ]) {
+      const options = [{ id: "allow_once", label: "Allow" }];
+      const about = { kind: "approval", status: "open", prompt, options, action };
+      at.event({ type: "request", turnId: "t1", id: prompt, ...about });
+      const heard = at.seen.find((each) => each.type === "request" && each.id === prompt);
+      expect(heard).toMatchObject({ prompt, action });
+    }
+  });
+
   it("#2531: a call a rule stopped there is said in the home's words, and only for a rule of that bot's own", async () => {
     const at = await opened({ rules: { deny: ["shell"], writeOnly: ["habits.md"] } });
     await at.start("t1");
