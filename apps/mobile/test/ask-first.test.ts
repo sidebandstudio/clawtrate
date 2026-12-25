@@ -113,6 +113,7 @@ async function rules(bot: Bot, change: Partial<ConnectionState> = {}, agent = "c
     createElement(ProfileRules, {
       bot,
       agent,
+      decides: undefined,
       name: "Pip",
       shown: STAMP,
       offer: askOffer(bot, agent, state.connection.askFirst),

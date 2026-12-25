@@ -60,7 +60,11 @@ import {
   EFFORT_LABEL,
   levelWord,
 } from "../../../../packages/ui/src/bots/words.ts";
-import { DECIDES_WORDS, decidesItself } from "../../../../packages/ui/src/bots/decides-itself.ts";
+import {
+  DECIDES_WORDS,
+  decidesItself,
+  decidesThere,
+} from "../../../../packages/ui/src/bots/decides-itself.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
 import { botListStamp, editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
@@ -1398,6 +1402,7 @@ export function BotProfile({
                       <ProfileRules
                         bot={bot}
                         agent={agent}
+                        decides={decidesThere(state, bot)}
                         name={name}
                         // The profile's own rows take no edits while a page covers them; this is that page.
                         shown={visible && scope !== null && connection.canManage ? roster : null}
