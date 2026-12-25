@@ -1,0 +1,51 @@
+name: one message to a free model
+
+# On throwaway computers, with no account and no key and in a home made for it: does an engine's bot
+# on one of OpenCode's own free models answer one harmless message? Nothing on main depends on it.
+on:
+  push:
+    branches: ["ci-try/three-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - name: Refuse anywhere but a GitHub-hosted runner
+        shell: bash
+        run: '[ "$RUNNER_ENVIRONMENT" = github-hosted ] && [ "$(id -un)" = runner ]'
+      # Downloaded code runs in this job: no git credential is left on the runner for it.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: pnpm install --frozen-lockfile
+      - name: OpenCode 1.19.6, in a home made for it
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/person" "$RUNNER_TEMP/work"
+          curl -fsSL --max-time 60 -o "$RUNNER_TEMP/work/install.sh" https://opencode.ai/install
+          cd "$RUNNER_TEMP/work"
+          clean() { env -i HOME="$RUNNER_TEMP/person" LANG=en_US.UTF-8 PATH="$RUNNER_TEMP/person/.opencode/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$@" </dev/null; }
+          clean /bin/bash install.sh --version 1.19.6 --no-modify-path >/dev/null 2>&1
+          echo "version: $(clean opencode --version)"
+          clean opencode auth list 2>&1 | grep -oE '[0-9]+ (credentials|environment variables?)' || echo "no sign-in is listed"
+      - name: One message, from a bot on an engine
+        shell: bash
+        run: |
+          # None of the job's variables reach the engine or the program.
+          env -i HOME="$RUNNER_TEMP/person" WORK="$RUNNER_TEMP/work" TMPDIR="$RUNNER_TEMP/work" LANG=en_US.UTF-8 \
+            PATH="$RUNNER_TEMP/person/.opencode/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+            "$(command -v node)" packages/engine/scripts/free-model.ts
