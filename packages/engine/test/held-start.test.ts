@@ -31,6 +31,7 @@ import {
   EXPIRED_LOOK_MS,
   isOwnCopy,
   KEPT_MS,
+  keptUntil,
   removeCopies,
   removeExpired,
   restoreSeam,
@@ -61,7 +62,12 @@ import {
 } from "../src/record-switch.ts";
 import { openDatabase, RecordTooNewError, SCHEMA_VERSION } from "../src/schema.ts";
 import { runStatus } from "../src/serve.ts";
-import { PortTakenError, startEngine, type StartEngineOptions } from "../src/start.ts";
+import {
+  EngineHeldError,
+  PortTakenError,
+  startEngine,
+  type StartEngineOptions,
+} from "../src/start.ts";
 import { sendBack } from "../src/update.ts";
 import { killedAt, WAIT_MS } from "./held-start-kill.ts";
 import { BEFORE_LAST_MIGRATION, othersKept } from "./helpers.ts";
@@ -951,6 +957,51 @@ describe("an engine held closed past its copy's date", () => {
       expect(there(last)).toEqual(last);
     });
   }
+
+  /** The app's own engine, which nobody can ask why it is held: a start held ends with that. */
+  const press = (home: string, at: number, more: Partial<StartEngineOptions> = {}) => {
+    const clock = manualClock();
+    clock.jump(at);
+    const own = options(home, { clock, ...more });
+    delete own.control;
+    return startEngine(own);
+  };
+  const TEN_DAYS = 10 * EXPIRED_LOOK_MS;
+
+  it("#5659: the app's own keeps no record its earlier tries set aside past its date", async () => {
+    const { home, record, before } = oldHome();
+    const taken = createServer();
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => new Promise<void>((resolve) => taken.close(() => resolve())));
+    const { port } = taken.address() as { port: number };
+    const aside = () => readdirSync(home).filter((name) => name.startsWith("record.after-"));
+    // Each Try again: three starts that migrate, fail and put the record back, then one held.
+    for (let again = 0; again < 4; again += 1) {
+      const at = again * TEN_DAYS;
+      for (let failure = 1; failure <= MAX_FAILED_STARTS; failure += 1)
+        await expect(press(home, at, heldTo(port))).rejects.toThrow(PortTakenError);
+      await expect(press(home, at, heldTo(port))).rejects.toThrow(EngineHeldError);
+      expect(aside()).toHaveLength(MAX_FAILED_STARTS);
+      for (const name of aside()) expect(keptUntil(name)).toBeGreaterThan(at);
+    }
+    expect(rowsAt(record)).toEqual(before);
+  });
+
+  it("#5659: the app's own keeps the copy it still needs through each try, and nothing else past its date", async () => {
+    const { home, record } = oldHome();
+    const make =
+      ways["another version's migration never opened, and a note that can't be written"]!;
+    const { copy } = make(home, record);
+    const there = (names: string[]) => names.filter((name) => existsSync(join(home, name)));
+    for (let again = 1; again <= 4; again += 1) {
+      const at = again * TEN_DAYS;
+      const due = othersKept(home, at);
+      const next = othersKept(home, at + 1);
+      await expect(press(home, at)).rejects.toThrow(EngineHeldError);
+      expect([there(copy), there(due), there(next)]).toEqual([copy, [], next]);
+    }
+    expect(isOwnCopy(home, copy[0]!)).toBe(true);
+  });
 });
 
 describe("a copy written over in its place, or put there with a second name of its own", () => {

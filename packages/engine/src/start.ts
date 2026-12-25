@@ -701,6 +701,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       // Nobody could ask it why without a control socket, as for the app's own engine: the start
       // fails with what held it, and the next start, the app's Try again, tries again.
       if (options.control === undefined) {
+        // It ends here, so this is its one look: what earlier tries set aside goes at its date.
+        removeUnneeded(folder, clock.now(), opened.lock);
         opened.db.close();
         homeLock = undefined;
         opened.lock.release();
