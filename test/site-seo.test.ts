@@ -207,6 +207,7 @@ it("#5566: the privacy page says what happens with calendar data, and links to t
     "No Clawtrate server gets it.",
     "Anthropic",
     "OpenAI",
+    "Only bots on Claude Code, Codex or OpenCode’s paid models can read your calendar.",
     "We don’t sell your Google data, use it for ads or train AI with it.",
     "Clawtrate asks Google to end its own access",
     // Google asks for this sentence.
