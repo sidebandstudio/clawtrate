@@ -11,6 +11,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -2485,6 +2486,68 @@ describe("a sign-in's command", () => {
       value: { result: "failed", reason: "not-supported" },
     });
     expect(stand.launches).toEqual([]);
+  });
+});
+
+describe("a sign-in's start", () => {
+  it("#2108: answers started only once its program has started, and one that can't start leaves no sign-in", async () => {
+    let gone = true;
+    const { folder, call, entry } = setUpWork({
+      // The program is taken away between the check and the start, the first time.
+      start: (launch) => {
+        if (gone) rmSync(launch.command);
+        gone = false;
+        return setUpStarter()(launch);
+      },
+    });
+    placeProgram(folder, "claude");
+    expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
+      value: { result: "failed", reason: "could-not-start" },
+    });
+    expect(entry("claude")).toMatchObject({
+      signingIn: false,
+      lastSignIn: null,
+      lastSignInId: null,
+    });
+    // Nothing holds its place: with the program there, the next one starts.
+    placeProgram(folder, "claude");
+    expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
+      value: { result: "started", id: expect.any(String) },
+    });
+  });
+
+  it("#2108: a Stop while its program starts ends that program, and keeps no sign-in", async () => {
+    const stand = setUpStand();
+    const starting: ((started: boolean) => void)[] = [];
+    const { folder, call, entry } = setUpWork({
+      start: (launch) => {
+        const child = stand.start(launch);
+        const started = new Promise<boolean>((resolve) => starting.push(resolve));
+        return Object.assign(child, { started });
+      },
+    });
+    placeProgram(folder, "claude");
+    const stopped = call("agent.sign-in", { agent: "claude" });
+    await until(() => expect(starting).toHaveLength(1));
+    expect(entry("claude").signingIn).toBe(false);
+    expect(await call("agent.sign-in.stop", { agent: "claude" })).toEqual({
+      value: { result: "stopped" },
+    });
+    expect(stand.children[0]!.ends).toBe(1);
+    starting[0]!(true);
+    expect(await stopped).toEqual({ value: { result: "failed", reason: "could-not-start" } });
+    expect(entry("claude")).toMatchObject({ signingIn: false, lastSignIn: null });
+    // One the system couldn't start says so; one it started shows.
+    const failed = call("agent.sign-in", { agent: "claude" });
+    await until(() => expect(starting).toHaveLength(2));
+    starting[1]!(false);
+    expect(await failed).toEqual({ value: { result: "failed", reason: "could-not-start" } });
+    expect(entry("claude")).toMatchObject({ signingIn: false, lastSignIn: null });
+    const started = call("agent.sign-in", { agent: "claude" });
+    await until(() => expect(starting).toHaveLength(3));
+    starting[2]!(true);
+    expect(await started).toEqual({ value: { result: "started", id: expect.any(String) } });
+    expect(entry("claude").signingIn).toBe(true);
   });
 });
 

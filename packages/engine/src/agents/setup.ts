@@ -148,6 +148,8 @@ export interface SetUpEnd {
 export interface SetUpChild {
   /** Settles once its own exit is seen, or it never started. */
   readonly exited: Promise<SetUpEnd>;
+  /** True once the system has started it, false when it could not; a stand-in may leave it out. */
+  readonly started?: Promise<boolean>;
   /** Ends it by its own handle, never a group: asked to stop, then killed after a grace. */
   end(): Promise<void>;
 }
@@ -230,9 +232,14 @@ function handleOf(child: ChildProcess): SetUpChild {
       resolve({ code: null, signal: null, started: false });
     });
   });
+  const started = new Promise<boolean>((resolve) => {
+    child.once("spawn", () => resolve(true));
+    void exited.then(({ started }) => resolve(started));
+  });
   let ending: Promise<void> | undefined;
   return {
     exited,
+    started,
     end: () =>
       (ending ??= (async () => {
         if (done) return;
@@ -1766,6 +1773,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return { result: "failed", reason: "not-found" };
     }
     if (away) return pasteSignIn(target, going, launch, release);
+    let child: SetUpChild;
     try {
       await checkSignIn(target, launch);
       if (going.over || closed) return { result: "failed", reason: "could-not-start" };
@@ -1774,13 +1782,26 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         release();
         return { result: "failed", reason: "could-not-start" };
       }
-      going.child = setUp!.start(launch);
+      child = setUp!.start(launch);
     } catch {
       release();
       return { result: "failed", reason: "could-not-start" };
     }
+    // Shown only once the system has started it: a Stop or the close meanwhile ends it.
+    if (child.started !== undefined) {
+      const endEarly = (): void => void child.end();
+      going.cancel.push(endEarly);
+      const started = await child.started;
+      going.cancel = going.cancel.filter((each) => each !== endEarly);
+      if (going.over || closed) return { result: "failed", reason: "could-not-start" };
+      if (!started) {
+        release();
+        return { result: "failed", reason: "could-not-start" };
+      }
+    }
+    going.child = child;
     changed();
-    waitForSignIn(target, going, going.child);
+    waitForSignIn(target, going, child);
     return { result: "started", id: going.id };
   };
 
