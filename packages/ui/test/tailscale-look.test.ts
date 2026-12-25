@@ -324,6 +324,12 @@ describe("#5138: Sharing and the phone's sheet look at Tailscale as they open", 
       } else {
         expect(all()).not.toContain(TAILSCALE_WORDS.rowOn);
         expect(all()).toContain(OFF_LINE);
+        // Make a code is under way: the look still hasn't said it's on.
+        const [row] = tree!.root.findAllByProps({ "data-testid": "tailscale-row" });
+        const [press] = row!.findAllByType("button").filter((each) => text(each) === "Make a code");
+        await act(() => (press!.props.onClick as () => void)());
+        expect(all()).toContain(TAILSCALE_WORDS.making);
+        expect(all()).not.toContain(TAILSCALE_WORDS.rowOn);
       }
     },
   );
@@ -345,6 +351,11 @@ describe("#5138: Sharing and the phone's sheet look at Tailscale as they open", 
       await answer({ kind: "failed", reason: "failed" });
       expect(all()).toBe(before);
       if (screen === "sheet") expect(before).toContain("Try again");
+      // One that runs longer says it is checking instead.
+      await show(screen, pc(looking(unread)));
+      await passes(TAILSCALE_LOOK_QUIET_MS);
+      expect(lookLine()).toBe(TAILSCALE_LOOK_WORDS.checking);
+      expect(alertLine()).toBeNull();
     },
   );
 
@@ -420,6 +431,8 @@ describe("#5138: Sharing and the phone's sheet look at Tailscale as they open", 
       ]) {
         reply = answer;
         await show(screen, pc());
+        await passes(TAILSCALE_LOOK_QUIET_MS);
+        expect(lookLine()).toBeNull();
         await passes(TAILSCALE_LOOK_SLOW_MS);
         expect(lookLine()).toBeNull();
         if (screen === "sheet") expect(all()).toContain(OFF_LINE);

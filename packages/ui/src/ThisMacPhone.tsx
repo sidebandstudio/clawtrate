@@ -217,7 +217,7 @@ export type TailscaleStep =
 
 /** Where the sheet opens With Tailscale: on why the engine's last look says it can't, or as it is. */
 export function knownTailscale(tunnel: TunnelState | undefined): TailscaleStep {
-  if (tunnel === undefined || tunnel.looking || tunnel.available || tunnel.reason === undefined)
+  if (tunnel === undefined || tunnel.available || tunnel.reason === undefined)
     return { kind: "idle" };
   return { kind: "problem", reason: tunnel.reason };
 }
@@ -637,7 +637,7 @@ export function ThisMacPhoneSheet({
     pressed ??
     (looking === "checking" || looking === "slow"
       ? { kind: "idle" }
-      : knownTailscale(connection.tunnel && { ...connection.tunnel, looking: false }));
+      : knownTailscale(connection.tunnel));
   // Only the newest ask's answer is taken.
   const asked = useRef(0);
   const ask = (shown: WifiScreen | null) => {
@@ -890,7 +890,7 @@ export function WifiOffer({
           <TailscaleRow
             step={tailscale.step}
             tunnel={tailscale.tunnel}
-            unsure={tailscale.looking === "slow" && tailscale.step.kind === "idle"}
+            unsure={tailscale.looking === "slow"}
             onPress={tailscale.onPress}
             first={!wifi}
             busy={busy}
