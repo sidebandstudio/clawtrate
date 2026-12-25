@@ -28,6 +28,7 @@ import {
   TURN_LIMIT_CHECK_MS,
 } from "../src/index.ts";
 import {
+  broughtIntro,
   buildHandoff,
   cutUnits,
   HANDOFF_MAX_CHARS,
@@ -867,7 +868,39 @@ describe("a handoff's budget", () => {
     });
     expect(handed.split("Plan the bakery's Saturday orders")).toHaveLength(2);
     expect(handed).toContain("Noted 98.");
-    expect(handed).not.toContain("Old chat");
+    // #5717: what was brought over stands before it, as there is room for it.
+    expect(handed.indexOf("Old chat")).toBeGreaterThan(-1);
+    expect(handed.indexOf("Old chat")).toBeLessThan(handed.indexOf("Plan the bakery"));
+  });
+});
+
+describe("a chat brought over", () => {
+  const entry = (id: string, words: number, brought = true) => ({
+    ...{ id, who: "You", text: `${id} ${"word ".repeat(words)}`.trim(), at: 0, files: [] },
+    ...(brought && { brought: true as const }),
+  });
+  const given = (entries: ReturnType<typeof entry>[], max?: number) =>
+    buildHandoff({
+      ...{ intro: broughtIntro("openclaw", true), entries, earlier: false, files: [] },
+      ...{ moreFiles: false, timeZone: "UTC", readTask: true, ...(max && { max }) },
+    })!;
+
+  it("#5717: is left out before anything said here, wherever it stands, and what is left keeps its order", () => {
+    const old = [entry("old-1", 150), entry("old-2", 150)];
+    const later = entry("later-1", 150);
+    const here = [entry("here-1", 150, false), entry("here-2", 150, false)];
+    const all = [...old, here[0]!, later, here[1]!];
+    const inOrder = (text: string) =>
+      all.map(({ id }) => id).filter((id) => text.includes(`\n${id} word`));
+    expect(inOrder(given(all))).toEqual(["old-1", "old-2", "here-1", "later-1", "here-2"]);
+    const text = given(all, 3_900);
+    expect(inOrder(text)).toEqual(["here-1", "later-1", "here-2"]);
+    expect(text).toContain("2 earlier messages, from ");
+    expect(text).toContain('before "here-1"');
+    expect(text.length).toBeLessThanOrEqual(3_900);
+    expect(inOrder(given(all, 2_700))).toEqual(["here-1", "here-2"]);
+    // Not even the newest of it, once something said here had no room.
+    expect(inOrder(given(all, 2_300))).toEqual(["here-2"]);
   });
 });
 

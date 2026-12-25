@@ -901,8 +901,11 @@ interface Held {
   history?: string | undefined;
   /** It was opened with the conversation so far to hand over. */
   readonly carries: boolean;
-  /** The message before came from Slack or Discord, whose turn left none to go on with: no line. */
-  readonly afterService: boolean;
+  /**
+   * No line says it has the conversation so far: the message before came from Slack or Discord, whose
+   * turn left none to go on with, or was brought over, and the line there says it.
+   */
+  readonly noLine: boolean;
   /** It goes on with a conversation that began new and was never handed it: it is given as a note. */
   readonly resumedOwing: boolean;
   /** An ordinary turn has taken the conversation so far. */
@@ -2168,7 +2171,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           taskId,
           text: FRESH_CONVERSATION_LINE,
         });
-      } else if (!held.afterService) {
+      } else if (!held.noLine) {
         held.carriedTo = id;
         sayCarried(taskId, held);
       }
@@ -2696,8 +2699,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       messages.findIndex((each) => each.id === messageId),
     );
     const before = earlier.findLast((each) => each.role === "person");
-    const afterService =
-      before?.via !== undefined && record.view((state) => state.workOf(before.id)) === undefined;
+    const noLine =
+      (before?.via !== undefined &&
+        record.view((state) => state.workOf(before.id)) === undefined) ||
+      (earlier.some(({ line }) => line?.kind === "fresh-start") &&
+        !earlier.some((each) => each.role === "person" && !each.broughtOver));
     const ownFolder = onlyAnswers ? mkdtempSync(join(tmpdir(), "clawtrate-answer-")) : undefined;
     // Read last, so a change from here on, even while it opens, is one the next turn finds.
     const outdated = outdatings.get(task.botId) ?? 0;
@@ -2786,7 +2792,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           holds: resume !== null,
           history,
           carries: history !== undefined,
-          afterService,
+          noLine,
           resumedOwing: isOwed === "history",
           tookHistory: owesLine,
           ...(owesLine && resume !== null && { carriedTo: resume }),

@@ -10,6 +10,7 @@ import { botWorkWaitingSql, createBot, pictureInput, WORKING } from "../bots/rec
 import { othersWrote } from "../chat/tables.ts";
 import { localPerson } from "../connections/record.ts";
 import { landedWriter, type KeptWriter, type Writer } from "../moved-writer.ts";
+import { readMeta, transaction, writeMeta } from "../schema.ts";
 import { TASK_DECIDERS } from "../tasks/commands.ts";
 import { SEVERAL } from "../turns/speaker.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
@@ -55,8 +56,7 @@ export const MAX_IMPORT_BOTS = 500;
 const MAX_SOURCE_CHARS = 512;
 
 /** The text kept for a `fresh-start` line: a plain fallback for a reader that cannot draw its kind. */
-export const FRESH_START_TEXT =
-  "The conversation above was brought over from another app. The bot starts fresh from here.";
+export const FRESH_START_TEXT = "The conversation above was brought over from another app.";
 
 /** A fresh-start line's source: one a task for each import, so a second write adds none. */
 const lineSource = (product: string, importId: string): string =>
@@ -78,8 +78,19 @@ const wantsLine = (state: ImportView, taskId: string, given: LineFor, added: boo
   (added || state.needsLine(taskId)) &&
   state.knownMessages(taskId, [lineSource(given.product, given.importId)]).size === 0;
 
-/** The line after an import's part of a task a person talks in, at `ordinal`. */
-const lineEvent = (taskId: string, given: LineFor, ordinal: number, at: number, id: string) => ({
+/**
+ * The line after an import's part of a task a person talks in, at `ordinal`. Its bot goes on from
+ * there (`goesOn`) while nothing was said in the task here: a conversation it has already isn't given
+ * what comes over later.
+ */
+const lineEvent = (
+  state: ImportView,
+  taskId: string,
+  given: LineFor,
+  ordinal: number,
+  at: number,
+  id: string,
+) => ({
   kind: "message.sent",
   taskId,
   payload: {
@@ -89,9 +100,56 @@ const lineEvent = (taskId: string, given: LineFor, ordinal: number, at: number, 
     status: "whole",
     ordinal,
     source: lineSource(given.product, given.importId),
-    line: { kind: "fresh-start", product: given.product, at },
+    line: {
+      kind: "fresh-start",
+      product: given.product,
+      at,
+      ...(!state.saidHere(taskId) && { goesOn: true }),
+    },
   },
 });
+
+/** The product a chat came from, by its own source or its line's; undefined for any other. */
+const productOf = (source: unknown): Product | undefined =>
+  /^(?:import-line:)?(openclaw|hermes):/.exec(String(source))?.[1] as Product | undefined;
+
+export function broughtFrom(
+  db: DatabaseSync,
+  taskId: string,
+): { product: Product; goesOn: boolean } | undefined {
+  const lines = db
+    .prepare(
+      `SELECT source, json_extract(line_json, '$.goesOn') AS goes_on FROM messages
+       WHERE task_id = ? AND source LIKE 'import-line:%'`,
+    )
+    .all(taskId);
+  const task = db.prepare("SELECT source FROM tasks WHERE id = ?").get(taskId);
+  const product = productOf(task?.source) ?? productOf(lines[0]?.source);
+  if (product === undefined) return undefined;
+  return { product, goesOn: lines.length === 0 || lines.some((line) => line.goes_on === 1) };
+}
+
+/** The meta key kept once the lines of the homes from before `goesOn` have it. */
+const LINES_MARKED = "import_lines_go_on";
+
+/**
+ * Marks the lines there are of each chat brought over that nobody has gone on with, once, at the
+ * engine's start: its bot goes on from it as from one brought over now.
+ */
+export function markLines(db: DatabaseSync): void {
+  if (readMeta(db, LINES_MARKED) !== undefined) return;
+  transaction(db, () => {
+    const lines = db.prepare(
+      `SELECT id, role, source, created_at FROM messages WHERE source LIKE 'import-line:%'
+         AND NOT EXISTS (SELECT 1 FROM messages AS here WHERE here.task_id = messages.task_id
+           AND here.source IS NULL AND here.role <> 'system')`,
+    );
+    const mark = db.prepare("UPDATE messages SET line_json = ? WHERE id = ?");
+    for (const row of lines.all())
+      mark.run(JSON.stringify({ ...lineOf(row), goesOn: true }), row.id!);
+    writeMeta(db, LINES_MARKED, 1);
+  });
+}
 
 /** A message row's line, read from its source: only a system line of an import has one. */
 export function lineOf(row: Record<string, unknown>): TaskLine | null {
@@ -178,6 +236,8 @@ export interface ImportView {
   needsLine(taskId: string): boolean;
   /** Each file and skill brought into the bot, by name, with its hash as copied. */
   importedFiles(botId: string): Record<string, string>;
+  /** Whether the person or the bot said anything in the task here, sent or still waiting. */
+  saidHere(taskId: string): boolean;
   /** Whether the task holds a message no import wrote, or any past `ordinal`. */
   writtenSince(taskId: string, ordinal: number): boolean;
   /**
@@ -257,6 +317,11 @@ export function importView(db: DatabaseSync): ImportView {
          FROM messages WHERE task_id = ? AND source IS NOT NULL`,
         taskId,
       )?.needs === 1,
+    saidHere: (taskId) =>
+      one(
+        "SELECT 1 FROM messages WHERE task_id = ? AND source IS NULL AND role <> 'system' LIMIT 1",
+        taskId,
+      ) !== undefined,
     writtenSince: (taskId, ordinal) =>
       one(
         "SELECT 1 FROM messages WHERE task_id = ? AND (ordinal > ? OR source IS NULL) LIMIT 1",
@@ -661,7 +726,7 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     // The page that ends a main chat carries its line, in the same commit.
     const ends = command.payload.line as LineFor | undefined;
     if (ends !== undefined && wantsLine(state, taskId, ends, messages.length > 0)) {
-      events.push(lineEvent(taskId, ends, ordinal + 1, command.at, newId()));
+      events.push(lineEvent(state, taskId, ends, ordinal + 1, command.at, newId()));
     }
     return { events, effects: [] };
   },
@@ -680,7 +745,14 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     if (task === undefined) return { refused: "That task does not exist." };
     if (!isOffered(state.bot(task.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     if (!wantsLine(state, taskId, given, false)) return NOTHING;
-    const event = lineEvent(taskId, given, state.lastOrdinal(taskId) + 1, command.at, newId());
+    const event = lineEvent(
+      state,
+      taskId,
+      given,
+      state.lastOrdinal(taskId) + 1,
+      command.at,
+      newId(),
+    );
     return { events: [event], effects: [] };
   },
 

@@ -38,9 +38,14 @@ export const dayOf = (at: number): string =>
   new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 /** The line where a conversation brought over ends, and what follows it. */
-export const freshStartWords = (product: "openclaw" | "hermes", at: number, bot: string) => ({
+export const freshStartWords = (
+  { product, at, goesOn }: Extract<EngineLine, { kind: "fresh-start" }>,
+  bot: string,
+) => ({
   title: `Brought over from ${PRODUCT_NAMES[product]} on ${dayOf(at)}`,
-  line: `${bot} starts fresh from here, with its memory.`,
+  line: goesOn
+    ? `${bot} goes on from here, with its memory and the last messages above.`
+    : `${bot} starts fresh from here, with its memory.`,
 });
 
 /**
@@ -351,7 +356,7 @@ export function engineLineWords(
 ): EngineLineWords | null {
   switch (line.kind) {
     case "fresh-start":
-      return plain(freshStartWords(line.product, line.at, bot).title);
+      return plain(freshStartWords(line, bot).title);
     case "skill-left": {
       if (line.reason === "place") {
         return { before: `${bot}'s skills couldn't be set up in `, path: line.path, after: "." };

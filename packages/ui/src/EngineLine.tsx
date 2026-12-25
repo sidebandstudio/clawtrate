@@ -201,7 +201,7 @@ export function EngineLine({
   if (line.kind === "accounts-ended") return <AccountsEndedLine line={line} bot={bot} />;
   // Where a conversation brought over ends: not a message, so it has no actions of its own.
   if (line.kind === "fresh-start") {
-    const words = freshStartWords(line.product, line.at, bot);
+    const words = freshStartWords(line, bot);
     return (
       <p className="fresh-start" data-testid="fresh-start">
         <span>{words.title}</span>

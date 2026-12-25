@@ -295,6 +295,15 @@ describe("the text a bot's session starts with", () => {
     for (const text of [withTools, without]) expect(text).not.toMatch(/openclaw|hermes/i);
   });
 
+  it("#5717: says of a conversation the bot goes on from that it is given the last of it, never that it hasn't seen it", () => {
+    const imported = { taskId: "t1", goesOn: true };
+    const text = buildSituation({ ...FACTS, tools: TOOLS_RULES, imported });
+    expect(text).toContain("You are given the last messages of it");
+    expect(text).toContain("You can read all of it with read_task, task id t1.");
+    expect(text).not.toContain("You have not seen it");
+    expect(text).not.toContain("say you do not have that conversation");
+  });
+
   it(`stays under ${SITUATION_MAX_BYTES} bytes, with the engine's rules, for the largest bot`, () => {
     const largest: SituationFacts = {
       name: botName,

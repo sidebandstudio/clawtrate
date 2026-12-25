@@ -133,9 +133,9 @@ describe("a record taken back to an earlier schema (#3871)", () => {
     const { db, home } = await written();
     try {
       // The release at 74 kept no chains, nor what a call asked on its item's event, nor its own
-      // key's pin, nor that a start looked at the chats from OpenClaw or at those a Google account
-      // was read in: this check says so itself, so nothing this engine wrote reaches the comparison
-      // unseen.
+      // key's pin, nor that a start looked at the chats from OpenClaw, at the lines under them or at
+      // those a Google account was read in: this check says so itself, so nothing this engine wrote
+      // reaches the comparison unseen.
       db.exec(`
         UPDATE tasks SET chain_json = NULL;
         UPDATE check_ins SET chain_json = NULL;
@@ -143,7 +143,8 @@ describe("a record taken back to an earlier schema (#3871)", () => {
           SET payload_json = json_remove(payload_json, '$.asked', '$.askedBot', '$.targetEnd')
           WHERE kind = 'item.changed';
         DELETE FROM meta
-          WHERE key IN ('key_pin', 'openclaw_writers', 'google-read-chats-marked');
+          WHERE key IN ('key_pin', 'openclaw_writers', 'import_lines_go_on',
+            'google-read-chats-marked');
       `);
       withoutSpeakers(db);
       db.exec(WITHOUT_FIRST_MESSAGES);
