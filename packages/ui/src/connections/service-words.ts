@@ -290,11 +290,13 @@ export const askUseMeans = (bot: string, service: ChatServiceName): string[] => 
   ...SERVICE_WORDS.toolsMeans(bot, service).slice(1),
 ];
 
-/** Where a page's links are: the Slack workspace, or the places in Discord, which names no server. */
+/** Where a page's links are: the Slack workspace, or the places in Discord, of any server. */
 export function whereWords(links: readonly ServiceLink[], now = Date.now()): string {
   const [first] = links;
   if (first?.service === "slack") return first.workspace ?? SERVICE_WORDS.unnamedWorkspace;
-  const places = links.filter((each) => !each.direct).map((each) => placeName(each, now));
+  const places = links
+    .filter((each) => !each.direct)
+    .map((each) => `${placeName(each, now)}${inServer(each, links)}`);
   if (links.some((each) => each.direct)) places.unshift("Direct messages");
   else if (first?.place === null) places[0] = capital(places[0]!);
   return places.length > 2 ? `${places[0]} and ${places.length - 1} more` : places.join(" and ");
@@ -358,14 +360,44 @@ export function placeTitle(link: ServiceLink, now = Date.now()): string {
   return capital(unnamed(link, now).replace(/^the /, ""));
 }
 
+/** The channel's server in Discord, only where that tells it from another of the same name beside it. */
+function inServer(link: ServiceLink, beside: readonly ServiceLink[]): string {
+  const { id, place, service, workspace } = link;
+  if (service !== "discord" || place === null || workspace === null) return "";
+  const twins = beside.filter((each) => each.id !== id && each.place === place);
+  return twins.length > 0 &&
+    twins.every((each) => each.workspace !== workspace && each.workspaceId !== link.workspaceId)
+    ? ` in ${workspace}`
+    : "";
+}
 /** What tells a place from another of the same name beside it, after that name: when it was linked. */
-export function apart(link: ServiceLink, beside: readonly ServiceLink[], now = Date.now()): string {
+function linkedApart(link: ServiceLink, beside: readonly ServiceLink[], now: number): string {
   const title = placeTitle(link, now);
   const twin = beside.some((each) => each.id !== link.id && placeTitle(each, now) === title);
   // One the service gave no name for says so already.
   return twin && (link.direct || link.place !== null)
     ? `, linked ${linkedWhen(link.linkedAt, now)}`
     : "";
+}
+
+/** `placeTitle`, told from the others beside it: "#general in Bandsite", by its server or its time. */
+export const placeTitleBeside = (
+  link: ServiceLink,
+  beside: readonly ServiceLink[],
+  now = Date.now(),
+): string => `${placeTitle(link, now)}${inServer(link, beside) || linkedApart(link, beside, now)}`;
+
+/** `placeWords`, told from the others beside it. A server's name says by itself that it is Discord. */
+export function placeWordsBeside(
+  link: ServiceLink,
+  beside: readonly ServiceLink[],
+  withWorkspace = false,
+  now = Date.now(),
+): string {
+  const server = inServer(link, beside);
+  return server
+    ? `${placeName(link, now)}${server}`
+    : `${placeWords(link, withWorkspace)}${linkedApart(link, beside, now)}`;
 }
 
 /**
@@ -392,13 +424,15 @@ export function placeWords(
 
 /** What is said once a move is made. */
 export function movedWords(
-  link: Named & Pick<ServiceLinkPlace, "service" | "workspace">,
+  link: ServiceLink,
+  beside: readonly ServiceLink[],
   from: string,
   to: string,
 ): string {
   if (link.direct)
     return `Your ${SERVICE_NAMES[link.service]} messages now go to ${to}, not ${from}.`;
-  const where = placeWords(link);
+  const server = inServer(link, beside);
+  const where = server ? `${placeName(link)}${server}` : placeWords(link);
   return `${link.place === null ? capital(where) : where} now goes to ${to}, not ${from}.`;
 }
 

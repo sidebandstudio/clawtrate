@@ -32,7 +32,7 @@ import { clockTime } from "../format.ts";
 import {
   noBotsLine,
   placeTitle,
-  placeWords,
+  placeWordsBeside,
   SERVICE_NAMES,
   SERVICE_WORDS,
 } from "./service-words.ts";
@@ -442,7 +442,10 @@ export function LinkingDialog({
   const title =
     moving && confirm
       ? SERVICE_WORDS.moveTitle(
-          placeWords({ ...replaces!, place: confirm.place ?? replaces!.place }),
+          placeWordsBeside(
+            { ...replaces!, place: confirm.place ?? replaces!.place },
+            state.links.filter((each) => each.service === service),
+          ),
           from!,
           name,
         )
