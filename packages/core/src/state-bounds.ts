@@ -1239,6 +1239,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
     botId: ID,
     from: LINE_NAME,
     permissions: ENUM,
+    decides: LINE_NAME,
     rules: FLAG,
     routines: NUMBER,
   }),

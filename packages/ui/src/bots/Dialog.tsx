@@ -211,6 +211,7 @@ export function Confirm({
   onCancel,
   busy,
   fallbackFocus,
+  plain,
 }: {
   title: string;
   text: ReactNode;
@@ -220,6 +221,8 @@ export function Confirm({
   onCancel: () => void;
   busy?: boolean;
   fallbackFocus?: RefObject<HTMLElement | null>;
+  /** The action takes nothing away: its button isn't red. */
+  plain?: true;
 }) {
   return (
     <Dialog
@@ -252,7 +255,8 @@ export function Confirm({
           <button
             type="button"
             className="button"
-            data-tone="danger"
+            data-tone={plain ? undefined : "danger"}
+            data-variant={plain && "primary"}
             disabled={busy}
             onClick={onAction}
           >

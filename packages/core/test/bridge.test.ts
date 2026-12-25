@@ -111,6 +111,24 @@ describe("parseBridgeCommand", () => {
       expect(() => parseBridgeCommand(command), command.type).toThrow("unknown command");
   });
 
+  it("#2990: the yes to an agent that decides when it asks goes with the change it was given for", () => {
+    const stamp = { gatewayId: "engine", target: 1 };
+    for (const command of [
+      {
+        ...{ type: "changeBotAccount", botId: "otto", account: "kiro:kiro", provider: "kiro" },
+        ...{ model: "default", effort: null, stamp },
+      },
+      { type: "moveBot", botId: "otto", worksOn: "mini", account: "kiro:kiro", stamp },
+      { type: "undoRunsOn", botId: "otto", changeId: "c1", stamp },
+    ]) {
+      expect(parseBridgeCommand(command)).toEqual(command);
+      const yes = { ...command, withoutAsking: "kiro" };
+      expect(parseBridgeCommand(yes)).toEqual(yes);
+      for (const withoutAsking of [true, "", null, { agent: "kiro" }])
+        expect(() => parseBridgeCommand({ ...command, withoutAsking })).toThrow();
+    }
+  });
+
   it("#3348: only an explicit Allow can carry the Mac installation choice", () => {
     const command = {
       type: "resolveApproval",

@@ -3,7 +3,7 @@
 // welcome and on What your bots run on; opened, its row shows its install line to copy, and once
 // Check again finds it, it moves up into the list. Signed out, its row is listed, shows its sign-in
 // to copy, and turns Ready at once on Check again, which always looks afresh. A bot made on it in New bot starts on Kiro's own
-// model, answers, shows no Ask before changes (Kiro can't be held to it), and shows Kiro where
+// model, answers, says that Kiro decides itself about Ask before changes, and shows Kiro where
 // Claude Code and Codex show: its Runs on row and sheet, Subscriptions, and Your plan, where one line says
 // it reports no limits. With CLAWTRATE_KIRO_PICTURES set to a folder, each place is also saved
 // there as pictures: dark at 1440 wide and at phone width, and light.
@@ -171,7 +171,7 @@ test("F-757: not on the computer, Kiro's row in What your bots run on is under M
   }
 });
 
-test("F-756: a bot made on Kiro starts on its own model, answers, has no Ask before changes, and shows Kiro in Runs on, Subscriptions and Your plan", async ({
+test("F-756: a bot made on Kiro starts on its own model, answers, says Kiro decides itself when it asks, and shows Kiro in Runs on, Subscriptions and Your plan", async ({
   page,
 }) => {
   const engine = await startAcpEngine("kiro", "ready");
@@ -197,8 +197,11 @@ test("F-756: a bot made on Kiro starts on its own model, answers, has no Ask bef
     const tab = page.getByTestId("bot-settings");
     const runsOn = tab.locator('[data-bs="subscription"]');
     await expect(runsOn).toHaveAccessibleName(/^Runs on, Kiro\b/);
-    // Kiro can't be held to ask first: the setting isn't there.
+    // Kiro can't be held to ask first: a line says so in the setting's place.
     await expect(tab.getByTestId("bot-ask-first")).toHaveCount(0);
+    await expect(tab.getByTestId("bot-decides-itself")).toHaveText(
+      "Ask before changesKiro decides this itself.",
+    );
     await picture(page, "bot-settings");
     await runsOn.click();
     const sheet = page.getByTestId("runs-on");
