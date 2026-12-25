@@ -6,7 +6,8 @@
 // A routine's run offers its routine's Run now in place of Try again, as Routines' (run-now.ts).
 // On the engine, a run a named subscription's usage limit stopped is the Mac's used-up card
 // (`UsedUp`): which one is used up and until when, and Move to another of its agent's; once
-// moved, that the bot runs on it, with Try again.
+// moved, that the bot runs on it, with Try again. No fault, so a plain card, as the memory
+// receipt's, with no triangle.
 // Try again sends what the desktop's does (`turnErrorOf`): the same message as a new run, on the
 // gateway the chat was opened on, with write held, once per press; a refusal is said under it,
 // scrubbed. Raw is read from core when it opens and shown scrubbed.
@@ -445,16 +446,18 @@ export function TurnError({
       testID="turn-error"
       accessibilityRole="alert"
       style={{
-        backgroundColor: c["danger-soft"],
+        backgroundColor: used ? c["bg-inset"] : c["danger-soft"],
         borderRadius: S["radius-md"],
         padding: S["space-3"],
         gap: S["space-2"],
       }}
     >
       <View style={{ flexDirection: "row", alignItems: "flex-start", gap: S["space-2"] }}>
-        <View style={{ paddingTop: 3 }}>
-          <WarnIcon color={c.danger} />
-        </View>
+        {!used && (
+          <View style={{ paddingTop: 3 }}>
+            <WarnIcon color={c.danger} />
+          </View>
+        )}
         <Txt testID="turn-error-title" weight="medium" style={{ flex: 1 }}>
           {title}
         </Txt>

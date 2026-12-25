@@ -18,6 +18,7 @@ import { fromSnapshot } from "../../../packages/engine-client/src/fold/record.ts
 import { transcriptOf } from "../../../packages/engine-client/src/fold/transcript.ts";
 import { writeView } from "../../../packages/ui/src/actions/view-state.ts";
 import { RUNS_ON_WORDS, untilWords } from "../../../packages/ui/src/bots/runs-on-words.ts";
+import { WarnIcon } from "../src/components/icons.tsx";
 import { TurnError } from "../src/components/RunEnd.tsx";
 import { endingRows, type TurnErrorRow } from "../src/presentation/endings.ts";
 import { chatRows } from "../src/transcript.ts";
@@ -501,6 +502,32 @@ describe("#5258: the used-up card, on iPhone", () => {
     expect(textOf("turn-error-title")).toBe(RUNS_ON_WORDS.nowRunsOn("Ada", OWN));
     expect(drawnIds()).toContain("turn-error-retry");
     expect(drawnIds()).not.toContain("turn-error-move");
+  });
+
+  it("#5258: the used-up card is a plain card, with no triangle and no red, before and after Move; a run that names no subscription keeps the failed turn's card", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(NOW);
+    const { c } = themeFor("dark");
+    const look = () => ({
+      fill: view!.root.find(
+        (node) => typeof node.type === "string" && node.props.testID === "turn-error",
+      ).props.style.backgroundColor as string,
+      triangles: view!.root.findAllByType(WarnIcon).length,
+    });
+    const { press, update } = await drawn(
+      true,
+      undefined,
+      limited("work"),
+      subscriptions({ until: UNTIL }),
+    );
+    expect(look()).toEqual({ fill: c["bg-inset"], triangles: 0 });
+    await press("turn-error-move");
+    await update(subscriptions({ until: UNTIL }, "claude"));
+    expect(look()).toEqual({ fill: c["bg-inset"], triangles: 0 });
+    await act(async () => view?.unmount());
+
+    await drawn(true, undefined, limited(undefined), subscriptions({ until: UNTIL }));
+    expect(look()).toEqual({ fill: c["danger-soft"], triangles: 1 });
   });
 
   it("#5258: a run that names no subscription keeps the turn's limit line and its reset time, with no move; a named one the card no longer takes says no reset time", async () => {
