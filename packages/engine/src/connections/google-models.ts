@@ -20,6 +20,10 @@ import { AGENT_NAMES, isKnown, type ShellBot } from "../wire/frames.ts";
 /** What a bot has read of a Google account, in the order the words name it. */
 const READS = ["mail", "calendar"] as const;
 export type GoogleRead = (typeof READS)[number];
+export const isGoogleReads = (value: unknown): value is GoogleRead[] =>
+  Array.isArray(value) &&
+  value.every((each) => READS.includes(each)) &&
+  new Set(value).size === value.length;
 
 export const googleReadKey = (botId: string): string => `google-read:${botId}`;
 

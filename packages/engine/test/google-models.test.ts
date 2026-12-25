@@ -2,6 +2,7 @@
 // one, and where that holds, at the engine's own doors. The agents are scripted and Google is a
 // stand-in; what must not reach a program is looked for in what the scripted agent was given.
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   ScriptedAgent,
@@ -22,7 +23,9 @@ import {
 } from "../src/agents/models.ts";
 import { createAgentWork } from "../src/agents/setup.ts";
 import { botEffectHandlers } from "../src/bots/work.ts";
+import { addReferenceFile } from "../src/bots/references.ts";
 import { googleAccounts } from "../src/connections/accounts.ts";
+import { isGoogleReads } from "../src/connections/google-models.ts";
 import {
   createNamer,
   createTurnRunner,
@@ -30,6 +33,7 @@ import {
   Live,
   type BotSetup,
 } from "../src/index.ts";
+import { MOVE_CHANGED } from "../src/move.ts";
 import { googleTools } from "../src/tools/google.ts";
 import { ToolRefusal, type ToolContext } from "../src/tools/tool.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
@@ -412,21 +416,44 @@ describe("a bot moved from another computer", () => {
           if (body.part === "bot") sent = body.bot as Payload;
         },
       );
-      // An older home sees this one field more, and only of a bot that has read.
       expect("googleRead" in sent).toBe(read);
       expect(record.view((state) => state.googleReads(botId))).toEqual(read ? ["calendar"] : []);
     }
   });
 
-  it("#5570: from an older engine, which sends no mark, lands as ever", async () => {
-    const from = await otherComputer();
-    from.record.countCalendarRead("one", from.botId);
-    const record = testRecord(undefined, { newId: randomUUID });
-    const { botId } = await moveTo({ record, botsRoot: tempDir("home-") }, from, "Mac", (body) => {
-      if (body.part === "bot") delete (body.bot as Payload).googleRead;
-    });
-    expect(record.view((state) => state.googleReads(botId))).toEqual([]);
-    expect(record.view((state) => state.bot(botId))).toMatchObject({ name: "Fern" });
+  it.each([
+    ["settings", "bot", ["bot"]],
+    ["files", "file", ["bot", "file"]],
+    ["given files", "reference", ["bot", "file", "reference"]],
+    ["first chat", "messages", ["bot", "file", "reference", "messages"]],
+  ])(
+    "#5510: that reads an account once its %s went stays, sends nothing it has written since, and brings its mark the next time",
+    async (_, once, went) => {
+      const from = await otherComputer();
+      const folder = join(from.botsRoot, from.botId);
+      const { hash, size } = addReferenceFile(folder, "rota.md", "Noor rows on Monday.", []);
+      from.record.giveReference(from.botId, "rota.md", 1, hash, size, []);
+      for (const title of ["Tides", "Rota"]) from.say(from.chat(title));
+      const record = testRecord(undefined, { newId: randomUUID });
+      const botsRoot = tempDir("home-");
+      const parts: unknown[] = [];
+      const moving = moveTo({ record, botsRoot }, from, "Mac", ({ part }) => {
+        if (parts.at(-1) !== part) parts.push(part);
+        if (part === once) from.record.countCalendarRead("one", from.botId);
+      });
+      await expect(moving).rejects.toThrow(MOVE_CHANGED);
+      expect(parts).toEqual(went);
+      const { botId } = await moveTo({ record, botsRoot, working: true }, from, "Mac");
+      expect(record.view((state) => state.googleReads(botId))).toEqual(["calendar"]);
+    },
+  );
+
+  it("#5510: lands only with what can be read of an account, each named once", () => {
+    for (const reads of [[], ["mail"], ["mail", "calendar"]])
+      expect(isGoogleReads(reads)).toBe(true);
+    for (const reads of ["mail", ["photos"], ["mail", "mail"], [["mail"]], null]) {
+      expect(isGoogleReads(reads)).toBe(false);
+    }
   });
 });
 
