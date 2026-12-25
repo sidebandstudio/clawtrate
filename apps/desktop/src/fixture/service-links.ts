@@ -40,9 +40,10 @@
 //              nothing more, as an engine does today
 //   rooms      as answers, with a channel in each instead of Discord's messages, with no name given
 //   elsewhere  offered, and the person linking Slack on another device: nothing of it comes here
-// `servicesay=` says how it answers: `refuse`, every command is refused; `wait`, Slack stays open in
-// the browser; `late`, a place's time runs out just before it is confirmed; `not`, linking it ends
-// with nothing linked. `clawtrateServices(step)` in the page has it take the next step: the person
+// `servicesay=` says how it answers: `refuse`, every command is refused; `wait`, the service stays
+// open in the browser when a channel is linked, and Slack also at a first link; `late`, a place's
+// time runs out just before it is confirmed; `not`, linking it ends with nothing linked.
+// `clawtrateServices(step)` in the page has it take the next step: the person
 // comes `back` from Slack, or `mentioned` Clawtrate in a channel there, which in Discord is its
 // command used in #rota; the wait `expired`, was `refused` or needs the `admin`; a link was `made`
 // on another device; or, from now on, it does `answer` or `refuse`.
