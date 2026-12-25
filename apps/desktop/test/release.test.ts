@@ -99,6 +99,38 @@ describe("signing", () => {
     }
   });
 
+  it("#308: a Windows build to be signed after packaging says so in a setting, and only in its one value", () => {
+    const later = { CLAWTRATE_WINDOWS_SIGNING: "after-packaging" };
+    expect(signingPlan(later)).toEqual({
+      mac: "ad-hoc",
+      notarize: null,
+      windows: "after-packaging",
+    });
+    expect(signingProblems(later, "win")).toEqual([]);
+    expect(signingSummary(signingPlan(later), "win")).toBe(
+      "Signing plan: the Windows files will be signed after packaging, by a later job (CLAWTRATE_WINDOWS_SIGNING).",
+    );
+    // A blank or unknown value stops the build and names the variable, never its value.
+    for (const value of ["", " ", "after packaging", "After-Packaging", "true", "1", "unsigned"]) {
+      const env = { CLAWTRATE_WINDOWS_SIGNING: value };
+      expect(signingProblems(env, "win")).toEqual([
+        "CLAWTRATE_WINDOWS_SIGNING must be after-packaging or unset",
+      ]);
+      expect(() => signingPlan(env)).toThrow(
+        "CLAWTRATE_WINDOWS_SIGNING must be after-packaging or unset.",
+      );
+      expect(() => updateDefines(env, new Date())).toThrow(
+        "CLAWTRATE_WINDOWS_SIGNING must be after-packaging or unset.",
+      );
+    }
+    // A certificate as well would sign twice; the build stops before it starts.
+    expect(
+      signingProblems({ ...later, WIN_CSC_LINK: "x", WIN_CSC_KEY_PASSWORD: "y" }, "win"),
+    ).toEqual(["CLAWTRATE_WINDOWS_SIGNING set with a certificate in WIN_CSC_LINK or CSC_LINK"]);
+    // It changes nothing for the Mac.
+    expect(signingProblems(later, "mac")).toEqual([]);
+  });
+
   it("takes a certificate and its password together, read as electron-builder reads them, on each system", () => {
     // A certificate alone, or a password alone, never becomes a silent unsigned or passwordless build.
     expect(signingProblems({ CSC_LINK: "x" }, "mac")).toEqual([
@@ -284,6 +316,10 @@ describe("the constants the build writes for the update engine", () => {
     expect(updateDefines({ WIN_CSC_LINK: "fixture" }, now).__CLAWTRATE_SIGNED_WINDOWS__).toBe(
       "true",
     );
+    expect(updateDefines({ CLAWTRATE_WINDOWS_SIGNING: "after-packaging" }, now)).toMatchObject({
+      __CLAWTRATE_SIGNED_WINDOWS__: "true",
+      __CLAWTRATE_SIGNED_MAC__: "false",
+    });
     expect(updateDefines({ CSC_NAME: "fixture" }, now).__CLAWTRATE_SIGNED_MAC__).toBe("true");
   });
 

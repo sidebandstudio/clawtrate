@@ -10,7 +10,7 @@ export type NotarizeWith = "api-key" | "apple-id" | "keychain-profile";
 export interface SigningPlan {
   readonly mac: "developer-id" | "ad-hoc";
   readonly notarize: NotarizeWith | null;
-  readonly windows: "certificate" | "unsigned";
+  readonly windows: "certificate" | "after-packaging" | "unsigned";
 }
 
 const set = (env: Env, name: string) => Boolean(env[name]?.trim());
@@ -66,9 +66,34 @@ export function macSigningRequested(env: Env): boolean {
 export const linkTeam = (env: Env): string | null =>
   (macSigningRequested(env) && env.CLAWTRATE_ENGINE_TEAM_ID?.trim()) || null;
 
-/** Windows signing is on when a certificate is given: WIN_CSC_LINK, or else CSC_LINK. */
+/**
+ * The build setting that says a job after packaging signs this Windows build, as Azure
+ * Artifact Signing does, so electron-builder is given no certificate. Its one value is
+ * `after-packaging`.
+ */
+export const SIGN_AFTER_PACKAGING = "CLAWTRATE_WINDOWS_SIGNING";
+
+/** What is wrong with the setting's value, or null when it is unset or `after-packaging`. */
+function afterPackagingProblem(env: Env): string | null {
+  const value = env[SIGN_AFTER_PACKAGING];
+  return value === undefined || value === "after-packaging"
+    ? null
+    : `${SIGN_AFTER_PACKAGING} must be after-packaging or unset`;
+}
+
+/** Whether the build says it is signed after packaging. Any other value set throws, naming the variable. */
+function signedAfterPackaging(env: Env): boolean {
+  const problem = afterPackagingProblem(env);
+  if (problem) throw new Error(`${problem}.`);
+  return env[SIGN_AFTER_PACKAGING] !== undefined;
+}
+
+/**
+ * A Windows build is signed when a certificate is given, WIN_CSC_LINK or else CSC_LINK,
+ * or when CLAWTRATE_WINDOWS_SIGNING says a later job signs it.
+ */
 export function windowsSigningRequested(env: Env): boolean {
-  return certificate(env, "win") !== null;
+  return certificate(env, "win") !== null || signedAfterPackaging(env);
 }
 
 /**
@@ -122,7 +147,13 @@ export function notarizeWith(env: Env): NotarizeWith | null {
 /** What a partial or inconsistent set of variables lacks, by name; empty when it is consistent. */
 export function signingProblems(env: Env, target: "mac" | "win"): string[] {
   const problems = certificateProblems(env, target);
-  if (target === "win") return problems;
+  if (target === "win") {
+    const setting = afterPackagingProblem(env);
+    if (setting) problems.push(setting);
+    else if (env[SIGN_AFTER_PACKAGING] !== undefined && certificate(env, "win"))
+      problems.push(`${SIGN_AFTER_PACKAGING} set with a certificate in WIN_CSC_LINK or CSC_LINK`);
+    return problems;
+  }
   // electron-builder takes any non-empty value, spaces included (macCodeSign.js
   // for CSC_NAME, MacTargetHelper.getNotarizeOptions for the APPLE_* variables),
   // where this file would not: a blank one is refused here, so both choose alike.
@@ -150,15 +181,22 @@ export function signingPlan(env: Env): SigningPlan {
   return {
     mac: mac ? "developer-id" : "ad-hoc",
     notarize: mac ? notarizeWith(env) : null,
-    windows: windowsSigningRequested(env) ? "certificate" : "unsigned",
+    windows:
+      certificate(env, "win") !== null
+        ? "certificate"
+        : signedAfterPackaging(env)
+          ? "after-packaging"
+          : "unsigned",
   };
 }
 
 /** The one line a build prints, before building, about the signing it plans. */
 export function signingSummary(plan: SigningPlan, target: "mac" | "win"): string {
   if (target === "win") {
-    return plan.windows === "certificate"
-      ? "Signing plan: the Windows installer will be signed with the certificate WIN_CSC_LINK or CSC_LINK names."
+    if (plan.windows === "certificate")
+      return "Signing plan: the Windows installer will be signed with the certificate WIN_CSC_LINK or CSC_LINK names.";
+    return plan.windows === "after-packaging"
+      ? "Signing plan: the Windows files will be signed after packaging, by a later job (CLAWTRATE_WINDOWS_SIGNING)."
       : "Signing plan: none. The Windows installer will be unsigned.";
   }
   if (plan.mac === "ad-hoc")
