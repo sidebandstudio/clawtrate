@@ -1,0 +1,42 @@
+name: Update from Downloads
+
+# A one-time look: whether a released Clawtrate that was never moved out of Downloads updates itself.
+on:
+  push:
+    branches: ["ci-try/downloads-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        where: [downloads, applications]
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 26 }
+      - run: pnpm install --filter . --frozen-lockfile
+      - run: node .github/scripts/test-keychain.ts
+      - run: |
+          mkdir -p ~/Downloads
+          curl -fsSL -o ~/Downloads/Clawtrate-0.2.243-mac-arm64.zip https://github.com/sidebandstudio/clawtrate/releases/download/v0.2.243/Clawtrate-0.2.243-mac-arm64.zip
+      - run: node e2e-packaged/try-downloads.mjs ${{ matrix.where }} "$RUNNER_TEMP/look"
+        env: { ELECTRON_SKIP_BINARY_DOWNLOAD: "1" }
+      - if: always()
+        run: |
+          log show --last 40m --info --style compact --predicate 'process == "ShipIt" OR (process BEGINSWITH "Clawtrate" AND (eventMessage CONTAINS[c] "update" OR eventMessage CONTAINS[c] "ShipIt" OR eventMessage CONTAINS[c] "read-only")) OR (process == "syspolicyd" AND eventMessage CONTAINS[c] "transloc")' > "$RUNNER_TEMP/look/system-log.txt" 2>&1 || true
+          cp ~/Library/Caches/dev.clawtrate.desktop.ShipIt/ShipIt_std*.log "$RUNNER_TEMP/look/" 2>/dev/null || true
+          mount | grep -i transloc > "$RUNNER_TEMP/look/mounts.txt" || true
+          ls -la "$HOME/Library/Application Support/Clawtrate" ~/Library/Logs/Clawtrate > "$RUNNER_TEMP/look/data.txt" 2>&1 || true
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: look-${{ matrix.where }}
+          path: ${{ runner.temp }}/look/
+          retention-days: 3
