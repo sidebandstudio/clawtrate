@@ -14,7 +14,7 @@ import {
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { arrange } from "../src/arrangement.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
@@ -524,6 +524,22 @@ describe("what the chat reads", () => {
     engine.has = [card({ stands: "posted" })];
     await change({ task: task(undefined) });
     expect(now()).toEqual(["posted"]);
+  });
+
+  it("#5533: a reply posted before the task list told that it waits says so by itself", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { change, engine, now, sent } = await chat([card()]);
+    // The list goes from nothing that waits to nothing that waits.
+    await change({ task: task(undefined) });
+    expect(now()).toEqual(["post"]);
+    engine.has = [card({ stands: "posted" })];
+    await act(() => vi.advanceTimersByTimeAsync(3_000).then(() => {}));
+    expect(now()).toEqual(["posted"]);
+    // Settled, so nothing is read any more.
+    const reads = sent.length;
+    await act(() => vi.advanceTimersByTimeAsync(60_000).then(() => {}));
+    expect(sent).toHaveLength(reads);
   });
 
   it("#4187: the cards stay through a lost connection and are read again after it", async () => {
