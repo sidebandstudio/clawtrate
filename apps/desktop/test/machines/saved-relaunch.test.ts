@@ -1010,6 +1010,69 @@ describe("the app started again on a machine it was using", () => {
     await until(again.client.store, (state) => state.connection.saved === undefined);
   });
 
+  it("#3990: forgets the place of a task gone from the engine's list, never of one still listed, an archived one a window shows, or one missing only from the saved view's part of it", async () => {
+    const local = await thisMac();
+    const box = await engineBox();
+    await seedBox(box.owner);
+    const fake = boxTransport(box);
+    const kept = profile();
+    // The reading places a host keeps, as it hands them to its views.
+    let places: ReadonlyMap<string, unknown> = new Map();
+    const watched = (): SavedViews => {
+      const views = savedViews(kept.views, kept.box, { writeMs: 5 });
+      return {
+        ...views,
+        keep: (pairing, state, selected, held, opened) => {
+          places = held!;
+          views.keep(pairing, state, selected, held, opened);
+        },
+      };
+    };
+    const first = await host(local, kept, fake.transport, undefined, kept.box, watched());
+    first.add("box");
+    await until(first.client.store, (state) => state.connection.machine?.run?.status === "done");
+    const stays = await chatIn(first);
+    const window = first.session({});
+    const botId = first.client.state.bots.find((bot) => bot.name === "Ada")!.id;
+    const { key: gone } = await window.apply({ type: "newTask", botId, label: null });
+    const { key: archived } = await window.apply({ type: "newTask", botId, label: null });
+    const listed = (state: ClawtrateState, key: string) =>
+      Object.values(state.tasksByBot).some((tasks) => tasks.some((task) => task.key === key));
+    await until(first.client.store, (state) => listed(state, gone) && listed(state, archived));
+    for (const key of [stays, gone, archived])
+      await window.apply({ type: "keepPlace", key, item: null, offset: 0 });
+    expect([...places.keys()].sort()).toEqual([stays, gone, archived].sort());
+    // The archived chat stays open in the window; the deleted one is open in none.
+    await window.apply({ type: "openSession", key: archived });
+    const { gatewayId, target } = first.client.state.connection;
+    const stamp = { gatewayId, target };
+    await window.apply({ type: "archiveTask", key: archived, stop: false, stamp });
+    await window.apply({ type: "deleteTask", key: gone, stamp });
+    await until(first.client.store, (state) => !listed(state, gone) && !listed(state, archived));
+    expect([...places.keys()].sort()).toEqual([stays, archived].sort());
+    await window.apply({ type: "openSession", key: stays });
+    await first.close();
+
+    // Started again with the engine's list held back: the place the saved view restores stays.
+    places = new Map();
+    const bots = Promise.withResolvers<void>();
+    onTestFinished(() => bots.resolve());
+    const again = await host(
+      local,
+      kept,
+      fake.transport,
+      staggered({ bots: bots.promise }),
+      kept.box,
+      watched(),
+    );
+    await until(again.client.store, (state) => state.connection.status === "connected");
+    await expect.poll(() => [...places.keys()]).toEqual([stays]);
+    expect(again.client.state.connection.saved).toBeDefined();
+    bots.resolve();
+    await until(again.client.store, (state) => state.discovery.tasksRead !== null);
+    expect([...places.keys()]).toEqual([stays]);
+  });
+
   it("F-150 never keeps this Mac's or another computer's view as a computer paired meanwhile", async () => {
     const local = await thisMac();
     await seedHere(local, "Mia");
