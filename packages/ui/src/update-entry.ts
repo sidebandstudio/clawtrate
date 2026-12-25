@@ -111,9 +111,10 @@ export function updateEntry(
     case "handoff-failed":
       return entry("install-failed", "Couldn't install", "warn", "warn");
     case "failed":
+      // A failed check looks again by itself, so nothing needs the person: no amber (standard, 13).
       return state.stage === "download"
         ? entry("download-failed", "Download failed", "warn", "warn")
-        : entry("check-failed", "Couldn't check", "warn", "warn");
+        : entry("check-failed", "Couldn't check", "warn");
     default:
       return null;
   }

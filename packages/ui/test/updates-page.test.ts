@@ -50,7 +50,7 @@ describe("Settings › Updates, Your computers", () => {
   it("#5519: a check nobody asked for that couldn't look says Couldn't check, not that an update failed", () => {
     expect(engineState(at({ phase: "failed", reason: "no-feed" }), true, false)).toEqual({
       words: "Couldn't check",
-      tone: "warn",
+      tone: "off",
     });
     expect(words({ phase: "failed", reason: "not-supported" })).toBe("Couldn't check");
     expect(words({ phase: "failed", reason: "not-supported", asked: true })).toBe(

@@ -58,7 +58,7 @@ describe("F-524: the update button", () => {
       ["Installs on quit", "updates", "plain", "Installs on quit: Clawtrate 1.1.0. Open Updates"],
       ["Update unconfirmed", "updates", "warn", "Update unconfirmed. Open Updates"],
       ["Couldn't install", "updates", "warn", "Couldn't install. Open Updates"],
-      ["Couldn't check", "updates", "warn", "Couldn't check. Open Updates"],
+      ["Couldn't check", "updates", "plain", "Couldn't check. Open Updates"],
       ["Download failed", "updates", "warn", "Download failed. Open Updates"],
     ]);
   });

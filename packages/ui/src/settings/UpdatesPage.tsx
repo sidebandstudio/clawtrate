@@ -80,8 +80,9 @@ export function engineState(
       return { words: W.failed, tone: "danger" };
     case "failed":
       if (update.asked === true) return { words: W.failed, tone: "danger" };
-      // A check nobody asked for changed nothing: it couldn't look, as the card under the row says.
-      if (!NO_ANSWER.includes(update.reason)) return { words: W.checkFailed, tone: "warn" };
+      // A check nobody asked for changed nothing: it couldn't look, as the card under the row says,
+      // and looks again by itself, so nothing needs the person.
+      if (!NO_ANSWER.includes(update.reason)) return { words: W.checkFailed, tone: "off" };
   }
   if (state.connection.status !== "connected")
     return unreached ? { words: W.unreachable, tone: "off" } : null;
