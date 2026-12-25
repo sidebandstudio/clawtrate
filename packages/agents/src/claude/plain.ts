@@ -10,8 +10,10 @@
 
 import { lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { folderInstructions, givenRules, rulesTogether, type GivenRules } from "./given.ts";
 
 /** What `.claude` may hold: words for the bot, and what Claude Code writes there and doesn't load. */
 const PLAIN_ENTRIES: ReadonlySet<string> = new Set([
@@ -46,7 +48,7 @@ const SKILL_FIELDS: ReadonlySet<string> = new Set([
 const RULE_FIELDS: ReadonlySet<string> = new Set(["paths"]);
 /** The most of a text that is read for its header, and the most entries one look takes. */
 const TEXT_MAX_BYTES = 1024 * 1024;
-const ENTRIES_MAX = 2000;
+const ENTRIES_MAX = 10_000;
 
 /** The entry at `path` itself, no link followed; undefined when there is none. */
 const entryAt = async (path: string) =>
@@ -266,114 +268,29 @@ const HELD_HELPER_FIELDS: ReadonlySet<string> = new Set([
   "permissionMode",
   "hooks",
 ]);
-/** The other names Claude Code gives settings and a helper's fields: only these are ever told to the person. */
-export const TOLD_SETTINGS: ReadonlySet<string> = new Set([
-  "agent",
-  "alwaysThinkingEnabled",
-  "apiKeyHelper",
-  "autoMemoryDirectory",
-  "autoMemoryEnabled",
-  "autoMode",
-  "autoUpdatesChannel",
-  "availableModels",
-  "awsAuthRefresh",
-  "awsCredentialExport",
-  "claudeMdExcludes",
-  "companyAnnouncements",
-  "defaultShell",
-  "disableAutoMode",
-  "effort",
-  "enabledPlugins",
-  "env",
-  "extraKnownMarketplaces",
-  "fallbackModel",
-  "fastMode",
-  "fileSuggestion",
-  "forceLoginMethod",
-  "forceLoginOrgUUID",
-  "gcpAuthRefresh",
-  "includeGitInstructions",
-  "isolation",
-  "maxTurns",
-  "mcpServers",
-  "memory",
-  "modelOverrides",
-  "otelHeadersHelper",
-  "plansDirectory",
-  "pluginConfigs",
-  "processWrapper",
-  "proxyAuthHelper",
-  "respectGitignore",
-  "sandbox",
-  "showThinkingSummaries",
-  "skillOverrides",
-  "skills",
-  "skipAutoPermissionPrompt",
-  "skipDangerousModePermissionPrompt",
-  "skipWebFetchPreflight",
-  "spinnerTipsEnabled",
-  "spinnerTipsOverride",
-  "spinnerVerbs",
-  "subagentStatusLine",
-  "teammateMode",
-  "worktree",
-]);
+/** The settings files of a folder, by what Claude Code calls their source. */
+const SETTINGS_FILES = {
+  project: ".claude/settings.json",
+  local: ".claude/settings.local.json",
+} as const;
+type Source = keyof typeof SETTINGS_FILES;
+type SettingsPlace = (typeof SETTINGS_FILES)[Source];
 
-/** The places of a folder's settings, as the person is told them. */
-export const SETTINGS_PLACES = [
-  ".claude/settings.json",
-  ".claude/settings.local.json",
-  ".claude/agents",
-  ".claude/skills",
-  ".mcp.json",
-] as const;
-export type SettingsPlace = (typeof SETTINGS_PLACES)[number];
-
-/** Why a folder's settings keep a bot that asks before changes from running. */
-export type SettingsRefusal =
-  /** The look took too long, or which folders it takes in can't be told. */
-  | "unchecked"
-  | {
-      readonly place: SettingsPlace;
-      /** `unread`: it can't be read for certain. Otherwise how many settings aren't allowed. */
-      readonly count: number | "unread";
-      /** Those of them in `TOLD_SETTINGS`. */
-      readonly names: readonly string[];
-    };
+/**
+ * Why a bot that asks before changes can't work in its folder: this settings file can't be read for
+ * certain, so what it forbids isn't known, or the folder can't be looked at (`unchecked`).
+ */
+export type SettingsRefusal = SettingsPlace | "unchecked";
 
 /** The sentence for it, `whose` being the bot's name. */
-export function settingsRefusalText(whose: string, refusal: SettingsRefusal): string {
-  const folder = `${whose[0]!.toUpperCase()}${whose.slice(1)}'s folder`;
-  if (refusal === "unchecked")
-    return `${folder} can't be checked right now. Try again, or turn off Ask before changes.`;
-  const { place, count, names } = refusal;
-  if (count === "unread")
-    return `A settings file in ${whose}'s folder can't be read (${place}). Fix or remove it, then try again.`;
-  const [first, second] = names;
-  const shown = names.slice(0, 2);
-  const more = count - shown.length;
-  const list =
-    first === undefined
-      ? ""
-      : more > 0
-        ? `${shown.join(", ")} and ${more} more `
-        : `${second === undefined ? first : `${first} and ${second}`} `;
-  return count === 1
-    ? `${folder} has a setting that Ask before changes doesn't allow (${list}in ${place}). Take it out, or turn off Ask before changes.`
-    : `${folder} has settings that Ask before changes doesn't allow (${list}in ${place}). Take them out, or turn off Ask before changes.`;
-}
+export const settingsRefusalText = (whose: string, refusal: SettingsRefusal): string =>
+  refusal === "unchecked"
+    ? `${whose[0]!.toUpperCase()}${whose.slice(1)}'s folder can't be checked right now. Try again, or turn off Ask before changes.`
+    : `A settings file in ${whose}'s folder can't be read (${refusal}). Fix or remove it, then try again.`;
 
 /** The refusal another computer's engine sent, checked again: undefined for what is none. */
-export function settingsRefusalOf(given: unknown): SettingsRefusal | undefined {
-  if (given === "unchecked") return given;
-  const { place, count, names } = (given ?? {}) as Record<string, unknown>;
-  const known = SETTINGS_PLACES.find((each) => each === place);
-  const counts = count === "unread" || (Number.isSafeInteger(count) && (count as number) > 0);
-  if (known === undefined || !counts || !Array.isArray(names)) return undefined;
-  const told = [...new Set(names)].filter((name) => TOLD_SETTINGS.has(name));
-  const most = count === "unread" ? 0 : (count as number);
-  return { place: known, count: count as number | "unread", names: told.slice(0, most) };
-}
+export const settingsRefusalOf = (given: unknown): SettingsRefusal | undefined =>
+  (["unchecked", ...Object.values(SETTINGS_FILES)] as const).find((each) => each === given);
 
 /** The bot asks before changes, and its folder's settings can't be held to the person's answers. */
 export class FolderSettingsError extends Error {
@@ -386,21 +303,22 @@ export class FolderSettingsError extends Error {
   }
 }
 
-/** Throws for the settings `names` that aren't on the list `held`. */
-function onlyHeld(names: readonly string[], held: ReadonlySet<string>, place: SettingsPlace) {
-  const other = [...new Set(names)].filter((name) => !held.has(name));
-  if (other.length === 0) return;
-  const told = other.filter((name) => TOLD_SETTINGS.has(name));
-  throw new FolderSettingsError({ place, count: other.length, names: told });
-}
-
-/** What `read` finds at `place`; anything it throws means that the place can't be read. */
-async function readAt<T>(place: SettingsPlace, read: () => Promise<T>): Promise<T> {
+/** What `read` finds in a settings file; anything it throws means that the file can't be read. */
+async function readAt<T>(place: SettingsPlace, read: () => T | Promise<T>): Promise<T> {
   try {
     return await read();
+  } catch {
+    throw new FolderSettingsError(place);
+  }
+}
+
+/** Whether `look` finds only what can be held to the person's answers; not what it can't read. */
+async function isHeld(look: () => Promise<boolean>): Promise<boolean> {
+  try {
+    return await look();
   } catch (error) {
     if (error instanceof FolderSettingsError) throw error;
-    throw new FolderSettingsError({ place, count: "unread", names: [] });
+    return false;
   }
 }
 
@@ -415,14 +333,6 @@ async function membersAt(path: string): Promise<Record<string, unknown> | undefi
   return given as Record<string, unknown>;
 }
 
-/** The names of the fields in a text's header; throws for one whose names can't be told. */
-function headerNames(text: string): string[] {
-  const names: string[] = [];
-  const any = { has: (name: string) => (names.push(name), true) } as unknown as ReadonlySet<string>;
-  if (headerNamesOnly(text, any) !== true) throw new Error("no header");
-  return names;
-}
-
 /** What `path` leads to, and nothing for a link that leads nowhere. */
 const ledTo = async (path: string) =>
   stat(path).catch((error: NodeJS.ErrnoException) => {
@@ -430,38 +340,91 @@ const ledTo = async (path: string) =>
     throw error;
   });
 
-/** The names in the folder `path`, none when it isn't there; throws past what one look takes. */
-async function namesAt(path: string, left: { entries: number }): Promise<string[]> {
+/** What one look at a folder's settings has left to take. */
+interface Left {
+  entries: number;
+}
+
+/** The names in the folder `path`, none when it isn't there; `unchecked` past what one look takes. */
+async function namesAt(path: string, left: Left): Promise<string[]> {
   if ((await ledTo(path)) === undefined) return [];
   const names = await readdir(path);
   left.entries -= names.length;
-  if (left.entries < 0) throw new Error("too many entries for one look");
+  if (left.entries < 0) throw new FolderSettingsError("unchecked");
   return names;
 }
 
-/** Holds each helper's file in and below the folder `path` to `HELD_HELPER_FIELDS`. */
-async function helpersAreHeld(path: string, left: { entries: number }): Promise<void> {
+/** Whether each helper's file in and below the folder `path` names only `HELD_HELPER_FIELDS`. */
+async function helpersAreHeld(path: string, left: Left): Promise<boolean> {
   for (const name of await namesAt(path, left)) {
     const at = join(path, name);
     const entry = await ledTo(at);
-    if (entry?.isDirectory()) await helpersAreHeld(at, left);
-    else if (entry !== undefined && /\.md$/iu.test(name)) {
-      if (!entry.isFile() || entry.size > TEXT_MAX_BYTES) throw new Error("no text");
-      onlyHeld(headerNames(await readFile(at, "utf8")), HELD_HELPER_FIELDS, ".claude/agents");
+    if (entry?.isDirectory()) {
+      if (!(await helpersAreHeld(at, left))) return false;
+    } else if (entry !== undefined && /\.md$/iu.test(name)) {
+      if (!entry.isFile() || entry.size > TEXT_MAX_BYTES) return false;
+      if (headerNamesOnly(await readFile(at, "utf8"), HELD_HELPER_FIELDS) !== true) return false;
     }
   }
+  return true;
 }
 
-/** Throws for a skill that is a plugin: it can bring what no list here holds. */
-async function noPlugins(path: string, left: { entries: number }): Promise<void> {
+/** Whether no skill in the folder `path` is a plugin: one can bring what no list here holds. */
+async function noPlugins(path: string, left: Left): Promise<boolean> {
   const isPlugins = (name: string) => /^\.claude/iu.test(name);
   const names = await namesAt(path, left);
-  let found = names.some(isPlugins);
+  if (names.some(isPlugins)) return false;
   for (const name of names) {
     const at = join(path, name);
-    if ((await ledTo(at))?.isDirectory()) found ||= (await namesAt(at, left)).some(isPlugins);
+    if ((await ledTo(at))?.isDirectory() && (await namesAt(at, left)).some(isPlugins)) return false;
   }
-  if (found) throw new FolderSettingsError({ place: ".claude/skills", count: 1, names: [] });
+  return true;
+}
+
+/** What a folder given as a plugin brings besides its `SKILL.md`, and Claude Code would take up. */
+const PLUGIN_PARTS: ReadonlySet<string> = new Set([
+  ".mcp.json",
+  ".lsp.json",
+  "settings.json",
+  "hooks",
+  "skills",
+  "bin",
+  "monitors",
+  "workflows",
+  "output-styles",
+  "themes",
+]);
+
+/** A skill of the folder's, given to Claude Code as a plugin that holds it alone. */
+export interface GivenSkill {
+  readonly path: string;
+  /** Claude Code's names for it: by its folder's, and by its header's when that is another. */
+  readonly names: readonly string[];
+}
+
+/** The skills in the folder `path` that can be given so, and the places of those that can't. */
+async function skillsToGive(path: string, left: Left) {
+  const given: GivenSkill[] = [];
+  const not: string[] = [];
+  for (const name of (await namesAt(path, left)).toSorted()) {
+    const at = join(path, name);
+    if (name.startsWith(".") || !(await ledTo(at))?.isDirectory()) continue;
+    const parts = (await namesAt(at, left)).map((part) => part.toLowerCase());
+    if (!parts.includes("skill.md")) continue;
+    const alone =
+      !parts.some((part) => part.startsWith(".claude") || PLUGIN_PARTS.has(part)) &&
+      (await isHeld(() => helpersAreHeld(join(at, "agents"), left)));
+    if (!alone) {
+      not.push(at);
+      continue;
+    }
+    const text = await readFile(join(at, "SKILL.md"), "utf8").catch(() => "");
+    const header =
+      /^\uFEFF?---[ \t]*\r?\n[\s\S]*?^name:[ \t]*["']?([\p{L}\p{N}_. -]+?)["']?[ \t]*\r?$/mu;
+    const called = header.exec(text.split(/\r?\n---[ \t]*(?:\r?\n|$)/u, 1)[0]!)?.[1] ?? name;
+    given.push({ path: at, names: [...new Set([`${name}:${name}`, `${name}:${called}`])] });
+  }
+  return { given, not };
 }
 
 /** The names of the tool servers a `.mcp.json` brings. */
@@ -496,40 +459,157 @@ async function foldersOf(folder: string, homes: readonly string[]): Promise<Set<
   return found;
 }
 
+/** How Claude Code is started in a bot's folder that isn't plain, so the person's answers count. */
+export interface FolderSetup {
+  /** The names of the tool servers the folder brings, which stay off. */
+  readonly servers: readonly string[];
+  /** The sources of settings it is started without: something in them can't be held to an answer. */
+  readonly without: readonly Source[];
+  /** What it is given of them instead: the rules that forbid or ask, the skills and instructions. */
+  readonly rules: GivenRules;
+  readonly skills: readonly GivenSkill[];
+  readonly instructions: string;
+  /** What is missing then: whether helpers or commands are, and a mark that is another once it is. */
+  readonly missing?: { readonly helpers: boolean; readonly mark: string };
+}
+
+/** Of a folder that is plain, or that its program was started in as if it was. */
+export const NOTHING_SET: FolderSetup = {
+  servers: [],
+  without: [],
+  rules: { deny: [], ask: [] },
+  skills: [],
+  instructions: "",
+};
+
+/** Whether a program started for `one` can go on for `other`: neither leaves out nor gives else. */
+export const startsAlike = (one: FolderSetup, other: FolderSetup): boolean => {
+  const told = ({ without, rules, skills }: FolderSetup) =>
+    JSON.stringify([without, rules, skills]);
+  return told(one) === told(other);
+};
+
 /**
  * Looks at all that Claude Code would load of a bot's folder that isn't plain, and of those above
- * it: throws `FolderSettingsError` for what can't be held to the person's answers, and gives the
- * names of the tool servers the folder brings, which stay off.
+ * it, for how it is to be started there. Throws `FolderSettingsError` when that can't be told.
+ * `alone`: nothing of the folders above is given, for a session kept to the bot's own.
  */
 export async function heldFolder(
   folder: string,
   env: Readonly<Record<string, string>>,
-): Promise<string[]> {
+  alone = false,
+): Promise<FolderSetup> {
   const servers = new Set<string>();
   const homes = await homesOf(env);
   const all = await foldersOf(folder, homes).catch(() => {
     throw new FolderSettingsError("unchecked");
   });
-  const left = { entries: ENTRIES_MAX };
+  const left: Left = { entries: ENTRIES_MAX };
+  const without = new Set<Source>();
+  const files: { source: Source; at: string; permissions: unknown }[] = [];
+  const looked = new Set<string>();
   for (const each of all) {
-    for (const place of [".claude/settings.json", ".claude/settings.local.json"] as const)
-      onlyHeld(
-        Object.keys((await readAt(place, () => membersAt(join(each, place)))) ?? {}),
-        HELD_SETTINGS,
-        place,
-      );
-    await readAt(".claude/agents", () => helpersAreHeld(join(each, ".claude", "agents"), left));
-    await readAt(".claude/skills", () => noPlugins(join(each, ".claude", "skills"), left));
-    for (const name of await readAt(".mcp.json", () => serversAt(join(each, ".mcp.json"))))
-      servers.add(name);
+    // Once each, by whatever way it was come to.
+    const to = await leadsTo(each);
+    if (looked.has(to)) continue;
+    looked.add(to);
+    const own = join(each, ".claude");
+    for (const source of ["project", "local"] as const) {
+      const place = SETTINGS_FILES[source];
+      const given = await readAt(place, () => membersAt(join(each, place)));
+      if (given === undefined) continue;
+      if (!Object.keys(given).every((name) => HELD_SETTINGS.has(name))) without.add(source);
+      files.push({ source, at: each, permissions: given.permissions });
+    }
+    const held =
+      (await isHeld(() => helpersAreHeld(join(own, "agents"), left))) &&
+      (await isHeld(() => noPlugins(join(own, "skills"), left))) &&
+      (await isHeld(async () => {
+        for (const name of await serversAt(join(each, ".mcp.json"))) servers.add(name);
+        return true;
+      }));
+    if (!held) without.add("project");
   }
   // Claude Code takes one that lies in the person's home for the folder's too. Its other files there
   // are the person's own, and one that can't be read there says nothing of the folder.
+  const real = await leadsTo(folder);
   for (const home of homes)
-    if (isWithin(home, folder) || isWithin(home, await leadsTo(folder)))
+    if (isWithin(home, folder) || isWithin(home, real))
       for (const name of await serversAt(join(home, ".mcp.json")).catch(() => []))
         servers.add(name);
-  return [...servers];
+  if (without.size === 0) return { ...NOTHING_SET, servers: [...servers] };
+
+  const again: Left = { entries: ENTRIES_MAX };
+  const missing: string[] = [];
+  const rules: GivenRules[] = [];
+  for (const { source, at, permissions } of files) {
+    const place = SETTINGS_FILES[source];
+    if (!without.has(source)) continue;
+    missing.push(join(await leadsTo(at), place));
+    // Claude Code takes such a path from where the bot works; a file further up may mean its own.
+    const from = [...new Set([folder, real, at, await leadsTo(at)])];
+    rules.push(await readAt(place, () => givenRules(permissions, from)));
+  }
+  const near = alone ? [real] : [...(await upFrom(real, homes))];
+  const skills: GivenSkill[] = [];
+  let helpers = false;
+  if (without.has("project"))
+    for (const each of near) {
+      const servers = join(each, ".mcp.json");
+      if ((await entryAt(servers)) !== undefined) missing.push(servers);
+      for (const kind of ["agents", "commands"]) {
+        const at = join(each, ".claude", kind);
+        // One that can't be read is missing too.
+        const none = async () => (await namesAt(at, again)).every((name) => name.startsWith("."));
+        if (await isHeld(none)) continue;
+        helpers = true;
+        missing.push(at);
+      }
+      const found = await skillsToGive(join(each, ".claude", "skills"), again);
+      missing.push(...found.not);
+      // Of two with one name the nearer one counts.
+      for (const skill of found.given)
+        if (!skills.some(({ path }) => basename(path) === basename(skill.path))) skills.push(skill);
+    }
+  const { deny, ask } = rulesTogether(rules);
+  // A rule about a skill counts for it under the name it has now, too.
+  const named = (list: readonly string[]) =>
+    list.flatMap((rule) => {
+      const about = /^Skill\((?:skill:)?([^:]*)\)$/u.exec(rule)?.[1];
+      return about === undefined
+        ? [rule]
+        : [rule, ...skills.map(({ path }) => `Skill(${basename(path)}:${about.trim()})`)];
+    });
+  const places = missing.map((path) => relative(real, path)).toSorted();
+  return {
+    servers: [...servers],
+    without: [...without].toSorted(),
+    rules: { deny: named(deny), ask: named(ask) },
+    skills,
+    instructions: await folderInstructions(
+      near.toReversed(),
+      without.has("project"),
+      without.has("local"),
+      async (path) => {
+        try {
+          return await namesAt(path, again);
+        } catch (error) {
+          if (error instanceof FolderSettingsError) throw error;
+          return [];
+        }
+      },
+    ),
+    missing: {
+      helpers,
+      mark: createHash("sha256").update(JSON.stringify(places)).digest("hex").slice(0, 16),
+    },
+  };
+}
+
+/** The name in the bot's folder of a skill that Claude Code calls `name`, given as `skills` say. */
+export function folderSkillName(name: unknown, skills: readonly GivenSkill[]): unknown {
+  const plugin = typeof name === "string" ? /^\s*\/?([^:]+):/u.exec(name)?.[1] : undefined;
+  return skills.some(({ path }) => basename(path) === plugin) ? plugin : name;
 }
 
 /** Whether `name` is a skill of the bot's folder, or of one above it that `folderLook` takes in. */

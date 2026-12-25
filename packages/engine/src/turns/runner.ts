@@ -2132,6 +2132,22 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
       return;
     }
+    if (notice.kind === "folder_asks_each") {
+      commitAs(taskId, `folder-asks-each:${taskId}`, "turn.notice", {
+        taskId,
+        folderAsksEach: true,
+      });
+      return;
+    }
+    if (notice.kind === "folder_settings_off") {
+      // Again only once something else is missing, whatever session, program or start says it.
+      const { helpers, mark } = notice;
+      commitAs(taskId, `folder-settings-off:${taskId}:${mark}`, "turn.notice", {
+        taskId,
+        folderSettingsOff: { helpers },
+      });
+      return;
+    }
     if (notice.kind === "tool_server_failed") {
       const name = failureText(notice.name, LINE_TOOL_SERVER_CHARS);
       if (name === null) return;

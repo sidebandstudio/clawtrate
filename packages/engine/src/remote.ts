@@ -481,6 +481,10 @@ function fitsEvent(event: Members): boolean {
         ((notice.kind === "warning" && isLine(notice.text)) ||
           (notice.kind === "tool_server_failed" && isName(notice.name)) ||
           notice.kind === "folder_tools_off" ||
+          notice.kind === "folder_asks_each" ||
+          (notice.kind === "folder_settings_off" &&
+            typeof notice.helpers === "boolean" &&
+            isName(notice.mark)) ||
           notice.kind === "engine_tools_ready")
       );
     }
@@ -581,8 +585,12 @@ function namedFields(event: Members, rules: BotRules | undefined): Members {
       return { ...named, commands: each(event.commands, "name", "kind", "description", "hint") };
     case "notice": {
       const { kind } = event.notice as Members;
-      const said = { warning: "text", tool_server_failed: "name" }[kind as string] ?? "kind";
-      return { ...named, notice: only(event.notice, ["kind", said]) };
+      const said = {
+        warning: ["text"],
+        tool_server_failed: ["name"],
+        folder_settings_off: ["helpers", "mark"],
+      }[kind as string];
+      return { ...named, notice: only(event.notice, ["kind", ...(said ?? [])]) };
     }
     default:
       return named;

@@ -67,21 +67,23 @@ describe("the line that says a bot can't use Clawtrate's tools", () => {
   });
 });
 
-it("#5080: the line that says a folder's tools stay off is drawn in the words the engine wrote", () => {
-  const record = testRecord(undefined, { newId: randomUUID });
-  const taskId = taskIdOf(createTask(record));
-  record.commit({
-    id: "notice",
-    kind: "turn.notice",
-    payload: { taskId, folderToolsOff: true },
-    at: 5000,
-  });
-  const shown = record.snapshot(taskId);
-  const held = fromSnapshot({ t: "task.snapshot", taskId, ...shown, task: shown.task ?? null });
-  const { items } = transcriptOf(taskId, held, null);
-  expect(items.map((item) => item.engineLine)).toEqual([{ kind: "folder-tools-off" }]);
-  const { text } = held.messages[0]!;
-  const bot = text.slice(0, text.indexOf("'s folder"));
-  expect(text).toContain("They stay off while");
-  expect(drawn(items[0]!, bot)).toBe(text);
-});
+it.each([
+  [{ folderToolsOff: true }, { kind: "folder-tools-off" }],
+  [{ folderAsksEach: true }, { kind: "folder-asks-each" }],
+  [{ folderSettingsOff: { helpers: true } }, { kind: "folder-settings-off", helpers: true }],
+  [{ folderSettingsOff: { helpers: false } }, { kind: "folder-settings-off", helpers: false }],
+])(
+  "#5080: a line about a bot's folder is drawn in the words the engine wrote, %#",
+  (notice, line) => {
+    const record = testRecord(undefined, { newId: randomUUID });
+    const taskId = taskIdOf(createTask(record));
+    record.commit({ id: "notice", kind: "turn.notice", payload: { taskId, ...notice }, at: 5000 });
+    const shown = record.snapshot(taskId);
+    const held = fromSnapshot({ t: "task.snapshot", taskId, ...shown, task: shown.task ?? null });
+    const { items } = transcriptOf(taskId, held, null);
+    expect(items.map((item) => item.engineLine)).toEqual([line]);
+    const { text } = held.messages[0]!;
+    const bot = /^(.+?)(?:'s folder| asks)/u.exec(text)![1]!;
+    expect(drawn(items[0]!, bot)).toBe(text);
+  },
+);

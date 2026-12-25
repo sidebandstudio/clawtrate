@@ -57,8 +57,8 @@ import {
 import { notAsked, notHeldLine, RulesNotHeldError } from "../rules.ts";
 import { readClaudeLimits } from "./limits.ts";
 import { readClaudeModels } from "./models.ts";
-import { folderLook, FolderSettingsError, heldFolder } from "./plain.ts";
-import { asksBeforeChanges, ClaudeSession, LOOK_MS } from "./session.ts";
+import { folderLook, FolderSettingsError, type FolderSetup, heldFolder } from "./plain.ts";
+import { asksBeforeChanges, asksForAll, ClaudeSession, LOOK_MS } from "./session.ts";
 import { answersOnlyOn, askingOn, asksEveryTimeOn, stampOf, VERSION_READ_MS } from "./version.ts";
 
 export interface ClaudeAdapterOptions {
@@ -192,14 +192,15 @@ export class ClaudeAdapter implements AgentAdapter {
   }
 
   /**
-   * The names of the tool servers a folder that is set up brings. Fails with `FolderSettingsError`
-   * when its settings can't be held to the person's answers, or the look takes too long.
+   * How Claude Code is started in the bot's folder so the person's answers count. Fails with
+   * `FolderSettingsError` when that can't be told, or the look takes too long.
    */
-  async #heldFolder(input: OpenSessionInput): Promise<string[]> {
+  async #heldFolder(input: OpenSessionInput): Promise<FolderSetup> {
     const late = (this.#options.clock ?? SYSTEM_CLOCK).sleep(LOOK_MS).then(() => undefined);
-    const servers = await Promise.race([heldFolder(input.cwd, input.env), late]);
-    if (servers === undefined) throw new FolderSettingsError("unchecked");
-    return servers;
+    const looked = heldFolder(input.cwd, input.env, input.ownFolderOnly === true);
+    const setup = await Promise.race([looked, late]);
+    if (setup === undefined) throw new FolderSettingsError("unchecked");
+    return setup;
   }
 
   /**
@@ -234,12 +235,12 @@ export class ClaudeAdapter implements AgentAdapter {
       if (!(await this.#readAsks(executable, input)))
         throw new RulesNotHeldError(notHeldLine("this version of Claude Code", notAsked(asked)));
     }
-    let strict: string[] | undefined;
+    let strict: FolderSetup | undefined;
     if (asksBeforeChanges(input) && (await this.#isSetUp(input))) {
       input.beforeActing?.();
       if (!(await this.#readAsks(executable, input))) throw new CantAskEveryTimeError();
       strict = await this.#heldFolder(input);
-    }
+    } else if (asksForAll(input)) strict = await this.#heldFolder(input);
     const run = this.#options.run ?? (await loadQuery());
     const log = this.#options.log ?? ((line: string) => console.warn(line));
     const newUuid = this.#options.newUuid ?? randomUUID;
