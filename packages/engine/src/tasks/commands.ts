@@ -2,6 +2,7 @@ import { graphemes } from "@clawtrate/agents";
 import { BotError } from "../bots/files.ts";
 import { chatPerson } from "../devices/writes.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
+import { googleChoiceRefused } from "../connections/google-models.ts";
 import { closedUnanswered, goneHandoffs, setAside, stopTurn } from "../turns/commands.ts";
 import { cancelled } from "../turns/retry.ts";
 import { senderOf } from "../turns/sender.ts";
@@ -182,6 +183,15 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (Object.keys(change).length === 0) return { refused: "Name a model, an effort or fast." };
     if (Object.entries(change).every(([key, value]) => task[key as keyof Task] === value)) {
       return NOTHING;
+    }
+    const bot = "model" in change ? state.bot(task.botId) : undefined;
+    if (bot !== undefined) {
+      const chosen = { ...bot, model: (change.model as string | null) ?? bot.model };
+      const held = googleChoiceRefused(state, command, bot, chosen, {
+        ...bot,
+        model: task.model ?? bot.model,
+      });
+      if (held !== undefined) return { refused: held };
     }
     return { events: [{ kind: "task.model.set", taskId: task.id, payload: change }], effects: [] };
   },

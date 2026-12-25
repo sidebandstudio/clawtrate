@@ -73,4 +73,21 @@ describe("the files a Codex command read", () => {
       "/work/otto/../otto/references/trip.txt",
     ]);
   });
+
+  it("#5463: a command that ended well says it only read when Codex calls all it did a read, a listing or a search", () => {
+    const looks: CommandAction[] = [
+      read("references/trip.txt"),
+      { type: "search", command: "rg platform", query: "platform", path: null },
+      { type: "listFiles", command: "ls references", path: "references" },
+    ];
+    for (const actions of [looks, ...looks.map((each) => [each])])
+      expect(workItem(command(actions), true)).toMatchObject({ onlyReads: true });
+    for (const given of [
+      command([]),
+      command([...looks, { type: "unknown", command: "make" }]),
+      command(looks, 1),
+    ])
+      expect(workItem(given, true)).not.toHaveProperty("onlyReads");
+    expect(workItem(command(looks, null), false)).not.toHaveProperty("onlyReads");
+  });
 });

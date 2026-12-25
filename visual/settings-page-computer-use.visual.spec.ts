@@ -226,6 +226,54 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         expect(await opened()).toEqual(["accessibility"]);
       });
 
+      test("#5506: Mac permissions stand above the bots, with their guide beside the heading", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "&mac-permissions=");
+        await expect(section.getByRole("group").getByRole("heading")).toHaveText([
+          "Mac permissions",
+          "Bots on this Mac",
+          "During a session",
+        ]);
+        const guide = section.getByRole("link", { name: "How it works" });
+        await expect(
+          section
+            .getByRole("group", { name: "Mac permissions" })
+            .getByRole("link", { name: "How Mac permissions work" }),
+        ).toHaveAttribute("href", (await guide.getAttribute("href"))!);
+        await expect(section.getByTestId("computer-use-set-up")).toHaveCSS("height", "36px");
+      });
+
+      for (const [said, answer] of [
+        ["on", { recording: true, accessibility: true }],
+        ["off", { recording: false, accessibility: false }],
+      ] as const)
+        test(`#5506: the permissions stand there before macOS answers, and the bots stay in place when it says ${said}`, async ({
+          page,
+        }) => {
+          const section = await computerUse(page, theme, "&mac-permissions=", "otto", () =>
+            page.evaluate(() => {
+              const waits = window as unknown as {
+                clawtrateFixture: { macPermissions: { read(): Promise<unknown> } };
+                answer: (given: unknown) => void;
+              };
+              waits.clawtrateFixture.macPermissions.read = () =>
+                new Promise((resolve) => (waits.answer = resolve));
+            }),
+          );
+          const rows = section.getByTestId("computer-use-permissions").getByRole("button");
+          await expect(rows).toHaveText([/^Screen Recording/u, /^Accessibility/u]);
+          await expect(rows.filter({ hasText: /\b(On|Off)$/u })).toHaveCount(0);
+          const bots = section.getByRole("group", { name: "Bots on this Mac" });
+          const before = (await bots.boundingBox())!.y;
+          await page.evaluate(
+            (given) => (window as unknown as { answer(given: unknown): void }).answer(given),
+            answer,
+          );
+          await expect(rows.filter({ hasText: new RegExp(`${said}$`, "iu") })).toHaveCount(2);
+          expect((await bots.boundingBox())!.y).toBeCloseTo(before, 0);
+        });
+
       test("#4657: a bot's switch here turns its Mac access on, as its own settings do", async ({
         page,
       }) => {

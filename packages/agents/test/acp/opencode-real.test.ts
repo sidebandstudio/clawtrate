@@ -11,7 +11,7 @@
 // `CLAWTRATE_REAL_OPENCODE=1 pnpm exec vitest run packages/agents/test/acp/opencode-real.test.ts`;
 // `CLAWTRATE_REAL_OPENCODE_LOG=<file>` also writes every request kept, as JSON lines.
 
-import { spawn, type SpawnOptions } from "node:child_process";
+import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
@@ -46,7 +46,9 @@ const CHOSEN = "bravo/small";
 type Reply =
   | { readonly say: readonly string[] }
   | { readonly call: string; readonly args: Record<string, unknown> }
-  | { readonly hold: string; readonly released: Promise<void> };
+  | { readonly hold: string; readonly released: Promise<void> }
+  /** Too many requests, for the reason `refuse`, with the seconds until more are taken. */
+  | { readonly refuse: string; readonly retryAfter?: number | undefined };
 
 /** One request a provider got. */
 interface Request {
@@ -85,7 +87,7 @@ class ScriptedProviders {
   async #handle(req: IncomingMessage, res: ServerResponse) {
     let raw = "";
     for await (const piece of req) raw += String(piece);
-    const provider = /^\/(alpha|bravo)\/v1\/chat\/completions$/.exec(req.url ?? "")?.[1];
+    const provider = /^\/(alpha|bravo|opencode)\/v1\/chat\/completions$/.exec(req.url ?? "")?.[1];
     if (provider === undefined) return void res.writeHead(404).end();
     const body = JSON.parse(raw) as { model?: string; messages?: [] };
     const purpose = purposeOf(body);
@@ -96,6 +98,14 @@ class ScriptedProviders {
     };
     this.requests.push(request);
     if (LOG) appendFileSync(LOG, `${JSON.stringify(request)}\n`);
+    const next = purpose === "response" ? this.replies[0] : undefined;
+    if (next !== undefined && "refuse" in next) {
+      this.replies.shift();
+      const wait = next.retryAfter === undefined ? {} : { "retry-after": `${next.retryAfter}` };
+      res.writeHead(429, { "content-type": "application/json", ...wait });
+      const error = { type: next.refuse, message: "Rate limit exceeded. Please try again later." };
+      return void res.end(JSON.stringify({ type: "error", error }));
+    }
     res.writeHead(200, { "content-type": "text/event-stream" });
     const end = (finish: string) => res.end(`${chunk({}, finish)}data: [DONE]\n\n`);
     if (purpose !== "response") {
@@ -118,6 +128,7 @@ class ScriptedProviders {
       res.write(chunk({ role: "assistant", tool_calls: [call] }));
       return end("tool_calls");
     }
+    if ("refuse" in reply) return;
     res.write(chunk({ role: "assistant", content: reply.hold }));
     await reply.released;
     if (!res.destroyed) end("stop");
@@ -192,6 +203,8 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
   /** The profile's own settings, as a person's could be. */
   let profile: Record<string, unknown> = {};
   let profiles = 0;
+  /** The last start of the program: its process, and whether it runs. */
+  let last: { child: ChildProcess; running: () => boolean } | undefined;
   /** Every start of the program, in order. */
   const launches: ProgramLaunch[] = [];
 
@@ -260,7 +273,12 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
             command: "/usr/bin/sandbox-exec",
             args: ["-p", policy, launch.command, ...launch.args],
           },
-          spawn,
+          ((command: string, args: string[], options: SpawnOptions) => {
+            const child = spawn(command, args, options);
+            const running = () => child.exitCode === null && child.signalCode === null;
+            last = { child, running };
+            return child;
+          }) as typeof spawn,
         );
       },
       // A look's runs of the program, in the same sandbox.
@@ -348,7 +366,7 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
     for (let run = 0; run < 2; run += 1) {
       const { session } = await start();
       const launch = launches.at(-1)!;
-      const port = launch.args.find((arg) => arg.startsWith("--port="))!.slice("--port=".length);
+      const port = launch.args[launch.args.indexOf("--port") + 1]!;
       runs.push({
         launch,
         session,
@@ -685,5 +703,53 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
     );
     expect(elsewhere).toEqual([]);
     expect(providers.requests.some((request) => request.route === "bravo/large")).toBe(false);
+  });
+
+  // OpenCode's own provider is played by the scripted server too: these run last, after the check of
+  // where every request before them went.
+  describe("on a model of its own provider", () => {
+    const FREE = "opencode/small";
+    const startFree = () => {
+      const { port } = providers.server.address() as { port: number };
+      const own = { ...(profile.provider as object), opencode: provider("opencode", port) };
+      return start({ model: FREE, env: profileWith({ provider: own }) });
+    };
+
+    it.each([
+      ["with the time more is there", 3_600],
+      ["with no time, once it has tried again", undefined],
+    ])(
+      "ends the turn and its process when the free models are used up, %s",
+      async (_, wait) => {
+        for (let tries = 0; tries < 6; tries += 1)
+          providers.replies.push({ refuse: "FreeUsageLimitError", retryAfter: wait });
+        const { session, heard } = await startFree();
+        const program = last!;
+        const began = Date.now();
+        await session.startTurn({ turnId: "t1", text: words("At the limit"), files: [] });
+        const ended = await heard.ended("t1");
+        expect(ended).toMatchObject({
+          outcome: "failed",
+          failure: { kind: "usage_limit", free: true },
+        });
+        const { resetsAt } = (ended as { failure: { resetsAt?: string } }).failure;
+        if (wait === undefined) expect(resetsAt).toBeUndefined();
+        else {
+          const off = Date.parse(resetsAt!) - (began + wait * 1_000);
+          expect(off).toBeGreaterThanOrEqual(0);
+          expect(off).toBeLessThan(20_000);
+        }
+        await expect.poll(program.running, { timeout: 10_000 }).toBe(false);
+      },
+      60_000,
+    );
+
+    it("goes on after another refusal", async () => {
+      providers.replies.push({ refuse: "rate_limit_error", retryAfter: 8 }, { say: ["Answered."] });
+      const { session, heard } = await startFree();
+      await session.startTurn({ turnId: "t1", text: words("Asked too fast"), files: [] });
+      expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+      await session.close();
+    }, 60_000);
   });
 });

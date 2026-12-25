@@ -23,19 +23,8 @@
 }
 
 /* On the list's title row: Add app is the one filled button, and Activity beside it only words. */
-.cx-add-button.button {
-  height: 36px;
-  padding: 0 15px;
-}
-
 .cx-activity-button.button[data-variant="quiet"] {
   color: var(--text);
-}
-
-@media (max-width: 687px) {
-  .cx-add-button.button {
-    height: 34px;
-  }
 }
 
 /* No account yet: the icon, the words and the one button, each apart from the next. */

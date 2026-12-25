@@ -410,15 +410,19 @@ export function TaskModel({
         )
       : [];
   const row = unchosen ? undefined : list.find((m) => m.id === ref.model);
+  // Why the bot can't have some of them: only bots on some models can use a Google account.
+  const why = bot.google?.choice;
+  const inherited = parseModelRef(task.inheritedModel ?? null)?.model;
+  const ownHeld = list.some((m) => m.id === inherited && m.noGoogle) ? why : undefined;
   const modelChoices = [
     // The chosen model always has a checked row, listed or not.
     ...(row || unchosen ? [] : [{ value: ref.model, label: nameOf(ref.model) }]),
     ...list.map((m) => {
-      const note = modelNote(m);
+      const note = modelNote(m, why);
       return {
         value: m.id,
         label: (engine && m.name) || m.id,
-        ...(m.available ? {} : { disabled: true }),
+        ...(m.available && !(why && m.noGoogle) ? {} : { disabled: true }),
         ...(note === undefined ? {} : { note }),
       };
     }),
@@ -453,7 +457,7 @@ export function TaskModel({
           labelShown={false}
           value={shownModel}
           choices={modelChoices}
-          roomy={list.some((m) => m.note !== undefined)}
+          roomy={list.some((m) => m.note !== undefined || (why && m.noGoogle))}
           rows={
             // The bot's own is no way on while it needs a model itself.
             own || (needed && task.modelOverride !== undefined)
@@ -461,6 +465,7 @@ export function TaskModel({
               : [
                   {
                     label: `Use ${bot.name}'s own`,
+                    ...(ownHeld === undefined ? {} : { note: ownHeld, disabled: true }),
                     close: "back",
                     onSelect: () => void save({ model: null, thinkingLevel: null }),
                   },

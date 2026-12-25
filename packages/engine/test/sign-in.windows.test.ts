@@ -4,7 +4,6 @@
 // are checked with a made-up computer in agents.test.ts and sign-in-away.test.ts.
 import {
   copyFileSync,
-  existsSync,
   linkSync,
   mkdirSync,
   readFileSync,
@@ -130,14 +129,18 @@ async function engineWith(folder: string, start = spawnSetUpProgram) {
   const entry = (agent: string) => work.list().find((each) => each.agent === agent)!;
   /** What the started stand-in wrote down. */
   const probed = async () => {
-    await until(() => expect(existsSync(out)).toBe(true));
-    const read = JSON.parse(readFileSync(out, "utf8")) as {
+    type Probed = {
       argv: string[];
       program: string;
       terminals: boolean[];
       streams: string[];
       pid: number;
     };
+    // The file exists before its text is in it, so a read that comes too early is tried again.
+    let read!: Probed;
+    await until(() => {
+      read = JSON.parse(readFileSync(out, "utf8")) as Probed;
+    });
     pids.push(read.pid);
     return read;
   };

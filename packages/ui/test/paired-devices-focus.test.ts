@@ -144,16 +144,17 @@ afterEach(async () => {
 });
 
 type Engine = ReturnType<typeof engine>;
-const view = (at: Engine) =>
+const view = (at: Engine, opened = false) =>
   createElement(PairedDevices, {
+    opened,
     machine: "homelab",
     canManage: at.connection.canManage,
     connectedOn: `${at.connection.gatewayId} ${at.connection.target} ${at.connection.hello}`,
     announce: (text: string) => at.said.push(text),
   });
-async function mount(at: Engine) {
+async function mount(at: Engine, opened = false) {
   await act(async () => {
-    tree = create(view(at), { createNodeMock: nodeMock });
+    tree = create(view(at, opened), { createNodeMock: nodeMock });
   });
 }
 const row = (id: string) =>
@@ -450,4 +451,16 @@ describe("Paired devices: where the keyboard goes once Not mine is gone from its
     await unmark(engine(), "ipad-2", elsewhere);
     expect(page.activeElement).toBe(elsewhere);
   });
+});
+
+it("#4146: opened for the marked devices, the heading takes the keyboard once the list is there, and only then", async () => {
+  await mount(engine());
+  expect(focusables.some((node) => node.focused > 0)).toBe(false);
+  await act(() => tree!.unmount());
+  const at = engine();
+  at.holdNextRead();
+  await mount(at, true);
+  expect(focusables.some((node) => node.focused > 0)).toBe(false);
+  await act(async () => at.releaseRead());
+  expect(focusedNow()).toMatchObject({ id: "paired-devices-title" });
 });

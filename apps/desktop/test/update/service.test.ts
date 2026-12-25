@@ -3,7 +3,7 @@ import { PassThrough } from "node:stream";
 import { fstatSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
-import { linkSync, watch } from "node:fs";
+import { linkSync, lstatSync, watch } from "node:fs";
 import { macInstaller } from "../../src/main/mac-install.ts";
 import type { UpdateInstaller } from "../../src/main/update/install.ts";
 import type { DesktopUpdateReply, DesktopUpdateSnapshot } from "@clawtrate/core";
@@ -11,7 +11,15 @@ import { createUpdatePreferenceStore } from "../../src/main/update/preferences.t
 import { updateDefines } from "../../packaging/update-defines.ts";
 import { checkFeedAddress } from "../../src/main/update/address.ts";
 import { symlinkSync, statSync, readFileSync } from "node:fs";
-import { existsSync, mkdirSync, writeFileSync, readdirSync, renameSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  writeFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  utimesSync,
+} from "node:fs";
 import { basename, join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { UpdateEngine } from "../../src/main/update/engine.ts";
@@ -31,6 +39,7 @@ const watchCloses = vi.hoisted(() => ({ folderMs: 2000, blockedMs: [] as number[
 vi.mock(import("node:fs"), async (original) => {
   const fs = { ...(await original()) };
   const { EventEmitter } = await import("node:events");
+  vi.spyOn(fs, "lstatSync");
   vi.spyOn(fs, "watch").mockImplementation((...args: unknown[]) => {
     const folder = fs.statSync(args[0] as string).isDirectory();
     const listener = args.find((arg) => typeof arg === "function") as
@@ -64,6 +73,12 @@ function watchEvent(event: "change" | "rename", filename: string) {
     fire(event: string, filename: string | null): void;
   };
   watcher.fire(event, filename);
+}
+/** Other bytes of the same length in the download. The file system's clock moves in steps, so a
+ * write soon after the download can leave the file's times as they were: this sets another. */
+function changeFile(path: string) {
+  writeFileSync(path, Buffer.alloc(fixture.body.length, 7));
+  utimesSync(path, new Date(1000), new Date(1000));
 }
 
 import type * as FileSystem from "node:fs/promises";
@@ -1021,7 +1036,7 @@ it.each(
   const folder = join(updates, id);
   const path = join(folder, readdirSync(folder)[0]!);
   if (change === "truncated") writeFileSync(path, fixture.body.subarray(0, 1));
-  if (change === "changed") writeFileSync(path, Buffer.alloc(fixture.body.length, 7));
+  if (change === "changed") changeFile(path);
   if (change === "hardlink") linkSync(path, path + ".other");
   if (change === "replaced" || change === "symlink") {
     renameSync(path, path + ".old");
@@ -1456,7 +1471,7 @@ it("keeps the handoff visible through actual exit after a definite launch failur
 it("retires a changed file before publishing the first eligible snapshot", async () => {
   const installer = installStandIn();
   installer.inspect = async (file) => {
-    writeFileSync(file.path, Buffer.alloc(file.size, 7));
+    changeFile(file.path);
     return null;
   };
   const service = await start({ installer });
@@ -1468,6 +1483,46 @@ it("retires a changed file before publishing the first eligible snapshot", async
   expect(snapshots.some((s) => s.install.kind === "restart-available")).toBe(false);
   expect((await service.restart(id)).outcome).toBe("stale");
   expect(installer.launch).not.toHaveBeenCalled();
+});
+it("#5512: a download changed right after the last read of its bytes never offers Restart", async () => {
+  const service = await start({ installer: installStandIn() });
+  const id = await offer(service);
+  const read = UpdateEngine.prototype.verifiedArtifact;
+  vi.spyOn(UpdateEngine.prototype, "verifiedArtifact").mockImplementationOnce(async function (
+    this: UpdateEngine,
+    ...args
+  ) {
+    const file = await read.apply(this, args);
+    changeFile(file!.path);
+    return file;
+  });
+  expect((await service.download(id)).snapshot.state).toMatchObject({
+    kind: "failed",
+    reason: "artifact-changed",
+  });
+  expect(snapshots.some((s) => s.install.kind === "restart-available")).toBe(false);
+});
+it("#5512: Restart reads the bytes again and installs nothing when its watch missed a change", async () => {
+  const installer = installStandIn();
+  const service = await start({ installer });
+  const id = await offer(service);
+  await service.download(id);
+  const folder = join(updates, id),
+    path = join(folder, readdirSync(folder)[0]!);
+  // Only the watch reads the file through this: it keeps seeing the file as it was.
+  const before = lstatSync(path, { bigint: true });
+  vi.mocked(lstatSync).mockImplementation(() => before);
+  try {
+    changeFile(path);
+    expect(service.get().install.kind).toBe("restart-available");
+    expect((await service.restart(id)).snapshot).toMatchObject({
+      state: { kind: "handoff-failed", reason: "artifact-changed" },
+      install: { kind: "unavailable-in-this-build", reason: "artifact-changed" },
+    });
+    expect(installer.launch).not.toHaveBeenCalled();
+  } finally {
+    vi.mocked(lstatSync).mockReset();
+  }
 });
 it("withdraws Restart when the already inspected download is replaced", async () => {
   const service = await start({ installer: installStandIn() });
@@ -1489,7 +1544,7 @@ it("withdraws Restart on the watch's event for the changed file, with no read as
   installer.retire.mockClear();
   const folder = join(updates, id),
     name = readdirSync(folder)[0]!;
-  writeFileSync(join(folder, name), Buffer.alloc(fixture.body.length, 7));
+  changeFile(join(folder, name));
   snapshots.length = 0;
   // Nothing reads the service between the change and this event: no get, check or Restart.
   watchEvent("change", name);
@@ -1520,8 +1575,6 @@ it("keeps Restart on the watch's event for another file in the download folder",
   expect(installer.retire).not.toHaveBeenCalled();
   expect(service.get()).toBe(offered);
 });
-
-const changeFile = (path: string) => writeFileSync(path, Buffer.alloc(fixture.body.length, 7));
 
 it("a watch event for the changed download withdraws Restart without reading it again", async () => {
   const service = await start({ installer: installStandIn() });

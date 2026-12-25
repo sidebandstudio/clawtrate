@@ -13,7 +13,9 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  repeatsAlone,
   settingsPage,
+  settle,
   SIZES,
 } from "./fixture.ts";
 
@@ -506,6 +508,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, name("mine"));
     });
 
+    test("#5578: a held Enter or Space marks no device as the person's own, in the code's field or on the button, and a new Enter does", async ({
+      page,
+    }) => {
+      const { section } = await openHere(page, [own([NOBODYS]), own([MINE])], [{ kind: "done" }]);
+      await row(section, NOBODYS.id).getByTestId("device-mark").click();
+      const question = page.getByTestId("device-mark-confirm");
+      const code = question.getByTestId("device-mark-code");
+      await code.fill("ABCD2345");
+      await repeatsAlone(page, "Enter");
+      await question.getByRole("button", { name: "Yes, it's mine" }).focus();
+      for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
+      await settle(page);
+      expect(await sentOf(page, "pairedDeviceMark")).toEqual([]);
+      await code.press("Enter");
+      await expect.poll(() => sentOf(page, "pairedDeviceMark")).toHaveLength(1);
+    });
+
     test("#4146: from another computer each marked device says Yours, and Not mine takes that back at once", async ({
       page,
     }) => {
@@ -764,6 +783,45 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, name("notice"));
       await notice.getByRole("button", { name: "Dismiss notice" }).click();
       await expect(notice).toHaveCount(0);
+    });
+
+    test("#4146: on a computer just added, the devices marked there already are said once, and the way to them", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected`);
+      await page.evaluate(
+        ({ devices, connection }) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: {
+              invoke(command: { type: string }): Promise<unknown>;
+              setState(change: (state: ClawtrateState) => ClawtrateState): void;
+            };
+          };
+          const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+          clawtrateFixture.invoke = (command) => {
+            if (command.type === "machinesFound") return Promise.resolve([]);
+            return command.type === "pairedDevices" ? Promise.resolve(devices) : invoke(command);
+          };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, engine: true, ...connection },
+            markedAlready: { id: "already-1", computer: "homelab", count: 2 },
+          }));
+        },
+        {
+          devices: listed([OWN, { ...PHONE_NEW, mine: true }, { ...IPAD, mine: true }]),
+          connection: onBox(),
+        },
+      );
+      const notice = page.getByTestId("rail-notice");
+      await expect(notice).toContainText(
+        "2 devices are already marked as yours on homelab. Check that you know them.",
+      );
+      await picture(page, name("already"));
+      await notice.getByRole("button", { name: "See them" }).click();
+      const section = settingsPage(page).getByTestId("paired-devices");
+      await expect(section.getByRole("heading")).toBeFocused();
+      await expect(section.getByRole("button", { name: /^Not mine/ })).toHaveCount(2);
     });
 
     const joinedAs = (page: Page, device: string) =>

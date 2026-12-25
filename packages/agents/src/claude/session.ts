@@ -441,10 +441,11 @@ export class ClaudeSession implements AgentSession {
   /** Says once what the folder's settings mean for the bot: the one thing that matters most. */
   #saySetup() {
     if (asksForAll(this.#input)) return;
-    const { missing, servers } = this.#setup;
+    const { missing, skillsOut: skills, servers } = this.#setup;
+    const mark = [...(missing ?? []), ...(skills ? [`${skills}-skills`] : [])].join() || "none";
     const notice: NoticeEvent["notice"] | undefined =
       missing !== undefined
-        ? { kind: "folder_settings_off", ...missing }
+        ? { kind: "folder_settings_off", helpers: false, mark, missing, ...(skills && { skills }) }
         : this.#asks.strict && servers.length > 0
           ? { kind: "folder_tools_off" }
           : this.#asks.folderAsks

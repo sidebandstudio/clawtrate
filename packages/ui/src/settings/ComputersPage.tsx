@@ -333,7 +333,6 @@ export function ComputersList({
               <SettingsCard>
                 <SettingsOpenRow
                   icon={<PhoneIcon />}
-                  tile
                   title={OTHER_WORDS.phones}
                   line={paired.map((device) => device.name).join(", ")}
                   value={computersWords.paired}
@@ -347,7 +346,6 @@ export function ComputersList({
               <SettingsCard>
                 <SettingsOpenRow
                   icon={<PhoneIcon />}
-                  tile
                   title={W.yourPhone}
                   line={phonesLineOf(living, here)}
                   onOpen={onPhone}

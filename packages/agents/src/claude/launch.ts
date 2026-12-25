@@ -43,11 +43,13 @@
 //   and in one kept to the bot's folder, one that fails blocks the call (`onFailure`). A session that
 //   asks every time has CLAUDE_CODE_DISABLE_CRON in its environment, so nothing Claude Code's own
 //   scheduler was given earlier in the conversation comes due there.
+// - env: when asking, CLAUDE_CODE_DISABLE_FILE_MENTIONS too: the bot opens a file a message names
+//   with its own tools. Claude Code knows it from `ASKS_FIRST_FROM` on.
 // - A session kept to the bot's folder (`ownFolderOnly`) has more left out: the person's settings,
 //   the instructions of the folders above, Claude Code's own memory, connectors, every tool server
 //   but the bot's (`strictMcpConfig`), a running editor and every skill but the bot's own
 //   (`ownSkills`). Prompts go as written, so an `@path` in one is never read, nor a `/command` run;
-//   one in a skill's text or arguments is only named (`CLAUDE_CODE_DISABLE_FILE_MENTIONS`). Claude
+//   one in a skill's text or arguments is only named, as it is whenever a bot asks. Claude
 //   Code itself refuses a file outside the folder (`blockReadsOutsideWorkingDirectories`), beside
 //   the hook above. The bot waits for each of its helpers and commands, as a turn ends without what
 //   still runs in the background (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`). Of Claude Code's own
@@ -419,10 +421,10 @@ export function queryOptions(
     env: {
       ...claudeEnv(input.env, input.home),
       CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
+      ...(permissionMode === "default" && { CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" }),
       ...(input.asksEveryTime === true && { CLAUDE_CODE_DISABLE_CRON: "1" }),
       ...(input.ownFolderOnly === true && {
         CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-        CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
         CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
         CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
         ENABLE_CLAUDEAI_MCP_SERVERS: "false",
@@ -743,7 +745,7 @@ function claudePrintCall(
       "dontAsk",
     ],
     cwd: input.cwd,
-    env: claudeEnv(input.env, input.home),
+    env: { ...claudeEnv(input.env, input.home), CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" },
     stdin,
   };
 }

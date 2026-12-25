@@ -70,8 +70,44 @@ describe("the line that says a bot can't use Clawtrate's tools", () => {
 it.each([
   [{ folderToolsOff: true }, { kind: "folder-tools-off" }],
   [{ folderAsksEach: true }, { kind: "folder-asks-each" }],
-  [{ folderSettingsOff: { helpers: true } }, { kind: "folder-settings-off", helpers: true }],
-  [{ folderSettingsOff: { helpers: false } }, { kind: "folder-settings-off", helpers: false }],
+  [
+    { folderSettingsOff: { helpers: true } },
+    { kind: "folder-settings-off", missing: ["helpers", "commands"] },
+  ],
+  [{ folderSettingsOff: { helpers: false } }, { kind: "folder-settings-off", missing: [] }],
+  [
+    { folderSettingsOff: { helpers: false, missing: ["tools"] } },
+    { kind: "folder-settings-off", missing: ["tools"] },
+  ],
+  [
+    {
+      folderSettingsOff: {
+        helpers: false,
+        missing: ["plugins", "tools", "commands", "helpers", "a word"],
+      },
+    },
+    { kind: "folder-settings-off", missing: ["helpers", "commands", "tools", "plugins"] },
+  ],
+  [
+    { folderSettingsOff: { helpers: false, missing: [], skills: "some" } },
+    { kind: "folder-settings-off", missing: [], skills: "some" },
+  ],
+  [
+    { folderSettingsOff: { helpers: false, missing: [], skills: "all" } },
+    { kind: "folder-settings-off", missing: [], skills: "all" },
+  ],
+  [
+    { folderSettingsOff: { helpers: false, missing: ["tools"], skills: "some" } },
+    { kind: "folder-settings-off", missing: ["tools"], skills: "some" },
+  ],
+  [
+    { folderSettingsOff: { helpers: false, missing: ["tools"], skills: "all" } },
+    { kind: "folder-settings-off", missing: ["tools"], skills: "all" },
+  ],
+  [
+    { folderSettingsOff: { helpers: false, missing: [], skills: "a word" } },
+    { kind: "folder-settings-off", missing: [] },
+  ],
 ])(
   "#5080: a line about a bot's folder is drawn in the words the engine wrote, %#",
   (notice, line) => {

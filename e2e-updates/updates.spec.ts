@@ -374,7 +374,8 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   await expect(line).toHaveText(checking);
   await expect(page.locator(".updates-section").getByRole("status")).toHaveText(checking);
   await expect(page.getByRole("button", { name: "Restart to Update", exact: true })).toHaveCount(0);
-  // The log shows the held inspection still running, after both read-backs and the watch (#577).
+  // The log shows the held inspection still running (#577), and that the watch began before the
+  // file's last read (#5512).
   await expect
     .poll(
       () =>
@@ -386,8 +387,8 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
     .toEqual([
       ["folders", "made"],
       ["read-back", "read"],
-      ["read-back", "read"],
       ["watch", "watching"],
+      ["read-back", "read"],
       ["inspect", "running"],
     ]);
   rmSync(hold);

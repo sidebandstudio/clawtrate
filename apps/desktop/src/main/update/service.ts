@@ -886,16 +886,21 @@ export class DesktopUpdateService {
           const installer = this.options.installer;
           let install = idleCapability(this.options.installer);
           if (installer && !installer.unavailable) {
+            // Watched before its bytes are read again: the watch compares with its first look, so
+            // one that began after the read would take a change made in between for the download.
+            try {
+              this.fileWatch = watchUpdateFile(result.path, () => this.changedFile());
+            } catch {
+              return downloadFailure("artifact-changed");
+            }
             const file = await engine.verifiedArtifact(
               id,
               this.snapshot.selectedTrack,
               result.version,
             );
             if (this.engine !== engine) return;
-            if (!file) return downloadFailure("artifact-changed");
-            try {
-              this.fileWatch = watchUpdateFile(file.path, () => this.changedFile());
-            } catch {
+            if (!file) {
+              this.retireFile();
               return downloadFailure("artifact-changed");
             }
             const reason = await installer.inspect(file).catch(() => "inspection-failed" as const);

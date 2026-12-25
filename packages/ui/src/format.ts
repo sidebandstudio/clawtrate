@@ -184,6 +184,9 @@ export function gatewayLabel(url: string | null): string {
   }
 }
 
+/** A connection that is offline between its tries, as Settings on the Mac and the iPhone says it. */
+export const OFFLINE_TRYING_AGAIN = "Offline, trying again";
+
 /** The gateway as this device names it: the name given here, or else its address. */
 export function gatewayTitle(connection: {
   gatewayUrl: string | null;
