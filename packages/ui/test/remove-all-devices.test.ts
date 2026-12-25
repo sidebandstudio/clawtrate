@@ -39,9 +39,16 @@ const { RemoveAllDevices } = await import("../src/setup/RemoveAllDevices.tsx");
 
 let shown: Renderer;
 let asked: BridgeCommand[];
+/** What it told the page of its question, each time. */
+let opened: boolean[];
 /** Mounts it for devices named so; each press is answered by the next of `answers`. */
-async function mount(names: string[], answers: (BackgroundEngineAnswer | Promise<never>)[] = []) {
+async function mount(
+  names: string[],
+  answers: (BackgroundEngineAnswer | Promise<never>)[] = [],
+  computers: string[] = [],
+) {
   asked = [];
+  opened = [];
   const bridge = {
     info: { kind: "desktop", version: "1.0.0" } as HostInfo,
     getState: () => initialState,
@@ -56,7 +63,12 @@ async function mount(names: string[], answers: (BackgroundEngineAnswer | Promise
     shown = create(
       createElement(BridgeProvider, {
         bridge,
-        children: createElement(RemoveAllDevices, { engine, names }),
+        children: createElement(RemoveAllDevices, {
+          engine,
+          names,
+          computers,
+          onOpen: (open) => void opened.push(open),
+        }),
       }),
     );
   });
@@ -98,6 +110,33 @@ it("#4124: Remove all phones and apps asks first, with who goes, this app too, a
     expect(asked).toEqual([]);
     if (names.length < 5) await act(() => shown.unmount());
   }
+});
+
+it("#4124: it names the computers its bots work on, which go too and have to be added again", async () => {
+  for (const [computers, line] of [
+    [["Studio"], "Studio will stop running bots for this Mac."],
+    [["Studio", "Desk"], "Studio and Desk will stop running bots for this Mac."],
+  ] as const) {
+    await mount(["iPhone"], [], [...computers]);
+    await press(REMOVE);
+    expect(textOf(dialog()!)).toBe(
+      `Remove all phones and apps?This disconnects iPhone from your bots on this Mac, and this app too.${line}Each phone, app or computer needs a new setup code to connect again. To bring this app back, press “Turn on sharing and connect” in it on this Mac.CancelRemove all`,
+    );
+    if (computers.length === 1) await act(() => shown.unmount());
+  }
+});
+
+it("#4124: when nothing was sent, as the engine wasn't as shown, it says so and the page keeps the question", async () => {
+  await mount(["iPhone"], [{ kind: "changed" }, { kind: "done" }]);
+  await press(REMOVE);
+  await press("Remove all");
+  expect(textOf(dialog()!)).toContain(
+    "Couldn't remove them. They may still be connected. Press Try again.",
+  );
+  expect(opened.at(-1)).toBe(true);
+  await press("Try again");
+  expect(dialog()).toBeUndefined();
+  expect(opened.at(-1)).toBe(false);
 });
 
 it("#4124: its answer closes the question, or says that they may still be connected, with Try again", async () => {

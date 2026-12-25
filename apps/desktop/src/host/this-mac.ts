@@ -1080,7 +1080,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     // One that failed while Clawtrate wasn't open.
     if (update === null && has.updates && status.engine.state === "too-old") {
       const last = program.ended(Date.now() - TOLD_MS);
-      const failed = last && updateWhy(last, status.engine.version);
+      // Going back isn't an update: it has nothing to say here.
+      const failed = last && last.back !== true && updateWhy(last, status.engine.version);
       if (failed && !NOT_LATER.has(failed.why!)) update = failed;
     }
     // One begun by an earlier start of Clawtrate, or by hand.

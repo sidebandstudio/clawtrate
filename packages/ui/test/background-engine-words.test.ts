@@ -244,14 +244,13 @@ describe("what shows of this Mac's background engine", () => {
       main: back,
     });
     expect(row(can)).toEqual({ line: "You can go back to version 1.4.0.", main: back });
-    // No version is named that isn't known.
-    expect(row({ ...held, launcher: true, why: "failing" })).toEqual({
-      line: `${failing} You can go back to the version before.`,
-      main: { send: "back", to: null, label: "Go back" },
-    });
-    // Where the app can't, what else tries it again.
+    // Where the app can't, or no version is kept to go back to, what else tries it again.
     const look = { send: "look", label: "Try again" };
-    expect(row({ ...held, why: "failing" })).toEqual({ line: `${failing} ${restart}`, main: look });
+    for (const engine of [held, { ...held, launcher: true }])
+      expect(row({ ...engine, why: "failing" })).toEqual({
+        line: `${failing} ${restart}`,
+        main: look,
+      });
     expect(row({ ...held, why: "no-copy" })).toEqual({
       line: `${noCopy} Make room on this Mac, restart it, then press Try again.`,
       main: look,

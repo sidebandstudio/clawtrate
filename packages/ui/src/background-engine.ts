@@ -65,8 +65,7 @@ export const BACKGROUND_WORDS = {
     failing: "The new version didn't start. Your data is as it was before the update.",
     "no-copy": "Your data couldn't be backed up first, so nothing was changed.",
   },
-  heldBack: (to: string | undefined) =>
-    `You can go back to ${to === undefined ? "the version before" : `version ${to}`}.`,
+  heldBack: (to: string) => `You can go back to version ${to}.`,
   /** Its next start tries the update again. */
   heldRestart: "Restart this Mac, then press Try again.",
   heldRoomRestart: "Make room on this Mac, restart it, then press Try again.",
@@ -146,7 +145,10 @@ export const BACKGROUND_WORDS = {
     /** `names`: those of the others in line, or nothing where the page hasn't read any. */
     asks: (names: string) =>
       `This disconnects ${names || "every phone and app"} from your bots on this Mac, and this app too.`,
+    /** The computers its bots work on, by their names in line: they go as well. */
+    computers: (names: string) => `${names} will stop running bots for this Mac.`,
     others: "Each phone or app needs a new setup code to connect again.",
+    othersToo: "Each phone, app or computer needs a new setup code to connect again.",
     thisApp: `To bring this app back, press “${TURN_ON_SHARING}” in it on this Mac.`,
     all: "Remove all",
     removing: "Removing…",
@@ -306,7 +308,8 @@ function stateRow(engine: BackgroundEngine, on: boolean, app: string): Backgroun
       const why = engine.why === undefined ? null : W.heldWhy[engine.why];
       const said = (...next: string[]) => [why, ...next].filter((each) => each !== null).join(" ");
       const noCopy = engine.why === "no-copy";
-      if (!engine.launcher)
+      // With no program here, or no version kept to go back to, its next start is what is left.
+      if (!engine.launcher || (back === undefined && update === undefined))
         return row(W.held, said(noCopy ? W.heldRoomRestart : W.heldRestart), LOOK_AGAIN);
       const to = back ?? null;
       if (update !== undefined)
@@ -314,7 +317,7 @@ function stateRow(engine: BackgroundEngine, on: boolean, app: string): Backgroun
           ...row(W.held, why, { send: "back", to, label: W.tryAgain }),
           failed: updateFailedWords(update),
         };
-      const next = noCopy ? [W.heldBack(back), W.heldRoom] : [W.heldBack(back)];
+      const next = noCopy ? [W.heldBack(back!), W.heldRoom] : [W.heldBack(back!)];
       return row(W.held, said(...next), { send: "back", to, label: W.goBack(back) });
     }
     case "too-old": {

@@ -896,8 +896,15 @@ export function MachinePage({
   onPhoneAsked: () => void;
 }) {
   const bridge = useBridge();
-  const { engineAgents, engineUpdate, botHomeId, botHomes, connections, joining } =
-    useClawtrateState();
+  const {
+    engineAgents,
+    engineUpdate,
+    botHomeId,
+    botHomes,
+    connections,
+    joining,
+    workMachines = [],
+  } = useClawtrateState();
   const live =
     machine.current &&
     (machine.state === "connected" || (machine.kind === "here" && !machine.homeId));
@@ -906,6 +913,8 @@ export function MachinePage({
   const { phones, letIn } = notYetOf(connection, botHomes);
   /** The names of its other devices, as the list on this page has them. */
   const [paired, setPaired] = useState<readonly string[]>([]);
+  /** Remove all phones and apps is asking. */
+  const [removing, setRemoving] = useState(false);
   const phoneTo =
     machine.kind === "code"
       ? other && otherInside(other, connection.computer)
@@ -1132,10 +1141,15 @@ export function MachinePage({
               <NotYetRow />
             </div>
           )}
-          {phones && connection.backgroundEngine && (
-            <RemoveAllDevices engine={connection.backgroundEngine} names={paired} />
-          )}
         </>
+      )}
+      {((live && lets && phones) || removing) && connection.backgroundEngine && (
+        <RemoveAllDevices
+          engine={connection.backgroundEngine}
+          names={paired}
+          computers={workMachines.map(({ name }) => name)}
+          onOpen={setRemoving}
+        />
       )}
       {live && isMembers(connection) && (
         <>

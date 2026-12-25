@@ -2662,8 +2662,9 @@ describe("starting and updating this Mac's background engine", () => {
       state: "failed",
       why: "bad-signature",
     });
-    // What was in its way then is no news now.
+    // What was in its way then is no news now, and going back is no failed update.
     expect(await next({ reason: "busy" })).toBeUndefined();
+    expect(await next({ result: "back", step: undefined, to: "1.0.0" })).toBeUndefined();
     expect(
       await next({ reason: "no-feed", endedAt: Date.now() - 25 * 60 * 60_000 }),
     ).toBeUndefined();
@@ -2732,7 +2733,7 @@ describe("starting and updating this Mac's background engine", () => {
     }
   });
 
-  it("#4124: back on a version too old for this app, the page offers its update and tells of no failure", async () => {
+  it("#4124: back on a version too old for this app, the page offers its update", async () => {
     const at = mac();
     const { here, now, program, ran } = await heldClosed(at);
     expect(await here.press.back(drawn(here), "1.9.0")).toEqual({ kind: "done" });
@@ -2746,6 +2747,26 @@ describe("starting and updating this Mac's background engine", () => {
           version: "0.1.0",
           launcher: true,
           app: "on",
+        }),
+      10_000,
+    );
+  });
+
+  it("#4124: going back after an update that failed says so of the update, beside the offer of a new one", async () => {
+    const at = mac();
+    const { here, now, program, ran } = await heldClosed(at);
+    expect(await here.press.back(drawn(here), "1.9.0")).toEqual({ kind: "done" });
+    await vi.waitFor(() => expect(ran()).toHaveLength(1), 10_000);
+    now.said = { ok: true, engineId: "made-up", version: "0.1.0", turnsRunning: false };
+    // What the program answers then, and leaves: it undid the update that never finished.
+    program.note({ result: "rolled-back", to: "2.0.0" });
+    program.say({ refused: "rolled-back" });
+    await vi.waitFor(
+      () =>
+        expect(here.shown()).toMatchObject({
+          state: "too-old",
+          version: "0.1.0",
+          update: { state: "failed", why: "rolled-back" },
         }),
       10_000,
     );

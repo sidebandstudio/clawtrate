@@ -14,20 +14,31 @@ const W = BACKGROUND_WORDS.removeAll;
 export function RemoveAllDevices({
   engine,
   names,
+  computers,
+  onOpen,
 }: {
   engine: BackgroundEngine;
   /** Of its other devices, where the page has read them. */
   names: readonly string[];
+  /** Of the computers its bots work on, which go too. */
+  computers: readonly string[];
+  /** Whether it asks now: the page then keeps it, also once that engine stops answering. */
+  onOpen: (open: boolean) => void;
 }) {
   const bridge = useBridge();
-  const [state, setState] = useState<"closed" | "asking" | "busy" | { failed: string }>("closed");
+  const [state, setAt] = useState<"closed" | "asking" | "busy" | { failed: string }>("closed");
+  const setState = (at: typeof state) => {
+    setAt(at);
+    onOpen(at !== "closed");
+  };
   const failed = typeof state === "object" ? state.failed : null;
   const remove = () => {
     if (state === "busy") return;
     setState("busy");
     const settle = (answer: BackgroundEngineAnswer) =>
+      // `changed`: nothing was sent, as the engine wasn't as the page showed it.
       setState(
-        answer.kind === "done" || answer.kind === "changed"
+        answer.kind === "done"
           ? "closed"
           : { failed: "message" in answer ? answer.message : W.failed },
       );
@@ -65,8 +76,9 @@ export function RemoveAllDevices({
             </h2>
             <div id="remove-all-line">
               <p>{W.asks(namesInLine(names))}</p>
+              {computers.length > 0 && <p>{W.computers(namesInLine(computers))}</p>}
               <p>
-                {W.others} {W.thisApp}
+                {computers.length > 0 ? W.othersToo : W.others} {W.thisApp}
               </p>
             </div>
             {failed !== null && (
