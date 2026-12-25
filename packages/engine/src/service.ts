@@ -974,6 +974,7 @@ async function install(
       );
     }
     if (older?.version !== undefined && older.version !== options.version) {
+      leaveToUpdate();
       await runAll(starter, system, system.restart, options.stopWaitMs);
       return finish(
         `The service in ${system.file} ran version ${older.version}; it is started again on ${options.version}.`,

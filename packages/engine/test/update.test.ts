@@ -670,6 +670,41 @@ function serve(s: Stand, archive: Buffer, change: FeedChange = {}) {
   return feed;
 }
 
+/**
+ * What makes a run of `update` meet a `service install`, run by `version`, before each question to
+ * the engine and before and after each step of the service; and what each of those said.
+ */
+function withInstalls(s: Stand, version: string) {
+  const { ask: answer, node, entry } = s.options([], { version });
+  const said: string[] = [];
+  const ask = async (home: string): Promise<ControlAnswer> => {
+    const given = await answer(home);
+    return given.ok ? given : { ...given, service: true };
+  };
+  const install = () =>
+    serviceInstall(s, { node, entry, version, ask }).then(
+      () => void said.push("ran"),
+      (error: unknown) => void said.push(refusalOf(error as Error)),
+    );
+  const change: Pick<UpdateOptions, "ask" | "service"> = {
+    ask: async (home) => {
+      await install();
+      return ask(home);
+    },
+    service: {
+      unitFolder: s.unitFolder,
+      uid: 501,
+      starter: async (command) => {
+        await install();
+        const ran = await s.starter(command);
+        await install();
+        return ran;
+      },
+    },
+  };
+  return { said, change };
+}
+
 const restarts = (s: Stand) => s.service.filter((command) => command.includes("restart")).length;
 
 describe("update", () => {
@@ -1536,6 +1571,24 @@ describe("update", () => {
     });
   });
 
+  it("#4124: while it goes on, service install from the new version never starts the engine once more", async () => {
+    const s = stand();
+    // Its engine says which start it is, and the update waits for one start to hold.
+    s.marks = true;
+    await installService(s);
+    const file = join(s.unitFolder, SYSTEMD_UNIT);
+    const unit = readFileSync(file, "utf8");
+    serve(s, systemPackage("2.0.0"));
+    const { said, change } = withInstalls(s, "2.0.0");
+    expect(await s.update(["--json"], change)).toBeUndefined();
+    expect(s.engine).toBe("2.0.0");
+    expect(restarts(s)).toBe(1);
+    expect(readFileSync(file, "utf8")).toBe(unit);
+    // Refused until the new version answers; then there is nothing left for it to do.
+    expect(said[0]).toBe("busy");
+    expect(new Set(said)).toEqual(new Set(["busy", "ran"]));
+  });
+
   describe("going back", () => {
     it("happens by itself when the new version's engine does not come up", async () => {
       const s = stand();
@@ -1658,38 +1711,8 @@ describe("update", () => {
         s.engine = undefined;
         s.heldOn = { version: "2.0.0", schema: 1 };
         s.service.length = 0;
-        const own = s.options([], { version });
-        const ask = async (home: string) => {
-          const said = await own.ask(home);
-          return said.ok ? said : { ...said, service: true };
-        };
-        const said: string[] = [];
-        const tryAgain = async () => {
-          const run = serviceInstall(s, { node: own.node, entry: own.entry, version, ask });
-          said.push(
-            await run.then(
-              () => "ran",
-              (error: unknown) => refusalOf(error as Error),
-            ),
-          );
-        };
-        const back = s.update(["--back", "--json"], {
-          version: "2.0.0",
-          ask: async (home) => {
-            await tryAgain();
-            return ask(home);
-          },
-          service: {
-            unitFolder: s.unitFolder,
-            uid: 501,
-            starter: async (command) => {
-              await tryAgain();
-              const ran = await s.starter(command);
-              await tryAgain();
-              return ran;
-            },
-          },
-        });
+        const { said, change } = withInstalls(s, version);
+        const back = s.update(["--back", "--json"], { version: "2.0.0", ...change });
         expect(await back).toBeUndefined();
         expect(s.engine).toBe("1.0.0");
         expect(restarts(s)).toBe(1);
