@@ -373,8 +373,10 @@ describe("a bot's access", () => {
     bots: [{ botId: "otto", allowed: ["read"], renew: [], stored: true }],
   };
   const offer = { groups: ["mail" as const, "calendar" as const], disconnect: true };
-  const words = (child: ReactElement) =>
-    renderToStaticMarkup(child).replaceAll("&#x27;", "'").replaceAll("&#39;", "'");
+  const words = (children: ReactElement) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, { bridge: {} as ClawtrateBridge, children }),
+    ).replaceAll("&#x27;", "'");
   const on: Bot = { ...HELD, google: { choice: WHY, access: CANT } };
   const page = async (bot: Bot) => {
     const { drawn } = await mounted(

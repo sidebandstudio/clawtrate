@@ -35,6 +35,7 @@ import { ToolRefusal, type ToolContext } from "../src/tools/tool.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import type { From } from "../src/turns/speaker.ts";
 import type { Payload } from "../src/types.ts";
+import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { googleServer } from "./google-server.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
@@ -868,6 +869,8 @@ describe("with a team", () => {
     const enter = async (credential: string) => {
       const peer = await connect(server.port);
       peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+      expect(await peer.next()).toMatchObject({ t: "welcome" });
+      await peer.call("connection.understands", { agents: [...KNOWN_AGENTS] });
       return peer;
     };
     const apps = { mine: await owner(server.port), kits: await enter(kit), sams: await enter(sam) };
