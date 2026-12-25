@@ -1,18 +1,10 @@
-// Finding Claude Code and Codex on Windows when npm or pnpm installed them (#2108). Most cases pass
+// Finding Claude Code and Codex on Windows when npm or pnpm installed them (#2108). The cases pass
 // the platform in and look at made-up files, so they run on any system and nothing is ever run.
-// The ones on this computer's disk make the same installs there and run only on Windows.
+// The same installs on a Windows disk are checked in find.windows.test.ts.
 import { spawnSync } from "node:child_process";
 import { open } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import {
-  copyFileSync,
-  linkSync,
-  mkdirSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
 import { findClaude } from "../src/claude/launch.ts";
@@ -31,7 +23,6 @@ import {
   findCodex,
   findCodexProgram,
   imageLaunch,
-  THIS_CODEX_HOST,
 } from "../src/codex/launch.ts";
 import {
   LAUNCHER_MAX_BYTES,
@@ -40,6 +31,27 @@ import {
   type WindowsFiles,
 } from "../src/find.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  PROGRAM,
+  UNINSTALLED,
+  npmLauncher,
+  pnpmLauncher,
+  PACKAGE,
+  PROGRAM_IN_PACKAGE,
+  npmGlobal,
+  pnpm11Global,
+  pnpm10Global,
+  npmScriptLauncher,
+  npm12ScriptLauncher,
+  pnpmScriptLauncher,
+  CODEX_PACKAGE,
+  CODEX_SCRIPT,
+  X64_PROGRAM,
+  ARM64_PROGRAM,
+  npmCodex,
+  pnpm11Codex,
+  pnpm10Codex,
+} from "./windows-installs.ts";
 
 /**
  * Made-up files on a made-up Windows computer. A name matches in any case, and the file system
@@ -93,114 +105,6 @@ function madeUp(
       const bytes = typeof found === "string" ? Buffer.from(found, "utf8") : found;
       return bytes.subarray(0, length);
     },
-  };
-}
-
-/**
- * The start of a Windows program as a look reads it, made up and inert: `MZ`, then at 0x40 where it
- * points `PE\0\0`, an empty file header and a 64-bit optional header's magic. Nothing could run it.
- */
-const PROGRAM = (() => {
-  const image = Buffer.alloc(64 + 26 + 32);
-  image.write("MZ", 0, "latin1");
-  image.writeUInt32LE(64, 0x3c);
-  image.write("PE", 64, "latin1");
-  image.writeUInt16LE(0x20b, 64 + 24);
-  image.write("made up, not a program", 64 + 26, "latin1");
-  return image;
-})();
-
-/** What Claude Code's package holds at `bin\claude.exe` until its install script replaces it. */
-const UNINSTALLED = 'echo "Error: claude native binary not installed." >&2\nexit 126\n';
-
-/** npm's launcher for a package's program, as cmd-shim 8 (npm 11) writes it. */
-const npmLauncher = (target: string) =>
-  [
-    "@ECHO off",
-    "GOTO start",
-    ":find_dp0",
-    "SET dp0=%~dp0",
-    "EXIT /b",
-    ":start",
-    "SETLOCAL",
-    "CALL :find_dp0",
-    `"%dp0%\\${target}"   %*`,
-    "",
-  ].join("\r\n");
-
-/** pnpm's, as @zkochan/cmd-shim writes it: pnpm 11's global one sets no NODE_PATH. */
-const pnpmLauncher = (target: string, nodePath?: string) =>
-  [
-    "@SETLOCAL",
-    ...(nodePath === undefined
-      ? []
-      : [
-          "@IF NOT DEFINED NODE_PATH (",
-          `  @SET "NODE_PATH=${nodePath}"`,
-          ") ELSE (",
-          `  @SET "NODE_PATH=${nodePath};%NODE_PATH%"`,
-          ")",
-        ]),
-    `@"%~dp0\\${target}"   %*`,
-    "",
-  ].join("\r\n");
-
-const PACKAGE = "node_modules\\@anthropic-ai\\claude-code";
-const PROGRAM_IN_PACKAGE = `${PACKAGE}\\bin\\claude.exe`;
-
-/** npm's global install under `profile`: its launcher, and the program in its package. */
-function npmGlobal(profile: string) {
-  const folder = `${profile}\\AppData\\Roaming\\npm`;
-  return {
-    folder,
-    program: `${folder}\\${PROGRAM_IN_PACKAGE}`,
-    files: {
-      [`${folder}\\claude.cmd`]: npmLauncher(PROGRAM_IN_PACKAGE),
-      [`${folder}\\claude.ps1`]: "made-up PowerShell launcher",
-      [`${folder}\\claude`]: "made-up sh launcher",
-      [`${folder}\\${PROGRAM_IN_PACKAGE}`]: PROGRAM,
-    } as Record<string, string | Uint8Array>,
-  };
-}
-
-/**
- * pnpm 11's global install under `profile`: its launcher in its home's `bin`, the install's folder
- * in `global\v11`, and the package itself in the home's store, where a junction leads.
- */
-function pnpm11Global(profile: string) {
-  const home = `${profile}\\AppData\\Local\\pnpm`;
-  const install = `${home}\\global\\v11\\34d722-1a2aaffa73f`;
-  const stored = `${home}\\store\\v11\\links\\@anthropic-ai\\claude-code\\2.1.358\\e4885ec6\\${PACKAGE}`;
-  return {
-    folder: `${home}\\bin`,
-    program: `${stored}\\bin\\claude.exe`,
-    files: {
-      [`${home}\\bin\\claude.cmd`]: pnpmLauncher(
-        `..\\global\\v11\\34d722-1a2aaffa73f\\${PROGRAM_IN_PACKAGE}`,
-      ),
-      [`${install}\\package.json`]: "{}",
-      [`${stored}\\bin\\claude.exe`]: PROGRAM,
-    } as Record<string, string | Uint8Array>,
-    links: { [`${install}\\${PACKAGE}`]: stored },
-  };
-}
-
-/** pnpm 10's: launchers in its home, packages in `global\5`, each a junction into `.pnpm`. */
-function pnpm10Global(profile: string) {
-  const home = `${profile}\\AppData\\Local\\pnpm`;
-  const modules = `${home}\\global\\5\\node_modules`;
-  const stored = `${modules}\\.pnpm\\@anthropic-ai+claude-code@2.1.358\\${PACKAGE}`;
-  return {
-    folder: home,
-    program: `${stored}\\bin\\claude.exe`,
-    files: {
-      [`${home}\\claude.cmd`]: pnpmLauncher(
-        `global\\5\\${PROGRAM_IN_PACKAGE}`,
-        `${modules}\\.pnpm\\node_modules`,
-      ),
-      [`${stored}\\bin\\claude.exe`]: PROGRAM,
-    } as Record<string, string | Uint8Array>,
-    links: { [`${modules}\\@anthropic-ai\\claude-code`]: stored },
   };
 }
 
@@ -444,146 +348,9 @@ describe("#2108: on macOS and Linux", () => {
   );
 });
 
-// On this computer's own disk: installs made as npm and pnpm lay them out, with a copy of Node in
-// the program's place, since a stand-in has to be a real Windows program to start. Only Windows.
-describe.runIf(process.platform === "win32")("#2108: on Windows' own disk", () => {
-  /** A copy of this Node at `path`: a second name for it where the disk allows, else a copy. */
-  const standIn = (path: string) => {
-    mkdirSync(win32.dirname(path), { recursive: true });
-    try {
-      linkSync(process.execPath, path);
-    } catch {
-      copyFileSync(process.execPath, path);
-    }
-  };
-  const ARGS = ["a & b", "100%PATH%", "^caret^", 'say "hi"', "ユーザー", "trailing\\"];
-
-  it("#2108: finds npm's install under a profile with spaces, &, %, ^ and non-Latin letters, and starts the program itself with every argument intact", async () => {
-    const profile = join(tempDir("windows-find-"), "Zoë & Ünal 100% ^ユーザー");
-    const npm = npmGlobal(profile);
-    mkdirSync(npm.folder, { recursive: true });
-    writeFileSync(`${npm.folder}\\claude.cmd`, npm.files[`${npm.folder}\\claude.cmd`]!);
-    standIn(npm.program);
-    const found = await findClaude({ Path: `C:\\Windows\\System32;${npm.folder}` });
-    expect(found).toBe(realpathSync.native(npm.program));
-    // Started as the SDK starts it: the program itself, with no shell.
-    const started = spawnSync(
-      found,
-      ["-e", "process.stdout.write(JSON.stringify(process.argv.slice(1)))", ...ARGS],
-      { shell: false, encoding: "utf8", windowsHide: true },
-    );
-    expect(started.error).toBeUndefined();
-    expect(JSON.parse(started.stdout)).toEqual(ARGS);
-  });
-
-  it("#2108: finds pnpm 11's install through its junctions, in its store", async () => {
-    const profile = join(tempDir("windows-find-"), "Zoë & Ünal");
-    const pnpm = pnpm11Global(profile);
-    mkdirSync(pnpm.folder, { recursive: true });
-    writeFileSync(`${pnpm.folder}\\claude.cmd`, pnpm.files[`${pnpm.folder}\\claude.cmd`]!);
-    standIn(pnpm.program);
-    for (const [from, to] of Object.entries(pnpm.links)) {
-      mkdirSync(win32.dirname(from), { recursive: true });
-      symlinkSync(to, from, "junction");
-    }
-    const found = await findClaude({ Path: pnpm.folder });
-    expect(found).toBe(realpathSync.native(pnpm.program));
-  });
-
-  it("#2108: refuses npm's install whose install script never put the program in place", async () => {
-    const npm = npmGlobal(join(tempDir("windows-find-"), "sam"));
-    mkdirSync(win32.dirname(npm.program), { recursive: true });
-    writeFileSync(`${npm.folder}\\claude.cmd`, npm.files[`${npm.folder}\\claude.cmd`]!);
-    writeFileSync(npm.program, UNINSTALLED);
-    await expect(findClaude({ Path: npm.folder })).rejects.toThrow("Claude Code is not installed");
-    // The setup is sound: with the program in place, it is found.
-    rmSync(npm.program);
-    standIn(npm.program);
-    expect(await findClaude({ Path: npm.folder })).toBe(realpathSync.native(npm.program));
-  });
-});
-
 // Codex on Windows (#2108): npm's or pnpm's `codex.cmd` starts Codex's own Node script, which
 // starts the program in Codex's package for this processor. The look follows the same way and
 // starts that program directly, with what the script would set. Made-up files, as above.
-
-/** npm's launcher for a package's Node script, as cmd-shim 8 (npm 11) writes it. */
-const npmScriptLauncher = (target: string) =>
-  [
-    "@ECHO off",
-    "GOTO start",
-    ":find_dp0",
-    "SET dp0=%~dp0",
-    "EXIT /b",
-    ":start",
-    "SETLOCAL",
-    "CALL :find_dp0",
-    "",
-    'IF EXIST "%dp0%\\node.exe" (',
-    '  SET "_prog=%dp0%\\node.exe"',
-    ") ELSE (",
-    '  SET "_prog=node"',
-    "  SET PATHEXT=%PATHEXT:;.JS;=;%",
-    ")",
-    "",
-    `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${target}" %*`,
-    "",
-  ].join("\r\n");
-
-/**
- * npm 12's, as cmd-shim 9.0.2 writes it: the same, but PATHEXT is set on the last line, for the
- * one command it starts.
- */
-const npm12ScriptLauncher = (target: string) =>
-  [
-    "@ECHO off",
-    "GOTO start",
-    ":find_dp0",
-    "SET dp0=%~dp0",
-    "EXIT /b",
-    ":start",
-    "SETLOCAL",
-    "CALL :find_dp0",
-    "",
-    'IF EXIST "%dp0%\\node.exe" (',
-    '  SET "_prog=%dp0%\\node.exe"',
-    ") ELSE (",
-    '  SET "_prog=node"',
-    ")",
-    "",
-    `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & set PATHEXT=%PATHEXT:;.JS;=;% & "%_prog%"  "%dp0%\\${target}" %*`,
-    "",
-  ].join("\r\n");
-
-/**
- * pnpm's, as @zkochan/cmd-shim 9 (pnpm 11) writes it, with or without `NODE_PATH`. pnpm 12 writes
- * the same text for a target with no `%`, `!` or letter outside ASCII, as a global one is.
- */
-const pnpmScriptLauncher = (target: string, nodePath?: string, other = target) =>
-  [
-    "@SETLOCAL",
-    ...(nodePath === undefined
-      ? []
-      : [
-          "@IF NOT DEFINED NODE_PATH (",
-          `  @SET "NODE_PATH=${nodePath}"`,
-          ") ELSE (",
-          `  @SET "NODE_PATH=${nodePath};%NODE_PATH%"`,
-          ")",
-        ]),
-    '@IF EXIST "%~dp0\\node.exe" (',
-    `  "%~dp0\\node.exe"  "%~dp0\\${target}" %*`,
-    ") ELSE (",
-    "  @SET PATHEXT=%PATHEXT:;.JS;=;%",
-    `  node  "%~dp0\\${other}" %*`,
-    ")",
-    "",
-  ].join("\r\n");
-
-const CODEX_PACKAGE = "node_modules\\@openai\\codex";
-const CODEX_SCRIPT = `${CODEX_PACKAGE}\\bin\\codex.js`;
-const X64_PROGRAM = "vendor\\x86_64-pc-windows-msvc\\bin\\codex.exe";
-const ARM64_PROGRAM = "vendor\\aarch64-pc-windows-msvc\\bin\\codex.exe";
 
 /** A made-up Windows computer for Codex, with an x64 processor unless another is named. */
 const codexHost = (files: WindowsFiles, arch = "x64"): CodexHost => ({
@@ -591,85 +358,6 @@ const codexHost = (files: WindowsFiles, arch = "x64"): CodexHost => ({
   arch,
   files,
 });
-
-/**
- * npm's global install of Codex under `profile`: its launcher, Codex's script, and its platform
- * package for x64 inside Codex's own package, as npm puts a global package's dependencies.
- */
-function npmCodex(profile: string) {
-  const folder = `${profile}\\AppData\\Roaming\\npm`;
-  const root = `${folder}\\${CODEX_PACKAGE}`;
-  const platform = `${root}\\node_modules\\@openai\\codex-win32-x64`;
-  return {
-    folder,
-    root,
-    program: `${platform}\\${X64_PROGRAM}`,
-    files: {
-      [`${folder}\\codex.cmd`]: npmScriptLauncher(CODEX_SCRIPT),
-      [`${folder}\\codex.ps1`]: "made-up PowerShell launcher",
-      [`${folder}\\codex`]: "made-up sh launcher",
-      [`${folder}\\${CODEX_SCRIPT}`]: "made-up script",
-      [`${root}\\package.json`]: "{}",
-      [`${platform}\\package.json`]: "{}",
-      [`${platform}\\${X64_PROGRAM}`]: PROGRAM,
-    } as Record<string, string | Uint8Array>,
-  };
-}
-
-/**
- * pnpm 11's: its launcher in its home's `bin`, the install's folder in `global\v11`, and both
- * packages in its store, a junction leading to Codex's and another, beside it, to the platform's.
- */
-function pnpm11Codex(profile: string) {
-  const home = `${profile}\\AppData\\Local\\pnpm`;
-  const install = `${home}\\global\\v11\\3880d7-1a2ab3e9cf5`;
-  const root = `${home}\\store\\v11\\links\\@openai\\codex\\0.180.0\\44583ad5\\${CODEX_PACKAGE}`;
-  const platform = `${home}\\store\\v11\\links\\@openai\\codex\\0.180.0-win32-x64\\4e63ec4e\\${CODEX_PACKAGE}`;
-  return {
-    folder: `${home}\\bin`,
-    root,
-    program: `${platform}\\${X64_PROGRAM}`,
-    files: {
-      [`${home}\\bin\\codex.cmd`]: pnpmScriptLauncher(
-        `..\\global\\v11\\3880d7-1a2ab3e9cf5\\${CODEX_SCRIPT}`,
-      ),
-      [`${install}\\node_modules\\.modules.yaml`]: "made up",
-      [`${root}\\bin\\codex.js`]: "made-up script",
-      [`${platform}\\package.json`]: "{}",
-      [`${platform}\\${X64_PROGRAM}`]: PROGRAM,
-    } as Record<string, string | Uint8Array>,
-    links: {
-      [`${install}\\${CODEX_PACKAGE}`]: root,
-      [`${win32.dirname(root)}\\codex-win32-x64`]: platform,
-    },
-  };
-}
-
-/** pnpm 10's: its launcher in its home, setting NODE_PATH, and each package a junction into `.pnpm`. */
-function pnpm10Codex(profile: string) {
-  const home = `${profile}\\AppData\\Local\\pnpm`;
-  const modules = `${home}\\global\\5\\node_modules`;
-  const root = `${modules}\\.pnpm\\@openai+codex@0.180.0\\${CODEX_PACKAGE}`;
-  const platform = `${modules}\\.pnpm\\@openai+codex@0.180.0-win32-x64\\${CODEX_PACKAGE}`;
-  return {
-    folder: home,
-    root,
-    program: `${platform}\\${X64_PROGRAM}`,
-    files: {
-      [`${home}\\codex.cmd`]: pnpmScriptLauncher(
-        `global\\5\\${CODEX_SCRIPT}`,
-        `${modules}\\.pnpm\\node_modules`,
-      ),
-      [`${root}\\bin\\codex.js`]: "made-up script",
-      [`${platform}\\package.json`]: "{}",
-      [`${platform}\\${X64_PROGRAM}`]: PROGRAM,
-    } as Record<string, string | Uint8Array>,
-    links: {
-      [`${modules}\\@openai\\codex`]: root,
-      [`${win32.dirname(root)}\\codex-win32-x64`]: platform,
-    },
-  };
-}
 
 const lookForCodex = (path: string, files: WindowsFiles, arch = "x64") =>
   findCodexProgram({ Path: path }, undefined, codexHost(files, arch));
@@ -1164,80 +852,4 @@ describe("#2108: Codex on macOS and Linux", () => {
       expect(files.asked).toEqual([]);
     },
   );
-});
-
-// On this computer's own disk, with a copy of Node in Codex's program's place, since a stand-in
-// has to be a real Windows program to start. Only Windows.
-describe.runIf(process.platform === "win32")("#2108: Codex on Windows' own disk", () => {
-  const standIn = (path: string) => {
-    mkdirSync(win32.dirname(path), { recursive: true });
-    try {
-      linkSync(process.execPath, path);
-    } catch {
-      copyFileSync(process.execPath, path);
-    }
-  };
-  /** Each made-up file of `files` written to the disk, with a stand-in for each program. */
-  const write = (files: Record<string, string | Uint8Array>) => {
-    for (const [path, content] of Object.entries(files)) {
-      if (content === PROGRAM) standIn(path);
-      else {
-        mkdirSync(win32.dirname(path), { recursive: true });
-        writeFileSync(path, content);
-      }
-    }
-  };
-  const ARGS = ["a & b", "100%PATH%", "^caret^", 'say "hi"', "ユーザー", "trailing\\"];
-  const host = { ...THIS_CODEX_HOST, arch: "x64" };
-
-  it("#2108: Codex from npm under a profile with spaces, &, %, ^ and non-Latin letters is started itself, every argument intact, with its launcher's environment", async () => {
-    const profile = join(tempDir("windows-find-"), "Zoë & Ünal 100% ^ユーザー");
-    const npm = npmCodex(profile);
-    write(npm.files);
-    const env = { ...process.env, Path: `C:\\Windows\\System32;${npm.folder}` } as Record<
-      string,
-      string
-    >;
-    const found = (await findCodexProgram(env, undefined, host))!;
-    expect(found.path).toBe(realpathSync.native(npm.program));
-    const script =
-      "process.stdout.write(JSON.stringify([process.argv.slice(1), process.env.CODEX_MANAGED_PACKAGE_ROOT, process.env.CODEX_MANAGED_BY_NPM]))";
-    const launch = codexProgramLaunch(found, ["-e", script, ...ARGS], { env, cwd: profile });
-    const started = spawnSync(launch.command, [...launch.args], {
-      cwd: launch.cwd,
-      env: launch.env,
-      shell: false,
-      encoding: "utf8",
-      windowsHide: true,
-    });
-    expect(started.error).toBeUndefined();
-    expect(JSON.parse(started.stdout)).toEqual([ARGS, realpathSync.native(npm.root), "1"]);
-  });
-
-  it("#2108: Codex from pnpm 11 is found through its junctions, in its store", async () => {
-    const pnpm = pnpm11Codex(join(tempDir("windows-find-"), "Zoë & Ünal"));
-    write(pnpm.files);
-    for (const [from, to] of Object.entries(pnpm.links)) {
-      mkdirSync(win32.dirname(from), { recursive: true });
-      symlinkSync(to, from, "junction");
-    }
-    const found = await findCodexProgram({ Path: pnpm.folder }, undefined, host);
-    expect(found).toEqual({
-      path: realpathSync.native(pnpm.program),
-      managed: { root: realpathSync.native(pnpm.root), by: "pnpm" },
-    });
-  });
-
-  it("#2108: a codex.exe in a bot's folder is never found or started, by a relative PATH folder or by name", async () => {
-    const bot = join(tempDir("windows-find-"), "bot");
-    standIn(join(bot, "codex.exe"));
-    standIn(join(bot, "bin", "codex.exe"));
-    const env = { Path: ".;bin" };
-    expect(await findCodex(env, undefined, host)).toBeUndefined();
-    await expect(codexToStart(env, undefined, host)).rejects.toThrow(ProgramNotFoundError);
-    // The setup is sound: the same program, named in full, is found.
-    expect(await findCodex({ Path: join(bot, "bin") }, undefined, host)).toBe(
-      join(bot, "bin", "codex.exe"),
-    );
-  });
 });
