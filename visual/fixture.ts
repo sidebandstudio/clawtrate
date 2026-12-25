@@ -502,6 +502,36 @@ export async function settle(page: Page): Promise<void> {
   await page.waitForFunction((seen) => ++seen.runs > 2, { runs: 0 }, { polling: "raf" });
 }
 
+/** The page sees a key's repeats and its release, and no first press, as if that went to another app. */
+export async function repeatsAlone(page: Page, key: "Enter" | " ", command = false): Promise<void> {
+  const enter = key === "Enter";
+  const at = { key, code: enter ? key : "Space", windowsVirtualKeyCode: enter ? 13 : 32 };
+  const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+  const modifiers = !command ? 0 : mac ? 4 : 2;
+  const seen = page.evaluate(
+    () =>
+      new Promise<boolean>((resolve) =>
+        window.addEventListener("keydown", (event) => resolve(event.repeat), {
+          capture: true,
+          once: true,
+        }),
+      ),
+  );
+  await settle(page);
+  const cdp = await page.context().newCDPSession(page);
+  const text = enter ? "\r" : " ";
+  for (let count = 0; count < 3; count++)
+    await cdp.send("Input.dispatchKeyEvent", {
+      ...at,
+      type: "keyDown",
+      text,
+      autoRepeat: true,
+      modifiers,
+    });
+  await cdp.send("Input.dispatchKeyEvent", { ...at, type: "keyUp", modifiers });
+  expect(await seen, "the first key the page sees is a repeat").toBe(true);
+}
+
 /**
  * The frame a screenshot is to show is the final one: every font face the page uses is
  * loaded and none is loading, every image is decoded, and the transcript, at its end, and

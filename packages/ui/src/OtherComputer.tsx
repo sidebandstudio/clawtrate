@@ -1580,7 +1580,11 @@ export function ConnectOtherBody({
           data-b-focus
           onChange={(event) => onText(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") onConnect();
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            // A link from another app opens this filled in: a key held since then connects nothing
+            // (#5578).
+            if (!event.repeat) onConnect();
           }}
         />
         {text === "" && (

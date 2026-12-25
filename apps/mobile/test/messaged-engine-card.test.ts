@@ -216,7 +216,11 @@ async function drawnOpen(
   stepId: string,
   files?: FileOpening,
 ) {
-  const store = { subscribe: () => () => {}, get: () => initialState };
+  const state = {
+    ...initialState,
+    connection: { ...initialState.connection, engine: true as const, computer: "Garden Mac" },
+  };
+  const store = { subscribe: () => () => {}, get: () => state };
   runtime.mockReturnValue({ client: { store }, redact: (text: string) => text, engine: true });
   writeView("t1", viewKeys.call(stepId), true);
   await act(async () => {
@@ -312,5 +316,12 @@ describe("the engine's Messaged card, opened on iPhone (#2473)", () => {
     // Sent and Raw stay.
     expect(view.state?.word).toBe("Sent");
     expect(byId("messaged-raw-toggle")).toHaveLength(1);
+  });
+
+  it("#2318: with no reader for the call's Raw, Raw says it couldn't load what the machine sent", async () => {
+    const { card, step, run } = engineCard();
+    writeView("t1", `raw:${viewKeys.call(card.stepId)}`, true);
+    const { byId, words } = await drawnOpen(messagedView(card, step, run, ENV), card.stepId);
+    expect(byId("action-raw").map(words)).toEqual(["Couldn't load what Garden Mac sent."]);
   });
 });

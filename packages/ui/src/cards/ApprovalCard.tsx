@@ -732,7 +732,8 @@ function PendingApproval({
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       event.stopPropagation();
-      if (phase !== "choose" || !mayDecide) return;
+      // A held key decides nothing (#5578): the buttons' own repeats are stopped in held-keys.ts.
+      if (event.repeat || phase !== "choose" || !mayDecide) return;
       if (formOpen) {
         if (!daysInvalid) decide("allow-always");
       } else if (view.once) decide("allow-once");
