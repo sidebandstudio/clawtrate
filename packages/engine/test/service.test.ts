@@ -302,6 +302,10 @@ const HELD = {
 } as const;
 const HELD_LINE =
   "The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed and has left its record as it was before the update. The last failure: The disk is full.";
+/** What it answers once tried again with no room for its copy: its failures are counted from none. */
+const NO_COPY = { ...HELD, why: "no-copy", failures: 0, detail: "ENOSPC" } as const;
+const NO_COPY_LINE =
+  "The engine 2.0.0 is not open to apps. It could not keep a copy of its record before changing it (ENOSPC), so it is staying closed and has changed nothing.";
 const ENABLE = ["loginctl", "--no-ask-password", "enable-linger", "person"];
 /** What `install` runs about lingering while it is off: a look, a try, and a look again. */
 const LINGER_TRIED = [LINGER, ENABLE, LINGER];
@@ -1106,7 +1110,7 @@ describe("a service whose engine stays closed to apps", () => {
       const next = () =>
         typeof after === "function" ? after() : left.length > 1 ? left.shift() : left[0];
       const options = s.options(["install", ...(json ? ["--json"] : [])], {
-        ask: () => {
+        ask: async () => {
           const said = stopped() === 0 ? before : next();
           return said === undefined || said instanceof Error
             ? Promise.reject(said ?? new NoEngineError("no socket"))
@@ -1114,7 +1118,7 @@ describe("a service whose engine stays closed to apps", () => {
         },
         ...change,
       });
-      if (typeof after === "function") delete options.watchMs;
+      if (typeof after === "function" && change.watchMs === undefined) delete options.watchMs;
       const failed = await runService(options).then(
         () => undefined,
         (error: unknown) => error,
@@ -1154,16 +1158,18 @@ describe("a service whose engine stays closed to apps", () => {
 
     it(`#5664: ${platform}: install starts it again once and says why it is still closed`, async () => {
       const { again } = await installed(platform);
-      const { said, stopped } = await again(HELD, [HELD]);
+      const { said, stopped } = await again(HELD, [NO_COPY]);
       expect(stopped).toBe(1);
-      expect(said).toContain(`${HELD_LINE} To try again once the cause is fixed`);
+      expect(said).toContain(
+        `\nIt tried again. ${NO_COPY_LINE} To try again once the cause is fixed`,
+      );
       expect(said).not.toMatch(/open to apps now|is starting|pair/);
-      const json = await again(HELD, [HELD], { json: true });
+      const json = await again(HELD, [NO_COPY], { json: true });
       expect(json.stopped).toBe(1);
       expect(JSON.parse(json.said)).toMatchObject({
         installed: true,
         running: true,
-        held: { why: "failing" },
+        held: { why: "no-copy" },
       });
       const opened = await again(HELD, [OPEN], { json: true });
       expect(Object.keys(JSON.parse(opened.said) as object)).not.toContain("held");
@@ -1197,6 +1203,89 @@ describe("a service whose engine stays closed to apps", () => {
       );
       expect(stopped).toBe(1);
       expect(said).toContain("It is open to apps now.");
+    });
+
+    it(`#5664: ${platform}: install says that the start it tried failed, why, and never that it is starting`, async () => {
+      const { s, again } = await installed(platform);
+      const log = join(s.home, SERVICE_LOG);
+      const earlier = "An earlier start's reason.\n";
+      const first = `The engine was staying closed to apps, so its service in ${s.file} is started again.`;
+      const next = [
+        `Fix the cause first; its log is ${log}. The system starts it again by itself a few times.`,
+        `Once it is fixed, see whether it opened: clawtrate-engine status --home '${s.home}'`,
+      ];
+      for (const [ended, state, wrote, why] of [
+        [1, "stopped", "The disk is full.\n", ": The disk is full."],
+        // launchd can say running between two runs, with the last one's exit.
+        [1, "running", "One line.\nThe disk is full.\n", ": The disk is full."],
+        // A crash of Node's own, nothing said, and a run killed before it said why.
+        [1, "stopped", "Error: x\n    at y\n\nNode.js v26.15.1\n", "."],
+        [1, "stopped", "", "."],
+        [undefined, "stopped", "To let a device in, run: clawtrate-engine pair\n", "."],
+        // A taken port that the log doesn't name.
+        [3, "stopped", "", "."],
+      ] as const) {
+        writeFileSync(log, earlier);
+        Object.assign(s, { state: "running", ended: undefined });
+        const { said, stopped, failed } = await again(
+          HELD,
+          () => {
+            // Asked after the restart: the run it started has ended by now.
+            Object.assign(s, { state, ended });
+            writeFileSync(log, `${earlier}${wrote}`);
+            throw new NoEngineError("no socket");
+          },
+          { watchMs: 600 },
+        );
+        expect({ stopped, failed }).toEqual({ stopped: 1, failed: undefined });
+        expect(said.split("\n").slice(0, 4)).toEqual([
+          first,
+          `It tried again and failed to start${why}`,
+          ...next,
+        ]);
+        expect(said).not.toMatch(/is starting|open to apps now|service install/);
+      }
+      // The log emptied as the service started: all of it is the new run's.
+      writeFileSync(log, earlier.repeat(9));
+      Object.assign(s, { state: "running", ended: undefined });
+      const emptied = await again(
+        HELD,
+        () => {
+          Object.assign(s, { state: "stopped", ended: 1 });
+          writeFileSync(log, "The disk is full.\n");
+          throw new NoEngineError("no socket");
+        },
+        { watchMs: 600 },
+      );
+      expect(emptied.said).toContain("failed to start: The disk is full.\n");
+    });
+
+    it(`#5664: ${platform}: install names the port when the start it tried finds it taken`, async () => {
+      const { s, again } = await installed(platform);
+      const taken = new PortTakenError(4795).message;
+      writeFileSync(join(s.home, SERVICE_LOG), `${taken}\n`);
+      s.ended = 3;
+      const { said, stopped } = await again(HELD, [undefined]);
+      expect(stopped).toBe(1);
+      expect(said).toBe(`The service in ${s.file} can't start. ${taken}\n`);
+    });
+
+    it(`#5664: ${platform}: install says an engine is held in --json only after it tried again`, async () => {
+      const { s, again } = await installed(platform);
+      // Another version, started again on this one, and a service that had stopped.
+      const older = await again({ ...OPEN, version: "1.0.0" }, [NO_COPY], {
+        json: true,
+        watchMs: 600,
+      });
+      s.state = "stopped";
+      const stopped = await again(new NoEngineError("no socket"), [NO_COPY], {
+        json: true,
+        watchMs: 600,
+      });
+      for (const { said, stopped: times } of [older, stopped]) {
+        expect(times).toBe(1);
+        expect(JSON.parse(said)).not.toHaveProperty("held");
+      }
     });
 
     it.each([

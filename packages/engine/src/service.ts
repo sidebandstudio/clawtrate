@@ -941,8 +941,8 @@ async function install(
   if (found.kind === "other") throw leftAlone(system, found.what);
   const ask = () => answering(options, home);
   const stateNow = async () => system.stateOf(await starter(system.state));
-  const finish = (first: string, retried = false): Promise<void> =>
-    finishInstall(options, system, { home, homeFlag, json }, first, notCarried, retried);
+  const finish = (first: string, retriedAt?: number): Promise<void> =>
+    finishInstall(options, system, { home, homeFlag, json }, first, notCarried, retriedAt);
   if (found.kind === "ours" && found.text === text) {
     // The same unit: started when the system has not loaded it or it is not running. One whose
     // runs end on a taken port, its engine not answering, is started afresh and watched below.
@@ -955,10 +955,11 @@ async function install(
     // Its service's engine stays closed until a restart, which tries again. Nothing is asked in
     // between, and a start still under way says so instead (`settling`): it is left to finish.
     if (older?.held === true) {
+      const logged = statSync(log, { throwIfNoEntry: false })?.size ?? 0;
       await runAll(starter, system, system.restart, options.stopWaitMs);
       return finish(
         `The engine was staying closed to apps, so its service in ${system.file} is started again.`,
-        true,
+        logged,
       );
     }
     if (older?.version !== undefined && older.version !== options.version) {
@@ -1057,51 +1058,73 @@ export const PORT_WATCH_STEP_MS = 500;
 /** How much of the end of the service's log is read for its taken port. */
 const LOG_TAIL_BYTES = 8 * 1024;
 
-/** The port the service's `serve` last said was taken (`PortTakenError`), in its log's end. */
-function loggedTakenPort(home: string): number | undefined {
-  let text: string;
+/** The end of the service's log, past its first `from` bytes unless it was emptied since. */
+function logEnd(home: string, from = 0): string {
   try {
     const fd = openSync(join(home, SERVICE_LOG), constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
       const { size } = fstatSync(fd);
-      const buffer = Buffer.alloc(Math.min(size, LOG_TAIL_BYTES));
+      const buffer = Buffer.alloc(Math.min(size - (from > size ? 0 : from), LOG_TAIL_BYTES));
       readSync(fd, buffer, 0, buffer.length, size - buffer.length);
-      text = buffer.toString("utf8");
+      return buffer.toString("utf8");
     } finally {
       closeSync(fd);
     }
   } catch {
-    return undefined;
+    return "";
   }
+}
+
+/** The port the service's `serve` last said was taken (`PortTakenError`), in its log's end. */
+function loggedTakenPort(home: string): number | undefined {
+  const text = logEnd(home);
   const said = [...text.matchAll(/^Port (\d{1,5}) is in use by another program;/gm)].at(-1);
   const port = Number(said?.[1]);
   return Number.isInteger(port) && port >= 1 && port <= 65_535 ? port : undefined;
 }
 
 /**
+ * Why a run that ended with 1 failed, from what it added to the log past `from`: `serve` says it
+ * last, in one line. Undefined for none, and after a crash, whose last line is Node's version.
+ */
+function loggedFailure(home: string, from: number): string | undefined {
+  const last = logEnd(home, from).trimEnd().split("\n").at(-1)!.trim();
+  if (last === "" || hasControlCharacter(last) || last.startsWith("Node.js v")) return undefined;
+  return last.slice(0, 500);
+}
+
+/**
  * Watches the service just started, for at most `watchMs`: the port its engine said was taken
- * when a run of it ended with `PORT_TAKEN_EXIT`, with the system's last answer to `state`, and the
- * engine's own. One `retried` is waited for past its time closed (`CLOSED_MS`), to say whether it
- * opened.
+ * when a run of it ended with `PORT_TAKEN_EXIT`, and the engine's own answer. One `retried` is
+ * waited for past its time closed (`CLOSED_MS`), to say whether it opened. `failed`: no engine
+ * answers, and a run of it `ended`, with that code, or the system says it is not running.
  */
 async function watchStart(
   options: ServiceOptions,
   system: System,
   home: string,
   retried: boolean,
-): Promise<{ taken: number | undefined; said: ServiceRun; answer?: ControlAnswer | undefined }> {
+): Promise<{
+  taken: number | undefined;
+  answer?: ControlAnswer | undefined;
+  failed?: boolean;
+  ended?: number | undefined;
+}> {
   const until = Date.now() + (options.watchMs ?? PORT_WATCH_MS + (retried ? CLOSED_MS : 0));
   for (;;) {
     // Each look is held to the watch's time left (a second at least), so a stalled system program
     // can't hold the install long past it.
     const said = await options.starter(system.state, Math.max(until - Date.now(), 1_000));
     const ended = system.ended(said);
-    if (ended === PORT_TAKEN_EXIT) return { taken: loggedTakenPort(home), said };
+    if (ended === PORT_TAKEN_EXIT) return { taken: loggedTakenPort(home), failed: true, ended };
     const left = until - Date.now();
     const over = ended !== undefined || left <= 0;
     const answer = over && !retried ? undefined : await answering(options, home);
     const undecided = retried && answer?.ok === false && !isHeld(answer);
-    if (over || (answer !== undefined && !undecided)) return { taken: undefined, said, answer };
+    if (over || (answer !== undefined && !undecided)) {
+      const down = ended !== undefined || ["stopped", "unloaded"].includes(system.stateOf(said));
+      return { taken: undefined, answer, failed: answer === undefined && down, ended };
+    }
     await sleep(Math.min(PORT_WATCH_STEP_MS, left));
   }
 }
@@ -1112,9 +1135,11 @@ async function finishInstall(
   { home, homeFlag, json }: Omit<InstallHome, "moves">,
   first: string,
   notCarried: { notCarried?: string[] },
-  retried: boolean,
+  /** For an engine held closed that was tried again: how long the log was before. */
+  retriedAt: number | undefined,
 ): Promise<void> {
-  const { taken, answer } = await watchStart(options, system, home, retried);
+  const retried = retriedAt !== undefined;
+  const { taken, answer, failed, ended } = await watchStart(options, system, home, retried);
   if (taken !== undefined) {
     options.stdout.write(
       json
@@ -1139,7 +1164,7 @@ async function finishInstall(
         installed: true,
         running,
         unit: system.file,
-        ...(isHeld(answer) && { held: { why: answer.why } }),
+        ...(retried && isHeld(answer) && { held: { why: answer.why } }),
         ...(lingering !== undefined && lingerJson(options.user, lingering)),
         ...notCarried,
       }),
@@ -1152,8 +1177,16 @@ async function finishInstall(
   const lines = [first];
   if (!retried) lines.push(starting, pair);
   else if (answer?.ok === true) lines.push("It is open to apps now.", pair);
-  else if (isHeld(answer)) lines.push(closedLine(answer, typed).trimEnd());
-  else lines.push(starting, `To see whether it opened, run: ${typed} status${homeFlag}`);
+  else if (isHeld(answer)) {
+    lines.push(`It tried again. ${closedLine(answer, typed).trimEnd()}`);
+  } else if (failed === true) {
+    const why = ended === 1 ? loggedFailure(home, retriedAt) : undefined;
+    lines.push(
+      `It tried again and failed to start${why === undefined ? "." : `: ${why}`}`,
+      `Fix the cause first; its log is ${join(home, SERVICE_LOG)}. The system starts it again by itself a few times.`,
+      `Once it is fixed, see whether it opened: ${typed} status${homeFlag}`,
+    );
+  } else lines.push(starting, `To see whether it opened, run: ${typed} status${homeFlag}`);
   if (lingering === undefined) lines.push("It runs while you are logged in on this Mac.");
   else lines.push(lingerLine(options.user, lingering));
   options.stdout.write(`${lines.join("\n")}\n`);
