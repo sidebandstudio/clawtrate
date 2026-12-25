@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ownLinkAt } from "../src/connections/ServiceDialogs.tsx";
 import { groupNeeds, serviceGroups, stepKey } from "../src/connections/ServiceLinks.tsx";
 import {
+  apart,
   askUseMeans,
   endedNote,
   filesWords,
@@ -172,12 +173,36 @@ describe("#4187: Slack and Discord in Connections", () => {
     const channel = (place: string) => ({ ...direct, direct: false, place });
     expect(whereWords([direct])).toBe("Direct messages");
     expect(whereWords([channel("#rota")])).toBe("#rota");
+    // A thread's name begins as its person wrote it.
+    expect(whereWords([channel("late shift")])).toBe("late shift");
+    expect(movedWords(channel("late shift"), "Pip", "Otto")).toBe(
+      "late shift in Discord now goes to Otto, not Pip.",
+    );
+    expect(whereWords([{ ...channel("#rota"), place: null }])).toMatch(/^The channel you linked/);
     expect(whereWords([channel("#rota"), direct])).toBe("Direct messages and #rota");
     // Another person's are direct messages too.
     expect(whereWords([direct, { ...direct, by: "Rae" }])).toBe("Direct messages");
     expect(whereWords([channel("#rota"), channel("#rota"), direct])).toBe(
       "Direct messages and 2 more",
     );
+  });
+
+  it("#5454: of two places with one name each says when it was linked, and no other does", () => {
+    const linkedAt = new Date(2026, 11, 22, 22, 10).getTime();
+    const tonight = new Date(2026, 11, 22, 23, 5).getTime();
+    const rota = link({ service: "discord", direct: false, place: "#rota", linkedAt });
+    const other = { ...rota, id: "b" };
+    const direct = link({ service: "discord", id: "c", linkedAt });
+    const said = (one: ServiceLink, all: ServiceLink[]) =>
+      apart(one, all, tonight).replace(/\s/gu, " ");
+    expect(said(rota, [rota, other, direct])).toBe(", linked at 10:10 PM");
+    expect(said(direct, [rota, other, direct])).toBe("");
+    expect(said(rota, [rota, direct, { ...other, place: "#desk" }])).toBe("");
+    // As with two accounts of theirs at Discord.
+    expect(said(direct, [direct, { ...direct, id: "d" }])).toBe(", linked at 10:10 PM");
+    // With no name its title has the time already.
+    const unnamed = { ...rota, place: null };
+    expect(said(unnamed, [unnamed, { ...unnamed, id: "b" }])).toBe("");
   });
 
   it("#5454: Discord is one row, whichever server a link is in, and the person's messages are theirs", () => {
