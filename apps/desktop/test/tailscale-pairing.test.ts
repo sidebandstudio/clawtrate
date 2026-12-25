@@ -20,7 +20,7 @@ import {
   type PairedDevice,
 } from "@clawtrate/engine-client";
 import { createPublicKey, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
-import { linkSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync, symlinkSync } from "node:fs";
 import { connect as tcpConnect } from "node:net";
 import { join } from "node:path";
 import { connect as tlsConnect, createServer as createTlsServer, type TLSSocket } from "node:tls";
@@ -99,9 +99,10 @@ function tailscaleHere() {
   // By its real path: a junction above the temporary folder would make the Windows lookup refuse.
   const stand = windowsTailscaleStandIn(realpathSync.native(tempDir("tailscale-")));
   if (process.platform === "win32") return { stand, starter: tailscaleStarter(stand.env, "win32") };
-  // Elsewhere the starter runs `tailscale` from the PATH it is given: the same program by that name.
+  // Elsewhere the starter runs `tailscale` from the PATH it is given: this Node by that name, where
+  // it is, as one built on shared libraries finds them only from there.
   const folder = join(stand.programFiles, "Tailscale");
-  linkSync(stand.program, join(folder, "tailscale"));
+  symlinkSync(process.execPath, join(folder, "tailscale"));
   const starter: TunnelStarter = tailscaleStarter({ ...stand.env, PATH: folder }, process.platform);
   return { stand, starter };
 }
