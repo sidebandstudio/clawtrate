@@ -387,6 +387,28 @@ describe("Task details", () => {
     },
   );
 
+  it.each([
+    ["report.pdf", "application/pdf", "PDF"],
+    ["notes.txt", "text/plain; charset=utf-8", "Text"],
+    ["dump.bin", "application/octet-stream", "BIN file"],
+    ["blob", "application/x-unheard-of", "File"],
+  ])(
+    "#1525: a workspace file's details name %s's kind as the desktop does, not its media type",
+    async (name, mimeType, words) => {
+      taskFileRead = async () => ({
+        status: "cannot-show",
+        facts: { name, path: name, size: 45, updatedAt: 1, mimeType },
+        limit: { code: "not-text-or-media", mimeType },
+      });
+      const renderer = await draw(TASK, listed([{ name, updatedAt: 1 }]), true);
+      const [row] = byId(renderer, "task-file-row");
+      await act(async () => row!.props.onPress({ nativeEvent: {} }));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(texts(renderer)).toContain(words);
+      expect(texts(renderer).some((text) => text.includes(mimeType))).toBe(false);
+    },
+  );
+
   it("#2531: two files called report.md, one changed on another computer, keep their own rows, marks and words", async () => {
     const row = { path: "report.md", name: "report.md", kind: "modified", missing: false };
     const files = () =>
