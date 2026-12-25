@@ -309,7 +309,8 @@
       "speechServices.subscribe",
       "spokenReplies.forCall",
       "spokenReplies.get",
-      "spokenReplies.names"
+      "spokenReplies.names",
+      "windowClose.keepsRunning"
     ],
     "person": [
       "appUpdates.restart",
@@ -338,7 +339,8 @@
       "speechServices.leave",
       "speechServices.stopUse",
       "spokenReplies.chooseSpeed",
-      "spokenReplies.chooseVoice"
+      "spokenReplies.chooseVoice",
+      "windowClose.setKeepsRunning"
     ]
   }
 }

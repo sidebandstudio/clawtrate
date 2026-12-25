@@ -312,7 +312,8 @@ function members(file: string, name: string, within?: string): string[] {
 
 // What Settings changes on the device itself sends no bridge command: the app's own updates, the
 // device's notifications, Dictate's switch, the language it and calls listen for, how replies are
-// read and the appearance, each read from its host's or store's own type, and the device switches the screens keep (`deviceSwitch`). Each member is sorted in the
+// read, the appearance and what closing the window does on Windows, each read from its host's or
+// store's own type, and the device switches the screens keep (`deviceSwitch`). Each member is sorted in the
 // list's `device`, so a new one shows up here as a screen's new command does. `bridge`: the part
 // of the host on the bridge it is.
 const DEVICE = [
@@ -356,6 +357,13 @@ const DEVICE = [
     name: "appearance",
     file: "packages/ui/src/appearance/store.ts",
     type: "createAppearanceStore",
+  },
+  {
+    name: "windowClose",
+    file: "packages/core/src/bridge.ts",
+    type: "ClawtrateBridge",
+    within: "windowClose",
+    bridge: "windowClose",
   },
 ] as const;
 // The host's other parts on the bridge, which change no setting: what the host is, what a call
