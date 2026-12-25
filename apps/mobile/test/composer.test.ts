@@ -21,6 +21,7 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { historyStamps } from "../src/bot-files.ts";
+import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
 import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
 import { CANT_ASK_REFUSED } from "../../../packages/engine/src/devices/roles.ts";
 import { REDACTED } from "../src/host/secrets.ts";
@@ -775,6 +776,125 @@ describe("drafts on the engine (F-073)", () => {
     await press(one(back, "send"));
     await settle(() => theirs().length === 1);
     expect(theirs()).toEqual(["Check the disk\nAnd then"]);
+    expect(all(back, "composer-returned")).toHaveLength(0);
+  });
+
+  /**
+   * The connection in use dies but still looks open: what the phone writes that `drops` picks
+   * reaches nothing, though it is recorded as sent.
+   */
+  function goDead(chat: EngineChat, drops: (frame: Record<string, unknown>) => boolean) {
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    const send = socket.send.bind(socket);
+    socket.send = ((data: string) => {
+      const frame = JSON.parse(data) as Record<string, unknown>;
+      if (drops(frame)) sent.push(frame);
+      else send(data);
+    }) as typeof socket.send;
+    return socket;
+  }
+
+  /** iOS ends the app; the next launch opens the task's chat over what the store kept. */
+  async function relaunch(
+    chat: EngineChat,
+    storage: ReturnType<typeof memoryStorage>,
+    drawn: Drawn,
+  ) {
+    const kept = memoryStorage(Object.fromEntries(storage.data));
+    await act(async () => drawn.renderer.unmount());
+    const next = await peer(chat.address);
+    await connected(next.client);
+    await next.apply({ type: "openSession", key: chat.key });
+    await settle(() => next.client.state.transcripts[chat.key]?.status === "ready");
+    const drafts = createDrafts(kept, next.client.store);
+    const commands: BridgeCommand[] = [];
+    const runtime = chat.runtime({
+      client: next.client,
+      send: (command: BridgeCommand) => {
+        commands.push(command);
+        return next.session.apply(command);
+      },
+      drafts,
+    } as never);
+    const back = await draw(next.client, { live: chat.key }, drafts, { runtime, commands });
+    await act(() => drafts.ready);
+    return back;
+  }
+
+  it("#5864: words sent on a connection that died but looked open come back to their task's box when iOS ends the app while they wait for the connection", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(chat, {}, createDrafts(storage, chat.me.client.store));
+    chat.held.hold(() => true);
+    const dead = goDead(chat, () => true);
+    await sendText(drawn, "Check the disk");
+    await settle(() => outboxOf(chat).length === 1);
+    expect(texts(drawn, "outgoing-caption")).toEqual([OUTBOX_WORDS.sending]);
+    // At last the socket closes: the message waits to go again once the phone reconnects.
+    chat.held.drop();
+    dead.terminate();
+    await settle(() => chat.me.client.state.connection.status === "reconnecting");
+    expect(texts(drawn, "outgoing-caption")).toEqual([OUTBOX_WORDS.reconnect]);
+    const back = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("Check the disk");
+    expect(texts(back, "composer-returned")).toEqual([
+      "This may already have been sent. Look before you send it again.",
+    ]);
+    expect(yours(back)).toEqual([]);
+  });
+
+  it("#5864: words whose one resend was lost on the next connection too come back to their task's box when iOS ends the app, and not before", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(chat, {}, createDrafts(storage, chat.me.client.store));
+    chat.held.hold(() => true);
+    const first = goDead(chat, () => true);
+    await sendText(drawn, "Check the disk");
+    await settle(() => outboxOf(chat).length === 1);
+    chat.held.drop();
+    first.terminate();
+    await settle(() => chat.me.client.state.connection.status === "reconnecting");
+    await act(() => chat.held.release());
+    await act(async () => chat.me.clock.advance(RETRY_FIRST_MS));
+    // The next connection lets the phone in, and loses the message it sends again too.
+    const second = goDead(chat, (frame) => frame.kind === "message.send");
+    await settle(() => sentOn(chat).length === 2);
+    second.terminate();
+    await settle(() => outboxOf(chat)[0]?.unanswered === true);
+    // In this launch it stays in the chat, on its way, and isn't given back to be sent twice.
+    expect(field(drawn).props.value).toBe("");
+    expect(yours(drawn)).toEqual(["outgoing-waiting: Check the disk"]);
+    const back = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("Check the disk");
+    expect(texts(back, "composer-returned")).toEqual([
+      "This may already have been sent. Look before you send it again.",
+    ]);
+    expect(yours(back)).toEqual([]);
+  });
+
+  it("#5864: words whose answers were lost though the engine took them don't come back when iOS ends the app once its message is in the chat", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(chat, {}, createDrafts(storage, chat.me.client.store));
+    chat.held.hold((frame) => frame.t === "result" || frame.t === "task.events");
+    await sendText(drawn, "Check the disk");
+    // The engine's answer is lost, and so is its answer to the resend under the same id.
+    const cut = async () => {
+      await settle(() => chat.held.waiting().some((frame) => frame.t === "result"));
+      chat.held.drop();
+      chat.me.sockets.at(-1)!.socket.terminate();
+      await settle(() => chat.me.client.state.connection.status === "reconnecting");
+    };
+    await cut();
+    await act(async () => chat.me.clock.advance(RETRY_FIRST_MS));
+    await cut();
+    await settle(() => outboxOf(chat)[0]?.unanswered === true);
+    await act(() => chat.held.release());
+    await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
+    await settle(() => outboxOf(chat).length === 0);
+    await settle(() => !(storage.data.get(DRAFTS_KEY) ?? "").includes("Check the disk"));
+    const back = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("");
     expect(all(back, "composer-returned")).toHaveLength(0);
   });
 });
