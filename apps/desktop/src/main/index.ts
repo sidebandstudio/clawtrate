@@ -158,10 +158,11 @@ import { answerPersonCodeCommand, isPersonCodeCommand } from "./person-code-comm
 import { answerOwnMarkCommand, isOwnMarkCommand } from "./own-mark-commands.ts";
 import { terminalFiles } from "./open-terminal.ts";
 import { pairedDevicesHost } from "../host/paired-devices.ts";
+import { administratorSteps } from "../host/administrator-steps.ts";
 import { ownMarkHost } from "../host/owner-mark.ts";
 import { phoneWifiHost, type OwnerEngine, type PhoneWifiHost } from "../host/phone-wifi.ts";
 import { ENGINE_PACKAGE } from "./engine-package.ts";
-import { machineTransport } from "./machines/transport.ts";
+import { machineTalks, machineTransport } from "./machines/transport.ts";
 import {
   ALREADY_SAVING,
   markDownloaded,
@@ -1717,8 +1718,9 @@ async function startInterface(): Promise<void> {
     (path) => shell.openPath(path),
   );
   app.on("will-quit", () => pictures.clear());
-  // The line that marks this Mac as the person's own on another computer, opened in Terminal: a file
-  // of this process's making, as above, and none in the setup sandbox.
+  // This Mac marked as the person's own on another computer, with that computer's password over SSH.
+  // Where that can't be, its line is opened in Terminal: a file of this process's making, as above.
+  // Neither in the setup sandbox.
   const terminal = terminalFiles({
     root: join(app.getPath("userData"), "open-terminal"),
     openPath: (path) => shell.openPath(path),
@@ -1729,7 +1731,16 @@ async function startInterface(): Promise<void> {
     windows: process.platform === "win32",
     ...(process.platform === "darwin" &&
       SETUP.kind !== "sandbox" && { openTerminal: terminal.open }),
+    ...(SETUP.kind !== "sandbox" && {
+      steps: administratorSteps({
+        ssh: machineTalks({ env: process.env }),
+        transport: machineTransport({ env: process.env, home: userInfo().homedir }),
+      }),
+    }),
   });
+  // A password being typed for it goes with the person: nothing of it waits on a Mac asleep.
+  powerMonitor.on("lock-screen", () => ownMark.stop());
+  powerMonitor.on("suspend", () => ownMark.stop());
   // Paste in Connect to another computer: only a setup link leaves the clipboard, only for the
   // app's own page; the page itself can't read the clipboard.
   ipcMain.handle("clawtrate:pasteSetupLink", async (event) => {
@@ -2169,6 +2180,7 @@ app.on("before-quit", (event) => {
     menuItem.quit();
   }
   dictation?.hide();
+  ownMark.stop();
   callChecks.abort();
   calling?.stop(null);
   // The engine stops with the app: asked first, its process ended only past the deadline. A

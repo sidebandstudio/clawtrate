@@ -1,20 +1,31 @@
 // Settings › Computers › a computer › Mark this Mac as yours, on the desktop host: this app's own
-// device on the engine in use, marked as the owner's own with a code the engine gives it alone. The
-// code is typed in the administrator's Terminal there, or in the owner's app there. The line for
-// Terminal is built here from one fixed pattern (`markLine`): the engine gives at most its
-// program's path, and a window never gives any of it. The code goes to the window that asked, and
-// nowhere else: it is in no log, no file and no state.
+// device on the engine in use, marked as the owner's own with a code the engine gives it alone. With
+// that computer's password, given here over SSH, the host gives the code itself
+// (`administrator-steps.ts`). Else it is typed in the owner's app there, or in the
+// administrator's Terminal there. The line for either is built here from one fixed pattern: the
+// engine gives at most its program's path, and a window never gives any of it. A code shown goes to
+// the window that asked, and nowhere else: it is in no log, no file and no state.
 
 import {
   isDeviceName,
   isMarkCode,
   type OwnMark,
+  type OwnMarkAsk,
   type OwnMarkCode,
   type OwnMarkEnd,
+  type OwnMarkTry,
   type PairedDeviceChange,
 } from "@clawtrate/core";
 import type { EngineClient } from "@clawtrate/engine-client";
-import { markLine } from "@clawtrate/machines";
+import {
+  isEngineProgram,
+  markLine,
+  markStep,
+  type AdministratorStep,
+  type KnownThere,
+  type MarkAnswer,
+} from "@clawtrate/machines";
+import type { AdministratorSteps } from "./administrator-steps.ts";
 import { connectionOf, failedWith, sameConnection, type DevicesOn } from "./paired-devices.ts";
 
 /** How long the engine keeps a code. */
@@ -28,12 +39,23 @@ export interface OwnMarkHost {
   ended(id: string): Promise<OwnMarkEnd>;
   /** Opens Terminal with the line of the code waiting now, on the computer with that id. */
   terminal(homeId: string, caller: () => boolean): Promise<boolean>;
+  /**
+   * Looks whether SSH reaches the computer with that id as this app knows it. Its password is taken
+   * only once that was so, on that connection, until `stop`.
+   */
+  ask(homeId: string, caller: () => boolean): Promise<OwnMarkAsk>;
+  /** Marks it with that computer's password. */
+  password(homeId: string, password: string, caller: () => boolean): Promise<OwnMarkTry>;
+  /** Asks for no password any more, and calls off its run that hasn't marked it yet. */
+  stop(): void;
   drop(caller: () => boolean): Promise<PairedDeviceChange>;
 }
 
 export interface OwnMarkOptions {
   /** Opens this Mac's Terminal with a line; without it, the line is only copied. */
   openTerminal?: (line: string) => Promise<boolean>;
+  /** Without them, a computer's password is given in Terminal alone. */
+  steps?: AdministratorSteps;
   /** The line is for a shell of Windows here. */
   windows?: boolean;
   now?: () => number;
@@ -50,6 +72,22 @@ type Request = {
   end(how: OwnMarkEnd): void;
 };
 
+/** Where a password may be given: what was looked at, and what the person was told. */
+type Asking = {
+  id: string;
+  was: Here;
+  homeId: string;
+  name: string;
+  known: KnownThere;
+  sends: boolean;
+  open: boolean;
+  ended: Promise<OwnMarkEnd>;
+  end(): void;
+};
+
+/** Where this app is a device, and its connection then. */
+type Here = { at: DevicesOn; connection: NonNullable<ReturnType<typeof connectionOf>> };
+
 /** The computer whose line this Mac's own Terminal can run: over SSH, or this Mac itself. */
 const reached = ({ ssh, thisMac }: DevicesOn) => ssh ?? thisMac;
 
@@ -59,21 +97,23 @@ const fieldsOf = (value: unknown): Record<string, unknown> =>
 
 export function ownMarkHost(
   on: () => DevicesOn | null,
-  { openTerminal, windows = false, now = Date.now }: OwnMarkOptions = {},
+  { openTerminal, steps, windows = false, now = Date.now }: OwnMarkOptions = {},
 ): OwnMarkHost {
   let made = 0;
   /** The latest request: a newer one takes its place, there as here. */
   let latest: Request | null = null;
+  /** The computer whose password is asked for now. */
+  let asking: Asking | null = null;
 
   /** Where this app is a device, connected; null on this computer's own engine. */
-  const here = () => {
+  const here = (): Here | null => {
     const at = on();
     if (at === null || at.self === null) return null;
     const connection = connectionOf(at.client);
     return connection === null ? null : { at, connection };
   };
   /** Whether that is still the device and connection in use. */
-  const still = (was: NonNullable<ReturnType<typeof here>>) => {
+  const still = (was: Here) => {
     const is = here();
     return (
       is !== null &&
@@ -83,10 +123,7 @@ export function ownMarkHost(
     );
   };
 
-  const follow = (
-    { at, connection }: NonNullable<ReturnType<typeof here>>,
-    opens: Request["opens"],
-  ): Request => {
+  const follow = ({ at, connection }: Here, opens: Request["opens"]): Request => {
     const { client } = at;
     const { promise, resolve } = Promise.withResolvers<OwnMarkEnd>();
     const request: Request = {
@@ -112,6 +149,72 @@ export function ownMarkHost(
     return request;
   };
 
+  /** A password asked for from now on, until the connection it was looked at on goes, or `stop`. */
+  const askNow = (looked: Pick<Asking, "was" | "homeId" | "name" | "known" | "sends">): Asking => {
+    const { promise, resolve } = Promise.withResolvers<OwnMarkEnd>();
+    const next: Asking = {
+      ...looked,
+      id: `ask-${++made}`,
+      open: true,
+      ended: promise,
+      end() {
+        next.open = false;
+        unfollow();
+        resolve("lost");
+      },
+    };
+    const unfollow = looked.was.at.client.store.subscribe(() => {
+      if (next.open && !still(looked.was)) next.end();
+    });
+    return next;
+  };
+
+  /** One try with that computer's password: a code asked for, given there over SSH, and heard. */
+  const tryWith = async (
+    { was, name, known, sends: told }: Asking,
+    caller: () => boolean,
+    there: AdministratorSteps["there"],
+    password: string,
+  ): Promise<OwnMarkTry> => {
+    const { client, self } = was.at;
+    const asked: { request: Request; step: AdministratorStep<MarkAnswer> }[] = [];
+    const make = async (): Promise<AdministratorStep<MarkAnswer> | null> => {
+      const answer = fieldsOf(await client.call("device.owner.ask", {}));
+      const { code, terminal, name: deviceName, program, sends } = answer;
+      if (!caller() || !still(was) || !isMarkCode(code) || terminal !== "yes") return null;
+      if (typeof deviceName !== "string" || typeof program !== "string" || self === null)
+        return null;
+      // The person sees the sentence first, then presses again.
+      if (sends === true && !told) return null;
+      latest?.end("replaced");
+      latest = follow(was, null);
+      const step = markStep({ program, code, deviceId: self, deviceName, toldSends: told });
+      if (step !== null) asked.push({ request: latest, step });
+      return step;
+    };
+    const ran = await there(name, known, password, make, () => caller() && still(was));
+    if (ran.kind === "answered" && ran.answer === "marked") return { kind: "marked" };
+    const [made] = asked;
+    // Without the yes nothing was marked, and with that connection gone it isn't tried again here.
+    const broke = ["stopped", "wrong", "failed", "answered"].includes(ran.kind);
+    if (broke && made?.step.sent !== true && caller() && !still(was)) return { kind: "lost" };
+    if (ran.kind !== "answered" && ran.kind !== "failed")
+      return { kind: ran.kind === "unasked" ? "unconfirmable" : ran.kind };
+    if (made === undefined) return { kind: "failed" };
+    // It broke off without an answer: the engine may still have marked it, and say so here.
+    try {
+      const { mine } = fieldsOf(await client.call("device.owner.get", {}));
+      if (mine === true && still(was)) return { kind: "marked" };
+    } catch {
+      // Not known, as before.
+    }
+    const end = made.request.open ? null : await made.request.ended;
+    if (end === "marked") return { kind: "marked" };
+    return {
+      kind: end === "lost" || (end === null && ran.kind === "answered") ? "unknown" : "failed",
+    };
+  };
+
   return {
     async read(caller) {
       const none: OwnMark = { kind: "none" };
@@ -129,7 +232,11 @@ export function ownMarkHost(
       if (!still(was)) return unread;
       if (answer.mine === true) return { kind: "mine" };
       if (answer.mine !== false) return unread;
-      if (answer.terminal === "yes") return { kind: "offered", by: "terminal" };
+      if (answer.terminal === "yes") {
+        // An engine from before it says no program: it hears a code from its Terminal alone.
+        const asks = isEngineProgram(answer.program) && was.at.ssh?.key !== undefined && steps;
+        return { kind: "offered", by: asks ? "password" : "terminal" };
+      }
       if (answer.app === true) return { kind: "offered", by: "app" };
       return answer.terminal === "unconfirmable" || answer.terminal === "not-administrator"
         ? { kind: answer.terminal }
@@ -175,7 +282,8 @@ export function ownMarkHost(
         opens: opens !== null,
       };
     },
-    ended: (id) => (latest?.id === id ? latest.ended : Promise.resolve("lost")),
+    ended: (id) =>
+      [latest, asking].find((each) => each?.id === id)?.ended ?? Promise.resolve("lost"),
     async terminal(homeId, caller) {
       const request = latest;
       if (!caller() || request === null || !request.open || request.opens === null) return false;
@@ -183,6 +291,49 @@ export function ownMarkHost(
       if (at?.client !== request.client || reached(at)?.homeId !== homeId) return false;
       if (request.opens.homeId !== homeId || openTerminal === undefined) return false;
       return openTerminal(request.opens.line);
+    },
+    async ask(homeId, caller) {
+      const was = here();
+      const { homeId: id, name, key } = was?.at.ssh ?? {};
+      if (!caller() || was === null || !steps || id !== homeId) return { kind: "failed" };
+      if (name === undefined || key === undefined) return { kind: "failed" };
+      const { client } = was.at;
+      let answer: Record<string, unknown>;
+      try {
+        answer = fieldsOf(await client.call("device.owner.get", {}));
+      } catch {
+        return { kind: "failed" };
+      }
+      const { mine, terminal, program } = answer;
+      if (mine === false && (terminal === "unconfirmable" || terminal === "not-administrator"))
+        return { kind: terminal };
+      const engineId = client.state.connection.gatewayId;
+      if (mine !== false || terminal !== "yes" || !isEngineProgram(program) || !engineId)
+        return { kind: "failed" };
+      const found = await steps.look(name, { engineId, key }, program);
+      if (!caller() || !still(was)) return { kind: "failed" };
+      if (found.kind !== "there") return found;
+      const { account } = found;
+      const sends = answer.sends === true;
+      const looked = { was, homeId, name, known: { engineId, key, account }, sends };
+      // Looked at again while the sheet is open: the same sheet goes on.
+      if (asking?.open && asking.homeId === homeId && still(asking.was))
+        Object.assign(asking, looked);
+      else {
+        asking?.end();
+        asking = askNow(looked);
+      }
+      return { kind: "asks", id: asking!.id, account, ...(sends && { sends }) };
+    },
+    async password(homeId, password, caller) {
+      if (!caller() || !steps || !asking?.open || asking.homeId !== homeId)
+        return { kind: "failed" };
+      if (!still(asking.was) || here()?.at.ssh?.homeId !== homeId) return { kind: "failed" };
+      return tryWith(asking, caller, steps.there, password);
+    },
+    stop() {
+      steps?.stop();
+      asking?.end();
     },
     async drop(caller) {
       const was = here();

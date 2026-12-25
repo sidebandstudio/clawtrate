@@ -479,6 +479,8 @@ export interface ServerOwner {
   codeInstead(byApp: boolean): Promise<string | undefined>;
   /** Why the engine has no key for a device to check; undefined while it has one. */
   noKey(): string | undefined;
+  /** The pin of the engine's key; undefined while it has none. */
+  key(): string | undefined;
   /** Talks with `pair --mine` on the administrator's own socket until it ends (`devices/mark.ts`). */
   markFromTerminal(talk: MarkTalk): void;
 }
@@ -4298,6 +4300,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return command ?? (administrator === true ? "administrator" : "nobody");
       },
       noKey: () => noKeyOf(options.key)?.refused,
+      key: () => {
+        const shown = options.key?.now();
+        return shown !== undefined && "pin" in shown ? shown.pin : undefined;
+      },
       markFromTerminal: (talk) =>
         void markFromTerminal(talk, marks, devices).catch((error: unknown) => {
           lastError = error;

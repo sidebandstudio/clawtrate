@@ -1324,7 +1324,19 @@ export function deviceCalls(
         // Marked, removed or given to a person while `sudo` was asked.
         if (mine()) return { value: { mine: true } };
         if (devices.markable(id) === undefined) return none;
-        return { value: { mine: false, terminal, app: mark.ownerApp() } };
+        return {
+          value: {
+            mine: false,
+            terminal,
+            app: mark.ownerApp(),
+            // The app there can answer it itself; what its yes turns off is said before.
+            ...(terminal === "yes" &&
+              mark.program !== undefined && {
+                program: mark.program,
+                ...(mark.sends() && { sends: true }),
+              }),
+          },
+        };
       });
     },
     "device.owner.drop"(payload, caller) {
@@ -1353,6 +1365,7 @@ export function deviceCalls(
             terminal,
             app: mark.ownerApp(),
             name: devices.name(id),
+            ...(mark.sends() && { sends: true }),
             ...shown,
           },
         };

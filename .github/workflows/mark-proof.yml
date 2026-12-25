@@ -1,8 +1,8 @@
 name: mark-proof
 
-# Marking a device as the owner's own from the administrator's Terminal, on a real Mac
-# (`packages/engine/proofs/mark-on-mac.ts`): the packaged engine in a new administrator's home, and
-# the line the app shows, over `ssh localhost`. It makes an account and turns Remote Login on, so
+# Marking a device as the owner's own from the administrator's Terminal and with the password given in
+# the app, on a real Mac (`packages/engine/proofs/mark-on-mac.ts`): the packaged engine in a new
+# administrator's home, and what the app runs over `ssh localhost`. It makes an account and turns Remote Login on, so
 # it runs only on GitHub's hosted runners, which are discarded after each job: the first step
 # refuses anywhere else, before anything is checked out, installed or run, and the script asks
 # again. Not required.
@@ -11,6 +11,8 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - "apps/desktop/src/host/administrator-steps.ts"
+      - "apps/desktop/src/main/machines/transport.ts"
       - "packages/engine/src/administrator.ts"
       - "packages/engine/src/bin.ts"
       - "packages/engine/src/serve.ts"
@@ -18,7 +20,9 @@ on:
       - "packages/engine/src/devices/mark-words.ts"
       - "packages/engine/src/devices/sudo-check.ts"
       - "packages/engine/proofs/mark-on-mac.ts"
+      - "packages/machines/src/administrator.ts"
       - "packages/machines/src/mark.ts"
+      - "packages/machines/src/scripts.ts"
       - ".github/workflows/mark-proof.yml"
   workflow_dispatch:
 

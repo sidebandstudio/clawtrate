@@ -1,13 +1,15 @@
 // In place of the bots, on a device that joined a shared engine with its owner's own code and that
 // the owner hasn't marked as theirs yet: the engine lets it in and shows it nothing. The page says
-// so, shows the code the mark needs and where it is typed, as "Mark this Mac as yours" does in
-// Settings (`OwnMark.tsx`), and has the way out. The engine closes the connection of a device it
-// marked, and says at the next one what the device may do: the bots come by themselves.
+// so, asks for the mark as "Mark this Mac as yours" does in Settings (`OwnMark.tsx`), with a code or,
+// at a press, the sheet for that computer's password, and has the way out. The engine closes the
+// connection of a device it marked, and says at the next one what the device may do: the bots come
+// by themselves.
 import {
   connectionEnded,
   waitsForMark,
   type ClawtrateState,
   type OwnMark as Mark,
+  type OwnMarkAsk,
   type OwnMarkCode,
   type OwnMarkEnd,
 } from "@clawtrate/core";
@@ -28,7 +30,7 @@ import {
   RemoveSheet,
   type Machine,
 } from "./MachinesSection.tsx";
-import { CodePanel } from "./OwnMark.tsx";
+import { CodePanel, MarkSheet, type Sheet } from "./OwnMark.tsx";
 import { OWN_MARK_WORDS as W } from "./own-mark-words.ts";
 import { PAIRED_WORDS } from "./paired-device-words.ts";
 
@@ -55,9 +57,11 @@ export function useUnclaimed(state: State): boolean {
   return next !== null;
 }
 
-/** What the page has under its words: the code, how its request ended, or why there is none. */
+/** What the page has under its words: how the mark is asked for, how it ended, or why it can't be. */
 type Shown =
   | { kind: "asking" }
+  /** The password can be given, in the sheet of a press; `why` that didn't open at the last one. */
+  | { kind: "offered"; why?: Exclude<OwnMarkAsk["kind"], "asks"> }
   | { kind: "code"; code: Extract<OwnMarkCode, { kind: "made" }> }
   | { kind: "marked" }
   | { kind: "ended"; end: Exclude<OwnMarkEnd, "marked"> }
@@ -89,6 +93,8 @@ const leaves = (machine: Machine): Machine => {
 export function useMarkCode(connection: State["connection"], on: boolean) {
   const bridge = useBridge();
   const [shown, setShown] = useState<Shown>({ kind: "asking" });
+  /** Over the page, once the mark was pressed. */
+  const [sheet, setSheet] = useState<Sheet | null>(null);
   const [making, setMaking] = useState(false);
   const live = connection.status === "connected";
   const connectedOn =
@@ -100,34 +106,79 @@ export function useMarkCode(connection: State["connection"], on: boolean) {
   if (on ? connectedOn !== null && connectedOn !== askedOn : askedOn !== null) {
     setAskedOn(connectedOn);
     setShown({ kind: "asking" });
+    // The sheet stays: what it asked for is answered over SSH, whatever this connection does.
+    if (!on) setSheet(null);
   }
 
   // The latest code asked for: an answer about an earlier one does nothing.
   const asked = useRef(0);
-  const ask = useCallback(async () => {
-    const mine = ++asked.current;
-    const late = () => mine !== asked.current;
-    setMaking(true);
-    const made = await bridge
-      .invoke({ type: "ownMarkCode" })
-      .catch((): OwnMarkCode => ({ kind: "failed" }));
-    if (late()) return;
-    if (made.kind === "failed") {
-      const mark = await bridge
-        .invoke({ type: "ownMark" })
-        .catch((): Mark => ({ kind: "none", unread: true }));
+  const ask = useCallback(
+    async (otherWays = false) => {
+      const mine = ++asked.current;
+      const late = () => mine !== asked.current;
+      setMaking(true);
+      if (!otherWays) {
+        const mark = await bridge.invoke({ type: "ownMark" }).catch((): Mark => ({ kind: "none" }));
+        if (late()) return;
+        if (mark.kind === "offered" && mark.by === "password") {
+          setMaking(false);
+          setShown({ kind: "offered" });
+          return;
+        }
+      }
+      const made = await bridge
+        .invoke({ type: "ownMarkCode" })
+        .catch((): OwnMarkCode => ({ kind: "failed" }));
       if (late()) return;
+      if (made.kind === "failed") {
+        const mark = await bridge
+          .invoke({ type: "ownMark" })
+          .catch((): Mark => ({ kind: "none", unread: true }));
+        if (late()) return;
+        setMaking(false);
+        setShown(mark.kind === "mine" ? { kind: "marked" } : { kind: "none", mark });
+        return;
+      }
       setMaking(false);
-      setShown(mark.kind === "mine" ? { kind: "marked" } : { kind: "none", mark });
-      return;
-    }
-    setMaking(false);
-    setShown({ kind: "code", code: made });
-    const end = await bridge
-      .invoke({ type: "ownMarkEnd", id: made.id })
-      .catch((): OwnMarkEnd => "lost");
-    if (!late()) setShown(end === "marked" ? { kind: "marked" } : { kind: "ended", end });
-  }, [bridge]);
+      setShown({ kind: "code", code: made });
+      const end = await bridge
+        .invoke({ type: "ownMarkEnd", id: made.id })
+        .catch((): OwnMarkEnd => "lost");
+      if (!late()) setShown(end === "marked" ? { kind: "marked" } : { kind: "ended", end });
+    },
+    [bridge],
+  );
+  /** The press that asks for the password: it does once that computer was found to be the one known. */
+  const askPassword = useCallback(
+    async (homeId: string) => {
+      const mine = ++asked.current;
+      setMaking(true);
+      const answer = await bridge
+        .invoke({ type: "ownMarkAsk", homeId })
+        .catch((): OwnMarkAsk => ({ kind: "failed" }));
+      if (mine !== asked.current) return;
+      setMaking(false);
+      setShown(
+        answer.kind === "asks" || answer.kind === "other-program"
+          ? { kind: "offered" }
+          : { kind: "offered", why: answer.kind },
+      );
+      if (answer.kind === "asks") setSheet({ asks: answer, homeId });
+      else if (answer.kind === "other-program") setSheet({ tried: answer.kind });
+    },
+    [bridge],
+  );
+  /** After a try that failed: what the open sheet says is looked at again. */
+  const lookAgain = useCallback(
+    async (homeId: string) => {
+      const mine = asked.current;
+      const answer = await bridge.invoke({ type: "ownMarkAsk", homeId }).catch(() => null);
+      if (mine !== asked.current || answer === null || answer.kind === "failed") return;
+      const next = answer.kind === "asks" ? { asks: answer, homeId } : { tried: answer.kind };
+      setSheet((open) => (open !== null && "asks" in open ? next : open));
+    },
+    [bridge],
+  );
   // A code by itself on each connection. One that ended is asked for with its button alone: another
   // window's, or Settings', may have taken its place.
   useEffect(() => {
@@ -139,11 +190,11 @@ export function useMarkCode(connection: State["connection"], on: boolean) {
     },
     [on],
   );
-  return { shown, making, ask };
+  return { shown, setShown, sheet, setSheet, making, ask, askPassword, lookAgain };
 }
 
 export function UnclaimedCover({
-  code: { shown, making, ask },
+  code: { shown, setShown, sheet, setSheet, making, ask, askPassword, lookAgain },
 }: {
   code: ReturnType<typeof useMarkCode>;
 }) {
@@ -169,14 +220,18 @@ export function UnclaimedCover({
     pressed.current = false;
     if ((document.activeElement ?? document.body) === document.body) title.current?.focus();
   }, [making, title]);
-  const press = () => {
+  const press = (otherWays = false) => {
     if (making) return;
     pressed.current = true;
-    void ask();
+    void ask(otherWays);
   };
+  const homeId = machine?.homeId ?? botHomeId;
 
   // Connected with something it may do: it was marked, whatever was heard of it.
-  const now: Shown = live && !waits ? { kind: "marked" } : shown;
+  // Under an open sheet the page stays as it was: the engine closes the connection once it marked.
+  const lost = shown.kind === "offered" && !live && sheet === null;
+  const now: Shown =
+    live && !waits ? { kind: "marked" } : lost ? { kind: "ended", end: "lost" } : shown;
   const gone = now.kind === "ended" && now.end === "gone";
   return (
     <div className="other-screen" data-testid="unclaimed-screen">
@@ -200,8 +255,27 @@ export function UnclaimedCover({
               code={inApp(now.code)}
               here={network ?? here}
               there={network ?? there}
-              homeId={machine?.homeId ?? botHomeId}
+              homeId={homeId}
             />
+          ) : now.kind === "offered" && homeId !== undefined ? (
+            <>
+              {now.why !== undefined && !making && (
+                <p className="phone-sheet-line">{W.tried(now.why, here, there)}</p>
+              )}
+              <div className="b-actions phone-sheet-foot">
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="primary"
+                  aria-disabled={making || undefined}
+                  onClick={() => {
+                    if (!making) void askPassword(homeId);
+                  }}
+                >
+                  {making ? W.checking : W.makeCode}
+                </button>
+              </div>
+            </>
           ) : now.kind === "marked" ? (
             <div className="phone-sheet-joined">
               <span className="phone-sheet-mark" aria-hidden="true">
@@ -216,7 +290,9 @@ export function UnclaimedCover({
                   ? W.dropped(there)
                   : now.kind === "ended"
                     ? W.ended(now.end, here, there)
-                    : noCode(now.mark, there)}
+                    : now.kind === "none"
+                      ? noCode(now.mark, there)
+                      : W.nowhere(there)}
               </p>
               {live && !gone && (
                 <div className="b-actions phone-sheet-foot">
@@ -225,7 +301,7 @@ export function UnclaimedCover({
                     className="button"
                     data-variant="primary"
                     aria-disabled={making || undefined}
-                    onClick={press}
+                    onClick={() => press()}
                   >
                     {making ? W.making : now.kind === "ended" ? W.newCode : PAIRED_WORDS.tryAgain}
                   </button>
@@ -246,6 +322,31 @@ export function UnclaimedCover({
         )}
         {announcer}
       </div>
+      {sheet !== null && (
+        <MarkSheet
+          sheet={sheet}
+          here={here}
+          there={there}
+          network={network}
+          homeId={homeId}
+          fallbackFocus={title}
+          live={live}
+          making={making}
+          failed={null}
+          onMarked={() => {
+            setSheet(null);
+            setShown({ kind: "marked" });
+          }}
+          onTried={(tried) => setSheet((open) => (open === null ? null : { tried }))}
+          onFailed={(id) => void lookAgain(id)}
+          // The code then shows on the page, as where it is asked for by itself.
+          onNewCode={() => {
+            setSheet(null);
+            press(true);
+          }}
+          onClose={() => setSheet(null)}
+        />
+      )}
       {leaving !== null && (
         <RemoveSheet
           machine={leaving}

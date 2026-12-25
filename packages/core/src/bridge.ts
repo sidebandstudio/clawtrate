@@ -113,10 +113,13 @@ import {
 import {
   isDeviceName,
   isMarkCode,
+  MAX_MARK_PASSWORD_CHARS,
   type DevicesStamp,
   type OwnMark,
+  type OwnMarkAsk,
   type OwnMarkCode,
   type OwnMarkEnd,
+  type OwnMarkTry,
   type PairedDeviceChange,
   type PairedDevicesRead,
 } from "./paired-devices.ts";
@@ -456,6 +459,12 @@ export type BridgeCommand =
   | { type: "ownMarkCode" }
   | { type: "ownMarkEnd"; id: string }
   | { type: "ownMarkTerminal"; homeId: string }
+  /** Whether the password of the computer with that id may be asked for, and whose it is. */
+  | { type: "ownMarkAsk"; homeId: string }
+  /** The password goes to the computer with that id, once asked for as above, and is used once. */
+  | { type: "ownMarkPassword"; homeId: string; password: string }
+  /** The password isn't asked for any more: what isn't done yet there is not done. */
+  | { type: "ownMarkStop" }
   | { type: "ownMarkDrop" }
   /** The notice of a device marked as the owner's own was said (`deviceMarked`, `markedAlready`). */
   | { type: "dismissDeviceMarked"; id: string }
@@ -2099,6 +2108,9 @@ export type BridgeResultByType = {
   ownMarkEnd: OwnMarkEnd;
   /** Whether Terminal opened with it. */
   ownMarkTerminal: boolean;
+  ownMarkAsk: OwnMarkAsk;
+  ownMarkPassword: OwnMarkTry;
+  ownMarkStop: void;
   ownMarkDrop: PairedDeviceChange;
   dismissDeviceMarked: void;
   dismissNewEngine: void;
@@ -5260,6 +5272,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "ownMark":
     case "ownMarkCode":
+    case "ownMarkStop":
     case "ownMarkDrop":
       return { type: command.type };
     case "ownMarkEnd":
@@ -5271,7 +5284,21 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "removeDeviceJoined":
       return { type: command.type, id: id(command.id, "device") };
     case "ownMarkTerminal":
-      return { type: "ownMarkTerminal", homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
+    case "ownMarkAsk":
+      return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
+    case "ownMarkPassword": {
+      const { password } = command;
+      // Refused without a word of what was given.
+      if (
+        typeof password !== "string" ||
+        password === "" ||
+        password.length > MAX_MARK_PASSWORD_CHARS ||
+        /[\0\r\n]/.test(password)
+      )
+        throw new Error("Invalid password.");
+      const homeId = shortText(command.homeId, MAX_ID_CHARS, "home");
+      return { type: "ownMarkPassword", homeId, password };
+    }
     case "moveBots": {
       const { botIds } = command;
       if (

@@ -4,8 +4,10 @@ import type {
   BridgeCommand,
   ClawtrateBridge,
   OwnMark as Mark,
+  OwnMarkAsk,
   OwnMarkCode,
   OwnMarkEnd,
+  OwnMarkTry,
   PairedDeviceChange,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
@@ -25,7 +27,10 @@ type Renderer = { root: Instance; update(element: unknown): void; unmount(): voi
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
-  create(element: unknown): Renderer;
+  create(
+    element: unknown,
+    options?: { createNodeMock(element: { type: unknown }): unknown },
+  ): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
 let bridge: ClawtrateBridge;
@@ -74,26 +79,37 @@ let tree: Renderer | null = null;
 let sent: BridgeCommand[] = [];
 let said: string[] = [];
 let ends: Map<string, (end: OwnMarkEnd) => void>;
+/** Answers each try with a password, in the order they were asked. */
+let tries: ((kind: OwnMarkTry["kind"]) => void)[];
+/** The password's field, as the page holds it. */
+let field: { value: string; focus(): void };
 let mark: Mark;
+/** What the host finds before the password may be asked for. */
+let found: OwnMarkAsk;
 let code: OwnMarkCode;
 let opens: boolean;
 let dropped: PairedDeviceChange;
 beforeEach(() => {
-  [sent, said, ends] = [[], [], new Map()];
+  [sent, said, ends, tries] = [[], [], new Map(), []];
   copied.length = 0;
   mark = { kind: "offered", by: "terminal" };
+  found = { kind: "asks", id: "ask-1", account: "maria" };
   code = made("code-1");
   opens = true;
   dropped = { kind: "done" };
   const answers = {
     ownMark: () => mark,
+    ownMarkAsk: () => found,
     ownMarkCode: () => code,
     ownMarkTerminal: () => opens,
     ownMarkDrop: () => dropped,
+    ownMarkStop: () => undefined,
   };
   bridge = {
     invoke: (command: BridgeCommand) => {
       sent.push(command);
+      if (command.type === "ownMarkPassword")
+        return new Promise<OwnMarkTry>((resolve) => tries.push((kind) => resolve({ kind })));
       if (command.type === "ownMarkEnd")
         return new Promise<OwnMarkEnd>((resolve) => ends.set(command.id, resolve));
       return Promise.resolve(answers[command.type as keyof typeof answers]());
@@ -116,7 +132,13 @@ const view = (connectedOn: string | null = "engine 1 1", told?: number) =>
   });
 const mount = (connectedOn?: string | null) =>
   act(async () => {
-    tree = create(view(connectedOn));
+    tree = create(view(connectedOn), {
+      // Each new field is an empty one.
+      createNodeMock: ({ type }) =>
+        type === "input"
+          ? (field = { value: "", focus: () => {} })
+          : { focus: () => {}, querySelector: () => null },
+    });
   });
 const rerender = (connectedOn: string | null, told?: number) =>
   act(async () => tree!.update(view(connectedOn, told)));
@@ -413,6 +435,241 @@ describe("#4146: marking this device as yours", () => {
     expect(sent).toHaveLength(before);
     mark = { kind: "mine" };
     await end("code-1", "marked");
+    expect(sheet()).toBeUndefined();
+    expect(textOf(row()!)).toContain("Yours");
+  });
+});
+
+describe("#4146: marking it with that computer's password", () => {
+  const PASSWORD = "open sesame";
+  const given = () => sent.filter(({ type }) => type === "ownMarkPassword");
+  const asks = async () => {
+    mark = { kind: "offered", by: "password" };
+    await mount();
+    await press("Mark as yours");
+  };
+  /** The password typed and the form sent, by Enter as by the button. */
+  const send = (password = PASSWORD) =>
+    act(async () => {
+      const form = tree!.root.findAll((each) => each.type === "form")[0]!;
+      field.value = password;
+      (form.props.onSubmit as (event: object) => void)({ preventDefault() {} });
+    });
+  const answer = (kind: OwnMarkTry["kind"]) => act(async () => tries.shift()!(kind));
+
+  it("#4146: the sheet asks for it with no code and no Terminal, and says once this Mac is yours", async () => {
+    await asks();
+    const text = textOf(sheet()!);
+    expect(text).toContain("Enter the password you use to log in to Studio as maria.");
+    expect(text).toContain("Clawtrate uses it once and doesn't save it.");
+    expect(text).not.toMatch(/Terminal|Sending/);
+    // The computer is looked at first, at the press alone, and then its password asked for.
+    expect(sent.slice(0, 2)).toEqual([
+      { type: "ownMark" },
+      { type: "ownMarkAsk", homeId: "home-1" },
+    ]);
+    expect(sent.slice(2)).toEqual([{ type: "ownMarkEnd", id: "ask-1" }]);
+    await send("");
+    expect(given()).toEqual([]);
+    await send();
+    expect(given()).toEqual([{ type: "ownMarkPassword", homeId: "home-1", password: PASSWORD }]);
+    expect(textOf(button("Marking…"))).toBe("Marking…");
+    // The field it was typed in is gone, and nothing on the page has it.
+    expect(field.value).toBe("");
+    expect(
+      JSON.stringify(
+        tree!.root
+          .findAll(() => true)
+          .map(({ props }) => Object.values(props).filter((each) => typeof each === "string")),
+      ),
+    ).not.toContain(PASSWORD);
+    // A second press sends nothing.
+    await send();
+    expect(given()).toHaveLength(1);
+    mark = { kind: "mine" };
+    await answer("marked");
+    expect(textOf(sheet()!)).toContain("Studio now knows this Mac is yours.");
+    expect(said).toEqual(["Studio now knows this Mac is yours."]);
+    await press("Done");
+    expect(textOf(row()!)).toContain("Yours");
+  });
+
+  it("#4146: a wrong one, and one that failed, are tried again in the same sheet", async () => {
+    await asks();
+    await send("not it");
+    await answer("wrong");
+    expect(textOf(sheet()!)).toContain("That password didn't work. Try again.");
+    // Whose it is can still be read.
+    expect(textOf(sheet()!)).toContain("log in to Studio as maria.");
+    await send();
+    expect(textOf(sheet()!)).not.toContain("didn't work");
+    // What the mark turns off may have changed meanwhile: it is said before the next press.
+    found = { kind: "asks", id: "ask-1", account: "maria", sends: true };
+    await answer("failed");
+    const text = textOf(sheet()!);
+    expect(text).toContain("Studio couldn't mark this Mac as yours. Nothing changed.");
+    expect(text).toContain("Sending email turns off for all your bots until you turn it on again.");
+  });
+
+  it.each([
+    ["not-administrator", "Your bots' account on Studio isn't an administrator, so no device"],
+    ["unconfirmable", "Studio doesn't ask for a password in Terminal, so it can't confirm"],
+    ["locked", "Studio isn't taking any more passwords right now. Try again later."],
+    ["key-changed", "This isn't the Studio Clawtrate knows. Nothing was sent."],
+    [
+      "unknown",
+      "The connection broke before Studio answered. Open this page again to see whether this Mac is marked.",
+    ],
+  ] as const)("#4146: after %s the sheet says why, and asks for no password", async (kind, why) => {
+    await asks();
+    await send();
+    await answer(kind);
+    expect(textOf(sheet()!)).toContain(why);
+    expect(buttons(sheet()!)).toEqual([]);
+    expect(tree!.root.findAll((each) => each.type === "input")).toEqual([]);
+  });
+
+  it.each([
+    ["key-changed", "This isn't the Studio Clawtrate knows. Nothing was sent."],
+    ["failed", "Studio couldn't mark this Mac as yours. Nothing changed."],
+  ] as const)("#4146: with %s nothing opens, and the row says why", async (kind, why) => {
+    found = { kind };
+    await asks();
+    expect(sheet()).toBeUndefined();
+    expect(textOf(row()!)).toContain(why);
+    expect(given()).toEqual([]);
+    // Pressed again, it is looked at again.
+    found = { kind: "asks", id: "ask-2", account: "maria" };
+    await press("Mark as yours");
+    expect(sheet()).toBeDefined();
+    expect(textOf(row()!)).not.toContain(why);
+  });
+
+  it("#4146: once the host says so, as when this Mac sleeps, the sheet closes and what was typed is gone", async () => {
+    await asks();
+    field.value = PASSWORD;
+    const was = field;
+    await act(async () => ends.get("ask-1")!("lost"));
+    expect(sheet()).toBeUndefined();
+    expect(was.value).toBe("");
+    expect(given()).toEqual([]);
+    // While one runs the field is empty already, and its answer is still said.
+    found = { kind: "asks", id: "ask-2", account: "maria" };
+    await press("Mark as yours");
+    await send();
+    await act(async () => ends.get("ask-2")!("lost"));
+    expect(sheet()).toBeDefined();
+    await answer("stopped");
+    expect(sheet()).toBeUndefined();
+  });
+
+  it("#4146: the sheet stays at Marking until that computer answered, though the connection went and came back", async () => {
+    await asks();
+    await send();
+    // The engine closes the connection of a device it marked, and the host says so.
+    await rerender(null);
+    await act(async () => ends.get("ask-1")!("lost"));
+    const waits = () => {
+      expect(textOf(button("Marking…"))).toBe("Marking…");
+      expect(textOf(sheet()!)).not.toContain("lost");
+      expect(sent.some(({ type }) => type === "ownMarkStop")).toBe(false);
+    };
+    waits();
+    mark = { kind: "mine" };
+    await rerender("engine 1 2");
+    expect(textOf(row()!)).toContain("Yours");
+    waits();
+    await answer("marked");
+    expect(textOf(sheet()!)).toContain("Studio now knows this Mac is yours.");
+    expect(said).toEqual(["Studio now knows this Mac is yours."]);
+  });
+
+  it("#4146: a connection lost before anything was marked is said in the sheet, with no field left", async () => {
+    await asks();
+    await send();
+    await rerender(null);
+    await act(async () => ends.get("ask-1")!("lost"));
+    await answer("lost");
+    expect(textOf(sheet()!)).toContain("The connection to Studio was lost. Nothing changed.");
+    expect(tree!.root.findAll((each) => each.type === "input")).toEqual([]);
+  });
+
+  it("#4146: an answer nobody heard is read once the connection is back", async () => {
+    await asks();
+    await send();
+    await rerender(null);
+    await answer("unknown");
+    expect(textOf(sheet()!)).toContain("The connection broke before Studio answered.");
+    mark = { kind: "mine" };
+    await rerender("engine 1 2");
+    expect(textOf(sheet()!)).toContain("Studio now knows this Mac is yours.");
+  });
+
+  it("#4146: opened from a chat or a notice, the row has the keyboard and no password is asked for", async () => {
+    mark = { kind: "offered", by: "password" };
+    await act(async () => {
+      tree = create(
+        createElement(OwnMark, {
+          ...(view().props as Parameters<typeof OwnMark>[0]),
+          opened: true,
+        }),
+        { createNodeMock: () => ({ focus: () => {}, querySelector: () => null }) },
+      );
+    });
+    expect(row()).toBeDefined();
+    expect(sheet()).toBeUndefined();
+    expect(sent).toEqual([{ type: "ownMark" }]);
+  });
+
+  it("#4146: a computer that asks for more than a password has the command under Other ways", async () => {
+    await asks();
+    await send();
+    await answer("asks-more");
+    expect(textOf(sheet()!)).toContain(
+      "Studio asks for a second step that Clawtrate can't show here.",
+    );
+    expect(textOf(sheet()!)).not.toContain("Terminal");
+    await press("Other ways");
+    expect(textOf(sheet()!)).toContain("ABCD 2345");
+    expect(buttons(sheet()!)).toEqual(["Copy command", "Open Terminal"]);
+  });
+
+  it.each(["before the password is asked for", "after it was given"])(
+    "#4146: with another program there, found %s, it says what helps and has the other ways",
+    async (when) => {
+      if (when.startsWith("before")) {
+        found = { kind: "other-program" };
+        await asks();
+      } else {
+        await asks();
+        await send();
+        await answer("other-program");
+      }
+      expect(textOf(sheet()!)).toContain(
+        "Clawtrate on Studio doesn't look the way this Mac expects, so nothing was sent. Set it up again there, then mark this Mac.",
+      );
+      expect(tree!.root.findAll((each) => each.type === "input")).toEqual([]);
+      await press("Other ways");
+      expect(textOf(sheet()!)).toContain("ABCD 2345");
+    },
+  );
+
+  it("#4146: closed, the field is emptied and the host told, and a run that goes is called off", async () => {
+    await asks();
+    const stops = () => sent.filter(({ type }) => type === "ownMarkStop").length;
+    field.value = PASSWORD;
+    const was = field;
+    await press("Cancel");
+    expect(sheet()).toBeUndefined();
+    expect(was.value).toBe("");
+    expect(stops()).toBe(1);
+    await press("Mark as yours");
+    await send();
+    await press("Cancel");
+    expect(stops()).toBe(2);
+    // The yes was given already: the row says so.
+    mark = { kind: "mine" };
+    await answer("marked");
     expect(sheet()).toBeUndefined();
     expect(textOf(row()!)).toContain("Yours");
   });

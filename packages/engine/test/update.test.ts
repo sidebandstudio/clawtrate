@@ -27,6 +27,8 @@ import { Writable } from "node:stream";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { ENGINE_PROGRAM } from "../../machines/src/look.ts";
+import { scriptCommand, WHO_SCRIPT } from "../../machines/src/scripts.ts";
 import { NoEngineError, type ControlAnswer } from "../src/control.ts";
 import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
@@ -49,6 +51,7 @@ import {
   type HomeLock,
   type Opened,
 } from "../src/record-switch.ts";
+import { servedProgram } from "../src/serve.ts";
 import {
   runBounded,
   runService,
@@ -733,6 +736,42 @@ describe("update", () => {
     expect(asked.env).toEqual({});
     expect(s.ran.map((each) => each.command[0])).not.toContain("codesign");
     expect(s.ran.find((each) => each.command[0] === "tar")!.env).toEqual({ PATH: "/usr/bin:/bin" });
+  });
+
+  it("#4146: before an update, after it and after going back, its program is the one an app looks for", async () => {
+    const s = stand();
+    await installService(s);
+    // The home as an install over SSH lays it out: the engine's folder, and the launcher.
+    const home = join(s.root, "..", "person");
+    const program = join(home, ENGINE_PROGRAM);
+    mkdirSync(join(home, ".clawtrate-engine"), { recursive: true });
+    symlinkSync(s.root, join(home, ".clawtrate-engine", "program"));
+    mkdirSync(join(home, ".local", "bin"), { recursive: true });
+    const launcher = join(home, ".local", "bin", "clawtrate-engine");
+    symlinkSync(program, launcher);
+    writeFileSync(join(s.root, "1.0.0", "bin", "clawtrate-engine"), "#!/bin/sh\n", { mode: 0o755 });
+    // An engine names it once, at its start, and may run on after the link moved.
+    const folder = join(home, ".clawtrate-engine");
+    const atStart = servedProgram(join(folder, "program"), folder, home)!;
+    expect(atStart).toBe(launcher);
+    const passes = () => {
+      for (const named of [atStart, program])
+        expect(
+          execFileSync("/bin/sh", ["-c", scriptCommand(WHO_SCRIPT, [named])], {
+            env: { HOME: home, PATH: "/usr/bin:/bin" },
+            encoding: "utf8",
+            timeout: 30_000,
+          }),
+        ).toContain("\nprogram=ours\n");
+    };
+    passes();
+    serve(s, systemPackage("2.0.0"));
+    expect(await s.update()).toBeUndefined();
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    passes();
+    expect(await s.update(["--back"], { version: "2.0.0" })).toBeUndefined();
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    passes();
   });
 
   it("with --home, restarts the service only when it runs that home", async () => {

@@ -1,0 +1,20 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - button "studio, running."
+  - button "Settings"
+- separator "Sidebar width"
+- heading "This Mac has joined studio" [level=2]
+- paragraph: It shows your bots once it's marked as yours.
+- button "Mark as yours"
+- button "Remove studio from this Mac…"
+- status
+- status

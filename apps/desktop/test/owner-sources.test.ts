@@ -353,6 +353,10 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/machines/transport.ts:<anonymous>>chunks":
     "one program's output stream, at most its limit in bytes, gone when it ends",
   // The desktop host: the machines it reaches, the computers it pairs, their saved views (#3990).
+  "apps/desktop/src/host/administrator-steps.ts:administratorSteps>wrong":
+    "at most `WRONG_TRIES` (3) times per computer the person gave a password for; a right one takes its entry out",
+  "apps/desktop/src/host/administrator-steps.ts:administratorSteps>askedMore":
+    "one time per computer that took a password this launch and then asked for something else",
   "apps/desktop/src/host/device-marks.ts:deviceNews>followed":
     "one per computer in the app's list, let go when it leaves the list or at stop",
   "apps/desktop/src/host/device-marks.ts:deviceNews>told":
@@ -418,6 +422,8 @@ const ALLOWED: Record<string, string> = {
     "capped, when each of the latest `SEEN_CODES` (8) codes was first seen, the oldest dropped first",
   "apps/desktop/src/host/other-computer.ts:withOtherComputer>sessions":
     "one bridge session per window, removed when it is disposed",
+  "apps/desktop/src/host/owner-mark.ts:<anonymous>>asked":
+    "one try's request and step, at most one of each, gone when the try ends",
   "apps/desktop/src/host/phone-wifi.ts:LOOK_REASONS":
     "static, the seven reasons a look at Tailscale fails",
   "apps/desktop/src/host/phone-wifi.ts:ON_REASONS": "static, those seven and three more",

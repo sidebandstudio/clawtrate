@@ -29,7 +29,10 @@ type Renderer = { root: Instance; unmount(): void };
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
-  create(element: unknown): Renderer;
+  create(
+    element: unknown,
+    options?: { createNodeMock(element: { type: unknown }): unknown },
+  ): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
 let bridge: ClawtrateBridge;
@@ -72,6 +75,8 @@ afterAll(() => {
 
 let tree: Renderer | null = null;
 let sent: BridgeCommand[] = [];
+/** The password's field, as the page holds it. */
+let field: { value: string; focus(): void };
 /** Where in the window the page is drawn. */
 let place = "main";
 /** What the window drew, each time it changed. */
@@ -100,9 +105,11 @@ const button = (label: string) => {
   return found;
 };
 const press = (label: string) => act(async () => (button(label).props.onClick as () => void)());
+/** Once `check` holds, what arrived meanwhile drawn before each look. */
 const waitFor = (check: () => void) =>
-  act(async () => {
-    await vi.waitFor(check);
+  vi.waitFor(async () => {
+    await act(async () => {});
+    check();
   });
 const code = () => /[A-Z2-7]{4} [A-Z2-7]{4}/.exec(text())?.[0];
 
@@ -113,6 +120,8 @@ async function show(
   answers: Record<string, () => unknown> = {},
   /** The engine is this Mac's own background one, which the app joined. */
   background = false,
+  /** What the app keeps of the computer it reached over SSH. */
+  machine?: ClawtrateState["connection"]["machine"],
 ) {
   const { client } = device;
   const shown = (): ClawtrateState => ({
@@ -127,6 +136,7 @@ async function show(
     }),
     connection: {
       ...client.state.connection,
+      ...(machine && { machine }),
       ...(background
         ? { computer: "this Mac", gatewayName: "Studio.local" }
         : {
@@ -157,7 +167,12 @@ async function show(
     },
   } as unknown as ClawtrateBridge;
   await act(async () => {
-    tree = create(createElement(Window));
+    tree = create(createElement(Window), {
+      createNodeMock: ({ type }) =>
+        type === "input"
+          ? (field = { value: "", focus: () => {} })
+          : { focus: () => {}, closest: () => null, querySelector: () => null },
+    });
   });
   return stop;
 }
@@ -198,7 +213,7 @@ it("#3617: the owner's own new device shows its code in place of the bots, and t
   const listed = () => botHome("studio", "Studio", "code", false, laptop.client.state).cantMakeBots;
   expect(listed()).toBe(true);
   // One code, asked for once.
-  expect(sent.map(({ type }) => type)).toEqual(["ownMarkCode", "ownMarkEnd"]);
+  expect(sent.map(({ type }) => type)).toEqual(["ownMark", "ownMarkCode", "ownMarkEnd"]);
 
   await owner.client.call("device.owner.set", {
     deviceId: id,
@@ -219,7 +234,7 @@ it("#3617: the owner's own new device shows its code in place of the bots, and t
   expect(listed()).toBeUndefined();
   // Nothing between the page and the bots, no press and no second code.
   expect(drawn).toEqual(["page", "bots: Ada"]);
-  expect(sent.map(({ type }) => type)).toEqual(["ownMarkCode", "ownMarkEnd"]);
+  expect(sent.map(({ type }) => type)).toEqual(["ownMark", "ownMarkCode", "ownMarkEnd"]);
   stop();
 });
 
@@ -354,16 +369,16 @@ it("#3617: a code that ended gets a new one with its button alone, one at a time
     ["replaced", "A newer code took this one's place."],
     ["wrong", "The code was typed wrong three times. Nothing changed."],
   ] as const) {
+    await waitFor(() => expect(text()).toContain("ABCD 2345"));
     const before = codes();
-    expect(text()).toContain("ABCD 2345");
     await act(async () => ends.at(-1)!(end));
     expect(text()).toContain(words);
     expect(text()).not.toContain("ABCD 2345");
     expect(codes()).toBe(before);
     await press("Get a new code");
-    expect(codes()).toBe(before + 1);
+    await waitFor(() => expect(codes()).toBe(before + 1));
   }
-  expect(text()).toContain("ABCD 2345");
+  await waitFor(() => expect(text()).toContain("ABCD 2345"));
   stop();
 });
 
@@ -417,5 +432,182 @@ it("#3617: one reached over SSH is only taken from this app: Clawtrate stays the
   await press("Remove Studio from this Mac…");
   await press("Remove");
   expect(sent.at(-1)).toEqual({ type: "otherComputerForget" });
+  stop();
+});
+
+/** Studio, reached over SSH, with its password given here. */
+const STUDIO = {
+  kept: null,
+  list: [
+    {
+      ...{ id: "home-1", target: "studio", name: "Studio", current: true, revoked: false },
+      removal: null,
+    },
+  ],
+  run: null,
+};
+const byPassword = {
+  ownMark: () => ({ kind: "offered", by: "password" }),
+  ownMarkAsk: (): object => ({ kind: "asks", id: "ask-1", account: "maria" }),
+  ownMarkEnd: (): unknown => new Promise(() => {}),
+  ownMarkStop: () => undefined,
+};
+const sheet = () => tree!.root.findAllByProps({ "data-testid": "own-mark-sheet" })[0];
+const fields = () => tree!.root.findAll((each) => each.type === "input");
+/** The sheet closed by its cross. */
+const closed = () =>
+  act(async () =>
+    (sheet()!.findAllByProps({ "aria-label": "Close" })[0]!.props.onClick as () => void)(),
+  );
+/** The password typed, and its form sent. */
+const give = () =>
+  act(async () => {
+    field.value = "open sesame";
+    const form = tree!.root.findAll((each) => each.type === "form")[0]!;
+    (form.props.onSubmit as (event: object) => void)({ preventDefault() {} });
+  });
+
+it("#4146: where that computer's password can be given here, the page asks for it at a press alone and makes no code", async () => {
+  const { join } = await shared(true);
+  const { laptop, id } = await join();
+  const tried = ["wrong", "asks-more"];
+  const asks = { kind: "asks", id: "ask-1", account: "maria" };
+  const looks = [asks, asks, { kind: "key-changed" }];
+  const answers = {
+    ...byPassword,
+    ownMarkAsk: () => looks.shift(),
+    ownMarkPassword: () => ({ kind: tried.shift() }),
+  };
+  const stop = await show(laptop, id, answers, false, STUDIO);
+  await waitFor(() => expect(button("Mark as yours")).toBeDefined());
+  expect(sent.map(({ type }) => type)).toEqual(["ownMark"]);
+  const before = text();
+  expect([fields(), sheet()]).toEqual([[], undefined]);
+  await press("Mark as yours");
+  await waitFor(() =>
+    expect(text()).toContain("Enter the password you use to log in to Studio as maria."),
+  );
+  // In Settings' own sheet, over the page that stays as it was.
+  expect(textOf(sheet()!)).toContain("Mark this Mac as yours");
+  expect(textOf(sheet()!)).not.toContain("Terminal");
+  field.value = "open sesame";
+  const typed = field;
+  await press("Cancel");
+  expect(sheet()).toBeUndefined();
+  expect(typed.value).toBe("");
+  expect(fields()).toEqual([]);
+  expect(text()).toBe(before);
+  expect(sent.slice(-1)).toEqual([{ type: "ownMarkStop" }]);
+  await press("Mark as yours");
+  await waitFor(() => expect(sheet()).toBeDefined());
+  await give();
+  expect(sent.at(-1)).toMatchObject({ type: "ownMarkPassword", homeId: "home-1" });
+  await waitFor(() => expect(text()).toContain("That password didn't work. Try again."));
+  await give();
+  await waitFor(() =>
+    expect(text()).toContain("Studio asks for a second step that Clawtrate can't show here."),
+  );
+  expect(sent.some(({ type }) => type === "ownMarkCode")).toBe(false);
+  // Another computer answers now: the page says so, and asks for nothing.
+  await closed();
+  await press("Mark as yours");
+  await waitFor(() => expect(text()).toContain("This isn't the Studio Clawtrate knows."));
+  expect([fields(), sheet()]).toEqual([[], undefined]);
+  stop();
+});
+
+it("#4146: on that page the sheet stays at Marking until the answer came, though the engine closed the connection, then the bots come", async () => {
+  const { owner, join } = await shared(true);
+  const { laptop, id } = await join();
+  const answer = Promise.withResolvers<object>();
+  const over = Promise.withResolvers<string>();
+  const stop = await show(
+    laptop,
+    id,
+    {
+      ...byPassword,
+      ownMarkPassword: () => answer.promise,
+      ownMarkEnd: () => over.promise,
+    },
+    false,
+    STUDIO,
+  );
+  await waitFor(() => expect(button("Mark as yours")).toBeDefined());
+  await press("Mark as yours");
+  await waitFor(() => expect(sheet()).toBeDefined());
+  await give();
+  const { code } = (await laptop.client.call("device.owner.ask", {})) as { code: string };
+  await owner.client.call("device.owner.set", { deviceId: id, ownerDevice: true, code });
+  await act(async () => {
+    await until(laptop.client, (state) => state.connection.status !== "connected");
+    over.resolve("lost");
+  });
+  expect(textOf(sheet()!)).toContain("Marking…");
+  expect(text()).not.toContain("The connection to Studio was lost");
+  expect(sent.some(({ type }) => type === "ownMarkStop")).toBe(false);
+  await act(async () => answer.resolve({ kind: "marked" }));
+  expect(sheet()).toBeUndefined();
+  expect(text()).toContain("Studio now knows this Mac is yours.");
+  await act(async () => {
+    laptop.clock.advance(RETRY_FIRST_MS);
+    await until(laptop.client, (state) => state.bots.length > 0);
+  });
+  expect(drawn).toEqual(["page", "bots: Ada"]);
+  stop();
+});
+
+it("#4146: on that page a connection lost before anything was marked is said in the sheet, then on the page", async () => {
+  const { join } = await shared(true);
+  const { laptop, id } = await join();
+  const answer = Promise.withResolvers<object>();
+  const stop = await show(
+    laptop,
+    id,
+    {
+      ...byPassword,
+      ownMarkPassword: () => answer.promise,
+    },
+    false,
+    STUDIO,
+  );
+  await waitFor(() => expect(button("Mark as yours")).toBeDefined());
+  await press("Mark as yours");
+  await waitFor(() => expect(sheet()).toBeDefined());
+  await give();
+  await act(async () => {
+    laptop.sockets.at(-1)!.socket.terminate();
+    await until(laptop.client, (state) => state.connection.status !== "connected");
+  });
+  expect(textOf(sheet()!)).toContain("Marking…");
+  await act(async () => answer.resolve({ kind: "lost" }));
+  expect(textOf(sheet()!)).toContain("The connection to Studio was lost. Nothing changed.");
+  expect(fields()).toEqual([]);
+  await closed();
+  expect(sheet()).toBeUndefined();
+  expect(text()).toContain("The connection to Studio was lost.");
+  await act(async () => {
+    laptop.clock.advance(RETRY_FIRST_MS);
+    await until(laptop.client, (state) => state.connection.hello === 2);
+  });
+  await waitFor(() => expect(button("Mark as yours")).toBeDefined());
+  stop();
+});
+
+it("#4146: with another program there the page says what helps, and has the other ways", async () => {
+  const { join } = await shared(true);
+  const { laptop, id } = await join();
+  const answers = {
+    ...byPassword,
+    ownMarkAsk: () => ({ kind: "other-program" }),
+  };
+  const stop = await show(laptop, id, answers, false, STUDIO);
+  await waitFor(() => expect(button("Mark as yours")).toBeDefined());
+  await press("Mark as yours");
+  await waitFor(() =>
+    expect(text()).toContain("Clawtrate on Studio doesn't look the way this Mac expects"),
+  );
+  expect(text()).not.toContain("Enter the password");
+  await press("Other ways");
+  await waitFor(() => expect(code()).toBeDefined());
   stop();
 });
