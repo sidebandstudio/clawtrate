@@ -179,13 +179,15 @@ export const uncheckedAgent = (account: GatewayAccount): string =>
   ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider);
 
 /**
- * On the engine, why an account can't answer: its agent's program isn't on `computer` (the one
- * its bots run on), isn't signed in, or couldn't be checked. Null for one that can.
+ * On the engine, why a new bot can't start on an account: its agent's program isn't on `computer`
+ * (the one its bots run on), isn't signed in, couldn't be checked, or has only free models that
+ * nobody chose yet. Null for one it can.
  */
 export function engineState(account: GatewayAccount, computer: string): string | null {
   if (account.status === "unchecked") return uncheckedLine(account);
   if (account.status === "not-found") return `Not on ${computer}`;
   if (account.status === "missing") return "Not signed in";
+  if (account.freeModels === "offered") return "Not set up";
   return null;
 }
 
@@ -217,6 +219,8 @@ export function engineCreateLine(
   if (chosen.status === "not-found")
     return `${agent} isn't on ${computer}, so it can't run this bot.`;
   if (chosen.status === "unchecked") return uncheckedLine(chosen);
+  if (chosen.freeModels === "offered")
+    return `${agent} isn't set up on ${computer}, so it can't run this bot.`;
   return null;
 }
 
@@ -456,7 +460,10 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
   const eligible = accounts.accounts.filter(
     (account) =>
       account.keptBy === null &&
+      account.freeModels !== "offered" &&
       (account.status === "ok" ||
+        // The engine's, its program there with nothing said of its sign-in: usable, as OpenCode is.
+        account.status === "unknown" ||
         account.status === "static" ||
         account.status === "expiring" ||
         (account.status === "expired" && account.type === "oauth")),

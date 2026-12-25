@@ -141,6 +141,10 @@ function accountOf(
     ...(subscription.isDefault ? {} : { nameMax: SUBSCRIPTION_NAME_MAX_CHARS }),
     ...(subscription.startsHere ? { startsHere: true as const } : {}),
     ...(subscription.homeChanged ? { homeChanged: true as const } : {}),
+    // A look under way says nothing of them: what was known stays.
+    ...((found?.state === "looking" ? own?.freeModels : found?.freeModels) === "offered"
+      ? { freeModels: "offered" as const }
+      : {}),
     ...(subscription.out
       ? {
           out: {

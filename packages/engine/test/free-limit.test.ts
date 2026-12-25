@@ -116,6 +116,7 @@ async function otto(peer: Peer) {
       ? true
       : undefined,
   );
+  await send(peer, "command", "settings.set", { freeModels: true });
   const made = await send(peer, "command", "bot.create", {
     ...{ name: "Otto", job: "Helps.", agent: "opencode", model: FREE[0]!.id },
   });

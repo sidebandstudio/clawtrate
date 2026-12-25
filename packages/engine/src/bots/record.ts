@@ -101,7 +101,7 @@ import {
 import { asMessage, BotError, isDeviceName } from "./files.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
-import { shownList } from "../agents/models.ts";
+import { shownList, type KeptModel } from "../agents/models.ts";
 import {
   forgetGoogleRead,
   googleChoiceRefused,
@@ -1249,6 +1249,68 @@ function startingOn(state: StateView, command: Command): Command {
   if (chosen === null) return command;
   return { ...command, payload: { ...command.payload, subscription: chosen } };
 }
+
+/** Why no bot is made on an agent whose free models nobody chose yet, or moved there. */
+export const notSetUpLine = (agent: BotAgent): string => `${AGENT_NAMES[agent]} isn't set up yet.`;
+
+/** The agents of this computer that `decided` starts a bot on, or moves one to. */
+function newOn(state: StateView, { events, effects }: Exclude<Decision, { refused: string }>) {
+  const agents: unknown[] = [];
+  const goes = events.find((event) => event.kind === "bot.relocated")?.payload;
+  for (const { kind, payload } of events) {
+    if (kind === "bot.reserved") agents.push((payload.bot as Bot).agent);
+    if (kind !== "bot.set") continue;
+    const row = state.bot(String(payload.botId));
+    // Work on another computer runs on that computer's agents.
+    if (row === undefined || (goes ?? row).worksOn !== null) continue;
+    const to = (payload.set as Payload).agent ?? row.agent;
+    if (to !== row.agent || goes !== undefined) agents.push(to);
+  }
+  // An import's bots, before any of them is made.
+  for (const { kind, payload } of effects) {
+    if (kind !== "import.run") continue;
+    const { agent } = payload;
+    agents.push(...(agent !== null && typeof agent === "object" ? Object.values(agent) : [agent]));
+  }
+  return agents;
+}
+
+/** Whether OpenCode's last kept list says nothing but free models of its own; none kept says no more. */
+function keptOnlyFree(state: StateView, agent: unknown): boolean {
+  if (agent !== "opencode") return false;
+  const kept = state.subscriptionState(agent)?.models;
+  if (kept == null) return true;
+  return (JSON.parse(kept) as KeptModel[]).every(
+    // One whose price wasn't said counts as free: only a look knows of a sign-in.
+    ({ id, free }) => id.startsWith("opencode/") && free !== false,
+  );
+}
+
+/**
+ * `decide`, which starts a bot on an agent found with only its own free models (`onlyFree`), or
+ * moves one to it, only once the person chose them, whoever asks. While no look has finished since
+ * the engine started (undefined), the kept models say. A bot already there is left alone.
+ */
+export const onceChosen =
+  (decide: Decider, onlyFree: (agent: unknown) => boolean | undefined): Decider =>
+  (state, command, newId) => {
+    const decided = decide(state, command, newId);
+    if ("refused" in decided || state.settings().freeModels === true) return decided;
+    const waits = newOn(state, decided).find(
+      (agent) => onlyFree(agent) ?? keptOnlyFree(state, agent),
+    );
+    return waits === undefined ? decided : { refused: notSetUpLine(waits as BotAgent) };
+  };
+
+/** The commands that can start a bot on an agent, or move one to it, beside `bot.create` and `bot.update`. */
+export const STARTS_ON_AGENT = [
+  "bot.make",
+  "bot.copy",
+  "bot.duplicate",
+  "bot.relocate",
+  "bot.runs-on.undo",
+  "import.start",
+] as const;
 
 /**
  * `bot.create`, where a bot that names no permissions asks first only on an agent the engine can

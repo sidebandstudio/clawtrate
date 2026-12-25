@@ -203,6 +203,52 @@ async function noneReady(page: Page) {
   );
 }
 
+/** OpenCode there with only its own free models, which nobody chose yet; `owner`: of a team's Owner. */
+async function freeModelsOffered(page: Page, owner: boolean) {
+  await page.evaluate(
+    (owner) =>
+      (
+        window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, ...(owner ? {} : { cantRunComputer: true as const }) },
+        accounts: {
+          ...state.accounts,
+          accounts: [
+            ...state.accounts.accounts,
+            {
+              ...state.accounts.accounts[0]!,
+              id: "opencode:opencode",
+              provider: "opencode",
+              title: "OpenCode",
+              detail: "Through OpenCode on this Mac.",
+              status: "unknown",
+              freeModels: "offered" as const,
+            },
+          ],
+        },
+        engineAgents: [
+          {
+            agent: "opencode",
+            state: "unknown",
+            freeModels: "offered",
+            canInstall: true,
+            canSignIn: false,
+            installCommand: null,
+            signInCommand: "opencode auth login",
+            installing: false,
+            installUnfinished: false,
+            signingIn: false,
+            lastSignIn: null,
+          },
+        ],
+      })),
+    owner,
+  );
+}
+
 const NONE_READY = "No agent is ready on this Mac yet.";
 const SET_UP_AGENTS = "Set up an agent";
 
@@ -431,6 +477,45 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`new-bot-engine-set-up-back-dark-${size.name}.png`);
+    });
+
+    test("while nobody chose OpenCode's free models, its row on Runs on has Set up, which leads to that step and back", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      await freeModelsOffered(page, true);
+      const row = choices.getByRole("radio", { name: "OpenCode, Not set up" });
+      await expect(row).toBeDisabled();
+      // Its button stands in the row, not under it.
+      const [line, button] = await Promise.all([
+        row.boundingBox(),
+        choices.getByRole("button", { name: "Set up OpenCode" }).boundingBox(),
+      ]);
+      expect(button!.y).toBeGreaterThanOrEqual(line!.y);
+      expect(button!.y + button!.height).toBeLessThanOrEqual(line!.y + line!.height);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-engine-free-models-dark-${size.name}.png`);
+      await choices.getByRole("button", { name: "Set up OpenCode" }).click();
+      const firstRun = page.getByTestId("first-run");
+      await expect(newBot(page)).toHaveCount(0);
+      await expect(firstRun.getByRole("button", { name: "Use free models" })).toBeVisible();
+      await firstRun.getByRole("button", { name: "Done" }).click();
+      await expect(newBot(page).getByRole("heading", { name: "Runs on", level: 2 })).toBeVisible();
+    });
+
+    test("a person who isn't an Owner reads on Runs on that OpenCode is an Owner's to set up, with nothing to press", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      await freeModelsOffered(page, false);
+      await expect(
+        choices.getByRole("radio", { name: "OpenCode, Not set up. Only the owner can do this." }),
+      ).toBeDisabled();
+      await expect(newBot(page).getByRole("button", { name: /Set up/ })).toHaveCount(0);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-engine-owner-sets-up-dark-${size.name}.png`);
     });
 
     test("F-034: with no agent ready, Runs on says so and Set up opens the agents to set up; Create stays off", async ({

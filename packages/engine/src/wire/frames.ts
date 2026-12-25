@@ -3304,6 +3304,11 @@ export interface ShellAgent {
    */
   signedOutBecause?: "unreachable";
   /**
+   * With `unknown` only: the program isn't signed in, and all it can run are its own free models.
+   * `chosen` once the person said to use them (`settings.freeModels`); until then `offered`.
+   */
+  freeModels?: "offered" | "chosen";
+  /**
    * The program's version as the last finished look learned it (Claude Code's `--version`), one
    * line; not there when the look learns none, as Codex's does not.
    */
@@ -3392,6 +3397,11 @@ export interface EngineSettings {
    * off, as it starts.
    */
   t3Code?: true;
+  /**
+   * The person said to use OpenCode's free models on this computer, once told what may happen to
+   * their chats there. Absent until then.
+   */
+  freeModels?: true;
 }
 
 /** What `t3code.look` answers: nothing else about T3 Code, such as where it is. */
