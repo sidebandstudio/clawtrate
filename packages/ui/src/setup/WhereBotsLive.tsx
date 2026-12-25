@@ -277,7 +277,8 @@ export function AddMachine({
           data-b-focus
           onChange={(event) => onName(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") onAdd();
+            // The press that opened this form, still held, starts no setup (#5578).
+            if (event.key === "Enter" && !event.repeat) onAdd();
           }}
         />
       </div>
