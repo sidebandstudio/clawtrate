@@ -108,11 +108,8 @@ export class DiscordRoom extends InstallationRoom {
   override async discordDeleted(message: Deleted): Promise<void> {
     if (this.id !== `discord:${message.user}`) return;
     const link = this.#mentions.linkOf(message);
-    // The listener goes on once this returns, and Discord may be slow to take the line away.
-    if (link)
-      this.host.background(
-        this.parts.engine(link.engineId).takeBack(link.linkId, { eventId: message.id }),
-      );
+    // Not taken when this fails, so the listener sends it again.
+    if (link) await this.parts.engine(link.engineId).takeBack(link.linkId, { eventId: message.id });
   }
   protected override async leave(): Promise<null> {
     this.host.background(this.#mentions.tidy());

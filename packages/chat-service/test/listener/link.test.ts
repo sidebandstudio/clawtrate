@@ -113,6 +113,30 @@ describe("The listener and the service", () => {
     expect(server.gateway.texts(DIRECT)).toEqual([]);
   });
 
+  it("#5721: a deletion that didn't get through goes again, and what it names doesn't run", async () => {
+    const engine = await server.engine();
+    await server.link(engine, "direct");
+    const listener = server.listen();
+    await server.ready(listener);
+    engine.socket.terminate();
+    await engine.closed;
+    const message = server.direct("never mind");
+    server.gateway.happen("MESSAGE_CREATE", message);
+    await soon(() => expect(server.world.waiting()).toHaveLength(1));
+    await soon(() => expect(listener.health()).toContain("waiting=0"));
+    await server.world.host.settled();
+    server.world.host.lost.add("takeBack");
+    server.gateway.happen("MESSAGE_DELETE", { id: message.id, channel_id: DIRECT });
+    await soon(() => expect(server.world.lines).toContain("A message wasn't taken."));
+    expect(listener.health()).toContain("waiting=1");
+    expect(server.world.waiting()).toHaveLength(1);
+    server.world.host.lost.delete("takeBack");
+    server.opened.at(-1)!.close();
+    await soon(() => expect(server.world.waiting()).toEqual([]));
+    await soon(() => expect(listener.health()).toMatch(/service=1 .*waiting=0/));
+    await soon(() => expect(server.gateway.texts(DIRECT)).toEqual([]));
+  });
+
   it("#5721: the service hears of a deletion by ids alone, and only of a message the app was sent", async () => {
     const engine = await server.engine();
     await server.link(engine, "direct");

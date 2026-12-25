@@ -779,7 +779,8 @@ export class EngineRoom implements EnginePort {
           : delivery?.sentAt === question.sentAt),
       "taken-back",
     );
-    await Promise.all(gone.map((run) => this.#tell(run, "taken-back")));
+    // Slack or Discord may be slow to take a line away, and nobody waits for that.
+    for (const run of gone) void this.#tell(run, "taken-back");
   }
 
   /**
