@@ -1255,6 +1255,85 @@ export async function serveBehindEngine() {
   }
 }
 
+/** The page and code of Kiro's sign-in on `serveKiroEngine`, made up. */
+export const KIRO_SIGN_IN = { url: "https://device.example.test/kiro", code: "KIRO-2468" };
+
+/**
+ * An engine of a check's own with Kiro on its computer, signed out, beside Codex signed in. Kiro
+ * signs in by a code alone, once the person has said which kind of account, as its adapter does;
+ * nothing is run or fetched. `signIn` ends the sign-in under way as Kiro's program does once the
+ * person is done on its page, and Kiro is signed in from then. `asked` holds the account each
+ * sign-in was started with.
+ */
+export async function serveKiroEngine() {
+  const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-kiro-"));
+  const credential = randomBytes(32).toString("base64url");
+  let signedIn = false;
+  const asked: unknown[] = [];
+  const underWay: (() => void)[] = [];
+  const kiro: AgentAdapter = {
+    kind: "kiro",
+    signInAccounts: ["google", "github", "builder-id"],
+    capabilities: () =>
+      new ScriptedAgent({
+        turns: [],
+        capabilities: { canResumeAfterRestart: true, permissionModes: [], ownPermissions: true },
+      }).capabilities(),
+    look: async () => ({ found: true, signedIn, models: [...ENGINE_MODELS] }),
+    openSession: (input) => new ScriptedAgent({ turns: [] }).openSession(input),
+    async deviceSignIn({ account }) {
+      asked.push(account);
+      const { promise: ended, resolve } = Promise.withResolvers<"completed" | "failed">();
+      underWay.push(() => resolve("completed"));
+      return {
+        started: {
+          ...KIRO_SIGN_IN,
+          ended,
+          exited: ended.then(() => {}),
+          stop: async () => resolve("failed"),
+        },
+      };
+    },
+  };
+  try {
+    const engine = await startEngine({
+      home: join(home, "engine"),
+      ownerSecret: credential,
+      agents: new Map<string, AgentAdapter>([
+        ["codex", new LookedAgent({ turns: [] })],
+        ["kiro", kiro],
+      ]),
+      env: {},
+      computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
+      // The engine offers a sign-in only where it could start one: this one starts no program.
+      setUp: {
+        start: () => {
+          throw new Error("This engine starts no installer or sign-in program.");
+        },
+        home: join(home, "person"),
+        platform: "darwin",
+        canRun: () => true,
+      },
+    });
+    return {
+      url: `ws://127.0.0.1:${engine.port}/ws`,
+      credential,
+      asked,
+      signIn: () => {
+        signedIn = true;
+        for (const end of underWay.splice(0)) end();
+      },
+      close: async () => {
+        await engine.close();
+        rmSync(home, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    rmSync(home, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 /** The machine `serveMachineEngine` joins to its engine, and what a bot's run there says first. */
 export const ENGINE_MACHINE = "Spare laptop";
 export const MACHINE_SAYS = "Watering the beds on the spare laptop";

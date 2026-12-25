@@ -253,9 +253,13 @@ type Held =
 const startsSignIn = (row: EngineAgent | undefined): boolean =>
   row !== undefined && (row.canSignIn || row.signsInBy !== undefined);
 
+/** An agent too old there to run any bot: nothing else of it counts until it is updated. */
+const isOld = (row: EngineAgent): boolean =>
+  row.programNeeds === "runs" && row.state !== "not-found" && row.state !== "looking";
+
 /** An agent that needs nothing more here: signed in, or its free models are chosen. */
 const isReady = (row: EngineAgent | undefined): boolean =>
-  row?.state === "ready" || row?.freeModels === "chosen";
+  row !== undefined && !isOld(row) && (row.state === "ready" || row.freeModels === "chosen");
 
 /** The agent's own sign-in command, behind Other ways, for a sign-in that didn't finish. */
 function SignInCommand({
@@ -1136,7 +1140,10 @@ export function FirstRun({
   const ready = agents.some(
     (each) =>
       isReady(each) ||
-      (BY_HAND.includes(each.agent) && each.state === "unknown" && each.freeModels === undefined),
+      (BY_HAND.includes(each.agent) &&
+        each.state === "unknown" &&
+        each.freeModels === undefined &&
+        !isOld(each)),
   );
   // One is ready: a look at the others later says nothing of setting one up.
   if (ready && settingUp) setSettingUp(false);
@@ -1484,17 +1491,19 @@ export function FirstRun({
   const byHandRow = (row: EngineAgent, fold?: Fold) => {
     const { agent, state } = row;
     const facts = AGENT_FACTS[agent];
-    const signsIn = agent === "opencode" && state === "not-signed-in";
+    const old = isOld(row);
+    const signsIn = agent === "opencode" && state === "not-signed-in" && !old;
     const command =
       state === "not-found"
         ? row.installCommand
-        : state === "not-signed-in" && !signsIn
+        : state === "not-signed-in" && !signsIn && !old
           ? row.signInCommand
           : null;
     let line: ReactNode;
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
     else if (state === "not-found") line = W.notYet(computer);
+    else if (old) line = W.updateFirst(facts.name, computer);
     else if (signsIn) line = W.noFreeModels;
     else if (state === "not-signed-in") line = W.signInByHand;
     else if (state === "unchecked") line = W.unchecked(facts.name);
@@ -1542,7 +1551,7 @@ export function FirstRun({
       (state === "not-found" && row.canInstall) ||
       (state === "not-signed-in" && startsSignIn(row)) ||
       row.freeModels !== undefined;
-    if (BY_HAND.includes(agent) && !byEngine) return byHandRow(row, fold);
+    if (BY_HAND.includes(agent) && (!byEngine || isOld(row))) return byHandRow(row, fold);
     const facts = AGENT_FACTS[agent];
     const mine = done[agent] ?? {};
     // A row with nothing under way and nothing to say shows its Set up again.

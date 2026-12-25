@@ -504,3 +504,24 @@ for (const [bot, send, missing] of [
     await expect(access(page, "Save drafts")).toBeChecked();
     await expect(page.getByTestId("access-send")).toHaveValue(send);
   });
+
+test("#5506: Looking for another app? opens a bot's chat with the question begun, unsent, and leaves a draft", async ({
+  page,
+}) => {
+  await connections(page, "mixed");
+  const other = page.getByRole("button", { name: "Looking for another app?" });
+  await other.click();
+  await expect(settingsPage(page)).toHaveCount(0);
+  // Otto's chat was open under Settings.
+  await expect(page.locator(".conversation h1")).toContainText("Otto");
+  const box = page.locator(".composer-input");
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue(
+    "I want you to work with an app that isn't connected here. The app is ",
+  );
+  await box.fill("Half a thought");
+  await page.keyboard.press("ControlOrMeta+,");
+  await settingsPage(page).getByRole("button", { name: "Connections", exact: true }).click();
+  await other.click();
+  await expect(box).toHaveValue("Half a thought");
+});

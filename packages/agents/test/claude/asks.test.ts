@@ -1367,6 +1367,35 @@ describe("the hook before each tool is used, when asking", () => {
       expect(await shown(2, "mail__send")).toBe("mcp__mail_send");
     });
 
+    it("#5080: says on its card what it reads from which service, or that it lists what one offers", async () => {
+      const { asks, events } = bot(folder(), "plain");
+      let n = 0;
+      // Whatever Claude Code itself calls the tool.
+      const given = { title: "ReadMcpResourceTool", displayName: "Read MCP resource" };
+      const says = async (tool: string, input: Record<string, unknown>) =>
+        ((await decided(asks, events, n++, tool, input, given)) as RequestEvent).prompt;
+      const [list, events_, folderOf, read] = TOOLS as [string, string, string, string];
+      const one = { server: "shelf", uri: "note://one" };
+      expect(await says(read, one)).toBe("Read from shelf: note://one");
+      expect(await says(folderOf, one)).toBe("Read from shelf: note://one");
+      expect(await says(list, { server: "shelf" })).toBe("List what shelf offers");
+      // The service as its card's headline names it.
+      expect(await says(list, { server: "claude.ai Mail" })).toBe(
+        "List what claude_ai_Mail offers",
+      );
+      // Nothing from the service breaks the line or hides in it, and a long address shows its end.
+      expect(await says(read, { server: "sh\nelf", uri: " note://a\n\u202eb\u0007\tc " })).toBe(
+        "Read from sh_elf: note://a b c",
+      );
+      const long = await says(read, { ...one, uri: `note://${"a".repeat(5000)}/end` });
+      expect(long).toMatch(/^Read from shelf: note:\/\/a+…a+\/end$/u);
+      expect(long.length).toBeLessThan(1100);
+      // With nothing to say of the address, and for events, Claude Code's own words stand.
+      expect(await says(read, { ...one, uri: " \n" })).toBe("ReadMcpResourceTool");
+      expect(await says(read, { server: "shelf" })).toBe("ReadMcpResourceTool");
+      expect(await says(events_, one)).toBe("ReadMcpResourceTool");
+    });
+
     it.each(["plain", "set-up"] as const)(
       "#5080: has no card for the engine's own server, in a folder that is %s, but for another under its name",
       async (look) => {

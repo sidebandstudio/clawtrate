@@ -335,28 +335,20 @@
   stroke-width: 2.25;
   fill: none;
 }
-.u-measured {
-  display: grid;
-  gap: 10px;
+/* How usage is calculated: its cards on the sheet's own ground. */
+.u-measured > p {
+  margin: 0 0 14px;
+  font-size: var(--text-md);
+  line-height: 1.5;
+  color: var(--text-muted);
 }
-.u-measured > * {
-  margin: 0;
-}
-.u-measured h5 {
-  margin-top: 4px;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-strong);
+.u-measured a {
   color: var(--text);
 }
-.u-measured dl > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 3px 0;
+.u-page .u-measured > .sp-group {
+  margin: 24px 0 14px;
 }
-.u-measured dd {
-  margin: 0;
-  color: var(--text);
+.u-measured .sp-value {
   font-variant-numeric: tabular-nums;
 }
 
@@ -837,6 +829,14 @@
   .u-legend {
     flex: 1 0 100%;
     order: 2;
+  }
+  /* What the lines compare: across the card, over their names. */
+  .u-page .seg.c-seg:is(.u-controls > *) {
+    display: flex;
+    flex: 1 0 100%;
+  }
+  .u-page .seg.c-seg:is(.u-controls > *) button {
+    flex: 1;
   }
   .u-controls {
     padding-top: 12px;

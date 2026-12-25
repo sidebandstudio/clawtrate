@@ -25,7 +25,7 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "homelab, engine restarting."
+  - button "homelab, restarting Clawtrate on homelab."
   - button "Settings"
 - separator "Sidebar width"
 - region "homelab Your bots":

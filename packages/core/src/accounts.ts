@@ -100,6 +100,8 @@ export type GatewayAccount = {
    * (`EngineAgent.freeModels`): a new bot waits for that. Bots already on it run as they did.
    */
   freeModels?: "offered";
+  /** On the engine, what its program is too old for (`EngineAgent.programNeeds`). */
+  programNeeds?: "runs" | "asks";
   /** On the engine, while a turn on it last stopped on its usage limit: when that resets, if said. */
   out?: {
     until: number | null;

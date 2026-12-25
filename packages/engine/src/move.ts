@@ -42,7 +42,7 @@ import {
 } from "./bots/references.ts";
 import { recheckFolder } from "./bots/work.ts";
 import type { CheckIn } from "./checkins/state.ts";
-import { isGoogleReads, type GoogleRead } from "./connections/google-models.ts";
+import { isGoogleReads, markGoogleReadIn, type GoogleRead } from "./connections/google-models.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
 import { staysAside } from "./library/rows.ts";
 import { writersLeaving } from "./moved-writer.ts";
@@ -304,6 +304,8 @@ export interface MovingTask {
   archived?: true;
   /** Others than this engine's owner wrote in it. */
   others?: true;
+  /** What was read of a Google account in it, when anything, as the bot's own (`MovingBot`). */
+  googleRead?: GoogleRead[];
 }
 
 export interface MovingRoutine {
@@ -319,6 +321,8 @@ export interface MovingRoutine {
   purpose?: "brief";
   reads?: unknown;
   deliver?: unknown;
+  /** As a task's (`MovingTask`). */
+  googleRead?: GoogleRead[];
 }
 
 /** One of this engine's bots as a move takes it. */
@@ -451,6 +455,8 @@ function allOf<T>(record: EngineRecord, kind: string, payload: Payload, key: str
   return all;
 }
 
+const marked = (googleRead: GoogleRead[]) => (googleRead.length > 0 ? { googleRead } : {});
+
 /** The bot's tasks, archived ones too, as they go; undefined when they can't be read. */
 function tasksOf(record: EngineRecord, botId: string, at: number): MovingTask[] | undefined {
   type Listed = { id: string; title: string; createdAt: number; isMain?: boolean };
@@ -465,6 +471,7 @@ function tasksOf(record: EngineRecord, botId: string, at: number): MovingTask[] 
     ...(record.view((state) =>
       state.peopleIn(id).some((person) => person !== state.ownerPerson()),
     ) && { others: true as const }),
+    ...marked(record.view((state) => state.googleReadIn(id))),
   });
   return [
     ...open.map(moving),
@@ -472,7 +479,7 @@ function tasksOf(record: EngineRecord, botId: string, at: number): MovingTask[] 
   ];
 }
 
-const routineOf = (each: CheckIn): MovingRoutine => ({
+const routineOf = (each: CheckIn, googleRead: GoogleRead[]): MovingRoutine => ({
   from: each.id,
   name: each.name,
   text: each.text,
@@ -485,6 +492,7 @@ const routineOf = (each: CheckIn): MovingRoutine => ({
     reads: each.reads,
     deliver: each.deliver,
   }),
+  ...marked(googleRead),
 });
 
 /** The bot's settings as they go, with its picture file as base64 while its folder is here. */
@@ -667,25 +675,33 @@ export function ownBots(options: {
     }));
     const bot: MovingBot = {
       ...settings,
-      ...(googleRead.length > 0 && { googleRead }),
+      ...marked(googleRead),
       ...(others && hasGivenFiles(folder) && { othersFiles: true }),
     };
     const tasks = dropped ? [] : tasksOf(record, botId, now());
     const listed = allOf<{ id: string }>(record, "checkins.list", { botId }, "checkIns");
     if (tasks === undefined || listed === undefined) return UNREADABLE;
-    const routines = listed.flatMap(({ id }) => {
-      const each = record.view((state) => state.checkIn(id));
-      return each === undefined ? [] : [routineOf(each)];
-    });
     /**
-     * What is read of the bot after its own part went: refused once it has read more of a Google
-     * account than that part says, as the home would hold it with too little of its mark.
+     * What is read of the bot, or of its chat `taskId`, after its own part went: refused once more
+     * of a Google account was read there than that part says, as the home would hold it with too
+     * little of its mark.
      */
-    const asMarked = <T>(read: T): T => {
-      const since = record.view((state) => state.googleReads(botId));
-      if (since.length > googleRead.length) throw new MoveRefused(MOVE_CHANGED);
+    const asMarked = <T>(read: T, taskId?: string): T => {
+      const sent = tasks.find(({ from }) => from === taskId)?.googleRead ?? [];
+      const more = record.view(
+        (state) =>
+          state.googleReads(botId).length > googleRead.length ||
+          (taskId !== undefined && state.googleReadIn(taskId).length > sent.length),
+      );
+      if (more) throw new MoveRefused(MOVE_CHANGED);
       return read;
     };
+    const routines = listed.flatMap(({ id }) =>
+      record.view((state) => {
+        const each = state.checkIn(id);
+        return each === undefined ? [] : [routineOf(each, state.googleReadIn(id))];
+      }),
+    );
     const digest = createHash("sha256");
     /** What goes, without the little each part has around it. */
     let bytes = 0;
@@ -773,7 +789,7 @@ export function ownBots(options: {
           }),
         ),
       pages: (taskId) => {
-        const entries = asMarked(entriesOf(record, taskId));
+        const entries = asMarked(entriesOf(record, taskId), taskId);
         if (typeof entries === "string") throw new MoveRefused(entries);
         return pagesOf(entries);
       },
@@ -1233,7 +1249,8 @@ export function moveLander(options: {
             isText(task.title, 1000) &&
             isTime(task.createdAt) &&
             (task.main === undefined || task.main === true) &&
-            (task.archived === undefined || task.archived === true),
+            (task.archived === undefined || task.archived === true) &&
+            (task.googleRead === undefined || isGoogleReads(task.googleRead)),
         );
         // Only an agent both engines offer: the bot runs on the machine's own program of it.
         const { name, label, picture, agent } = bot;
@@ -1289,6 +1306,9 @@ export function moveLander(options: {
             createdAt: task.createdAt,
             ...(task.main === true && { main: true }),
           });
+          if (task.googleRead !== undefined) {
+            taken("move.google-read", { id: taskOf(task.from), read: task.googleRead });
+          }
           if (task.archived === true) taken("task.archive", { taskId: taskOf(task.from) });
         }
         return { botId: row.id, arrived: false };
@@ -1377,21 +1397,27 @@ export function moveLander(options: {
         if (!isObject(routine) || !isKey(routine.from)) break;
         onlyOnce(routine.from);
         const { name, text, schedule, target, task, purpose, reads, deliver } = routine;
+        const { googleRead } = routine;
+        if (googleRead !== undefined && !isGoogleReads(googleRead)) break;
         // The task its runs go to, while it is one of the bot's open ones here.
         const taskId = isKey(task) ? taskOf(task) : undefined;
         const open =
           taskId !== undefined && record.view((state) => state.task(taskId))?.archivedAt === null;
         // Made off, as an import makes one; turned on once the bot arrives.
+        const from = `${source}:routine:${routine.from}`;
         taken("checkin.create", {
           botId,
           name,
           text,
           schedule,
           target,
-          source: `${source}:routine:${routine.from}`,
+          source: from,
           ...(open && { taskId }),
           ...(purpose === "brief" && { purpose, reads, deliver }),
         });
+        const made = record.view((state) => state.checkInOfSource(from));
+        if (googleRead !== undefined && made !== undefined)
+          taken("move.google-read", { id: made.id, read: googleRead });
         return {};
       }
 
@@ -1492,6 +1518,15 @@ export const MOVE_DECIDERS: Record<string, Decider> = {
     return { ...decided, events };
   },
 
+  /**
+   * What was read of a Google account in a chat of the bot, before anything of the chat lands, or
+   * where one of its routines has its words from.
+   */
+  "move.google-read": (_state, { payload: { id, read } }) => ({
+    events: [{ kind: "bot.google-read-in", payload: { id, read } }],
+    effects: [],
+  }),
+
   /** The bot works on the machine it came from, on that machine's own sign-in of its agent. */
   "move.arrived"(state, command) {
     const { botId, machineId } = command.payload;
@@ -1566,6 +1601,8 @@ export const MOVE_DECIDERS: Record<string, Decider> = {
 };
 
 export const MOVE_PROJECTORS: Record<string, Projector> = {
+  "bot.google-read-in": (db, { payload }) =>
+    markGoogleReadIn(db, String(payload.id), payload.read as unknown[]),
   // A sign-in chosen on the machine is never chosen here, as with `bot.relocated`: once that
   // machine goes, the bot needs one chosen here.
   "bot.arrived"(db, event) {

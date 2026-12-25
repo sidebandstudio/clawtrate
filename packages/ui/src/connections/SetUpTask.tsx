@@ -6,7 +6,7 @@ import type { Bot, GoogleAccount, GoogleOffer, HelloStamp } from "@clawtrate/cor
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Select } from "../bots/parts.tsx";
-import { BotIcon, CheckIcon, MailIcon, PlusIcon, SparkleIcon } from "../icons.tsx";
+import { BotIcon, CheckIcon, MailIcon, PlugIcon, PlusIcon, SparkleIcon } from "../icons.tsx";
 import { SettingsCard, SettingsGroup, SettingsOpenRow, SettingsRow } from "../settings/parts.tsx";
 import { ICONS, Sheet } from "./AccountPage.tsx";
 import { SignInDialog, type SignInFor } from "./ConnectGoogle.tsx";
@@ -31,18 +31,39 @@ import "./task.css";
 
 const MARKS: Record<Job, ReactNode> = { draft: <GmailMark />, calendar: <CalendarMark /> };
 
-/** Under the connected apps: the row that opens it. */
-export function GetStarted({ onOpen }: { onOpen: () => void }) {
+/** Under the connected apps: the row that opens it, and the one that asks a bot in its chat. */
+export function GetStarted({
+  onTask,
+  onAsk,
+  foot,
+}: {
+  /** Absent where no job can be set up. */
+  onTask: (() => void) | null;
+  /** Absent where no chat can be opened. */
+  onAsk: (() => void) | null;
+  foot: string | undefined;
+}) {
   return (
-    <SettingsGroup heading={TASK_WORDS.start} foot={ACCESS_WORDS.listNote}>
+    <SettingsGroup heading={TASK_WORDS.start} foot={foot}>
       <SettingsCard>
-        <SettingsOpenRow
-          icon={<SparkleIcon />}
-          title={TASK_WORDS.title}
-          line={TASK_WORDS.titleLine}
-          testId="connections-start"
-          onOpen={onOpen}
-        />
+        {onTask && (
+          <SettingsOpenRow
+            icon={<SparkleIcon />}
+            title={TASK_WORDS.title}
+            line={TASK_WORDS.titleLine}
+            testId="connections-start"
+            onOpen={onTask}
+          />
+        )}
+        {onAsk && (
+          <SettingsOpenRow
+            icon={<PlugIcon />}
+            title={TASK_WORDS.other}
+            line={TASK_WORDS.otherLine}
+            testId="connections-other-app"
+            onOpen={onAsk}
+          />
+        )}
       </SettingsCard>
     </SettingsGroup>
   );

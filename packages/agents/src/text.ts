@@ -45,6 +45,17 @@ export function shownPath(path: unknown): string | undefined {
   return `${chars.slice(0, head).join("")}…${chars.slice(-tail).join("")}`;
 }
 
+/**
+ * What an approval says is asked of the tool server `server` for what it offers: the list of it,
+ * or with an `address` that one thing. The address is made one line, and a long one is cut in the
+ * middle, as a path is; none where nothing of it is left to show.
+ */
+export function offerWords(server: string, address?: string): string | undefined {
+  if (address === undefined) return `List what ${server} offers`;
+  const shown = shownPath(cleanText(address, address.length));
+  return shown === undefined ? undefined : `Read from ${server}: ${shown}`;
+}
+
 /** The text of a tool call's result: the text itself, or its text blocks one to a line. */
 export function resultText(content: unknown): string {
   if (typeof content === "string") return content;

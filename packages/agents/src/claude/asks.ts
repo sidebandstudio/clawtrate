@@ -71,7 +71,7 @@ import {
   runsWithNoCard,
   type EngineServer,
 } from "../engine-tools.ts";
-import { shownPath } from "../text.ts";
+import { offerWords, shownPath } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 import type { FolderLook } from "./plain.ts";
 
@@ -822,7 +822,8 @@ export class Asks {
             turnId,
             toolUseID,
             "approval",
-            approvalPrompt(toolName, input, options),
+            (server && offerPrompt(toolName, input, server)) ??
+              approvalPrompt(toolName, input, options),
             choices,
             {
               // Kept to the bot's folder, or asked by its list, nothing can be allowed for good, by
@@ -1143,6 +1144,17 @@ function approvalPrompt(
   if (options.title) return options.title;
   const named = [options.displayName, options.description].filter(Boolean).join(": ");
   return named || toolName;
+}
+
+/**
+ * What a call reads or lists of what the tool server `server` offers, by the name its card has;
+ * none for a read that names no address, and for its events.
+ */
+function offerPrompt(toolName: string, { uri }: Record<string, unknown>, server: string) {
+  const name = server.replace(/^mcp__/u, "");
+  if (toolName === "ListMcpResourcesTool") return offerWords(name);
+  const reads = toolName === "ReadMcpResourceTool" || toolName === "ReadMcpResourceDirTool";
+  return reads && typeof uri === "string" ? offerWords(name, uri) : undefined;
 }
 
 /**

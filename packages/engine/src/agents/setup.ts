@@ -623,6 +623,8 @@ interface Looked {
   onlyFree?: true;
   /** The program's version, cleaned, when the look learned it. */
   version?: string;
+  /** What the program is too old for (`ShellAgent.programNeeds`). */
+  needs?: "runs" | "asks";
   /** Why the look did not finish; never on a finished one. */
   checkFailed?: CheckFailure;
 }
@@ -1211,6 +1213,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           : { signedOutBecause: seen.signedOutBecause }),
         ...(looking || seen.onlyFree === undefined ? {} : { freeModels }),
         ...(looking || seen.version === undefined ? {} : { version: seen.version }),
+        ...(looking || seen.needs === undefined ? {} : { programNeeds: seen.needs }),
         ...storedModels(agent, agent),
         lookedAt: seen?.lookedAt ?? null,
         canAskFirst: canAskFirst(agents, agent),
@@ -1348,6 +1351,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(kept.signedOutBecause === undefined ? {} : { signedOutBecause: kept.signedOutBecause }),
         ...(kept.onlyFree === undefined ? {} : { onlyFree: kept.onlyFree }),
         ...(kept.version === undefined ? {} : { version: kept.version }),
+        ...(kept.needs === undefined ? {} : { needs: kept.needs }),
         checkFailed,
         finished: false,
       };
@@ -1438,7 +1442,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         )
           read = false;
         // The version is what the program told the look before its models were read, if it did.
-        const version = facts.version === null ? {} : { version: facts.version };
+        const version = {
+          ...(facts.version === null ? {} : { version: facts.version }),
+          ...(answer.found && answer.needs !== undefined && { needs: answer.needs }),
+        };
         const cutOff =
           records !== undefined &&
           looked.state === "not-found" &&
@@ -2317,7 +2324,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   const subscriptionLook = (
     target: Target,
-    { version: _version, onlyFree: _onlyFree, ...looked }: Looked,
+    { version: _version, needs: _needs, onlyFree: _onlyFree, ...looked }: Looked,
   ): SubscriptionLook => ({
     subscription: target.id,
     agent: target.agent,

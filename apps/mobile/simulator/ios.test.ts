@@ -173,6 +173,11 @@ import { cutOffLine } from "../../../packages/engine/src/remote.ts";
 import { programNameOf } from "../../../packages/engine/src/wire/subscription-name.ts";
 import { RUNS_ON_WORDS } from "../../../packages/ui/src/bots/runs-on-words.ts";
 import { WORKS_ON_WORDS } from "../../../packages/ui/src/bots/works-on-words.ts";
+import {
+  DEVICE_LINE,
+  DEVICE_START,
+  SIGN_IN_ACCOUNTS,
+} from "../../../packages/ui/src/setup/first-run-words.ts";
 import { EngineProxy } from "./engine-proxy.ts";
 import {
   ENGINE_CHANGER,
@@ -181,6 +186,8 @@ import {
   ENGINE_NEWEST,
   serveBehindEngine,
   serveJoinEngine,
+  serveKiroEngine,
+  KIRO_SIGN_IN,
   serveMachineEngine,
   JOIN_COMMAND,
   ENGINE_MACHINE,
@@ -8634,6 +8641,59 @@ describe("the iOS app", () => {
         waitFor({ id: "composer-field" }, 60_000),
       ]);
       await shoot("engine-providers-bot", "dark");
+    },
+  );
+
+  it(
+    "on the engine: #5615: on iPhone, a signed-out Kiro in Settings › Subscriptions has Sign in, which asks how the person signs in, shows the code for Amazon's page, and the row turns Signed in once Kiro is",
+    { tags: ["engine"] },
+    async () => {
+      const shared = env.engine;
+      if (!shared) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      // An engine of this check's own with Kiro on its computer, signed out: the shared one has
+      // Codex alone.
+      const kiro = await serveKiroEngine();
+      onTestFinished(() => kiro.close());
+      await engineBots(kiro.url, kiro.credential, ["Pip"]);
+      simctlOnce(["ui", env.device, "appearance", "light"]);
+      process.env.CLAWTRATE_IOS_ENGINE = kiro.url;
+      process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL = kiro.credential;
+      try {
+        launch({ fresh: true, engine: true });
+      } finally {
+        process.env.CLAWTRATE_IOS_ENGINE = shared.url;
+        process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL = shared.credential;
+      }
+      const start = { id: "providers-sign-in-start-kiro", text: "Sign in" };
+      const question = { text: lit("How do you sign in to Kiro?") };
+      await picturedSteps("engine-kiro-sign-in", [
+        waitFor({ id: "home" }, 120_000),
+        ...openSettings,
+        scrollTo({ id: "providers-open" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "providers-open" }),
+        waitFor({ id: "providers" }, 20_000),
+        scrollTo(start, "DOWN", 30_000),
+        see({ text: lit(DEVICE_START.kiro!) }),
+        notSee({ id: "providers-copy-kiro" }),
+        tap(start),
+        waitFor(question, 20_000),
+        ...Object.values(SIGN_IN_ACCOUNTS).map((words) => see({ text: lit(words) })),
+        still,
+        capture("engine-kiro-sign-in-question", "light"),
+        tap({ text: lit(SIGN_IN_ACCOUNTS.github) }),
+        waitGone(question, 10_000),
+        waitFor({ id: "providers-sign-in-code-kiro", text: lit(KIRO_SIGN_IN.code) }, 30_000),
+        see({ text: lit(DEVICE_LINE.kiro!) }),
+        see({ id: "providers-sign-in-open-kiro" }),
+        still,
+        capture("engine-kiro-sign-in-code", "light"),
+      ]);
+      expect(kiro.asked).toEqual(["github"]);
+      kiro.signIn();
+      await steps("engine-kiro-signed-in", [
+        waitGone({ id: "providers-sign-in-kiro" }, 60_000),
+        scrollTo({ id: "provider-kiro:kiro", text: ".*Signed in" }, "UP", 30_000),
+      ]);
     },
   );
 
