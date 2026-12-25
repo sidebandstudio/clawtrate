@@ -251,8 +251,19 @@ export const searchScope = (label: string): Selector => ({
 /** Back from the list, through the bot's conversation, to Home. */
 export const backToBots = (): Step[] => [navBack(), waitFor(chatMore), navBack("Home")];
 
+/**
+ * Wait up to `ms` for `selector` to show, then look once more. Maestro stands on its last read of
+ * the screen, and on a slow runner one read can take much of the wait: a read that began before
+ * the element showed, and ended past the deadline, would fail the wait although it shows (#5528).
+ * The last look is the check's: its timeout of 0 makes it one look, with no time of its own.
+ */
 export const waitFor = (selector: Selector | string, ms = 60_000): Step => ({
-  extendedWaitUntil: { visible: selector, timeout: ms },
+  runFlow: {
+    commands: [
+      { extendedWaitUntil: { visible: selector, timeout: ms, optional: true } },
+      { extendedWaitUntil: { visible: selector, timeout: 0 } },
+    ],
+  },
 });
 export const waitGone = (selector: Selector | string, ms = 60_000): Step => ({
   extendedWaitUntil: { notVisible: selector, timeout: ms },
