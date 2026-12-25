@@ -3285,11 +3285,14 @@ export interface ShellAgent {
   installCommand: string | null;
   /** The one command a person runs to sign in on this computer, as text to show. */
   signInCommand: string | null;
-  /** While the installer the engine started runs; not while it fetches or looks first. */
+  /**
+   * While an installer runs that the engine started, not while it fetches or looks first; on Linux
+   * also one from before the engine started again.
+   */
   installing: boolean;
   /**
-   * A start of an install is on record, older than the engine's hold, and no program is found:
-   * one that did not finish. The person can run `installCommand` by hand.
+   * A start of an install is on record, no installer runs any more (on macOS: it is older than the
+   * engine's hold), and no program is found. The person can run `installCommand` by hand.
    */
   installUnfinished: boolean;
   /** While the sign-in program the engine started runs. */
