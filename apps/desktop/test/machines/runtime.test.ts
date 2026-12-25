@@ -1444,6 +1444,75 @@ describe("a machine reached over SSH", () => {
     expect(runtime.client.state.connection.wait?.gaveUp?.why).toBe("host-unknown");
   });
 
+  it("#5442: stops at once when it shows another key than the one known, and only a press tries it again", async () => {
+    const { fake, runtime } = await inUse({}, 50);
+    const wait = () => runtime.client.state.connection.wait;
+    const { line } = hostKey("one");
+    fake.kept.push(line);
+    fake.say.shows = "two";
+    await fake.drop();
+    await until(runtime.client.store, (state) => state.connection.wait?.gaveUp !== undefined);
+    const result = {
+      ...{ state: "ssh-failed", hostKey: true },
+      forget: "ssh-keygen -R box.example -f ~/.ssh/known_hosts",
+    };
+    const card = { why: "other-key", result };
+    expect(wait()).toMatchObject({ failed: 1, gaveUp: card });
+    expect(runtime.client.state.connection.retryAt).toBeNull();
+
+    // Its own key again, or not: nothing is tried by itself, and the card stays.
+    fake.say.shows = "one";
+    const tries = triesOf(fake);
+    await pause(QUIET_MS * 3);
+    expect(triesOf(fake)).toBe(tries);
+    expect(wait()?.gaveUp).toEqual(card);
+
+    // Try again, on a computer that is off, or shows that key still: the card stays, untried.
+    const pressed = async () => {
+      const before = runOf(runtime.client.state);
+      runtime.connectAgain(undefined, "w1");
+      await until(runtime.client.store, (state) => {
+        const run = runOf(state);
+        return run?.status !== "running" && run?.results !== before?.results;
+      });
+    };
+    for (const away of [{ down: true }, { down: false, shows: "two" }]) {
+      Object.assign(fake.say, away);
+      await pressed();
+      const after = triesOf(fake);
+      await pause(QUIET_MS * 3);
+      expect(triesOf(fake)).toBe(after);
+      expect(wait()?.gaveUp).toEqual(card);
+    }
+    expect(fake.kept).toEqual([line]);
+
+    // Its known key: connected as usual, and the card goes.
+    fake.say.shows = "one";
+    await pressed();
+    const { connection } = await onMachine(runtime);
+    expect(connection.wait).toBeUndefined();
+    expect(fake.calls).not.toContain("key");
+  });
+
+  it("#5442: asks for the person's OK in place of that card once the old key was forgotten", async () => {
+    const { fake, runtime } = await inUse({}, 50);
+    fake.kept.push(hostKey("one").line);
+    fake.say.shows = "two";
+    await fake.drop();
+    await until(runtime.client.store, (state) => state.connection.wait?.gaveUp !== undefined);
+    fake.kept.length = 0;
+    runtime.connectAgain(undefined, "w1");
+    await until(
+      runtime.client.store,
+      (state) => state.connection.wait?.gaveUp?.why === "host-unknown",
+    );
+    await until(runtime.client.store, (state) => runOf(state)?.status === "stopped");
+    expect(runOf(runtime.client.state)?.results.connect).toMatchObject({
+      key: hostKey("two").key,
+    });
+    expect(fake.kept).toEqual([]);
+  });
+
   it("keeps trying, without giving up, when ssh can't connect for now", () => {
     expect(lasting({ state: "unreachable" })).toBeNull();
     expect(lasting({ state: "ssh-failed" })).toBeNull();
