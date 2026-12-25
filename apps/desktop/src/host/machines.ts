@@ -1585,11 +1585,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   };
 
   /**
-   * Dials `url`, or `again` the address `next` lost: let in by `engineId`, refused as a session that
-   * engine ended, or anything else. Once that engine says it waits for a yes, it goes on until the
-   * wait ends there, or `signal` or a Cancel ends it here, and says how it ended. `openMs`: how long it has to open where it signs in
-   * first, before its own time starts; a check that Tailscale holds it for (`watching`) has its own
-   * wait, until `by` at most.
+   * Dials `url`, or `again` for the engine `next` lost: let in by `engineId`, refused as a session
+   * that engine ended, or anything else. Once that engine says it waits for a yes, it goes on until
+   * the wait ends there, or `signal` or a Cancel ends it here, and says how it ended. `openMs`: how
+   * long it has to open where it signs in first, before its own time starts; a check that Tailscale
+   * holds it for (`watching`) has its own wait, until `by` at most.
    */
   const joined = (
     next: EngineClient,
@@ -1643,8 +1643,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       };
       signal.addEventListener("abort", aborted, { once: true });
       if (signal.aborted) return aborted();
-      if (again) next.retry();
-      else void next.connect({ url }).catch(aborted);
+      // The same address keeps its stamps; another port of the same engine keeps what waits.
+      if (again && next.state.connection.gatewayUrl === url) next.retry();
+      else void next.connect({ url, ...(again && { engineId }) }).catch(aborted);
     });
 
   /** Settles once a quit has waited `quitWaitMs`: nothing there is waited on any longer. */
@@ -1891,14 +1892,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       else client.stop();
     };
     if (device !== null) {
-      const { status, gatewayId, gatewayUrl } = own?.state.connection ?? {};
+      const { status, gatewayId } = own?.state.connection ?? {};
       // Its own client, where that waits for this very engine: it keeps what a drop left without an
       // answer and sends it once more, under the same id. With another client that would be lost.
-      const again =
-        why !== "remove" &&
-        status === "reconnecting" &&
-        gatewayId === engineId &&
-        gatewayUrl === url;
+      const again = why !== "remove" && status === "reconnecting" && gatewayId === engineId;
       next = again ? own! : deviceClient(device, dial);
       dials.set(next, dial);
       const outcome = await joined(next, url, engineId, signal, watching, openMs, Infinity, again);

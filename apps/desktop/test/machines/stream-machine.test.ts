@@ -61,6 +61,8 @@ it.each([
   ["a connection drops", "answer"],
   ["the engine there restarts", "words"],
   ["the engine there restarts", "answer"],
+  ["the engine there moves to another port", "words"],
+  ["the engine there moves to another port", "answer"],
 ] as const)(
   "#2195: a message sent just as %s gets there once, with its %s lost",
   async (when, lost) => {
@@ -72,13 +74,31 @@ it.each([
     const sent = send("Water the roses");
     if (lost === "answer") await received("Water the roses");
     const away = shows((state) => state.connection.status !== "connected");
-    await (when === "a connection drops" ? fake.drop() : box.restart());
+    await (when === "a connection drops"
+      ? fake.drop()
+      : box.restart(undefined, when === "the engine there moves to another port"));
     await away;
     await connected();
     await sent;
     expect(await received("Water the roses")).toBe(1);
   },
 );
+
+it("#2195: a message without an answer is kept over tries that fail, and gets there once", async () => {
+  const { box, fake, runtime, connected } = await added();
+  const { send, received } = await chat(runtime, box.owner);
+  fake.dials.at(-1)!.write = () => true;
+  const sent = send("Water the roses");
+  // The way there opens, and nothing answers in it.
+  fake.say.leadsTo = 1;
+  const forwards = count(fake, "forward");
+  await fake.drop();
+  await vi.waitFor(() => expect(count(fake, "forward")).toBeGreaterThan(forwards + 2));
+  delete fake.say.leadsTo;
+  await connected();
+  await sent;
+  expect(await received("Water the roses")).toBe(1);
+});
 
 it("#2195: Connect again makes a code only once the engine there says that sign-in is over", async () => {
   const { box, fake, runtime, run, connected, shows } = await added();

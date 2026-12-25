@@ -336,9 +336,12 @@ export async function engineBox(
    * The engine goes and starts again on the same home and port, as its own update restarts it: the
    * forward in front of it stays, and a dial meanwhile is ended, as one to an engine that isn't
    * back. It is back once `away` settles, or is done, called while no engine holds the record. The
-   * test holds the port in between (`holdPort`).
+   * test holds the port in between (`holdPort`). `moves`: it comes back on another port.
    */
-  const restart = async (away: Promise<unknown> | (() => void) = Promise.resolve()) => {
+  const restart = async (
+    away: Promise<unknown> | (() => void) = Promise.resolve(),
+    moves = false,
+  ) => {
     const { port } = engine;
     const hold = holdPort(port);
     try {
@@ -346,10 +349,13 @@ export async function engineBox(
       await hold.held();
       await (typeof away === "function" ? away() : away);
       hold.giveBack();
-      engine = await started(port);
+      // A free one, while the test still holds its own.
+      engine = await started(moves ? 0 : port);
     } finally {
       hold.end();
     }
+    if (moves)
+      void owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws`, engineId: engine.engineId });
   };
   return {
     get engine() {

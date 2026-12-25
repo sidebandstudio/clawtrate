@@ -761,9 +761,15 @@ describe("a machine reached over SSH", () => {
     expect(said.at(-1)).toEqual({ pairs: false, progress: true });
   });
 
-  it.each(["words", "answer"])(
-    "#2195: a message sent just as its forward drops gets there once, with its %s lost",
-    async (lost) => {
+  it.each([
+    ["its forward drops", "words"],
+    ["its forward drops", "answer"],
+    ["its forward drops and the next tries fail", "words"],
+    ["its engine moves to another port", "words"],
+    ["its engine moves to another port", "answer"],
+  ] as const)(
+    "#2195: a message sent just as %s gets there once, with its %s lost",
+    async (when, lost) => {
       let socket!: EngineSocket;
       const { box, fake, runtime } = await inUse({}, 20, undefined, (socketPath, url) => {
         const opened = throughSocket(socketPath, url);
@@ -775,8 +781,19 @@ describe("a machine reached over SSH", () => {
       else socket.onmessage = () => {};
       const sent = send("Water the roses");
       if (lost === "answer") await received("Water the roses");
+      // The way there opens again, and nothing answers in it.
+      if (when !== "its forward drops") fake.say.leadsTo = 1;
       await fake.drop();
       await until(runtime.client.store, (state) => state.connection.status !== "connected");
+      if (when !== "its forward drops") {
+        const { port } = box.engine;
+        await vi.waitFor(() => expect(forwardsOf(fake)).toBeGreaterThan(3));
+        if (when === "its engine moves to another port") {
+          await box.restart(undefined, true);
+          expect(box.engine.port).not.toBe(port);
+        }
+        delete fake.say.leadsTo;
+      }
       await onMachine(runtime);
       await sent;
       expect(await received("Water the roses")).toBe(1);
