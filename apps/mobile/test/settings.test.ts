@@ -54,6 +54,7 @@ import { Settings } from "../src/screens/Settings.tsx";
 import { USAGE_TITLE } from "../src/screens/Usage.tsx";
 import { USAGE_PLAN } from "../simulator/usage-plan.ts";
 import { PLAN_SECTION } from "../../../packages/ui/src/usage/words.ts";
+import { computersWords } from "../../../packages/ui/src/settings/computers-words.ts";
 import {
   DEVICE_LINE,
   DEVICE_START,
@@ -725,6 +726,15 @@ it("#3721: Machines reconnects only the chosen computer and can add another pair
   back(renderer);
   press(renderer, "add-machine");
   expect(add).toHaveBeenCalledOnce();
+  act(() => renderer.unmount());
+});
+
+it("#5753: Computers says Add computer, the Mac's word, to pair another", () => {
+  const { renderer } = pairedSettings(false);
+  press(renderer, "gateway-details-open");
+  expect(byRole(renderer, "button", computersWords.add).map((node) => node.props.testID)).toEqual([
+    "add-machine",
+  ]);
   act(() => renderer.unmount());
 });
 
