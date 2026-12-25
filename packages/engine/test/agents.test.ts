@@ -3325,11 +3325,11 @@ const WINDOWS_FIXED = {
 function windowsInstallWork(options: Parameters<typeof setUpWork>[0] = {}) {
   const there = new Set<"claude" | "codex">();
   const windows: WindowsPrograms = {
-    find: async (agent) =>
+    find: async (agent, env) =>
       there.has(agent as "claude" | "codex")
-        ? { claude: CLAUDE_EXE, codex: CODEX_EXE }[agent as "claude"]
+        ? { path: { claude: CLAUDE_EXE, codex: CODEX_EXE }[agent as "claude"], env: { ...env } }
         : undefined,
-    realpath: (path) => path,
+    realpath: async (path) => path,
   };
   const agent = (kind: "claude" | "codex"): AgentAdapter => ({
     ...windowsAgent(kind, windows),
@@ -3646,7 +3646,10 @@ describe("an install on Windows", () => {
     const agents = new Map<string, AgentAdapter>(
       others.map((kind) => [
         kind,
-        { ...windowsAgent("codex", { find: async () => undefined, realpath: (at) => at }), look },
+        {
+          ...windowsAgent("codex", { find: async () => undefined, realpath: async (at) => at }),
+          look,
+        },
       ]),
     );
     const { work, stand, fetcher, call, entry } = windowsInstallWork({ agents });
