@@ -9,6 +9,7 @@ import {
   runNoteWords,
   type RunNote,
 } from "../../../packages/ui/src/routines/refusals.ts";
+import { running as runsNow } from "../../../packages/ui/src/routines/runnable.ts";
 import { canActOnRoutine, type RoutineActionTarget } from "./presentation/routines.ts";
 import { useRuntime } from "./runtime.ts";
 
@@ -31,7 +32,7 @@ export function useRunNow(
   };
   // The connection a start is in flight on: one from an earlier connection never holds Run now.
   const sending = useRef<string | null>(null);
-  const running = (routine?.runningAt ?? null) !== null;
+  const running = routine !== undefined && runsNow(routine);
   const paused = routine?.enabled === false;
   // Events may reach the phone before the queue acknowledgement, even for a finished run.
   if (note?.status === "queued" && (running || routine?.lastRunAt !== note.lastRunAt))
