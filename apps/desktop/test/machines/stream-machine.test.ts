@@ -9,7 +9,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { machineTransport } from "../../src/main/machines/transport.ts";
 import { engineWithKey } from "../key-engine.ts";
-import { type boxTransport, until } from "./engine-box.ts";
+import { type boxTransport, chat, until } from "./engine-box.ts";
 import { fakes } from "./fake-programs.ts";
 import { added, pc } from "./stream-pc.ts";
 
@@ -55,6 +55,30 @@ it("#2195: it connects again by itself, with no code, once a connection drops an
   expect(fake.codes).toHaveLength(1);
   expect(await box.devices()).toHaveLength(1);
 });
+
+it.each([
+  ["a connection drops", "words"],
+  ["a connection drops", "answer"],
+  ["the engine there restarts", "words"],
+  ["the engine there restarts", "answer"],
+] as const)(
+  "#2195: a message sent just as %s gets there once, with its %s lost",
+  async (when, lost) => {
+    const { box, fake, runtime, connected, shows } = await added();
+    const { send, received } = await chat(runtime, box.owner);
+    const stream = fake.dials.at(-1)!;
+    if (lost === "words") stream.write = () => true;
+    else stream.removeAllListeners("data").resume();
+    const sent = send("Water the roses");
+    if (lost === "answer") await received("Water the roses");
+    const away = shows((state) => state.connection.status !== "connected");
+    await (when === "a connection drops" ? fake.drop() : box.restart());
+    await away;
+    await connected();
+    await sent;
+    expect(await received("Water the roses")).toBe(1);
+  },
+);
 
 it("#2195: Connect again makes a code only once the engine there says that sign-in is over", async () => {
   const { box, fake, runtime, run, connected, shows } = await added();

@@ -50,6 +50,7 @@ import {
   closesAfter,
   boxTransport,
   byAccount,
+  chat,
   doorCode,
   engineBox,
   hadDevice,
@@ -759,6 +760,28 @@ describe("a machine reached over SSH", () => {
     await onMachine(runtime);
     expect(said.at(-1)).toEqual({ pairs: false, progress: true });
   });
+
+  it.each(["words", "answer"])(
+    "#2195: a message sent just as its forward drops gets there once, with its %s lost",
+    async (lost) => {
+      let socket!: EngineSocket;
+      const { box, fake, runtime } = await inUse({}, 20, undefined, (socketPath, url) => {
+        const opened = throughSocket(socketPath, url);
+        if (url.endsWith("/ws")) socket = opened;
+        return opened;
+      });
+      const { send, received } = await chat(runtime, box.owner);
+      if (lost === "words") socket.send = () => {};
+      else socket.onmessage = () => {};
+      const sent = send("Water the roses");
+      if (lost === "answer") await received("Water the roses");
+      await fake.drop();
+      await until(runtime.client.store, (state) => state.connection.status !== "connected");
+      await onMachine(runtime);
+      await sent;
+      expect(await received("Water the roses")).toBe(1);
+    },
+  );
 
   it("reconnects at once on Try now, not waiting for its next try", async () => {
     const { fake, runtime } = await inUse({}, 60_000);

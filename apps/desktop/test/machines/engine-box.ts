@@ -3,7 +3,7 @@
 // and a fake transport answers the package's commands as the box would. Nothing runs `ssh`, and
 // nothing dials anything but that engine's loopback port.
 import { ScriptedAgent } from "@clawtrate/agents";
-import type { ClawtrateState } from "@clawtrate/core";
+import { botMainConversation, type ClawtrateState } from "@clawtrate/core";
 import { startEngine } from "@clawtrate/engine";
 import { askControlWithin } from "@clawtrate/engine/control";
 import {
@@ -378,6 +378,35 @@ export async function seedBox(owner: EngineClient, name = "Ada") {
   });
   await until(owner.store, (state) => state.bots.some((bot) => bot.name === name));
   session.dispose();
+}
+
+/**
+ * The app's chat with the first bot of the machine in use, whose engine's owner is `owner`: `send`
+ * settles as the app's send does, and `received` with how often that engine has the words, once it
+ * has them.
+ */
+export async function chat(
+  app: {
+    client: { state: ClawtrateState; store: Parameters<typeof until>[0] };
+    session(asks: object): Pick<ReturnType<typeof createEngineSession>, "apply" | "dispose">;
+  },
+  owner: EngineClient,
+) {
+  const { id } = await until(app.client.store, (state) => state.bots[0]);
+  const { key } = botMainConversation(id, app.client.state.tasksByBot[id] ?? []);
+  const [mine, theirs] = [app.session({}), createEngineSession(owner)];
+  onTestFinished(() => [mine, theirs].forEach((each) => each.dispose()));
+  await mine.apply({ type: "openSession", key });
+  await theirs.apply({ type: "openSession", key });
+  return {
+    send: (text: string) =>
+      mine.apply({ type: "sendMessage", key, text, attachmentIds: [], mode: "auto" }),
+    received: (text: string) =>
+      until(owner.store, ({ transcripts }) => {
+        const all = transcripts[key]?.items.filter(({ role }) => role === "user") ?? [];
+        return all.filter((item) => JSON.stringify(item.blocks).includes(text)).length || false;
+      }),
+  };
 }
 
 export const PKG: ReleasePackage = {

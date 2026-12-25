@@ -1562,11 +1562,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   // By the engine's id, never the address: a forward's is loopback wherever it leads, and `ssh` to
   // this computer's own name leads back here.
   const here = async (engineId: string) => options.runsHere?.(engineId);
+  /** How each machine's client dials: a later connection may bring the same client a new way. */
+  const dials = new WeakMap<EngineClient, (url: string) => EngineSocket>();
   /** Without `dial` it is only the machine's until its first connection, which brings its own. */
-  const deviceClient = (device: PairedDevice, dial = (url: string) => open("", url)) =>
-    createEngineClient({
+  const deviceClient = (device: PairedDevice, dial = (url: string) => open("", url)) => {
+    const client: EngineClient = createEngineClient({
       device,
-      open: dial,
+      open: (url) => dials.get(client)!(url),
       here,
       reconnect: false,
       fileLimits: ENGINE_SEND_LIMITS,
@@ -1578,9 +1580,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       readsProgress: true,
       showsServiceWaits: true,
     });
+    dials.set(client, dial);
+    return client;
+  };
 
   /**
-   * Dials `url`: let in by `engineId`, refused as a session that engine ended, or anything else. Once
+   * Dials `url`, or `again` where `next` waits to: let in by `engineId`, refused as a session that engine ended, or anything else. Once
    * that engine says it waits for a yes, it goes on until the wait ends there, or `signal` or a
    * Cancel ends it here, and says how it ended. `openMs`: how long it has to open where it signs in
    * first, before its own time starts; a check that Tailscale holds it for (`watching`) has its own
@@ -1594,6 +1599,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     watching: Watching,
     openMs = joinWaitMs,
     by = Infinity,
+    again = false,
   ) =>
     new Promise<"in" | "ended" | "mismatch" | "failed" | keyof typeof NOT_LET_IN>((resolve) => {
       const end = (outcome: "in" | "ended" | "mismatch" | "failed" | keyof typeof NOT_LET_IN) => {
@@ -1637,7 +1643,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       };
       signal.addEventListener("abort", aborted, { once: true });
       if (signal.aborted) return aborted();
-      void next.connect({ url }).catch(aborted);
+      if (again) next.retry();
+      else void next.connect({ url }).catch(aborted);
     });
 
   /** Settles once a quit has waited `quitWaitMs`: nothing there is waited on any longer. */
@@ -1876,12 +1883,28 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     let device = signedIn();
     let next: EngineClient | null = null;
     let pairs = device === null && pairsOnPress;
+    const own = machine.client;
+    const ownWay = own && dials.get(own);
+    /** This try is over: the machine's own client waits on, for the next one. */
+    const leave = (client: EngineClient) => {
+      if (client === own) dials.set(client, ownWay!);
+      else client.stop();
+    };
     if (device !== null) {
-      next = deviceClient(device, dial);
-      const outcome = await joined(next, url, engineId, signal, watching, openMs);
+      const { status, gatewayId, gatewayUrl } = own?.state.connection ?? {};
+      // Its own client, where that waits for this very engine: it keeps what a drop left without an
+      // answer and sends it once more, under the same id. With another client that would be lost.
+      const again =
+        why !== "remove" &&
+        status === "reconnecting" &&
+        gatewayId === engineId &&
+        gatewayUrl === url;
+      next = again ? own! : deviceClient(device, dial);
+      dials.set(next, dial);
+      const outcome = await joined(next, url, engineId, signal, watching, openMs, Infinity, again);
       if (outcome !== "in") {
         if (outcome === "mismatch") machine.mismatch = next.state.connection.error;
-        next.stop();
+        leave(next);
         next = null;
         if (outcome === "ended") {
           // This engine's id was read over SSH: another than the one last let in to there.
@@ -1904,6 +1927,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         pair: { code: given?.link.code ?? code, name: deviceName },
         onPaired: (session) => (paired = session),
         open: (address) => {
+          const later = dials.get(pairing);
+          if (later) return later(address);
           // The first dial is the one made above. A connection that ended is never used again.
           const opened = given ? (keyed ?? held.dial(given.link)!) : dial(address);
           socket = opened;
@@ -1911,9 +1936,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           const send = opened.send.bind(opened);
           let sent = false;
           opened.send = (data) => {
-            // Its first words are the code, on each connection until it is let in: an engine from
-            // before the wait is told them twice.
-            if (!sent && paired === null && Date.now() >= sendBy) return opened.close();
+            // Its first words are the code, on each connection: an engine from before the wait is
+            // told them twice.
+            if (!sent && Date.now() >= sendBy) return opened.close();
             sent = true;
             if (given) given.sent = true;
             send(data);
@@ -1933,6 +1958,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       });
       const outcome = await joined(pairing, url, engineId, signal, watching, openMs, sendBy);
       if (outcome === "in" && paired !== null) {
+        dials.set(pairing, dial);
         next = pairing;
         device = paired;
       } else if (outcome === "failed" || outcome in NOT_LET_IN) {
@@ -1948,7 +1974,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (next === null || device === null || signal.aborted || closed || machine.dropped) {
       if (pairs && next !== null) endMade(next, () => device, held);
       else {
-        next?.stop();
+        if (next !== null) leave(next);
         await held.close();
       }
       // A session that engine ended is said at once.
@@ -2039,7 +2065,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     machine.unfinished = false;
     machine.unsure = false;
     machine.failed = null;
-    before.client?.stop();
+    if (before.client !== next) before.client?.stop();
     void before.forward?.close();
     // The same session there, as it was: the list written again as the store holds it, after.
     const settled = (each: KeptMachine) => ({ ...settledEntry(each), engineId, ...its });
@@ -2052,7 +2078,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (another && !fresh) newEngine = { id: `engine-${++newEngines}`, homeId: id };
     // The same machine's engine again, the one its last client or its kept view had (read now: the
     // view may have been read meanwhile).
-    if (machine.kept?.current === true) {
+    if (machine.kept?.current === true && before.client !== next) {
       switched(
         (another || before.kept?.device.id === device.id) &&
           (before.client?.state.connection.gatewayId ?? saved?.view.engineId ?? null) === engineId,
@@ -2078,6 +2104,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       state: { ...updateFailure({ reason, missing }), asked: true as const, ssh },
     });
     const { name, kept, client } = machine;
+    const hello = client?.state.connection.hello;
     const { engineId, from, stops, down } = known;
     const watching = watch(machine, Date.now(), signal);
     const { onCheck } = watching;
@@ -2134,8 +2161,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         return failed("not-connected", "no-answer");
       // It is back or was updated meanwhile, or a bot started since the person was asked.
       if (down || (running !== null && running !== from)) return "not-run";
-      // Who is at work is known only of the client the person was asked on, once its list is read.
-      const read = client !== null && machine.client === client && chatsReadNow(client.state);
+      // Who is at work is known only of the connection the person was asked on, once its list is read.
+      const read =
+        client !== null &&
+        machine.client === client &&
+        client.state.connection.hello === hello &&
+        chatsReadNow(client.state);
       if (!stops && (!read || botsAtWork(client.state))) return "not-run";
       return await run();
     } finally {
@@ -2855,7 +2886,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       machine !== null &&
       (machine.revoked ||
         machine.removing ||
-        !machine.forward ||
         machine.client?.state.connection.status !== "connected" ||
         !machine.client.state.connection.gatewayId)
     )
