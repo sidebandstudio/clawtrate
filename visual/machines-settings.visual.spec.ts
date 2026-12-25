@@ -446,6 +446,34 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("removed"));
       });
 
+      test("#5139: removed while Tailscale may keep its address, its i open", async ({ page }) => {
+        const settings = await open(page, theme, onBox(), {
+          state: "removed",
+          lingering: "off",
+          lingerOffCommand: null,
+          tailscaleOffCommands: ["tailscale serve --https=443 --set-path=/ off"],
+        });
+        await machinePage(page, settings, "ssh");
+        const sheet = await removeSheet(page, settings, /^Remove Clawtrate from homelab/);
+        await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+        await expect(sheet).toHaveCount(0);
+        const line = settings.getByTestId("machine-removed");
+        await expect(line).toContainText(
+          "Removed Clawtrate from homelab. Your bots and their files stay there. Clawtrate's address on Tailscale may stay.",
+        );
+        await line.getByRole("button", { name: /^About/ }).click();
+        await expect(
+          settings.getByText(
+            "If it's still there, it leads nowhere. To remove it, run this on homelab:",
+          ),
+        ).toBeVisible();
+        await expect(
+          settings.getByText("tailscale serve --https=443 --set-path=/ off"),
+        ).toBeVisible();
+        await expect(settings.getByText(/Lingering/)).toHaveCount(0);
+        await picture(page, name("removed-tailscale"));
+      });
+
       test("a computer added with a setup code: its page", async ({ page }) => {
         const settings = await open(page, theme, onCode);
         await machinePage(page, settings, "code");
