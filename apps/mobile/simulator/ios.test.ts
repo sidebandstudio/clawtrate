@@ -1114,14 +1114,15 @@ describe("the iOS app", () => {
         try {
           for (const posture of ["upright", "wide"] as const) {
             await duoPosture(posture);
+            // The inner display lists no frame for the transcript itself, so its first message stands in.
             const {
-              entries: [, strip, transcript],
+              entries: [, strip, message],
             } = await waitForDuoLabels(
               { id: "conversation-list-toggle" },
               { id: "status-strip-text" },
-              { id: "transcript" },
+              { id: "turn-user" },
             );
-            expect(strip!.frame.y + strip!.frame.height).toBeLessThanOrEqual(transcript!.frame.y);
+            expect(strip!.frame.y + strip!.frame.height).toBeLessThanOrEqual(message!.frame.y);
             await shoot(`duo-chat-strip-${posture}`);
           }
         } finally {
