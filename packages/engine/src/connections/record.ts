@@ -12,7 +12,14 @@ import type {
   MailState,
   ShellConnection,
 } from "../wire/frames.ts";
-import { cantUseGoogle, googleReads, mayUseGoogleOn, type GoogleRead } from "./google-models.ts";
+import {
+  cantUseGoogle,
+  googleReadAll,
+  googleReadIn,
+  googleReads,
+  mayUseGoogleOn,
+  type GoogleRead,
+} from "./google-models.ts";
 
 const required: Record<ConnectionCapability, ConnectionScope> = {
   read: "gmail.readonly",
@@ -146,6 +153,10 @@ export interface ConnectionView {
   grantSince(connectionId: string, botId: string, capability: ConnectionCapability): number | null;
   /** What the bot has read of a Google account, kept for good (`google-models.ts`). */
   googleReads(botId: string): GoogleRead[];
+  /** What was read of one in this chat, or came into it from such a chat, kept for good. */
+  googleReadIn(taskId: string): GoogleRead[];
+  /** Every chat with that mark. */
+  googleReadAll(): string[];
   /** Whether the bot has access to an account now: a grant that isn't Off, and still applies. */
   googleAccessOn(botId: string): boolean;
   connection(id: string): ShellConnection | undefined;
@@ -251,6 +262,8 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
     return row ? Number(row.since) : null;
   },
   googleReads: (botId) => googleReads(db, botId),
+  googleReadIn: (taskId) => googleReadIn(db, taskId),
+  googleReadAll: () => googleReadAll(db),
   googleAccessOn: (botId) =>
     db
       .prepare(`SELECT 1 FROM connection_grants g JOIN bots b ON b.id = g.bot_id
