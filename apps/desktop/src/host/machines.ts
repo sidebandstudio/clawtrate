@@ -1885,7 +1885,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     let next: EngineClient | null = null;
     let pairs = device === null && pairsOnPress;
     const own = machine.client;
-    const ownWay = own && dials.get(own);
+    let ownWay = own && dials.get(own);
     /** This try is over: the machine's own client waits on, for the next one. */
     const leave = (client: EngineClient) => {
       if (client === own) dials.set(client, ownWay!);
@@ -1989,6 +1989,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       reconnect(machine);
     };
     if (pair !== undefined) held.dropped = dropped;
+    // The new connection would hold it, and through it every way before that one.
+    ownWay = undefined;
     const before = { client: machine.client, forward: machine.forward, kept: machine.kept };
     const id = machine.id || pairingId({ kind: "machine", device: device.id });
     // A new machine, or a new session there: one write, of its own entry only, and only once it
