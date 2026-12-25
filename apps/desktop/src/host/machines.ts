@@ -1763,7 +1763,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    * Connects to the machine's engine over SSH, holds the forward, and lets a client in through it:
    * with this device's session there, else (or when that engine ended it, when adding or connecting
    * again by a press) with the code made for this connection, redeemed at once and then dropped. Over
-   * streams, whose dials may wait for a check, that code is made only once it is needed.
+   * streams, whose dials may wait for a check, that code is made only once it is needed: for such a
+   * press, or for the key it comes with where none is kept, as a removal may find.
    * With `given`, its code takes that one's place, and each dial of that client first has the engine
    * show its key on the same connection (`Held.dial`).
    * The engine there first shows its key, before a code or a sign-in: the one kept, or, on a press,
@@ -1830,7 +1831,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     let code = made.code ?? "";
     /** When the code isn't sent any more, by this computer's clock: the two may differ. */
     let sendBy = Infinity;
-    /** Over streams, has the code made, on a press that needs it now; else why there is none. */
+    /** Over streams, has the code made, once it or the key it comes with is needed; else why there is none. */
     const madeCode = async (): Promise<ConnectFailed | null> => {
       if (pair === undefined || given || (code !== "" && Date.now() < sendBy)) return null;
       const its = await pair().catch(async (error: unknown) => {
