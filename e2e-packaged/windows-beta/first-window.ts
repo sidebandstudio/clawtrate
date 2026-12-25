@@ -329,7 +329,7 @@ export function windowFault(look: Look): string | null {
  * must put its window away anyway, so a number that is too high costs little, and one too low fails
  * good builds (docs/development/releases.md).
  */
-export const STAYS_OPEN_SINCE = "0.2.300";
+export const STAYS_OPEN_SINCE = "0.2.900";
 
 /**
  * Whether a build at `version` must put its window away on a close: it is `STAYS_OPEN_SINCE` or
