@@ -178,7 +178,7 @@ export function thoughtRaw(
   thought: Thought,
   env: Pick<RawEnv, "rawState" | "sessionKey" | "on">,
 ): { content: RawContent; load: () => void } {
-  const states = thought.segments.map((segment) => env.rawState(segment.id));
+  const states = thought.segments.map((segment) => env.rawState(segment.id, segment.runId));
   const pending = states.find((s) => s.state === "pending");
   const load = () => states.forEach((s) => s.load());
   if (pending && pending.state === "pending") return { content: pending.content, load };

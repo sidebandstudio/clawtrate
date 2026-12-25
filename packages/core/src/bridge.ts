@@ -737,9 +737,10 @@ export type BridgeCommand =
   /**
    * The exact raw call and result behind a step card, read whole: available,
    * or not available yet when it was too long to keep and history does not
-   * hold it yet.
+   * hold it yet. Two runs of a task can give a step the same id: `runId` names
+   * the run it is read of, and without one the task's first such step is read.
    */
-  | { type: "readStepRaw"; key: string; stepId: string }
+  | { type: "readStepRaw"; key: string; stepId: string; runId?: string }
   | { type: "readRunRaw"; key: string; runId: string }
   /** Files the viewer attached and then removed from its draft: the host lets them go. */
   | { type: "releaseAttachments"; attachmentIds: string[] }
@@ -5702,6 +5703,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "readStepRaw",
         key: sessionKey(command.key),
         stepId: id(command.stepId, "step id"),
+        ...(command.runId === undefined ? {} : { runId: id(command.runId, "run id") }),
       };
     case "releaseAttachments": {
       const ids = command.attachmentIds;

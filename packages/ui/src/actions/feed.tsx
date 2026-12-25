@@ -423,7 +423,7 @@ function itemEntries(
       entries.push({
         type: "reasoning",
         segment: step
-          ? { ...segmentFromStep(step), text: block.text }
+          ? { ...segmentFromStep(step, run?.id), text: block.text }
           : { id: `${item.id}:r${i}`, text: block.text, startedAt: null, endedAt: null },
       });
     } else if (!skip.has(block.callId)) {
@@ -485,7 +485,7 @@ function engineRecord(
     for (const step of these) {
       drawn.add(key(step));
       if (step.kind === "reasoning") {
-        entries.push({ type: "reasoning", segment: segmentFromStep(step) });
+        entries.push({ type: "reasoning", segment: segmentFromStep(step, run.id) });
         continue;
       }
       const entry: FeedEntry<FeedRef> = { type: "action", call: callFromStep(step, run) };
@@ -522,7 +522,7 @@ function runEntries(
     entries.push({ type: "bubble", id: `preamble:${p.id}`, ref: { t: "preamble", preamble: p } });
   for (const step of run.steps) {
     if (step.kind === "reasoning") {
-      entries.push({ type: "reasoning", segment: segmentFromStep(step) });
+      entries.push({ type: "reasoning", segment: segmentFromStep(step, run.id) });
       continue;
     }
     // Text written before this call, by its call id: dropping older steps never moves it.
@@ -813,19 +813,17 @@ export function ActionScope({
             ? (transcript.questions.find((card) => card.id === ref.id)?.createdAt ?? null)
             : null,
       card: (callId, runId) => {
-        const message = selected.botMessages.find((card) => card.toolCallId === callId);
+        // By its run and call, since a call's id can repeat in another run.
+        const its = (card: { toolCallId: string | null; runId: string }) =>
+          card.toolCallId === callId && (runId === null || card.runId === runId);
+        const message = selected.botMessages.find(its);
         if (message) return { kind: "bot-message", id: message.id };
-        const started = startedTasks.find((card) => card.toolCallId === callId);
+        const started = startedTasks.find(its);
         if (started) return { kind: "started-task", id: started.id };
-        // A question past the gateway's wait is its late card, drawn from the call itself: by its
-        // run and call, since a call's id can repeat in another run.
-        const late = lateQuestions.find(
-          (card) => card.toolCallId === callId && (runId === null || card.runId === runId),
-        );
+        // A question past the gateway's wait is its late card, drawn from the call itself.
+        const late = lateQuestions.find(its);
         if (late) return { kind: "late-question", id: late.id };
-        const t3 = selected.mcpCalls.find(
-          (card) => card.toolCallId === callId && (runId === null || card.runId === runId),
-        );
+        const t3 = selected.mcpCalls.find(its);
         return t3 ? { kind: "t3-code", id: t3.id } : null;
       },
       approvals: (callId) =>

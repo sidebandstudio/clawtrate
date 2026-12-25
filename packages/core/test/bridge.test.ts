@@ -692,6 +692,13 @@ describe("parseBridgeCommand for the live conversation", () => {
     });
   });
 
+  it("#5760: a step's whole read may name its run, checked as an id", () => {
+    const read = { type: "readStepRaw", key, stepId: "tool:call_1", runId: "run-2" };
+    expect(parseBridgeCommand(read)).toEqual(read);
+    expect(() => parseBridgeCommand({ ...read, runId: 2 })).toThrow("invalid run id");
+    expect(() => parseBridgeCommand({ ...read, runId: "a\u0000b" })).toThrow("invalid run id");
+  });
+
   it("rejects malformed conversation commands", () => {
     expect(() => parseBridgeCommand({ type: "sendMessage", key, text: 5 })).toThrow("invalid text");
     expect(() =>
