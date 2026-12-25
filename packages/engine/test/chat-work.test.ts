@@ -967,7 +967,7 @@ it("#4187: no press in Slack or Discord sends an answer held to be read first", 
   await f.over(turnId);
   const { digest } = f.chat.waiting(APP)[0]!.reply!;
   for (const post of [true, false])
-    expect(f.chat.press(DM, linked.id, digest, post, "Ev-press")).toBe(false);
+    expect(f.chat.press(DM, linked.id, digest, post, "Ev-press")).toBe("waiting");
   expect(f.posts).toEqual([]);
   expect(f.chat.waiting(APP)).toHaveLength(1);
   // One that couldn't go is sent again by its own person alone.
