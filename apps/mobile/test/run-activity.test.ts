@@ -5,6 +5,7 @@ import {
   callFromStep,
   emptyActivity,
   newRun,
+  type Run,
   type Step,
   type Task,
   type Transcript,
@@ -333,4 +334,40 @@ it("#1814: a thought from history before its prompt loads opens in its own run's
   const opened = project(t, true).filter((row) => row.kind !== "stamp" && row.kind !== "note");
   expect(opened.map((row) => row.kind)).toEqual(["activity", "thought", "action"]);
   expect(opened[1]).toMatchObject({ kind: "thought", activityId: run.id });
+});
+
+it("#5524: defers live step synthesis for collapsed completed runs until expanded or read", () => {
+  let reads = 0;
+  const prompt = said("user", "row-0:0", "Check two files", { timestamp: 1_000 });
+  const reply = said("assistant", "row-1:1", "Checked both.", { timestamp: 4_000, runless: true });
+  const finished = {
+    ...run,
+    state: "completed" as const,
+    anchorItemId: prompt.id,
+    reportedStartAt: 1_000,
+    endedAt: 4_000,
+    steps: [done("a", 1_500, 2_000), done("b", 2_500, 3_000)],
+  };
+  const t = transcript({ items: [prompt, reply], runs: [finished] });
+  const base = chatRows(TASK, t, "Otto", 5_000, LINK, undefined, { showThinking: false });
+  const rows = withQuestions(withOutgoing(base, t, true, "Otto"), t, { canAnswer: true });
+  const readStep = (step: Step, each: Run) => {
+    reads += 1;
+    return { ...callFromStep(step, each), readOnly: true };
+  };
+
+  // Collapsed: summary unfolds without invoking readStep for every tool call.
+  const collapsed = withRunActivity(rows, t, false, readStep, undefined, () => false);
+  const summary = collapsed.find((row): row is ActivityRow => row.kind === "activity")!;
+  expect(runUnfolds(summary, null)).toBe(true);
+  expect(reads).toBe(0);
+
+  // Reading `.details` or expanding materializes the steps on demand.
+  expect(summary.details).toHaveLength(1);
+  expect(reads).toBe(2);
+
+  reads = 0;
+  const expanded = withRunActivity(rows, t, false, readStep, undefined, () => true);
+  expect(expanded.some((row) => row.kind === "action")).toBe(true);
+  expect(reads).toBe(2);
 });

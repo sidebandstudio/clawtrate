@@ -22,7 +22,7 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import { createDrafts } from "../src/drafts.ts";
 import { createQuestionDrafts } from "../src/question-drafts.ts";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
-import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { RuntimeContext, throttleSnapshots, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { connected, plainClient } from "./fixtures/plain-chat.ts";
@@ -373,4 +373,46 @@ it("#1649: only the words wait: an approval and a question show at once, and a s
   expect(open.cards()[0]).toBe(RUNNING_A);
   await open.wait(READABLE_MS);
   expect(open.cards()[0]).toMatch(/^Ran ls a, /);
+});
+
+it("#5524: throttleSnapshots delivers immediately when idle and coalesces bursts within 16ms", () => {
+  const listeners = new Set<() => void>();
+  const emit = () => {
+    for (const listener of listeners) listener();
+  };
+  let calls = 0;
+  const stop = throttleSnapshots(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => {
+      calls += 1;
+    },
+    16,
+  );
+
+  // Idle transition fires synchronously with zero artificial delay.
+  emit();
+  expect(calls).toBe(1);
+
+  // Burst updates within the 16ms window coalesce into a single trailing delivery.
+  emit();
+  emit();
+  emit();
+  expect(calls).toBe(1);
+  vi.advanceTimersByTime(15);
+  expect(calls).toBe(1);
+  vi.advanceTimersByTime(1);
+  expect(calls).toBe(2);
+
+  // Once idle past the interval again, the next discrete update fires immediately.
+  vi.advanceTimersByTime(20);
+  emit();
+  expect(calls).toBe(3);
+
+  stop();
+  emit();
+  vi.advanceTimersByTime(50);
+  expect(calls).toBe(3);
 });
