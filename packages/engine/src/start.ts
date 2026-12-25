@@ -57,6 +57,7 @@ import {
   CLOSED_MS,
   markOpened,
   openForStart,
+  removeUnneeded,
   restoreOwn,
   retireAtCommit,
   sentBackFrom,
@@ -477,7 +478,14 @@ async function holdClosed(
 ): Promise<Engine> {
   const engineId = readMeta(held.db, ENGINE_ID) ?? "";
   let control: ControlSocket | undefined;
+  let stopLooking = (): void => {};
   try {
+    // As an engine that is open looks, but for the copy it may still put back: held may last.
+    const lookForExpired = (): void => {
+      removeUnneeded(home, clock.now(), held.lock);
+      stopLooking = clock.after(EXPIRED_LOOK_MS, lookForExpired);
+    };
+    lookForExpired();
     if (options.control !== undefined) {
       const said = {
         ok: false as const,
@@ -500,6 +508,7 @@ async function holdClosed(
       );
     }
   } catch (error) {
+    stopLooking();
     held.db.close();
     held.lock.release();
     throw error;
@@ -511,6 +520,7 @@ async function holdClosed(
     held: { why: held.why },
     close: () =>
       (closing ??= (async () => {
+        stopLooking();
         await control?.close();
         held.db.close();
         held.lock.release();
@@ -1180,6 +1190,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       }
       // A copy of the record an update kept, and a record it set aside, go at the date in its name:
       // looked for now, which catches one whose date came while the engine was off, and once a day.
+      // All of them: a record opened to apps never takes a copy back, so none is needed any more.
       const lookForExpired = (): void => {
         removeExpired(folder, clock.now());
         stopLooking = clock.after(EXPIRED_LOOK_MS, lookForExpired);

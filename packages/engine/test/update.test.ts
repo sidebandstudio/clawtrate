@@ -38,6 +38,7 @@ import {
   NewerVersionError,
   openedFor,
   openForStart,
+  readAttempt,
   readBack,
   readSwitch,
   retireAtCommit,
@@ -78,7 +79,7 @@ import {
   SWITCH_FILE,
   WRITTEN_FILE,
 } from "../src/record-copy.ts";
-import { BEFORE_LAST_MIGRATION, createTask, sendMessage, taskIdOf } from "./helpers.ts";
+import { BEFORE_LAST_MIGRATION, createTask, othersKept, sendMessage, taskIdOf } from "./helpers.ts";
 
 const FEED = "https://feed.example/engine/feed.json";
 const PACKAGE = "https://files.example/engine/package.tar.gz";
@@ -582,6 +583,15 @@ function engineOn(s: Stand, version: string): string | undefined {
   }
   s.held = db;
   return version;
+}
+
+/** Stops the engine running now, and lets go of its record and home. */
+function stopEngine(s: Stand): void {
+  s.held?.close();
+  s.held = undefined;
+  s.lock?.release();
+  s.lock = undefined;
+  s.engine = undefined;
 }
 
 /** What an engine of this build does at the end of its closed stretch. */
@@ -2629,6 +2639,8 @@ describe("the copy's date", () => {
     const copies = () => homeFiles(s).filter((each) => each.startsWith("record.before-"));
     expect(copies()).toHaveLength(1);
     serve(s, tarOf(packageItems("2.0.0")), { version: "2.0.0" });
+    // The engine stopped: one that runs holds the home, and removes the copy itself.
+    stopEngine(s);
     s.now = MADE + KEPT_MS - 1;
     expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
     expect(copies()).toHaveLength(1);
@@ -2636,6 +2648,32 @@ describe("the copy's date", () => {
     expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
     expect(copies()).toEqual([]);
     expect(homeFiles(s)).toEqual(["record.sqlite"]);
+  });
+
+  it("#5659: never makes an update run remove the copy a start not finished still needs", async () => {
+    const { s } = await migrating();
+    // 2.0.0 put in use with no switch, as an install does, copies and migrates the record, and
+    // ends before it opens.
+    s.now = MADE;
+    cpSync(join(s.root, "1.0.0"), join(s.root, "2.0.0"), { recursive: true });
+    swapLink(s.root, "current", "2.0.0");
+    s.up = () => false;
+    s.engine = engineOn(s, "2.0.0");
+    const { copy, copyLink } = readAttempt(s.home)!;
+    const others = othersKept(s.home, MADE + KEPT_MS);
+    serve(s, tarOf(packageItems("2.0.0")), { version: "2.0.0" });
+    const there = (names: string[]) => names.filter((name) => existsSync(join(s.home, name)));
+    s.now = MADE + 60 * KEPT_MS;
+    expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
+    expect(there([copy, copyLink!])).toEqual([copy, copyLink]);
+    expect(there(others)).toEqual([]);
+    // It opens at last, and is stopped: the next run takes the copy.
+    s.up = () => true;
+    s.engine = engineOn(s, "2.0.0");
+    expect(s.engine).toBe("2.0.0");
+    stopEngine(s);
+    expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
+    expect(there([copy, copyLink!])).toEqual([]);
   });
 });
 

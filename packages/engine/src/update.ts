@@ -47,11 +47,11 @@ import {
   latestAside,
   latestCopy,
   removeCopies,
-  removeExpired,
   roomFor,
   type FreeBytes,
 } from "./record-copy.ts";
 import {
+  cleanUp,
   readBack,
   readSwitch,
   retireBack,
@@ -1682,7 +1682,7 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
       letInstallsIn();
     }
     const home = serviceFor(options, root, undefined)?.home;
-    if (home !== undefined) removeExpired(home, (options.clock ?? SYSTEM_CLOCK).now());
+    if (home !== undefined) cleanUp(home, (options.clock ?? SYSTEM_CLOCK).now());
     if (values.back === true) await goBack(options, root, waits, say, answer, noted);
     else await update(options, root, waits, say, answer, noted, values.home, values.now === true);
   } catch (error) {
