@@ -18,6 +18,7 @@ import type { ScriptStep } from "../packages/agents/src/index.ts";
 import { BUDGET, budgetHtml, REVISED_BUDGET } from "../tools/budget-page.ts";
 import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
 import { seedBot, seedTask } from "./seed.ts";
+import { turnEnded } from "./turn-ended.ts";
 
 const ASK = "Show the club's seedling budget";
 const ASK_FOUR = "Show four budgets";
@@ -262,16 +263,12 @@ async function askNew(page: Page, bot: string, text: string) {
   await field.press("Enter");
 }
 
-/** The bot's turn is over: until then its page's message can still be drawn again. */
-const turnOver = (page: Page, bot: string) =>
-  expect(page.getByRole("button", { name: `Stop ${bot}` })).toHaveCount(0);
-
 /** A budget page from a bot of its own, with its switch on. */
 async function budgetOn(page: Page, bot: string) {
   await askNew(page, bot, ASK);
   const { left, toggle } = sheet(page);
   await expect(left).toHaveText(BUDGET.left.off, { timeout: 30_000 });
-  await turnOver(page, bot);
+  await turnEnded(page, bot);
   await toggle.click();
   await expect(left).toHaveText(BUDGET.left.on);
 }
@@ -577,7 +574,7 @@ test("#3902 a pin finds its part again when the page draws it anew and when the 
   const row = (name: string) => surface.locator("li").filter({ hasText: name });
   const add = surface.getByRole("button", { name: "Add a job" });
   await expect(row("Mend the gate")).toHaveCount(1, { timeout: 30_000 });
-  await turnOver(page, "Ravenglass");
+  await turnEnded(page, "Ravenglass");
   await add.click();
   await host.getByRole("button", { name: "Mark an edit" }).click();
   await markOn(page, row("Mend the gate"), "Do this first");
@@ -633,7 +630,7 @@ test("#3902 a pin never goes to a part that has the marked one's name, equal wor
   const pin = (n: number) => host.getByRole("img", { name: new RegExp(`^Edit ${n}, `) });
   const items = host.getByRole("region", { name: /^Pending edits/ }).getByRole("listitem");
   await expect(weed).toHaveCount(2, { timeout: 30_000 });
-  await turnOver(page, "Muncaster");
+  await turnEnded(page, "Muncaster");
   await host.getByRole("button", { name: "Mark an edit" }).click();
   await markOn(page, gate, "Do this first");
   await markOn(page, weed.nth(1), "Say which");
@@ -682,7 +679,7 @@ test("#3866 a note being written stays while its page is out of sight and gives 
   await askNew(page, "Hazelmere", ASK_FOUR);
   const pages = page.getByTestId("transcript").getByTestId("interactive-page");
   await expect(pages).toHaveCount(4, { timeout: 30_000 });
-  await turnOver(page, "Hazelmere");
+  await turnEnded(page, "Hazelmere");
   const { host, left, note } = sheet(page);
   await host.scrollIntoViewIfNeeded();
   await expect(left).toHaveText(BUDGET.left.off);
@@ -706,7 +703,7 @@ test("#3866 a note written while the bot is still working stays when its turn en
   await writeOnTitle(page);
   await letGo();
   await expect(page.getByTestId("transcript").getByText("I've checked it.")).toBeVisible();
-  await turnOver(page, "Ambleford");
+  await turnEnded(page, "Ambleford");
   await expect(note).toHaveValue(UNSENT);
   await expect(note).toBeFocused();
   await page.keyboard.type(" it");
@@ -749,7 +746,7 @@ test("#3866 Apply sends only the notes added, and the one being written is there
   await expect(add).toBeEnabled();
 
   // The next request is a turn of its own, never one the last turn takes in.
-  await turnOver(page, "Silverbrook");
+  await turnEnded(page, "Silverbrook");
 
   // A reply with no page.
   next = "no page";
@@ -846,7 +843,7 @@ test("#4287: a revision that doesn't start leaves Apply where it was while the v
   next = "broken";
   await host.getByRole("button", { name: "Apply 1 edit" }).click();
   await letGo();
-  await turnOver(page, "Kirkoswald");
+  await turnEnded(page, "Kirkoswald");
   await host.scrollIntoViewIfNeeded();
   await expect(status).toHaveText(
     "The revised page didn't start. This is the last version that worked.",
@@ -939,7 +936,7 @@ test("#3866 edits and a note not sent go on to each version the bot makes, one a
     await expect(
       page.getByTestId("transcript").getByText(`Revised “${BUDGET.title}” in place.`),
     ).toHaveCount(versions, { timeout: 30_000 });
-    await turnOver(page, "Oakhurst");
+    await turnEnded(page, "Oakhurst");
     await host.scrollIntoViewIfNeeded();
     await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
     await expect(items).toHaveText(listed);
@@ -996,7 +993,7 @@ test("#3866 a new version that doesn't start leaves the edits and the note where
   await note.fill(UNSENT);
   await host.getByRole("button", { name: "Done marking" }).click();
   await askInChat(page, ASK_BROKEN);
-  await turnOver(page, "Ferncliff");
+  await turnEnded(page, "Ferncliff");
   await host.scrollIntoViewIfNeeded();
   await expect(status).toHaveText(
     "The revised page didn't start. This is the last version that worked.",
@@ -1020,7 +1017,7 @@ test("#3866 a full page's edits and note all go on to its next version, and the 
   await figure.click();
   await note.fill(UNSENT);
   await askInChat(page, ASK_AGAIN);
-  await turnOver(page, "Greystone");
+  await turnEnded(page, "Greystone");
   await host.scrollIntoViewIfNeeded();
   await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
   await expect(host.getByRole("region", { name: "Pending edits · 11" })).toBeVisible();
@@ -1054,7 +1051,7 @@ test("#3866 Save saves the version drawn, under its own name, and says so of tha
   const title2 = `<h1 id="title">${REVISED_BUDGET.title}</h1>`;
   expect(await save(BUDGET.title)).toContain(title1);
   await askInChat(page, ASK_RENAMED);
-  await turnOver(page, "Rookhope");
+  await turnEnded(page, "Rookhope");
   await host.scrollIntoViewIfNeeded();
   await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
   // The new version hasn't been saved.
@@ -1070,7 +1067,7 @@ test("#3866 a revision that changes what was set and then doesn't start leaves t
   await budgetOn(page, "Swinhope");
   const { host, title, toggle, left, status } = sheet(page);
   await askInChat(page, ASK_SPOILED);
-  await turnOver(page, "Swinhope");
+  await turnEnded(page, "Swinhope");
   await host.scrollIntoViewIfNeeded();
   await expect(status).toHaveText(
     "The revised page didn't start. This is the last version that worked.",
@@ -1103,7 +1100,7 @@ test("#3866 a request cancelled while it waits gives its edits back, and a versi
   const apply = host.getByRole("button", { name: "Apply 1 edit" });
   await expect(apply).toBeEnabled();
   await letGo();
-  await turnOver(page, "Thornley");
+  await turnEnded(page, "Thornley");
   await host.scrollIntoViewIfNeeded();
   await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
   await expect(status).toBeEmpty();
@@ -1198,7 +1195,7 @@ test("#3866 an edit applied again after a send never confirmed stays the person'
   await letGo();
   await host.scrollIntoViewIfNeeded();
   await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
-  await turnOver(page, "Cowshill");
+  await turnEnded(page, "Cowshill");
   await expect(
     host.getByRole("region", { name: "Pending edits · 1" }).getByRole("listitem"),
   ).toHaveText([`1The heading “${BUDGET.title}”Shorter, please.`]);
@@ -1252,7 +1249,7 @@ test("#4210: an answering page whose contents are gone for good ends Applying an
   await host.getByRole("button", { name: "Apply 1 edit" }).click();
   await expect(status).toHaveText("Applying 1 edit to this page…");
   await letGo();
-  await turnOver(page, "Hexham");
+  await turnEnded(page, "Hexham");
   await host.scrollIntoViewIfNeeded();
   await expect(host.getByTestId("handed-note")).toHaveText(
     `Couldn't open ${BUDGET.title}.html. This file is gone.Try again`,
@@ -1283,7 +1280,7 @@ test("#4210: an answering page whose read only failed keeps Applying, and Try ag
   next = "revise";
   await host.getByRole("button", { name: "Apply 1 edit" }).click();
   await letGo();
-  await turnOver(page, "Alnmouth");
+  await turnEnded(page, "Alnmouth");
   await host.scrollIntoViewIfNeeded();
   const note = host.getByTestId("handed-note");
   await expect(note).toHaveText(
@@ -1316,7 +1313,7 @@ test("#4210: an answering page that was gone and can be read again applies the e
   next = "revise";
   await host.getByRole("button", { name: "Apply 1 edit" }).click();
   await letGo();
-  await turnOver(page, "Corbridge");
+  await turnEnded(page, "Corbridge");
   await host.scrollIntoViewIfNeeded();
   await expect(host.getByRole("button", { name: "Apply 1 edit" })).toBeEnabled();
   read = "pass";
@@ -1349,7 +1346,7 @@ test("#4210: a chat opened again whose page's latest versions can't be read show
     [ASK_AGAIN, BUDGET.title],
   ] as const) {
     await askInChat(page, ask);
-    await turnOver(page, "Haltwhistle");
+    await turnEnded(page, "Haltwhistle");
     await host.scrollIntoViewIfNeeded();
     await expect(name).toHaveText(called, { timeout: 30_000 });
     await expect(title).toHaveText(REVISED_BUDGET.title);
@@ -1418,7 +1415,7 @@ test("#4210: a revision that doesn't start leaves the version before it drawn, a
   await markOn(page, title, "Shorter, please.");
   await host.getByRole("button", { name: "Done marking" }).click();
   await askInChat(page, ASK_BROKEN);
-  await turnOver(page, "Allendale");
+  await turnEnded(page, "Allendale");
   await host.scrollIntoViewIfNeeded();
   await expect(status).toHaveText(
     "The revised page didn't start. This is the last version that worked.",
@@ -1474,7 +1471,7 @@ test("#3925 a version that can be read again starts with what the person set mea
   await budgetOn(page, "Belford");
   const { host, title, left, toggle } = sheet(page);
   await askInChat(page, ASK_AGAIN);
-  await turnOver(page, "Belford");
+  await turnEnded(page, "Belford");
   await host.scrollIntoViewIfNeeded();
   await expect(left).toHaveText(REVISED_BUDGET.left.on, { timeout: 30_000 });
   // Used, it has started, and holds the switch on its own.
@@ -1527,7 +1524,7 @@ test("#3925 a version left before it started, which then doesn't start, leaves t
     .toBe("true");
   await expect(host).toHaveCount(0);
   await showTask(page, "Rothbury", "Seedling budget");
-  await turnOver(page, "Rothbury");
+  await turnEnded(page, "Rothbury");
   await host.scrollIntoViewIfNeeded();
   await expect(status).toHaveText(
     "The revised page didn't start. This is the last version that worked.",
@@ -1561,7 +1558,7 @@ test("#3866 a page that draws its parts past its own edges puts no outline, pin 
   await askNew(page, "Winterbourne", ASK_WIDE);
   const { host, title, note } = sheet(page);
   await expect(title).toHaveText("Seed order", { timeout: 30_000 });
-  await turnOver(page, "Winterbourne");
+  await turnEnded(page, "Winterbourne");
   await host.getByRole("button", { name: "Mark an edit" }).click();
   const within = async (mark: Locator) => {
     const frame = (await host.locator("iframe").boundingBox())!;
