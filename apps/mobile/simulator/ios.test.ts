@@ -14048,6 +14048,52 @@ describe("the iOS app", () => {
   );
 
   it(
+    "#1680: on the engine: on iPhone, a run that has sent nothing for two minutes says how long after its line's phrase, in the desktop's words, seen and heard, and no more once something new comes",
+    { tags: ["engine"] },
+    async () => {
+      const { bot, task, goOn } = await holdingBot("Mugwort", ENGINE_BRIEF);
+      const key = await task("Think it over", "Quiet run");
+      launch({ fresh: true, engine: true });
+      await steps("quiet-open", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${bot}` }),
+        ...openBotTasks(bot),
+        waitFor({ id: `task-${lit(key)}` }),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "running-text", text: "Writing" }, 90_000),
+      ]);
+      // The held reply sends nothing more until it is told to go on. The count starts as the chat
+      // sees the run.
+      const quiet = (minutes: string) => `Writing · nothing new for ${minutes} min`;
+      await steps("quiet-said", [
+        waitFor({ id: "running-text", text: quiet("2") }, 180_000),
+        see({ id: "running", text: `Mugwort, thinking: ${quiet("[23]")}\\.` }),
+      ]);
+      const form = isDuo ? "folded" : "iphone";
+      await shoot(`quiet-line-${form}`);
+      if (await shoot())
+        try {
+          textSize("accessibility-extra-extra-extra-large");
+          await steps("quiet-said-largest", [
+            still,
+            see({ id: "running-text", text: quiet("\\d+") }),
+          ]);
+          await shoot(`quiet-line-${form}-largest`, "light");
+        } finally {
+          await reset(() => textSize("large"));
+        }
+      // The reply goes on: the words go at once.
+      await goOn(key);
+      await steps("quiet-cleared", [
+        waitFor({ text: `${lit(HELD_GROWN)}.*` }, 60_000),
+        see({ id: "running-text", text: "Writing" }),
+      ]);
+      await goOn(key);
+      await steps("quiet-ended", [waitGone({ id: "running" }, 60_000)]);
+    },
+  );
+
+  it(
     "on the engine: F-715: on iPhone, touching and holding a task pins and unpins it, pinned tasks come first with a pin, and a pin from another device shows live",
     { tags: ["engine"] },
     async () => {
