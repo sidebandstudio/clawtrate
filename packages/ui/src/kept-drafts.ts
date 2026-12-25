@@ -10,13 +10,30 @@ type Kept = {
 };
 /** The browser's storage. The iPhone app reads a page's notes through here and has none: it throws. */
 export const storage = () => (globalThis as { localStorage?: Kept }).localStorage!;
+/**
+ * What the browser kept for each draft as this window last read or wrote it: anything else there now
+ * was put there by another window, and this one hasn't shown it.
+ */
+const seen = new Map<string, string>();
 export function readDraft(key: string): string {
   if (drafts.has(key)) return drafts.get(key)!;
-  try {
-    return storage().getItem(`clawtrate.draft.${key}`) ?? "";
-  } catch {
-    return "";
-  }
+  const kept = keptDraft(key);
+  seen.set(key, kept);
+  return kept;
+}
+/**
+ * Lets this window's words for `key` follow what another window has kept there since. Not words this
+ * page alone holds, and not a stand-in's that another window took to its conversation: this one's go
+ * there with its own box (`followDraft`). False when they stay.
+ */
+export function takeKept(key: string): boolean {
+  if (unkept.has(key)) return false;
+  const kept = keptDraft(key);
+  if (seen.get(key) === kept) return true;
+  if (kept === "" && draftArrived(key)) return false;
+  drafts.delete(key);
+  seen.set(key, kept);
+  return true;
 }
 /** The keys that start with `start` of the drafts kept here and in the browser. */
 export function draftKeys(start: string): string[] {
@@ -34,18 +51,30 @@ export function draftKeys(start: string): string[] {
 /**
  * `secret`: for this page alone, never in the browser's storage, such as a key. A draft once
  * written so stays so until it is empty: part of the key may still be in it.
+ *
+ * Emptying a draft never removes words of another window that this one hasn't shown: they are the
+ * draft then.
  */
 export function writeDraft(key: string, text: string, secret = false): void {
+  const kept = keptDraft(key);
+  const others = kept !== "" && kept !== (seen.get(key) ?? kept);
+  if (others && text === "") {
+    letGoTyped(key);
+    seen.set(key, kept);
+    return;
+  }
   drafts.set(key, text);
   const memoryOnly = secret || (unkept.get(key) ?? Infinity) < Infinity;
   let since = memoryOnly && text ? Date.now() : 0;
   try {
     if (text && !memoryOnly) storage().setItem(`clawtrate.draft.${key}`, text);
-    else storage().removeItem(`clawtrate.draft.${key}`);
+    else if (!others) storage().removeItem(`clawtrate.draft.${key}`);
   } catch {
     // Storage may be full or unavailable; the draft still lives for this page.
     if (text && !memoryOnly) since = Infinity;
   }
+  const now = keptDraft(key);
+  if (!others || now === text) seen.set(key, now);
   if (since === (unkept.get(key) ?? 0)) return;
   if (since) unkept.set(key, since);
   else unkept.delete(key);
@@ -65,6 +94,9 @@ export function onUnkept(listener: () => void): () => void {
 /** What the browser keeps of a message's draft, each part under its own name. */
 const PARTS = ["", "-hand-to", "-chips", "-tasks", "-files", "-engine-files"] as const;
 const partAt = (part: (typeof PARTS)[number], key: string) => `clawtrate.draft${part}.${key}`;
+/** Whether `name` in the browser's storage is a part of the draft `key`. */
+export const partOf = (name: string, key: string): boolean =>
+  PARTS.some((part) => name === partAt(part, key));
 const arrivedMark = (key: string) => `clawtrate.draft-arrived.${key}`;
 /** The marks the browser's storage didn't take: they hold in this window. */
 const arrivedHere = new Set<string>();
@@ -134,13 +166,17 @@ export function moveKept(from: string, to: string): boolean {
     markArrived(from);
     return true;
   }
+  // The mark first, where there is room for it: another window then knows why the words go (`takeKept`).
+  markArrived(from);
   try {
     // Taken away first: a full store has room for a draft once, not twice.
     for (const [part] of parts) store.removeItem(partAt(part, from));
     for (const [part, value] of parts) store.setItem(partAt(part, to), value);
     store.setItem(arrivedMark(from), "1");
+    arrivedHere.delete(from);
     return true;
   } catch {
+    draftAnew(from);
     for (const [part] of parts) store.removeItem(partAt(part, to));
     for (const [part, value] of parts)
       try {

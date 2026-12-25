@@ -1,5 +1,5 @@
 // A new bot's draft with two windows open or the browser's storage full (#3877), and passages over a
-// restart (#1564). Two windows are two copies of the modules over one storage, which holds only so
+// restart (#1564), and one chat open in two windows (#5866). Two windows are two copies of the modules over one storage, which holds only so
 // much, as a browser's does. Every text is invented.
 import type { Quote } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -368,5 +368,181 @@ describe("#1564: passages over a restart", () => {
     const at = (n: number) => ({ gatewayId: ENGINE, taskKey: `task-${n}` });
     for (let n = 0; n < 40; n += 1) window.addQuote(at(n), passage(`p${n}`));
     expect(texts(window, { ...at(0), sessionId: "s" })).toEqual(["p0"]);
+  });
+});
+
+describe("#5866: one chat open in two windows", () => {
+  const DRAFT = `clawtrate.draft.${TO}`;
+  /** Every window's listeners for a change to storage, by the window that is running. */
+  let heard: Array<{ of: object; tell: (event: { key: string | null }) => void }> = [];
+  let shownAgain: Array<(event: { persisted: boolean }) => void> = [];
+  let running: object = {};
+  beforeEach(() => {
+    heard = [];
+    shownAgain = [];
+    vi.stubGlobal("addEventListener", (type: string, tell: never) => {
+      if (type === "storage") heard.push({ of: running, tell });
+      else if (type === "pageshow") shownAgain.push(tell);
+    });
+    vi.stubGlobal("removeEventListener", (_: string, tell: never) => {
+      heard = heard.filter((each) => each.tell !== tell);
+    });
+  });
+  /** A window with the box of `key` drawn: `box()` is what it shows. */
+  async function openBox(key: string) {
+    const window = await openWindow();
+    const { followWindows } = await import("../src/other-windows.ts");
+    const own = {};
+    let shown = window.readDraft(key);
+    running = own;
+    const open = () => followWindows(key, () => (shown = window.readDraft(key)));
+    const close = open();
+    /** Does `change` in this window; the browser tells the others of each write as it is made. */
+    const act = (change: () => void) => {
+      const store = globalThis.localStorage;
+      const { setItem, removeItem } = store;
+      const told = (name: string) => {
+        for (const { of, tell } of [...heard]) if (of !== own) tell({ key: name });
+      };
+      store.setItem = (name, value) => (setItem(name, value), told(name));
+      store.removeItem = (name) => {
+        const was = kept.has(name);
+        removeItem(name);
+        if (was) told(name);
+      };
+      change();
+      Object.assign(store, { setItem, removeItem });
+    };
+    const type = (words: string) =>
+      act(() => {
+        window.writeDraft(key, words);
+        shown = window.readDraft(key);
+      });
+    return { ...window, box: () => shown, type, act, open, close };
+  }
+
+  it("#5866: words typed in one window are in the other's box, and go from both once sent or cleared", async () => {
+    const [a, b] = [await openBox(TO), await openBox(TO)];
+    b.type("x");
+    b.type("");
+    a.type("Water the beds");
+    expect([a.box(), b.box()]).toEqual(["Water the beds", "Water the beds"]);
+    b.type("Water the beds on the left");
+    expect(a.box()).toBe("Water the beds on the left");
+    a.type("");
+    expect([a.box(), b.box()]).toEqual(["", ""]);
+    // A send refused puts them back in both.
+    a.type("Water the beds");
+    expect([a.box(), b.box()]).toEqual(["Water the beds", "Water the beds"]);
+  });
+
+  it("#5866: a box emptied before it showed another window's words shows them and removes nothing", async () => {
+    const [a, b] = [await openWindow(), await openWindow()];
+    expect(b.readDraft(TO)).toBe("");
+    b.writeDraft(TO, "x");
+    a.writeDraft(TO, "Water the beds");
+    b.writeDraft(TO, "");
+    expect(b.readDraft(TO)).toBe("Water the beds");
+    expect(kept.get(DRAFT)).toBe("Water the beds");
+    // Shown now, so emptying the box removes them.
+    b.writeDraft(TO, "");
+    expect(kept.has(DRAFT)).toBe(false);
+  });
+
+  it("#5866: a chat opened again shows what another window wrote in it meanwhile", async () => {
+    const b = await openBox(TO);
+    b.type("Pick the beans");
+    b.close();
+    (await openBox(TO)).type("Water the beds");
+    expect(b.box()).toBe("Pick the beans");
+    b.open();
+    expect(b.box()).toBe("Water the beds");
+  });
+
+  it("#5866: a page the browser had put away shows what was written meanwhile as it is back", async () => {
+    const [a, b] = [await openBox(TO), await openBox(TO)];
+    b.type("Pick the beans");
+    heard = [];
+    a.type("Water the beds");
+    expect(b.box()).toBe("Pick the beans");
+    for (const show of shownAgain) show({ persisted: true });
+    expect(b.box()).toBe("Water the beds");
+  });
+
+  it("#5866: words the browser's storage didn't take, and a secret answer, stay in their own box", async () => {
+    const [a, b] = [await openBox(TO), await openBox(TO)];
+    room = 0;
+    b.type("Pick the beans");
+    room = Infinity;
+    a.type("Water the beds");
+    expect(b.box()).toBe("Pick the beans");
+    b.type("Pick the beans today");
+    expect(a.box()).toBe("Pick the beans today");
+    a.type("");
+    b.act(() => b.writeDraft(TO, "a secret", true));
+    a.type("Water the beds");
+    expect(b.readDraft(TO)).toBe("a secret");
+    b.act(() => b.writeDraft(TO, "a secret!", true));
+    // Neither shown nor removed by the window that holds the secret, until that is gone.
+    expect(kept.get(DRAFT)).toBe("Water the beds");
+    b.type("");
+    expect(b.box()).toBe("Water the beds");
+  });
+
+  it("#5866: emptying the browser's storage leaves the words on the screen", async () => {
+    const a = await openBox(TO);
+    a.type("Water the beds");
+    kept.clear();
+    for (const { tell } of heard) tell({ key: null });
+    expect(a.box()).toBe("Water the beds");
+  });
+
+  it("#5866: a new bot's words stay in the box of one window while another takes them to the conversation", async () => {
+    const [a, b] = [await openBox(FROM), await openBox(FROM)];
+    b.type("Water the beds");
+    expect(a.box()).toBe("Water the beds");
+    a.act(() => arrive(a));
+    expect(b.box()).toBe("Water the beds");
+    expect(arrive(b)).toBe(true);
+    expect(shown(b)).toBe("Water the beds");
+  });
+
+  it("#5866: the bot a message goes to follows with its words", async () => {
+    vi.resetModules();
+    const a = await import("../src/hand-to.ts");
+    vi.resetModules();
+    const b = await import("../src/hand-to.ts");
+    const juniper = { botId: "juniper", name: "Juniper", insert: "@juniper" };
+    b.writeDraftHandTo(TO, null);
+    a.writeDraftHandTo(TO, juniper);
+    expect(b.readDraftHandTo(TO)).toEqual(juniper);
+    b.writeDraftHandTo(TO, null);
+    expect(a.readDraftHandTo(TO)).toBeNull();
+    // One the storage didn't take holds in its own window.
+    room = 0;
+    a.writeDraftHandTo(TO, juniper);
+    expect(a.readDraftHandTo(TO)).toEqual(juniper);
+  });
+
+  it("#5866: a message taken back in one window goes above the words and tasks another keeps there", async () => {
+    const [a, b] = [await openWindow(), await openWindow()];
+    const back = (window: Window, text: string, link: string) =>
+      window.keepTakenBack(
+        SCOPE,
+        { gatewayId: ENGINE, taskKey: LISTED },
+        { id: "m1", text } as never,
+        { text, attachments: [], links: [link] },
+      );
+    back(b, "Pick the beans", "t1");
+    a.writeDraft(TO, "");
+    expect(a.readDraft(TO)).toBe("");
+    a.writeDraft(TO, "Water the beds");
+    back(b, "Mulch the path", "t2");
+    expect(shown(b)).toBe("Mulch the path\n\nWater the beds");
+    back(a, "Sow the peas", "t3");
+    expect(kept.get(DRAFT)).toBe("Sow the peas\n\nMulch the path\n\nWater the beds");
+    expect(JSON.parse(kept.get(`clawtrate.draft-tasks.${TO}`)!)).toEqual(["t1", "t2", "t3"]);
+    back(b, "Prune the vine", "t4");
+    expect(JSON.parse(kept.get(`clawtrate.draft-tasks.${TO}`)!)).toEqual(["t1", "t2", "t3", "t4"]);
   });
 });

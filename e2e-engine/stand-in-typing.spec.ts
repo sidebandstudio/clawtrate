@@ -565,7 +565,8 @@ test("#3877: words dictated in one window's stand-in go under a draft typed for 
   await expect(field(page)).toHaveValue(/^Pick the beans\n\nand the pots/i);
   await expect.poll(() => keptWordsAt(page, listed)).toMatch(/^Pick the beans\n\nand the pots/i);
   expect(await keptWordsAt(page, standIn)).toBeNull();
-  await expect(field(other)).toHaveValue("Pick the beans");
+  // Both windows are on the one draft now.
+  await expect(field(other)).toHaveValue(/^Pick the beans\n\nand the pots/i);
 });
 
 test("#3877: words typed for a new bot in two windows are one draft, and clearing it brings neither back", async ({
@@ -575,8 +576,9 @@ test("#3877: words typed for a new bot in two windows are one draft, and clearin
   const { bridge, standIn } = await openStandIn(page, "Butterbur");
   const { other, bridge: second } = await secondWindow(page, "Butterbur");
   await field(page).fill("Water the beds");
-  await field(other).fill("Pick the beans");
-  await expect.poll(() => keptWordsAt(other, standIn)).toBe("Pick the beans");
+  await expect(field(other)).toHaveValue("Water the beds");
+  await field(other).fill("Water the beds\n\nPick the beans");
+  await expect(field(page)).toHaveValue("Water the beds\n\nPick the beans");
   bridge.arrive();
   await arrived(bridge, standIn);
   await expect(field(page)).toHaveValue("Water the beds\n\nPick the beans");

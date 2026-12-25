@@ -48,6 +48,7 @@ import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import { MessageWords } from "./MessageBoundary.tsx";
+import { followWindows } from "./other-windows.ts";
 import { NewerNote } from "./search/found.tsx";
 import { useMessageFiles } from "./MessageFiles.tsx";
 import { WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
@@ -1302,6 +1303,10 @@ export function ThreadView({
     writeDraft(draftKey, typeof next === "string" ? next : next(readDraft(draftKey)));
     threadListeners.forEach((listener) => listener());
   };
+  useEffect(
+    () => followWindows(draftKey, () => threadListeners.forEach((listener) => listener())),
+    [draftKey],
+  );
   const [errors, setErrors] = useState<Record<string, string | null>>({});
   const error = errors[draftKey];
   const setError = (next: string | null) => setErrors((all) => ({ ...all, [draftKey]: next }));
