@@ -100,11 +100,12 @@ describe("packaging configuration", () => {
         '  ${andIf} $clawtratePerUserDir != ""',
         '    ReadRegStr $clawtratePerUserLink HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation',
         '    ${if} $clawtratePerUserLink == ""',
-        '    ${andIfNot} ${FileExists} "$clawtratePerUserDir\\${APP_EXECUTABLE_FILENAME}"',
-        '      ReadRegStr $clawtratePerUserLink HKCU "Software\\Classes\\clawtrate\\shell\\open\\command" ""',
-        `      \${if} $clawtratePerUserLink == '"$clawtratePerUserDir\\\${APP_EXECUTABLE_FILENAME}" -- "%1"'`,
-        '        DeleteRegKey HKCU "Software\\Classes\\clawtrate"',
-        "      ${endif}",
+        "      ${if} $clawtratePerUserDir == $INSTDIR",
+        '      ${orIfNot} ${FileExists} "$clawtratePerUserDir\\${APP_EXECUTABLE_FILENAME}"',
+        '        ReadRegStr $clawtratePerUserLink HKCU "Software\\Classes\\clawtrate\\shell\\open\\command" ""',
+        `        \${if} $clawtratePerUserLink == '"$clawtratePerUserDir\\\${APP_EXECUTABLE_FILENAME}" -- "%1"'`,
+        '          DeleteRegKey HKCU "Software\\Classes\\clawtrate"',
+        "        ${endif}",
       ].join("\n"),
     );
     expect(install.match(/DeleteRegKey/g)).toHaveLength(1);

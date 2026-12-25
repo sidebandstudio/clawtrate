@@ -5,6 +5,9 @@ const MOUSE = /pressed with the mouse/;
 /** The test that reads its first window through Windows UI Automation, which can miss what another
  * window covers. */
 const FIRST_WINDOW = /#4005: the first window after an update's restart/;
+/** The installs and uninstalls of the real installer. They share no app, window or folder with the
+ * rest, and take longer, so nothing waits for them. */
+const INSTALLS = "windows-links-install-modes.spec.ts";
 const ALONE = new RegExp(`${MOUSE.source}|${FIRST_WINDOW.source}`);
 
 export default defineConfig({
@@ -20,7 +23,8 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   reporter: "list",
   projects: [
-    { name: "updates", grepInvert: ALONE, fullyParallel: true },
-    { name: "alone", grep: ALONE, workers: 1, dependencies: ["updates"] },
+    { name: "installs", testMatch: INSTALLS },
+    { name: "updates", testIgnore: INSTALLS, grepInvert: ALONE, fullyParallel: true },
+    { name: "alone", testIgnore: INSTALLS, grep: ALONE, workers: 1, dependencies: ["updates"] },
   ],
 });

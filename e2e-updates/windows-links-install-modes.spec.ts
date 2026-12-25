@@ -1,7 +1,8 @@
 // Clawtrate's links (#103) as the installer leaves them when a person moves between an install for
 // themselves and one for every user. The real installer, made by the pinned electron-builder from
 // this checkout's installer.nsh and installer settings around a stand-in app that never runs, is
-// installed, updated and removed with the arguments a person's install and the app's updater use.
+// installed, updated and removed with the arguments a person's install and the app's updater use,
+// but without the updater's --force-run, because the stand-in can't start.
 // What Windows opens a link with is read back from its merged view, HKEY_CLASSES_ROOT.
 //
 // It writes the computer's own registry, under the account and under the machine, so it runs only
@@ -203,6 +204,21 @@ if (refusal === null)
 
       await uninstall("HKLM");
       expect(whole(`HKLM\\${CLASSES}`)).toBeNull();
+      expect(whole(OPENS)).toBeNull();
+    });
+
+    test("#103: an all-users install into the per-user copy's own folder leaves one registration, the machine's", async () => {
+      const { user } = folders();
+      install("/S", "/currentuser", `/D=${user}`);
+      expect(value(`HKCU\\${COMMAND}`)).toBe(opens(user));
+
+      install("/S", "/allusers", `/D=${user}`);
+      expect(whole(own("HKCU"))).toBeNull();
+      expect(existsSync(join(user, "Clawtrate.exe"))).toBe(true);
+      expect(whole(`HKCU\\${CLASSES}`)).toBeNull();
+      expect(value(OPENS)).toBe(opens(user));
+
+      await uninstall("HKLM");
       expect(whole(OPENS)).toBeNull();
     });
 

@@ -20,7 +20,8 @@
 ; update mode, which leaves that install's key (customUnInstall below; uninstallers already out do
 ; the same). The account's key wins over the machine's, so it would keep links on the removed copy.
 ; The installer notes this account's install folder before anything changes and, once that install
-; is gone, removes the account's key only if it still opens the app in that folder.
+; is gone, removes the account's key only if it still opens the app in that folder. When the new
+; install is in that same folder, the app there is already the new one.
 !ifndef BUILD_UNINSTALLER
   Var clawtratePerUserDir
   Var clawtratePerUserLink
@@ -38,10 +39,12 @@
   ${andIf} $clawtratePerUserDir != ""
     ReadRegStr $clawtratePerUserLink HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
     ${if} $clawtratePerUserLink == ""
-    ${andIfNot} ${FileExists} "$clawtratePerUserDir\${APP_EXECUTABLE_FILENAME}"
-      ReadRegStr $clawtratePerUserLink HKCU "Software\Classes\clawtrate\shell\open\command" ""
-      ${if} $clawtratePerUserLink == '"$clawtratePerUserDir\${APP_EXECUTABLE_FILENAME}" -- "%1"'
-        DeleteRegKey HKCU "Software\Classes\clawtrate"
+      ${if} $clawtratePerUserDir == $INSTDIR
+      ${orIfNot} ${FileExists} "$clawtratePerUserDir\${APP_EXECUTABLE_FILENAME}"
+        ReadRegStr $clawtratePerUserLink HKCU "Software\Classes\clawtrate\shell\open\command" ""
+        ${if} $clawtratePerUserLink == '"$clawtratePerUserDir\${APP_EXECUTABLE_FILENAME}" -- "%1"'
+          DeleteRegKey HKCU "Software\Classes\clawtrate"
+        ${endif}
       ${endif}
     ${endif}
   ${endif}
