@@ -5,7 +5,7 @@ import {
   sameStamp,
   type ClawtrateState,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { Fragment, useEffect, useRef, useState, type ComponentRef } from "react";
 import {
   AccessibilityInfo,
   Keyboard,
@@ -44,6 +44,7 @@ import { useKeyboardHeight } from "../components/ComposerMenu.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { useSheetAnimation } from "../components/motion.ts";
 import { Creature } from "../components/Creature.tsx";
+import { FreeModels } from "../components/FreeModels.tsx";
 import {
   capturePicture,
   CreaturePicker,
@@ -66,6 +67,7 @@ import {
   newBotSetup,
   NO_ACCOUNTS_POINTER,
   noAccountsOn,
+  offersFreeModels,
   PICTURE_FAILED,
   READ_ACCOUNTS_AGAIN,
   READING_ACCOUNTS,
@@ -549,14 +551,29 @@ function NewBot({
                         const line = accountLine(account, accounts, bots, Date.now());
                         const state =
                           (on === undefined ? null : engineState(account, on)) ?? line.state?.word;
-                        return radio(
-                          account.id,
-                          redact(
-                            [providerName(account.provider), label].filter(Boolean).join(" · "),
-                          ),
-                          redact([line.kind, state, line.users].filter(Boolean).join(" · ")),
-                          id ? redact(id) : undefined,
-                          state,
+                        return (
+                          <Fragment key={account.id}>
+                            {radio(
+                              account.id,
+                              redact(
+                                [providerName(account.provider), label].filter(Boolean).join(" · "),
+                              ),
+                              redact([line.kind, state, line.users].filter(Boolean).join(" · ")),
+                              id ? redact(id) : undefined,
+                              state,
+                            )}
+                            {/* Where it waits for its free models, the way to them is here. */}
+                            {on !== undefined && offersFreeModels(account) && (
+                              <View style={{ padding: 12 }}>
+                                <FreeModels
+                                  account={account}
+                                  connection={connection}
+                                  computer={on}
+                                  testID={`new-bot-free-models-${account.id}`}
+                                />
+                              </View>
+                            )}
+                          </Fragment>
                         );
                       })}
                     </View>

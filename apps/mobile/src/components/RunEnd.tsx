@@ -35,6 +35,7 @@ import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { awayWords } from "../../../../packages/ui/src/background-engine.ts";
 import {
   carryOnWith,
+  providerName,
   RUNS_ON_WORDS,
   subscriptionName,
   untilWords,
@@ -291,17 +292,18 @@ export function TurnError({
   const atReset = resets !== null && (waits !== null || (mayWait && resets > now)) ? resets : null;
   // Offered on the used-up card before a move, as the Mac's: the time it would go.
   const offersAt = used && !movedTo && waits === null ? atReset : null;
+  // As the Mac's: an agent's own free models are said by its name, not a plan's.
+  const [until, forNow, usedName] = used?.free
+    ? [RUNS_ON_WORDS.freeUsedUp, RUNS_ON_WORDS.freeUsedUpForNow, providerName]
+    : [RUNS_ON_WORDS.usedUp, RUNS_ON_WORDS.usedUpForNow, subscriptionName];
   const title = !used
     ? row.title
     : redact(
         movedTo
           ? RUNS_ON_WORDS.nowRunsOn(env.bot, subscriptionName(movedTo, accounts, "inside"))
           : used.until === null
-            ? RUNS_ON_WORDS.usedUpForNow(subscriptionName(used.account, accounts))
-            : RUNS_ON_WORDS.usedUp(
-                subscriptionName(used.account, accounts),
-                untilWords(used.until, now),
-              ),
+            ? forNow(usedName(used.account, accounts))
+            : until(usedName(used.account, accounts), untilWords(used.until, now)),
       );
   // Try again and Run now only where they wouldn't just stop again: once moved. No Raw, as the Mac.
   const retries = row.tryAgain !== null && (!used || (movedTo !== undefined && live));

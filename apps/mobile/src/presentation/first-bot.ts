@@ -32,6 +32,7 @@ import {
   engineCreate,
   newBotFoot,
   noAccountsOn,
+  offersFreeModels,
   PICTURE_FAILED,
   firstLook,
   type TriedCreate,
@@ -260,7 +261,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
         }
       : null;
   if (!shown || state.bots.length) return { first: null, starters };
-  const { on, answering, failed, ready } = botAccounts(state, shown);
+  const { on, shared, answering, failed, ready } = botAccounts(state, shown);
   const agents = new Map<string, (typeof answering)[number]>();
   for (const account of answering) {
     if (account.startsHere || !agents.has(account.provider)) agents.set(account.provider, account);
@@ -272,6 +273,8 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   const name = draft.name.trim();
   const foot = newBotFoot(accounts.creation, working, problem, !!plan && !!name, on);
   const machine = on!;
+  // With nothing else to run on, the way on is to choose an agent's free models: never by itself.
+  const free = choices.length ? undefined : shared.find(offersFreeModels);
   let disabled = null;
   if (foot.busy) disabled = foot.label;
   else if (!name) disabled = "Enter a name.";
@@ -336,6 +339,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       ...draft,
       account: choice?.id ?? null,
       choices,
+      free,
       on: machine,
       ready,
       failed,

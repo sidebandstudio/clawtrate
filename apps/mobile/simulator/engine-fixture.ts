@@ -28,6 +28,7 @@ import {
   type EngineSocket,
 } from "../../../packages/engine-client/src/index.ts";
 import { startEngine } from "../../../packages/engine/src/index.ts";
+import { AGENTS } from "../../../packages/engine/src/wire/frames.ts";
 import { askControlWithin } from "../../../packages/engine/src/control-client.ts";
 import type { StartUpdate } from "../../../packages/engine/src/update-calls.ts";
 import { pairLink } from "../../../packages/engine/src/serve.ts";
@@ -1377,6 +1378,61 @@ export async function serveKiroEngine() {
         signedIn = true;
         for (const end of underWay.splice(0)) end();
       },
+      close: async () => {
+        await engine.close();
+        rmSync(home, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    rmSync(home, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/**
+ * An engine of a check's own with no bots, whose only agent is OpenCode with no sign-in, so it has
+ * only its own free models, which nobody chose yet. `freeModels` is what OpenCode's row says of
+ * them once the engine has looked at it, or, with `want`, once it says that.
+ */
+export async function serveFreeModelsEngine() {
+  const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-free-"));
+  const credential = randomBytes(32).toString("base64url");
+  const opencode: AgentAdapter = {
+    kind: "opencode",
+    capabilities: () =>
+      new ScriptedAgent({
+        turns: [],
+        capabilities: { permissionModes: ["ask", "full-access"], modelPerSession: true },
+      }).capabilities(),
+    look: async () => ({ found: true, onlyFree: true, models: [...ENGINE_MODELS] }),
+    openSession: (input) => new ScriptedAgent({ turns: [] }).openSession(input),
+  };
+  // The engine lists a subscription of every agent it offers: the others' programs aren't there.
+  const absent = (kind: string): AgentAdapter => ({
+    kind,
+    capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
+    look: async () => ({ found: false }),
+    openSession: (input) => new ScriptedAgent({ turns: [] }).openSession(input),
+  });
+  try {
+    const engine = await startEngine({
+      home: join(home, "engine"),
+      ownerSecret: credential,
+      agents: new Map(AGENTS.map((kind) => [kind, kind === "opencode" ? opencode : absent(kind)])),
+      env: {},
+      computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
+    });
+    const url = `ws://127.0.0.1:${engine.port}/ws`;
+    return {
+      url,
+      credential,
+      freeModels: (want?: "offered" | "chosen") =>
+        asOwner(url, credential, (client) =>
+          settled(client, `OpenCode's free models ${want ?? "looked at"}`, (state) => {
+            const said = state.engineAgents?.find((each) => each.agent === "opencode")?.freeModels;
+            return (want === undefined || said === want) && said;
+          }),
+        ),
       close: async () => {
         await engine.close();
         rmSync(home, { recursive: true, force: true });

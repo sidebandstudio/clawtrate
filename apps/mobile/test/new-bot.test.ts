@@ -21,7 +21,7 @@ import {
 import { defaultModelName } from "@clawtrate/engine-client";
 import { AccessibilityInfo } from "react-native";
 import { createElement, type ReactElement } from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentModels } from "../../../packages/engine-client/src/fold/accounts.ts";
 import { KNOWN_AGENTS } from "../../../packages/engine/src/wire/frames.ts";
@@ -174,6 +174,7 @@ async function sheet(
     engine?: true;
     simulator?: true;
     nodes?: (node: ReactElement) => object | null;
+    connection?: Partial<ClawtrateState["connection"]>;
     engineAgents?: ClawtrateState["engineAgents"];
   },
 ) {
@@ -189,6 +190,7 @@ async function sheet(
       canOperate: true,
       canManage: admin,
       ...(options?.engine && { engine: true, computer: "Garden Mac" }),
+      ...options?.connection,
     },
     accounts: {
       ...initialAccountsState,
@@ -1355,4 +1357,49 @@ it("F-627: Save writes nothing until the job is changed, and a masked job opens 
     stamp,
   });
   expect(JSON.stringify(send.mock.calls)).not.toContain("••••");
+});
+
+describe("#5740: OpenCode's free models in New bot on iPhone", () => {
+  const LINE =
+    "The companies behind these models may use your chats to improve them. Don't send anything private.";
+  const openCode: GatewayAccount = {
+    ...account,
+    id: "opencode:opencode",
+    provider: "opencode",
+    label: null,
+    status: "unknown",
+    freeModels: "offered",
+  };
+  const words = (node: ReactTestInstance | string): string =>
+    typeof node === "string" ? node : node.children.map(words).join("");
+  const opened = async (connection?: Partial<ClawtrateState["connection"]>) => {
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [openCode],
+      ...(connection && { connection }),
+    });
+    await ui.job();
+    await ui.press("new-bot-next");
+    return ui;
+  };
+
+  it("#5740: under OpenCode, while it can't be used yet, New bot says what its free models may do with chats above Use free models, and nothing chooses them by itself", async () => {
+    const ui = await opened();
+    expect(words(ui.host("new-bot-free-models-opencode:opencode"))).toBe(`${LINE}Use free models`);
+    // The only agent there, and still not chosen, nor its free models; no sign-in is asked for.
+    expect(ui.radio("OpenCode").props.accessibilityState.checked).toBe(false);
+    expect(ui.text()).toContain("OpenCode isn't set up on Garden Mac, so it can't run this bot.");
+    expect(ui.text()).not.toContain("Sign in to OpenCode");
+    expect(ui.send.mock.calls.map(([command]) => command.type)).not.toContain("useFreeModels");
+    await ui.press("new-bot-free-models-opencode:opencode-use");
+    expect(ui.send).toHaveBeenLastCalledWith({ type: "useFreeModels" });
+  });
+
+  it("#5740: in New bot only the owner can choose OpenCode's free models; anyone else reads why", async () => {
+    const ui = await opened({ cantRunComputer: true });
+    expect(words(ui.host("new-bot-free-models-opencode:opencode"))).toBe(
+      "Not set up. Only the owner can do this.",
+    );
+    expect(ui.text()).not.toContain("Use free models");
+  });
 });

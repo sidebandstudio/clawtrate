@@ -90,7 +90,7 @@ export type TurnErrorRow = {
    * On the engine, a usage limit that stopped the run, as the record says: when it resets, as
    * reported, and the subscription the run ran on (`usedUpOf`).
    */
-  limit: Pick<RunError, "kind" | "resetsAt" | "subscription"> | null;
+  limit: Pick<RunError, "kind" | "resetsAt" | "subscription" | "free"> | null;
   /** A routine's run: the routine Run now runs, and when the run began (`failedRunOffer`). */
   routine: { id: string; at: number } | null;
 };

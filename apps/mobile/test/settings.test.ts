@@ -2767,6 +2767,46 @@ describe("Providers in iPhone Settings on the engine", () => {
     );
   });
 
+  describe("OpenCode's free models", () => {
+    const FREE_LINE =
+      "The companies behind these models may use your chats to improve them. Don't send anything private.";
+    const offered = {
+      ...extra,
+      accounts: {
+        ...accounts,
+        accounts: [
+          account("claude:claude", {}),
+          account("opencode:opencode", { status: "unknown", freeModels: "offered" }),
+        ],
+        bindings: [],
+      },
+    };
+    const opened = (connection = connected) => {
+      const send = vi.fn(async (_command: BridgeCommand): Promise<unknown> => undefined);
+      const { renderer } = settings(send, connection, null, () => {}, undefined, true, {}, offered);
+      press(renderer, "providers-open");
+      const free = (id: string) =>
+        renderer.root.findAll((node) => node.props.testID === `provider-free-models-${id}`);
+      return { renderer, send, free };
+    };
+
+    it("#5740: OpenCode's row in Providers says what its free models may do with chats above Use free models, and only that press chooses them", () => {
+      const { renderer, send, free } = opened();
+      // The line comes first, then the one button.
+      expect(textOf(free("opencode:opencode")[0]!)).toBe(`${FREE_LINE}Use free models`);
+      expect(free("claude:claude")).toEqual([]);
+      expect(send.mock.calls.map(([command]) => command.type)).not.toContain("useFreeModels");
+      press(renderer, "provider-free-models-opencode:opencode-use");
+      expect(send).toHaveBeenLastCalledWith({ type: "useFreeModels" });
+    });
+
+    it("#5740: in Providers only the owner can choose OpenCode's free models; anyone else reads why", () => {
+      const { renderer, free } = opened({ ...connected, cantRunComputer: true });
+      expect(textOf(free("opencode:opencode")[0]!)).toBe("Not set up. Only the owner can do this.");
+      expect(byRole(renderer, "button", "Use free models")).toEqual([]);
+    });
+  });
+
   it("#5615: a signed-out agent the engine signs in by a code has Sign in in place of its command, which asks how, sends the account chosen and shows the code; an engine from before keeps the command", async () => {
     const kiro = {
       agent: "kiro",

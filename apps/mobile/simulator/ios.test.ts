@@ -179,6 +179,7 @@ import { ASK_FIRST_LABEL } from "../../../packages/ui/src/bots/words.ts";
 import {
   DEVICE_LINE,
   DEVICE_START,
+  FIRST_RUN_WORDS,
   SIGN_IN_ACCOUNTS,
 } from "../../../packages/ui/src/setup/first-run-words.ts";
 import { EngineProxy } from "./engine-proxy.ts";
@@ -188,6 +189,7 @@ import {
   ENGINE_COMPUTER,
   ENGINE_NEWEST,
   serveBehindEngine,
+  serveFreeModelsEngine,
   serveJoinEngine,
   serveKiroEngine,
   KIRO_SIGN_IN,
@@ -860,6 +862,72 @@ describe("the iOS app", () => {
       expect(scout.subscription).toBe(first.subscription);
       const chat = (await engineTasks(url, credential, scout.id)).find((task) => task.isMain)!;
       expect(await engineSent(url, credential, chat.key)).toEqual([]);
+    },
+  );
+
+  it(
+    "on the engine: #5740: on iPhone, OpenCode's free models wait for the owner's press under the line on what they may do with chats, on a first bot, in Subscriptions and in New bot",
+    { tags: ["engine"] },
+    async () => {
+      const shared = env.engine;
+      if (!shared) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      // An engine of this check's own, with no bots, whose only agent is OpenCode with no sign-in.
+      const free = await serveFreeModelsEngine();
+      onTestFinished(() => free.close());
+      const open = (fresh: boolean) => {
+        process.env.CLAWTRATE_IOS_ENGINE = free.url;
+        process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL = free.credential;
+        try {
+          launch({ fresh, engine: true });
+        } finally {
+          process.env.CLAWTRATE_IOS_ENGINE = shared.url;
+          process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL = shared.credential;
+        }
+      };
+      simctlOnce(["ui", env.device, "appearance", "light"]);
+      open(true);
+      const line = lit(FIRST_RUN_WORDS.freeModelsLine);
+      const use = (id: string) => ({ id, text: lit(FIRST_RUN_WORDS.useFreeModels) });
+      await picturedSteps("free-models", [
+        waitFor({ id: "first-bot-name" }, 120_000),
+        { runFlow: { when: { visible: "Continue" }, commands: [tap("Continue")] } },
+        waitFor(use("first-bot-free-models-use"), 60_000),
+        see(line),
+        still,
+        capture("free-models-first-bot", "light"),
+        ...openSettings,
+        scrollTo({ id: "providers-open" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "providers-open" }),
+        waitFor({ id: "providers" }, 20_000),
+        scrollTo(use("provider-free-models-opencode:opencode-use"), "DOWN"),
+        see(line),
+        still,
+        capture("free-models-providers", "light"),
+      ]);
+      // New bot is on Home's list, which a first bot isn't: one bot, on an agent not there.
+      await engineBots(free.url, free.credential, ["Pip"]);
+      open(false);
+      const newBotUse = use("new-bot-free-models-opencode:opencode-use");
+      await picturedSteps("free-models-new-bot", [
+        waitFor({ id: "new-bot-open" }, 120_000),
+        tap({ id: "new-bot-open" }),
+        typeInto("new-bot-name", "Bea"),
+        { pressKey: "Enter" },
+        { inputText: "Keeps my reading list." },
+        tap({ id: "new-bot-next" }),
+        scrollTo(newBotUse, "DOWN"),
+        see(line),
+        still,
+        capture("free-models-new-bot", "light"),
+      ]);
+      // Nothing chose them meanwhile; the press does, and the line and button go.
+      expect(await free.freeModels()).toBe("offered");
+      await steps("free-models-chosen", [
+        tap(newBotUse),
+        waitGone({ id: newBotUse.id }, 60_000),
+        notSee(line),
+      ]);
+      expect(await free.freeModels("chosen")).toBe("chosen");
     },
   );
 
