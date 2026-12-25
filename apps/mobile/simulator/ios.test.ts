@@ -2448,6 +2448,26 @@ describe("the iOS app", () => {
       const gap = line.y1 - closeButton.y2 - (70 * width) / 300;
       expect(gap).toBeGreaterThan(-12);
       expect(gap).toBeLessThan(32);
+      // #1384: the page is drawn, not only laid out: the line's box holds the white paper and the
+      // black ink of its letters.
+      let shades = "";
+      await until(
+        () => `the PDF's first line drawn, its box holding ${shades}`,
+        async () => {
+          const pixel = screen(width);
+          let ink = 0;
+          let paper = 0;
+          for (let y = line.y1; y <= line.y2; y += 1)
+            for (let x = line.x1; x <= line.x2; x += 1) {
+              const [r, g, b] = pixel(x, y);
+              if (Math.max(r, g, b) < 64) ink += 1;
+              if (Math.min(r, g, b) > 224) paper += 1;
+            }
+          shades = `${ink} points of ink and ${paper} of paper`;
+          return (ink > 20 && paper > 20) || null;
+        },
+        20_000,
+      );
       await steps("preview-share", [
         tap("Share"),
         waitFor("Save to Files", SHARE_SHEET_MS),

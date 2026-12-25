@@ -53,20 +53,19 @@ function useThumbnail(file: ChatFile, taskKey: string, drawnOn: ShownStamp, visi
 
   useEffect(() => {
     if (key === null || artifactId === null || documentThumbnails.get(key) !== null) return;
-    let visible = true;
+    const row = createViewer();
     const connection = client.store.get().connection;
     const source = { getState: client.store.get, subscribe: client.store.subscribe };
-    const gone = () => !visible || !samePreviewConnection(connection, source.getState().connection);
+    const gone = () =>
+      row.gone() || !samePreviewConnection(connection, source.getState().connection);
     void readBotFile(send, source, drawnOn, taskKey, artifactId, gone)
       .then(async (read) => {
         if (read?.status !== "content" || gone()) return;
-        const image = await previews.thumbnail(name, read.bytes);
+        const image = await previews.thumbnail(name, read.bytes, row);
         if (image && !gone()) documentThumbnails.put(key, image);
       })
       .catch(() => {});
-    return () => {
-      visible = false;
-    };
+    return row.leave;
   }, [key, artifactId, client, send, drawnOn, taskKey, previews, name]);
   return thumbnail;
 }
