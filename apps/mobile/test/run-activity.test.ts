@@ -371,3 +371,60 @@ it("#5524: defers live step synthesis for collapsed completed runs until expande
   expect(expanded.some((row) => row.kind === "action")).toBe(true);
   expect(reads).toBe(2);
 });
+
+it("#5781 #5802: one run's question past its wait leaves another run's call on the same id in that run's line", () => {
+  const asked = {
+    questions: [{ id: "route", question: "Which route?", options: ["Lake loop", "Ridge"] }],
+    timeoutSeconds: 30,
+  };
+  const items = [
+    said("user", "row-0:0", "Plan Saturday", { timestamp: 1_000 }),
+    said(
+      "assistant",
+      "row-1:1",
+      [
+        {
+          kind: "tool-call",
+          callId: "c1",
+          name: "ask_user",
+          argumentsText: JSON.stringify(asked),
+          result: null,
+        },
+      ],
+      { timestamp: 1_500, runId: "run-a" },
+    ),
+    said("user", "row-2:2", "Read the notes", { timestamp: 40_000 }),
+  ];
+  const t = transcript({
+    items,
+    runs: [
+      {
+        ...run,
+        id: "run-a",
+        state: "completed",
+        anchorItemId: "row-0:0",
+        reportedStartAt: 1_000,
+        endedAt: 35_000,
+        steps: [
+          call("c1", 1_500, "ask_user", {
+            args: asked,
+            status: "done",
+            endedAt: 31_500,
+            result: stepText("No answer"),
+            details: { status: "no_answer" },
+          }),
+        ],
+      },
+      { ...run, id: "run-b", anchorItemId: "row-2:2", steps: [done("c1", 40_500, 41_000)] },
+    ],
+  });
+  const rows = project(t, true);
+  expect(rows.map((row) => row.kind)).toContain("late-question");
+  expect(
+    rows.flatMap((row) =>
+      row.kind === "action" && row.activityId === "run-b"
+        ? row.calls.map((each) => [each.id, each.runId])
+        : [],
+    ),
+  ).toEqual([["c1", "run-b"]]);
+});

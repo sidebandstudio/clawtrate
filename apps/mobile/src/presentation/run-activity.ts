@@ -16,6 +16,7 @@ import {
   type Step,
   type Transcript,
 } from "@clawtrate/core";
+import { actionKey } from "../../../../packages/ui/src/actions/view-state.ts";
 import { shownLineOf } from "./memory.ts";
 import { messageBubbleKey } from "../../../../packages/ui/src/message-words.ts";
 import { isMessagedStep } from "./messaged.ts";
@@ -95,7 +96,7 @@ function liveDetails(
     if (drawnCalls.has(id)) return [{ type: "break", id, ref: null }];
     if (
       openQuestions.size > 0 &&
-      (openQuestions.has(id) ||
+      (openQuestions.has(actionKey({ id, runId: run.id })) ||
         openQuestions.has(askUserQuestionId(run.id, id)) ||
         openQuestions.has(askUserQuestionId(transcript.sessionKey, id)))
     )
@@ -248,10 +249,14 @@ export function withRunActivity(
     if (row.kind === "event" || row.kind === "received" || (row.kind === "user" && !row.steered))
       turn = row.id;
     if (row.kind === "approval-card" && row.card.runId) approvalCards.add(row.card.runId);
-    if (row.kind === "asked" || row.kind === "question") questions.add(row.id);
+    if (row.kind === "question") questions.add(row.id);
+    // An asked line is the call of the run going on, a late card its own run's: another run can
+    // use the same call id.
+    if (row.kind === "asked" && active) questions.add(actionKey({ id: row.id, runId: active.id }));
     if (row.kind === "late-question") {
-      questions.add(row.card.toolCallId);
-      positions.set(row.card.toolCallId, at);
+      const key = actionKey({ id: row.card.toolCallId, runId: row.card.runId });
+      questions.add(key);
+      positions.set(key, at);
     }
     const time =
       row.kind === "question" || row.kind === "approval-card"
@@ -348,7 +353,7 @@ export function withRunActivity(
         if (drawnCalls.has(id)) continue;
         if (
           questions.size > 0 &&
-          (questions.has(id) ||
+          (questions.has(actionKey({ id, runId: run.id })) ||
             questions.has(askUserQuestionId(run.id, id)) ||
             questions.has(askUserQuestionId(transcript.sessionKey, id)))
         )
@@ -374,6 +379,7 @@ export function withRunActivity(
           const known = run.steps.map((step) => {
             const id = step.toolCallId ?? step.id;
             return (
+              positions.get(actionKey({ id, runId: run.id })) ??
               positions.get(id) ??
               positions.get(askUserQuestionId(run.id, id)) ??
               positions.get(askUserQuestionId(transcript.sessionKey, id))
