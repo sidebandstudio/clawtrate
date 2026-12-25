@@ -290,16 +290,35 @@ test("#5022: Enter held in another app as a chat link brings the window forward 
         { cwd: place.cwd, env: place.env },
       );
       const said = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
-      let errors = "";
-      helper.stderr.on("data", (chunk: Buffer) => (errors += chunk.toString()));
+      // What the helper writes beside its steps, for a failure of the setup.
+      const beside: string[] = [];
+      helper.stderr.on("data", (chunk: Buffer) => beside.push(chunk.toString()));
+      const closed = new Promise((resolve) => helper!.once("close", resolve));
       const next = async <T>(ms: number, stage: string): Promise<T> => {
-        const got = await Promise.race([said.next(), sleep(ms).then(() => null)]);
-        if (got === null) throw new Error(`setup: the helper said nothing during ${stage}`);
-        if (got.done) throw new Error(`setup: the helper stopped during ${stage}: ${errors}`);
-        const value = JSON.parse(got.value) as T | Refused;
-        if (typeof value === "object" && value !== null && "refused" in value)
-          throw new Error(`setup: ${value.refused}`);
-        return value as T;
+        const by = Date.now() + ms;
+        for (;;) {
+          const got = await Promise.race([
+            said.next(),
+            sleep(Math.max(0, by - Date.now())).then(() => null),
+          ]);
+          if (got === null)
+            throw new Error(`setup: the helper said nothing during ${stage}: ${beside.join("\n")}`);
+          if (got.done) {
+            await Promise.race([closed, sleep(5_000)]);
+            throw new Error(
+              `setup: the helper stopped during ${stage} with ${helper!.exitCode}: ${beside.join("\n")}`,
+            );
+          }
+          // Its steps are the lines that hold an object. PowerShell can write others of its own.
+          if (!got.value.startsWith("{")) {
+            beside.push(got.value);
+            continue;
+          }
+          const value = JSON.parse(got.value) as T | Refused;
+          if (typeof value === "object" && value !== null && "refused" in value)
+            throw new Error(`setup: ${value.refused}`);
+          return value as T;
+        }
       };
 
       // Compiling the helper can take tens of seconds on a runner's first compile.
