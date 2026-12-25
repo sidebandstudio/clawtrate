@@ -360,7 +360,7 @@ let serviceSettings: ReturnType<typeof bindSpeechServices> | undefined;
 let calls: CallCheck | undefined;
 let calling: ReturnType<typeof bindCall> | undefined;
 /** The messages the windows sent that no engine has answered yet. */
-const sendsGoing = createSendsGoing();
+const sendsGoing = createSendsGoing(() => quitting);
 const callChecks = new AbortController();
 let endingSession = false;
 let refreshMenuBar: (() => void) | undefined;
@@ -1394,8 +1394,10 @@ async function startInterface(): Promise<void> {
     autoUpdater.on("before-quit-for-update", typed.now);
     powerMonitor.on("shutdown", typed.now);
   }
-  ipcMain.on("clawtrate:storage-written", (event) => {
-    if (fromAppPage(event)) typed.written();
+  ipcMain.on("clawtrate:storage-written", (event, atOnce: unknown) => {
+    if (!fromAppPage(event)) return;
+    if (atOnce === true) typed.now();
+    else typed.written();
   });
   const menu = applicationMenu(
     process.platform,
@@ -1621,6 +1623,7 @@ async function startInterface(): Promise<void> {
           idleMs: powerMonitor.getSystemIdleTime() * 1000,
           engine: thisMac?.state ?? null,
           unsent: unsentHere(),
+          sending: sendsGoing.any(),
           // A client that can't read the list leaves it unread, so the update waits.
           devices: thisMac
             ? await (thisMac as HostClient & Partial<Pick<EngineClient, "read">>)

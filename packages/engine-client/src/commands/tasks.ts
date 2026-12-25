@@ -236,6 +236,7 @@ export const TASK_COMMANDS = {
         queue,
         command.engineFiles,
         command.pastWeekLimit,
+        command.sendId,
       ),
     };
   },
@@ -287,6 +288,17 @@ export const TASK_COMMANDS = {
   async sendQueuedNow(command, { client, mine }) {
     if (client.endWait(mine(command.key), command.messageId, "now")) return;
     await client.command("queued.send-now", { messageId: command.messageId });
+  },
+  // One still on its way here is waited for first: until then nothing can be said of it.
+  async findSent({ key, sendId }, { client, mine }) {
+    const taskId = mine(key);
+    await client.settled(sendId);
+    const became = await client.settleSend(taskId, sendId);
+    if (became !== null) return { found: became === false ? "not-sent" : "sent" };
+    // Its chat may have it all the same. Not there, it may still arrive.
+    const held = await client.holds(taskId, sendId);
+    if (held === null && !client.sendsNow()) throw new Error(NOT_CONNECTED);
+    return { found: held === true ? "sent" : "unsure" };
   },
   // Read before anything is sent: the engine gives nothing back but the files, under their ids.
   async takeBackMessage(command, { client, mine, taken }) {

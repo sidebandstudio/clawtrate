@@ -26,7 +26,7 @@ import {
   MAX_SENT_FILE_BYTES,
   TOO_MUCH_WAITING,
 } from "@clawtrate/engine/wire";
-import type { EngineClient } from "../client.ts";
+import type { EngineClient, Outgoing } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
@@ -193,6 +193,7 @@ export async function sendWithFiles(
   queue = false,
   engineFiles?: readonly AttachmentInfo[],
   past?: true,
+  sendId?: string,
 ): Promise<string> {
   const { client, put: held, policy, taken } = viewer;
   const store = policy.attachments;
@@ -244,7 +245,7 @@ export async function sendWithFiles(
     store.release(own);
     for (const id of ids) taken.delete(id);
   };
-  const sending = client.sending(taskId, going, async (outgoing) => {
+  const go = async (outgoing: Outgoing) => {
     const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
     const fileIds: string[] = [];
     /** What this send put, by the host's id: the composer may let a file go meanwhile. */
@@ -282,8 +283,8 @@ export async function sendWithFiles(
     } finally {
       for (const id of own) held.delete(id);
     }
-  });
-  return sending.then(
+  };
+  return client.sending(taskId, going, go, sendId).then(
     (messageId) => {
       letGo();
       return messageId;

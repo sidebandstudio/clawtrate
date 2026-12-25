@@ -3,7 +3,7 @@
 import type { Task } from "@clawtrate/core";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { cameBackClosed, closedForUpdate, opensWindow } from "../../src/main/login-item.ts";
 import { asksForPassword } from "../../src/main/mac-install.ts";
 import { createSendsGoing } from "../../src/main/sends-going.ts";
@@ -58,6 +58,7 @@ const idle = (): IdleFacts => ({
     }),
   ]),
   unsent: false,
+  sending: false,
   devices: [{ id: "phone", activeAt: NOW - IDLE_INSTALL_AFTER_MS }, { id: "tablet" }],
   asksPassword: false,
   now: NOW,
@@ -158,6 +159,32 @@ describe("#4317: the decision", () => {
       await sent;
       expect(sends.any(), type).toBe(false);
     }
+  });
+
+  it("#5864: a message on its way holds an update back for ten minutes and no longer", () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const sends = createSendsGoing();
+    void sends.follow({ type: "sendMessage" }, new Promise(() => {}));
+    vi.advanceTimersByTime(10 * 60_000 - 1);
+    expect(idleInstallHold({ ...idle(), sending: sends.any() })).toBe("sending");
+    vi.advanceTimersByTime(1);
+    expect(idleInstallHold({ ...idle(), sending: sends.any() })).toBeNull();
+  });
+
+  it("#5864: a message cut off by the app's own end isn't answered, so its words stay kept, and an answer to a question is", async () => {
+    let quits = false;
+    const sends = createSendsGoing(() => quits);
+    const lost = () => Promise.reject(new Error("Not connected to the engine."));
+    await expect(sends.follow({ type: "sendMessage" }, lost())).rejects.toThrow("Not connected");
+    quits = true;
+    const told = vi.fn();
+    sends.follow({ type: "sendMessage" }, lost()).then(told, told);
+    sends.follow({ type: "createTask" }, lost()).then(told, told);
+    await expect(sends.follow({ type: "answerQuestion" }, lost())).rejects.toThrow("Not connected");
+    expect(await sends.follow({ type: "sendMessage" }, Promise.resolve("m1"))).toBe("m1");
+    expect(told).not.toHaveBeenCalled();
+    expect(sends.any()).toBe(false);
   });
 
   it("#4510: the quit for it keeps the app open for a run at work or waiting, and not for one that has ended", () => {
@@ -286,6 +313,7 @@ describe("#4317: the decision", () => {
       { engine: engine([], { accounts: { accounts: [{ ownSigningIn: true }] } as never }) },
       "engine-busy",
     ],
+    ["a message is on its way", { sending: true }, "sending"],
     ["the install would ask for a password", { asksPassword: true }, "asks-password"],
   ])("#4317: holds it when %s, alone", (_name, change, hold) => {
     expect(idleInstallHold({ ...idle(), ...change })).toBe(hold);

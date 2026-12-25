@@ -5,6 +5,7 @@ import { on, once } from "node:events";
 import type { ScriptStep } from "@clawtrate/agents";
 import {
   AttachmentStore,
+  newSendId,
   takenBackSend,
   unansweredSend,
   unsureSend,
@@ -641,5 +642,86 @@ describe("a message whose connection is lost before its answer", () => {
     await until(me.client, () => said(me, made.key)?.length === 1);
     expect(me.client.state.tasksByBot[botId]).toHaveLength(chats + 1);
     expect(me.sockets[1]!.sent.filter((frame) => frame.kind === "task.create")).toHaveLength(1);
+  });
+});
+
+/** What an app that opens the chat later is told of the message sent as `sendId`. */
+const find = async (me: Peer, key: string, sendId: string) =>
+  (await me.apply({ type: "findSent", key, sendId })).found;
+const sendAs = (me: Peer, key: string, text: string, sendId: string) =>
+  me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [], sendId });
+
+describe("what became of a message sent before", () => {
+  it("#5864: the engine says whether a chat has it, also to an app that started since", async () => {
+    const { me, key, server } = await idle();
+    const id = newSendId();
+    await sendAs(me, key, "Next", id);
+    const later = await peer(server.address);
+    await later.apply({ type: "openSession", key });
+    await until(later.client, (state) => state.transcripts[key]?.status === "ready");
+    expect(await find(later, key, id)).toBe("sent");
+    expect(await find(later, key, newSendId())).toBe("not-sent");
+  });
+
+  it("#5864: what an app that ended still had on its way can't arrive once it is said not to have been sent", async () => {
+    const { me, key, server, line } = await idle();
+    line.dead = true;
+    await press(me, key, "Next");
+    const [held] = sends(me)[0]!.slice(-1);
+    me.client.stop();
+    const later = await peer(server.address);
+    await later.apply({ type: "openSession", key });
+    await until(later.client, (state) => state.transcripts[key]?.status === "ready");
+    expect(await find(later, key, String(held!.id))).toBe("not-sent");
+    expect(await letThrough(server.address, held!)).toMatchObject({ ok: false });
+    expect(said(later, key)).toEqual(["Hi"]);
+    await sendAs(later, key, "Next", newSendId());
+    await until(later.client, () => rows(later, key).length === 0);
+    expect(said(later, key)).toEqual(["Hi", "Next"]);
+  });
+
+  it("#5864: one with files goes under the id it was given", async () => {
+    const { me, key } = await idle();
+    const { session, id } = await withFile(me, key);
+    const sendId = newSendId();
+    const command = { type: "sendMessage", key, text: "Next", mode: "auto" } as const;
+    await session.apply({ ...command, attachmentIds: [id], sendId });
+    expect(sends(me).flat().at(-1)).toMatchObject({ id: sendId });
+    expect(await find(me, key, sendId)).toBe("sent");
+  });
+
+  it("#5864: under an id the engine can't close, it is sent where the chat has it, and open where not", async () => {
+    const { me, key } = await idle();
+    await sendAs(me, key, "Next", "older-1");
+    expect(await find(me, key, "older-1")).toBe("sent");
+    expect(await find(me, key, "older-2")).toBe("unsure");
+  });
+
+  it("#5864: an engine that can say neither leaves it open", async () => {
+    const { me, key } = await idle({
+      rewrite: (frame) => {
+        if (frame.kind === "message.settle") frame.kind = "message.unknown";
+      },
+      reshape: (frame) => {
+        for (const message of (frame.messages ?? []) as Frame[]) delete message.commandId;
+      },
+    });
+    expect(await find(me, key, newSendId())).toBe("unsure");
+  });
+
+  it("#5864: one still on its way here is waited for", async () => {
+    let lost = true;
+    const { me, key } = await idle({
+      withhold: (frame) => lost && isSend(frame) && (frame.payload as Frame).text === "Next",
+    });
+    const id = newSendId();
+    const sending = sendAs(me, key, "Next", id);
+    await expect.poll(() => rows(me, key).length).toBe(1);
+    const found = find(me, key, id);
+    await drop(me);
+    lost = false;
+    await back(me);
+    await sending;
+    expect(await found).toBe("sent");
   });
 });

@@ -389,6 +389,15 @@ export interface EngineClient extends HostClient {
    * given back (`BACK.taken`). False when no such row is on its way here.
    */
   takeBack(taskId: string, rowId: string): boolean;
+  /** Resolves once no message of `sending` with this id is on its way here, however it ended. */
+  settled(id: string): Promise<void>;
+  /**
+   * Closes the id a message was sent under, so it can't come any more once its words are back: the
+   * id of the message its engine had taken already, or false once it is closed. Null when that
+   * can't be known: an engine from before it could say, or an id it can't close. Throws when its
+   * connection ends first, or there is none.
+   */
+  settleSend(taskId: string, id: string): Promise<string | false | null>;
   /**
    * Whether a task holds the message the command `id` sent, read from the engine again once this
    * client is connected. `after`: the newest message it held before that send. Null when what the
@@ -1579,13 +1588,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     return sent;
   };
 
-  /**
-   * Closes the id a message was sent under, so it can't come any more once its words are back: the
-   * id of the message its engine had taken already, or false once it is closed. Null when that
-   * can't be known: an engine from before it could say, or an id it can't close. Throws when its
-   * connection ends first.
-   */
-  const settleSend = async (taskId: string, id: string): Promise<string | false | null> => {
+  const settleSend: EngineClient["settleSend"] = async (taskId, id) => {
     if (!isMessageSendId(id)) return null;
     try {
       const payload = { taskId, commandId: id };
@@ -2068,6 +2071,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       going.end(new GivenBack(BACK.taken, "send-taken-back"));
       return true;
     },
+    async settled(id) {
+      await sendings.get(id)?.done;
+    },
+    settleSend,
     replacedBy(by) {
       took = by;
     },

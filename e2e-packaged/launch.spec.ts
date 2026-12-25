@@ -305,6 +305,13 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   expect(page_.csp).toContain("script-src 'self'");
 });
 
+test("#5864: its page can hold a lock, so one window alone gives a message back", async () => {
+  // Offered on a secure page only, which the app's own scheme has to be.
+  expect(await page.evaluate(() => navigator.locks?.request("clawtrate.check", () => "held"))).toBe(
+    "held",
+  );
+});
+
 test("opens dark, with no theme chosen yet", async () => {
   // A fresh data folder holds no theme, so the window and the page are the dark default.
   const theme = await page.evaluate(() => ({

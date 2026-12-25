@@ -4,6 +4,7 @@ import {
   isSpeechService,
   isStopNow,
   jsonTextLength,
+  mainTaskKey,
   MAX_MENU_QUERY_CHARS,
   MAX_MENU_ROWS,
   MAX_SHOWN,
@@ -16,6 +17,8 @@ import {
   MAX_MESSAGE_JSON_CHARS,
   MAX_QUOTES,
   quotedMessage,
+  newSendId,
+  randomId,
   RECORDING_KEPT,
   recordingFor,
   refusedFiles,
@@ -84,7 +87,8 @@ import {
   unkeptDrafts,
   writeDraft,
 } from "./kept-drafts.ts";
-import { attachedAs, keepFiles, keptFilesOf, type Attached } from "./kept-files.ts";
+import { attachedAs, keepFiles, keepsFilesAway, keptFilesOf, type Attached } from "./kept-files.ts";
+import { keepSend, recoverSends, type KeptSend } from "./kept-sends.ts";
 import { onLinkWords, takeLinkWords } from "./link-words.ts";
 import { holdFiles, holdRecording } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
@@ -147,6 +151,7 @@ import {
   bringBack,
   moveQuotes,
   onQuotes,
+  putQuotesBack,
   quotesAt,
   quotesKeptAt,
   recalled,
@@ -489,6 +494,19 @@ export function fieldEscape(
 }
 
 const STILL_IN_COMPOSER = "This message is still in the composer.";
+const UNCONFIRMED = "Couldn't confirm this message.";
+/** A message on its way as the app ended, back in its box (`kept-sends.ts`). */
+const CAME_BACK = {
+  "not-sent": {
+    title: "This message wasn't sent.",
+    reason: "Clawtrate closed before it went out. It's back here.",
+  },
+  // The words of a message no engine confirmed while the app was open (`BACK.unsure`).
+  unsure: {
+    title: UNCONFIRMED,
+    reason: "It may have arrived. Look in the chat before you send it again.",
+  },
+};
 
 export type Notice = {
   id: string;
@@ -1142,6 +1160,25 @@ export function Composer({
   );
   // One submit sends once: while a send is on its way, another does nothing.
   const submitting = useRef(false);
+  // What a send took out of the box, until the box is drawn without it: a second press before that
+  // still has it, and sends nothing.
+  const tookOut = useRef<{
+    /** The words in the box before; null when it holds the same ones after. */
+    text: string | null;
+    files: readonly Attached[];
+    chips: readonly MenuRow[];
+    tasks: readonly string[];
+  } | null>(null);
+  useLayoutEffect(() => {
+    const took = tookOut.current;
+    const still =
+      took !== null &&
+      (took.text === text ||
+        files.some((file) => took.files.includes(file)) ||
+        tokens.some((chip) => took.chips.includes(chip)) ||
+        taskKeys.some((key) => took.tasks.includes(key)));
+    if (!still) tookOut.current = null;
+  });
   // A chip that came back with the draft stays while its bot still lists it. One it no longer has is
   // put back as the start of the words, so the message is the one its chip would have sent. Asked
   // once the chat can be read and its task is listed, and only after the shell has opened it, which
@@ -1174,6 +1211,52 @@ export function Composer({
     });
     return () => clearTimeout(asking);
   }, [connected, taskListed, bridge, taskKey, setTokens, restoreWords]);
+  // A message this chat's box sent as the app ended: its engine is asked for it, and one it doesn't
+  // have is back in front of what is in the box. A stand-in's, as its conversation arrived since.
+  const isMain = useClawtrateSelector(
+    (state) =>
+      state.tasksByBot[bot.id]?.some((task) => task.key === taskKey && task.isMain === true) ===
+      true,
+  );
+  const comeBack = useCallback(
+    (send: KeptSend) => {
+      // Ended before the box was empty: its words are there still.
+      if (send.text !== "" && readDraft(draftHome(draftNow.current)) !== send.text)
+        restoreMeant(send, "failed send");
+      changeFiles((current) => [
+        ...send.files
+          .filter(({ info }) => !info || !current.some((file) => file.info?.id === info.id))
+          .map(({ info, name, mimeType, bytes }): Attached => {
+            if (info) return { ...attachedAs(info), onEngine: true };
+            const lost = { id: randomId(), fileName: name, mimeType, sizeBytes: bytes };
+            return { ...attachedAs(lost), info: null, missing: "gone" };
+          }),
+        ...current,
+      ]);
+      setTokens((current) => [
+        ...send.chips
+          .filter(({ insert }) => !current.some((chip) => chip.insert === insert))
+          .map((chip) => ({ ...chip, description: null })),
+        ...current,
+      ]);
+      setTaskKeys((current) => [...new Set([...send.tasks, ...current])]);
+      const there = new Set(quotesAt(place).map(({ id }) => id));
+      putQuotesBack(
+        place,
+        send.quotes.filter(({ id }) => !there.has(id)),
+      );
+    },
+    [restoreMeant, changeFiles, setTokens, setTaskKeys, place],
+  );
+  useEffect(() => {
+    if (!engine || !connected || !keepsFilesAway(gateway)) return;
+    const keys = [draftKey, ...(isMain ? [`${gateway}|${mainTaskKey(bot.id)}`] : [])];
+    const ask = async ({ id }: KeptSend) =>
+      (await bridge.invoke({ type: "findSent", key: taskKey, sendId: id })).found;
+    void recoverSends(keys, ask, comeBack).then(
+      (told) => told && onNotice({ ...CAME_BACK[told], back: true }),
+    );
+  }, [engine, connected, gateway, draftKey, isMain, bot.id, taskKey, bridge, comeBack, onNotice]);
   // What was said on a call and refused at the bot's weekly limit: in the box, as typed.
   const unsent = useCallUnsent();
   const takenUnsent = useRef<typeof unsent>(null);
@@ -1606,6 +1689,7 @@ export function Composer({
         });
         return;
       }
+      if (tookOut.current !== null) return;
       // Words alone, while a question that takes typed text is open, answer it as its own
       // "Type your own answer" does: no message waits behind the question to run after it. A quote
       // sent from its own box is a message, whatever `view` said before it was added.
@@ -1714,6 +1798,33 @@ export function Composer({
       const words = text;
       const chips = tokens;
       const goingTo = handTo;
+      // On the disk before the box is empty, and until its engine has it. Never a secret.
+      const sendId = goingTo ? randomId() : newSendId();
+      const withIt = how === "new-task" ? null : (reading?.file ?? null);
+      const keptSend =
+        engine && keepsFilesAway(gateway) && !secretNow.current && !isSecretDraft(draftKey)
+          ? keepSend(draftKey, {
+              ...{ id: sendId, at: Date.now(), text: words, handTo: goingTo },
+              ...(how === "new-task" && { newTask: true }),
+              chips: chips.map(({ kind, name, insert }) => ({ kind, name, insert })),
+              tasks: readDraftTasks(draftKey),
+              files: [
+                ...files.map(({ name, mimeType, bytes, info, onEngine }) => ({
+                  ...{ name, mimeType, bytes },
+                  info: onEngine ? info : null,
+                })),
+                ...(withIt
+                  ? [{ name: withIt.name, mimeType: withIt.type, bytes: withIt.bytes, info: null }]
+                  : []),
+              ],
+              quotes: send.quotes,
+            })
+          : null;
+      /** Nothing went, and the box holds it still, or again. */
+      const stays = () => {
+        tookOut.current = null;
+        keptSend?.settled();
+      };
       // The tasks as they stand now, after any wait: the draft's keys and the client's list read
       // again, and each link built by the client. What is cleared is exactly what is sent, and
       // what the message links is exactly what its text shows. On the engine every chip goes, or
@@ -1733,11 +1844,13 @@ export function Composer({
       }
       if (sent === undefined) {
         submitting.current = false;
+        stays();
         send.settle(false);
         return;
       }
       if (sent === null || (engine && sent.length < keysNow.length)) {
         submitting.current = false;
+        stays();
         send.settle(false);
         onNotice({
           title: "Couldn't send this message.",
@@ -1767,6 +1880,8 @@ export function Composer({
             : before;
       // What was said of these words as they came back goes with them.
       endWhy(draftHome(draftNow.current));
+      const was = before === left ? null : before;
+      tookOut.current = { text: was, files: taken, chips, tasks: sentKeys };
       setText(left);
       setQueueFor(null);
       changeFiles((current) => current.filter((file) => !taken.includes(file)));
@@ -1775,9 +1890,11 @@ export function Composer({
       setTaskKeys((current) => current.filter((key) => !sentKeys.includes(key)));
       setRefusedLinks({});
       setPicker(null);
+      keptSend?.emptied();
       // A send that doesn't go puts back what it took where the draft is now: the field as it was
       // when nothing was typed since, else its words above what is there; and its files.
       const putBack = (error?: unknown) => {
+        stays();
         // What the engine keeps of them now is named by its ids, and what is gone says so.
         const became = refusedFiles(error);
         const back = taken.map((file): Attached => {
@@ -1859,6 +1976,7 @@ export function Composer({
               text: body,
               mode: "auto",
               attachmentIds,
+              ...(engine && { sendId }),
               handTo: goingTo.botId,
               ...links,
             }),
@@ -1889,6 +2007,7 @@ export function Composer({
             text: body,
             mode: how === "queue" ? "queue" : "auto",
             attachmentIds,
+            ...(engine && { sendId }),
             ...engineFiles,
             ...(replies.length && { quotes: replies }),
             ...links,
@@ -1933,7 +2052,7 @@ export function Composer({
         else
           onNotice({
             title: unsureSend(error)
-              ? "Couldn't confirm this message."
+              ? UNCONFIRMED
               : takenBackSend(error)
                 ? "Message taken back."
                 : how === "new-task"
@@ -1944,6 +2063,7 @@ export function Composer({
           });
       } finally {
         if (holds) submitting.current = false;
+        keptSend?.settled();
         send.settle(true);
       }
     },

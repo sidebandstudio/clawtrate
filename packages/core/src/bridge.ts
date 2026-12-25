@@ -558,7 +558,7 @@ export type BridgeCommand =
       /**
        * The id its command goes under, chosen by the caller: its row in the outbox has it while it
        * goes, and the row or message that takes its place keeps it as `idempotencyKey`. On the
-       * engine, and only for a message with no files.
+       * engine only.
        */
       sendId?: string;
       /**
@@ -639,6 +639,11 @@ export type BridgeCommand =
   | { type: "sendQueuedNow"; key: string; messageId: string }
   /** Take a held or queued message back to edit it: its words and files, files held again under new ids. */
   | { type: "takeBackMessage"; key: string; messageId: string; replyQuotes?: true }
+  /**
+   * On the engine: what became of the message sent to this task as `sendId`, also by an app that has
+   * ended since. Once it is "not-sent" it can't arrive any more.
+   */
+  | { type: "findSent"; key: string; sendId: string }
   /**
    * On the engine: end a sent message's link to a thread (`taskId`), held to where the chip was
    * drawn (`stamp`). The message stays; its chip says the thread is no longer linked.
@@ -2150,6 +2155,8 @@ export type BridgeResultByType = {
   sendQueuedNow: void;
   /** `links`: on the engine, the threads the message linked, by key, to put back as chips. */
   takeBackMessage: { text: string; attachments: AttachmentInfo[]; links?: string[] };
+  /** "unsure" when the engine can't say, or can't keep it from arriving still. */
+  findSent: { found: "sent" | "not-sent" | "unsure" };
   unlinkThread: void;
   startCall: { callId: string };
   endCall: void;
@@ -5560,6 +5567,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.type === "takeBackMessage" &&
           command.replyQuotes === true && { replyQuotes: true as const }),
         ...(command.type === "sendAgain" && pastWeekLimitOf(command.pastWeekLimit)),
+      };
+    case "findSent":
+      return {
+        type: "findSent",
+        key: sessionKey(command.key),
+        sendId: id(command.sendId, "send id"),
       };
     case "sendAtReset":
       return {

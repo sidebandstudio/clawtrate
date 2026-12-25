@@ -6,6 +6,7 @@ export {
   type EngineClient,
   type EngineClientOptions,
   type PairedDevice,
+  SENDS_ITSELF_MS,
   type Took,
 } from "./client.ts";
 export {

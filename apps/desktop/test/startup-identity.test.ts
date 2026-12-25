@@ -986,6 +986,17 @@ it("#5865: the app page's word that it wrote something puts it on the disk soon,
   }
 });
 
+it("#5864: a message about to leave its box is put on the disk at once, by the app page's word alone", async () => {
+  const { webContents } = await startWith("darwin", []);
+  const wrote = recorded.handlers.get("clawtrate:storage-written")!;
+  const own = { sender: webContents, senderFrame: webContents.mainFrame };
+  recorded.flush.mockClear();
+  wrote({ ...own, senderFrame: { ...own.senderFrame } }, true);
+  expect(recorded.flush).not.toHaveBeenCalled();
+  wrote(own, true);
+  expect(recorded.flush).toHaveBeenCalledOnce();
+});
+
 it("#312: only the active app page can keep F10 for the controlled computer until reload", async () => {
   const win = await startWith("win32", []);
   const { webContents } = win;
