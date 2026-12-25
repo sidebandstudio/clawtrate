@@ -733,7 +733,7 @@ describe.each(WAYS)("$name", (way) => {
         ];
       await ends.link(person, "channel");
       const lines = person.sees("channel");
-      await person.types("Is the light on?", "channel");
+      const thread = await person.types("Is the light on?", "channel");
       const shown = card(ANSWER, hands["plan.txt"] && "With plan.txt.");
       await looks([...lines, ...shown]);
       await ends.world.host.settled();
@@ -767,7 +767,7 @@ describe.each(WAYS)("$name", (way) => {
         await stands([]);
         expect(person.files()).toEqual(hands["plan.txt"] ? ["plan.txt"] : []);
       };
-      return { ...begun, givenUp, goes, lines, posted, press, shown, stands, waits };
+      return { ...begun, givenUp, goes, lines, only, posted, press, shown, stands, thread, waits };
     };
 
     it.each([
@@ -801,14 +801,81 @@ describe.each(WAYS)("$name", (way) => {
     });
 
     it.each(["Post", "Don't post"])(
-      "#5427: counts alone until something came of it, whatever is pressed after it (%s)",
-      async (second) => {
-        const { ends, posted, press } = await shows();
+      "#5427: counts alone until something came of it, with Post pressed after it (%s)",
+      async (first) => {
+        const { ends, lines, only, posted, press, stands } = await shows();
         const arrives = ends.sticks("in");
+        await press(first);
         await press();
-        await press(second);
         arrives();
-        await posted();
+        if (first === "Post") return posted();
+        await stands([]);
+        await only([...lines, ...dont]);
+      },
+    );
+
+    const HOW = [
+      ["away", {}],
+      ["stuck on the way in", {}],
+      ["stuck on the way out", {}],
+      ["stuck on the way out", { "plan.txt": "Nine boats." }],
+    ] as [string, Record<string, string>][];
+    it.each(HOW)(
+      "#5427: is given up by Don't post while the engine hasn't taken it (%s, %j)",
+      async (how, hands) => {
+        const { ends, lines, only, person, press, stands } = await shows(hands);
+        if (how === "away") {
+          await ends.offline();
+          await press();
+          await press("Don't post");
+          await soon(() => expect(ends.world.host.inRooms().match(/"late:/g)).toHaveLength(2));
+          await ends.online();
+        } else {
+          const arrives = ends.sticks(how === "stuck on the way in" ? "in" : "out");
+          await press();
+          if (how === "stuck on the way out") await stands(["posting"]);
+          await press("Don't post");
+          if (how === "stuck on the way out") await stands([]);
+          else await soon(() => expect(ends.stuck()).toContain('"dont"'));
+          arrives();
+        }
+        await stands([]);
+        await only([...lines, ...dont]);
+        expect(person.files()).toEqual([]);
+      },
+    );
+
+    // A command has no Stop: only its person sees that the bot works.
+    it.each(outlives ? HOW : [])(
+      "#5427: is given up by Stop in its thread while the engine hasn't taken it, and Post works after it (%s, %j)",
+      async (how, hands) => {
+        const { ends, goes, lines, person, press, shown, stands, thread } = await shows(hands);
+        // Something runs there too, as Discord has its Stop on the line of that.
+        ends.hands = {};
+        ends.answer = () => LONG_RUN;
+        await person.types("And the door?", "channel", { thread });
+        await begun(ends);
+        await soon(() =>
+          expect(person.sees("channel")).toHaveLength(lines.length + shown.length + 1),
+        );
+        await ends.world.host.settled();
+        if (how === "away") {
+          await ends.offline();
+          await press();
+          await person.stops!(thread, "channel");
+          await soon(() => expect(person.sees("channel")).toContain(WONT));
+          lines.push(WONT);
+          await ends.online();
+        } else {
+          const arrives = ends.sticks(how === "stuck on the way in" ? "in" : "out");
+          await press();
+          if (how === "stuck on the way out") await stands(["posting"]);
+          await person.stops!(thread, "channel");
+          if (how === "stuck on the way out") await stands(["post"]);
+          else await soon(() => expect(ends.stuck()).toContain('"stop"'));
+          arrives();
+        }
+        await goes([...lines, ...way.stopped]);
       },
     );
 

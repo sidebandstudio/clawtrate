@@ -547,10 +547,10 @@ describe("a question its person read won't run", () => {
 
 describe.each(["post", "dont"] as const)("a press on a card (%s)", (which) => {
   const link: [string, unknown] = ["link:link-1", { installationId: "slack:T0" }];
-  const pressed = (eventId = "p1", card = "card-1") =>
+  const pressed = (eventId = "p1", card = "card-1", press: string = which) =>
     ({
       ...{ t: "event", kind: "press", linkId: "link-1", eventId, threadId: "1" },
-      ...{ card, press: which },
+      ...{ card, press },
     }) as unknown as ChatDelivery;
   const got = (eventId = "p1") =>
     JSON.stringify({ t: "got", linkId: "link-1", eventId, result: "running" });
@@ -645,6 +645,39 @@ describe.each(["post", "dont"] as const)("a press on a card (%s)", (which) => {
     void room.deliver(pressed("p4")).catch(() => {});
     expect(events()).toEqual(["p1", "p3", "p4"]);
     await room.message(made, got("p4"));
+  });
+
+  it("#5427: is given up only where it posts, by a no to the same card or a Stop in the same thread", async () => {
+    const { room, signed, values } = createRoom([link], posting);
+    const { made, frames } = signed();
+    const said = () =>
+      frames.map((frame) => {
+        const { t, eventId } = frame as { t: string; eventId: string };
+        return `${t} ${eventId}`;
+      });
+    const stop = (eventId: string, threadId: string) =>
+      ({
+        ...{ t: "event", kind: "stop", linkId: "link-1", eventId, threadId },
+      }) as unknown as ChatDelivery;
+    const first = room.deliver(pressed());
+    void room.deliver(pressed("p2", "card-2", "dont"));
+    void room.deliver(stop("s1", "2"));
+    expect(said()).toEqual(["event p1", "event p2", "event s1"]);
+    void room.deliver(stop("s2", "1"));
+    void room.deliver(pressed("p3", "card-1", "dont"));
+    if (which === "dont") {
+      expect(said().slice(3)).toEqual(["event s2"]);
+      await room.message(made, got());
+      expect(about(values, "p1")).toEqual([]);
+    } else {
+      expect(said().slice(3)).toEqual(["late p1", "event s2", "event p3"]);
+      // Its word comes after that, and nothing of it is taken.
+      await room.message(made, got());
+      expect(said().at(-1)).toBe("late p1");
+      expect(about(values, "p1")).toHaveLength(1);
+    }
+    expect(await first).toBe("running");
+    for (const id of ["p2", "p3", "s1", "s2"]) await room.message(made, got(id));
   });
 });
 

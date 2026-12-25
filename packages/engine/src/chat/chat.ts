@@ -1229,9 +1229,10 @@ export class Chat {
   }
 
   /**
-   * The service took nothing that came of this press: its person was told that it won't run, or
-   * either side started again meanwhile. Its answer waits for them again, with the card they
-   * pressed. False when it is no press that counts.
+   * The service took nothing that came of this press: its person was told that it won't run or said
+   * no after it, either side started again meanwhile, or it was handed over again, as nothing of it
+   * had arrived. Its answer waits for them again, with the card they pressed. False when it is no
+   * press that counts.
    */
   #unpress(linkId: string, eventId: string): boolean {
     return transaction(this.#db, () => {

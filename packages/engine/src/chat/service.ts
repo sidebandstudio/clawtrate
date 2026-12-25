@@ -268,6 +268,8 @@ export class ChatServices {
   /** The addresses each card was shown at after "See it". Never written down either. */
   readonly #copies = new Map<number, ReplyToken[]>();
   #copyOver = (): void => {};
+  /** What forgets the next address whose time is over. */
+  #addressOver = (): void => {};
   /** What waits for anyone, as last told, and what looks again when a yes would come too late. */
   #waits = "[]";
   #waitOver = (): void => {};
@@ -381,6 +383,7 @@ export class ChatServices {
     for (const { stop } of this.#attempts.values()) stop();
     this.#attempts.clear();
     this.#copyOver();
+    this.#addressOver();
     this.#waitOver();
     this.#listened();
     this.chat.close();
@@ -840,10 +843,7 @@ export class ChatServices {
 
   /** Shows each reply that waits for a yes once, and takes back those that are settled. */
   #cards(): void {
-    const now = this.#options.clock.now();
-    for (const [seq, reply] of this.#tokens) if (now >= reply.until) this.#tokens.delete(seq);
-    for (const [seq, all] of this.#copies)
-      if (all.every(({ until }) => now >= until)) this.#copies.delete(seq);
+    this.#addresses();
     if (this.#socket.reachable) {
       this.#showCards();
       this.#takeCards();
@@ -854,6 +854,23 @@ export class ChatServices {
       // The press it was settled by may still have come too late, and then it waits again.
       if (outcome === "posted" || this.chat.pressed(seq) === undefined) this.#forget(seq);
     }
+  }
+
+  /** Forgets each address whose time is over, by itself too: nothing else may happen by then. */
+  #addresses(): void {
+    const { clock } = this.#options;
+    const now = clock.now();
+    for (const [seq, { until }] of this.#tokens) if (until <= now) this.#tokens.delete(seq);
+    for (const [seq, all] of this.#copies) {
+      const left = all.filter(({ until }) => until > now);
+      if (left.length > 0) this.#copies.set(seq, left);
+      else this.#copies.delete(seq);
+    }
+    const kept = [...this.#tokens.values(), ...[...this.#copies.values()].flat()];
+    const next = Math.min(...kept.map(({ until }) => until));
+    this.#addressOver();
+    this.#addressOver =
+      kept.length === 0 ? () => {} : clock.after(next - now, () => this.#addresses());
   }
 
   /** Nothing more goes to an answer's addresses. */

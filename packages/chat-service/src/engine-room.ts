@@ -181,8 +181,11 @@ interface Open {
   linkId: string;
   threadId: string;
   settle: (result: ChatGot["result"]) => void;
-  /** A press on this card, and what hands it over again once the engine connects anew. */
-  press?: { card: string; again: () => void };
+  /**
+   * A press on this card: whether it posts, what hands it over again once the engine connects anew,
+   * and what gives it up for a no that came after it.
+   */
+  press?: { card: string; posts: boolean; again: () => void; giveUp: () => void };
 }
 /** What ran when the engine went, for as long as it is gone. */
 interface Away {
@@ -588,11 +591,19 @@ export class EngineRoom implements EnginePort {
   async #hand(delivery: ChatDelivery): Promise<Delivered> {
     const { linkId, eventId, threadId } = delivery;
     if (!this.#host.kept.get(`link:${linkId}`)) return "not-linked";
-    const card = delivery.kind === "press" && settles(delivery) ? delivery.card : undefined;
-    // The first press on a card is the one that counts. What comes of it is said once, for both.
-    if (card !== undefined)
-      for (const open of this.#open.values())
-        if (open.linkId === linkId && open.press?.card === card) return "running";
+    const press = delivery.kind === "press" && settles(delivery) ? delivery : undefined;
+    const card = press?.card;
+    // The first press on a card is the one that counts. What comes of it is said once, for both. But
+    // a no holds however late it comes: it gives up a Post that the engine hasn't taken.
+    for (const open of this.#open.values()) {
+      if (open.linkId !== linkId || open.press === undefined) continue;
+      const same = card !== undefined && open.press.card === card;
+      const no = same
+        ? press?.press === "dont"
+        : delivery.kind === "stop" && open.threadId === threadId;
+      if (no && open.press.posts) open.press.giveUp();
+      else if (same) return "running";
+    }
     if (!this.#socket() && card === undefined) return "away";
     if (this.#open.size >= MAX_OPEN_DELIVERIES) return "full";
     // Its answer might not be posted any more. A stop and a press still go through.
@@ -638,8 +649,18 @@ export class EngineRoom implements EnginePort {
       };
       // From here on it won't run: whatever the engine says later is answered with `late`.
       const timer = setTimeout(() => settle("silent"), ms);
-      const press = card !== undefined && { press: { card, again: hands } };
-      this.#open.set(name, { linkId, threadId, settle, ...press });
+      // As after its time, but whoever pressed it reads no word of that: the no is theirs too.
+      const giveUp = () => {
+        clearTimeout(timer);
+        this.#open.delete(name);
+        const socket = this.#socket();
+        if (socket) this.#frame(socket, { t: "late", linkId, eventId });
+        resolve("running");
+      };
+      const pressed = press && {
+        press: { card: press.card, posts: press.press === "post", again: hands, giveUp },
+      };
+      this.#open.set(name, { linkId, threadId, settle, ...pressed });
       if (!hands() && card === undefined) settle("away");
     });
   }
