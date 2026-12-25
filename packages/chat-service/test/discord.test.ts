@@ -1,7 +1,14 @@
-import { chatFilePath, type ChatBegun, type ChatDelivery, type ChatStarted } from "@clawtrate/core";
+import {
+  CHAT_GOT_MS,
+  chatFilePath,
+  type ChatBegun,
+  type ChatDelivery,
+  type ChatStarted,
+} from "@clawtrate/core";
 import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toDiscordText } from "../src/discord.ts";
+import { MINUTE } from "../src/room.ts";
 import { LINES } from "../src/words.ts";
 import { HIDING } from "./links.ts";
 import { idAt } from "./listener/server.ts";
@@ -19,6 +26,11 @@ beforeEach(async () => {
   ids = 0;
 });
 afterEach(() => world.close());
+const later = async (ms: number) => {
+  world.pass(ms);
+  await world.host.tick();
+  await world.host.settled();
+};
 
 const EDIT = `PATCH /webhooks/${APP}/T/messages/@original`;
 const FOLLOW = `POST /webhooks/${APP}/T`;
@@ -567,8 +579,9 @@ describe("Discord", () => {
     await shared(engine);
     await world.post(ask("send it"));
     const { eventId, threadId } = await engine.seen("event");
-    await vi.waitFor(() => expect(answers()).toHaveLength(1), { timeout: 5_000 });
-    expect(answers()[0]!.body.content).toBe(LINES.unreachable(FACE.name));
+    await world.host.settled();
+    await later(2 * MINUTE + CHAT_GOT_MS);
+    expect(answers().map(({ body }) => body.content)).toEqual([LINES.unreachable(FACE.name)]);
     const at = world.now();
     const given = {
       name: "plan.pdf",
@@ -860,7 +873,7 @@ describe("Discord", () => {
     expect(answers()).toEqual([]);
   });
 
-  it("#4187: someone who isn't linked and an engine that is away each get a line at once", async () => {
+  it("#4187: someone who isn't linked gets a line at once, and of an engine that is away after two minutes", async () => {
     const engine = await world.engine({}, own);
     await link(engine);
     const stranger = await said(ask("me too", "800000000000000002"));
@@ -872,8 +885,28 @@ describe("Discord", () => {
     await engine.closed;
     await world.post(ask("anyone?"));
     await world.host.settled();
+    expect(answers()).toEqual([]);
+    await later(2 * MINUTE);
     expect(answers().map(({ body }) => body.content)).toEqual([LINES.unreachable("Otto")]);
     expect(engine.deliveries).toEqual([]);
+  });
+
+  it("#5721: another engine that takes the place over ends a command that waits there, and it says so", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    engine.socket.close();
+    await engine.closed;
+    await world.post(ask("anyone?"));
+    await world.host.settled();
+    expect(world.waiting()).toHaveLength(1);
+    const other = await world.engine();
+    await link(other, "link-2");
+    await world.host.settled();
+    expect(world.waiting()).toEqual([]);
+    expect(answers().map(({ body }) => body.content)).toEqual([LINES.pressEnded()]);
+    await later(5 * MINUTE);
+    expect(answers()).toHaveLength(1);
+    expect([...other.deliveries, ...(await world.engine({}, own)).deliveries]).toEqual([]);
   });
 
   it("#4187: a question too long for a bot is told so, and doesn't reach it", async () => {

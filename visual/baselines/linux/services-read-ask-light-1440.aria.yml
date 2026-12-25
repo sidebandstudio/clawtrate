@@ -51,12 +51,12 @@
   - group "What a linked bot can do":
     - heading "What a linked bot can do" [level=4]
     - text: Answer from its own files Ask my bot On any message in Slack, open “…”, then Connect to apps. It works in every channel, and you alone see the answer. Send files It reads the pictures and text files you attach yourself. Use its own name Answers in Slack carry the bot's name. Post a reply You alone see each answer first, with Post and Don't post.
-    - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
+    - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.
   - 'dialog "Let Quartermaster of the Family Calendar and Errands read #desk?"':
     - 'heading "Let Quartermaster of the Family Calendar and Errands read #desk?" [level=2]'
     - list:
       - listitem: "Slack will ask to let Clawtrate view the messages in every public channel it was added to, and the names of public channels. Quartermaster of the Family Calendar and Errands reads only #desk: its last messages, and only when you ask something that needs them."
-      - listitem: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
+      - listitem: Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.
     - button "Cancel"
     - button "Turn on"
   - status

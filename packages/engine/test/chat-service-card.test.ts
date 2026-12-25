@@ -180,6 +180,33 @@ it("#4187: a card nobody could be shown stays in Clawtrate, where it can still b
   expect(service.texts()).toEqual(["The light is on."]);
 });
 
+it.each(["is back", "started again"])(
+  "#5721: a card that went as the line was cut goes again as the same one once its engine %s",
+  async (what) => {
+    const service = await chatService();
+    const engine = await chatEngine(service);
+    const linkId = await engine.link(CHANNEL.placeId);
+    const cards = () => service.sends.filter((send) => send.what.as === "card");
+    service.sending = (send) => (send.what.as === "card" ? "lost" : { outcome: "posted" });
+    service.deliver(linkId, { threadId: "100.1" });
+    await soon(() => expect(cards()).toHaveLength(1));
+    await soon(() => expect(engine.links()?.reachable).toBe(false));
+    service.sending = () => ({ outcome: "posted" });
+    if (what === "is back") engine.clock.advance(60_000);
+    else {
+      await engine.close();
+      await chatEngine(service, { home: engine.home });
+    }
+    await soon(() => expect(service.posted.at(-1)?.what).toEqual({ as: "status", status: "done" }));
+    // The service takes an id once, and none that is half a day old: it may have forgotten that.
+    const [first, again, ...rest] = cards();
+    expect(rest).toEqual([]);
+    expect(again!.sendId).toBe(first!.sendId);
+    expect(again!.at).toBeLessThanOrEqual(first!.at);
+    expect(service.cards()).toHaveLength(1);
+  },
+);
+
 it("#4187: the person's own conversation answers without asking, unless others read there too", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);

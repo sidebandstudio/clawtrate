@@ -57,6 +57,20 @@ describe("placeOf", () => {
 });
 
 describe("reach", () => {
+  it("#2195: says a box can't be reached in the words Windows' ssh has for it", async () => {
+    for (const why of [
+      "Connection refused",
+      "Connection timed out",
+      "Host is unreachable",
+      "Network unreachable",
+    ]) {
+      const said = `ssh: connect to host studio.example.com port 22: ${why}\r\r\n`;
+      expect(await reach(fakeTransport(failing(said)), "studio"), why).toEqual({
+        state: "unreachable",
+      });
+    }
+  });
+
   it("reaches a box the settings know, as their user, without a lookup", async () => {
     const transport = fakeTransport(ALL_GOOD);
     expect(await reach(transport, "studio")).toEqual({
@@ -282,6 +296,7 @@ describe("readResolved", () => {
       hostKeyAlias: null,
       knownHostsFiles: KNOWN_FILES,
       userKnownHostsFile: "~/.ssh/known_hosts",
+      ownKeys: true,
       noHostAuthenticationForLocalhost: false,
       proxyJump: false,
       proxyCommand: false,

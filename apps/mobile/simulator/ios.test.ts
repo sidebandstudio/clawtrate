@@ -10484,7 +10484,7 @@ describe("the iOS app", () => {
       // temporary folder is.
       const pebble = await engineBroughtOver(url, credential, realpathSync(makeHome().dir));
       const title = "Brought over from OpenClaw on ";
-      const goesOn = "Pebble goes on from here, with its memory and the last messages above.";
+      const goesOn = "Pebble can read these messages when you ask.";
       const line = { id: "engine-line", text: `${lit(title)}[\\s\\S]+${lit(goesOn)}` };
       launch({ fresh: true, engine: true });
       await steps("engine-brought-over", [

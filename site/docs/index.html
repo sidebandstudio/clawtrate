@@ -1146,11 +1146,16 @@
                 the sign-in steps in Clawtrate.
               </li>
               <li>
-                <b>OpenCode or Kiro.</b> Run the install and sign-in commands shown in Clawtrate in
-                Terminal on that computer. For OpenCode, connect the provider you want to use.
-                Return to Clawtrate and choose <b>Check again</b>.
+                <b>OpenCode.</b> Choose <b>Set up</b>, then <b>Use free models</b>. You don’t need a
+                plan for these. The companies behind them may use your chats to improve them, so
+                don’t send anything private. To use another provider, open <b>Other ways</b>.
+              </li>
+              <li>
+                <b>Kiro.</b> Choose <b>Set up</b>, then the account you use with Kiro. Choose
+                <b>Open the page</b> and enter the code Clawtrate shows you.
               </li>
             </ul>
+            <p>If you don’t see OpenCode or Kiro, open <b>More agents</b>.</p>
             <p>Once a program says <b>Ready</b>, you can use it for a bot.</p>
             <p>
               When you choose a model for a bot on OpenCode, a free one says <b>Free</b>. If its
@@ -1333,6 +1338,10 @@
               chats arrive as finished tasks. Check the summary for anything left behind. Sign-ins
               and keys stay behind. Imported routines arrive paused so you can check their
               instructions before turning them on.
+            </p>
+            <p>
+              A bot you bring over doesn’t ask before changes. To change that, turn on
+              <b>Ask before changes</b> in the bot’s settings.
             </p>
             <p>
               A bot that doesn’t ask before changes can’t read a group chat brought over from
@@ -1527,11 +1536,20 @@
               >
             </h3>
             <p>
-              Open <b>Settings</b> → <b>Computers</b> → <b>Add computer</b>. Enter the name you use
-              with ssh, or choose <b>Have a setup code?</b> if that computer made one. Check the
+              Open <b>Settings</b> → <b>Computers</b> → <b>Add computer</b>, paste the setup code
+              from the other computer and choose <b>Connect</b>. To get the code, open Clawtrate
+              there and go to <b>Settings</b> → <b>Computers</b> → <b>This Mac</b> or
+              <b>This PC</b> → <b>Connect a phone or computer</b>. Choose <b>Make a code</b>. If it
+              asks for a way to connect, pick <b>On the same Wi-Fi</b>, or <b>With Tailscale</b> to
+              connect from anywhere. Choose <b>Turn on</b> beside it the first time, or
+              <b>Make a code</b> once it is on. Then choose <b>Copy code</b>.
+            </p>
+            <p>
+              For a computer you use with ssh, choose <b>Over SSH</b> and enter its name. Check the
               computer and account in the setup screen, then follow the steps to start the engine
-              there. Set up the agent program on that machine. A bot there uses that machine’s
-              programs, files and sign-in.
+              there. Set up the agent program on that machine. If Clawtrate asks for the ssh name
+              first, choose <b>Have a setup code?</b> to paste a code instead. A bot on another
+              machine uses that machine’s programs, files and sign-in.
             </p>
             <p>
               Every computer you add stays connected. The sidebar lists the bots from all of them,

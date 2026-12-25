@@ -26,8 +26,8 @@ export interface Table {
   keepKey?: boolean;
   /** Answers to `run`, by command. */
   run?: Readonly<Record<string, Partial<Answer>>>;
-  /** What `forward` gives: held at a made-up socket (or the path given), or failed. */
-  forward?: "held" | "failed" | { socketPath: string };
+  /** What `forward` gives: held at a made-up socket (or the path given), as streams, or failed. */
+  forward?: "held" | "streams" | "failed" | { socketPath: string };
 }
 
 export function answer(partial: Partial<Answer> = {}): Answer {
@@ -98,14 +98,17 @@ export function fakeTransport(
       const ended = new Promise<Answer>((resolve, reject) => {
         settle = { end: (partial) => resolve(answer(partial)), fail: reject };
       });
-      return {
+      const held = {
         state: "forwarded",
-        socketPath: typeof table.forward === "object" ? table.forward.socketPath : LOCAL_SOCKET,
         ended,
         close: async () => {
           closed.count += 1;
         },
-      };
+      } as const;
+      if (table.forward === "streams") return { ...held, socketPath: null, dial: () => ({}) };
+      const { socketPath } =
+        table.forward === "held" ? { socketPath: LOCAL_SOCKET } : table.forward;
+      return { ...held, socketPath };
     },
     async settingsText(options) {
       record("settingsText", [options]);
