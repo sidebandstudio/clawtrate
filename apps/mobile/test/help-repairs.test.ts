@@ -496,18 +496,17 @@ describe("#1649: Get help's repairs, on iPhone", () => {
     expect(sent("stopAgentSignIn")).toEqual([]);
   });
 
-  it("#5776: on iPhone, the agent's own sign-in the engine records as not finished says Try again opens its page, not to sign in inside the agent", async () => {
+  it("#5776: on iPhone, the agent's own sign-in the engine records as not finished says to try again and press the button that opens its page, not to sign in inside the agent", async () => {
+    let started: unknown = {
+      result: "started",
+      id: "s-6",
+      way: "device",
+      url: "https://auth.example.invalid/device",
+      code: "WXYZ-1234",
+      expiresAt: Date.now() + 600_000,
+    };
     send.mockImplementation(async (command) =>
-      command.type === "signInAgent"
-        ? {
-            result: "started",
-            id: "s-6",
-            way: "device",
-            url: "https://auth.example.invalid/device",
-            code: "WXYZ-1234",
-            expiresAt: Date.now() + 600_000,
-          }
-        : undefined,
+      command.type === "signInAgent" ? started : undefined,
     );
     await open(
       engineHelpChecks(
@@ -515,21 +514,37 @@ describe("#1649: Get help's repairs, on iPhone", () => {
         PHONE,
       ),
     );
-    await press("help-program-fix");
-    const row = { agent: "codex", signingIn: true, lastSignIn: null } as EngineAgent;
+    const row = { agent: "codex", signingIn: false, lastSignIn: null } as EngineAgent;
+    const ended = (id: string) =>
+      act(async () =>
+        store.update((state) => ({
+          ...state,
+          engineAgents: [{ ...row, lastSignIn: "not-finished", lastSignInId: id }],
+        })),
+      );
     await act(async () => store.update((state) => ({ ...state, engineAgents: [row] })));
-    await act(async () =>
-      store.update((state) => ({
-        ...state,
-        engineAgents: [
-          { ...row, signingIn: false, lastSignIn: "not-finished", lastSignInId: "s-6" },
-        ],
-      })),
-    );
-    const line = `${W.signInDidnt} ${W.signInDidntOpens("ChatGPT account")}`;
-    expect(textOf(view!.root)).toContain(line);
-    expect(native.announced).toEqual([line]);
+    await press("help-program-fix");
+    await ended("s-6");
+    const byCode =
+      "Sign-in didn't finish. Try again, then press Open the page and sign in with your ChatGPT account.";
+    expect(textOf(view!.root)).toContain(byCode);
+    expect(native.announced).toEqual([byCode]);
     expect(textOf(view!.root)).not.toContain("inside Codex itself");
+
+    // By a code pasted back, the page opens from the sign-in's own button.
+    started = {
+      result: "started",
+      id: "s-7",
+      way: "paste",
+      url: "https://auth.example.invalid/",
+      expiresAt: Date.now() + 600_000,
+    };
+    await press("help-program-fix");
+    expect(byId("help-sign-in-open").props.label).toBe(W.openSignInPage);
+    await ended("s-7");
+    expect(textOf(view!.root)).toContain(
+      `${W.signInDidnt} ${W.signInDidntPress(W.openSignInPage, "ChatGPT account")}`,
+    );
   });
 
   it("#1649: on iPhone, a pasted code the engine records as refused is said and spoken, and Sign in is offered again; an earlier sign-in's end is not taken for it", async () => {

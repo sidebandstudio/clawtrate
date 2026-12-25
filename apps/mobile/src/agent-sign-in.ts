@@ -41,15 +41,17 @@ export const signInOf = (account: string) => {
 
 /**
  * Why a sign-in didn't finish, where the engine says no more, as first run says it: what Try again
- * does, or where the agent's command stands.
+ * does, or where the agent's command stands. `way`: how the engine started it, which names the
+ * button that opens its page; before one started, the device way's.
  */
-const didntLine = (state: SignInState, account: string) => {
+const didntLine = (state: SignInState, account: string, way?: "device" | "paste") => {
   const { agent, profileId } = signInOf(account);
   if (profileId !== undefined) return W.signInDidntNamedLine;
   const row = state.engineAgents?.find((each) => each.agent === agent);
+  const button = way === "paste" ? W.openSignInPage : W.openThePage;
   // An agent this app doesn't know yet has no account to name.
   return row?.signsInBy === undefined && agent in AGENT_FACTS
-    ? W.signInDidntOpens(AGENT_FACTS[agent].account)
+    ? W.signInDidntPress(button, AGENT_FACTS[agent].account)
     : W.signInDidntLine(ENGINE_AGENT_NAMES[agent] ?? agent);
 };
 
@@ -136,7 +138,7 @@ export function useAgentSignIn(state: SignInState, onFinished: () => void) {
         ? W.codeRefused
         : end === "expired"
           ? W.expired
-          : `${W.signInDidnt} ${didntLine(state, doing.key)}`,
+          : `${W.signInDidnt} ${didntLine(state, doing.key, doing.step)}`,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doing, record?.signingIn, record?.lastSignIn, record?.lastSignInId]);
