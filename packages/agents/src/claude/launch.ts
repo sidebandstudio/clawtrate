@@ -246,7 +246,7 @@ export async function findClaude(
         ? explicitPath
         : undefined
       : platform === "win32"
-        ? windowsProgramOnPath("claude", CLAUDE_NPM_PROGRAM, env, files)
+        ? await windowsProgramOnPath("claude", CLAUDE_NPM_PROGRAM, env, files)
         : await programOnPath("claude", env);
   if (found !== undefined) return found;
   throw new ProgramNotFoundError(

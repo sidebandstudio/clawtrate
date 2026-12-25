@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   codexLaunch,
+  codexToStart,
   resolveOnWindows,
-  THIS_CODEX_HOST,
   TOOL_SERVER_TOKEN_VARIABLE,
   windowsCommand,
   type CodexHost,
@@ -30,9 +30,9 @@ const input = { cwd: "C:\\work", instructions: "", env };
 const codexWindows = (...files: string[]): CodexHost => {
   const found = (path: string) => files.find((file) => file.toLowerCase() === path.toLowerCase());
   const read: WindowsFiles = {
-    isFile: (path) => found(path) !== undefined,
-    real: found,
-    head: () => undefined,
+    isFile: async (path) => found(path) !== undefined,
+    real: async (path) => found(path),
+    head: async () => undefined,
   };
   return { platform: "win32", arch: "x64", files: read };
 };
@@ -53,8 +53,9 @@ describe("starting Codex", () => {
     expect(line).not.toMatch(/[^^][&|<>]/);
   });
 
-  it("starts a codex.exe directly", () => {
-    const launch = codexLaunch(input, undefined, codexWindows("C:\\Tools\\codex.EXE"));
+  it("starts a codex.exe directly", async () => {
+    const codex = await codexToStart(env, undefined, codexWindows("C:\\Tools\\codex.EXE"));
+    const launch = codexLaunch(input, codex);
     expect(launch).toEqual({
       command: "C:\\Tools\\codex.exe",
       args: ["app-server"],
@@ -63,16 +64,24 @@ describe("starting Codex", () => {
     });
   });
 
-  it("leaves the command to the system elsewhere", () => {
-    const mac: CodexHost = { ...THIS_CODEX_HOST, platform: "darwin" };
-    expect(codexLaunch(input, undefined, mac).command).toBe("codex");
+  it("leaves the command to the system elsewhere", async () => {
+    const read = (): never => {
+      throw new Error("a file was read");
+    };
+    const mac: CodexHost = {
+      platform: "darwin",
+      arch: "arm64",
+      files: { isFile: read, real: read, head: read },
+    };
+    const codex = await codexToStart(env, undefined, mac);
+    expect(codex).toEqual({ path: "codex" });
+    expect(codexLaunch(input, codex).command).toBe("codex");
   });
 
   it("hides the tool server's token from the commands the agent runs", () => {
     const launch = codexLaunch(
       { ...input, toolServer: { url: "http://127.0.0.1:1/mcp", bearerToken: "secret" } },
-      undefined,
-      { ...THIS_CODEX_HOST, platform: "darwin" },
+      { path: "codex" },
     );
     expect(launch.args).toContain(`shell_environment_policy.set.${TOOL_SERVER_TOKEN_VARIABLE}=""`);
     expect(launch.args.join(" ")).not.toContain("secret");

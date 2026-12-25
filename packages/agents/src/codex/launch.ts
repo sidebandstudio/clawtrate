@@ -101,13 +101,13 @@ export async function findCodex(
  * as before. On Windows, the one `codexOnWindows` finds; with none, Codex is not installed, and no
  * bare name is ever started, since Windows would look for it in the program's own folder first.
  */
-function codexToStart(
+export async function codexToStart(
   env: Readonly<Record<string, string>>,
-  codexPath: string | undefined,
-  host: CodexHost,
-): CodexProgram {
+  codexPath?: string,
+  host: CodexHost = THIS_CODEX_HOST,
+): Promise<CodexProgram> {
   if (host.platform !== "win32") return { path: codexPath ?? "codex" };
-  const found = codexOnWindows(env, codexPath, host.arch, host.files);
+  const found = await codexOnWindows(env, codexPath, host.arch, host.files);
   if (found === undefined) throw new ProgramNotFoundError(CODEX_NOT_INSTALLED);
   return found;
 }
@@ -246,18 +246,16 @@ function codexFolderArgs({ rules, cwd }: Pick<OpenSessionInput, "rules" | "cwd">
 }
 
 /**
- * `codex app-server` from the person's PATH (or `codexPath`), in the session's folder, with the
+ * `codex app-server`, the `codex` to start (`codexToStart`), in the session's folder, with the
  * session's environment. Codex's home is set only when the session names one; otherwise it runs
  * on the person's own settings. With rules, `listed` is the person's enabled tool servers.
  */
 export function codexLaunch(
   input: OpenSessionInput,
-  codexPath?: string,
-  host: CodexHost = THIS_CODEX_HOST,
+  codex: CodexProgram,
   listed: readonly string[] = [],
   toolsOff?: ToolsOff,
 ): CodexLaunch {
-  const codex = codexToStart(input.env, codexPath, host);
   const args = ["app-server"];
   const env = codexStartEnv(codex, input.env, input.home);
   if (input.toolServer) {
@@ -336,15 +334,13 @@ const NO_PLUGINS = [
 /** Where a one-call program runs, and with what. */
 type CallPlace = Pick<NameTaskInput, "env" | "home" | "cwd" | "rules">;
 
-/** `codex` with `args`, from the person's PATH (or `codexPath`), as this host starts it. */
+/** `codex` with `args`, the `codex` to start (`codexToStart`). */
 function codexCall(
   args: readonly string[],
   input: CallPlace,
   stdin: string,
-  codexPath: string | undefined,
-  host: CodexHost,
+  codex: CodexProgram,
 ): ProgramCall {
-  const codex = codexToStart(input.env, codexPath, host);
   const env = codexStartEnv(codex, input.env, input.home);
   return { command: codex.path, args, cwd: input.cwd, env, stdin };
 }
@@ -355,23 +351,21 @@ function codexCall(
  */
 export function codexToolServerList(
   input: CallPlace,
-  codexPath?: string,
-  host: CodexHost = THIS_CODEX_HOST,
+  codex: CodexProgram,
   every = false,
 ): ProgramCall {
   const args = [...(every ? [] : NO_PLUGINS), ...codexFolderArgs(input), "mcp", "list", "--json"];
-  return codexCall(args, input, "", codexPath, host);
+  return codexCall(args, input, "", codex);
 }
 
 /** `codex mcp get --json`: the person's settings of their tool server `name`. */
 export function codexToolServerSettings(
   input: CallPlace,
   name: string,
-  codexPath?: string,
-  host: CodexHost = THIS_CODEX_HOST,
+  codex: CodexProgram,
 ): ProgramCall {
   const args = [...NO_PLUGINS, ...codexFolderArgs(input), "mcp", "get", name, "--json"];
-  return codexCall(args, input, "", codexPath, host);
+  return codexCall(args, input, "", codex);
 }
 
 /** The tools those settings turn off; throws when they don't say, as a Codex that can't would not. */
@@ -427,12 +421,11 @@ export function enabledToolServers(stdout: string): string[] {
  */
 export function codexNameCall(
   input: NameTaskInput,
-  toolServers: readonly string[] = [],
-  codexPath?: string,
-  host: CodexHost = THIS_CODEX_HOST,
+  toolServers: readonly string[],
+  codex: CodexProgram,
 ): ProgramCall {
   const args = codexExecArgs(toolServers, codexNameModel(input), codexFolderArgs(input));
-  return codexCall(args, input, namePrompt(input.text), codexPath, host);
+  return codexCall(args, input, namePrompt(input.text), codex);
 }
 
 /**
@@ -463,9 +456,8 @@ export const CODEX_NO_TOOLS: readonly string[] = [
  */
 export function codexAskCall(
   input: AskOnceInput,
-  toolServers: readonly string[] = [],
-  codexPath?: string,
-  host: CodexHost = THIS_CODEX_HOST,
+  toolServers: readonly string[],
+  codex: CodexProgram,
 ): ProgramCall {
   const args = codexExecArgs(toolServers, input, [
     "--json",
@@ -474,13 +466,7 @@ export function codexAskCall(
     "features.image_generation=false",
     ...(input.images ?? []).flatMap((_, index) => ["--image", previewName(index)]),
   ]);
-  return codexCall(
-    args,
-    input,
-    askPrompt(input.prompt, input.schema, input.images),
-    codexPath,
-    host,
-  );
+  return codexCall(args, input, askPrompt(input.prompt, input.schema, input.images), codex);
 }
 
 /** Relative to the engine's private, temporary question folder. */
@@ -525,14 +511,9 @@ export function imageEnvironment(env: Readonly<Record<string, string>>) {
   );
 }
 
-export function imageLaunch(
-  input: AskOnceInput,
-  toolServers: string[],
-  path?: string,
-  host: CodexHost = THIS_CODEX_HOST,
-) {
+export function imageLaunch(input: AskOnceInput, toolServers: string[], codex: CodexProgram) {
   return codexProgramLaunch(
-    codexToStart(input.env, path, host),
+    codex,
     [
       "app-server",
       ...noExtensions(toolServers),

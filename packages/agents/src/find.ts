@@ -1,6 +1,6 @@
 // Finding an agent's program on the PATH a session is given, and saying so when it is not there.
-import { closeSync, constants, openSync, readSync, realpathSync, statSync } from "node:fs";
-import { access, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, open, realpath, stat } from "node:fs/promises";
 import { delimiter, isAbsolute, join, win32 } from "node:path";
 
 /** The agent's program is not on this computer: a turn on it ends `not_found`. */
@@ -62,49 +62,50 @@ export async function programOnPath(
 
 /**
  * What a look for a program on Windows reads of the files: this computer's (`THESE_FILES`), or a
- * test's made-up ones. Nothing here runs a file.
+ * test's made-up ones. Nothing here runs a file. Each read is waited for, never made on the
+ * engine's own thread, so a PATH folder on a share that doesn't answer holds up only that look.
  */
 export interface WindowsFiles {
   /** Whether a regular file is at `path`, links followed. */
-  readonly isFile: (path: string) => boolean;
+  readonly isFile: (path: string) => Promise<boolean>;
   /**
    * `path` as the file system resolves it, links and junctions followed and each name as on disk;
    * undefined when nothing is there.
    */
-  readonly real: (path: string) => string | undefined;
+  readonly real: (path: string) => Promise<string | undefined>;
   /** At most `length` bytes from the start of the file; undefined when it can't be read. */
-  readonly head: (path: string, length: number) => Uint8Array | undefined;
+  readonly head: (path: string, length: number) => Promise<Uint8Array | undefined>;
 }
 
 export const THESE_FILES: WindowsFiles = {
-  isFile: (path) => {
+  isFile: async (path) => {
     try {
-      return statSync(path).isFile();
+      return (await stat(path)).isFile();
     } catch {
       return false;
     }
   },
-  real: (path) => {
+  real: async (path) => {
     try {
-      return realpathSync.native(path);
+      return await realpath(path);
     } catch {
       return undefined;
     }
   },
-  head: (path, length) => {
+  head: async (path, length) => {
     try {
-      const file = openSync(path, "r");
+      const file = await open(path, "r");
       try {
         const bytes = Buffer.alloc(length);
         let got = 0;
         while (got < length) {
-          const read = readSync(file, bytes, got, length - got, got);
-          if (read === 0) break;
-          got += read;
+          const { bytesRead } = await file.read(bytes, got, length - got, null);
+          if (bytesRead === 0) break;
+          got += bytesRead;
         }
         return bytes.subarray(0, got);
       } finally {
-        closeSync(file);
+        await file.close();
       }
     } catch {
       return undefined;
@@ -131,7 +132,7 @@ export const windowsPathFolders = (env: Readonly<Record<string, string>>): strin
 /** A launcher is never read past this. */
 export const LAUNCHER_MAX_BYTES = 64 * 1024;
 
-/** The start of npm's launchers, as cmd-shim 8 (npm 11) writes them. */
+/** The start of npm's launchers, as cmd-shim 8 and 9 (npm 11 and 12) write them. */
 const NPM_START = [
   "@ECHO off",
   "GOTO start",
@@ -142,7 +143,10 @@ const NPM_START = [
   "SETLOCAL",
   "CALL :find_dp0",
 ];
-/** pnpm's lines that set `NODE_PATH` (@zkochan/cmd-shim); pnpm 11's global launcher has none. */
+/**
+ * pnpm's lines that set `NODE_PATH` (@zkochan/cmd-shim, and pnpm 12's own); pnpm 11's and 12's
+ * global launchers have none.
+ */
 const PNPM_NODE_PATH = [
   "@IF NOT DEFINED NODE_PATH (",
   '  @SET "NODE_PATH={value}"',
@@ -175,6 +179,7 @@ const LAUNCHERS: readonly {
 }[] = (
   [
     ["npm", "program", [...NPM_START, '"%dp0%\\{target}"   %*']],
+    // npm 11 (cmd-shim 8).
     [
       "npm",
       "script",
@@ -189,6 +194,22 @@ const LAUNCHERS: readonly {
         ")",
         "",
         'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\{target}" %*',
+      ],
+    ],
+    // npm 12 (cmd-shim 9.0.2), which sets PATHEXT on its last line instead.
+    [
+      "npm",
+      "script",
+      [
+        ...NPM_START,
+        "",
+        'IF EXIST "%dp0%\\node.exe" (',
+        '  SET "_prog=%dp0%\\node.exe"',
+        ") ELSE (",
+        '  SET "_prog=node"',
+        ")",
+        "",
+        'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & set PATHEXT=%PATHEXT:;.JS;=;% & "%_prog%"  "%dp0%\\{target}" %*',
       ],
     ],
     ["pnpm", "program", ["@SETLOCAL", '@"%~dp0\\{target}"   %*']],
@@ -251,8 +272,8 @@ const PE_HEADER_FURTHEST = 64 * 1024;
  * read, and nothing is run. A package whose install script didn't put its program in place holds
  * text there instead.
  */
-export function isProgramImage(path: string, files: WindowsFiles): boolean {
-  const bytes = files.head(path, PE_HEADER_FURTHEST + PE_START_BYTES);
+export async function isProgramImage(path: string, files: WindowsFiles): Promise<boolean> {
+  const bytes = await files.head(path, PE_HEADER_FURTHEST + PE_START_BYTES);
   if (bytes === undefined || bytes.length < DOS_HEADER_BYTES) return false;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
   if (view.getUint16(0, true) !== 0x5a4d) return false;
@@ -264,36 +285,44 @@ export function isProgramImage(path: string, files: WindowsFiles): boolean {
 
 /** The file an npm or pnpm launcher starts, and where it may lead (`launchedFile`). */
 export interface LaunchedFile {
-  /** The file, as the file system resolves it: inside `fence`. */
+  /** The file, as the file system resolves it: inside one of `fences`. */
   readonly real: string;
-  /** The folder the launcher may not lead out of, as the file system resolves it. */
-  readonly fence: string;
+  /** The folders the launcher may not lead out of, as the file system resolves them. */
+  readonly fences: readonly string[];
   /** Who wrote the launcher. */
   readonly by: "npm" | "pnpm";
 }
 
 /**
  * The file an npm or pnpm `launcher` of `kind` starts. The launcher starts it by a path below its
- * own folder, or, for pnpm 11's global launcher in its home's `bin`, by `..\global\…` in that home.
- * Where the file system resolves it, through any link or junction, the file is still inside that
- * folder. Undefined otherwise, or when nothing is there.
+ * own folder, or, for pnpm's global launcher in its home's `bin` (pnpm 11 and 12), by
+ * `..\global\…` in that home, where the file is in the home's `global` or `store`. Where the file
+ * system resolves it, through any link or junction, the file is still inside that folder, or those
+ * two. Undefined otherwise, or when nothing is there.
  */
-export function launchedFile(
+export async function launchedFile(
   launcher: string,
   kind: LauncherKind,
   files: WindowsFiles,
-): LaunchedFile | undefined {
-  const text = files.head(launcher, LAUNCHER_MAX_BYTES + 1);
+): Promise<LaunchedFile | undefined> {
+  const text = await files.head(launcher, LAUNCHER_MAX_BYTES + 1);
   if (text === undefined || text.length > LAUNCHER_MAX_BYTES) return undefined;
   const found = launcherTarget(Buffer.from(text).toString("utf8"), kind);
   if (found === undefined) return undefined;
   const folder = win32.dirname(launcher);
   const pnpmGlobal =
     /^\.\.\\global\\/iu.test(found.target) && win32.basename(folder).toLowerCase() === "bin";
-  const fence = files.real(pnpmGlobal ? win32.dirname(folder) : folder);
-  const real = files.real(win32.join(folder, found.target));
-  if (fence === undefined || real === undefined || !isInside(fence, real)) return undefined;
-  return files.isFile(real) ? { real, fence, by: found.by } : undefined;
+  const home = win32.dirname(folder);
+  const fences = (
+    await Promise.all(
+      (pnpmGlobal ? [win32.join(home, "global"), win32.join(home, "store")] : [folder]).map(
+        (fence) => files.real(fence),
+      ),
+    )
+  ).filter((fence) => fence !== undefined);
+  const real = await files.real(win32.join(folder, found.target));
+  if (real === undefined || !fences.some((fence) => isInside(fence, real))) return undefined;
+  return (await files.isFile(real)) ? { real, fences, by: found.by } : undefined;
 }
 
 /**
@@ -301,14 +330,14 @@ export function launchedFile(
  * of a package's program below `node_modules` (`["@anthropic-ai", "claude-code", "bin",
  * "claude.exe"]`), and starts as a Windows program does (`isProgramImage`). Undefined otherwise.
  */
-function launchedProgram(
+async function launchedProgram(
   launcher: string,
   program: readonly string[],
   files: WindowsFiles,
-): string | undefined {
-  const found = launchedFile(launcher, "program", files);
+): Promise<string | undefined> {
+  const found = await launchedFile(launcher, "program", files);
   if (found === undefined || !endsWith(found.real, ["node_modules", ...program])) return undefined;
-  return isProgramImage(found.real, files) ? found.real : undefined;
+  return (await isProgramImage(found.real, files)) ? found.real : undefined;
 }
 
 /**
@@ -318,17 +347,19 @@ function launchedProgram(
  * (`launchedProgram`). A launcher that leads nowhere it should is passed over for the next. Never a
  * folder relative to the current one, so never a bot's folder.
  */
-export function windowsProgramOnPath(
+export async function windowsProgramOnPath(
   name: string,
   program: readonly string[],
   env: Readonly<Record<string, string>>,
   files: WindowsFiles,
-): string | undefined {
+): Promise<string | undefined> {
   for (const folder of windowsPathFolders(env)) {
     const direct = win32.join(folder, `${name}.exe`);
-    if (files.isFile(direct)) return direct;
+    if (await files.isFile(direct)) return direct;
     const launcher = win32.join(folder, `${name}.cmd`);
-    const found = files.isFile(launcher) ? launchedProgram(launcher, program, files) : undefined;
+    const found = (await files.isFile(launcher))
+      ? await launchedProgram(launcher, program, files)
+      : undefined;
     if (found !== undefined) return found;
   }
   return undefined;

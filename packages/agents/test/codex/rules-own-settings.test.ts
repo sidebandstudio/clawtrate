@@ -36,7 +36,7 @@ describe("#4320: a bot on Codex with rules runs with the person's own Codex sett
   it.each(["shell", "web", "mcp__mail", "mcp__mail__send"])(
     "#4320: with the rule %s its folder is untrusted for the session, and no folder above it is searched",
     (pattern) => {
-      const { args } = codexLaunch({ ...base, rules: { deny: [pattern] } }, "codex");
+      const { args } = codexLaunch({ ...base, rules: { deny: [pattern] } }, { path: "codex" });
       expect(folderSettings(args)).toEqual(setAside("/bots/ada"));
       // The person's own hooks stay on.
       expect(args.join(" ")).not.toContain("hooks");
@@ -46,7 +46,7 @@ describe("#4320: a bot on Codex with rules runs with the person's own Codex sett
   it("#4320: with no rule its program holds, Codex decides about the folder as it does for the person", () => {
     for (const deny of [undefined, [], ["mcp__clawtrate"], ["mcp__clawtrate__send_gmail"]]) {
       const input = deny === undefined ? base : { ...base, rules: { deny } };
-      expect(folderSettings(codexLaunch(input, "codex").args)).toEqual([]);
+      expect(folderSettings(codexLaunch(input, { path: "codex" }).args)).toEqual([]);
     }
   });
 
@@ -56,7 +56,7 @@ describe("#4320: a bot on Codex with rules runs with the person's own Codex sett
     symlinkSync(join(root, 'a "real" folder'), join(root, "link"));
     const { args } = codexLaunch(
       { ...base, cwd: join(root, "link"), rules: { deny: ["web"] } },
-      "codex",
+      { path: "codex" },
     );
     expect(folderSettings(args)).toEqual(
       setAside(join(root, 'a "real" folder'), join(root, "link")),
