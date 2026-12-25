@@ -39,6 +39,7 @@
     - button "Close"
     - img "QR code for Clawtrate on TestFlight"
     - paragraph: Scan with your iPhone camera to open TestFlight.
+    - paragraph: First install TestFlight, Apple's app for early versions. Then Clawtrate.
     - text: Have the app now?
     - button "Show setup code"
   - heading "Sharing" [level=4]

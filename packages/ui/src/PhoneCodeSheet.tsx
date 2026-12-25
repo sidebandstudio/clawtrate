@@ -273,6 +273,7 @@ export function PhoneCodeSheet({
         <>
           <PhoneQr text={TESTFLIGHT} label={MACHINES_WORDS.downloadQr} />
           <p className="phone-sheet-line">{MACHINES_WORDS.scanDownload}</p>
+          <p className="phone-sheet-line">{MACHINES_WORDS.testFlightFirst}</p>
         </>
       )}
       {content === "code" && (
