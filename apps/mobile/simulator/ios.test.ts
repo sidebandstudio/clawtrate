@@ -8300,6 +8300,24 @@ describe("the iOS app", () => {
           still,
         ]);
         expect(keyboard(await layout()), "the keyboard as New bot opens").toEqual([]);
+        // On a 375-point iPhone SE, Name opens behind the pinned Next, and a tap on it lands on
+        // Next. Drag the form up, slowly so it doesn't coast, until Name is clear of the buttons.
+        for (let drag = 0; ; drag += 1) {
+          const at = await layout();
+          const [field] = at.get("new-bot-name") ?? [];
+          const [foot] = at.get("new-bot-foot") ?? [];
+          if (field && foot && field.y2 <= foot.y1) break;
+          if (!field || !foot || drag === 3)
+            throw new Error(
+              `Name stays behind New bot's buttons: ${whereAre(at, "new-bot-name", "new-bot-foot")}`,
+            );
+          // Past the overlap, room for the touch to travel before the form starts to scroll.
+          const from = foot.y1 - 8;
+          const to = from - (field.y2 - foot.y1) - 32;
+          await steps(`1837-name-clear-${drag + 1}`, [
+            { swipe: { start: `8,${from}`, end: `8,${to}`, duration: 1_500 } },
+          ]);
+        }
         await steps("1837-name", [
           tap({ id: "new-bot-name" }),
           // A fresh device's first keyboard shows its tip about sliding to type.
