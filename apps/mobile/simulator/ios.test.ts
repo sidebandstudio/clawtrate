@@ -6668,10 +6668,9 @@ describe("the iOS app", () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const { url, credential } = engine;
-      // First by name, so both lead the list whatever other bots the engine has.
       const names = ["Agrimony", "Alkanet"];
       onTestFinished(() => engineRemoveBots(url, credential, names));
-      const [agrimony, alkanet] = await engineBots(url, credential, names);
+      const ids = await engineBots(url, credential, names);
       const form = process.env.CLAWTRATE_IOS_FORM === "duo" ? "duo-folded" : "iphone";
       /** The boxes of two ids once the first is above the second. */
       const inOrder = (what: string, top: string, below: string) =>
@@ -6685,47 +6684,45 @@ describe("the iOS app", () => {
         );
       const middle = ({ x1, y1, x2, y2 }: { x1: number; y1: number; x2: number; y2: number }) =>
         `${Math.round((x1 + x2) / 2)}, ${Math.round((y1 + y2) / 2)}`;
+      const handle = (id: string) => `order-handle-${id}`;
       try {
         textSize("accessibility-extra-extra-extra-large");
         launch({ fresh: true, engine: true });
         await steps("1753-open", [
           waitFor({ id: "home" }, 120_000),
-          homeRow({ id: `bot-${alkanet}` }, LARGEST_TEXT_SCROLL_MS),
+          ...ids.map((id) => homeRow({ id: `bot-${id}` }, LARGEST_TEXT_SCROLL_MS)),
           scrollTo({ id: "home-sort" }, "UP", LARGEST_TEXT_SCROLL_MS),
           tap({ id: "home-sort" }),
           waitFor("Edit order", 20_000),
           tap("Edit order"),
-          waitFor({ id: `order-handle-${alkanet}` }, 20_000),
+          ...ids.map((id) => waitFor({ id: handle(id) }, 20_000)),
           still,
         ]);
-        const before = await inOrder(
-          "Edit order's handles",
-          `order-handle-${agrimony}`,
-          `order-handle-${alkanet}`,
-        );
-        const editor = (await layout()).get("order-editor")![0]!;
-        for (const handle of [before.top, before.below]) {
-          expect(handle.x1).toBeGreaterThanOrEqual(editor.x1);
-          expect(handle.x2).toBeLessThanOrEqual(editor.x2);
-          expect(handle.x2 - handle.x1).toBeGreaterThanOrEqual(TOUCH.roundButton - 1);
+        // The editor opens in Home's order: whichever bot it shows second is dragged above the other.
+        const shown = await layout();
+        const [upper, lower] = [...ids].sort(
+          (a, b) => shown.get(handle(a))![0]!.y1 - shown.get(handle(b))![0]!.y1,
+        ) as [string, string];
+        const before = await inOrder("Edit order's handles", handle(upper), handle(lower));
+        const editor = shown.get("order-editor")![0]!;
+        for (const box of [before.top, before.below]) {
+          expect(box.x1).toBeGreaterThanOrEqual(editor.x1);
+          expect(box.x2).toBeLessThanOrEqual(editor.x2);
+          expect(box.x2 - box.x1).toBeGreaterThanOrEqual(TOUCH.roundButton - 1);
         }
         await shoot(`1753-order-ax5-${form}`);
         await steps("1753-drag", [
           { swipe: { start: middle(before.below), end: middle(before.top), duration: 650 } },
           still,
         ]);
-        await inOrder(
-          "the handles after the drag",
-          `order-handle-${alkanet}`,
-          `order-handle-${agrimony}`,
-        );
+        await inOrder("the handles after the drag", handle(lower), handle(upper));
         await shoot(`1753-order-dragged-ax5-${form}`);
         await steps("1753-done", [
           tap({ id: "order-done" }),
           waitGone({ id: "order-editor" }, 20_000),
-          homeRow({ id: `bot-${agrimony}` }, LARGEST_TEXT_SCROLL_MS),
+          homeRow({ id: `bot-${upper}` }, LARGEST_TEXT_SCROLL_MS),
         ]);
-        await inOrder("Home's rows after Done", `bot-${alkanet}`, `bot-${agrimony}`);
+        await inOrder("Home's rows after Done", `bot-${lower}`, `bot-${upper}`);
         await shoot(`1753-home-after-ax5-${form}`);
       } finally {
         await reset(() => textSize("large"));
