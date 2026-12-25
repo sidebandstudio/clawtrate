@@ -10,6 +10,7 @@ import {
   type ChatServiceName,
   type MessageHit,
   type MessageSearch,
+  type SearchedTo,
   type PersonShown,
   type TaskNameOutcome,
 } from "@clawtrate/core";
@@ -169,14 +170,14 @@ export const TASK_LIST_COMMANDS = {
       Object.values(client.state.tasksByBot).flatMap((tasks) => tasks.map((task) => task.key)),
     );
     const excluded = new Set<string>();
-    let after: unknown = null;
+    let after: SearchedTo | null = command.after ?? null;
     for (let pages = 1; ; pages += 1) {
-      const { hits, next } = (await read({
+      const { hits, next, quick } = (await read({
         text: command.query,
         ...(command.botId === null ? {} : { botId: command.botId }),
         limit: MESSAGE_SEARCH_LIMIT - found.hits.length,
         ...(after === null ? {} : { after }),
-      })) as { hits: Hit[]; next: unknown };
+      })) as { hits: Hit[]; next: SearchedTo | null; quick?: true };
       for (const hit of hits) {
         const role = ROLES[hit.role];
         if (role === undefined) continue;
@@ -205,11 +206,14 @@ export const TASK_LIST_COMMANDS = {
       // Each read scans a bounded run of messages: read on, up to `SEARCH_PAGES` of them.
       if (found.hits.length >= MESSAGE_SEARCH_LIMIT || pages >= SEARCH_PAGES) {
         found.truncated = true;
+        // An engine from before stops its bots for long pages: it isn't asked for all of them.
+        if (command.readsOn && quick) found.searchedTo = next;
         break;
       }
       after = next;
     }
     found.archivedExcluded = excluded.size;
+    if (command.readsOn && excluded.size > 0) found.excluded = [...excluded];
     return found;
   },
 

@@ -60,6 +60,7 @@ import {
   againOf,
   type Again,
   EndedCard,
+  OtherWays,
   endedLineOf,
   OtherPhone,
   otherState,
@@ -557,6 +558,7 @@ function AwayCard({
           <CommandLine command={command} label="Copy command" />
         </div>
       )}
+      {failed?.others && <OtherWays others={failed.others} />}
       {again.join && <JoinWaiting join={again.join} computer={homeInside(machine)} />}
       {under && (
         <div className="settings-card-row other-actions">
@@ -983,7 +985,7 @@ export function MachinePage({
     announce,
     onGone,
   });
-  const unreached = machine.keyFound ? unreachedWords(connection) : null;
+  const unreached = machine.keyFound || machine.current ? unreachedWords(connection) : null;
   const keyed = unreached?.key ? unreached : null;
   const state = !machine.current ? (
     <AwayCard
@@ -1254,8 +1256,15 @@ function AgentsRow({ agents, onClose }: { agents: number; onClose: () => void })
   );
 }
 
-/** The line at the top of Machines once one is removed. */
-export type Removed = { line: string; lingerOffCommand: string | null };
+/**
+ * The line at the top of Machines once one is removed. `tailscaleOff`: what Tailscale may still
+ * serve for it there, and the commands that remove it.
+ */
+export type Removed = {
+  line: string;
+  lingerOffCommand: string | null;
+  tailscaleOff?: { line: string; commands: readonly string[] };
+};
 
 /** A removal whose answer never came: done, or not. */
 const UNCONFIRMED: MachineResult = { state: "unconfirmed" };
@@ -1264,6 +1273,26 @@ const UNCONFIRMED: MachineResult = { state: "unconfirmed" };
 const lingerOf = (result: MachineResult) => {
   const command = (result as { lingerOffCommand?: unknown }).lingerOffCommand;
   return typeof command === "string" ? command : null;
+};
+
+/** The commands a removal gave for what Tailscale may still serve, when they are the package's. */
+const tailscaleOf = (result: MachineResult) => {
+  const commands = (result as { tailscaleOffCommands?: unknown }).tailscaleOffCommands;
+  return Array.isArray(commands) && commands.every((each) => typeof each === "string")
+    ? (commands as string[])
+    : [];
+};
+
+/** The line once a computer added over SSH is removed, with what Tailscale may still serve. */
+export const removedSsh = (name: string, result: MachineResult): Removed => {
+  const commands = tailscaleOf(result);
+  const lingerOffCommand = lingerOf(result);
+  if (commands.length === 0) return { line: W.removedSsh(name), lingerOffCommand };
+  return {
+    line: W.removedSshTailscale(name),
+    lingerOffCommand,
+    tailscaleOff: { line: W.tailscaleOff(name, commands.length > 1), commands },
+  };
 };
 
 /**
@@ -1390,7 +1419,7 @@ export function RemoveSheet({
         if (unchanged(result)) return;
         if (result.state === "removed") {
           forgetComputer(engineId);
-          onRemoved({ line: W.removedSsh(name), lingerOffCommand: lingerOf(result) });
+          onRemoved(removedSsh(name, result));
         } else failedOn("remove", result);
       },
       () => {

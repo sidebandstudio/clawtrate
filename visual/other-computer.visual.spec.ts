@@ -144,6 +144,38 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }
     });
 
+    test("#5423: a code for the same Wi-Fi says macOS may ask, then what to check, with System Settings where macOS may be the cause", async ({
+      page,
+    }) => {
+      const host = encodeURIComponent("studio.local:4791");
+      const link = `clawtrate://pair?host=${host}&code=PICTURESONLYABCDEFGH&pin=${"A".repeat(43)}`;
+      const problems = [
+        [
+          "lan-away",
+          "Check that it's awake with Clawtrate open, and on the same Wi-Fi as this Mac.",
+        ],
+        ["lan-held-back", "Clawtrate may be switched off for your local network."],
+      ] as const;
+      for (const [other, reason] of problems) {
+        await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=${other}`);
+        await pasteSheet(page);
+        const sheet = page.getByTestId("other-computer");
+        await sheet.getByRole("textbox", { name: "Setup code" }).fill(link);
+        await expect(sheet.getByTestId("other-asks")).toHaveText(
+          "If this Mac asks to find devices on local networks, choose Allow.",
+        );
+        if (other === "lan-away")
+          await picture(page, `other-computer-lan-asks-dark-${size.name}.png`);
+        await sheet.getByRole("button", { name: "Connect", exact: true }).click();
+        await expect(sheet.getByRole("alert")).toContainText(reason);
+        await expect(sheet.getByTestId("other-asks")).toHaveCount(0);
+        await expect(sheet.getByRole("button", { name: "Open System Settings" })).toHaveCount(
+          other === "lan-held-back" ? 1 : 0,
+        );
+        await picture(page, `other-computer-${other}-dark-${size.name}.png`);
+      }
+    });
+
     test("#4364: a pasted code for a newer Clawtrate says to update", async ({ page }) => {
       await open(page);
       await pasteSheet(page);
@@ -386,27 +418,124 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `other-computer-loading-trying-dark-${size.name}.png`);
     });
 
-    test("F-150: the host stopped at once over SSH: the host to accept once, with Copy", async ({
+    test("#5423: once the host gave up on a computer on the same Wi-Fi: what to check, and System Settings where macOS may be the cause", async ({
+      page,
+    }) => {
+      const lost = (heldBack: boolean) => ({
+        status: "reconnecting" as const,
+        otherComputer: {
+          name: "studio",
+          host: "studio.local:4791",
+          current: true,
+          here: "this Mac",
+          lan: true as const,
+        },
+        wait: {
+          ...wait(70_000, 4),
+          gaveUp: { why: "unreachable" as const, ...(heldBack && { heldBack: true as const }) },
+        },
+      });
+      await open(page, lost(false), false);
+      const screen = page.getByTestId("other-screen");
+      await expect(screen.getByRole("status")).toHaveText(
+        "Can't reach studio.Check that it's awake with Clawtrate open, and on the same Wi-Fi as this Mac.",
+      );
+      await expect(screen.getByRole("button")).toHaveText(["Try again"]);
+      await open(page, lost(true), false);
+      await expect(screen.getByRole("status")).toContainText(
+        "Clawtrate may be switched off for your local network.",
+      );
+      await expect(screen.getByRole("button")).toHaveText(["Try again", "Open System Settings"]);
+      await picture(page, `other-computer-lan-cant-reach-dark-${size.name}.png`);
+      // The same on its page.
+      const settings = await computer(page);
+      await settings.locator('[data-machine="code"] .mh-open').click();
+      const card = settings.getByTestId("other-waiting");
+      await expect(card.getByRole("button", { name: "Open System Settings" })).toBeVisible();
+      await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
+      await picture(page, `other-computer-lan-page-dark-${size.name}.png`);
+      // And over a chat that is kept.
+      await open(page, lost(true));
+      const strip = page.getByTestId("status-strip");
+      await expect(strip).toContainText("Clawtrate may be switched off for your local network.");
+      await expect(strip.getByRole("button")).toHaveText(["Open System Settings", "Try again"]);
+      await picture(page, `other-computer-lan-strip-dark-${size.name}.png`);
+    });
+
+    test("F-150: over SSH, a computer whose key is gone from this Mac waits for the person's OK, with Connect", async ({
       page,
     }) => {
       await open(
         page,
         {
           status: "reconnecting",
-          // Over SSH the host is the name `ssh` takes, and the words say that one.
           otherComputer: { name: "studio", host: "studio", current: true, here: "this Mac" },
-          wait: { ...wait(2_000, 1), gaveUp: { why: "host-unknown", runOnce: "ssh studio" } },
+          wait: { ...wait(2_000, 1), gaveUp: { why: "host-unknown" } },
+          machine: {
+            kept: { name: "studio", current: true, revoked: false, removal: null },
+            list: [
+              {
+                id: "home-studio",
+                target: "studio",
+                name: "studio",
+                current: true,
+                revoked: false,
+                removal: null,
+              },
+            ],
+            run: null,
+          },
         },
         false,
       );
       const screen = page.getByTestId("other-screen");
-      await expect(screen.getByRole("heading")).toHaveText(
-        "studio isn't one of your known SSH hosts yet.",
+      await expect(screen.locator(".settings-card-title")).toHaveText(
+        "studio is waiting for your OK.",
       );
-      await expect(screen.locator(".command code")).toHaveText("ssh studio");
-      await expect(screen.getByRole("button", { name: "Copy command" })).toBeVisible();
-      await expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+      await expect(screen).toContainText(
+        "Press Connect to check that it's still the same computer.",
+      );
+      await expect(screen.getByRole("button")).toHaveText(["Connect"]);
       await picture(page, `other-computer-host-unknown-dark-${size.name}.png`);
+
+      // Connect tries it, and that run stops at its key: the window asks, with its own words.
+      const key = { type: "ssh-ed25519", fingerprint: `SHA256:${"mK4x7Qe".repeat(6)}w` };
+      await page.evaluate((key) => {
+        const { clawtrateFixture: host } = window as unknown as {
+          clawtrateFixture: {
+            invoke(command: { type: string; by?: string }): Promise<unknown>;
+            setState(change: (state: ClawtrateState) => ClawtrateState): void;
+          };
+        };
+        const invoke = host.invoke.bind(host);
+        host.invoke = async (command) => {
+          if (command.type !== "machineConnectAgain") return invoke(command);
+          const failed = { state: "host-unknown", key };
+          host.setState((state) => {
+            const machine = state.connection.machine!;
+            const list = machine.list!.map((each) => ({ ...each, failed }));
+            const run = {
+              ...{ name: "studio", step: "connect", status: "stopped" as const, by: command.by! },
+              ...{ again: true as const, results: { connect: failed } },
+            };
+            return {
+              ...state,
+              connection: { ...state.connection, machine: { ...machine, list, run } },
+            };
+          });
+          return { state: "started" };
+        };
+      }, key);
+      await screen.getByRole("button", { name: "Connect" }).click();
+      const dialog = page.getByTestId("trust-computer");
+      await expect(dialog.getByRole("heading")).toHaveText("Connect to studio again?");
+      await expect(dialog.getByRole("button")).toHaveText(["Cancel", "Connect"]);
+      await picture(page, `other-computer-trust-again-dark-${size.name}.png`);
+      // Cancelled, it still waits for the OK, said once.
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(screen.getByRole("button")).toHaveText(["Connect"]);
+      await expect(screen).not.toContainText("isn't connected yet");
     });
 
     test("F-150: when Try now cannot start a fresh connection, it says to remove and add it again", async ({

@@ -15,7 +15,8 @@ export type NativePreview = {
   open(id: string, name: string, base64: string, time: string | null): Promise<PreviewEnd>;
   cancel(id: string): Promise<void>;
   picturePixels(base64: string, mime: string): Promise<number>;
-  thumbnail(name: string, base64: string): Promise<string | null>;
+  thumbnail(id: string, name: string, base64: string): Promise<string | null>;
+  cancelThumbnail(id: string): Promise<void>;
 };
 
 export function createDocumentPreviews(native: NativePreview, newId: () => string) {
@@ -38,9 +39,16 @@ export function createDocumentPreviews(native: NativePreview, newId: () => strin
       }
     },
     picturePixels: (base64: string, mime: string) => native.picturePixels(base64, mime),
-    async thumbnail(name: string, bytes: Uint8Array): Promise<string | null> {
-      const png = await native.thumbnail(cleanFileName(name), toBase64(bytes));
-      return png ? `data:image/png;base64,${png}` : null;
+    async thumbnail(name: string, bytes: Uint8Array, viewer: Viewer): Promise<string | null> {
+      const id = newId();
+      const making = native.thumbnail(id, cleanFileName(name), toBase64(bytes));
+      const stop = viewer.whenGone(() => void native.cancelThumbnail(id).catch(() => {}));
+      try {
+        const png = await making;
+        return png ? `data:image/png;base64,${png}` : null;
+      } finally {
+        stop();
+      }
     },
   };
 }

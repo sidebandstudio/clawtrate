@@ -645,6 +645,8 @@ test("F-523: the Windows menu stays clear of the caption buttons at launch and a
 
 test("shows tasks needing attention as an overlay on its taskbar button, and clears it at zero", async () => {
   test.skip(!WINDOWS, "the macOS dock badge is not read from outside yet");
+  // Two phases, each with room for two of the slowest reads.
+  test.setTimeout(150_000);
   // The page reports the count through the bridge, as the renderer does for
   // waiting or unread tasks; the main process sets the overlay icon, whose description
   // Windows gives as the taskbar button's help text. The button is the one
@@ -669,7 +671,7 @@ test("shows tasks needing attention as an overlay on its taskbar button, and cle
     await setBadge(count);
     step.badgeCallReturned = true;
     await expect
-      .poll(() => taskbarOverlayDescription(APP_ID, step.reads), { timeout: 15_000 })
+      .poll(() => taskbarOverlayDescription(APP_ID, step.reads), { timeout: 45_000 })
       .toBe(expected);
   };
   try {

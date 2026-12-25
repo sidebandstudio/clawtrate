@@ -1578,7 +1578,12 @@ async function startInterface(): Promise<void> {
     // Another computer's setup link is a credential: only the app's own page uses one, only while
     // that page is still there, and only values come back.
     if (isOtherComputerCommand(command))
-      return answerOtherComputerCommand(command, engine, stillAppPage(event));
+      return answerOtherComputerCommand(
+        command,
+        engine,
+        stillAppPage(event),
+        process.platform === "darwin" ? (url) => shell.openExternal(url) : undefined,
+      );
     // A machine reached over SSH: what runs there runs only for the app's own page.
     if (isMachineCommand(command))
       return answerMachineCommand(command, engine, stillAppPage(event), (link) =>

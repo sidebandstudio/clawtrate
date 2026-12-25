@@ -4,7 +4,8 @@
 // whose `query` starts the program with these options:
 // - pathToClaudeCodeExecutable: always the person's own installed `claude`, never the program
 //   that ships inside the SDK's package (those are not even installed). An explicit path must be
-//   absolute: the program starts in the bot's folder, which the bot's agent can write.
+//   absolute: the program starts in the bot's folder, which the bot's agent can write. On Windows
+//   the path found is always a program, never npm's or pnpm's launcher (`findClaude`).
 // - cwd: the bot's folder, where Claude Code works.
 // - env: the environment the session was opened with, plus CLAUDE_CODE_STARTUP_FAILURE_RESULTS,
 //   which makes Claude Code report a failed start (such as a conversation to resume that is gone)
@@ -95,7 +96,14 @@ import type {
   ToolServer,
 } from "../adapter.ts";
 import { askPrompt } from "../ask.ts";
-import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
+import {
+  isProgram,
+  programOnPath,
+  ProgramNotFoundError,
+  THESE_FILES,
+  windowsProgramOnPath,
+  type WindowsFiles,
+} from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
 import { ENGINE_TICKET_ARGUMENT, TOOL_CALL_LIMIT_MS, TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { heldByEngine, SHELL_TOOLS } from "../rules.ts";
@@ -213,24 +221,33 @@ function claudeMode(mode: PermissionMode = "full-access"): ClaudeMode {
   throw new Error(`Claude Code does not offer the "${mode}" permission mode`);
 }
 
+/** Claude Code's npm package's program, below `node_modules`: its launchers start it directly. */
+const CLAUDE_NPM_PROGRAM: readonly string[] = ["@anthropic-ai", "claude-code", "bin", "claude.exe"];
+
 /**
  * The `claude` to start: the absolute path given, or else the first `claude` on the session's PATH
- * that is a file Claude Code could be started from. This is also the program `readClaudeStatus` asks.
+ * that is a file Claude Code could be started from. On Windows that is `claude.exe`, or the program
+ * in Claude Code's own package that npm's or pnpm's `claude.cmd` starts (`windowsProgramOnPath`),
+ * so the program is always started directly and never through a shell. This is also the program
+ * `readClaudeStatus` asks.
  */
 export async function findClaude(
   env: Readonly<Record<string, string>>,
   explicitPath?: string,
+  platform: NodeJS.Platform = process.platform,
+  files: WindowsFiles = THESE_FILES,
 ): Promise<string> {
   if (explicitPath !== undefined && !isAbsolute(explicitPath)) {
     throw new Error(`Claude Code's path must be absolute, not ${explicitPath}`);
   }
-  const name = process.platform === "win32" ? "claude.exe" : "claude";
   const found =
-    explicitPath === undefined
-      ? await programOnPath(name, env)
-      : (await isProgram(explicitPath))
+    explicitPath !== undefined
+      ? (await isProgram(explicitPath))
         ? explicitPath
-        : undefined;
+        : undefined
+      : platform === "win32"
+        ? windowsProgramOnPath("claude", CLAUDE_NPM_PROGRAM, env, files)
+        : await programOnPath("claude", env);
   if (found !== undefined) return found;
   throw new ProgramNotFoundError(
     explicitPath === undefined

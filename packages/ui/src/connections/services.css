@@ -82,7 +82,7 @@
   margin-top: 4px;
 }
 
-/* A channel only Slack can show, beside when it was linked, or under that where there is no room. */
+/* A channel only its service can show, beside its title, or under that where there is no room. */
 .cx-open {
   color: var(--text);
   font-size: var(--text-md);

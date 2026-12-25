@@ -412,6 +412,16 @@ export const backgroundShown = (
   ((engine.app === "on" && !otherComputer?.current) ||
     homes?.some((home) => home.current && home.thisMac) === true);
 
+/**
+ * The program as a command for the computer of the bots in use names it. By its name alone only on
+ * this Mac's background engine without the program's link: it is set up another way.
+ */
+export const programThere = (connection: ConnectionState, homes?: readonly BotHome[]): string => {
+  const { backgroundEngine: engine } = connection;
+  const linked = engine?.state === "open" && engine.launcher === true;
+  return linked || !backgroundShown(connection, homes) ? ENGINE_PROGRAM : "clawtrate-engine";
+};
+
 const NOTHING: NotYet = { google: false, folder: false, sharingOff: null, letIn: null };
 
 /**

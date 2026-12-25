@@ -114,12 +114,15 @@ export function createEngineUpdates(options: {
   /** The engine's version and start when the update went. */
   let from = "";
   let sentTo: string | null = null;
-  /** The start of the engine that welcomed this client last. */
+  /** The start and the version of the engine that welcomed this client last. */
   let startId: string | null = null;
+  let ran: string | null = null;
   let unwatch = (): void => {};
   let cancelTimer = (): void => {};
   /** The update's call was cut off with the connection: a welcome then says how it went. */
   let dropped = false;
+  /** Its wait to be back is over, and said so: one that comes back after all still says how it went. */
+  let late = false;
   /** What the engine's last shell said: its update, from this device or another, waits for bots. */
   let engineWaits = false;
 
@@ -138,7 +141,7 @@ export function createEngineUpdates(options: {
     unwatch();
     cancelTimer();
     unwatch = cancelTimer = () => {};
-    dropped = false;
+    dropped = late = false;
     return ++step;
   };
 
@@ -209,7 +212,7 @@ export function createEngineUpdates(options: {
           waited ? TURNS_WAIT_MS + RESTART_WAIT_MS : RESTART_WAIT_MS,
           () => {
             if (mine !== step) return;
-            nextStep();
+            late = true;
             set({ phase: "failed", reason: waited ? "not-connected" : "not-running", asked: true });
           },
         );
@@ -235,7 +238,10 @@ export function createEngineUpdates(options: {
       now = asked;
       const { connection } = store.get();
       if (connection.status !== "connected") {
+        // One cut off before may have gone through: the engine still says so once it is back.
+        const unheard = late;
         nextStep();
+        dropped = late = unheard;
         return set({ phase: "failed", reason: "not-connected", asked: true });
       }
       if (now) send();
@@ -248,13 +254,29 @@ export function createEngineUpdates(options: {
       set(undefined);
     },
     welcomed(id, version) {
+      const other = ran !== null && version !== ran;
       startId = id;
+      ran = version;
       engineWaits = false;
-      if (!dropped) return;
+      if (!dropped) {
+        // Updated another way since: how the last update ended is no longer so, nor what a check
+        // found. One that is done and running is said until it is put away.
+        const last = store.get().engineUpdate;
+        const ended =
+          last?.phase === "available" ||
+          last?.phase === "failed" ||
+          last?.phase === "rolled-back" ||
+          last?.phase === "current" ||
+          (last?.phase === "updated" && last.atNextStart === true);
+        if (other && ended) set(undefined);
+        return;
+      }
       // The same start: the drop was not its restart, and the update may still run there, which a
-      // second call joins. A new start says by its version whether the update took.
-      if (id === sentTo) return send();
+      // second call joins, unless its wait is over. A new start says by its version whether the
+      // update took.
+      if (id === sentTo && !late) return send();
       nextStep();
+      if (id === sentTo) return set(undefined);
       set(
         version !== from
           ? { phase: "updated", from, to: version }

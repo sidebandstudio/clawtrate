@@ -140,6 +140,9 @@ export function tooOldToAskLine(
   return `Clawtrate on ${computer} is too old to ask first about ${what}. Update it there, then choose it.`;
 }
 
+/** A computer, to whoever isn't told its name. */
+export const ANOTHER_COMPUTER = "another computer";
+
 /**
  * What the main chat of the bot `name` says once it has moved here from the computer `from`, where
  * that has a name: whether it asks before changes, whether it has rules, and how many of its

@@ -465,6 +465,28 @@ test.describe("A message sent straight to another bot", () => {
     await expect(card(page)).not.toHaveAttribute("open");
   });
 
+  test("#4324: a card folded just as Marlow goes on stays folded when Marlow asks again", async ({
+    page,
+  }) => {
+    await onOtto(page, "question");
+    await expect(card(page)).toHaveAttribute("open", "");
+    // The engine's change lands before the browser's toggle event for the fold, every time.
+    await page.evaluate(() => {
+      document.querySelector<HTMLElement>('[data-testid="handed-card"] > summary')!.click();
+      (window as unknown as Host).clawtrateFixture.setState((state: ClawtrateState) => ({
+        ...state,
+        tasksByBot: {
+          ...state.tasksByBot,
+          marlow: state.tasksByBot.marlow!.map(({ waitingFor: _, ...task }) => task),
+        },
+      }));
+    });
+    await expect(card(page)).toContainText("Working");
+    await marlowAsks(page, true);
+    await expect(card(page).locator(":scope > summary")).toContainText("Waiting for you");
+    await expect(card(page)).not.toHaveAttribute("open");
+  });
+
   test("#4324: a card that opens and folds above what the person reads leaves it in place", async ({
     page,
   }) => {

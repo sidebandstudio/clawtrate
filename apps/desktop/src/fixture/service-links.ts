@@ -3,8 +3,7 @@
 // engine would, one step at a time and with no service behind them. No workspace, server or
 // person here is real, and nothing goes anywhere.
 //   offered    both offered, nothing linked
-//   linked     Otto answers your Slack messages in Harbour Press; Pip answers in #rota on
-//              the Riverside Rowing server
+//   linked     Otto answers your Slack messages in Harbour Press; Pip answers in Discord's #rota
 //   others     as linked, and another Owner, Rae, has Quartermaster answering Rae's Slack messages
 //   use        as linked, with Otto let to use what it can use in Clawtrate
 //   nouse      as linked, with a bot on Codex in Slack, which can't be let to
@@ -35,6 +34,8 @@
 //   made       Otto linked to your Slack messages, before this window opened
 //   admin      offered, and Slack said before then that its admin has to approve the app first
 //   codex      offered, and every bot runs on Codex
+//   servers    as linked, and Pip answers your Discord messages, and Otto in another #rota, of
+//              another server
 //   answers    your own messages linked in Slack and Discord, where the engine lets a bot answer and
 //              nothing more, as an engine does today
 //   rooms      as answers, with a channel in each instead of Discord's messages, with no name given
@@ -90,6 +91,7 @@ const SCENES = [
   "made",
   "admin",
   "codex",
+  "servers",
   "answers",
   "rooms",
   "elsewhere",
@@ -125,7 +127,8 @@ const DISCORD: OwnLink = {
   id: "link-discord",
   service: "discord",
   workspaceId: "880000000000000001",
-  workspace: "Riverside Rowing",
+  // Discord sends no server's name.
+  workspace: null,
   placeId: "880000000000000002",
   place: "#rota",
   direct: false,
@@ -164,14 +167,13 @@ const ANSWERS: { slack: OwnLink; discord: OwnLink; desk: OwnLink; rota: OwnLink 
   discord: {
     ...DISCORD,
     workspaceId: "@me",
-    workspace: null,
     placeId: "880000000000000003",
     place: null,
     direct: true,
     use: "off",
   },
   desk: { ...DESK, place: null, offers: [], read: null },
-  rota: { ...DISCORD, workspace: null, place: null, audience: "shared" },
+  rota: { ...DISCORD, place: null, audience: "shared" },
 };
 /** Two channels Slack gave no name for, as while Read channel is off. */
 const UNNAMED: OwnLink[] = [
@@ -295,6 +297,23 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
       return { ...base, links: [SLACK, { ...DESK, read: "asking" }, DISCORD] };
     case "mention":
       return { ...base, links: [SLACK, DISCORD], linking: MENTIONED };
+    case "servers":
+      return {
+        ...base,
+        links: [
+          SLACK,
+          { ...ANSWERS.discord, id: "link-discord-direct", offers: ["use"] },
+          DISCORD,
+          {
+            ...DISCORD,
+            id: "link-discord-other",
+            workspaceId: "880000000000000011",
+            placeId: "880000000000000012",
+            botId: "otto",
+            linkedAt: LINKED_AT + 68 * 60_000,
+          },
+        ],
+      };
     case "answers":
       return { ...base, links: [ANSWERS.slack, ANSWERS.discord] };
     case "rooms":
@@ -498,7 +517,9 @@ export function servicesCommand(
           step: "linked",
           service: linking.service,
           linkId: made.id,
-          ...(linking.service === "slack" && linking.direct && { appId: "A0CLAWTRATE" }),
+          ...(linking.direct && {
+            appId: linking.service === "slack" ? "A0CLAWTRATE" : "900000000000000001",
+          }),
         },
       });
       return Promise.resolve();

@@ -11,9 +11,18 @@ import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { OpenTaskContext } from "../src/cards/context.tsx";
 import { HandedCard } from "../src/cards/HandedCard.tsx";
 import { CardScope } from "../src/cards/TranscriptCards.tsx";
-import { act, create, setUpRailWorld, type Instance, type Renderer } from "./rail-harness.ts";
+import {
+  act,
+  create,
+  setOpen,
+  setUpOpenWatch,
+  setUpRailWorld,
+  type Instance,
+  type Renderer,
+} from "./rail-harness.ts";
 
 setUpRailWorld();
+setUpOpenWatch();
 
 const BOTS = ["ada", "bo", "cy"].map((id) => ({
   id,
@@ -162,19 +171,22 @@ function chat(first: Asked = {}) {
     querySelector: () => line,
     contains: (node: unknown) => [line, answer, openIn].includes(node as never),
   };
+  const cy = { querySelector: () => null };
   const request = { contains: (node: unknown) => node === answer, closest: () => details };
   const onPage = (element: { type: unknown; props: Payload }) =>
     element.props.id === "card-handed-to-bo"
       ? details
-      : element.type === "div" && Object.keys(element.props).join() === "children"
-        ? request
-        : null;
+      : element.props.id === "card-handed-to-cy"
+        ? cy
+        : element.type === "div" && Object.keys(element.props).join() === "children"
+          ? request
+          : null;
   let tree!: Renderer;
   const card = (id: string): Instance =>
     tree.root.findAllByProps({ "data-testid": "handed-card" })[id === "bo" ? 0 : 1]!;
   const isOpen = (id = "bo") => card(id).props.open as boolean;
   const toggled = (id: string, open: boolean) =>
-    act(() => (card(id).props.onToggle as (event: unknown) => void)({ currentTarget: { open } }));
+    act(() => setOpen(id === "bo" ? details : cy, open));
   return {
     card,
     line,

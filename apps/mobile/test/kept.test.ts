@@ -10,7 +10,13 @@ import { createElement, useEffect } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it } from "vitest";
 import { createSecrets, generationOf } from "../src/host/secrets.ts";
-import { createCurrent, createDrawn, createKept, useCurrent } from "../src/presentation/kept.ts";
+import {
+  createCurrent,
+  createDrawn,
+  createKept,
+  createKeyedDrawn,
+  useCurrent,
+} from "../src/presentation/kept.ts";
 import { chatRows } from "../src/transcript.ts";
 import { run as newRun, said, stepText, task, toolStep } from "./fixtures/run-model.ts";
 
@@ -346,5 +352,30 @@ describe("#55: each transcript item's rows, kept while what they're read from is
     );
     expect(ended).toHaveLength(1);
     expect(ended[0]).toEqual([expect.stringMatching(/^a9/), answer]);
+  });
+});
+
+describe("#5524: createKeyedDrawn for lazy virtualized lists", () => {
+  it("#5524: keeps cached entries across partial draws and releases pruned or cleared keys", async () => {
+    const cache = createKeyedDrawn<{ id: string }>();
+    let draws = 0;
+    const rowA = { id: "a", text: "one" };
+    const rowB = { id: "b", text: "two" };
+    const madeA = cache.draw("a", rowA, [1], () => ({ id: `a:${++draws}` }));
+    const madeB = cache.draw("b", rowB, [1], () => ({ id: `b:${++draws}` }));
+    // Unchanged row returns the same element even when other keys are not drawn in the same pass.
+    expect(cache.draw("a", rowA, [1], () => ({ id: `a:${++draws}` }))).toBe(madeA);
+    expect(draws).toBe(2);
+
+    // Pruning drops removed keys while preserving active ones.
+    const refB = new WeakRef(madeB);
+    cache.keep(new Set(["a"]));
+    expect(cache.draw("a", rowA, [1], () => ({ id: `a:${++draws}` }))).toBe(madeA);
+    expect(draws).toBe(2);
+    expect(cache.draw("b", rowB, [1], () => ({ id: `b:${++draws}` }))).not.toBe(refB.deref());
+    expect(draws).toBe(3);
+
+    cache.clear();
+    expect(cache.draw("a", rowA, [1], () => ({ id: `a:${++draws}` }))).not.toBe(madeA);
   });
 });

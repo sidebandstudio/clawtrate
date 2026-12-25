@@ -134,6 +134,8 @@ function routed(boxes: Record<string, ReturnType<typeof boxTransport>>): Transpo
     run: (name, command, options) => of(name).run(name, command, options),
     resolve: (name, options) => of(name).resolve(name, options),
     known: (...args) => any.known(...args),
+    newKey: (name, host, options) => of(name).newKey(name, host, options),
+    keepKey: (...args) => any.keepKey(...args),
     forward: (name, port, options) => of(name).forward(name, port, options),
     settingsText: (options) => any.settingsText(options),
     peersText: (options) => any.peersText(options),

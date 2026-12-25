@@ -2020,7 +2020,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       held.carriedTo = undefined;
     }
     const id = event.agentSessionId;
-    if (id === undefined || held.ownFolder !== undefined) return;
+    if (held.ownFolder !== undefined) {
+      // Of what such a session says of itself, only the model is kept, with what its run used.
+      if (event.model !== undefined) held.ranModel = event.model;
+      return;
+    }
+    if (id === undefined) return;
     // A session of a folder no longer confirmed: what it says of itself is not kept, and so never
     // as the new folder's. Checked here, and kept with the folder in the same write, nothing between.
     if (held.home !== confirmedOn(held.subscription, held.home !== null)) return;
@@ -2192,8 +2197,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Kept as the turn ends, in that commit, whatever ends it.
     if (event.type === "usage") {
       const { type: _type, turnId: _turnId, ...said } = event;
-      // Each session that only answers is one of its own, whose conversation the record has no id of.
-      turn.usage.set(held.ownFolder ?? held.sessionId, { ...said, conversation: held.sessionId });
+      if (held.ownFolder === undefined)
+        turn.usage.set(held.sessionId, { ...said, conversation: held.sessionId });
+      // A session that only answers is opened for this turn: its conversation's total is the turn's.
+      else turn.usage.set(held.ownFolder, { ...said, of: "turn", conversation: null });
       return;
     }
     if (
