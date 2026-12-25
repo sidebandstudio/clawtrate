@@ -1,0 +1,30 @@
+name: Where the visual tests' time goes
+
+# A one-time look: some visual specs with traces on, and the time of each step added up.
+on:
+  push:
+    branches: ["ci-try/times-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        spec: [wallpaper-crossfade, scene-copies, scene-gallery, moving-wallpaper, scene-framing, legibility, cards]
+    env: { ELECTRON_SKIP_BINARY_DOWNLOAD: "1", CLAWTRATE_VISUAL_LIGHT: twinless }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 26 }
+      - run: pnpm install --filter . --filter '@clawtrate/desktop...' --filter '@clawtrate/brand...' --frozen-lockfile
+      - run: bash .github/scripts/install-browser.sh ""
+      - run: pnpm visual visual/${{ matrix.spec }}.visual.spec.ts --reporter=list --trace on --retries=0 --workers=4 || true
+      - run: python3 .github/trace-times.py test-results/visual > times.txt; cat times.txt
+      - uses: actions/upload-artifact@v7
+        with: { name: "times-${{ matrix.spec }}", path: times.txt, retention-days: 3 }
