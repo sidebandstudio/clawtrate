@@ -2,7 +2,7 @@
 // whose turn never started, sent again and the copy that never ran removed so the conversation
 // keeps one row. Each is a new `message.send` with the same words, links and files, the files named
 // by the ids the engine holds them under: nothing is read back or put again. One press sends once.
-import type { BridgeCommand, RunRawRead } from "@clawtrate/core";
+import { unsureSend, type BridgeCommand, type RunRawRead } from "@clawtrate/core";
 import type { Message } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
@@ -47,7 +47,7 @@ function once(
       return retried;
     },
     (error: unknown) => {
-      if (!(error instanceof OutcomeUnknownError)) held.delete(id);
+      if (!(error instanceof OutcomeUnknownError || unsureSend(error))) held.delete(id);
       throw error;
     },
   );

@@ -49,6 +49,19 @@ export class CameBack extends Error {
   }
 }
 
+/**
+ * A message that comes back to the composer after its connection ended, with why, in the words the
+ * person reads. `kind` when the task may hold it, or when the person took it back.
+ */
+export class GivenBack extends Error {
+  readonly kind: "send-unsure" | "send-taken-back" | undefined;
+  constructor(message: string, kind?: "send-unsure" | "send-taken-back") {
+    super(message);
+    this.name = "GivenBack";
+    this.kind = kind;
+  }
+}
+
 /** A message waiting here behind the ones before it, cancelled or taken back before it went. */
 export class Withdrawn extends Error {
   constructor() {
