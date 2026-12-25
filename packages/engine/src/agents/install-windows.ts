@@ -194,6 +194,10 @@ const PATH_CODE = [
   "function Add-Bin($to) {@{Text=$bin+$(if ($to.Text -ne '') {';'+$to.Text});Kind=$(if ($to.Kind) {$to.Kind} else {'ExpandString'})}}",
 ];
 
+/** The lock an install of `agent` holds. The person's id ends its name: every copy they run has it. */
+const lockName = (agent: keyof typeof WINDOWS_INSTALLERS): string =>
+  `'Global\\Clawtrate.install.${agent}.'`;
+
 /**
  * Puts Codex's folder on the person's PATH, unless it is there by the script's own measure. The
  * write comes last. Where anything before it fails, or the write itself, nothing was added: what was
@@ -220,10 +224,19 @@ const PATH_ADD = [
   `} catch {try {[IO.File]::Delete($kept)} catch {}; exit ${PATH_REFUSED}}`,
 ];
 
-/** `settlePathLaunch`'s code: what `PATH_ADD` kept against what is there now. */
+/**
+ * `settlePathLaunch`'s code: what `PATH_ADD` kept against what is there now. It holds the install's
+ * lock, so no other copy's install begins or runs meanwhile. One under way is waited for, for as long
+ * as the engine lets this run (`PATH_SETTLE_MS`), with nothing changed before.
+ */
 const PATH_SETTLE = [
   "$ErrorActionPreference='Stop'",
   "try {",
+  "$me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+  "for ($held=$false; !$held; ) {",
+  `$lock=[Threading.Mutex]::new($true,${lockName("codex")}+$me,[ref]$held)`,
+  "if (!$held) {$lock.Dispose(); [Threading.Thread]::Sleep(200)}",
+  "}",
   ...PATH_CODE,
   "$added,$kind,$text=[IO.File]::ReadAllText($env:CLAWTRATE_PATH_KEPT).Split([char[]]'|',3)",
   "$was=@{Text=$text;Kind=$kind}",
@@ -243,7 +256,7 @@ const PATH_SETTLE = [
   "if ($left.Remove($bin)) {Write-Path @{Text=$left -join ';';Kind=$now.Kind}}",
   "}",
   `exit ${PATH_CHANGED}`,
-  "} catch {exit 1}",
+  "} catch {exit 1} finally {if ($lock) {$lock.Dispose()}}",
 ].join("\n");
 
 /** The holder's code: fixed text with single quotes only, the same for every attempt of `agent`. */
@@ -292,7 +305,7 @@ export const holderCode = (agent: keyof typeof WINDOWS_INSTALLERS): string =>
     "$job=$k::CreateJobObjectW([IntPtr]::Zero,[IntPtr]::Zero)",
     `if ($job -eq [IntPtr]::Zero -or !$k::SetInformationJobObject($job,9,$limits,$size) -or !$k::AssignProcessToJobObject($job,$k::GetCurrentProcess())) {exit ${NOT_HELD}}`,
     "$held=$false",
-    `$lock=[Threading.Mutex]::new($true,'Global\\Clawtrate.install.${agent}.'+$me.User.Value,[ref]$held)`,
+    `$lock=[Threading.Mutex]::new($true,${lockName(agent)}+$me.User.Value,[ref]$held)`,
     `} catch {exit ${NOT_HELD}}`,
     `if (!$held) {exit ${LOCK_BUSY}}`,
     "$file=$env:CLAWTRATE_INSTALLER",

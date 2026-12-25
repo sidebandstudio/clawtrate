@@ -3541,6 +3541,11 @@ describe("an install on Windows", () => {
     expect(order).toEqual([...order].toSorted((a, b) => a - b));
     expect(order).not.toContain(-1);
     expect(right.args.at(-1)).toContain("$now=Read-Path\nif (");
+    // The step after it takes the very lock an install holds, before it reads anything.
+    const lock = /'Global\\Clawtrate\.install\.codex\.'/u;
+    expect(code).toMatch(lock);
+    expect(right.args.at(-1)!.search(lock)).toBeGreaterThan(-1);
+    expect(right.args.at(-1)!.search(lock)).toBeLessThan(right.args.at(-1)!.indexOf("ReadAllText"));
     // Put back only from what the holder wrote or exactly what the script would: every other text
     // or kind is an edit, also one that comes to the same folders.
     expect(right.args.at(-1)).toContain(

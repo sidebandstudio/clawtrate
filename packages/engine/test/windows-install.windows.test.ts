@@ -221,8 +221,14 @@ foreach ($file in ${given.flatMap(({ hives }) => hives.map(ps)).join(",")}) {
 const NOTHING_SET =
   "MachinePolicy=Undefined UserPolicy=Undefined Process=Undefined CurrentUser=Undefined LocalMachine=Undefined";
 
-/** How many locks of their own the holders took. */
+/** How many locks of the tests' own were taken. */
 let locks = 0;
+/** The engine's `code` with a lock of its own, `lock` once more or a new one. */
+const ownLock = (code: string, lock = ++locks) => {
+  const name = "Clawtrate.install.";
+  expect(code.split(name)).toHaveLength(2);
+  return { code: code.replace(name, `${name}${lock}.`), lock };
+};
 /**
  * The holder for `agent` started on `script`, its text or its very bytes, saved as an install
  * saves it. `extra` goes in its environment and `before` (`scopes`) runs first: stand-ins for the
@@ -244,7 +250,7 @@ async function holder(
     alone?: true;
     cold?: true;
   } = {},
-): Promise<{ child: SetUpChild; path: string }> {
+): Promise<{ child: SetUpChild; path: string; lock: number }> {
   const bytes = typeof script === "string" ? new TextEncoder().encode(script) : script;
   const path = await prepareAttempt(join(place.home, "installs"), agent, bytes, undefined, {
     name: WINDOWS_SCRIPT,
@@ -259,11 +265,8 @@ async function holder(
   let code = launch.args.at(-1)!;
   expect(code).toMatch(NO_ADMINISTRATOR);
   if (options.whole !== true && asAdministrator()) code = code.replace(NO_ADMINISTRATOR, "");
-  if (!options.alone) {
-    const lock = `Clawtrate.install.${agent}.`;
-    expect(code).toContain(lock);
-    code = code.replace(lock, `${lock}${++locks}.`);
-  }
+  let lock = 0;
+  if (!options.alone) ({ code, lock } = ownLock(code));
   if (options.before !== undefined) code = `${options.before}\n${code}`;
   if (!options.cold) code = `${MODULES}\n${code}`;
   const child = setUpStarter()({
@@ -272,7 +275,7 @@ async function holder(
     env: { ...launch.env, ...options.extra },
   });
   children.push(child);
-  return { child, path };
+  return { child, path, lock };
 }
 
 /**
@@ -653,6 +656,8 @@ $trusted=@(foreach ($at in 'CurrentUser','LocalMachine') {
         repairs?: true;
         /** Windows refuses the engine's write, just as the person adds the folder themselves. */
         denied?: true;
+        /** The install fails while another copy's holds the lock and puts the program there. */
+        busy?: true;
         /** The local application data's folder ends in a backslash. */
         slash?: true;
         /** Without the engine's two steps: the stand-in alone. */
@@ -676,6 +681,10 @@ $trusted=@(foreach ($at in 'CurrentUser','LocalMachine') {
         "not text": { was: ["5", "DWord"], does: program, ends: ["5", "DWord"], how: "81" },
         // Nothing was added, so the folder on it now is the person's, and stays.
         "can't be written": { was: [own, X], denied: true, ends: [`${bin};${own}`, X], how: "81" },
+        // The folder is the other's too by now, and Codex is in it: it stays.
+        "failed, another copy's runs": {
+          ...{ was: [own, X], busy: true, ends: [`${bin};${own}`, X], how: "0" },
+        },
         "none before": { was: ["", ""], does: program, ends: [bin, X], how: "0" },
         "none before, failed": { was: ["", ""], ends: ["", ""], how: "0" },
         "plain text": {
@@ -775,7 +784,10 @@ $trusted=@(foreach ($at in 'CurrentUser','LocalMachine') {
         write,
         `${write}\nif ($case.denied) {$store.SetValue('Path',$bin+';'+(Get-Raw),(Get-RawKind)); throw 'denied'}`,
       );
-      const settle = ended(settlePathLaunch(place.installer, at("path.txt")).args.at(-1)!);
+      const settle = ended(
+        ownLock(settlePathLaunch(place.installer, at("path.txt")).args.at(-1)!).code,
+      );
+      const lock = /'Global\\Clawtrate[^']*'/u.exec(settle)![0];
       writeFileSync(
         at("table.ps1.txt"),
         `
@@ -789,6 +801,7 @@ $store=$person.CreateSubKey('Environment')
 $store.SetValue('STAND_IN','yes')
 ${ONLY_STAND_IN}
 $local=$env:LOCALAPPDATA
+$me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $program=${ps(join(bin, "codex.exe"))}
 $file=${ps(at(WINDOWS_SCRIPT))}
 $env:CLAWTRATE_PATH_KEPT=${ps(at("path.txt"))}
@@ -812,10 +825,24 @@ ${CODEX_PATH}
     if ($case.does.replaces) {[Environment]::SetEnvironmentVariable('Path',$case.does.replaces,'User')}
     if ($case.does.program) {[IO.File]::WriteAllText($program,'')}
   }
+  # Another copy's install, in a thread of its own: it has the lock, and puts the program there late.
+  if ($case.busy) {
+    $has=[Threading.ManualResetEvent]::new($false)
+    $copy=[PowerShell]::Create().AddScript({param($name,$has,$program)
+      $lock=[Threading.Mutex]::new($true,$name)
+      [void]$has.Set()
+      [Threading.Thread]::Sleep(2000)
+      [IO.File]::WriteAllText($program,'')
+      $lock.Dispose()
+    }).AddArgument(${lock}+$me).AddArgument($has).AddArgument($program)
+    $runs=$copy.BeginInvoke()
+    if (!$has.WaitOne(60000)) {throw 'no other copy'}
+  }
   # As the engine does it: the second step only where the first kept what was there.
   if ([IO.File]::Exists($env:CLAWTRATE_PATH_KEPT)) {$how+=[string](& {
 ${settle}
   })}
+  if ($case.busy) {[void]$copy.EndInvoke($runs)}
   $how+'|'+(Get-RawKind)+'|'+(Get-Raw)
 }
 [IO.File]::WriteAllLines(${ps(at("ends.txt"))},[string[]]$all)
@@ -862,10 +889,12 @@ ${settle}
       await until(() => expect(existsSync(join(place.home, "stalled.txt"))).toBe(true));
       await first.child.end();
       /** Each hive's PATH and its kind, with `code` run on the first before they are read. */
-      const code = settlePathLaunch(
+      const settle = settlePathLaunch(
         place.installer,
         join(dirname(first.path), WINDOWS_PATH_KEPT),
       ).args.at(-1)!;
+      // The holder's lock, free again since that ended.
+      const { code } = ownLock(settle, first.lock);
       const file = join(place.home, "after.ps1.txt");
       writeFileSync(
         file,
