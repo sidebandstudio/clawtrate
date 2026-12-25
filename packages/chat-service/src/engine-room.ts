@@ -109,8 +109,8 @@ const KEEPS = {
 export const HOLD_MS = 2 * MINUTE;
 /** After this its person reads that it waits. */
 export const SAY_MS = 10_000;
-/** How many may wait of one link, of one person and in one room. */
-export const MAX_HELD = { link: 3, person: 5, room: 10 };
+/** How many may wait of one person and in one room. */
+export const MAX_HELD = { person: 5, room: 10 };
 /** How long an engine may be gone while something runs before its person reads that. */
 export const AWAY_MS = 2 * MINUTE;
 /** One that is there says so within this. */
@@ -134,6 +134,10 @@ interface Link {
   installationId: string;
   /** Its person lets the bot read its channel. The installation holds it too, and has to agree. */
   reads?: true;
+}
+/** A link that is over, until its installation knows. `held`: what waited there, by its ids. */
+interface Ending extends Link {
+  held?: Run[];
 }
 interface Request {
   service: ChatServiceName;
@@ -247,9 +251,14 @@ class Refused extends Error {
 
 /** What has no word of the engine's. */
 const UNHEARD = new Set<Delivered>(["away", "silent", "ended", "taken-back"]);
+/** A question with one of these doesn't run. */
+const WONT = new Set<Delivered>(["away", "silent", "full", "spent"]);
 const named = ({ eventId, linkId }: { eventId: string; linkId: string }) => `${linkId} ${eventId}`;
 const laneOf = ({ linkId, threadId }: { linkId: string; threadId: string }) =>
   `${linkId} ${threadId}`;
+/** Those whose sign stands where this one's does. A command has a place of its own. */
+const besides = (run: { linkId: string; threadId: string }) => (one: Run) =>
+  laneOf(one) === laneOf(run) && !one.alone;
 /** A new chat, typed or pressed for. In Slack the app's own name may come first. */
 const asksNew = (delivery: ChatDelivery): boolean =>
   delivery.kind === "press"
@@ -420,6 +429,8 @@ export class EngineRoom implements EnginePort {
         runs.push(...this.#off(one));
         one.close(CLOSED.replaced, "replaced");
       }
+    // `ready` names these as late, so they are given up before anything goes to this one.
+    this.#giveUp(this.#waiting().filter((one) => this.#isOver(one)));
     const stopped = kept.list<Stopped>("stop:");
     const stops = stopped.length > 0 && { stops: true as const };
     socket.state = { id: state.id, nonce: "", signed: true, at: this.#parts.now(), ...stops };
@@ -428,8 +439,6 @@ export class EngineRoom implements EnginePort {
     clearTimeout(this.#late.get(state.id));
     this.#late.delete(state.id);
     this.#tidy();
-    // `ready` names these as late.
-    this.#giveUp(this.#waiting().filter((one) => this.#isOver(one)));
     const ended = kept.list<{ why: ChatEnded }>("ended:");
     // It may have begun them, with its word lost on the connection before.
     const late = kept
@@ -610,8 +619,7 @@ export class EngineRoom implements EnginePort {
     const { eventId, linkId, senderId, threadId } = delivery;
     if (
       all.length >= MAX_HELD.room ||
-      all.filter((one) => one.senderId === senderId).length >= MAX_HELD.person ||
-      all.filter((one) => one.linkId === linkId).length >= MAX_HELD.link
+      all.filter((one) => one.senderId === senderId).length >= MAX_HELD.person
     )
       return false;
     const name = named(delivery);
@@ -624,7 +632,10 @@ export class EngineRoom implements EnginePort {
     if (!handed && this.#socket()) this.#pass(name);
     return true;
   }
-  /** The host lets a room rest that only waits for its alarm, and then its memory is gone. */
+  /**
+   * The host lets a room rest that only waits for its alarm, and then its memory is gone. A timer
+   * keeps it only from the compatibility date 2026-10-01 on (`wrangler.jsonc`).
+   */
   #stay(): void {
     const last = Math.max(...this.#waiting().map(({ at }) => at)) + HOLD_MS + CHAT_GOT_MS;
     this.#awake ??= setTimeout(
@@ -696,20 +707,20 @@ export class EngineRoom implements EnginePort {
     );
   }
   /** Each person reads that it won't run. */
-  #giveUp(runs: Run[]): Promise<void>[] {
-    if (runs.length === 0) return [];
+  #giveUp(runs: Run[]): void {
+    if (runs.length === 0) return;
     this.#keepWaiting(
       this.#waiting().filter((one) => !runs.some((run) => named(run) === named(one))),
     );
-    return runs.map((run) => this.#tell(this.#forget(run), "away"));
+    for (const run of runs) void this.#tell(this.#forget(run), "away");
   }
   /** Says what is due of them. False when nothing is. */
-  async #lookHeld(): Promise<boolean> {
+  #lookHeld(): boolean {
     const now = this.#parts.now();
     const waiting = this.#waiting();
     const over = waiting.filter((one) => this.#isOver(one));
     const say = waiting.filter((one) => !over.includes(one) && !one.told && one.at + SAY_MS <= now);
-    const gone = this.#giveUp(over);
+    this.#giveUp(over);
     // Written down first, so that it is said once whatever comes of it.
     if (say.length > 0)
       this.#keepWaiting(
@@ -719,7 +730,7 @@ export class EngineRoom implements EnginePort {
       );
     // Of one thread the newest alone: they share its line.
     const lines = new Map(say.map((run) => [run.alone ? named(run) : laneOf(run), run]));
-    await Promise.all([...gone, ...[...lines.values()].map((run) => this.#tellHeld(run))]);
+    for (const run of lines.values()) void this.#tellHeld(run);
     return over.length + say.length > 0;
   }
   #tellHeld(run: Run, now: Delivered = "held"): Promise<void> {
@@ -743,14 +754,14 @@ export class EngineRoom implements EnginePort {
     return told;
   }
   /** The line of one that is over took the sign of whatever else waits or runs in its thread. */
-  #signAgain({ linkId, threadId }: Run): void {
-    const there = (one: Run) => one.linkId === linkId && one.threadId === threadId && !one.alone;
+  #signAgain(run: Run): void {
+    const there = besides(run);
     const waits = this.#waiting().findLast(there);
     if (waits) return void this.#tellHeld(waits, waits.told ? "held" : "running");
     const runs = this.#runs().findLast(there);
     if (!runs) return;
     if (!runs.told) return void this.#tell(runs, "running");
-    const link = this.#host.kept.get<Link>(`link:${linkId}`);
+    const link = this.#host.kept.get<Link>(`link:${run.linkId}`);
     if (link)
       this.#host.background(
         this.#parts
@@ -826,6 +837,16 @@ export class EngineRoom implements EnginePort {
     // It may run there all the same, so its answer has to be known from any other.
     if (UNHEARD.has(result) && result !== "away" && (begins(delivery) || settles(delivery)))
       this.#tooLate(delivery);
+    // Its word would take the line of those that wait there. This room says both, that one last.
+    if (
+      WONT.has(result) &&
+      "text" in delivery &&
+      delivery.reply === undefined &&
+      this.#waiting().some(besides(delivery))
+    ) {
+      void this.#tell({ linkId, eventId: delivery.eventId, threadId, at }, result);
+      return "held";
+    }
     // The engine alone knows all that runs there, so it hears of the Stop first once it is back. One
     // that is there and said nothing has to come back too: until then nothing of it is taken.
     if (kind === "stop" && (result === "away" || result === "silent")) {
@@ -877,9 +898,10 @@ export class EngineRoom implements EnginePort {
       else if (same) return "running";
     }
     if (!this.#socket() && card === undefined) return "away";
-    if (this.#open.size >= MAX_OPEN_DELIVERIES) return "full";
+    if (!before && this.#open.size >= MAX_OPEN_DELIVERIES) return "full";
     // Its answer might not be posted any more. A stop and a press still go through.
-    if ("text" in delivery && this.#today().calls >= CALLS_A_DAY - CALLS_KEPT) return "spent";
+    if (!before && "text" in delivery && this.#today().calls >= CALLS_A_DAY - CALLS_KEPT)
+      return "spent";
     const name = `${linkId} ${eventId}`;
     // The engine can ask for no other.
     if ("files" in delivery) {
@@ -1146,14 +1168,17 @@ export class EngineRoom implements EnginePort {
   /** Tells the installation that a link is over, and keeps that in mind until it has it. */
   async #end(linkId: string): Promise<void> {
     const { kept } = this.#host;
-    const ending = kept.get<Link>(`ending:${linkId}`);
+    const ending = kept.get<Ending>(`ending:${linkId}`);
     if (!ending) return;
-    const theirs: HeldRun[] = [
-      ...this.#runs().filter((run) => run.linkId === linkId),
-      ...this.#letGo((one) => one.linkId === linkId, "ended"),
-    ];
-    const room = this.#parts.installation(ending.installationId);
-    const left = await room.end(this.#id, linkId, theirs);
+    const { held: before = [], installationId } = ending;
+    const gone = this.#letGo((one) => one.linkId === linkId, "ended");
+    // Kept until the installation has it: what stands there of them goes with the link.
+    if (gone.length > 0) {
+      const held = [...before, ...gone.map(({ reply: _, ...run }) => run)];
+      kept.put(`ending:${linkId}`, { ...ending, held } satisfies Ending);
+    }
+    const theirs = [...this.#runs().filter((run) => run.linkId === linkId), ...before, ...gone];
+    const left = await this.#parts.installation(installationId).end(this.#id, linkId, theirs);
     kept.delete(`ending:${linkId}`);
     this.#change((runs) => runs.filter((run) => run.linkId !== linkId));
     if (left) this.#left({ now: "revoking", service: "slack", workspaceId: left.revoking, linkId });
@@ -1709,8 +1734,9 @@ export class EngineRoom implements EnginePort {
 
   async wake(): Promise<void> {
     const { kept } = this.#host;
-    const [runs, held] = await Promise.all([this.#look(), this.#lookHeld()]);
-    const looked = runs || held;
+    // Not after what is told of them: a slow answer there would hold up all else that is due.
+    const held = this.#lookHeld();
+    const looked = (await this.#look()) || held;
     const now = this.#parts.now();
     // The rest has its own time.
     if (looked && (kept.get<number>("wake") ?? 0) > now) return this.#alarm();

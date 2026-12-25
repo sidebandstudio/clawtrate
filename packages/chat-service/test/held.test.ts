@@ -9,7 +9,7 @@ import {
 } from "@clawtrate/core";
 import { sign } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HOLD_MS, MAX_HELD, SAY_MS } from "../src/engine-room.ts";
+import { CALLS_A_DAY, HOLD_MS, MAX_HELD, MAX_OPEN_DELIVERIES, SAY_MS } from "../src/engine-room.ts";
 import { EngineRoom, type Kept, type Parts, type RoomSocket } from "../src/handler.ts";
 import type { Delivered, HeldRun, InstallationPort } from "../src/room.ts";
 import { engineKey } from "./stand-ins.ts";
@@ -21,7 +21,7 @@ const ORIGIN = "https://chat.example.com";
 const SECOND = 1_000;
 
 /** One room with its links. `kept` is what the store of an earlier one had. */
-function createRoom(kept = new Map<string, unknown>()) {
+function createRoom(kept = new Map<string, unknown>(), more: Partial<InstallationPort> = {}) {
   const own = engineKey();
   for (const linkId of ["link-1", "link-2", "link-3", "link-4"])
     kept.set(`link:${linkId}`, { installationId: "slack:T0" });
@@ -42,6 +42,7 @@ function createRoom(kept = new Map<string, unknown>()) {
     held: async (_: string, run: HeldRun, now: Delivered) => void told.push([run.eventId, now]),
     away: async () => {},
     send: async () => ({ outcome: "posted" }),
+    ...more,
   };
   const parts = {
     now: Date.now,
@@ -206,6 +207,80 @@ describe("a question whose computer can't be reached", () => {
     expect(frames).toContainEqual({ t: "late", linkId: "link-1", eventId: "e1" });
   });
 
+  it.each(["is over", "was forgotten"])(
+    "#5721: that %s as its engine signs in is named in the first word to that, and only then by itself",
+    async (why) => {
+      const first = createRoom();
+      const { cut } = await first.connects(() => null);
+      void first.room.deliver(question("e1"));
+      await first.passes(CHAT_GOT_MS);
+      cut();
+      if (why === "is over") await vi.advanceTimersByTimeAsync(HOLD_MS);
+      const { connects } = why === "is over" ? first : createRoom(first.kept);
+      const { frames } = await connects();
+      const late = { linkId: "link-1", eventId: "e1" };
+      expect(frames.slice(1)).toMatchObject([
+        { t: "ready", late: [late] },
+        { t: "late", ...late },
+      ]);
+    },
+  );
+
+  it.each(["the calls of its day are used up", "too many others are on their way"])(
+    "#5721: goes again to an engine that may have it, also when %s",
+    async (why) => {
+      const { connects, kept, passes, room, told } = createRoom();
+      const { cut } = await connects(() => null);
+      void room.deliver(question("e1"));
+      await passes(CHAT_GOT_MS);
+      if (why.includes("day"))
+        kept.set("today", { since: Date.now(), calls: CALLS_A_DAY, starts: 0, idle: 0 });
+      else
+        for (let i = 0; i < MAX_OPEN_DELIVERIES; i += 1)
+          void room.deliver(question(`o${i}`, { senderId: `U${i}`, sentAt: Date.now() + 1 }));
+      cut();
+      const { events } = await connects(({ eventId }) => (eventId === "e1" ? "duplicate" : null));
+      expect(events[0]).toBe("e1");
+      expect(told).toEqual([]);
+      expect(kept.has("held")).toBe(false);
+    },
+  );
+
+  it("#5721: holds up nothing else that is due while a slow answer keeps its line from standing there", async () => {
+    const told: string[] = [];
+    const { passes, room } = createRoom(undefined, {
+      held: (_, { eventId }) => {
+        told.push(eventId);
+        return new Promise(() => {});
+      },
+    });
+    await room.deliver(question("e1"));
+    await passes(5 * SECOND);
+    await room.deliver(question("e2", { threadId: "2" }));
+    await passes(SAY_MS);
+    expect(told).toEqual(["e1", "e2"]);
+  });
+
+  it("#5721: is told to its installation as its link ends, also when that couldn't be reached at first", async () => {
+    const ends: string[][] = [];
+    const { connects, kept, passes, room } = createRoom(undefined, {
+      end: async (_, _linkId, runs) => {
+        ends.push(runs.map(({ eventId }) => eventId));
+        if (ends.length === 1) throw new Error("away");
+        return null;
+      },
+    });
+    const { say } = await connects(() => null);
+    void room.deliver(question("e1"));
+    await passes(CHAT_GOT_MS);
+    await say({ t: "call", id: "c1", kind: "end", linkId: "link-1" });
+    expect(ends).toEqual([["e1"]]);
+    expect(JSON.stringify([...kept])).not.toContain("canary");
+    await passes(5 * HOLD_MS);
+    expect(ends).toEqual([["e1"], ["e1"]]);
+    expect(kept.has("ending:link-1")).toBe(false);
+  });
+
   it("#5721: goes after the one asked before it, and before one asked once the computer is back", async () => {
     const { connects, passes, room } = createRoom();
     await room.deliver(question("e1"));
@@ -324,21 +399,23 @@ describe("a question whose computer can't be reached", () => {
     expect((await connects()).events).not.toContain("e1");
   });
 
-  it("#5721: waits beside a few others of its link, of its person and in its room, and no more", async () => {
+  it("#5721: waits beside a few others of its person and in its room, and no more", async () => {
     const { room } = createRoom();
     const asks = async (linkId: string, senderId: string, count: number) => {
       const said: Delivered[] = [];
-      for (let i = 0; i < count; i += 1)
-        said.push(await room.deliver(question(`${linkId}-${senderId}-${i}`, { linkId, senderId })));
+      for (let i = 0; i < count; i += 1) {
+        const id = `${linkId}-${senderId}-${i}`;
+        said.push(await room.deliver(question(id, { linkId, senderId, threadId: id })));
+      }
       return said;
     };
-    const { link, person, room: all } = MAX_HELD;
-    expect(await asks("link-1", "U1", link + 1)).toEqual([...Array(link).fill("held"), "away"]);
-    const left = person - link;
-    expect(await asks("link-2", "U1", left + 1)).toEqual([...Array(left).fill("held"), "away"]);
-    // Two others, with room for one more in their own counts.
-    expect(await asks("link-3", "U2", link)).toEqual(Array(link).fill("held"));
-    const rest = all - person - link;
+    const { person, room: all } = MAX_HELD;
+    // One place can have them all.
+    expect(await asks("link-1", "U1", person)).toEqual(Array(person).fill("held"));
+    expect(await asks("link-2", "U1", 1)).toEqual(["away"]);
+    // Another one, with room for one more in their own count.
+    expect(await asks("link-3", "U2", person - 1)).toEqual(Array(person - 1).fill("held"));
+    const rest = all - 2 * person + 1;
     expect(await asks("link-4", "U3", rest + 1)).toEqual([...Array(rest).fill("held"), "away"]);
   });
 
@@ -361,7 +438,7 @@ describe("a question whose computer can't be reached", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("#5721: costs nothing more in the store for each time it is handed over", async () => {
+  it("#5721: without a file costs nothing more in the store for each time it is handed over", async () => {
     const { connects, passes, room, written } = createRoom();
     await room.deliver(question("e1"));
     await passes(SAY_MS);

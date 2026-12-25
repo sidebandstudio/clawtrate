@@ -90,6 +90,29 @@ describe("The listener and the service", () => {
     expect(server.gateway.texts(DIRECT)).toEqual([]);
   });
 
+  it("#5721: a deletion is taken at once, however slow Discord is to take the line away", async () => {
+    const engine = await server.engine();
+    await server.link(engine, "direct");
+    const listener = server.listen();
+    await server.ready(listener);
+    engine.socket.terminate();
+    await engine.closed;
+    const message = server.direct("never mind");
+    server.gateway.happen("MESSAGE_CREATE", message);
+    await soon(() => expect(server.world.waiting()).toHaveLength(1));
+    await soon(() => expect(server.gateway.texts(DIRECT)).toHaveLength(1));
+    await server.world.host.settled();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    // Until that ends Discord gives no answer.
+    server.gateway.next.push(promise);
+    server.gateway.happen("MESSAGE_DELETE", { id: message.id, channel_id: DIRECT });
+    await soon(() => expect(server.world.waiting()).toEqual([]));
+    await soon(() => expect(listener.health()).toContain("waiting=0"));
+    resolve();
+    await server.world.host.settled();
+    expect(server.gateway.texts(DIRECT)).toEqual([]);
+  });
+
   it("#5721: the service hears of a deletion by ids alone, and only of a message the app was sent", async () => {
     const engine = await server.engine();
     await server.link(engine, "direct");

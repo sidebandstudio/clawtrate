@@ -802,6 +802,112 @@ export function talks(way: Way): void {
         expect(person.sees()).toEqual(restarted.own);
         expect(ends.given).toHaveLength(1);
       });
+
+      it.each(["a yes", "Start"])(
+        "#5721: is said to wait for its person when its engine had it, waits for %s and is back",
+        async (what) => {
+          const { ends, person, sees } = await begins();
+          ends.answer = () => ASKS;
+          await ends.link(person, "own");
+          if (what === "Start") {
+            ends.engine.clock.advance(11 * MINUTE);
+            await ends.engine.waiting();
+            await soon(() => expect(ends.engine.links()?.reachable).toBe(true));
+          }
+          ends.sticks("out");
+          await person.types("Is the light on?");
+          await soon(async () =>
+            what === "Start"
+              ? expect(await ends.engine.waiting()).toMatchObject([{ stands: "start" }])
+              : expect((await chatOf(ends)).requests).toMatchObject([{ status: "open" }]),
+          );
+          await ends.waits(1);
+          expect(person.sees()).toEqual(working.own);
+          await ends.blinks();
+          await ends.waits(0);
+          const waits = [own("Maple is waiting for you in Clawtrate. [Open Clawtrate]")];
+          await sees(waits);
+          await ends.passes(1_000);
+          expect(person.sees()).toEqual(waits);
+        },
+      );
+
+      it.each(["is back", "started again"])(
+        "#5721: says once that a new chat began when its engine had that and %s",
+        async (what) => {
+          const { ends, person, sees } = await begins();
+          await ends.link(person, "own");
+          ends.sticks("out");
+          await person.types("new chat");
+          await ends.waits(1);
+          if (what === "is back") await ends.blinks();
+          else {
+            const home = await ends.cutOff();
+            ends.unsticks();
+            await ends.start(home);
+          }
+          await ends.waits(0);
+          const says = [own("New chat. What should Maple do?")];
+          await sees(says);
+          await ends.passes(5 * MINUTE);
+          await ends.quiet();
+          expect(person.sees()).toEqual(says);
+          expect(ends.given).toEqual([]);
+        },
+      );
+
+      it.each([
+        ["is answered", "real work was turned on"],
+        ["is said to have stopped", "another bot was chosen"],
+      ])("#5721: %s when its engine had it before %s there", async (comes, what) => {
+        const { ends, person, sees } = await begins();
+        const release = ends.holds(ANSWER);
+        const linkId = await ends.link(person, "own");
+        ends.sticks("out");
+        await person.types("Is the light on?");
+        await soon(() => expect(ends.given).toHaveLength(1));
+        await ends.waits(1);
+        if (what === "another bot was chosen")
+          await ends.engine.call("bot", { linkId, was: "maple", botId: "cedar" });
+        else await ends.engine.call("use", { linkId, on: true });
+        await ends.blinks();
+        await ends.waits(0);
+        const says = comes === "is answered" ? [own(ANSWER)] : changed.own;
+        if (comes === "is answered") expect(person.sees()).toEqual(working.own);
+        release();
+        await sees(says);
+        await ends.quiet();
+        expect(person.sees()).toEqual(says);
+        expect(ends.given).toHaveLength(1);
+      });
+
+      it.each([
+        ["is gone", "own"],
+        ["is gone", "channel"],
+        ["says nothing", "own"],
+      ] as const)(
+        "#5721: leaves the line of those that wait there standing when one more can't wait, as its computer %s (%s)",
+        async (how, where) => {
+          const { ends, person } = await begins();
+          await ends.link(person, where);
+          ends.world.still();
+          if (how === "is gone") await ends.offline();
+          else ends.sticks("out");
+          const thread = await person.types("The first?", where);
+          for (let i = 1; i < 5; i += 1) await person.types("One more?", where, { thread });
+          await ends.waits(5);
+          await ends.passes(20_000);
+          const theirs = person.sees(where);
+          expect(theirs).toEqual(expect.arrayContaining(held[where]));
+          await person.types("Too many?", where, { thread });
+          await soon(() => expect(person.sees(where)).toContain(wont[where]));
+          await ends.world.host.settled();
+          expect(person.sees(where).toSorted()).toEqual(
+            [...theirs, wont[where], ...heldStays[where]].toSorted(),
+          );
+          await ends.waits(5);
+        },
+      );
     });
 
     describe("a question whose person read that it won't run", () => {
