@@ -44,7 +44,18 @@ describe("Settings › Updates, Your computers", () => {
       "Ready at next restart",
     );
     expect(words({ phase: "rolled-back", version: "0.0.9" })).toBe("Couldn't update");
-    expect(words({ phase: "failed", reason: "no-feed" })).toBe("Couldn't update");
+    expect(words({ phase: "failed", reason: "no-feed", asked: true })).toBe("Couldn't update");
+  });
+
+  it("#5519: a check nobody asked for that couldn't look says Couldn't check, not that an update failed", () => {
+    expect(engineState(at({ phase: "failed", reason: "no-feed" }), true, false)).toEqual({
+      words: "Couldn't check",
+      tone: "warn",
+    });
+    expect(words({ phase: "failed", reason: "not-supported" })).toBe("Couldn't check");
+    expect(words({ phase: "failed", reason: "not-supported", asked: true })).toBe(
+      "Couldn't update",
+    );
   });
 
   it("#4658: a check the engine never answered is not a failed update", () => {

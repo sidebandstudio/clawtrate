@@ -33,6 +33,8 @@ export const UPDATES_PAGE_WORDS = {
   restarting: "Restarting",
   ready: "Ready at next restart",
   failed: "Couldn't update",
+  /** As this app's own failed check says it. */
+  checkFailed: "Couldn't check",
   available: "Update available",
   behind: "Older than this app",
   current: "Up to date",
@@ -77,8 +79,9 @@ export function engineState(
     case "rolled-back":
       return { words: W.failed, tone: "danger" };
     case "failed":
-      if (update.asked === true || !NO_ANSWER.includes(update.reason))
-        return { words: W.failed, tone: "danger" };
+      if (update.asked === true) return { words: W.failed, tone: "danger" };
+      // A check nobody asked for changed nothing: it couldn't look, as the card under the row says.
+      if (!NO_ANSWER.includes(update.reason)) return { words: W.checkFailed, tone: "warn" };
   }
   if (state.connection.status !== "connected")
     return unreached ? { words: W.unreachable, tone: "off" } : null;
