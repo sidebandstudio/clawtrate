@@ -369,6 +369,8 @@ const ALLOWED: Record<string, string> = {
     "static, the arguments of one engine command, never added to",
   "apps/desktop/src/host/engine-program.ts:ENGINE_LINES.update":
     "static, the arguments of one engine command, never added to",
+  "apps/desktop/src/host/engine-program.ts:ENGINE_LINES.back":
+    "static, the arguments of one engine command, never added to",
   "apps/desktop/src/host/engine-program.ts:SHELL_NAMES":
     "static, the four names read from a login shell",
   "apps/desktop/src/host/engine-runtime.ts:HOST_ONLY":
@@ -440,6 +442,8 @@ const ALLOWED: Record<string, string> = {
     "one write's pending views, one per pairing, dropped once written",
   "apps/desktop/src/host/this-mac.ts:UPDATES_OVER":
     "static, the five engine states an update shows over",
+  "apps/desktop/src/host/this-mac.ts:NOT_LATER":
+    "static, the two reasons that end once some time has passed",
   "apps/desktop/src/host/this-mac.ts:CONNECTS": "static, the seven offers Connect is pressed on",
   "apps/desktop/src/host/this-mac.ts:openThisMac>replaced":
     "one per session of this Mac's engine that a new one replaced in the list this launch",
