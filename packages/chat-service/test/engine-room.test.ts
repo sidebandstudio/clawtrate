@@ -321,6 +321,35 @@ describe("an engine of an older version", () => {
     expect(told).toHaveLength(1);
   });
 
+  it("#5859: takes the place of the connection it had, and ends what that one gave no word of", async () => {
+    vi.useFakeTimers();
+    const { comes, room, signed } = old([link]);
+    const before = signed();
+    const results: string[] = [];
+    void room.deliver(asks("e1")).then((result) => results.push(result));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(before.frames).toMatchObject([{ t: "event", eventId: "e1" }]);
+    await comes();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(before.closed).toEqual([CLOSED.replaced]);
+    expect(results).toEqual(["outdated"]);
+  });
+
+  it("#5859: ends a press that waits for the computer at once", async () => {
+    vi.useFakeTimers();
+    const { comes, room } = old([link]);
+    const results: string[] = [];
+    const press = { kind: "press", press: "post", card: "card-1" };
+    void room.deliver(asks("e1", press)).then((result) => results.push(result));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(results).toEqual([]);
+    await comes();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(results).toEqual(["outdated"]);
+    await vi.advanceTimersByTimeAsync(CHAT_PRESS_MS);
+    expect(results).toHaveLength(1);
+  });
+
   it("#5859: is forgotten with its last link", async () => {
     const { comes, room, values } = old([link], { end: async () => null });
     await comes();
