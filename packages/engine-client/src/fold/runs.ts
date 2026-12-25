@@ -13,6 +13,7 @@ import {
 } from "@clawtrate/core";
 import {
   recoveryOf,
+  FREE_MODELS_CHOICE,
   RULES_CHOICE,
   type AgentRequest,
   type T3Call,
@@ -414,6 +415,9 @@ export function runOf(
             kind: turn.failureKind,
             ...(turn.failureKind === "usage-limit" && turn.resetsAt !== null
               ? { resetsAt: turn.resetsAt }
+              : {}),
+            ...(turn.failureKind === "usage-limit" && turn.failureChoice === FREE_MODELS_CHOICE
+              ? { free: true as const }
               : {}),
             // Where its program was missing, signed out or refused the model, when that was another
             // computer.

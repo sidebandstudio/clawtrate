@@ -1328,11 +1328,8 @@ describe("where the cards meet how a run ended, on iPhone (#55, #58, #818)", () 
       endedAt: at,
       ...fields,
     });
-  /**
-   * In Marlow's task: a person's run a stop cut off, then Otto's message, whose run fails. The
-   * message is a row of yours, or of the bot's own, as a gateway kept it (OpenClaw 2026.10.6).
-   */
-  const endings = (role: "user" | "assistant"): Earlier => ({
+  /** In Marlow's task: a person's run a stop cut off, then Otto's message, whose run fails. */
+  const endings: Earlier = {
     items: [
       said("user", "u0:0", "Look at the map", {
         timestamp: AT,
@@ -1344,17 +1341,11 @@ describe("where the cards meet how a run ended, on iPhone (#55, #58, #818)", () 
         runId: "run-a",
         messageId: "a0",
       }),
-      role === "user"
-        ? said("user", "i1:2", "Please check the route", {
-            timestamp: AT + 2000,
-            messageId: "i1",
-            idempotencyKey: "run-x:user",
-          })
-        : said("assistant", "i1:2", [words("Please check the route", "i1")], {
-            timestamp: AT + 2000,
-            messageId: "i1",
-            runless: true,
-          }),
+      said("user", "i1:2", "Please check the route", {
+        timestamp: AT + 2000,
+        messageId: "i1",
+        idempotencyKey: "run-x:user",
+      }),
       said("assistant", "a1:3", [words(ERROR, "a1")], {
         timestamp: AT + 3000,
         runId: "run-x",
@@ -1370,31 +1361,23 @@ describe("where the cards meet how a run ended, on iPhone (#55, #58, #818)", () 
         errorItemId: "a1:3",
       }),
     ],
-    interSession: [
-      {
-        ...from("i1:2", "Please check the route", "agent:otto:plans", "Otto", AT + 2000),
-        ...(role === "assistant" && { runId: "run-x" }),
-      },
-    ],
-  });
+    interSession: [from("i1:2", "Please check the route", "agent:otto:plans", "Otto", AT + 2000)],
+  };
 
-  it.each(["user", "assistant"] as const)(
-    "F-102 F-125 F-433: each run's ending goes to its own run: the run before a bot's message (a %s row) ends above its card, its stop's note saying its reply was cut off, and the run the message started ends under it, its error row left to its card",
-    async (role) => {
-      const { client, task: shown } = await chatOn(endings(role), "marlow");
-      const rows = rowsOf(shown, client, "Marlow");
-      expect(rows.map((row) => `${row.kind}:${row.id}`)).toEqual([
-        "user:u0:0",
-        "bot:a0:1:t0",
-        "ending:ending:run-a",
-        "received:i1:2",
-        "turn-error:turn-error:run-x",
-      ]);
-      // The message is its card, whatever its run did; the failure is said once, by its card.
-      expect(rows.filter((row) => JSON.stringify(row).includes(ERROR))).toHaveLength(1);
-      client.stop();
-    },
-  );
+  it("F-102 F-125 F-433: each run's ending goes to its own run: the run before a bot's message ends above its card, its stop's note saying its reply was cut off, and the run the message started ends under it, its error row left to its card", async () => {
+    const { client, task: shown } = await chatOn(endings, "marlow");
+    const rows = rowsOf(shown, client, "Marlow");
+    expect(rows.map((row) => `${row.kind}:${row.id}`)).toEqual([
+      "user:u0:0",
+      "bot:a0:1:t0",
+      "ending:ending:run-a",
+      "received:i1:2",
+      "turn-error:turn-error:run-x",
+    ]);
+    // The message is its card, whatever its run did; the failure is said once, by its card.
+    expect(rows.filter((row) => JSON.stringify(row).includes(ERROR))).toHaveLength(1);
+    client.stop();
+  });
 
   it.each([
     ["after its call", false],

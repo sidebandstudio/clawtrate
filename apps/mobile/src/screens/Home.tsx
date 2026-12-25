@@ -572,7 +572,7 @@ function WorkItem({
   const preview = redactExcerpt(row.draft ?? row.preview);
   const call = row.call === undefined ? null : redactExcerpt(row.call);
   const titleText = (
-    <Txt
+    <Name
       weight={row.settled ? "regular" : "strong"}
       color={row.settled ? "text-muted" : "text"}
       size={S["text-base"]}
@@ -580,7 +580,7 @@ function WorkItem({
       style={{ flexShrink: 1 }}
     >
       {title}
-    </Txt>
+    </Name>
   );
   const status = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
@@ -665,9 +665,9 @@ function WorkItem({
               titleText
             )}
             {name && (
-              <Txt size={S["text-sm"]} color="text-muted" numberOfLines={stack ? undefined : 1}>
+              <Name size={S["text-sm"]} color="text-muted" numberOfLines={stack ? undefined : 1}>
                 {name}
-              </Txt>
+              </Name>
             )}
             {!stack && <View style={{ marginLeft: "auto" }}>{status}</View>}
           </View>
@@ -1177,7 +1177,8 @@ function HomeInner({
       )}
     </>
   );
-  const { dot, label: status } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
+  const link = gatewayState(state.connection);
+  const { dot, label: status } = GATEWAY_APPEARANCE[link];
   const settingsDot = dotColor(c, settingsDotTone(state));
   const heading = machine && (
     <View
@@ -1198,13 +1199,16 @@ function HomeInner({
       >
         {machine}
       </Txt>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
+      {/* Alone on its line at large text, the words wrap rather than run off the screen. */}
+      <View
+        style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"], flexShrink: 1 }}
+      >
         <Dot tone={dot === "disconnected" ? "off" : dot} />
-        <Txt size={S["text-sm"]} color="text-muted">
+        <Txt size={S["text-sm"]} color="text-muted" style={{ flexShrink: 1 }}>
           {status}
         </Txt>
       </View>
-      {(dot === "error" || dot === "disconnected") && (
+      {(link === "trying" || dot === "error" || dot === "disconnected") && (
         <Button
           small
           label="Reconnect"

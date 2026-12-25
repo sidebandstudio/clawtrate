@@ -75,6 +75,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.update": "manage",
   "checkin.enable": "manage",
   "checkin.disable": "manage",
+  "checkin.keep": "manage",
   "checkin.remove": "manage",
   "checkin.restore": "manage",
   "checkin.line.undo": "manage",
@@ -149,6 +150,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.runs": "read",
   "checkin.runs.old": "read",
   "checkins.runs": "read",
+  "checkins.unread": "read",
   // How many runs started since a time, by bot, routine and source: counts, never a share.
   "work.counts": "read",
   // What runs used by hour or day, by bot, subscription and model: as their programs reported it.

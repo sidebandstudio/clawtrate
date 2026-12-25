@@ -162,3 +162,31 @@ test.describe("one pane", () => {
     await expect(page.getByTestId("bot-list")).toBeHidden();
   });
 });
+
+test.describe("1440, a held key", () => {
+  test.use(
+    contextFor(
+      SIZES.find(({ name }) => name === "1440")!,
+      "dark",
+    ),
+  );
+
+  test("#5578: one long Enter on Duplicate… opens the dialog and makes no copy, and a new Enter makes one", async ({
+    page,
+  }) => {
+    await openFixture(page, `${PIP}&access=admin`, "dark");
+    await onEngine(page);
+    await page.getByRole("button", { name: "Duplicate…" }).focus();
+    await page.keyboard.down("Enter");
+    const field = page.getByTestId("copy-name");
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("Pip copy");
+    for (let repeat = 0; repeat < 3; repeat++) await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await settle(page);
+    expect(await sentCopies(page)).toEqual([]);
+    await expect(field).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => sentCopies(page)).toHaveLength(1);
+  });
+});

@@ -240,10 +240,12 @@ export const WINDOWS_PATHS = [
   "test/windows.test.ts",
   "test/packaged-overlay-diagnostics.test.ts",
   "packages/agents/test/windows-attachments.test.ts",
+  "packages/agents/test/windows-installs.ts",
   "packages/engine/test/windows-attachments.test.ts",
   "packages/engine/test/tunnel-windows.test.ts",
   "packages/engine/test/tailscale-stand-in.ts",
   "packages/engine-client/test/engine.ts",
+  "test/says-where.ts",
   "packages/engine/test/files.test.ts",
   "packages/engine/test/held-start.test.ts",
   "packages/engine/test/held-start-kill.ts",
@@ -549,7 +551,9 @@ const jobInputs = (globs: readonly string[]) => {
 
 const inMacos = jobInputs(MACOS_PATHS);
 const inMacPackage = jobInputs(MACOS_PACKAGE_PATHS);
-const inWindows = jobInputs(WINDOWS_PATHS);
+const windowsInput = jobInputs(WINDOWS_PATHS);
+/** The windows job runs every test file with this name, whole. Adding one changes no list. */
+const inWindows = (path: string) => path.endsWith(".windows.test.ts") || windowsInput(path);
 const inWindowsPackage = jobInputs(WINDOWS_PACKAGE_PATHS);
 const inEngine = jobInputs(ENGINE_PATHS);
 const inOlderClients = jobInputs(OLDER_CLIENT_PATHS);
@@ -631,6 +635,7 @@ const CLIENT_TESTS = [
   "packages/engine/test/google.test.ts",
   "packages/engine/test/google-asks.test.ts",
   "packages/engine/test/google-tools.test.ts",
+  "packages/engine/test/google-models.test.ts",
   "packages/engine/test/google-send.test.ts",
   "packages/engine/test/retry-and-an-email.test.ts",
   "packages/engine/test/mail-restart.test.ts",

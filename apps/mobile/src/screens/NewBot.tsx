@@ -435,6 +435,7 @@ function NewBot({
         </ClockRow>
         <ScrollView
           key={draft.step}
+          testID="new-bot-body"
           ref={scroller}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}

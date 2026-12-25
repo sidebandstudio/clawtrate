@@ -4,7 +4,17 @@
 // the fixture's, and the test says what the app would; every name is made up.
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState, ComputerAsks } from "../packages/core/src/index.ts";
-import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  repeatsAlone,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const MINUTE = 60_000;
 const WAITS = {
@@ -222,6 +232,21 @@ test.describe("a change to the computers a bot elsewhere asks for", () => {
     await page.keyboard.press("Space");
     await expect(question).toHaveCount(0);
     expect(await answers(page)).toMatchObject([{ askId: "ask-1", yes: true }]);
+  });
+
+  test("#5578: a held Enter or Space allows no change to the computers, and a new Space does", async ({
+    page,
+  }) => {
+    const { question } = await open(page);
+    await says(page, { ask: ADD });
+    await expect(question).toBeVisible();
+    await shift(page, MINUTE);
+    await question.getByRole("button", { name: "Allow", exact: true }).focus();
+    for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
+    await settle(page);
+    expect(await answers(page)).toEqual([]);
+    await page.keyboard.press("Space");
+    await expect.poll(() => answers(page)).toMatchObject([{ askId: "ask-1", yes: true }]);
   });
 
   test("#3873: while the person types, or soon after a no, only its row comes; its notification opens it", async ({

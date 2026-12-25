@@ -33,10 +33,12 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentRef,
 } from "react";
 import {
   AccessibilityInfo,
@@ -1241,7 +1243,8 @@ function RenameSheet({
  * The bot's "Settled" group under its tasks (F-277), where the connection writes, with the
  * engine's count: read from the engine when it opens and again when the bot's tasks change or
  * another connection starts, and nothing of it kept. A tap on a row reopens its task, as does a
- * swipe right; a hold has Reopen and Delete.
+ * swipe right; a hold has Reopen and Delete. "Show … more" reads the page after the last row; a
+ * read again reads as many pages as are shown.
  */
 function ArchivedGroup({
   state,
@@ -1277,36 +1280,90 @@ function ArchivedGroup({
   const { send, redact } = useRuntime();
   const { c } = useTheme();
   const [open, setOpen] = useState(false);
-  const [list, setList] = useState<(ArchivedList & { at: GatewayStamp }) | null>(null);
+  const [list, setList] = useState<(ArchivedList & { at: GatewayStamp; pages: number }) | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
+  // "Show … more" pressed and not answered yet, and why the last one failed.
+  const [adding, setAdding] = useState(false);
+  const [notAdded, setNotAdded] = useState<string | null>(null);
+  /** The pages to show: a read goes on until it has them, also one asked for meanwhile. */
+  const wanted = useRef(1);
+  const reading = useRef<object | null>(null);
+  /** The rows shown are older than a read of them all that failed: the next press reads them all. */
+  const behind = useRef(false);
+  // The first row a press added, which VoiceOver goes to once it is drawn.
+  const [firstAdded, setFirstAdded] = useState<string | null>(null);
+  const added = useRef<ComponentRef<typeof Pressable>>(null);
+  useEffect(() => {
+    if (firstAdded !== null && added.current)
+      AccessibilityInfo.sendAccessibilityEvent(added.current, "focus");
+  }, [firstAdded]);
   // The row swiped open: one at a time.
   const [swiped, setSwiped] = useState<string | null>(null);
-  const keys = tasks.map((task) => task.key).join("\n");
+  // In no order of their own: a new message moves a task up, which settles none.
+  const keys = tasks
+    .map((task) => task.key)
+    .sort()
+    .join("\n");
   const goneKeys = [...gone].map(([key, at]) => `${key} ${at}`).join("\n");
   const kinds = `${state.showChannelChats === true}:${state.showOtherToolSessions === true}`;
   // Read only on the gateway the list was opened on: its rows act there and nowhere else.
   const at = here ? opened : null;
   const reads = at && `${at.gatewayId}:${at.target}`;
+  /** Reads the pages after `from`, or all of them again, in place of any read under way. */
+  const readPages = async (from: typeof list, on: GatewayStamp) => {
+    const mine = (reading.current = {});
+    let next = from ?? { tasks: [], more: true, at: on, pages: 0 };
+    try {
+      while (next.more && next.pages < wanted.current) {
+        const last = next.tasks.at(-1);
+        const after = last && { archivedAt: last.archivedAt ?? 0, key: last.key };
+        const page = await send({ type: "listArchived", botId: bot.id, ...(after && { after }) });
+        if (reading.current !== mine) return;
+        const pages = next.pages + 1;
+        next = { ...next, tasks: [...next.tasks, ...page.tasks], more: page.more, pages };
+      }
+      if (list && next.pages > list.pages) {
+        const before = new Set(list.tasks.map((task) => task.key));
+        setFirstAdded(next.tasks.find((task) => !before.has(task.key))?.key ?? null);
+      }
+      behind.current = false;
+      setList(next);
+      setError(null);
+      setNotAdded(null);
+    } catch (failure) {
+      if (reading.current !== mine) return;
+      // Scrubbed and cut as the composer's refusals are.
+      const why = refusalWords(failure, redact);
+      // Rows read on this gateway stay, also when it was all of them that failed.
+      const stay = list !== null && sameStamp(list.at, on);
+      if (stay) wanted.current = list.pages;
+      behind.current ||= from === null;
+      setError(stay ? null : why);
+      setNotAdded(stay ? why : null);
+    }
+    reading.current = null;
+    setAdding(false);
+  };
+  const readAgain = useEffectEvent((on: GatewayStamp) => void readPages(null, on));
   useEffect(() => {
     if (!open || !at) return;
-    let current = true;
-    send({ type: "listArchived", botId: bot.id }).then(
-      (next) => {
-        if (!current) return;
-        setList({ ...next, at });
-        setError(null);
-      },
-      (failure: unknown) => {
-        // Scrubbed and cut as the composer's refusals are.
-        if (current) setError(refusalWords(failure, redact));
-      },
-    );
+    readAgain(at);
     return () => {
-      current = false;
+      reading.current = null;
     };
     // `at` is read again when `reads` changes, which names it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, send, redact, bot.id, keys, goneKeys, kinds, reads]);
+  const addOlder = () => {
+    if (!list || !at) return;
+    wanted.current = list.pages + 1;
+    setAdding(true);
+    setNotAdded(null);
+    // A read under way goes on to the page wanted now, and a second press asks for the same one.
+    if (reading.current === null) void readPages(behind.current ? null : list, at);
+  };
   // Rows read on another gateway are not shown as this one's.
   const read = list && at && sameStamp(list.at, at) ? list.tasks : null;
   const rows = read && shownArchived(read, gone);
@@ -1393,6 +1450,7 @@ function ArchivedGroup({
               const drawn = (
                 <Pressable
                   key={task.key}
+                  ref={task.key === firstAdded ? added : undefined}
                   testID={`archived-task-${redact(task.key)}`}
                   accessibilityRole={reopens ? "button" : undefined}
                   accessibilityLabel={redact(SETTLED_WORDS.row(task.title))}
@@ -1464,10 +1522,38 @@ function ArchivedGroup({
               );
             })
           )}
-          {rows && list?.more && (
-            <Txt size={S["text-sm"]} color="text-faint" style={{ padding: S["space-3"] }}>
-              {SETTLED_WORDS.more}
+          {rows && notAdded !== null && !error && (
+            <Txt
+              testID="archived-older-note"
+              size={S["text-sm"]}
+              color="danger"
+              accessibilityRole="alert"
+              style={{ padding: S["space-3"] }}
+            >
+              {SETTLED_WORDS.failed(notAdded)}
             </Txt>
+          )}
+          {rows && list?.more && !error && (
+            <Pressable
+              testID="archived-older"
+              accessibilityRole="button"
+              accessibilityState={{ busy: adding }}
+              onPress={() => addOlder()}
+              style={({ pressed }) => ({
+                minHeight: TOUCH.taskRow,
+                justifyContent: "center",
+                paddingHorizontal: S["space-3"],
+                paddingVertical: S["space-2"],
+                borderRadius: S["radius-sm"],
+                backgroundColor: pressed ? c["bg-hover"] : "transparent",
+              })}
+            >
+              <Txt color="accent">
+                {adding
+                  ? SETTLED_WORDS.loading
+                  : SETTLED_WORDS.older((bot.archivedTasks ?? 0) - rows.length)}
+              </Txt>
+            </Pressable>
           )}
         </View>
       )}

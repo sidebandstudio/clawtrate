@@ -12,6 +12,18 @@ export function canFocus(element: HTMLElement | null): element is HTMLElement {
   );
 }
 
+/**
+ * Whether the keyboard, asked later, is still where it is now, or on the page as its control went.
+ * A focus move made a frame later only then: one a key or a link made meanwhile stays (#531).
+ */
+export function focusUnmoved(): () => boolean {
+  const was = document.activeElement;
+  return () => {
+    const now = document.activeElement;
+    return now === was || now === null || now === document.body;
+  };
+}
+
 /** Gives the chat the keyboard, unless something has it. */
 export function focusChat(): void {
   if (document.activeElement && document.activeElement !== document.body) return;

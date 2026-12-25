@@ -145,6 +145,28 @@ describe("how Claude Code is started", () => {
     },
   );
 
+  it.each([
+    { who: "a bot that asks before changes", more: { permissionMode: "ask" }, asks: true },
+    {
+      who: "a turn with a Member's words",
+      more: { permissionMode: "ask", asksEveryTime: true },
+      asks: true,
+    },
+    { who: "a bot that doesn't ask", more: { permissionMode: "full-access" }, asks: false },
+    { who: "a bot with no mode of its own", more: {}, asks: false },
+  ] as const)(
+    "#5080: $who opens a file named in a message with its own tools: $asks",
+    ({ more, asks }) => {
+      const { env } = queryOptions({ ...INPUT, ...more }, "/bin/claude", callbacks);
+      expect(env).toEqual({
+        ...INPUT.env,
+        CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
+        ...(asks && { CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" }),
+        ...("asksEveryTime" in more && { CLAUDE_CODE_DISABLE_CRON: "1" }),
+      });
+    },
+  );
+
   it("maps asking to Claude Code's own asking mode and refuses modes it does not enforce", () => {
     const asking = queryOptions({ ...INPUT, permissionMode: "ask" }, "/bin/claude", callbacks);
     expect(asking.permissionMode).toBe("default");
@@ -211,6 +233,7 @@ describe("how Claude Code is started", () => {
     expect(asking).not.toHaveProperty("tools");
     expect(Object.keys(asking.env!).toSorted()).toEqual([
       "CLAUDE_CODE_DISABLE_CRON",
+      "CLAUDE_CODE_DISABLE_FILE_MENTIONS",
       "CLAUDE_CODE_STARTUP_FAILURE_RESULTS",
       "HOME",
       "PATH",

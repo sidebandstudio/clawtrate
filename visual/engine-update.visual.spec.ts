@@ -401,12 +401,37 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await expect(row.getByRole("status").locator("small")).toHaveText([
         "Its bots and chats are still there. Clawtrate keeps looking for it.",
+        "If its disk is full, make some room first.",
       ]);
       await expect(row.getByRole("button")).toHaveText(["Try again"]);
       await picture(surface, shot("ssh-down"));
+      const again = row.getByRole("button", { name: "Try again" });
+      // Where it stands once the panel is all the way in.
+      await surface.evaluate((el) => Promise.all(el.getAnimations().map((each) => each.finished)));
+      const place = await again.boundingBox();
       await otherWays(row);
+      // It says that once, above the button, which stays where it was.
+      await expect(row.getByText("If its disk is full")).toHaveCount(1);
+      expect(await again.boundingBox()).toEqual(place);
       await expect(row.getByText("~/.local/bin/clawtrate-engine update")).toBeVisible();
       await picture(surface, shot("ssh-down-ways"));
+    });
+
+    test("#5484: over SSH: an update that still runs there is said as the reason, not as a failure", async ({
+      page,
+    }) => {
+      await open(page, "ssh-busy");
+      const surface = await openPanel(page);
+      const row = surface.locator(".engine-update");
+      await expect(row.locator(".settings-card-title")).toHaveText(
+        "Clawtrate on Devbox isn't answering yet.",
+      );
+      await expect(row.getByRole("status").locator("small")).toHaveText([
+        "An install or update is still running there.",
+      ]);
+      await expect(row.getByRole("button")).toHaveText(["Try again"]);
+      await expect(row.getByText("Other ways")).toHaveCount(0);
+      await picture(surface, shot("ssh-busy"));
     });
 
     test("#5412: over SSH: an engine that isn't back is looked for, with nothing to press, and its version shows once it answers", async ({

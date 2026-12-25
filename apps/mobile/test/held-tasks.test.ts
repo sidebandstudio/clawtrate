@@ -62,6 +62,8 @@ type Asked = {
 const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   announced: [] as string[],
+  /** The rows VoiceOver was sent to, by test id. */
+  focused: [] as string[],
   copied: [] as string[],
   sheets: [] as Sheet[],
   /** Times the app put an open sheet away. */
@@ -116,6 +118,7 @@ vi.mock("react-native", async () => {
     },
     AccessibilityInfo: {
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
+      sendAccessibilityEvent: (node: { testID: string }) => native.focused.push(node.testID),
       addEventListener: () => ({ remove: () => {} }),
       isReduceMotionEnabled: async () => native.reduceMotion,
     },
@@ -169,6 +172,7 @@ const WORKING: ScriptStep[] = [PAUSE];
 beforeEach(() => {
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
+  native.focused = [];
   native.copied = [];
   native.sheets = [];
   native.appState = "active";
@@ -391,6 +395,11 @@ async function draw(
   const renderer = await drawOver(made.chat, (state) => createElement(Live, { state }), {
     runtime,
     dark: screen.dark === true,
+    // A settled row stands for itself where VoiceOver is sent to it.
+    createNodeMock: ({ props }) => {
+      const { testID } = props as { testID?: string };
+      return testID?.startsWith("archived-task-") ? { testID } : null;
+    },
   });
   return { renderer, prefix: screen.list ? "pane-task-" : "task-", commands, drafts, gone, opened };
 }
@@ -1056,6 +1065,90 @@ describe("bound to the screen and task it was opened for", () => {
     expect(drawn.opened).toEqual([made.backups]);
     await choose((await hold(drawn, made.backups))!, "Settle");
     await settle(() => all(drawn, `archived-task-${made.backups}`).length === 1);
+  });
+});
+
+/** `count` more of Otto's tasks settled, the newest first as the engine lists them. */
+async function settledMany(made: Phone, count: number): Promise<string[]> {
+  const { client } = made.chat.me;
+  const keys: string[] = [];
+  for (let n = 0; n < count; n += 1) {
+    const { made: ids } = await client.command("task.create", {
+      botId: made.chat.botId,
+      title: `Check ${n + 1} of the disks`,
+    });
+    const taskId = (ids as string[])[0]!;
+    made.chat.clock.step(1);
+    await client.command("task.archive", { taskId, stop: false });
+    keys.unshift(taskId);
+  }
+  await settle(() => made.chat.bot().archivedTasks === count);
+  return keys;
+}
+
+describe("settled tasks past the newest 50 (#5574)", () => {
+  const settledRows = (drawn: Drawn) =>
+    all(drawn, "archived-list")[0]!
+      .findAll((node) => String(node.props.testID).startsWith("archived-task-"))
+      .filter((node) => typeof node.type === "string")
+      .map((node) => (node.props.testID as string).slice("archived-task-".length));
+
+  it("#5574: the row at the end says how many come next, and a press puts them under the ones shown, with VoiceOver on the first new one", async () => {
+    const made = await phone({ backups: null });
+    const keys = await settledMany(made, 103);
+    const drawn = await draw(made);
+    await press(one(drawn, "archived-toggle"));
+    await settle(() => settledRows(drawn).length === 50);
+    expect(textOf(one(drawn, "archived-list"))).not.toContain("Showing the 50 most recent.");
+    const older = () => one(drawn, "archived-older");
+    expect(textOf(older())).toBe("Show 50 more");
+    expect(older().props.accessibilityRole).toBe("button");
+    const first = settledRows(drawn);
+    await press(older());
+    await settle(() => settledRows(drawn).length === 100);
+    expect(settledRows(drawn).slice(0, 50)).toEqual(first);
+    expect(native.focused).toEqual([`archived-task-${keys[50]}`]);
+    expect(textOf(older())).toBe("Show 3 more");
+    await press(older());
+    await settle(() => settledRows(drawn).length === 103);
+    expect(settledRows(drawn)).toEqual(keys);
+    expect(all(drawn, "archived-older")).toHaveLength(0);
+    expect(native.focused.at(-1)).toBe(`archived-task-${keys[100]}`);
+    // Each press read its page alone, after the last row shown.
+    const reads = drawn.commands.filter((command) => command.type === "listArchived");
+    expect(reads.map((read) => read.type === "listArchived" && read.after?.key)).toEqual([
+      undefined,
+      keys[49],
+      keys[99],
+    ]);
+  });
+
+  it("#5574: older tasks that can't be read say why under the list, which stays with its row, and a second press brings them", async () => {
+    const made = await phone({ backups: null });
+    const keys = await settledMany(made, 53);
+    let fails = true;
+    const drawn = await draw(made, {
+      refuse: (command) =>
+        fails && command.type === "listArchived" && command.after
+          ? new Error(`Clawtrate isn't connected. ${SECRET}`)
+          : null,
+    });
+    await press(one(drawn, "archived-toggle"));
+    await settle(() => settledRows(drawn).length === 50);
+    await press(one(drawn, "archived-older"));
+    await settle(() => all(drawn, "archived-older-note").length === 1);
+    const note = one(drawn, "archived-older-note");
+    expect(textOf(note)).toBe(
+      `Couldn't read the settled tasks. Clawtrate isn't connected. ${REDACTED}`,
+    );
+    expect(note.props.accessibilityRole).toBe("alert");
+    expect(settledRows(drawn)).toEqual(keys.slice(0, 50));
+    expect(textOf(one(drawn, "archived-older"))).toBe("Show 3 more");
+    fails = false;
+    await press(one(drawn, "archived-older"));
+    await settle(() => settledRows(drawn).length === 53);
+    expect(all(drawn, "archived-older-note")).toHaveLength(0);
+    expect(all(drawn, "archived-older")).toHaveLength(0);
   });
 });
 

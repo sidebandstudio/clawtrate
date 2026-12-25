@@ -1,0 +1,4 @@
+- dialog "Engine update":
+  - group "Engine update":
+    - status: Clawtrate on Devbox isn't answering yet. An install or update is still running there.
+    - button "Try again"

@@ -13,7 +13,9 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  repeatsAlone,
   settingsPage,
+  settle,
   SIZES,
 } from "./fixture.ts";
 
@@ -91,6 +93,41 @@ async function pasteSheet(page: Page) {
     .click();
   return settings;
 }
+
+test.describe("Bots on another computer, with a key held", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  test("#5578: Enter held since a setup link was opened elsewhere connects to nothing, and a new Enter connects once", async ({
+    page,
+  }) => {
+    await open(page);
+    const asked = () =>
+      page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { sent: { type: string }[] };
+        };
+        return clawtrateFixture.sent.filter(({ type }) => type === "otherComputerConnect").length;
+      });
+    await page.evaluate((link) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { openLink(link: string): void };
+      };
+      clawtrateFixture.openLink(link);
+    }, LINK);
+    const sheet = page.getByTestId("other-computer");
+    const code = sheet.getByRole("textbox", { name: "Setup code" });
+    await expect(code).toHaveValue(LINK);
+    await expect(code).toBeFocused();
+    await expect(sheet.getByText("It leads to studio.example.net")).toBeVisible();
+    await repeatsAlone(page, "Enter");
+    await settle(page);
+    expect(await asked()).toBe(0);
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect.poll(asked).toBe(1);
+    await expect(sheet).toHaveCount(0);
+  });
+});
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`Bots on another computer at ${size.name}`, () => {
@@ -191,14 +228,143 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(sheet.getByTestId("other-leads")).toBeVisible();
     });
 
-    test("3: Where do I get one? unfolds to the two places", async ({ page }) => {
+    test("#5452: 3: Where do I get one? says where Clawtrate makes one, then SSH, and has the command under Other ways", async ({
+      page,
+    }) => {
       await open(page);
       await pasteSheet(page);
       const sheet = page.getByTestId("other-computer");
       await sheet.getByRole("button", { name: "Where do I get one?" }).click();
       await expect(sheet.getByText("Clawtrate is open on that computer")).toBeVisible();
-      await expect(sheet.getByText("It runs there with no window")).toBeVisible();
+      const command = sheet.getByText("clawtrate-engine pair");
+      await expect(command).toBeHidden();
+      // No heading is cut off beside its button.
+      for (const title of await sheet.locator(".other-where .settings-card-title").all())
+        expect(await title.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
       await picture(page, `other-computer-where-dark-${size.name}.png`);
+      await sheet.getByText("Other ways", { exact: true }).click();
+      await expect(command).toBeVisible();
+      await picture(sheet, `other-computer-where-ways-dark-${size.name}.png`);
+    });
+
+    test("#5452: Connect over SSH goes back to Add a computer where the sheet stood over it, its name kept", async ({
+      page,
+    }) => {
+      await open(page);
+      const settings = await computer(page);
+      await settings.getByRole("button", { name: /^Add computer/ }).click();
+      await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
+      const add = page.getByTestId("add-machine");
+      await add.getByRole("textbox").fill("homelab");
+      await add.getByRole("button", { name: /^Have a setup code/ }).click();
+      const sheet = page.getByTestId("other-computer");
+      await sheet.getByRole("button", { name: "Where do I get one?" }).click();
+      await sheet.getByRole("button", { name: "Connect over SSH" }).click();
+      await expect(sheet).toHaveCount(0);
+      await expect(add).toHaveCount(1);
+      await expect(add.getByRole("textbox")).toHaveValue("homelab");
+      // Once the closed sheet has given the keyboard back too.
+      await page.evaluate(
+        () =>
+          new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          ),
+      );
+      await expect(add.getByRole("textbox")).toBeFocused();
+    });
+
+    test("#5452: Connect over SSH opens Add a computer from a link's sheet, and setting one up starts there", async ({
+      page,
+    }) => {
+      await open(page);
+      await page.evaluate((link) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { openLink(link: string): void };
+        };
+        clawtrateFixture.openLink(link);
+      }, LINK);
+      const sheet = page.getByTestId("other-computer");
+      await sheet.getByRole("button", { name: "Where do I get one?" }).click();
+      await sheet.getByRole("button", { name: "Connect over SSH" }).click();
+      await expect(sheet).toHaveCount(0);
+      const add = page.getByTestId("add-machine");
+      await expect(add.getByRole("textbox")).toBeFocused();
+      await add.getByRole("textbox").fill("homelab");
+      await add.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(page.getByTestId("machine-run")).toBeVisible();
+    });
+
+    test("#5452: a setup left while it ran opens again once it failed, from a link's sheet and from Settings, until that is closed", async ({
+      page,
+    }) => {
+      await open(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+        };
+        const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+        clawtrateFixture.invoke = (command) =>
+          command.type === "machinesFound" ? Promise.resolve([]) : invoke(command);
+      });
+      const run = (status: "running" | "stopped", results: object = {}) =>
+        page.evaluate(
+          (run) => {
+            const { clawtrateFixture } = window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              };
+            };
+            clawtrateFixture.setState((state) => ({
+              ...state,
+              connection: { ...state.connection, machine: { kept: null, run: run as never } },
+            }));
+          },
+          { name: "homelab", step: "connected", status, results },
+        );
+      const overSsh = async () => {
+        await page.evaluate((link) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { openLink(link: string): void };
+          };
+          clawtrateFixture.openLink(link);
+        }, LINK);
+        const sheet = page.getByTestId("other-computer");
+        await sheet.getByRole("button", { name: "Where do I get one?" }).click();
+        await sheet.getByRole("button", { name: "Connect over SSH" }).click();
+        await expect(sheet).toHaveCount(0);
+      };
+      const add = page.getByTestId("add-machine");
+      const setup = page.getByTestId("machine-run");
+      const failed = setup.getByRole("heading", { name: "Can't reach homelab." });
+      const leave = async () => {
+        await run("running");
+        await setup.getByRole("button", { name: "Back" }).click();
+        await expect(setup).toHaveCount(0);
+        await run("stopped", { reach: { state: "unreachable" } });
+      };
+
+      await overSsh();
+      await add.getByRole("textbox").fill("homelab");
+      await add.getByRole("button", { name: "Add", exact: true }).click();
+      await leave();
+      await overSsh();
+      await expect(failed).toBeVisible();
+      // Back from there is the form with its name; closed there, the next one starts empty.
+      await setup.getByRole("button", { name: "Back" }).click();
+      await expect(add.getByRole("textbox")).toHaveValue("homelab");
+      await page.keyboard.press("Escape");
+      await expect(add).toHaveCount(0);
+      await overSsh();
+      await expect(add.getByRole("textbox")).toHaveValue("");
+
+      // Left here, it opens in Settings too.
+      await add.getByRole("textbox").fill("homelab");
+      await add.getByRole("button", { name: "Add", exact: true }).click();
+      await leave();
+      const settings = await computer(page);
+      await settings.getByRole("button", { name: /^Add computer/ }).click();
+      await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
+      await expect(failed).toBeVisible();
     });
 
     test("Connect pressed: the app works with that computer's bots, and Settings says which", async ({

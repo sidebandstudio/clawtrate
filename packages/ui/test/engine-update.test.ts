@@ -354,6 +354,7 @@ describe("#5412: the card of an engine too old to be asked, on a computer added 
       ).toEqual({
         title: "Clawtrate on Devbox didn't start again after the update.",
         line: "Its bots and chats are still there. Clawtrate keeps looking for it.",
+        still: "If its disk is full, make some room first.",
         otherWays: "Devbox",
         actions: [{ label: "Try again", send: "ssh", filled: true }],
       });
@@ -370,6 +371,18 @@ describe("#5412: the card of an engine too old to be asked, on a computer added 
       expect(card?.still).toBeUndefined();
       expect(card?.actions).toEqual([{ label: "Try again", send: "ssh", filled: true }]);
     }
+  });
+
+  it("#5484: an update that still runs while no engine answers is no failure: it isn't answering yet, for that reason", () => {
+    const busy = { phase: "failed", reason: "busy", asked: true, ssh: "ran" } as const;
+    const away = { ...machine([kept]), status: "reconnecting" } as const;
+    expect(engineCard(behind, at(busy, 1, "running", away))).toEqual({
+      title: "Clawtrate on Devbox isn't answering yet.",
+      line: "An install or update is still running there.",
+      actions: [{ label: "Try again", send: "ssh", filled: true }],
+    });
+    // With the engine there, as before.
+    expect(overSsh(busy)?.title).toBe("Couldn't update the engine.");
   });
 
   it("looks on for an engine that isn't back, with no second update over the first", () => {
@@ -577,8 +590,8 @@ describe("the engine is asked before Update engine is offered", () => {
   });
 });
 
-describe("#5474: the command under Other ways", () => {
-  it("names the program with its folder, and by its name alone only on this Mac's background engine without its launcher", () => {
+describe("the command under Other ways", () => {
+  it("#5589: names the program with its folder, whichever computer the bots are on", () => {
     const draw = (backgroundEngine?: ClawtrateState["connection"]["backgroundEngine"]) => {
       const state = at({ phase: "failed", reason: "not-supported", asked: true });
       const connection = { ...state.connection, ...(backgroundEngine && { backgroundEngine }) };
@@ -593,8 +606,7 @@ describe("#5474: the command under Other ways", () => {
     const whole = ".~/.local/bin/clawtrate-engine updateCopy";
     expect(draw()).toContain(whole);
     expect(draw({ state: "open", app: "on", launcher: true })).toContain(whole);
-    expect(draw({ state: "open", app: "on" })).toContain(".clawtrate-engine updateCopy");
-    // The bots are on another computer's engine: this Mac's says nothing of it.
+    expect(draw({ state: "open", app: "on" })).toContain(whole);
     expect(draw({ state: "open", app: "beside" })).toContain(whole);
   });
 });

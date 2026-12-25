@@ -641,6 +641,14 @@ function PendingApproval({
   const [checking, setChecking] = useState(false);
   const alwaysButton = useRef<HTMLButtonElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
+  // The form opened or closed by a press gives the keyboard on as it is drawn, never a frame later:
+  // a key pressed straight after goes on from there (#531).
+  const formPressed = useRef(false);
+  useLayoutEffect(() => {
+    if (!formPressed.current) return;
+    formPressed.current = false;
+    (formOpen ? saveButton : alwaysButton).current?.focus();
+  }, [formOpen]);
   const phase = decisionPhase(card);
   // The engine takes an allow of such a card from its owner's own app alone: here it only declines.
   const elsewhere = card.ownerOnly === true ? allowedOn(env.connection) : undefined;
@@ -709,12 +717,12 @@ function PendingApproval({
   };
 
   const openForm = () => {
+    formPressed.current = true;
     setFormOpen(true);
-    requestAnimationFrame(() => saveButton.current?.focus());
   };
   const closeForm = () => {
+    formPressed.current = true;
     setFormOpen(false);
-    requestAnimationFrame(() => alwaysButton.current?.focus());
   };
 
   // ⌘↵ inside the card is Allow once, or Allow and save with the form open. Deny has no shortcut.
@@ -724,7 +732,8 @@ function PendingApproval({
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       event.stopPropagation();
-      if (phase !== "choose" || !mayDecide) return;
+      // A held key decides nothing (#5578): the buttons' own repeats are stopped in held-keys.ts.
+      if (event.repeat || phase !== "choose" || !mayDecide) return;
       if (formOpen) {
         if (!daysInvalid) decide("allow-always");
       } else if (view.once) decide("allow-once");

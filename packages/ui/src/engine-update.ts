@@ -39,7 +39,7 @@ export type EngineCard = {
   line?: string;
   /** What holds all the same, under it. */
   still?: string;
-  /** The computer to run `clawtrate-engine update` on, under Other ways. */
+  /** The computer to run the engine's update on by its command, under Other ways. */
   otherWays?: string;
   /**
    * `update` waits for the bots at work, `now` stops them, `ssh` goes over SSH and with `stops`,
@@ -246,6 +246,8 @@ export function engineCard(
           return {
             title: `Clawtrate on ${on} didn't start again after the update.`,
             line: "Its bots and chats are still there. Clawtrate keeps looking for it.",
+            // An old engine has no word for a full disk: it only doesn't start.
+            still: "If its disk is full, make some room first.",
             otherWays: on,
             actions: [tryAgain(update, false)],
           };
@@ -255,6 +257,13 @@ export function engineCard(
             title: `The engine on ${on} isn't answering yet.`,
             line: `Clawtrate keeps looking for it. Check that ${on} is on and online.`,
             actions: [],
+          };
+        // One that runs there now is why no engine answers: not a failure of this one.
+        if (gone && update.reason === "busy")
+          return {
+            title: `Clawtrate on ${on} isn't answering yet.`,
+            line: "An install or update is still running there.",
+            actions: [tryAgain(update, false)],
           };
         return {
           title: "Couldn't update the engine.",

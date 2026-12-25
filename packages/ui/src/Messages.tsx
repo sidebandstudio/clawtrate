@@ -1575,7 +1575,8 @@ export function ThreadView({
                 if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
                   return;
                 event.preventDefault();
-                void send();
+                // A held key sends nothing (#5578), such as words that came back refused.
+                if (!event.repeat) void send();
               }}
             />
             <button
