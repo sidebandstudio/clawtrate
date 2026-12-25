@@ -13,7 +13,9 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  repeatsAlone,
   settingsPage,
+  settle,
   SIZES,
 } from "./fixture.ts";
 
@@ -504,6 +506,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         },
       ]);
       await picture(page, name("mine"));
+    });
+
+    test("#5578: a held Enter or Space marks no device as the person's own, in the code's field or on the button, and a new Enter does", async ({
+      page,
+    }) => {
+      const { section } = await openHere(page, [own([NOBODYS]), own([MINE])], [{ kind: "done" }]);
+      await row(section, NOBODYS.id).getByTestId("device-mark").click();
+      const question = page.getByTestId("device-mark-confirm");
+      const code = question.getByTestId("device-mark-code");
+      await code.fill("ABCD2345");
+      await repeatsAlone(page, "Enter");
+      await question.getByRole("button", { name: "Yes, it's mine" }).focus();
+      for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
+      await settle(page);
+      expect(await sentOf(page, "pairedDeviceMark")).toEqual([]);
+      await code.press("Enter");
+      await expect.poll(() => sentOf(page, "pairedDeviceMark")).toHaveLength(1);
     });
 
     test("#4146: from another computer each marked device says Yours, and Not mine takes that back at once", async ({

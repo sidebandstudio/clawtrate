@@ -2489,14 +2489,6 @@ export function Composer({
     else void sendAs(view.mode);
   };
 
-  // Nor does a key held since before the window came forward press what sends the draft: its first
-  // repeat here would, at once for Enter and as it is let go for Space.
-  const onHeldKey = (event: KeyboardEvent<HTMLElement>) => {
-    if (!event.repeat || (event.key !== "Enter" && event.key !== " ")) return;
-    if ((event.target as Element).closest(".send-button, .menu, .week-refusal"))
-      event.preventDefault();
-  };
-
   const addFiles = useCallback((list: FileList | File[]) => {
     const added = [...list].map((file): Attached => ({
       key: `${file.name}:${file.size}:${Math.random().toString(36).slice(2)}`,
@@ -2980,7 +2972,7 @@ export function Composer({
     typeof document !== "undefined" && document.documentElement.dataset.input === "touch";
 
   return (
-    <footer className="composer" data-testid="composer" data-keeps-words="" onKeyDown={onHeldKey}>
+    <footer className="composer" data-testid="composer" data-keeps-words="">
       {connected && quoteWrap && gatewayId && !reading && (
         <QuoteAction
           wrap={quoteWrap}

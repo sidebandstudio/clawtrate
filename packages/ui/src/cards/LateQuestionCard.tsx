@@ -194,7 +194,8 @@ export function LateQuestionCard({
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && !several && (own[number] ?? "").trim() !== "") {
                       event.preventDefault();
-                      give(number, { text: own[number]! });
+                      // A held key sends nothing (#5578).
+                      if (!event.repeat) give(number, { text: own[number]! });
                     }
                   }}
                 />

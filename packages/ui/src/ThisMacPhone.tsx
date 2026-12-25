@@ -915,7 +915,10 @@ export function AddressFields({
           value={text}
           onChange={(event) => onText(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && ready) press();
+            if (event.key !== "Enter") return;
+            // The press is this field's alone, and a held key makes no code (#5578).
+            event.preventDefault();
+            if (!event.repeat && ready) press();
           }}
         />
       </div>

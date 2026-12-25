@@ -670,7 +670,11 @@ export function PairedDevices({
                       setCodeNote(null);
                     }}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter") send(asking.action, asking);
+                      if (event.key !== "Enter") return;
+                      // Answered at once, the question goes before the browser makes a press of the
+                      // key: that would land on the button that gets the keyboard next (#5578).
+                      event.preventDefault();
+                      if (!event.repeat) send(asking.action, asking);
                     }}
                   />
                 </div>
