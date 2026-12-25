@@ -74,7 +74,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(desk.getByRole("button", { name: "Remove Pip's access" })).toBeVisible();
         const club = card(page, "club@example.com");
         await expect(club.getByRole("switch", { name: "Read calendar" })).toBeChecked();
-        await expect(club.getByRole("switch", { name: "Read Gmail", exact: true })).toBeDisabled();
+        await expect(club.getByRole("switch", { name: "Read Gmail", exact: true })).toHaveCount(0);
         await picture(page, name("bot"));
         // The account's words, each ability's and the line between two start at one left edge,
         // which the record of a screen's words can't say.

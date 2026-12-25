@@ -132,6 +132,18 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("calendar-only"));
       });
 
+      test("#5701: with only Calendar on offer, a calendar account's page and its Disconnect speak of the calendar alone", async ({
+        page,
+      }) => {
+        await connections(page, "calendar", theme, "", "calendar");
+        const shown = await account(page, "club@example.com");
+        await expect(shown.getByRole("switch", { name: "Read calendar" })).toBeVisible();
+        for (const word of ["Gmail", "Save drafts", "Send email"])
+          await expect(shown.getByText(word)).toHaveCount(0);
+        await picture(page, name("calendar-account"));
+        await expect(await disconnect(page)).not.toContainText("Gmail");
+      });
+
       test("#5314: where Slack or Discord is offered, Connect Google says an answer passes through Clawtrate's server", async ({
         page,
       }) => {

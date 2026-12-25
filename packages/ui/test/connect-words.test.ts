@@ -19,6 +19,7 @@ import {
   offeredLine,
   removalEnded,
   removalQuestion,
+  shownGroups,
   signInEnded,
   throughServer,
   waitingLine,
@@ -233,6 +234,24 @@ describe("taking a Google account away", () => {
       title: "Remove Clawtrate from desk@example.com at Google?",
       action: "Remove",
     });
+  });
+
+  it("#5701: an account's page has rows for what this build offers and what the account holds, and its Disconnect speaks of Gmail only with Gmail", () => {
+    const calendar: GoogleAccount = { ...desk, offered: ["calendar-read"] };
+    const alone: GoogleOffer = { ...BOTH, groups: ["calendar"] };
+    expect(shownGroups(calendar, alone)).toEqual(["calendar"]);
+    expect(shownGroups(calendar, BOTH)).toEqual(["mail", "calendar"]);
+    // Held already, or an engine that doesn't say what it offers.
+    expect(shownGroups(desk, alone)).toEqual(["mail", "calendar"]);
+    expect(shownGroups({ ...calendar, offered: [], held: ["read"] }, alone)).toEqual([
+      "mail",
+      "calendar",
+    ]);
+    expect(shownGroups(calendar, undefined)).toEqual(["mail", "calendar"]);
+    expect(removalQuestion(calendar).text).toBe(
+      "All bots will lose access to this account, on any other computer where it's connected too.",
+    );
+    expect(removalQuestion(desk).text).toContain("drafts in Gmail stay there");
   });
 
   it("#4018: the question says which email waits, or how many", () => {
