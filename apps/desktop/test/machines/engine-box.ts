@@ -33,6 +33,7 @@ import {
   type Transport,
 } from "@clawtrate/machines";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { connect as dial, createServer, Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { onTestFinished, vi } from "vitest";
@@ -445,10 +446,12 @@ export type Say = {
   owner?: EngineClient;
   /** The port each forward leads to, in place of its engine's. */
   leadsTo?: number;
+  /** As on Windows: each forward is dialled by a stream of its own, and nothing is held. */
+  streams?: boolean;
   /** Holds each forward until it settles, as a machine still starting holds the first connection. */
   hold?: Promise<void>;
   /**
-   * The call `at` (by default `status`) first asks for Tailscale SSH's check with this page, as the
+   * The call `at` (by default `status`; `dial`, each dial of a stream) first asks for Tailscale SSH's check with this page, as the
    * app's transport reads its banner, then waits for `answered`: `approved` goes on, `expired`
    * answers as a call that timed out. An abort ends the wait.
    */
@@ -507,6 +510,9 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
   const devicesAtRemoval: { id: string; name: string }[][] = [];
   /** Each forward held: its socket, and how it ends by itself. */
   const forwards: { front: Awaited<ReturnType<typeof socketInFront>>; end(): void }[] = [];
+  /** Each stream dialled, in order. */
+  const dials: Socket[] = [];
+  onTestFinished(() => dials.forEach((stream) => stream.destroy()));
   let uninstalled = false;
   const named: Record<string, string> = {
     [TRUE_COMMAND]: "true",
@@ -684,10 +690,43 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
       kept.push(line);
       return true;
     },
-    async forward() {
+    async forward(_name, _port, { onCheck }) {
       calls.push("forward");
       if (say.hold) await say.hold;
       if (say.down || refusal()) return { state: "forward-failed", answer: answer({ code: 255 }) };
+      if (say.streams) {
+        const own: Socket[] = [];
+        let end: (answer: Answer) => void = () => {};
+        const ended = new Promise<Answer>((resolve) => (end = resolve));
+        return {
+          state: "forwarded",
+          socketPath: null,
+          dial() {
+            const asked = say.check?.at === "dial" ? say.check : null;
+            if (asked) onCheck?.(asked.link);
+            const stream = dial({
+              host: "box.example",
+              port: say.leadsTo ?? box.engine.port,
+              lookup: (_host, options, done) =>
+                void Promise.resolve(asked?.answered).then((outcome) => {
+                  if (outcome === "expired" || say.down) stream.destroy();
+                  else if (options.all) done(null, [{ address: "127.0.0.1", family: 4 }]);
+                  else done(null, "127.0.0.1", 4);
+                }),
+            });
+            stream.on("error", () => {});
+            dials.push(stream);
+            own.push(stream);
+            return stream;
+          },
+          ended,
+          close: async () => {
+            calls.push("close");
+            for (const stream of own) stream.destroy();
+            end(answer({ code: null }));
+          },
+        };
+      }
       const front = await socketInFront(say.leadsTo ?? box.engine.port);
       let end: (answer: Answer) => void = () => {};
       const ended = new Promise<Answer>((resolve) => (end = resolve));
@@ -712,9 +751,15 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
   };
   /** The forward drops on its own, as when the network goes: its socket ends, then `ssh`. */
   const drop = async () => {
+    if (say.streams) {
+      const open = dials.filter((stream) => !stream.closed);
+      await Promise.all(open.map((stream) => once(stream.destroy(), "close")));
+      // The app's socket ends right after its stream.
+      return new Promise<void>((resolve) => void setImmediate(resolve));
+    }
     const forward = forwards.at(-1)!;
     await forward.front.close();
     forward.end();
   };
-  return { transport, say, calls, codes, kept, devicesAtRemoval, forwards, drop, onChecks };
+  return { transport, say, calls, codes, kept, devicesAtRemoval, forwards, dials, drop, onChecks };
 }

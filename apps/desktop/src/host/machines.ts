@@ -57,6 +57,7 @@ import {
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { compareVersions } from "@clawtrate/engine/version";
 import {
+  CHECK_WAIT_MS,
   connect,
   foundMachines,
   install,
@@ -71,7 +72,9 @@ import {
   update,
   UPDATE_TIMEOUT_MS,
   UPDATE_WAITING_TIMEOUT_MS,
+  type ConnectFailed,
   type ConnectResult,
+  type ConnectRoute,
   type NewKey,
   type PhoneAddress,
   type StepId,
@@ -81,13 +84,14 @@ import { windowSession } from "./engine-runtime.ts";
 import { deviceJoins, deviceMarks, markedAlready } from "./device-marks.ts";
 import type { JoinedDevice } from "./paired-devices.ts";
 import { keyedSocket, keyUrl, showsKey } from "./key-way.ts";
-import { throughSocket } from "./machine-socket.ts";
+import { throughSocket, throughStream } from "./machine-socket.ts";
 import { keep as keepLatest } from "./phone-wifi.ts";
 import {
   botHome,
   BUSY,
   calledBy,
   codeBusy,
+  ENGINE_CODE_MS,
   homeHere,
   isOnItself,
   JOIN_WAIT_MS,
@@ -491,10 +495,26 @@ type Held = {
   dial(link: EngineLink): EngineSocket | null;
   /** Whether the engine it leads to shows `key`, on a connection that says nothing. */
   shows(key: string): Promise<boolean>;
+  /**
+   * Only where each dial is a stream of its own: nothing there drops by itself, so a client that
+   * lost its connection says so, and the machine reconnects over SSH.
+   */
+  dropped?: () => void;
+};
+
+/** One try's watch over the checks Tailscale SSH holds its calls and dials at (`watch`). */
+type Watching = {
+  trying(): boolean;
+  onCheck(page: string | null): void;
+  /** Set while a dial is waited for: a check holds it, or doesn't any more. */
+  held(asks: boolean): void;
+  end(): void;
 };
 
 /** Such a link, whose code a connect uses; `sent`: once the code went. */
 type GivenLink = { link: EngineLink; sent?: true };
+/** How long before its end a code made there isn't sent any more: it was made a while before it came. */
+const CODE_MARGIN_MS = 30_000;
 /** The first engine whose update, without `--now`, waits for its bots before the restart. */
 const WAITS_FOR_BOTS = "0.2.193";
 const NOT_CONNECTED = { phase: "failed", reason: "not-connected", asked: true } as const;
@@ -1239,7 +1259,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     // through that forward, never over a new SSH connection. While the engine restarts on its own
     // update, on an even, short wait until its welcome or the restart's wait ends; after any other
     // drop, on the usual waits, each failed dial doubling the next. A drop of the forward itself
-    // reconnects over SSH, as before, and Try now does at once.
+    // reconnects over SSH, as before, and Try now does at once. So does any drop where each dial is an
+    // `ssh` of its own.
     let dial: ReturnType<typeof setTimeout> | undefined;
     let failed = 0;
     let was = followed?.state.connection.status;
@@ -1261,6 +1282,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       }
       was = status;
       if (dial !== undefined || !waiting(on)) return;
+      if (machine.forward?.dropped) return machine.forward.dropped();
       const forRestart = restarting(on);
       const wait = forRestart ? restartRetryMs : Math.min(retryFirstMs * 2 ** failed, RETRY_MAX_MS);
       failed = forRestart ? 0 : failed + 1;
@@ -1557,12 +1579,21 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /**
    * Dials `url`: let in by `engineId`, refused as a session that engine ended, or anything else. Once
    * that engine says it waits for a yes, it goes on until the wait ends there, or `signal` or a
-   * Cancel ends it here, and says how it ended.
+   * Cancel ends it here, and says how it ended. A dial that Tailscale's check holds (`watching`) waits
+   * for that, until `by` at most, and then has its own time again.
    */
-  const joined = (next: EngineClient, url: string, engineId: string, signal: AbortSignal) =>
+  const joined = (
+    next: EngineClient,
+    url: string,
+    engineId: string,
+    signal: AbortSignal,
+    watching: Watching,
+    by = Infinity,
+  ) =>
     new Promise<"in" | "ended" | "mismatch" | "failed" | keyof typeof NOT_LET_IN>((resolve) => {
       const end = (outcome: "in" | "ended" | "mismatch" | "failed" | keyof typeof NOT_LET_IN) => {
         clearTimeout(timer);
+        watching.held = () => {};
         signal.removeEventListener("abort", aborted);
         stop();
         if (waited) computers.setup.waits(null);
@@ -1594,6 +1625,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         else if (status === "reconnecting") end("failed");
       });
       let timer = setTimeout(aborted, joinWaitMs);
+      watching.held = (asks) => {
+        if (waited) return;
+        clearTimeout(timer);
+        timer = setTimeout(aborted, asks ? Math.min(CHECK_WAIT_MS, by - Date.now()) : joinWaitMs);
+      };
       signal.addEventListener("abort", aborted, { once: true });
       if (signal.aborted) return aborted();
       void next.connect({ url }).catch(aborted);
@@ -1662,29 +1698,55 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /**
    * Tailscale SSH's check for one try's SSH calls on `machine`: each page it asks at is shown under
    * `key`, and null, a call that asked came back whole, clears it. `end` closes the try: a page
-   * still unanswered is said as ended, until the machine's next try.
+   * still unanswered is said as ended, until the machine's next try. `held` hears when a check
+   * holds one of its calls, and when it doesn't any more.
    */
-  const watch = (machine: Machine, key: number, signal: AbortSignal) => {
+  const watch = (machine: Machine, key: number, signal: AbortSignal): Watching => {
     if (machine.check !== null) {
       machine.check = null;
       refresh();
     }
     // A link `ssh` prints after this try settled is never this try's.
     let trying = true;
-    return {
-      onCheck: (page: string | null) => {
+    const watching: Watching = {
+      trying: () => trying,
+      held: () => {},
+      onCheck: (page) => {
         if (!trying || signal.aborted || (page === null && machine.check === null)) return;
         machine.check = page === null ? null : { key, link: page };
         machine.checkOpen = page !== null;
         refresh();
+        watching.held(page !== null);
       },
       end: () => {
+        if (!trying) return;
         trying = false;
         if (machine.check === null || machine.check.key !== key) return;
         machine.check = signal.aborted ? null : { key, link: null };
         refresh();
       },
     };
+    return watching;
+  };
+
+  /**
+   * Dials the engine a connect leads to: through its forward's socket, or over a stream of its own
+   * each time. With `key`, it opens only at an engine that shows it (`keyedSocket`). A stream's dial
+   * signs in first, and `watching` hears of the check that holds it. Once that try is over nobody
+   * would see one, and it ends soon instead.
+   */
+  const wayIn = ({ socketPath, dial }: ConnectRoute, watching: Watching) => {
+    const plain =
+      socketPath !== null
+        ? (address: string) => open(socketPath, address)
+        : (address: string) => {
+            const limitMs = joinWaitMs + (watching.trying() ? CHECK_WAIT_MS : 0);
+            return throughStream(dial, address, limitMs, () => watching.onCheck(null));
+          };
+    return (address: string, key?: string, found?: (what: KeyFound | null) => void) =>
+      key === undefined
+        ? plain(address)
+        : keyedSocket(plain(keyUrl(address)), key, found, socketPath === null);
   };
 
   /** The engine last let in to there, by its id. */
@@ -1694,7 +1756,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /**
    * Connects to the machine's engine over SSH, holds the forward, and lets a client in through it:
    * with this device's session there, else (or when that engine ended it, when adding or connecting
-   * again by a press) with the code made for this connection, redeemed at once and then dropped.
+   * again by a press) with the code made for this connection, redeemed at once and then dropped. Over
+   * streams, whose dials may wait for a check, that code is made only once it is needed.
    * With `given`, its code takes that one's place, and each dial of that client first has the engine
    * show its key on the same connection (`Held.dial`).
    * The engine there first shows its key, before a code or a sign-in: the one kept, or, on a press,
@@ -1714,43 +1777,72 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     given?: GivenLink,
   ): Promise<MachineResult | null> => {
     if (closed) throw new Error("Closed.");
-    const { name } = machine;
     const watching = watch(machine, key, signal);
-    let made: ConnectResult;
     try {
-      made = await connect(transport, name, {
-        signal,
-        onCheck: watching.onCheck,
-        ...(given && { code: false }),
-      });
+      return await connectWatched(machine, signal, why, watching, given);
     } finally {
       watching.end();
     }
+  };
+  const connectWatched = async (
+    machine: Machine,
+    signal: AbortSignal,
+    why: "add" | "again" | "auto" | "remove",
+    watching: Watching,
+    given?: GivenLink,
+  ): Promise<MachineResult | null> => {
+    const { name } = machine;
+    const made = await connect(transport, name, {
+      signal,
+      onCheck: watching.onCheck,
+      ...(given && { code: false }),
+    });
     if (made.state !== "connected") return made;
     // Nothing kept refers to `made`, which holds the code: only these.
-    const { socketPath, engineId, ended } = made;
+    const { engineId, ended, pair } = made;
+    const way = wayIn(made, watching);
     const url = engineUrl(`127.0.0.1:${made.enginePort}`);
     const held: Held = {
       close: made.close,
       dial: (link) =>
         // A URL leaves out the port its scheme has anyway.
-        Number(new URL(link.url).port || 80) === made.enginePort
-          ? keyedSocket(open(socketPath, keyUrl(url)), link.key!)
-          : null,
-      shows: (key) => showsKey(keyedSocket(open(socketPath, keyUrl(url)), key)),
+        Number(new URL(link.url).port || 80) === made.enginePort ? way(url, link.key!) : null,
+      shows: (key) => showsKey(way(url, key)),
     };
     const pairsOnPress = why === "add" || why === "again";
     const known = machine.kept?.key;
-    const said = why === "auto" ? undefined : made.key;
-    const itsKey = given?.link.key ?? (pairsOnPress ? (said ?? known) : (known ?? said));
+    let itsKey: string | undefined;
     /** Another engine than the one the sign-in kept is for, by its key. */
-    const another = known !== undefined && itsKey !== known;
+    let another = false;
+    /** The key said over SSH, with the code. */
+    const says = (said: string | undefined) => {
+      itsKey = given?.link.key ?? (pairsOnPress ? (said ?? known) : (known ?? said));
+      another = known !== undefined && itsKey !== known;
+    };
+    says(why === "auto" ? undefined : made.key);
+    let code = made.code ?? "";
+    /** When the code isn't sent any more, by this computer's clock: the two may differ. */
+    let sendBy = Infinity;
+    /** Over streams, has the code made, on a press that needs it now; else why there is none. */
+    const madeCode = async (): Promise<ConnectFailed | null> => {
+      if (pair === undefined || given || (code !== "" && Date.now() < sendBy)) return null;
+      const its = await pair().catch(async (error: unknown) => {
+        await held.close();
+        throw error;
+      });
+      if (its.state !== "made") {
+        await held.close();
+        return its;
+      }
+      code = its.code;
+      sendBy = Date.now() + ENGINE_CODE_MS - CODE_MARGIN_MS;
+      says(its.key);
+      return null;
+    };
     let found = null as KeyFound | null;
     const dial = (address: string) => {
       found = null;
-      const key = itsKey ?? machine.kept?.key;
-      if (key === undefined) return open(socketPath, address);
-      return keyedSocket(open(socketPath, keyUrl(address)), key, (what) => {
+      return way(address, itsKey ?? machine.kept?.key, (what) => {
         found = what;
         // Said of the latest dial alone, behind the forward the machine holds.
         if (machine.forward !== held) return;
@@ -1764,13 +1856,18 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       await held.close();
       return CONNECT_FAILED;
     }
-    let device =
+    const signedIn = () =>
       !given && !another && machine.kept !== null && !machine.revoked ? machine.kept.device : null;
+    if (pairsOnPress && (signedIn() === null || known === undefined)) {
+      const failed = await madeCode();
+      if (failed !== null) return failed;
+    }
+    let device = signedIn();
     let next: EngineClient | null = null;
     let pairs = device === null && pairsOnPress;
     if (device !== null) {
       next = deviceClient(device, dial);
-      const outcome = await joined(next, url, engineId, signal);
+      const outcome = await joined(next, url, engineId, signal, watching);
       if (outcome !== "in") {
         if (outcome === "mismatch") machine.mismatch = next.state.connection.error;
         next.stop();
@@ -1781,24 +1878,35 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           endPairing(machine, had !== null && had !== engineId);
         }
         pairs = outcome === "ended" && pairsOnPress;
+        // An engine that showed another key may be a new one: over a socket that was told above.
+        if (pairs || (found !== null && pairsOnPress)) {
+          const failed = await madeCode();
+          if (failed !== null) return failed;
+          pairs ||= another;
+        }
       }
     }
     if (pairs) {
       let paired: PairedDevice | null = null;
       let socket: EngineSocket | null = null;
+      let sent = false;
       const pairing = createEngineClient({
-        pair: { code: given?.link.code ?? made.code, name: deviceName },
+        pair: { code: given?.link.code ?? code, name: deviceName },
         onPaired: (session) => (paired = session),
         open: (address) => {
           // The first dial is the one made above. A connection that ended is never used again.
-          socket = given ? (keyed ?? held.dial(given.link)!) : dial(address);
+          const opened = given ? (keyed ?? held.dial(given.link)!) : dial(address);
+          socket = opened;
           keyed = undefined;
-          const send = socket.send.bind(socket);
-          socket.send = (data) => {
+          const send = opened.send.bind(opened);
+          opened.send = (data) => {
+            // Its first words are the code.
+            if (!sent && Date.now() >= sendBy) return opened.close();
+            sent = true;
             if (given) given.sent = true;
             send(data);
           };
-          return socket;
+          return opened;
         },
         here,
         waits: true,
@@ -1811,7 +1919,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         readsProgress: true,
         showsServiceWaits: true,
       });
-      const outcome = await joined(pairing, url, engineId, signal);
+      const outcome = await joined(pairing, url, engineId, signal, watching, sendBy);
       if (outcome === "in" && paired !== null) {
         next = pairing;
         device = paired;
@@ -1824,6 +1932,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         pairing.stop();
       }
     }
+    watching.end();
     if (next === null || device === null || signal.aborted || closed || machine.dropped) {
       if (pairs && next !== null) endMade(next, () => device, held);
       else {
@@ -1844,6 +1953,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       machine.gaveUp = null;
       reconnect(machine);
     };
+    if (pair !== undefined) held.dropped = dropped;
     const before = { client: machine.client, forward: machine.forward, kept: machine.kept };
     const id = machine.id || pairingId({ kind: "machine", device: device.id });
     // A new machine, or a new session there: one write, of its own entry only, and only once it
@@ -1997,12 +2107,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       let shown = true;
       let found = null as KeyFound | null;
       try {
-        const url = keyUrl(engineUrl(`127.0.0.1:${there.enginePort}`));
+        const url = engineUrl(`127.0.0.1:${there.enginePort}`);
         if (there.engineId !== engineId) found = "other";
         else if (kept?.key !== undefined)
-          shown = await showsKey(
-            keyedSocket(open(there.socketPath, url), kept.key, (what) => (found = what)),
-          );
+          shown = await showsKey(wayIn(there, watching)(url, kept.key, (what) => (found = what)));
       } finally {
         await there.close();
       }

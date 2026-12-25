@@ -4,9 +4,10 @@
 // and nowhere else, since a pairing step's output holds a one-time code.
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { glob, lstat, mkdir, mkdtemp, open, readFile, rm, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { glob, lstat, mkdir, mkdtemp, open, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, normalize, sep } from "node:path";
 
 import {
   ANSWER_LIMIT_BYTES,
@@ -20,6 +21,7 @@ import {
   SSH_QUIET_OPTIONS,
   SSH_RUN_OPTIONS,
   SSH_SAFE_OPTIONS,
+  SSH_STREAM_OPTIONS,
   type Answer,
   type CallOptions,
   type Forward,
@@ -29,6 +31,7 @@ import {
   type StopSignal,
   type Transport,
 } from "@clawtrate/machines";
+import { streamForward } from "./stream-forward.ts";
 import { tailscaleCheck } from "./tailscale-check.ts";
 
 export interface MachineTransportOptions {
@@ -45,6 +48,16 @@ export interface MachineTransportOptions {
   readonly tailscaleApp?: string | null;
   /** How long a call Tailscale holds for a check waits, from the first one; `CHECK_WAIT_MS` when not given. */
   readonly checkWaitMs?: number;
+  /** The system it runs on; a test gives another. */
+  readonly platform?: NodeJS.Platform;
+}
+
+/** What a program is started with: the environment, and the system, whose way of starting it is. */
+export interface Here {
+  readonly env: NodeJS.ProcessEnv;
+  readonly windows: boolean;
+  /** The account's home. */
+  readonly home: string;
 }
 
 /** Where the Mac app keeps its command-line program. */
@@ -58,21 +71,30 @@ export const SETTINGS_FILE_LIMIT_BYTES = 64 * 1024;
 export const SETTINGS_CUT_MARK = "# (cut: longer than 64 KiB)\n";
 /** The most known-hosts files looked in. */
 export const KNOWN_FILES_LIMIT = 16;
+/** The start of a path in the folder Windows keeps for every account's programs, as `ssh` writes it. */
+const PROGRAM_DATA = "__PROGRAMDATA__";
 /** How long an ended process has after TERM before it is killed. */
 const END_GRACE_MS = 2000;
 
 export function machineTransport(options: MachineTransportOptions): Transport {
-  const { env, home } = options;
+  const { env, home, platform = process.platform } = options;
+  const here: Here = { env, home, windows: platform === "win32" };
   const checkWaitMs = options.checkWaitMs ?? CHECK_WAIT_MS;
   const tailscaleApp =
     options.tailscaleApp === undefined
-      ? process.platform === "darwin"
+      ? platform === "darwin"
         ? MAC_TAILSCALE_APP
         : null
       : options.tailscaleApp;
   const sshDir = join(home, ".ssh");
-  const tilde = (path: string) =>
-    path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path;
+  const tilde = (path: string) => {
+    if (path === "~") return home;
+    if (path.startsWith("~/")) return join(home, path.slice(2));
+    // Windows' `ssh` names its own folder for every account so.
+    if (here.windows && path.startsWith(PROGRAM_DATA))
+      return join(windowsValue(env, "ProgramData"), path.slice(PROGRAM_DATA.length));
+    return path;
+  };
 
   return {
     ...(options.localUser === undefined ? {} : { localUser: options.localUser }),
@@ -89,13 +111,13 @@ export function machineTransport(options: MachineTransportOptions): Transport {
         command,
       ];
       return answerOf(
-        await callProgram("ssh", args, env, call, call.input, ANSWER_LIMIT_BYTES, checkWaitMs),
+        await callProgram("ssh", args, here, call, call.input, ANSWER_LIMIT_BYTES, checkWaitMs),
       );
     },
 
     async resolve(name, call) {
       if (badName(name)) return notStarted();
-      return answerOf(await callProgram("ssh", ["-G", "--", name], env, call));
+      return answerOf(await callProgram("ssh", ["-G", "--", name], here, call));
     },
 
     async known(hostName, port, files, call) {
@@ -106,7 +128,7 @@ export function machineTransport(options: MachineTransportOptions): Transport {
         const path = tilde(file);
         const args = ["-F", host, "-f", path];
         const timeoutMs = Math.max(0, deadline - Date.now());
-        const found = answerOf(await callProgram("ssh-keygen", args, env, { ...call, timeoutMs }));
+        const found = answerOf(await callProgram("ssh-keygen", args, here, { ...call, timeoutMs }));
         if (found.code === 0) return found;
         // 1 is no line for the host; 255 is a file that couldn't be opened: one that is not there
         // holds none either, and one that is may hold it.
@@ -118,14 +140,15 @@ export function machineTransport(options: MachineTransportOptions): Transport {
 
     async newKey(name, host, call) {
       throwIfAborted(call.signal);
-      return badName(name) || badName(host) ? null : readShownKey(name, host, env, call);
+      return badName(name) || badName(host) ? null : readShownKey(name, host, here, call);
     },
 
     async keepKey(file, line) {
       const path = tilde(file);
       try {
         // As `ssh` does it: its own folder only, and closed to others.
-        if (dirname(path) === sshDir) await mkdir(sshDir, { mode: 0o700, recursive: true });
+        if (normalize(dirname(path)) === sshDir)
+          await mkdir(sshDir, { mode: 0o700, recursive: true });
         return await appendLine(path, line);
       } catch {
         return false;
@@ -136,7 +159,9 @@ export function machineTransport(options: MachineTransportOptions): Transport {
       throwIfAborted(call.signal);
       if (badName(name) || !isPort(remotePort))
         return { state: "forward-failed", answer: notStarted() };
-      return holdForward(name, remotePort, env, call, checkWaitMs);
+      return here.windows
+        ? dialledForward(name, remotePort, here, call, checkWaitMs)
+        : holdForward(name, remotePort, here, call, checkWaitMs);
     },
 
     async settingsText(call) {
@@ -171,12 +196,12 @@ export function machineTransport(options: MachineTransportOptions): Transport {
 
     async peersText(call) {
       const args = ["status", "--json"];
-      let ran = await callProgram("tailscale", args, env, call, undefined, PEERS_LIMIT_BYTES);
+      let ran = await callProgram("tailscale", args, here, call, undefined, PEERS_LIMIT_BYTES);
       // Missing, or there but failing (a CLI without its own daemon, beside the app): the app's own
       // program is asked. One that answered too much or too late is not asked again.
       const failed = ran.code !== 0 && !ran.cut && !ran.timedOut;
       if (tailscaleApp !== null && (ran.missing || failed)) {
-        ran = await callProgram(tailscaleApp, args, env, call, undefined, PEERS_LIMIT_BYTES);
+        ran = await callProgram(tailscaleApp, args, here, call, undefined, PEERS_LIMIT_BYTES);
       }
       return ran.code === 0 && !ran.cut && !ran.timedOut ? ran.stdout : null;
     },
@@ -235,6 +260,66 @@ function throwIfAborted(signal: StopSignal | undefined): void {
   if (signal?.aborted) throw abortReason(signal);
 }
 
+/** A variable of the environment, whose names Windows reads in any case. */
+function windowsValue(env: NodeJS.ProcessEnv, name: string): string {
+  const found = Object.keys(env).find((key) => key.toLowerCase() === name.toLowerCase());
+  return (found !== undefined && env[found]) || "";
+}
+
+/**
+ * `name`'s program on Windows: in the `PATH`'s folders, as a terminal finds it, else where Windows
+ * keeps its own OpenSSH. Null when it is in none. Windows itself would look in the folder the app
+ * was started from first, and run whatever lies there.
+ */
+function windowsProgram(name: string, env: NodeJS.ProcessEnv): string | null {
+  const folders = windowsValue(env, "PATH")
+    .split(";")
+    .map((folder) => folder.replace(/^"(.*)"$/, "$1"));
+  folders.push(join(windowsValue(env, "SystemRoot"), "System32", "OpenSSH"));
+  const files = folders.filter(isAbsolute).map((folder) => join(folder, `${name}.exe`));
+  return files.find((file) => existsSync(file)) ?? null;
+}
+
+/** Starts `file` with `args` as they are, no shell; null when it isn't there or can't be started. */
+function spawned(file: string, args: readonly string[], here: Here): ChildProcess | null {
+  const { env, windows } = here;
+  const program = !windows || isAbsolute(file) ? file : windowsProgram(file, env);
+  if (program === null) return null;
+  try {
+    return spawn(program, args, {
+      env,
+      shell: false,
+      windowsHide: true,
+      // Windows' `ssh` reads and writes these beside its connection, which needs overlapped ones.
+      stdio: windows ? "overlapped" : ["pipe", "pipe", "pipe"],
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ends `child`, by its own handle: TERM, then KILL. On Windows with every program it started, such
+ * as the `ssh` of a computer on the way: ending one there leaves those running. Nothing once it has
+ * exited, as its number may be another program's by then.
+ */
+export function endProgram(child: ChildProcess, here: Here): void {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const kill = (signal: NodeJS.Signals) => void child.kill(signal);
+  const hard = setTimeout(kill, END_GRACE_MS, "SIGKILL");
+  child.once("exit", () => clearTimeout(hard));
+  if (!here.windows || child.pid === undefined) return kill("SIGTERM");
+  const taskkill = join(windowsValue(here.env, "SystemRoot"), "System32", "taskkill.exe");
+  const args = ["/PID", String(child.pid), "/T", "/F"];
+  const ending = isAbsolute(taskkill) ? spawned(taskkill, args, here) : null;
+  if (ending === null) return kill("SIGTERM");
+  ending.once("error", () => kill("SIGTERM"));
+  ending.once("exit", (code) => code !== 0 && kill("SIGTERM"));
+  ending.stdout?.resume();
+  ending.stderr?.resume();
+  ending.stdin?.on("error", () => {}).end();
+}
+
 /**
  * Starts `file` with `args` as they are, no shell; keeps `limit` bytes of each stream. `onCheck`
  * hears each new link Tailscale SSH's check banner gives on its `stderr`.
@@ -242,21 +327,14 @@ function throwIfAborted(signal: StopSignal | undefined): void {
 function start(
   file: string,
   args: readonly string[],
-  env: NodeJS.ProcessEnv,
+  here: Here,
   input: string | undefined,
   limit: number,
   onCheck?: (link: string) => void,
 ): Started {
-  let child: ChildProcess;
-  try {
-    child = spawn(file, args, {
-      env,
-      shell: false,
-      windowsHide: true,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-  } catch {
-    const failed = Promise.resolve(notStarted());
+  const child = spawned(file, args, here);
+  if (child === null) {
+    const failed = Promise.resolve(notStarted(here.windows));
     return { ended: failed, done: () => true, end: async () => {}, drain: () => {} };
   }
   let closed = false;
@@ -271,10 +349,8 @@ function start(
     if (closed) return;
     ending = true;
     if (child.exitCode !== null || child.signalCode !== null) letGo();
-    const hard = setTimeout(() => child.kill("SIGKILL"), END_GRACE_MS);
-    child.kill("SIGTERM");
+    endProgram(child, here);
     await ended;
-    clearTimeout(hard);
   };
   // Once it is gone, a program it started, as a proxy command, may still hold these: the end doesn't
   // wait for that one.
@@ -288,6 +364,11 @@ function start(
   const kept = (stream: NodeJS.ReadableStream | null, heard?: () => void) => {
     const chunks: Buffer[] = [];
     let bytes = 0;
+    // One that broke isn't whole.
+    stream?.on("error", () => {
+      cut = true;
+      void end();
+    });
     stream?.on("data", (chunk: Buffer) => {
       if (cut || draining) return;
       const room = limit - bytes;
@@ -346,7 +427,7 @@ function start(
 async function callProgram(
   file: string,
   args: readonly string[],
-  env: NodeJS.ProcessEnv,
+  here: Here,
   call: CallOptions,
   input?: string,
   limit = ANSWER_LIMIT_BYTES,
@@ -368,7 +449,7 @@ async function callProgram(
       }
       onCheck(link);
     });
-  const run = start(file, args, env, input, limit, checked);
+  const run = start(file, args, here, input, limit, checked);
   let timer = setTimeout(timedOut, call.timeoutMs);
   const abort = () => void run.end("aborted");
   signal?.addEventListener("abort", abort, { once: true });
@@ -393,14 +474,16 @@ const KEY_LIMIT_BYTES = 32 * 1024;
 async function readShownKey(
   name: string,
   host: string,
-  env: NodeJS.ProcessEnv,
+  here: Here,
   call: CallOptions,
 ): Promise<ShownText | null> {
   const { signal } = call;
   const deadline = Date.now() + call.timeoutMs;
-  const parent = tmpdir();
+  const parent = here.windows ? await windowsTemp(here.home) : tmpdir();
   // `ssh` splits the option at a space and fills in a `%`.
-  if (!/^[A-Za-z0-9/._+-]+$/.test(parent) || !(await isPrivateFolder(parent))) return null;
+  const plain = here.windows ? /^[^"%$]+$/ : /^[A-Za-z0-9/._+-]+$/;
+  if (parent === null || !plain.test(parent)) return null;
+  if (!here.windows && !(await isPrivateFolder(parent))) return null;
   const dir = await mkdtemp(join(parent, KEY_FOLDER_PREFIX)).catch(() => null);
   if (dir === null) return null;
   try {
@@ -408,14 +491,15 @@ async function readShownKey(
     const args = [
       ...SSH_NEW_KEY_OPTIONS,
       "-o",
-      `UserKnownHostsFile=${file}`,
+      // A Windows account's name may hold a space, and `ssh` reads a `\` as an escape.
+      `UserKnownHostsFile=${here.windows ? `"${file.replaceAll("\\", "/")}"` : file}`,
       ...SSH_SAFE_OPTIONS,
       ...SSH_QUIET_OPTIONS,
       ...SSH_RUN_OPTIONS,
       "--",
       name,
     ];
-    const run = start("ssh", args, env, undefined, ANSWER_LIMIT_BYTES);
+    const run = start("ssh", args, here, undefined, ANSWER_LIMIT_BYTES);
     let line: string | null = null;
     for (;;) {
       const over = run.done() || Date.now() >= deadline || signal?.aborted === true;
@@ -428,7 +512,7 @@ async function readShownKey(
     if (line === null) return null;
     const keygen = (...args: string[]) => {
       const timeoutMs = Math.max(1000, deadline - Date.now());
-      return callProgram("ssh-keygen", [...args, "-f", file], env, { ...call, timeoutMs });
+      return callProgram("ssh-keygen", [...args, "-f", file], here, { ...call, timeoutMs });
     };
     // For that host, which a hashed name doesn't show.
     if ((await keygen("-F", host)).code !== 0) return null;
@@ -438,6 +522,19 @@ async function readShownKey(
     return { line, print: print.stdout };
   } finally {
     await removeFolder(dir);
+  }
+}
+
+/**
+ * The temporary folder of the account on Windows, by its long name; null when it isn't in the
+ * account's own profile, which Windows keeps other accounts out of.
+ */
+async function windowsTemp(home: string): Promise<string | null> {
+  try {
+    const [temp, profile] = await Promise.all([realpath(tmpdir()), realpath(home)]);
+    return temp.toLowerCase().startsWith(`${profile}${sep}`.toLowerCase()) ? temp : null;
+  } catch {
+    return null;
   }
 }
 
@@ -481,10 +578,47 @@ const POLL_MS = 100;
 const FORWARD_FOLDER_PREFIX = "ctf-";
 const SOCKET_NAME = "f.sock";
 
+/**
+ * Windows' forward: an `ssh -W` for each dial. One goes first, with a request that changes nothing
+ * there: a dial's `ssh` that started says neither that it signed in nor that the engine is there. An
+ * engine answers it that it has no such page, and ends the connection.
+ */
+async function dialledForward(
+  name: string,
+  remotePort: number,
+  here: Here,
+  call: CallOptions,
+  checkWaitMs: number,
+): Promise<Forward | ForwardFailed> {
+  const { timeoutMs, onCheck } = call;
+  const engine = `${FORWARD_HOST}:${remotePort}`;
+  const args = [
+    ...(onCheck ? SSH_CHECK_OPTIONS : []),
+    ...SSH_SAFE_OPTIONS,
+    ...SSH_QUIET_OPTIONS,
+    ...SSH_STREAM_OPTIONS,
+    "-W",
+    engine,
+    "--",
+    name,
+  ];
+  const asked = `HEAD / HTTP/1.1\r\nHost: ${engine}\r\nConnection: close\r\n\r\n`;
+  const answer = answerOf(
+    await callProgram("ssh", args, here, call, asked, ANSWER_LIMIT_BYTES, checkWaitMs),
+  );
+  if (answer.code !== 0 || !/^HTTP\/1\.1 404 [^]*\r\n\r\n$/.test(answer.stdout))
+    return { state: "forward-failed", answer };
+  return streamForward({
+    ssh: () => spawned("ssh", args, here),
+    end: (child) => endProgram(child, here),
+    ...{ timeoutMs, checkWaitMs, onCheck },
+  });
+}
+
 async function holdForward(
   name: string,
   remotePort: number,
-  env: NodeJS.ProcessEnv,
+  here: Here,
   call: CallOptions,
   checkWaitMs: number,
 ): Promise<Forward | ForwardFailed> {
@@ -531,7 +665,7 @@ async function holdForward(
       "--",
       name,
     ];
-    const run = start("ssh", args, env, undefined, ANSWER_LIMIT_BYTES, checked);
+    const run = start("ssh", args, here, undefined, ANSWER_LIMIT_BYTES, checked);
     for (;;) {
       if (signal?.aborted) {
         await run.end("aborted");
