@@ -6,6 +6,7 @@ import type { CallAnswer } from "../slack.ts";
 import { record } from "../slack.ts";
 import {
   callOf,
+  deletedId,
   FILE_PIECE,
   FILE_WINDOW,
   HEARD_A_MINUTE,
@@ -15,6 +16,7 @@ import {
   MAX_FILES,
   PING,
   readPiece,
+  type Deleted,
   type FromListener,
   type Heard,
   type ListenerCall,
@@ -116,14 +118,22 @@ export class ServiceLink {
   }
 
   hear(message: Heard): void {
-    if (this.#waiting.has(message.id)) return;
-    const frame = JSON.stringify({ t: "heard", message } satisfies FromListener);
-    if (frame.length > LISTENER_FRAME_MAX_BYTES / 3) return this.#giveUp(message.id);
-    this.#waiting.set(message.id, { frame, tries: 0 });
+    this.#queue(message.id, { t: "heard", message });
+  }
+  /** Its person deleted one that was heard. One that never left goes with nobody told. */
+  takeBack(message: Deleted): void {
+    if (this.#waiting.get(message.id)?.tries === 0) return this.#forget(message.id);
+    this.#queue(deletedId(message), { t: "deleted", message });
+  }
+  #queue(id: string, what: FromListener): void {
+    if (this.#waiting.has(id)) return;
+    const frame = JSON.stringify(what);
+    if (frame.length > LISTENER_FRAME_MAX_BYTES / 3) return this.#giveUp(id);
+    this.#waiting.set(id, { frame, tries: 0 });
     this.#size += frame.length;
     while (this.#waiting.size > MAX_WAITING || this.#size > MAX_WAITING_CHARS)
       this.#giveUp(this.#waiting.keys().next().value!);
-    this.#hand(message.id);
+    this.#hand(id);
   }
   #giveUp(id: string): void {
     this.dropped += 1;

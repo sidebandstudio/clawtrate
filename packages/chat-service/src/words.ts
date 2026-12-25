@@ -13,11 +13,14 @@ export const LINES = {
   restarted: (bot: string) => `${bot} couldn't finish this because Clawtrate restarted. Ask again.`,
   unreachable: (bot: string) =>
     `${bot}'s computer can't be reached right now, so this won't run. Try again when it's awake.`,
-  /** The same once it already ran. `awayAlone` where an answer can come for some minutes only. */
+  /** Until then (`HOLD_MS`). */
+  held: (bot: string) =>
+    `${bot}'s computer can't be reached right now. If it's back within two minutes, the answer comes here.`,
+  /** The same once it already ran. An answer that waited too long to be posted is in Clawtrate. */
   away: (bot: string) =>
-    `${bot}'s computer can't be reached right now. The answer comes when it's back.`,
-  awayAlone: (bot: string) =>
-    `${bot}'s computer can't be reached right now. The answer comes when it's back, here or in Clawtrate.`,
+    `${bot}'s computer can't be reached right now. If it's back within a day, the answer comes here or in Clawtrate.`,
+  /** In the place of that one after a day. */
+  wasAway: (bot: string) => `${bot}'s computer wasn't back in time. Ask again.`,
   gone: (bot: string) => `${bot} isn't in Clawtrate any more. Link another bot there.`,
   busy: (bot: string) => `${bot} has too much to do right now, so this won't run. Try again soon.`,
   refused: (bot: string) => `${bot} can't answer right now. You can see why in Clawtrate.`,

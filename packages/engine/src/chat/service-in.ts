@@ -338,6 +338,3 @@ export const slackWords = (text: string): string =>
     .replaceAll("&lt;", "<")
     .replaceAll("&gt;", ">")
     .replaceAll("&amp;", "&");
-
-/** Whether the whole message is the person asking for a new chat. */
-export const wantsNewChat = (text: string): boolean => /^\s*new chat\s*\.?\s*$/i.test(text);

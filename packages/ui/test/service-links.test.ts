@@ -146,9 +146,15 @@ describe("#4187: Slack and Discord in Connections", () => {
     expect(stepKey({ step: "browser", service: "slack" })).toBe("browser:slack");
   });
 
+  it("#5721: says that messages aren't saved or logged wherever it says how they travel", () => {
+    const words = "It doesn't save or log them.";
+    expect(SERVICE_WORDS.transit).toContain(words);
+    expect(SERVICE_WORDS.readMeans("Otto", "#desk").join(" ")).toContain(words);
+  });
+
   it("#4187: says how messages travel, and why linking ended with nothing changed", () => {
     expect(SERVICE_WORDS.transit).toBe(
-      "Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.",
+      "Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.",
     );
     expect(endedNote({ step: "ended", service: "slack", why: "admin" }, "slack")).toBe(
       "Not linked. Your Slack admin has to approve Clawtrate first.",
@@ -389,7 +395,7 @@ describe("#4187: Slack and Discord in Connections", () => {
     expect(askRead("Otto", "#desk")).toBe("Let Otto read #desk?");
     expect(readMeans("Otto", "#desk")).toEqual([
       "Slack will ask to let Clawtrate view the messages in every public channel it was added to, and the names of public channels. Otto reads only #desk: its last messages, and only when you ask something that needs them.",
-      "Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.",
+      "Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.",
     ]);
     expect(readMore("Otto", "#desk")).toBe(
       "Once Otto has read #desk in a chat, it can't use your accounts there. Turning this off stops the reading at once. Slack keeps the permission until Clawtrate is removed there.",

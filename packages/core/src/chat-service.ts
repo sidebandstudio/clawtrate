@@ -14,7 +14,10 @@ export const CHAT_FRAME_MAX_BYTES = 256 * 1024;
 export const CHAT_TEXT_MAX_BYTES = 8 * 1024;
 /** The service says "working" or "not reachable" within this, whatever the engine does. */
 export const CHAT_SIGN_MS = 2_500;
-/** The engine has recorded a delivery by then, or the person is told it won't run. */
+/**
+ * The engine has recorded a delivery by then. If not, a question waits for its computer for two
+ * minutes, and of anything else the person is told that it won't run.
+ */
 export const CHAT_GOT_MS = 2_000;
 /**
  * The same for Post and Don't post, whose person looks at the card meanwhile. A computer that wakes
@@ -82,6 +85,9 @@ export interface ChatServiceFile {
    */
   unreadable?: true;
 }
+
+/** Whether the whole message is the person asking for a new chat. */
+export const wantsNewChat = (text: string): boolean => /^\s*new chat\s*\.?\s*$/i.test(text);
 
 /**
  * Whether the linked person attached the file themselves, the only one that is ever fetched. Where
@@ -402,7 +408,8 @@ export interface ChatPlaceSeen {
 
 /**
  * Something the linked person did. Sent once for each `eventId`, the provider's own, however often
- * the provider repeats it. The engine answers `got` once it is in its record.
+ * the provider repeats it. The engine answers `got` once it is in its record. A question it gave no
+ * word of comes again after each `ready` for two minutes, with the same `eventId`, and runs once.
  */
 export type ChatDelivery = ChatServicePlace & {
   t: "event";
@@ -459,16 +466,16 @@ export interface ChatGot {
   result: "running" | "waiting" | "refused" | "duplicate" | "full" | "gone";
 }
 /**
- * The answer to a `got` nobody waits for any more, because it took longer than `CHAT_GOT_MS` or the
- * service started again meanwhile: the person was told this won't run. The engine doesn't start it
- * by itself, and stops it if it did. One its person started in Clawtrate goes on, and its answer
- * stays there. Never sent for a `duplicate`, for `removed` or for a second `got` of something the
+ * The answer to a `got` nobody waits for any more, because it took too long, its person took it back
+ * or the service started again meanwhile: the person was told this won't run. The engine doesn't
+ * start it by itself, and stops it if it did. One its person started in Clawtrate goes on, and its
+ * answer stays there. Never sent for a `duplicate`, for `removed` or for a second `got` of something the
  * service has as running. The engine sends one `got` for each delivery.
  *
- * The `got` may be lost too. So a question that took longer than `CHAT_GOT_MS` is also named as it is
- * given up, where the engine is connected, and after each `ready` for a day. For that day the service
- * answers all that names it and would show there with `too-late`, and takes its sign away without a
- * word. A send that names a question whose `got` hasn't come yet counts as its `running`.
+ * The `got` may be lost too. So a question that was handed over is also named as it is given up,
+ * where the engine is connected, and after each `ready` for a day. For that day the service answers
+ * all that names it and would show there with `too-late`, and takes its sign away without a word. A
+ * send that names a question whose `got` hasn't come yet counts as its `running`.
  *
  * Post and Don't post are given up the same way after `CHAT_PRESS_MS`, and a Post also by a no that
  * comes after it. Then every send that names the press is `too-late`, `card-gone` too, so its card

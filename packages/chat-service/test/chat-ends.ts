@@ -66,6 +66,8 @@ export interface Person {
   sees(where?: Where): string[];
   /** Presses the newest button of that name. */
   presses(label: string, where?: Where): Promise<void>;
+  /** Deletes what they typed last, where the service tells the app. */
+  deletes?(where?: Where): Promise<void>;
   /** Stop, where the service offers one. */
   stops?(thread: string, where?: Where): Promise<void>;
   /** The files that came out, by name. */
@@ -221,11 +223,26 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
       await engine.call("retry");
       await soon(() => expect(engine.links()?.reachable).toBe(true));
     },
+    /** The service hears Discord, also after it started again. */
+    listens: () => server.ready(listener),
+    /** So many questions wait at the service for their computer. */
+    async waits(count: number) {
+      await soon(() => expect(world.waiting()).toHaveLength(count));
+      await world.host.settled();
+    },
+    /** Time passes for the service, while there is no engine. */
+    async alone(ms: number) {
+      world.pass(ms);
+      await world.host.tick();
+      await world.host.settled();
+    },
     /** Time passes for both ends, and the service does what it planned for it. */
     async passes(ms: number) {
       world.pass(ms);
       engine.clock.advance(ms);
-      // The engine ends a socket that says nothing from one ping to the next.
+      // The engine ends a socket that says nothing from one ping to the next. The second answer
+      // comes after the pong to a ping sent just now, however soon time passes again.
+      await engine.waiting();
       await engine.waiting();
       await world.host.tick();
       await world.host.settled();
@@ -268,7 +285,8 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
       });
     }
   };
-  await Promise.all([ends.start(), server.ready(server.listen())]);
+  const listener = server.listen();
+  await Promise.all([ends.start(), server.ready(listener)]);
   return journal.follow(ends);
 }
 export type Ends = Awaited<ReturnType<typeof bothEnds>>;
@@ -306,6 +324,7 @@ export function atSlack(ends: Ends): Person {
   /** Which line an address answers for: Slack gives one with each press. */
   const pressed = new Map<string, Line>();
   let count = 0;
+  let last = { channel: "", ts: "" };
   const stamp = () => `${(world.now() / 1000).toFixed(3)}${String((count += 1)).padStart(3, "0")}`;
 
   /** What Slack makes of all it was asked for. */
@@ -378,6 +397,7 @@ export function atSlack(ends: Ends): Person {
     const request = world.event(event);
     for (const one of again ? [request, request] : [request])
       expect((await world.post(one)).status).toBe(200);
+    last = event;
     return event as typeof event & { thread_ts?: string };
   };
 
@@ -432,6 +452,12 @@ export function atSlack(ends: Ends): Person {
         actions: [{ action_id: id, value, action_ts: stamp() }],
       };
       expect((await world.post(world.slackAction(payload))).status).toBe(200);
+    },
+    async deletes() {
+      const { channel, ts } = last;
+      const event = { type: "message", subtype: "message_deleted", channel_type: "im", channel };
+      const previous_message = { user: ANA, ts };
+      await world.post(world.event({ ...event, deleted_ts: ts, previous_message }));
     },
     async stops(thread, where = "own") {
       const event = { type: "agent_session_stopped", channel: CHANNELS[where], user: ANA };
@@ -544,6 +570,7 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
     }
     return (JSON.parse(String(request.init.body)) as { id: string }).id;
   };
+  let last = { id: "", channel_id: "" };
   /** A thread belongs to the channel it was opened in. */
   const placeOf = new Map<string, string>();
   const lines = (where: Where): Line[] => {
@@ -618,6 +645,7 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
               attachments,
             });
       const one = gateway.happen("MESSAGE_CREATE", message);
+      last = message;
       if (again) gateway.repeat(one);
       if (where === "own") return channel;
       placeOf.set(thread ?? message.id, channel);
@@ -642,6 +670,9 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
       );
     },
     ...(way === "written" && {
+      deletes: async () => {
+        gateway.happen("MESSAGE_DELETE", { id: last.id, channel_id: last.channel_id });
+      },
       stops: async (_: string, where: Where = "own") => person.presses("Stop", where),
     }),
     files: () => [...gateway.files, ...discord.files].map(({ name }) => name),

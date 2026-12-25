@@ -8,6 +8,8 @@ import type { HeardFileSend, ListenerPort, Parts, RoomHost } from "../room.ts";
 import { record, type CallAnswer } from "../slack.ts";
 import {
   callOf,
+  deletedId,
+  deletedOf,
   heardOf,
   LISTENER_FRAME_MAX_BYTES,
   HEARD_A_MINUTE,
@@ -90,13 +92,17 @@ export class ListenerRoom implements ListenerPort {
     if (frame.t === "more")
       return void (typeof frame.id === "string" && this.#more.get(frame.id)?.());
     const heard = frame.t === "heard" ? heardOf(frame.message) : null;
-    if (!heard) return socket.close(CLOSED.frame, "frame");
+    const deleted = frame.t === "deleted" ? deletedOf(frame.message) : null;
+    if (!heard && !deleted) return socket.close(CLOSED.frame, "frame");
     // Not taken: the listener sends it again when it comes back.
     if (!this.#heard()) return socket.close(CLOSED.busy, "busy");
     try {
-      const full = await this.#parts.day.full();
-      await this.#parts.installation(`discord:${heard.user}`).discordHeard(heard, full);
-      this.#frame(socket, { t: "taken", id: heard.id });
+      if (heard) {
+        const full = await this.#parts.day.full();
+        await this.#parts.installation(`discord:${heard.user}`).discordHeard(heard, full);
+      } else if (deleted)
+        await this.#parts.installation(`discord:${deleted.user}`).discordDeleted(deleted);
+      this.#frame(socket, { t: "taken", id: heard ? heard.id : deletedId(deleted!) });
     } catch {
       this.#parts.log("A message wasn't taken.");
     }
