@@ -51,7 +51,7 @@ export const WIFI_WORDS = {
   making: "Making a code…",
   problems: {
     "port-taken": (port: number, here: string) =>
-      `Another program on ${here} is using port ${port}. Close it, then press Try again.`,
+      `Another program on ${here} is in the way (port ${port}). Quit it, or restart ${here}, then press Try again.`,
     "no-network": (here: string) =>
       `${sentence(here)} isn't on a Wi-Fi or local network right now. Join one, then press Try again.`,
     failed: "Clawtrate couldn't turn this on. Press Try again.",

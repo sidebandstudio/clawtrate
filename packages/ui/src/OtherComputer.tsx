@@ -2150,8 +2150,11 @@ export function OtherPhone({
   const noKey = typeof code === "object" && code?.kind === "no-key" ? code : null;
   const noMark = typeof code === "object" && code?.kind === "no-mark" ? code : null;
   const marksOn = made ? marksOnOf(made, connection) : undefined;
-  // The port that stopped the last ask: the button says Try again until another answer comes.
-  const [port, setPort] = useState<number | null>(null);
+  // What stopped the last ask on this Mac: the button says Try again until another answer comes.
+  const [stop, setStop] = useState<Extract<
+    OtherComputerPhoneCode,
+    { kind: "port-taken" | "no-network" }
+  > | null>(null);
   // A code past its time is no use: Make a code takes its place.
   useEffect(() => {
     if (made === null) return;
@@ -2171,7 +2174,7 @@ export function OtherPhone({
     };
     bridge.invoke({ type: "otherComputerPhoneCode" }).then(
       (answer) => {
-        setPort(answer.kind === "port-taken" ? answer.port : null);
+        setStop(answer.kind === "port-taken" || answer.kind === "no-network" ? answer : null);
         settled(
           answer.kind === "made" || answer.kind === "no-key" || answer.kind === "no-mark"
             ? answer
@@ -2179,7 +2182,7 @@ export function OtherPhone({
         );
       },
       () => {
-        setPort(null);
+        setStop(null);
         settled("failed");
       },
     );
@@ -2209,7 +2212,7 @@ export function OtherPhone({
               aria-disabled={code === "asking" || undefined}
               onClick={make}
             >
-              {port === null ? OTHER_WORDS.makeCode : WIFI_WORDS.tryAgain}
+              {stop === null ? OTHER_WORDS.makeCode : WIFI_WORDS.tryAgain}
             </button>
           )}
         </div>
@@ -2224,9 +2227,9 @@ export function OtherPhone({
               ? cannotMark(noMark.why, other.name)
               : noKey
                 ? keyWords[noKey.why](other.name)
-                : port === null
+                : stop === null
                   ? OTHER_WORDS.problems.phone
-                  : problemLine({ kind: "port-taken", port }, hereOf(connection))}
+                  : problemLine(stop, hereOf(connection))}
           </p>
         )}
         {noKey && keyWords.command && (

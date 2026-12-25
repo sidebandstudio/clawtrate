@@ -33,10 +33,10 @@
   - text: Bots work while this Mac is awake. Running
   - button "Bring your bots over None found on this Mac yet"
   - heading "Phones and other apps" [level=4]
-  - text: "Connect a phone Phones can't reach this Mac yet. To let them in, run this in Terminal:"
-  - code: ~/.local/bin/clawtrate-engine tunnel on
-  - button "Copy command"
-  - status
+  - text: Connect a phone
+  - button "About Connect a phone"
+  - text: Once you let phones in, they can connect from anywhere with Tailscale.
+  - button "Let phones in"
   - text: "To remove every phone and app at once, including this one, run this in Terminal:"
   - code: ~/.local/bin/clawtrate-engine sharing off
   - button "Copy command"

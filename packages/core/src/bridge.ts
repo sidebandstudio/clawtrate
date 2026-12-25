@@ -87,6 +87,7 @@ import {
   type BackgroundEngine,
   type BackgroundEngineAnswer,
   type BackgroundEngineDrawn,
+  type LetInWay,
   type OtherComputerAnswer,
   type OtherComputerPhoneCode,
   type OtherComputerRead,
@@ -368,6 +369,8 @@ export type BridgeCommand =
   | { type: "backgroundEngineStart"; drawn: BackgroundEngineDrawn }
   | { type: "backgroundEngineUpdate"; drawn: BackgroundEngineDrawn }
   | { type: "backgroundEngineLoginItems" }
+  | { type: "backgroundEngineLetIn"; drawn: BackgroundEngineDrawn; way: LetInWay }
+  | { type: "backgroundEngineNewKey"; drawn: BackgroundEngineDrawn }
   /**
    * A phone on the same Wi-Fi (`phone-wifi.ts`), answered by the desktop host for this computer's
    * own engine: turn its listener on the local network on and make a code for it, remove the phone
@@ -2003,6 +2006,8 @@ export type BridgeResultByType = {
   backgroundEngineStart: BackgroundEngineAnswer;
   backgroundEngineUpdate: BackgroundEngineAnswer;
   backgroundEngineLoginItems: void;
+  backgroundEngineLetIn: BackgroundEngineAnswer;
+  backgroundEngineNewKey: BackgroundEngineAnswer;
   phoneWifiCode: PhoneWifiCode;
   phoneWifiOn: WifiOn;
   phoneAddressCode: PhoneAddressCode;
@@ -5052,7 +5057,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "backgroundEngineRemove":
     case "backgroundEngineStart":
     case "backgroundEngineUpdate":
+    case "backgroundEngineNewKey":
       return { type: command.type, drawn: drawnOf(command.drawn) };
+    case "backgroundEngineLetIn":
+      return {
+        type: command.type,
+        drawn: drawnOf(command.drawn),
+        way: oneOf(command.way, ["tailscale", "wifi"] as const, "way"),
+      };
     case "otherComputerPhoneCode":
       if (command.retry === undefined) return { type: command.type };
       if (typeof command.retry !== "boolean") throw new Error("Invalid retry.");

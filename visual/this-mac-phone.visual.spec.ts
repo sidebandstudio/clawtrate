@@ -282,7 +282,7 @@ test.describe("A phone on the same Wi-Fi, when it can't turn on", () => {
   const failures = [
     [
       "port-taken",
-      "Another program on this Mac is using port 4791. Close it, then press Try again.",
+      "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.",
     ],
     [
       "no-network",
@@ -361,7 +361,7 @@ test.describe("A phone on the same Wi-Fi, with the Wi-Fi already on", () => {
       .click();
     const shown = page.getByTestId("this-mac-phone-sheet");
     await expect(shown.getByTestId("wifi-problem")).toHaveText(
-      "Another program on this Mac is using port 4791. Close it, then press Try again.",
+      "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.",
     );
     await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
     await picture(page, "this-mac-phone-wifi-not-listening-dark-1440.png");
@@ -404,7 +404,7 @@ test.describe("A phone on the same Wi-Fi, on and not listening, on the Sharing c
         await expect(card.getByText("Not reachable on your Wi-Fi right now.")).toBeVisible();
         await expect(
           card.getByText(
-            "Another program on this Mac is using port 4791. Close it, then press Try again.",
+            "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.",
           ),
         ).toBeVisible();
         await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
