@@ -710,6 +710,18 @@ export const callSettleIdOf = (startId: string): string =>
 export const isCallSettleId = (id: unknown): id is string =>
   typeof id === "string" && /^call-settle:[0-9a-f]{32}$/.test(id);
 
+/**
+ * The same for a person's message: only one sent under such an id (`newSendId` in
+ * `@clawtrate/core`) can be settled, under its one matching id. Its `commandId` shows it to every
+ * app in the chat, so settling goes by who may write there, not by who knows the id.
+ */
+export const isMessageSendId = (id: unknown): id is string =>
+  typeof id === "string" && /^message-send:[0-9a-f]{32}$/.test(id);
+export const messageSettleIdOf = (sendId: string): string =>
+  `message-settle:${sendId.slice("message-send:".length)}`;
+export const isMessageSettleId = (id: unknown): id is string =>
+  typeof id === "string" && /^message-settle:[0-9a-f]{32}$/.test(id);
+
 /** A reaction is at most this many bytes in UTF-8. */
 /** The most of a call's input, as JSON, a work item keeps (`WorkItem.input`). */
 export const ITEM_INPUT_MAX_BYTES = 64 * 1024;

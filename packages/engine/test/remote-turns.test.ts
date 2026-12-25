@@ -2907,6 +2907,8 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       const payload = { taskId: at.taskId, text: "Plan the week." };
       const sent = await command(sam, "message.send", payload);
       expect(sent).toMatchObject(sends ? { ok: true } : { ok: false, reason: CANT_ASK_REFUSED });
+      // What became of a message there is told to whom it may be sent by (#5864).
+      if (!sends) expect(await command(sam, "message.settle", payload)).toMatchObject(sent);
       return { ...at, sam };
     };
     const newer = versioned({ can: true });

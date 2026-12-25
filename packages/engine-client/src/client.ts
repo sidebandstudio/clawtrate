@@ -7,6 +7,7 @@ import {
   initialState,
   isAdministratorCommand,
   MAX_HISTORY_ITEMS,
+  newSendId,
   randomId,
   unansweredSend,
   type ClawtrateState,
@@ -25,7 +26,9 @@ import { PEOPLE } from "@clawtrate/engine/people";
 import {
   ENGINE_PROTOCOL,
   isDeviceName,
+  isMessageSendId,
   isOffered,
+  messageSettleIdOf,
   offeredBy,
   KNOWN_AGENTS,
   type BotAgent,
@@ -1577,9 +1580,28 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   };
 
   /**
+   * Closes the id a message was sent under, so it can't come any more once its words are back: the
+   * id of the message its engine had taken already, or false once it is closed. Null when that
+   * can't be known: an engine from before it could say, or an id it can't close. Throws when its
+   * connection ends first.
+   */
+  const settleSend = async (taskId: string, id: string): Promise<string | false | null> => {
+    if (!isMessageSendId(id)) return null;
+    try {
+      const payload = { taskId, commandId: id };
+      const { made } = await client.commandOnce("message.settle", payload, messageSettleIdOf(id));
+      return made[0] ?? false;
+    } catch (error) {
+      if (error instanceof OutcomeUnknownError || !client.sendsNow()) throw error;
+      return null;
+    }
+  };
+
+  /**
    * On the next connection to its engine, whether a message whose answer never came may go again:
    * undefined when it may, else its answer, read in its task, or a throw with why it comes back.
-   * Its task is read first, so nothing goes behind something newer, or twice. `refused`: the engine
+   * Its task is read first, so nothing goes behind something newer, or twice. It isn't there yet,
+   * but may still be on its way there: it only comes back with its id closed. `refused`: the engine
    * refused it when it went again, which doesn't say that it never took it.
    */
   const lookAgain = async (
@@ -1651,12 +1673,24 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       );
     // Where it was pressed isn't in what was read: never told by the time, as two clocks may differ.
     const placed = going.read && (going.after === undefined ? !record.earlier : from >= 0);
-    if (!namesCommands || (!placed && (record.earlier || newer))) throw unsure();
-    if (refused !== undefined) throw refused;
-    if (old) throw new GivenBack(BACK.old);
-    if (cameBack || !repeats) throw new GivenBack(BACK.lost);
-    if (newer) throw new GivenBack(BACK.newer);
-    return undefined;
+    if (!namesCommands) throw unsure();
+    // Then it may be further up, or something newer be there: it never goes again.
+    const inPart = !placed && (record.earlier || newer);
+    if (refused !== undefined && !inPart) throw refused;
+    const lost = inPart || cameBack || !repeats;
+    const why = old ? BACK.old : lost ? BACK.lost : newer ? BACK.newer : null;
+    if (why === null) return undefined;
+    let taken: string | false | null;
+    try {
+      taken = await Promise.race([settleSend(going.taskId, sent.went.id), sent.over]);
+    } catch (error) {
+      if (sent.ended) throw error;
+      sent.lost();
+      return lookAgain(kind, payload, sent, going, refused);
+    }
+    if (taken === null) throw unsure();
+    if (taken === false) throw refused ?? new GivenBack(why);
+    return { sequence: 0, made: [taken] };
   };
 
   /**
@@ -1859,7 +1893,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
     },
     // The recorded message that replaces the outgoing row keeps this id, for what follows the row.
-    sending(taskId, shown, send, id = randomId()) {
+    // One handed to another bot is another command, which can't be settled.
+    sending(taskId, shown, send, id = shown.handTo ? randomId() : newSendId()) {
       // Where the engine will put it, by what the record holds now: into the running turn, after
       // the turns waiting, or a turn of its own.
       const turns = records.get(taskId)?.turns ?? [];

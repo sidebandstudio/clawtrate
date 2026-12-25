@@ -1,6 +1,7 @@
 // A message whose answer a lost connection cut off: it waits in its task, goes again by itself under
 // its own id once its task was read on the next connection, or comes back to the composer with why.
 import { randomUUID } from "node:crypto";
+import { on, once } from "node:events";
 import type { ScriptStep } from "@clawtrate/agents";
 import {
   AttachmentStore,
@@ -9,10 +10,12 @@ import {
   unsureSend,
   validateAttachmentMeta,
 } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { ENGINE_PROTOCOL, messageSettleIdOf } from "@clawtrate/engine/wire";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { WebSocket } from "ws";
 import { BACK, SENDS_ITSELF_MS } from "../src/client.ts";
 import { createEngineSession, NOT_CONNECTED, RETRY_FIRST_MS, RETRY_MAX_MS } from "../src/index.ts";
-import { bot, engine, peer, until, type Peer } from "./engine.ts";
+import { bot, engine, peer, SECRET, until, type Peer } from "./engine.ts";
 
 type Frame = Record<string, unknown>;
 const HELLO: ScriptStep[] = [{ type: "say", pieces: ["Hello."] }];
@@ -85,6 +88,25 @@ const back = async (me: Peer) => {
   await until(me.client, (state) => state.connection.status === "connected");
 };
 const sends = (me: Peer) => me.sockets.map(({ sent }) => sent.filter(isSend));
+
+/** What a lost connection still carried reaches the engine after all: its answer to `frame`. */
+async function letThrough(address: string, frame: Frame): Promise<Frame> {
+  const socket = new WebSocket(address);
+  onTestFinished(() => socket.terminate());
+  await once(socket, "open");
+  const answers = on(socket, "message");
+  socket.send(JSON.stringify({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET }));
+  socket.send(JSON.stringify(frame));
+  for await (const [data] of answers) {
+    const answer = JSON.parse(String(data)) as Frame;
+    if (answer.t === "result" && answer.id === frame.id) return answer;
+  }
+  throw new Error("The engine never answered.");
+}
+
+/** The settles that went, on every connection. */
+const settles = (me: Peer) =>
+  me.sockets.flatMap(({ sent }) => sent.filter((frame) => frame.kind === "message.settle"));
 
 describe("a message whose connection is lost before its answer", () => {
   it("#5864: sent into a connection that is open but dead, it stays in the chat and goes by itself on the next", async () => {
@@ -230,6 +252,136 @@ describe("a message whose connection is lost before its answer", () => {
     expect((await ended)?.message).toBe(BACK.newer);
     expect(said(me, key)).toEqual(["Hi", "Newer"]);
     expect(sends(me)[1]).toEqual([]);
+  });
+
+  it("#5864: once words are back in the box what was sent before can't arrive any more, and sent again they are one message", async () => {
+    const { me, key, line, server } = await idle();
+    line.dead = true;
+    const pressed = [await press(me, key, "Next"), await press(me, key, "And then")];
+    await drop(me);
+    const phone = await peer(server.address);
+    await until(phone.client, (state) => state.connection.status === "connected");
+    await phone.apply({ type: "openSession", key });
+    await until(phone.client, (state) => state.transcripts[key]?.status === "ready");
+    await send(phone, key, "Newer");
+    line.dead = false;
+    await back(me);
+    const errors = await Promise.all(pressed.map(({ ended }) => ended));
+    expect(errors.map((error) => error?.message)).toEqual([BACK.newer, BACK.lost]);
+    const held = sends(me)[0]!.slice(-2);
+    expect(settles(me).map((frame) => frame.id)).toEqual(
+      held.map((frame) => messageSettleIdOf(String(frame.id))),
+    );
+    for (const frame of held)
+      expect(await letThrough(server.address, frame)).toMatchObject({ ok: false });
+    await send(me, key, "Next");
+    await until(me.client, () => rows(me, key).length === 0);
+    expect(said(me, key)).toEqual(["Hi", "Newer", "Next"]);
+  });
+
+  it("#5864: older than ten minutes, what was sent can't arrive any more either", async () => {
+    const { me, key, line, server } = await idle();
+    line.dead = true;
+    const { ended } = await press(me, key, "Next");
+    await drop(me);
+    line.dead = false;
+    me.clock.step(SENDS_ITSELF_MS);
+    await back(me);
+    expect((await ended)?.message).toBe(BACK.old);
+    const [frame] = sends(me)[0]!.slice(-1);
+    expect(await letThrough(server.address, frame!)).toMatchObject({ ok: false });
+    expect(said(me, key)).toEqual(["Hi"]);
+  });
+
+  it("#5864: one that arrived after its chat was read is in the chat, and isn't given back", async () => {
+    let unread = false;
+    const { me, key, line, server } = await idle({
+      // The chat as it was read before the message came.
+      reshape: (frame) => {
+        if (unread && frame.t === "task.events") frame.events = [];
+      },
+    });
+    line.dead = true;
+    const { ended } = await press(me, key, "Next");
+    await drop(me);
+    expect(await letThrough(server.address, sends(me)[0]!.at(-1)!)).toMatchObject({ ok: true });
+    line.dead = false;
+    unread = true;
+    me.clock.step(SENDS_ITSELF_MS);
+    await back(me);
+    expect(await ended).toBeNull();
+    expect(settles(me)).toHaveLength(1);
+    expect(sends(me)[1]).toEqual([]);
+  });
+
+  it("#5864: in a chat read only in part it is still known whether the message is there", async () => {
+    for (const arrives of [false, true]) {
+      let inPart = false;
+      const { me, key, line, server } = await idle({
+        reshape: (frame) => {
+          if (inPart && frame.t === "task.snapshot")
+            Object.assign(frame, { messages: [], earlier: true });
+        },
+      });
+      line.dead = true;
+      const { ended } = await press(me, key, "Next");
+      await drop(me);
+      const held = sends(me)[0]!.at(-1)!;
+      if (arrives) expect(await letThrough(server.address, held)).toMatchObject({ ok: true });
+      line.dead = false;
+      inPart = true;
+      me.client.reload(key);
+      await back(me);
+      expect((await ended)?.message).toBe(arrives ? undefined : BACK.lost);
+      expect(sends(me)[1]).toEqual([]);
+      expect(await letThrough(server.address, held)).toMatchObject({ ok: arrives });
+    }
+  });
+
+  it("#5864: when the connection ends again before that is known, it is asked again on the next", async () => {
+    let lost = true;
+    const { me, key, line } = await idle({
+      withhold: (frame) => lost && frame.kind === "message.settle",
+    });
+    line.dead = true;
+    const { ended } = await press(me, key, "Next");
+    await drop(me);
+    line.dead = false;
+    me.clock.step(SENDS_ITSELF_MS);
+    await back(me);
+    await expect.poll(() => settles(me).length, { interval: 5 }).toBe(1);
+    await drop(me);
+    lost = false;
+    // Its last look is on: the next dial comes well within it.
+    me.clock.advance(RETRY_FIRST_MS);
+    expect((await ended)?.message).toBe(BACK.old);
+    const [first, again] = settles(me);
+    expect(again).toEqual(first);
+  });
+
+  it("#5864: an engine that can't close what was sent, or an older id, comes back as one that may have arrived", async () => {
+    for (const older of ["engine", "id"]) {
+      const { me, key, line } = await idle({
+        rewrite: (frame) => {
+          if (older === "engine" && frame.kind === "message.settle") frame.kind = "message.unknown";
+        },
+      });
+      line.dead = true;
+      const sending = me.apply({
+        ...{ type: "sendMessage", key, text: "Next", mode: "auto", attachmentIds: [] },
+        ...(older === "id" && { sendId: randomUUID() }),
+      });
+      const ended = endOf(sending);
+      await expect.poll(() => sends(me)[0]!.length, { interval: 5 }).toBe(2);
+      await drop(me);
+      line.dead = false;
+      me.clock.step(SENDS_ITSELF_MS);
+      await back(me);
+      const error = await ended;
+      expect(error?.message, older).toBe(BACK.unsure);
+      expect(unsureSend(error), older).toBe(true);
+      expect(sends(me)[1]).toEqual([]);
+    }
   });
 
   it("#5864: several go in the order they were pressed, one pressed while they go again behind them", async () => {
