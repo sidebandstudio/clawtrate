@@ -112,7 +112,7 @@ export const shownGroups = (
   offer: GoogleOffer | undefined,
 ): GoogleGroup[] =>
   (["mail", "calendar"] as const).filter(
-    (group) => !offer || offer.groups.includes(group) || heldGroups(account).includes(group),
+    (group) => offer?.groups.includes(group) || heldGroups(account).includes(group),
   );
 
 /** Signing in again is offered: the account's owner is confirmed and this build offers a sign-in. */

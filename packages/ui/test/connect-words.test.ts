@@ -241,13 +241,15 @@ describe("taking a Google account away", () => {
     const alone: GoogleOffer = { ...BOTH, groups: ["calendar"] };
     expect(shownGroups(calendar, alone)).toEqual(["calendar"]);
     expect(shownGroups(calendar, BOTH)).toEqual(["mail", "calendar"]);
-    // Held already, or an engine that doesn't say what it offers.
+    // Held already.
     expect(shownGroups(desk, alone)).toEqual(["mail", "calendar"]);
     expect(shownGroups({ ...calendar, offered: [], held: ["read"] }, alone)).toEqual([
       "mail",
       "calendar",
     ]);
-    expect(shownGroups(calendar, undefined)).toEqual(["mail", "calendar"]);
+    // Nothing is offered, as on another device: what is held still shows.
+    expect(shownGroups(calendar, undefined)).toEqual(["calendar"]);
+    expect(shownGroups(desk, undefined)).toEqual(["mail", "calendar"]);
     expect(removalQuestion(calendar).text).toBe(
       "All bots will lose access to this account, on any other computer where it's connected too.",
     );

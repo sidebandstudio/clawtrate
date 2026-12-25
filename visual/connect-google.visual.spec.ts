@@ -556,7 +556,7 @@ test("#4249: with one group offered there is nothing to choose, and the other ca
   await page.keyboard.press("Escape");
   const shown = await account(page, "club@example.com");
   await expect(shown.getByRole("button", { name: /^Add permission/ })).toHaveCount(0);
-  await expect(shown.getByRole("switch")).toHaveCount(3);
+  await expect(shown.getByRole("switch")).toHaveCount(1);
 });
 
 test("#4249: where Google isn't offered, there is no way to add, sign in or disconnect", async ({
