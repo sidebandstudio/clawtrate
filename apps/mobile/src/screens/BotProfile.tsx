@@ -1138,6 +1138,7 @@ export function BotProfile({
                 )}
                 {whereItWorks.section}
                 <FormSection {...titled(MODEL)}>
+                  {whereItWorks.runsOn}
                   {/* Whoever may change bots changes its model here, as in its settings on the Mac;
                       for anyone else it is a fact. */}
                   {engine && identityStamp ? (

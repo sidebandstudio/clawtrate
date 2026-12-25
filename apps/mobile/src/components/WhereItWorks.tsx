@@ -60,8 +60,9 @@ const HOME = "";
 /**
  * Works on and Runs on, as a section of the profile's form: once a machine works for this engine,
  * and only to a connection that manages it. Where the engine doesn't say its bots can work on one
- * (`botsElsewhere`), it lists only the machine this bot is set to work on, for the way back, and
- * shows nothing for a bot at home. Its move sheet goes outside the form's host: a modal in
+ * (`botsElsewhere`), it lists only the machine this bot is set to work on, for the way back. With no
+ * machine, Runs on alone is `runsOn`, the Model group's first row as on the Mac, while another
+ * subscription here can be chosen. Its move sheet goes outside the form's host: a modal in
  * a row of the form opens only while that row is drawn, and the row under Runs on can be past the
  * screen's edge.
  */
@@ -106,8 +107,8 @@ export function useWhereItWorks(
       onClose={() => setMoving(undefined)}
     />
   );
-  if (state.connection.engine !== true || !state.connection.canManage || machines.length === 0)
-    return { section: null, sheet };
+  if (state.connection.engine !== true || !state.connection.canManage)
+    return { section: null, runsOn: null, sheet };
   // A person kept from the engine's computer moves no bot: where it works and on what is said.
   const runs = runsComputer(state.connection);
   const shown = (
@@ -137,6 +138,31 @@ export function useWhereItWorks(
       )}
     </HStack>
   );
+  const runsOnShown = runs ? (
+    <UIButton
+      testID="profile-runs-on"
+      onPress={() => setMoving(bot.worksOn ?? null)}
+      modifiers={[
+        accessibilityLabel(redact([RUNS_ON_WORDS.row, runsOn, line].filter(Boolean).join(", "))),
+      ]}
+    >
+      {runsOnRow}
+    </UIButton>
+  ) : (
+    runsOnRow
+  );
+  if (machines.length === 0) {
+    const { choices, current } = moveSheet({
+      bot,
+      to: bot.worksOn ?? null,
+      machines,
+      accounts: state.accounts,
+      connection: state.connection,
+      picked: undefined,
+    });
+    const another = choices.some((each) => each.account !== current);
+    return { section: null, runsOn: another ? runsOnShown : null, sheet };
+  }
   const choose = (id: string) => {
     setTries((n) => n + 1);
     if (id === (bot.worksOn ?? HOME)) return;
@@ -187,21 +213,7 @@ export function useWhereItWorks(
             shown
           )}
         </HStack>
-        {runs ? (
-          <UIButton
-            testID="profile-runs-on"
-            onPress={() => setMoving(bot.worksOn ?? null)}
-            modifiers={[
-              accessibilityLabel(
-                redact([RUNS_ON_WORDS.row, runsOn, line].filter(Boolean).join(", ")),
-              ),
-            ]}
-          >
-            {runsOnRow}
-          </UIButton>
-        ) : (
-          runsOnRow
-        )}
+        {runsOnShown}
         {moved?.botId === bot.id && (
           <Words color="text-muted" testID="moved-note">
             {redact(W.movedNote(bot.name, moved.machine))}
@@ -209,6 +221,7 @@ export function useWhereItWorks(
         )}
       </Section>
     ),
+    runsOn: null,
     sheet,
   };
 }

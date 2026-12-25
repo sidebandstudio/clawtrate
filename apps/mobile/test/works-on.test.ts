@@ -178,10 +178,13 @@ const labelOf = (node: ReactTestInstance) =>
   (node.props.modifiers as { modifier: string; args: unknown[] }[]).find(
     (each) => each.modifier === "accessibilityLabel",
   )?.args[0];
-/** Where it works as the profile places it: its section in the form, its sheet beside it. */
+/**
+ * Where it works as the profile places it: its section in the form, Runs on alone in the Model
+ * group, its sheet beside them.
+ */
 function WhereItWorks({ bot, state }: { bot: Bot; state: ClawtrateState }) {
-  const { section, sheet } = useWhereItWorks(bot, state, { header: null, modifiers: [] });
-  return createElement(Fragment, null, section, sheet);
+  const { section, runsOn, sheet } = useWhereItWorks(bot, state, { header: null, modifiers: [] });
+  return createElement(Fragment, null, section, runsOn, sheet);
 }
 const moves = () => send.mock.calls.filter(([command]) => command.type === "moveBot");
 
@@ -240,13 +243,15 @@ describe("F-046: the move sheet's rule", () => {
 describe("F-046: on iPhone, a bot's profile", () => {
   it("F-046: on iPhone, only a connection that manages sees Where it works, once a machine works for the engine", async () => {
     const pip = stateWith().bots[0]!;
-    for (const state of [
-      stateWith({ connection: { ...stateWith().connection, canManage: false } }),
-      stateWith({ workMachines: [] }),
-    ]) {
-      await draw(createElement(WhereItWorks, { bot: pip, state }));
-      expect(view!.toJSON()).toBeNull();
-    }
+    await draw(
+      createElement(WhereItWorks, {
+        bot: pip,
+        state: stateWith({ connection: { ...stateWith().connection, canManage: false } }),
+      }),
+    );
+    expect(view!.toJSON()).toBeNull();
+    await draw(createElement(WhereItWorks, { bot: pip, state: stateWith({ workMachines: [] }) }));
+    expect(found("works-on")).toEqual([]);
     await draw(createElement(WhereItWorks, { bot: pip, state: stateWith() }));
     expect(found("works-on")).toHaveLength(1);
   });
@@ -255,10 +260,49 @@ describe("F-046: on iPhone, a bot's profile", () => {
     const { botsElsewhere: _yes, ...silent } = stateWith();
     const pip = silent.bots[0]!;
     await draw(createElement(WhereItWorks, { bot: pip, state: silent }));
-    expect(view!.toJSON()).toBeNull();
+    expect(found("works-on")).toEqual([]);
     await draw(createElement(WhereItWorks, { bot: pip, state: stateWith() }));
     expect(found("works-on")).toHaveLength(1);
     expect(found("profile-runs-on")).toHaveLength(1);
+  });
+
+  it("#5819: on iPhone, with one computer and two subscriptions signed in there, Runs on stands alone and moves the bot onto the other; with nothing else to choose, or to a connection that doesn't manage, it isn't offered", async () => {
+    const single = (change: Partial<ClawtrateState> = {}) =>
+      stateWith({ workMachines: [], ...change });
+    const pip = single().bots[0]!;
+    await draw(createElement(WhereItWorks, { bot: pip, state: single() }));
+    expect(found("works-on")).toEqual([]);
+    expect(labelOf(byId("profile-runs-on"))).toBe("Runs on, Your ChatGPT plan");
+    await act(async () => byId("profile-runs-on").props.onPress({ nativeEvent: {} }));
+    expect(textOf(byId("move-bot-title"))).toBe(RUNS_ON_WORDS.sheetTitle("Pip"));
+    expect(header("move-bot-confirm").props.disabled).toBe(true);
+    await act(async () => byId("move-bot-choice-claude").props.onPress({ nativeEvent: {} }));
+    await act(async () => header("move-bot-confirm").props.onPress({ nativeEvent: {} }));
+    expect(moves()).toEqual([
+      [
+        {
+          type: "moveBot",
+          botId: "pip",
+          worksOn: null,
+          account: "claude:work",
+          stamp: { gatewayId: "engine-a", target: 3 },
+        },
+      ],
+    ]);
+
+    const alone = { ...single().accounts, accounts: [account("codex:codex")] };
+    const signedOut = {
+      ...single().accounts,
+      accounts: [account("codex:codex"), { ...account("claude:claude"), status: "missing" }],
+    } as ClawtrateState["accounts"];
+    for (const state of [
+      single({ accounts: alone }),
+      single({ accounts: signedOut }),
+      single({ connection: { ...single().connection, canManage: false } }),
+    ]) {
+      await draw(createElement(WhereItWorks, { bot: pip, state }));
+      expect(found("profile-runs-on")).toEqual([]);
+    }
   });
 
   it("#2535: on iPhone, a bot already set to work on another computer keeps Works on where the engine says nothing, with only that computer and the way back here", async () => {
