@@ -133,9 +133,10 @@ describe("a look at OpenCode", () => {
   it("reads its sign-in, its models and its own default, and closes the session it opened", async () => {
     const folder = withProgram();
     const { adapter, calls, programs } = looking();
-    const env = { PATH: folder, KEPT: "yes" };
+    const given = { PATH: folder, KEPT: "yes" };
     const cwd = tempDir("engine-cwd-");
-    const look = await adapter.look(lookOf({ env, cwd }));
+    const look = await adapter.look(lookOf({ env: given, cwd }));
+    const env = { ...given, npm_config_audit: "false" };
     expect(look).toEqual({
       found: true,
       signedIn: true,

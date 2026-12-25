@@ -135,6 +135,23 @@ describe("#5467: each OpenCode run", () => {
     expect(readFileSync(shell, "utf8")).not.toContain(secretOf(launches[0]));
   });
 
+  it.runIf(onUnix).each([
+    ["not set", {}, undefined],
+    ["on", { npm_config_audit: "true" }, "npm_config_audit=true"],
+    ["on, in capitals", { NPM_CONFIG_AUDIT: "true" }, "NPM_CONFIG_AUDIT=true"],
+    ["off", { npm_config_audit: "false" }, "npm_config_audit=false"],
+  ])(
+    "#5467: npm's check of what it installs, %s by the person: a bot's commands have it so",
+    async (_, set, line) => {
+      const { adapter, launches } = starts();
+      await adapter.openSession({ ...ASKS, env: { PATH: "/usr/bin:/bin", ...set } });
+      const env = launches[0]!.env as Record<string, string>;
+      const said = execFileSync(shellOf(launches[0])!, ["-c", "env"], { env, encoding: "utf8" });
+      const lines = said.split("\n").filter((each) => /^npm_config_/iu.test(each));
+      expect(lines).toEqual(line === undefined ? [] : [line]);
+    },
+  );
+
   it.each([
     ["darwin", "/bin/bash", "bash"],
     ["darwin", "/opt/homebrew/bin/fish", "zsh"],
@@ -216,6 +233,40 @@ describe("#5467: each OpenCode run", () => {
     expect(file).not.toBe("");
     expect(existsSync(file)).toBe(false);
   });
+});
+
+describe("#5467: npm's check of what OpenCode installs for itself", () => {
+  const npmOf = (env: Readonly<Record<string, string>> | undefined) =>
+    Object.entries(env ?? {}).filter(([name]) => /^npm_config_/iu.test(name));
+  const OFF = [["npm_config_audit", "false"]];
+
+  it.each([
+    ["1.19.6", 2],
+    ["1.4.11", 3],
+    ["", 3],
+  ])(
+    "#5467: is off in every start of version %s, and nothing else of npm",
+    async (version, all) => {
+      const calls: ProgramCall[] = [];
+      const { adapter, launches } = starts(OPENCODE, undefined, (call) => {
+        calls.push(call);
+        return version;
+      });
+      await adapter.openSession({ ...INPUT, permissionMode: "full-access" });
+      const every = [...calls, ...launches];
+      expect(every).toHaveLength(all);
+      for (const { env } of every) expect(npmOf(env)).toEqual(OFF);
+    },
+  );
+
+  it.each(["npm_config_audit", "NPM_CONFIG_AUDIT"])(
+    "#5467: stays as the person set it with %s",
+    async (name) => {
+      const { adapter, launches } = starts();
+      await adapter.openSession({ ...INPUT, env: { ...INPUT.env, [name]: "true" } });
+      expect(npmOf(launches[0]!.env)).toEqual([[name, "true"]]);
+    },
+  );
 });
 
 describe("#5467: OpenCode's version, read before each start", () => {
@@ -371,6 +422,7 @@ it("#5467: Kiro and GitHub Copilot start as they did", async () => {
     for (const { args, env } of launches) {
       expect(args).toEqual(agent.args);
       expect(env).not.toHaveProperty("OPENCODE_SERVER_PASSWORD");
+      expect(env).not.toHaveProperty("npm_config_audit");
     }
     expect(launches).toHaveLength(1);
   }
