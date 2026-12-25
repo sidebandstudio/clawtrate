@@ -33,6 +33,7 @@ import {
   type AgentEvent,
   type OpenSessionInput,
 } from "../../src/index.ts";
+import { ASKS_FIRST_FROM } from "../../src/claude/version.ts";
 import { claude, saysVersion } from "./harness.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -644,8 +645,8 @@ const EDIT = ["Edit", { file_path: "/tmp/a.txt", old_string: "a", new_string: "b
 const AS_IS = "as Claude Code asks";
 
 describe("a bot that asks before changes", () => {
-  it("#5080: starts and asks as it always has, on any version", async () => {
-    const e = await session({ [SKILL]: skill("") }, { version: "1.0.0" });
+  it("#5080: starts and asks as it always has, on the oldest version it runs on", async () => {
+    const e = await session({ [SKILL]: skill("") }, { version: ASKS_FIRST_FROM });
     await e.turn();
     const [options] = e.opened;
     expect(options!.settings).toEqual({ fastMode: false });
