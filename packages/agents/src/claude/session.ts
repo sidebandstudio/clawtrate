@@ -27,6 +27,7 @@ import type {
   TokensUsed,
   TurnChoice,
   TurnEndedEvent,
+  TurnFailure,
   TurnFile,
   TurnInput,
 } from "../adapter.ts";
@@ -59,6 +60,7 @@ import {
 } from "./launch.ts";
 import { readClaudeLimits } from "./limits.ts";
 import {
+  folderChangedLine,
   folderLook,
   FolderSettingsError,
   type FolderSetup,
@@ -83,9 +85,16 @@ export const REFUSAL_SETTLE_MS = 200;
 /** How long a look at the bot's folder may take, and then a change that holds the program. */
 export const LOOK_MS = 5000;
 /** What a turn ends with when its program can't go on as the bot's folder is now. */
-const FOLDER_CHANGED = "This bot's folder changed. Send your message once more.";
+const FOLDER_CHANGED: TurnFailure = {
+  kind: "other",
+  message: folderChangedLine(true),
+  folderChanged: true,
+};
 /** The same when it can't be held to what the turn starts with. */
-const UPDATE_TO_ASK = "Update Claude Code to use Ask before changes.";
+const UPDATE_TO_ASK: TurnFailure = {
+  kind: "other",
+  message: "Update Claude Code to use Ask before changes.",
+};
 /** The model Claude Code names on a message it made itself, such as its own error's. */
 const OWN_MESSAGE_MODEL = "<synthetic>";
 /** What a limited session's answer says in place of the account's address. */
@@ -397,7 +406,7 @@ export class ClaudeSession implements AgentSession {
    * Looks at the bot's folder for a turn that begins, and starts the program again in the same
    * conversation when it is to be started otherwise now. Gives why the bot can't work, if it can't.
    */
-  async #fitFolder(turn: Turn, input: TurnInput): Promise<string | undefined> {
+  async #fitFolder(turn: Turn, input: TurnInput): Promise<TurnFailure | undefined> {
     let starts = true;
     let held = true;
     if (asksBeforeChanges(this.#input)) {
@@ -409,7 +418,7 @@ export class ClaudeSession implements AgentSession {
       held = await this.#asks.held(this.#input.cwd);
     }
     const again = await this.#lookAgain();
-    if (typeof again === "string") return again;
+    if (typeof again === "object") return again;
     if (again) await this.#readSkillCommands();
     if (this.#turn !== turn || turn.stopping) return undefined;
     if (again) this.#startAgain(turn);
@@ -420,12 +429,14 @@ export class ClaudeSession implements AgentSession {
   }
 
   /** Whether the program is to be started again for what the folder sets up now, or why it can't. */
-  async #lookAgain(): Promise<boolean | string> {
+  async #lookAgain(): Promise<boolean | TurnFailure> {
     if (!this.#holdsFolder()) return false;
     try {
       this.#setup = (await this.#deps.heldFolder?.()) ?? NOTHING_SET;
     } catch (error) {
-      return error instanceof FolderSettingsError ? error.message : FOLDER_CHANGED;
+      return error instanceof FolderSettingsError
+        ? { kind: "other", message: error.message }
+        : FOLDER_CHANGED;
     }
     if (startsAlike(this.#setup, this.#started)) return false;
     return (await this.#deps.holds?.()) === true || FOLDER_CHANGED;
@@ -505,12 +516,8 @@ export class ClaudeSession implements AgentSession {
   }
 
   /** Ends the turn and the program: the next turn opens one for the bot's folder as it is then. */
-  #folderChanged(turn: Turn | null, message = FOLDER_CHANGED) {
-    if (turn)
-      this.#endTurn(turn, {
-        outcome: "failed",
-        failure: { kind: "other", message },
-      });
+  #folderChanged(turn: Turn | null, failure = FOLDER_CHANGED) {
+    if (turn) this.#endTurn(turn, { outcome: "failed", failure });
     void this.close();
   }
 
@@ -1121,7 +1128,7 @@ export class ClaudeSession implements AgentSession {
     await this.#readSkillCommands();
     if (turn) turn.choosing = false;
     if (this.#state.status === "closed") return;
-    if (typeof again === "string") return this.#folderChanged(this.#turn, again);
+    if (typeof again === "object") return this.#folderChanged(this.#turn, again);
     if (!again && !held) return this.#folderChanged(this.#turn);
     if (again && asksBeforeChanges(this.#input)) this.#asks.startedStrict();
     this.#startAnew(this.#turn);

@@ -288,6 +288,13 @@ export const settingsRefusalText = (whose: string, refusal: SettingsRefusal): st
     ? `${whose[0]!.toUpperCase()}${whose.slice(1)}'s folder can't be checked right now. Try again, or turn off Ask before changes.`
     : `A settings file in ${whose}'s folder can't be read (${refusal}). Fix or remove it, then try again.`;
 
+/**
+ * What a turn ends with when its program can't go on as the bot's folder is now. `again` asks for the
+ * message once more: only a person has one to send, not a routine or another bot.
+ */
+export const folderChangedLine = (again: boolean): string =>
+  `This bot's folder changed.${again ? " Send your message once more." : ""}`;
+
 /** The refusal another computer's engine sent, checked again: undefined for what is none. */
 export const settingsRefusalOf = (given: unknown): SettingsRefusal | undefined =>
   (["unchecked", ...Object.values(SETTINGS_FILES)] as const).find((each) => each === given);

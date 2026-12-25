@@ -593,6 +593,8 @@ interface Looked {
   version?: string;
   /** What the program is too old for (`ShellAgent.programNeeds`). */
   needs?: "runs" | "asks";
+  /** The first number of a version no bot runs on yet (`ShellAgent.programUntried`). */
+  untried?: number;
   /** Why the look did not finish; never on a finished one. */
   checkFailed?: CheckFailure;
 }
@@ -1170,6 +1172,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(looking || seen.onlyFree === undefined ? {} : { freeModels }),
         ...(looking || seen.version === undefined ? {} : { version: seen.version }),
         ...(looking || seen.needs === undefined ? {} : { programNeeds: seen.needs }),
+        ...(looking || seen.untried === undefined ? {} : { programUntried: seen.untried }),
         ...storedModels(agent, agent),
         lookedAt: seen?.lookedAt ?? null,
         canAskFirst: canAskFirst(agents, agent),
@@ -1308,6 +1311,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(kept.onlyFree === undefined ? {} : { onlyFree: kept.onlyFree }),
         ...(kept.version === undefined ? {} : { version: kept.version }),
         ...(kept.needs === undefined ? {} : { needs: kept.needs }),
+        ...(kept.untried === undefined ? {} : { untried: kept.untried }),
         checkFailed,
         finished: false,
       };
@@ -1401,6 +1405,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const version = {
           ...(facts.version === null ? {} : { version: facts.version }),
           ...(answer.found && answer.needs !== undefined && { needs: answer.needs }),
+          ...(answer.found && answer.untried !== undefined && { untried: answer.untried }),
         };
         const cutOff =
           records !== undefined &&
@@ -2121,7 +2126,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   const subscriptionLook = (
     target: Target,
-    { version: _version, needs: _needs, onlyFree: _onlyFree, ...looked }: Looked,
+    { version: _version, needs: _needs, untried: _untried, onlyFree: _onlyFree, ...looked }: Looked,
   ): SubscriptionLook => ({
     subscription: target.id,
     agent: target.agent,

@@ -27,8 +27,11 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { askControl, type ControlAnswer } from "../src/control.ts";
 import { HomeInUseError } from "../src/home.ts";
 import {
+  copyRecord,
+  EXPIRED_LOOK_MS,
   isOwnCopy,
   KEPT_MS,
+  keptUntil,
   removeCopies,
   removeExpired,
   restoreSeam,
@@ -52,16 +55,22 @@ import {
   restoreOwn,
   retireAtCommit,
   takeHomeLock,
+  writeAttempt,
   writeSwitch,
   type Attempt,
   type StartOpen,
 } from "../src/record-switch.ts";
 import { openDatabase, RecordTooNewError, SCHEMA_VERSION } from "../src/schema.ts";
 import { runStatus } from "../src/serve.ts";
-import { PortTakenError, startEngine, type StartEngineOptions } from "../src/start.ts";
+import {
+  EngineHeldError,
+  PortTakenError,
+  startEngine,
+  type StartEngineOptions,
+} from "../src/start.ts";
 import { sendBack } from "../src/update.ts";
 import { killedAt, WAIT_MS } from "./held-start-kill.ts";
-import { BEFORE_LAST_MIGRATION } from "./helpers.ts";
+import { BEFORE_LAST_MIGRATION, othersKept } from "./helpers.ts";
 import { freePort, manualClock, owner, SECRET } from "./socket.ts";
 
 const BEFORE = SCHEMA_VERSION - 1;
@@ -887,6 +896,113 @@ function endedBeforeCommit(): { home: string; record: string; attempt: Attempt; 
     lock: () => started.lock.release(),
   };
 }
+
+describe("an engine held closed past its copy's date", () => {
+  /** Each leaves 2.0.0 to be held at its next start, with a copy made at 0 that it still needs. */
+  const ways: Record<string, (home: string, record: string) => { why: string; copy: string[] }> = {
+    "three starts that ended before they migrated": (home) => {
+      const { name, link } = copyRecord(home, 0);
+      const [from, to] = [BEFORE, SCHEMA_VERSION];
+      const failures = MAX_FAILED_STARTS;
+      writeAttempt(home, { version: "2.0.0", from, to, failures, copy: name, copyLink: link });
+      return { why: "failing", copy: [name, link] };
+    },
+    "another version's migration never opened, and a note that can't be written": (
+      home,
+      record,
+    ) => {
+      const { name, link } = copyRecord(home, 0);
+      const [from, to] = [BEFORE - 1, BEFORE];
+      writeAttempt(home, { version: "1.9.0", from, to, failures: 1, copy: name, copyLink: link });
+      const db = new DatabaseSync(record);
+      markOpened(db, from);
+      db.close();
+      const rename = fs.renameSync;
+      const back = () => {
+        fs.renameSync = rename;
+        syncBuiltinESMExports();
+      };
+      fs.renameSync = (old, path) => {
+        if (String(path) === join(home, ATTEMPT_FILE)) throw new Error("No.");
+        rename(old, path);
+      };
+      syncBuiltinESMExports();
+      onTestFinished(back);
+      return { why: "no-copy", copy: [name, link] };
+    },
+  };
+  for (const [way, make] of Object.entries(ways)) {
+    it(`#5659: keeps that copy at its start and each day, and removes the others at their date: ${way}`, async () => {
+      const { home, record } = oldHome();
+      const { why, copy } = make(home, record);
+      const [first, later] = [KEPT_MS, KEPT_MS + EXPIRED_LOOK_MS];
+      const due = othersKept(home, first);
+      const next = othersKept(home, later);
+      const clock = manualClock();
+      clock.jump(first);
+      const held = await startEngine(options(home, { clock }));
+      onTestFinished(() => held.close());
+      expect(await status(home)).toMatchObject({ reason: "held", why });
+      const there = (names: string[]) => names.filter((name) => existsSync(join(home, name)));
+      expect([there(copy), there(due), there(next)]).toEqual([copy, [], next]);
+      clock.advance(EXPIRED_LOOK_MS);
+      expect([there(copy), there(next)]).toEqual([copy, []]);
+      clock.advance(60 * KEPT_MS);
+      expect(there(copy)).toEqual(copy);
+      expect(isOwnCopy(home, copy[0]!)).toBe(true);
+      await held.close();
+      // Closed, it looks no more.
+      const last = othersKept(home, later);
+      clock.advance(60 * KEPT_MS);
+      expect(there(last)).toEqual(last);
+    });
+  }
+
+  /** The app's own engine, which nobody can ask why it is held: a start held ends with that. */
+  const press = (home: string, at: number, more: Partial<StartEngineOptions> = {}) => {
+    const clock = manualClock();
+    clock.jump(at);
+    const own = options(home, { clock, ...more });
+    delete own.control;
+    return startEngine(own);
+  };
+  const TEN_DAYS = 10 * EXPIRED_LOOK_MS;
+
+  it("#5659: the app's own keeps no record its earlier tries set aside past its date", async () => {
+    const { home, record, before } = oldHome();
+    const taken = createServer();
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => new Promise<void>((resolve) => taken.close(() => resolve())));
+    const { port } = taken.address() as { port: number };
+    const aside = () => readdirSync(home).filter((name) => name.startsWith("record.after-"));
+    // Each Try again: three starts that migrate, fail and put the record back, then one held.
+    for (let again = 0; again < 4; again += 1) {
+      const at = again * TEN_DAYS;
+      for (let failure = 1; failure <= MAX_FAILED_STARTS; failure += 1)
+        await expect(press(home, at, heldTo(port))).rejects.toThrow(PortTakenError);
+      await expect(press(home, at, heldTo(port))).rejects.toThrow(EngineHeldError);
+      expect(aside()).toHaveLength(MAX_FAILED_STARTS);
+      for (const name of aside()) expect(keptUntil(name)).toBeGreaterThan(at);
+    }
+    expect(rowsAt(record)).toEqual(before);
+  });
+
+  it("#5659: the app's own keeps the copy it still needs through each try, and nothing else past its date", async () => {
+    const { home, record } = oldHome();
+    const make =
+      ways["another version's migration never opened, and a note that can't be written"]!;
+    const { copy } = make(home, record);
+    const there = (names: string[]) => names.filter((name) => existsSync(join(home, name)));
+    for (let again = 1; again <= 4; again += 1) {
+      const at = again * TEN_DAYS;
+      const due = othersKept(home, at);
+      const next = othersKept(home, at + 1);
+      await expect(press(home, at)).rejects.toThrow(EngineHeldError);
+      expect([there(copy), there(due), there(next)]).toEqual([copy, [], next]);
+    }
+    expect(isOwnCopy(home, copy[0]!)).toBe(true);
+  });
+});
 
 describe("a copy written over in its place, or put there with a second name of its own", () => {
   for (const how of ["written over in place", "replaced with a second name of its own"] as const) {

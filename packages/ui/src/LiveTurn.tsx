@@ -25,6 +25,7 @@ import {
   modelsThere,
   withModelsOf,
   type ComputerUseChange,
+  isPersonsOwn,
   isTerminal,
   refusedWeekLimit,
   type Bot,
@@ -597,6 +598,9 @@ function RunEndingCard({
   // With a team, a message is sent again only by the one who sent it, in a chat of theirs, to a bot
   // that takes theirs.
   const elses = othersChat || isElses(transcript, run.anchorItemId) || !takesChats(bot);
+  // Only the person's own message goes again: never another bot's, nor its bot's own brief.
+  const asked = transcript.items.find((item) => item.id === run.anchorItemId);
+  const persons = asked && isPersonsOwn(asked, []) ? asked.id : null;
   // On the engine nothing is sent again while the connection is away or this chat hasn't caught up
   // on it: a press then would be kept and go later, without a press.
   const behind =
@@ -612,7 +616,7 @@ function RunEndingCard({
     // A run with no message of its own here (one a history window began inside) has nothing to send.
     // Only a run whose message never reached its agent offers to send it again.
     const again = restart === undefined || restart.sendAgain;
-    const messageId = again && !elses && !runNow ? run.anchorItemId : null;
+    const messageId = again && !elses && !runNow ? persons : null;
     const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : [];
     const sendAgain = (pastWeek = false) => {
       if (behind || !messageId) return;
@@ -837,7 +841,7 @@ function RunEndingCard({
       : null;
   // On the engine, Try again sends the run's own message again, with its links and files, from
   // what the engine holds: what this device still holds of it doesn't matter there.
-  const again = connection?.engine === true && run.anchorItemId ? run.anchorItemId : null;
+  const again = connection?.engine === true ? persons : null;
   const resend: Resend | null =
     elses || runNow ? null : again === null ? planned.resend : { kind: "again", messageId: again };
   const retry = again === null && !othersChat && !runNow ? planned.retry : null;
@@ -853,7 +857,6 @@ function RunEndingCard({
       </div>
     );
   // The person's own message, the last thing in this chat, can go again at the reset the run gave.
-  const asked = transcript.items.find((item) => item.id === run.anchorItemId);
   const waits = run.atReset?.state === "waiting" ? run.atReset.at : null;
   const resets = waits ?? run.error?.resetsAt ?? null;
   const mayWait =
@@ -862,7 +865,6 @@ function RunEndingCard({
     connection.canOperate &&
     resend !== null &&
     asked?.via === undefined &&
-    asked?.sender === undefined &&
     transcript.runs.at(-1)?.id === run.id;
   // One that waits stands until the engine says what became of it: by this clock its time may have
   // come while the engine still sends it.

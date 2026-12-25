@@ -54,6 +54,11 @@ import { Settings } from "../src/screens/Settings.tsx";
 import { USAGE_TITLE } from "../src/screens/Usage.tsx";
 import { USAGE_PLAN } from "../simulator/usage-plan.ts";
 import { PLAN_SECTION } from "../../../packages/ui/src/usage/words.ts";
+import {
+  DEVICE_LINE,
+  DEVICE_START,
+  FIRST_RUN_WORDS,
+} from "../../../packages/ui/src/setup/first-run-words.ts";
 import { Bar } from "../src/screens/Usage.tsx";
 import { Access } from "../src/components/Access.tsx";
 import { createSwitchSaves } from "../src/switch-saves.ts";
@@ -2790,6 +2795,106 @@ describe("Providers in iPhone Settings on the engine", () => {
       expect(textOf(free("opencode:opencode")[0]!)).toBe("Not set up. Only the owner can do this.");
       expect(byRole(renderer, "button", "Use free models")).toEqual([]);
     });
+  });
+
+  it("#5615: a signed-out agent the engine signs in by a code has Sign in in place of its command, which asks how, sends the account chosen and shows the code; an engine from before keeps the command", async () => {
+    const kiro = {
+      agent: "kiro",
+      state: "not-signed-in",
+      canInstall: false,
+      canSignIn: false,
+      signsInBy: "code",
+      signInAccounts: ["google", "github", "builder-id"],
+      signInCommand: "kiro-cli login",
+    } as EngineAgent;
+    const signedOut = (row: EngineAgent) => ({
+      ...extra,
+      accounts: {
+        ...accounts,
+        accounts: [account("kiro:kiro", { status: "missing" })],
+        bindings: [],
+      },
+      engineAgents: [row],
+    });
+    const page = "https://device.example.invalid/kiro";
+    const send = vi.fn(async (command: BridgeCommand): Promise<unknown> =>
+      command.type === "signInAgent"
+        ? {
+            result: "started",
+            id: "s-k",
+            way: "device",
+            url: page,
+            code: "KIRO-2468",
+            expiresAt: Date.now() + 600_000,
+          }
+        : undefined,
+    );
+    const sent = (type: BridgeCommand["type"]) =>
+      send.mock.calls.map(([command]) => command).filter((command) => command.type === type);
+    native.sheet.mockReset();
+    native.openURL.mockClear();
+    const { renderer } = settings(
+      send,
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      signedOut(kiro),
+    );
+    press(renderer, "providers-open");
+    const block = () => renderer.root.findByProps({ testID: "providers-sign-in-kiro" });
+    expect(textOf(block())).toBe(`${DEVICE_START.kiro}${FIRST_RUN_WORDS.signIn}`);
+    expect(renderer.root.findAll((node) => node.props.testID === "providers-copy-kiro")).toEqual(
+      [],
+    );
+    expect(renderer.root.findAll((node) => node.props.testID === "providers-sign-in")).toEqual([]);
+
+    press(renderer, "providers-sign-in-start-kiro");
+    expect(native.sheet).toHaveBeenCalledOnce();
+    const [asked, choose] = native.sheet.mock.calls[0]!;
+    expect(asked).toMatchObject({
+      title: "How do you sign in to Kiro?",
+      options: ["Google", "GitHub", "AWS Builder ID", "Cancel"],
+    });
+    expect(sent("signInAgent")).toEqual([]);
+    await act(async () => choose(asked.options.indexOf("Google")));
+    expect(sent("signInAgent")).toEqual([
+      { type: "signInAgent", agent: "kiro", away: true, account: "google" },
+    ]);
+    expect(textOf(block())).toBe(
+      `${DEVICE_LINE.kiro}KIRO-2468${FIRST_RUN_WORDS.openThePage}${FIRST_RUN_WORDS.waitingForEntry}`,
+    );
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-code-kiro" }))).toBe(
+      "KIRO-2468",
+    );
+    press(renderer, "providers-sign-in-open-kiro");
+    expect(native.openURL).toHaveBeenCalledExactlyOnceWith(page);
+    // Leaving the page leaves no sign-in waiting for a code that can't come.
+    act(() => renderer.unmount());
+    expect(sent("stopAgentSignIn")).toEqual([
+      { type: "stopAgentSignIn", agent: "kiro", away: true },
+    ]);
+
+    const { signsInBy: _by, signInAccounts: _accounts, ...before } = kiro;
+    const old = settings(
+      vi.fn(async () => undefined),
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      signedOut(before),
+    );
+    press(old.renderer, "providers-open");
+    expect(textOf(old.renderer.root.findByProps({ testID: "providers-sign-in-kiro" }))).toBe(
+      "To sign in to Kiro, run this on Garden Mac.kiro-cli loginCopy",
+    );
+    expect(
+      old.renderer.root.findAll((node) => node.props.testID === "providers-sign-in-start-kiro"),
+    ).toEqual([]);
   });
 
   it("#4924: at the largest text size, a Providers sign-in command sits whole above a Copy as wide as it", () => {

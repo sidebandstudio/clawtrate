@@ -2372,12 +2372,7 @@ summary::-webkit-details-marker {
   flex-wrap: wrap;
   margin-top: 32px;
 }
-.build:hover {
-  background: var(--hover);
-}
-.builds:not([data-lead]) .build,
-.builds[data-lead="arm"] [data-arch="arm"],
-.builds[data-lead="x86"] [data-arch="x86"] {
+.build {
   background: var(--mint);
   color: var(--mint-ink);
   font-weight: 660;
@@ -2386,12 +2381,24 @@ summary::-webkit-details-marker {
   background: #84f4de;
   color: #061c17;
 }
-[data-chip] {
+.first-open {
   margin-top: 18px;
+  max-width: 43ch;
+}
+.get-mac .own-plan {
+  margin-top: 14px;
+  color: var(--soft);
+  max-width: 43ch;
+}
+.build-for,
+.build-other {
+  margin-top: 14px;
   color: var(--sub);
   font-size: var(--small);
   max-width: 43ch;
-  min-height: 2.9em;
+}
+.build-other a {
+  color: var(--link);
 }
 .mac-refs {
   gap: 5px 22px;

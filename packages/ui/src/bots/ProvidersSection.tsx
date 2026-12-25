@@ -25,7 +25,7 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CheckIcon, ChevronIcon, PlusIcon, TrendIcon } from "../icons.tsx";
 import { requestAgentsPage } from "../setup/agents-page.ts";
 import { SubscriptionSignIn } from "../setup/FirstRun.tsx";
-import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
+import { FIRST_RUN_WORDS, toSetUp } from "../setup/first-run-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import type { SectionView } from "./AccountsSection.tsx";
 import { Confirm } from "./Dialog.tsx";
@@ -314,6 +314,10 @@ export function useProvidersSection({
   if (adding !== null && canAdd)
     return addPage(addable.find((each) => each.agent === adding.agent)?.agent ?? addable[0]!.agent);
 
+  const computer = connection.computer ?? "this computer";
+  const missing = (agent: AddAgent) =>
+    engineAgents?.find((each) => each.agent === agent)?.state === "not-found";
+
   const account = shown === null ? undefined : accounts.accounts.find((each) => each.id === shown);
   if (account) return subscriptionPage(account);
 
@@ -361,7 +365,12 @@ export function useProvidersSection({
           <SettingsGroup heading={PROVIDERS_WORDS.subscriptions}>
             <SettingsCard testId="no-subscriptions">
               {SET_UP_AGENTS.map((agent) => (
-                <SettingsRow key={agent} agent={agent} title={ENGINE_AGENT_NAMES[agent]}>
+                <SettingsRow
+                  key={agent}
+                  agent={agent}
+                  title={ENGINE_AGENT_NAMES[agent]}
+                  line={toSetUp(agent, missing(agent) ? computer : undefined)}
+                >
                   <button
                     type="button"
                     className="button"

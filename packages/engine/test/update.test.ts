@@ -31,6 +31,7 @@ import { NoEngineError, type ControlAnswer } from "../src/control.ts";
 import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import {
+  ATTEMPT_FILE,
   backFromNewer,
   clearAttempt,
   HOME_LOCK,
@@ -38,6 +39,7 @@ import {
   NewerVersionError,
   openedFor,
   openForStart,
+  readAttempt,
   readBack,
   readSwitch,
   retireAtCommit,
@@ -78,9 +80,11 @@ import {
   SWITCH_FILE,
   WRITTEN_FILE,
 } from "../src/record-copy.ts";
-import { BEFORE_LAST_MIGRATION, createTask, sendMessage, taskIdOf } from "./helpers.ts";
+import { BEFORE_LAST_MIGRATION, createTask, othersKept, sendMessage, taskIdOf } from "./helpers.ts";
 
 const FEED = "https://feed.example/engine/feed.json";
+/** The feed and its signature in one file, asked for first; a server without it answers 404. */
+const SIGNED = "https://feed.example/engine/feed.signed";
 const PACKAGE = "https://files.example/engine/package.tar.gz";
 const SYSTEM = "linux-x64";
 /** The team the stand-in `codesign` says signed every Node program. */
@@ -261,7 +265,7 @@ function tree(root: string, under = ""): string[] {
   });
 }
 
-type Body = Buffer | (() => Response);
+type Body = Buffer | string | (() => Response | Promise<Response>);
 
 interface Stand {
   root: string;
@@ -584,6 +588,15 @@ function engineOn(s: Stand, version: string): string | undefined {
   return version;
 }
 
+/** Stops the engine running now, and lets go of its record and home. */
+function stopEngine(s: Stand): void {
+  s.held?.close();
+  s.held = undefined;
+  s.lock?.release();
+  s.lock = undefined;
+  s.engine = undefined;
+}
+
 /** What an engine of this build does at the end of its closed stretch. */
 function commit(s: Stand, db: DatabaseSync, version: string): void {
   markOpened(db, SCHEMA_VERSION);
@@ -616,6 +629,20 @@ async function installService(s: Stand, platform: "linux" | "darwin" = "linux") 
   s.service.length = 0;
 }
 
+/** `feed` and its signature in one file, as the site writes it. */
+const inOne = (feed: Buffer, signed = signature(feed)): Buffer =>
+  Buffer.concat([Buffer.from(`${signed.toString().trimEnd()}\n`), feed]);
+/** `file` with the byte at `at` another one. */
+function changed(file: Buffer, at: number): Buffer {
+  const other = Buffer.from(file);
+  const place = at < 0 ? other.length + at : at;
+  other[place] = other[place] === 0x41 ? 0x42 : 0x41;
+  return other;
+}
+/** One file with a rightly signed feed of `size` bytes. */
+const signedPast = (feed: Buffer, size: number): Buffer =>
+  inOne(Buffer.concat([feed, Buffer.alloc(size - feed.length, 0x20)]));
+
 /** Serves `archive` as the package, with a feed for it signed by the test's key. */
 function serve(s: Stand, archive: Buffer, change: FeedChange = {}) {
   const feed = feedFor(archive, change);
@@ -644,7 +671,7 @@ describe("update", () => {
     // The version's folder is closed, as an install over SSH makes it.
     expect(lstatSync(join(s.root, "2.0.0")).mode & 0o777).toBe(0o700);
     // The feed, its signature, then the package, in that order and nothing else.
-    expect(s.fetched).toEqual([FEED, `${FEED}.sig`, PACKAGE]);
+    expect(s.fetched).toEqual([SIGNED, FEED, `${FEED}.sig`, PACKAGE]);
     expect(restarts(s)).toBe(1);
     expect(s.engine).toBe("2.0.0");
     // The new version's own answer, with nothing of the caller's environment; no codesign on Linux.
@@ -704,7 +731,7 @@ describe("update", () => {
     s.bodies.set(FEED, () => new Response(null, { status: 302, headers: { location: mirror } }));
     s.bodies.set(mirror, feed);
     expect(await s.update(["--json"])).toBeUndefined();
-    expect(s.fetched).toEqual([FEED, mirror, `${FEED}.sig`, PACKAGE]);
+    expect(s.fetched).toEqual([SIGNED, FEED, mirror, `${FEED}.sig`, PACKAGE]);
 
     const t = stand();
     serve(t, archive);
@@ -713,7 +740,96 @@ describe("update", () => {
       () => new Response(null, { status: 302, headers: { location: "http://feed.example/x" } }),
     );
     expect(await t.update(["--json"])).toBe("no-feed");
-    expect(t.fetched).toEqual([FEED]);
+    expect(t.fetched).toEqual([SIGNED, FEED]);
+  });
+
+  it("#5683: reads the feed and its signature from one file, so two of different releases beside it change nothing", async () => {
+    const s = stand();
+    const feed = serve(s, systemPackage("2.0.0"));
+    s.bodies.set(SIGNED, inOne(feed));
+    // As the site's cache can hold them for some minutes: the new feed, the signature before it.
+    s.bodies.set(`${FEED}.sig`, signature(Buffer.from("the feed before")));
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(JSON.parse(s.printed())).toEqual({ updated: true, from: "1.0.0", to: "2.0.0" });
+    expect(s.fetched).toEqual([SIGNED, PACKAGE]);
+  });
+
+  it("#5683: a feed at another name has no such file beside it, and none is asked for", async () => {
+    const s = stand();
+    const other = "https://feed.example/engine/latest.json";
+    const feed = serve(s, systemPackage("2.0.0"));
+    s.bodies.set(other, feed);
+    s.bodies.set(`${other}.sig`, signature(feed));
+    expect(await s.update(["--json"], { feed: other })).toBeUndefined();
+    expect(s.fetched).toEqual([other, `${other}.sig`, PACKAGE]);
+  });
+
+  it("#5683: takes a feed of the largest size from the one file", async () => {
+    const s = stand();
+    s.bodies.set(SIGNED, signedPast(serve(s, systemPackage("2.0.0")), 16 * 1024));
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(s.fetched).toEqual([SIGNED, PACKAGE]);
+  });
+
+  it("#5683: a redirect to an address with no such file leads to the two as well", async () => {
+    const s = stand();
+    serve(s, systemPackage("2.0.0"));
+    const moved = "https://mirror.example/feed.signed";
+    s.bodies.set(SIGNED, () => new Response(null, { status: 302, headers: { location: moved } }));
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(s.fetched).toEqual([SIGNED, moved, FEED, `${FEED}.sig`, PACKAGE]);
+  });
+
+  describe("#5683: the one file is refused, and the two beside it, though right, are never read", () => {
+    const line = (feed: Buffer) => signature(feed).toString().trimEnd();
+    it.each<[string, (feed: Buffer) => Body, string]>([
+      [
+        "signed by another key",
+        (feed) => inOne(feed, signature(feed, OTHER.privateKey)),
+        "bad-signature",
+      ],
+      ["with one byte of the feed changed", (feed) => changed(inOne(feed), -2), "bad-signature"],
+      [
+        "with one byte of the signature changed",
+        (feed) => changed(inOne(feed), 3),
+        "bad-signature",
+      ],
+      ["with an empty line before the feed", (feed) => `${line(feed)}\n\n${feed}`, "bad-signature"],
+      [
+        "with an empty line before the signature",
+        (feed) => `\n${line(feed)}\n${feed}`,
+        "bad-signature",
+      ],
+      ["with a space after the signature", (feed) => `${line(feed)} \n${feed}`, "bad-signature"],
+      ["cut in the feed", (feed) => inOne(feed).subarray(0, 200), "bad-signature"],
+      ["cut in the signature", (feed) => inOne(feed).subarray(0, 50), "bad-signature"],
+      ["with no line break at all", (feed) => `${line(feed)}${feed}`, "bad-signature"],
+      ["that is empty", () => "", "bad-signature"],
+      ["with a feed past its bound", (feed) => signedPast(feed, 16 * 1024 + 1), "no-feed"],
+      ["past both bounds", (feed) => signedPast(feed, 17 * 1024), "no-feed"],
+      ["the server fails to give", () => () => new Response(null, { status: 503 }), "no-feed"],
+      ["the server refuses", () => () => new Response(null, { status: 403 }), "no-feed"],
+      [
+        "the server says is gone for good",
+        () => () => new Response(null, { status: 410 }),
+        "no-feed",
+      ],
+      ["that never comes", () => () => Promise.reject(new Error("reset")), "no-feed"],
+      [
+        "sent on to plain http",
+        () => () =>
+          new Response(null, { status: 302, headers: { location: "http://feed.example/x" } }),
+        "no-feed",
+      ],
+    ])("%s", async (_which, body, reason) => {
+      const s = stand();
+      s.bodies.set(SIGNED, body(serve(s, systemPackage("2.0.0"))));
+      const before = tree(s.root);
+      expect(await s.update(["--json"])).toBe(reason);
+      expect(s.fetched).toEqual([SIGNED]);
+      expect(s.printed()).toBe("");
+      expect(tree(s.root)).toEqual(before);
+    });
   });
 
   it("takes a package in GNU's format", async () => {
@@ -730,7 +846,7 @@ describe("update", () => {
     expect(await s.update(["--json"])).toBeUndefined();
     expect(JSON.parse(s.printed())).toEqual({ updated: false, current: "1.0.0" });
     expect(tree(s.root)).toEqual(before);
-    expect(s.fetched).toEqual([FEED, `${FEED}.sig`]);
+    expect(s.fetched).toEqual([SIGNED, FEED, `${FEED}.sig`]);
   });
 
   describe("--check", () => {
@@ -742,7 +858,7 @@ describe("update", () => {
       expect(await s.update(["--check", "--json"])).toBeUndefined();
       expect(JSON.parse(s.printed())).toEqual({ available: "2.0.0", current: "1.0.0" });
       expect(tree(s.root)).toEqual(before);
-      expect(s.fetched).toEqual([FEED, `${FEED}.sig`]);
+      expect(s.fetched).toEqual([SIGNED, FEED, `${FEED}.sig`]);
       expect(s.service).toEqual([]);
     });
 
@@ -1055,7 +1171,7 @@ describe("update", () => {
         expect(readdirSync(outside)).toEqual([]);
         expect(s.service).toEqual([]);
         // Nothing after the signature is read from a feed that did not pass it.
-        if (reason === "bad-signature") expect(s.fetched).toEqual([FEED, `${FEED}.sig`]);
+        if (reason === "bad-signature") expect(s.fetched).toEqual([SIGNED, FEED, `${FEED}.sig`]);
         // An archive's listing is read, and refused, before `tar` sees it.
         const listed = ["climbs", "absolute", "pointing", "pax", "beside", "missing", "magic"];
         if ([...listed, "GNU", "set-", "writable", "Unicode"].some((w) => cause.includes(w))) {
@@ -1242,7 +1358,7 @@ describe("update", () => {
           ),
       );
       const first = s.update(["--json"]);
-      await expect.poll(() => s.fetched.length).toBe(1);
+      await expect.poll(() => s.fetched.length).toBe(2);
       // Its pid, and when its process started.
       expect(readFileSync(join(s.root, UPDATE_LOCK), "utf8")).toBe(
         `${process.pid} ${processStartedAt(process.pid)}\n`,
@@ -1250,7 +1366,7 @@ describe("update", () => {
       await expect(runUpdate(s.options(["--json"]))).rejects.toThrow(
         new Refusal("Another update of this engine is running; nothing is changed.", "busy"),
       );
-      expect(s.fetched).toEqual([FEED]);
+      expect(s.fetched).toEqual([SIGNED, FEED]);
       open();
       expect(await first).toBeUndefined();
       expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
@@ -1282,7 +1398,7 @@ describe("update", () => {
         const held = what === "its pid there" || what === "its pid and its start there";
         expect(await s.update(["--json"]), what).toBe(held ? "busy" : undefined);
         expect(existsSync(lock), what).toBe(held);
-        expect(s.fetched.length, what).toBe(held ? 0 : 2);
+        expect(s.fetched, what).toEqual(held ? [] : [SIGNED, FEED, `${FEED}.sig`]);
         expect(
           readdirSync(s.root).filter((name) => name.startsWith(".update-")),
           what,
@@ -2629,6 +2745,8 @@ describe("the copy's date", () => {
     const copies = () => homeFiles(s).filter((each) => each.startsWith("record.before-"));
     expect(copies()).toHaveLength(1);
     serve(s, tarOf(packageItems("2.0.0")), { version: "2.0.0" });
+    // The engine stopped: one that runs holds the home, and removes the copy itself.
+    stopEngine(s);
     s.now = MADE + KEPT_MS - 1;
     expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
     expect(copies()).toHaveLength(1);
@@ -2637,6 +2755,107 @@ describe("the copy's date", () => {
     expect(copies()).toEqual([]);
     expect(homeFiles(s)).toEqual(["record.sqlite"]);
   });
+
+  it("#5659: never makes an update run remove the copy a start not finished still needs", async () => {
+    const { s } = await migrating();
+    // 2.0.0 put in use with no switch, as an install does, copies and migrates the record, and
+    // ends before it opens.
+    s.now = MADE;
+    cpSync(join(s.root, "1.0.0"), join(s.root, "2.0.0"), { recursive: true });
+    swapLink(s.root, "current", "2.0.0");
+    s.up = () => false;
+    s.engine = engineOn(s, "2.0.0");
+    const { copy, copyLink } = readAttempt(s.home)!;
+    const others = othersKept(s.home, MADE + KEPT_MS);
+    serve(s, tarOf(packageItems("2.0.0")), { version: "2.0.0" });
+    const there = (names: string[]) => names.filter((name) => existsSync(join(s.home, name)));
+    s.now = MADE + 60 * KEPT_MS;
+    expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
+    expect(there([copy, copyLink!])).toEqual([copy, copyLink]);
+    expect(there(others)).toEqual([]);
+    // It opens at last, and is stopped: the next run takes the copy.
+    s.up = () => true;
+    s.engine = engineOn(s, "2.0.0");
+    expect(s.engine).toBe("2.0.0");
+    stopEngine(s);
+    expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
+    expect(there([copy, copyLink!])).toEqual([]);
+  });
+});
+
+describe("what --back says of the copy it can't go back to", () => {
+  const MADE = Date.UTC(2026, 11, 16, 9, 15);
+  const DATE = MADE + KEPT_MS;
+  const until = readableDate(DATE);
+  /** 2.0.0 put in use, its start copied and migrated the record at MADE, and ended before it opened. */
+  async function unfinished() {
+    const { s } = await migrating();
+    s.now = MADE;
+    cpSync(join(s.root, "1.0.0"), join(s.root, "2.0.0"), { recursive: true });
+    swapLink(s.root, "current", "2.0.0");
+    swapLink(s.root, "previous", "1.0.0");
+    s.up = () => false;
+    s.engine = engineOn(s, "2.0.0");
+    return s;
+  }
+  async function finished() {
+    const { s } = await migrating();
+    s.now = MADE;
+    expect(await s.update(["--json"])).toBeUndefined();
+    return s;
+  }
+  /** Each state, how it is made, and what is said before the date and once it has passed. */
+  const states: [string, () => Promise<Stand>, string, string | undefined][] = [
+    ["a finished update", finished, ` until ${until}.`, undefined],
+    [
+      "a finished update that left a note nobody can read",
+      async () => {
+        const s = await finished();
+        writeFileSync(join(s.home, ATTEMPT_FILE), "{");
+        return s;
+      },
+      ` until ${until}.`,
+      undefined,
+    ],
+    [
+      "an update not finished",
+      unfinished,
+      `. It stays until this update finishes, and at least until ${until}.`,
+      ". It stays until this update finishes.",
+    ],
+    [
+      "an update whose engine is held closed",
+      async () => {
+        const s = await unfinished();
+        s.heldOn = { version: "2.0.0", schema: SCHEMA_VERSION };
+        s.lock = takeHomeLock(s.home);
+        onTestFinished(() => s.lock?.release());
+        return s;
+      },
+      `. It stays until this update finishes, and at least until ${until}.`,
+      ". It stays until this update finishes.",
+    ],
+  ];
+  for (const [state, make, before, after] of states) {
+    it(`#5659: says how long it stays, by the clock: ${state}`, async () => {
+      const s = await make();
+      const name = copyName(BEFORE, DATE);
+      const said = async (now: number) => {
+        s.now = now;
+        const error = await runUpdate(s.options(["--back"], { version: "2.0.0" })).catch(
+          (refused: unknown) => refused,
+        );
+        expect(existsSync(join(s.home, name))).toBe(true);
+        return (error as Refusal).message;
+      };
+      const refused =
+        "Can't go back to 1.0.0: the update changed the engine's record, and 1.0.0 can't read it now. Nothing is changed; the engine stays on 2.0.0. To move off 2.0.0, update when a newer version is out.";
+      const copy = ` A copy of the record from before the update is kept in ${s.home} as ${name}`;
+      expect(await said(DATE - 1)).toBe(`${refused}${copy}${before}`);
+      const passed = after === undefined ? refused : `${refused}${copy}${after}`;
+      for (const now of [DATE, DATE + 60 * KEPT_MS]) expect(await said(now)).toBe(passed);
+    });
+  }
 });
 
 /** launchd as it is: `print` says a job not loaded is not there, `bootout` of one fails. */

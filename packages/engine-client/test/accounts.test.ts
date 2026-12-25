@@ -217,6 +217,25 @@ describe("accounts' words on the engine", () => {
     expect(says(seen({ state: "ready" }, old))).toEqual([null, null, true]);
   });
 
+  it("#5467: an OpenCode no bot runs on yet can't be chosen in New bot, also while a look runs", () => {
+    const seen = (row: Parameters<typeof agentRow>[1], from = welcomedOn(MAC)) =>
+      foldAccounts(
+        from,
+        shellOf([subscription("opencode")], [agentRow("opencode", row)]),
+        READ,
+        10,
+      );
+    const says = (state: ClawtrateState) => [
+      engineState(state.accounts.accounts[0]!, "this Mac"),
+      firstBotModel(state.accounts, null) !== null,
+    ];
+    const second = seen({ state: "unknown", programUntried: 2 });
+    expect(says(second)).toEqual(["Version 2 doesn't work yet", false]);
+    expect(says(seen({ state: "looking" }, second))).toEqual(["Version 2 doesn't work yet", false]);
+    expect(says(seen({ state: "not-found" }, second))[0]).toBe("Not on this Mac");
+    expect(says(seen({ state: "ready" }, second))).toEqual([null, true]);
+  });
+
   it("places a program on the computer only once a look has found it there", () => {
     const defaults = [subscription("codex"), subscription("claude")];
     const lines = (state: ClawtrateState) =>

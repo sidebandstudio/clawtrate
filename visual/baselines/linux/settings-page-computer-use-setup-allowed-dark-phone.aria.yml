@@ -5,12 +5,10 @@
   - region "Let bots use this Mac":
     - heading "Let bots use this Mac" [level=4]
     - paragraph: A bot asks before it uses this Mac, unless you turn it on here. You stay in control of each session.
-    - link "How it works":
-      - /url: https://clawtrate.dev/docs/#watch-a-bot-s-computer
+    - button "How it works"
   - group "Mac permissions":
     - heading "Mac permissions" [level=4]
-    - link "How Mac permissions work":
-      - /url: https://clawtrate.dev/docs/#watch-a-bot-s-computer
+    - button "How Mac permissions work"
     - button "Screen Recording On": Screen Recording See what’s on the screen. On
     - button "Accessibility On": Accessibility Move the pointer, click and type. On
     - paragraph: Only you can approve a macOS permission. Choose one to open it in System Settings.

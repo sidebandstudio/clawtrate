@@ -9,6 +9,7 @@ import {
   type BotBinding,
   type BridgeCommand,
   type ClawtrateState,
+  type EngineAgent,
   type GatewayAccount,
   type OutgoingMessage,
   type Run,
@@ -37,8 +38,12 @@ import { stripFor } from "../src/presentation/strip.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { run as runOf, transcript as transcriptOf } from "./fixtures/run-model.ts";
 
+const alerts = vi.hoisted(() =>
+  vi.fn<(title: string, text: string, buttons: { text: string; onPress?: () => void }[]) => void>(),
+);
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  Alert: { alert: alerts },
   View: "View",
   Text: "Text",
   ScrollView: "ScrollView",
@@ -150,6 +155,7 @@ afterEach(async () => {
   await act(async () => view?.unmount());
   view = undefined;
   send.mockClear();
+  alerts.mockClear();
 });
 
 async function draw(element: ReturnType<typeof createElement>) {
@@ -404,6 +410,68 @@ describe("F-046: on iPhone, a bot's profile", () => {
       }),
     );
     expect(found("move-bot-cant-ask")).toEqual([]);
+  });
+});
+
+describe("#5616: on iPhone, a move to an agent that decides by itself when it asks", () => {
+  /** Pip here on Codex, set to ask before changes or not, with Kiro signed in beside it. */
+  const withKiro = (permissions: "ask" | "full") =>
+    stateWith({
+      bots: [{ ...stateWith().bots[0]!, permissions }],
+      engineAgents: [
+        { agent: "codex", canAskFirst: true },
+        { agent: "kiro", canAskFirst: false },
+      ] as EngineAgent[],
+      accounts: {
+        ...stateWith().accounts,
+        accounts: [...stateWith().accounts.accounts, account("kiro:kiro")],
+      },
+    });
+  const moveToKiro = async (permissions: "ask" | "full") => {
+    const state = withKiro(permissions);
+    await draw(
+      createElement(MoveSheet, { bot: state.bots[0]!, to: null, state, onClose: vi.fn() }),
+    );
+    await act(async () => byId("move-bot-choice-kiro").props.onPress({ nativeEvent: {} }));
+    await act(async () => header("move-bot-confirm").props.onPress({ nativeEvent: {} }));
+  };
+
+  it("#5616: Move asks first for a bot that asks before changes, in the Mac's words; Change to Kiro sends the yes to Kiro", async () => {
+    await moveToKiro("ask");
+    expect(moves()).toEqual([]);
+    const [title, text, buttons] = alerts.mock.lastCall!;
+    expect(title).toBe("Pip won't be held to asking first on Kiro.");
+    expect(text).toBe("Kiro decides by itself when it asks.");
+    expect(buttons.map((each) => each.text)).toEqual(["Cancel", "Change to Kiro"]);
+    await act(async () => buttons[1]!.onPress!());
+    expect(moves()).toEqual([
+      [
+        {
+          type: "moveBot",
+          botId: "pip",
+          worksOn: null,
+          account: "kiro:kiro",
+          withoutAsking: "kiro",
+          stamp: { gatewayId: "engine-a", target: 3 },
+        },
+      ],
+    ]);
+  });
+
+  it("#5616: a bot that works without asking moves on the first press, with no question", async () => {
+    await moveToKiro("full");
+    expect(alerts).not.toHaveBeenCalled();
+    expect(moves()).toEqual([
+      [
+        {
+          type: "moveBot",
+          botId: "pip",
+          worksOn: null,
+          account: "kiro:kiro",
+          stamp: { gatewayId: "engine-a", target: 3 },
+        },
+      ],
+    ]);
   });
 });
 

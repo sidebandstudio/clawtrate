@@ -78,6 +78,16 @@
   padding: 0 15px;
 }
 
+/* The guide's link, at the end of "How it works". */
+.cu-read-guide {
+  margin: 14px 2px 0;
+  font-size: var(--text-md);
+}
+
+.cu-read-guide a {
+  color: var(--text);
+}
+
 /* Beside its heading, which keeps its height. */
 .cu-help.icon-button {
   width: 34px;

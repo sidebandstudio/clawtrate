@@ -656,5 +656,41 @@ describe("#5258: the used-up card, on iPhone", () => {
         text: RUNS_ON_WORDS.triedAt(AT),
       });
     });
+
+    /** Its wait ended at the reset, unsent, `why` as the engine says; the card drawn after it. */
+    const unsent = async (why: "missed" | "not-runnable" | "folder") => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(UNTIL + 60_000);
+      const ended = {
+        retry: { at: UNTIL, subscriptionId: "work", state: "cancelled", why },
+        endedAt: NOW,
+      } as Partial<Turn>;
+      await drawn(
+        true,
+        undefined,
+        { ...limited("work"), ...ended },
+        holds({ computer: "Garden Mac" }),
+      );
+    };
+
+    it("#5516: a wait the engine missed says Not tried again, the computer was away, in the Mac's words, with no Try again at the reset", async () => {
+      await unsent("missed");
+      expect(textOf("turn-error-not-tried-at-reset")).toBe(
+        RUNS_ON_WORDS.notTriedAt(AT, "Garden Mac was away"),
+      );
+      expect(drawnIds()).not.toContain("turn-error-try-at-reset");
+      expect(drawnIds()).not.toContain("turn-error-waits");
+    });
+
+    it("#5516: a wait whose bot couldn't run, or whose folder was gone, says Not tried again, the bot couldn't run, in the Mac's words", async () => {
+      for (const why of ["not-runnable", "folder"] as const) {
+        await act(async () => view?.unmount());
+        await unsent(why);
+        expect(textOf("turn-error-not-tried-at-reset")).toBe(
+          RUNS_ON_WORDS.notTriedAt(AT, "Ada couldn't run"),
+        );
+        expect(drawnIds()).not.toContain("turn-error-try-at-reset");
+      }
+    });
   });
 });
