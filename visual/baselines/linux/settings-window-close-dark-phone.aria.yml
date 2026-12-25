@@ -1,7 +1,7 @@
 - banner
 - status
 - region "General":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "General" [level=3]
   - group "Personalization":
     - heading "Personalization" [level=4]
