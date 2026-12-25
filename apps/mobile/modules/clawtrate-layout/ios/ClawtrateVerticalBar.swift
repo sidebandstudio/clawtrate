@@ -26,6 +26,7 @@ struct ClawtrateBarItem: Record {
   @Field var label: String?
   @Field var value: String?
   @Field var hint: String?
+  @Field var badge: UIColor?
   @Field var group: String = "trailing"
   @Field var selected: Bool = false
   @Field var enabled: Bool = true
@@ -34,7 +35,7 @@ struct ClawtrateBarItem: Record {
   func hasSameButton(as other: Self) -> Bool {
     (id, symbol, title, label, value, hint)
       == (other.id, other.symbol, other.title, other.label, other.value, other.hint)
-      && selected == other.selected
+      && (selected, badge) == (other.selected, other.badge)
       && (group, enabled, menu != nil) == (other.group, other.enabled, other.menu != nil)
   }
 }
@@ -259,6 +260,11 @@ private final class VerticalNavigationController: UINavigationController {
       button.accessibilityValue = item.value
       button.accessibilityHint = item.hint
       button.isEnabled = item.enabled
+      if let color = item.badge {
+        var badge = UIBarButtonItem.Badge.indicator()
+        badge.backgroundColor = color
+        button.badge = badge
+      }
       button.axisBehavior = .verticalPreferred
       switch item.group {
       case "leading": leading.append(button)
