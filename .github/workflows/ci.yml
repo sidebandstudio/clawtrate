@@ -430,6 +430,8 @@ jobs:
       - name: The packaged engine runs on a plain Ubuntu 24.04 server
         run: |
           home="$RUNNER_TEMP/engine"
+          # Fetched first, in three tries: Docker's server sometimes answers with an error of its own.
+          for wait in 10 30 0; do docker pull --quiet ubuntu:24.04 && break; sleep "$wait"; done
           libraries=$(docker run --rm ubuntu:24.04 ldconfig -p)
           if grep -F libatomic.so.1 <<< "$libraries"; then
             echo "ubuntu:24.04 has a libatomic of its own, so this run proves nothing." >&2

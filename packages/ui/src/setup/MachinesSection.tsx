@@ -1691,8 +1691,6 @@ export function useEngineMachines({
   // A setup code's add under way here: Add a computer opens it again, as it does a run over SSH.
   const codeAdding = useCodeAddUnderWay();
   const openSetupCode = useOpenOtherComputer();
-  // A setup closed while it ran: Add a machine opens on it again, still running or stopped.
-  const [left, setLeft] = useState<string | null>(null);
   const [found, setFound] = useState<readonly FoundMachine[]>([]);
   const kept = keptMachines(connection);
   const keptNames = kept.map((each) => each.target).join("\n");
@@ -1872,13 +1870,10 @@ export function useEngineMachines({
           run={connection.machine?.run ?? null}
           adding
           name={adding}
-          left={left}
           onClose={() => {
-            const run = connection.machine?.run;
-            setLeft(run?.status === "running" && !run.again ? run.name : null);
             setAdding(null);
             // A computer set up: the list shows it.
-            if (run?.status === "done") setAt({ page: "list", added: true });
+            if (connection.machine?.run?.status === "done") setAt({ page: "list", added: true });
           }}
         />
       )}
