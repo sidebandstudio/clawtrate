@@ -63,7 +63,8 @@ export async function programOnPath(
 /**
  * What a look for a program on Windows reads of the files: this computer's (`THESE_FILES`), or a
  * test's made-up ones. Nothing here runs a file. Each read is waited for, never made on the
- * engine's own thread, so a PATH folder on a share that doesn't answer holds up only that look.
+ * engine's own thread, so a PATH folder on a share that doesn't answer doesn't stop the engine.
+ * Several looks stuck at once can still hold up its other file reads: Node reads files on four threads.
  */
 export interface WindowsFiles {
   /** Whether a regular file is at `path`, links followed. */

@@ -104,10 +104,11 @@ describe.runIf(process.platform === "win32")("#2108: on Windows' own disk", () =
     const profile = join(tempDir("windows-find-"), "Zoë & Ünal 100% ^ユーザー");
     const npm = npmCodex(profile);
     write(npm.files);
-    const env = { ...process.env, Path: `C:\\Windows\\System32;${npm.folder}` } as Record<
-      string,
-      string
-    >;
+    // The one PATH, however this computer spells its own.
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([name]) => !/^path$/i.test(name)),
+    ) as Record<string, string>;
+    env.Path = `C:\\Windows\\System32;${npm.folder}`;
     const found = (await findCodexProgram(env, undefined, host))!;
     expect(found.path).toBe(realpathSync.native(npm.program));
     const script =

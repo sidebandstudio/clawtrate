@@ -9,6 +9,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createAgentWork } from "../src/agents/setup.ts";
 import { botEffectHandlers, COMMAND_SCOPES } from "../src/index.ts";
+import { installAgent } from "../src/tools/install-agent.ts";
 import { TOOLS_RULES } from "../src/tools/index.ts";
 import { TOOLS } from "../src/tools/server.ts";
 import { createTurnSignIns, signInAgent } from "../src/tools/sign-in.ts";
@@ -790,6 +791,9 @@ describe("a bot adds a named subscription", () => {
     await s.run(listSubscriptions, {});
     expect(await s.run(setBotModel, { subscription: "codex", model: "default" }, theirs)).toMatch(
       /so Ada can't answer until the person signs it in from Settings on the bot's computer\.$/,
+    );
+    expect(await s.run(installAgent, { agent: "codex" }, theirs)).toBe(
+      "Codex is on the bot's computer already. The person signs it in from Settings on the bot's computer.",
     );
   });
 

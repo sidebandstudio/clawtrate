@@ -105,7 +105,7 @@ export const opensSignIn = (
  * Where the person signs a subscription of `agent` in: from Settings, on the bot's computer where
  * an app on another one can't sign it in (a Windows engine's), as the shell shows that app.
  */
-const signInPlace = (programs: ToolPrograms, agent: BotAgent): string =>
+export const signInPlace = (programs: ToolPrograms, agent: BotAgent): string =>
   agentRow(programs, agent)?.canSignIn === true &&
   programs.list(true).find((each) => each.agent === agent)?.canSignIn !== true
     ? "the person signs it in from Settings on the bot's computer"
@@ -460,7 +460,7 @@ export const addSubscription = defineTool({
     "makes a new, empty folder for its sign-in. Use it only when the person asks for one, once a " +
     "turn, in a turn their own message started. It isn't signed in yet: its answer says whether " +
     "to open its sign-in page with sign_in_agent in the same turn, where the person signs in, or " +
-    "the person signs it in from Settings. It moves no bot and doesn't change where new bots " +
+    "where the person signs it in. It moves no bot and doesn't change where new bots " +
     "start; once it is signed in, set_bot_model " +
     "moves a bot onto it. The task shows a line saying you added it, and the person can undo it " +
     "until it is signed in or a bot runs on it. Returns its name and id once it is added, or why " +
