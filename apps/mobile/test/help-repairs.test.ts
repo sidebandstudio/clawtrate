@@ -427,6 +427,8 @@ describe("#1649: Get help's repairs, on iPhone", () => {
     expect(textOf(byId("help-sign-in-code"))).toBe("WXYZ-1234");
     expect(textOf(view!.root)).toContain(W.deviceLine);
     expect(textOf(view!.root)).toContain(W.waitingForEntry);
+    // As on the Mac, Codex's code has no Cancel: only closing stops it.
+    expect(all("help-sign-in-cancel")).toHaveLength(0);
     await press("help-sign-in-open");
     expect(native.opened).toEqual([page]);
 
@@ -762,6 +764,38 @@ describe("#5615: Get help signs in to Kiro on iPhone", () => {
     expect(all("help-program-fix")).toHaveLength(0);
     await press("help-sign-in-open");
     expect(native.opened).toEqual([page]);
+  });
+
+  it("#5615: on iPhone, Cancel beside Kiro's code stops its sign-in, and Sign in comes back once the engine has stopped it", async () => {
+    const stopped = Promise.withResolvers<undefined>();
+    send.mockImplementation(async (command) =>
+      command.type === "signInAgent"
+        ? started()
+        : command.type === "stopAgentSignIn"
+          ? stopped.promise
+          : undefined,
+    );
+    await open(kiroChecks());
+    await withKiro(KIRO);
+    await press("help-program-fix");
+    await choose("GitHub");
+    expect(textOf(byId("help-sign-in-code"))).toBe("KIRO-2468");
+    expect(byId("help-sign-in-cancel").props.label).toBe(W.cancel);
+
+    await press("help-sign-in-cancel");
+    expect(sent("stopAgentSignIn")).toEqual([
+      { type: "stopAgentSignIn", agent: "kiro", away: true },
+    ]);
+    expect(all("help-sign-in-code")).toHaveLength(0);
+    // Another starts only once that one is stopped.
+    expect(off("help-program-fix")).toBe(true);
+    await act(async () => stopped.resolve(undefined));
+    expect(byId("help-program-fix").props.label).toBe("Sign in");
+    expect(off("help-program-fix")).toBe(false);
+
+    // Stopped already: closing stops nothing more.
+    await press("help-close");
+    expect(sent("stopAgentSignIn")).toHaveLength(1);
   });
 
   it("#5615: on iPhone, Sign in asks nothing where the engine's row lists no accounts, and sends none", async () => {
