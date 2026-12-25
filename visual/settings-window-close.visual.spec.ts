@@ -115,19 +115,4 @@ test.describe("Keep running on Windows, pressed", () => {
     await expect(settings.getByRole("heading", { name: "Window" })).toHaveCount(0);
     await expect(keepRunning(page)).toHaveCount(0);
   });
-
-  test("#5498: search finds General by the switch's name, only where the app has it", async ({
-    page,
-  }) => {
-    const search = async (closing: "keep" | null) => {
-      await general(page, "dark", closing);
-      await page.keyboard.press("ControlOrMeta+k");
-      await page.getByRole("combobox").fill("window closes");
-      return page.getByRole("option", { name: "Setting General", exact: true });
-    };
-    await expect(await search(null)).toHaveCount(0);
-    await expect(page.getByTestId("search-status")).toBeVisible();
-    await (await search("keep")).click();
-    await expect(keepRunning(page)).toBeVisible();
-  });
 });

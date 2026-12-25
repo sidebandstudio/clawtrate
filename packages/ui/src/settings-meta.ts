@@ -90,8 +90,6 @@ export type SettingsShown = {
   runsBots?: boolean;
   /** Computers has the way to connect a phone: found unless false (`runsComputer`). */
   phones?: boolean;
-  /** General has what closing the window does: the Windows app's alone (#5498). */
-  windowClose?: boolean;
 };
 
 /**
