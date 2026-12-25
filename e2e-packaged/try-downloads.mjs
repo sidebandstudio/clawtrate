@@ -177,6 +177,61 @@ async function read(page, name) {
   );
   say(`${name}: on screen:`, words.slice(0, 900) || "(nothing of an update)");
 }
+/** The lines under "What's new" as they stand, whether each is whole, and a picture at this window's size and a usual one. */
+async function listed(page, name) {
+  const seen = await page.evaluate(() =>
+    [...document.querySelectorAll("li")]
+      .filter((e) => e.offsetParent !== null)
+      .map((e) => {
+        const box = e.getBoundingClientRect();
+        return {
+          text: e.innerText.trim(),
+          whole:
+            e.scrollWidth <= e.clientWidth + 1 &&
+            e.scrollHeight <= e.clientHeight + 1 &&
+            box.right <= innerWidth &&
+            box.bottom <= innerHeight &&
+            box.top >= 0,
+          cut: getComputedStyle(e).textOverflow === "ellipsis",
+        };
+      })
+      .filter((e) => e.text),
+  );
+  seen.slice(0, 6).forEach((e, i) => say(`${name}: line ${i + 1}:`, JSON.stringify(e)));
+  const at = await page.evaluate(() => `${innerWidth} x ${innerHeight}`);
+  await page.screenshot({
+    path: join(out, `${String(++shots).padStart(2, "0")}-${name}-${at.replaceAll(" ", "")}.png`),
+  });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 832,
+    deviceScaleFactor: 2,
+    mobile: false,
+  });
+  await sleep(800);
+  await page.screenshot({
+    path: join(out, `${String(++shots).padStart(2, "0")}-${name}-1280x832.png`),
+  });
+  await cdp.send("Emulation.clearDeviceMetricsOverride");
+  await cdp.detach();
+  await sleep(400);
+}
+/** The small panel under the button at the top, opened with a press. */
+async function panel(page, name) {
+  const button = page
+    .locator("header button, [data-testid*=update]")
+    .filter({ hasText: /Update available|Couldn't install|Restart to Update/ })
+    .first();
+  if (!(await button.count())) return say(`${name}: no button at the top`);
+  await button
+    .click({ timeout: 5000 })
+    .catch((e) => say(`${name}: the button at the top:`, String(e).slice(0, 140)));
+  await sleep(900);
+  await listed(page, name);
+  await page.keyboard.press("Escape");
+  await sleep(500);
+}
 /** Follows the update as a person would: waits for it, presses Download and Restart. */
 async function update(port, name, app) {
   const { browser, page } = await pageOf(port);
@@ -205,6 +260,7 @@ async function update(port, name, app) {
     s = await get(page);
     say(`${name}: after a check`, brief(s));
   }
+  await panel(page, `${name}-panel`);
   await page.keyboard.press("Meta+Comma");
   await sleep(1500);
   await page
@@ -250,7 +306,9 @@ async function update(port, name, app) {
         }, s.install.offerId)
         .catch(() => {});
     await sleep(1500);
-    const sheet = page.getByRole("alertdialog").getByRole("button", { name: "Restart", exact: true });
+    const sheet = page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Restart", exact: true });
     if (await sheet.count().catch(() => 0))
       await sheet
         .first()
@@ -274,9 +332,11 @@ async function update(port, name, app) {
         if (
           st &&
           ["handoff-failed", "handoff-unconfirmed", "handed-to-system"].includes(st.state.kind) &&
-          i > 30
+          i >= 5
         ) {
           await read(page, `${name}-after-restart`);
+          await listed(page, `${name}-after-restart`);
+          await panel(page, `${name}-after-restart-top`);
           break;
         }
       }
@@ -359,7 +419,6 @@ const move = async () => {
   if (there) app = "/Applications/Clawtrate.app";
   say("mark", mark(app));
 };
-if (where === "applications") await move();
 const port = await open(app, "first");
 if (port) {
   const { browser, page } = await pageOf(port);
@@ -399,17 +458,50 @@ say(
   "| runs:",
   JSON.stringify(running())?.replace(/[0-9A-F-]{36}/, "<id>"),
 );
-await quit();
-await kept("again");
-await quit();
-if (where === "downloads") {
+const all = () =>
+  sh("/bin/ps", "-axo", "pid=,command=")
+    .split("\n")
+    .filter((l) => /\/Clawtrate\.app\/Contents\/MacOS\/Clawtrate(\s|$)/.test(l))
+    .map((l) =>
+      l
+        .trim()
+        .replace(/[0-9A-F-]{36}/, "<id>")
+        .slice(0, 170),
+    );
+if (where === "running") {
+  // Moved while it still runs, then opened from Applications with a double-click.
   await move();
-  const p = await open(app, "moved");
-  if (p) await update(p, "moved", app);
-  await sleep(5000);
-  await quit();
-  await kept("moved-again");
-  await quit();
+  say("moved while it runs; the app is", JSON.stringify(all()));
+  sh("/usr/bin/open", app);
+  await sleep(15_000);
+  shot("opened-again-while-running");
+  say(
+    "opened from Applications while it runs:",
+    JSON.stringify(all()),
+    "| macOS asks:",
+    asks() || "nothing",
+  );
+  const { browser, page } = await pageOf(port).catch(
+    (e) => (say("the old window is gone:", String(e).slice(0, 160)), {}),
+  );
+  if (page) {
+    const s = await get(page).catch((e) => String(e).slice(0, 160));
+    say("the window that is there:", typeof s === "string" ? s : brief(s));
+    await read(page, "still-running-window");
+    await browser.close().catch(() => {});
+    await update(port, "still-running", app);
+    shot("still-running-end");
+    say("after trying again in it: the file says", version(app), "| runs", JSON.stringify(all()));
+  }
 }
+await quit();
+say("after quitting:", JSON.stringify(all()));
+if (where === "quit") await move();
+const p2 = await open(app, "moved");
+if (p2) await update(p2, "moved", app);
+await sleep(5000);
+await quit();
+await kept("moved-again");
+await quit();
 say("the end: the file says", version(app));
 process.exit(0);

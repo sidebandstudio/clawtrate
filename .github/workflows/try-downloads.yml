@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        where: [downloads, applications]
+        where: [quit, running]
     runs-on: macos-15
     timeout-minutes: 40
     steps:
