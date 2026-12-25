@@ -254,7 +254,8 @@ export function App({
       }),
     [openSettings],
   );
-  useEffect(() => {
+  // There as soon as the screen is: an effect after the paint would miss a key pressed before it.
+  useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key === ",") {
         event.preventDefault();
