@@ -172,6 +172,7 @@ import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts
 import { cutOffLine } from "../../../packages/engine/src/remote.ts";
 import { programNameOf } from "../../../packages/engine/src/wire/subscription-name.ts";
 import { RUNS_ON_WORDS } from "../../../packages/ui/src/bots/runs-on-words.ts";
+import { computersWords } from "../../../packages/ui/src/settings/computers-words.ts";
 import { WORKS_ON_WORDS } from "../../../packages/ui/src/bots/works-on-words.ts";
 import {
   DEVICE_LINE,
@@ -11137,6 +11138,7 @@ describe("the iOS app", () => {
               ...settings,
               tap(computerLink),
               waitFor({ id: "machine-open", text: `.*${lit(computer)}.*` }, 20_000),
+              see({ id: "add-machine", text: lit(computersWords.add) }),
               tap({ id: "machine-open" }),
               waitFor({ id: "gateway-details" }, 20_000),
               see({ text: lit(computer) }),
