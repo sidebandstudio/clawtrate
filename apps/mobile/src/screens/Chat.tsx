@@ -100,7 +100,7 @@ import {
   View,
   type LayoutChangeEvent,
 } from "react-native";
-import { ScreenFrame, useScreenInsets } from "../components/ScreenFrame.tsx";
+import { ClockRow, ScreenFrame, useScreenInsets } from "../components/ScreenFrame.tsx";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { readView, viewKeys, writeView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { itemOf } from "../../../../packages/ui/src/search/rules.ts";
@@ -748,6 +748,7 @@ function RowView({
                     text={part.text}
                     streaming={row.streaming === true}
                     onScreen={onScreen}
+                    selectable={row.streaming !== true}
                   />
                 </View>
               ) : null,
@@ -774,6 +775,12 @@ function RowView({
             streaming={row.streaming === true}
             onScreen={onScreen}
             mark={mark}
+            selectable={row.streaming !== true}
+            onSelectQuote={
+              row.streaming !== true && !row.cut && messageId && actions?.canQuote
+                ? (passage) => actions.quotePassage(messageId, row.id, shown, passage)
+                : null
+            }
           />
           {row.cut && <Txt testID="reply-ellipsis">…</Txt>}
           {row.cut && messageId && actions?.canReadWhole && (
@@ -1918,13 +1925,14 @@ export function Chat({
   const [pageShower] = useState(
     () => (page: string, title: string) => showPage.current(page, title),
   );
+  const activeMark = actions.quotingMark ?? marked;
   const quoteJumps = useMemo(
     () => ({
       status: quoteStatus,
-      marked,
+      marked: activeMark,
       open: (quote: SentQuote, anchor: string) => openQuote.current(quote, anchor),
     }),
-    [quoteStatus, marked],
+    [quoteStatus, activeMark],
   );
   /** Once laid out, the card goes under the header band, as far as the content allows; then never again. */
   const bringIntoView = () => {
@@ -2738,7 +2746,9 @@ export function Chat({
           // A mounted row never takes another row's state. Offscreen rows can still unmount.
           recycleItems={false}
           initialScrollAtEnd={startAtEnd}
-          maintainScrollAtEnd={!showingInfo && !holding && unseenAt === null && !restoring}
+          maintainScrollAtEnd={
+            !showingInfo && !holding && unseenAt === null && !restoring && !actions.inlineQuote
+          }
           // Not following, the list takes up the end again only where the chat does: at it.
           maintainScrollAtEndThreshold={atEnd && viewHeight > 0 ? NEAR_END / viewHeight : 0}
           // A page can push the old viewport offscreen and replace its first stamp. The list
@@ -2747,7 +2757,9 @@ export function Chat({
           maintainVisibleContentPosition
           keyboardOffset={footGap}
           // The native near-end preset uses 20 points. Lift exactly when the chat follows.
-          keyboardLiftBehavior={atEnd && !holding && !showingInfo ? "always" : "never"}
+          keyboardLiftBehavior={
+            atEnd && !holding && !showingInfo && !actions.inlineQuote ? "always" : "never"
+          }
           // A drag down takes the keyboard with it; a tap on a message's button acts at once.
           keyboardDismissMode="interactive"
           keyboardShouldPersistTaps="handled"
@@ -3024,71 +3036,74 @@ export function Chat({
             {MESSAGE_ACTION_WORDS.reading}
           </Txt>
         )}
-        {hasComposer && <NeedsSubscriptionLine bot={bot} state={state} />}
+        {hasComposer && actions.inlineQuote && <ClockRow>{actions.inlineQuote}</ClockRow>}
         {hasComposer && (
-          <Composer
-            bot={bot}
-            taskKey={task.key}
-            transcript={transcript}
-            connected={online}
-            connection={state.connection}
-            opened={opened}
-            wait={wait}
-            draft={task.key}
-            answersHere={here}
-            answer={answering}
-            onSeparate={previewId ? () => switchAnswer(previewId, false) : undefined}
-            autoFocus={autoFocus}
-            replyToId={actions.replying?.messageId ?? null}
-            quote={actions.replying}
-            focusAt={focusAt}
-            outside={outside}
-            replyPreview={
-              previewId ? (
-                <ReplyBar
-                  answer={
-                    // The card shows the question: the bar only says what Send answers.
-                    answering
-                      ? { title: redact(`Answering ${bot.name}`) }
-                      : { title: "Unsent answer", text: "This question is unavailable." }
-                  }
-                  disabled={sendingAnswer}
-                  onClear={() => switchAnswer(previewId, false)}
-                />
-              ) : answerMode && !extras && !filesAttached ? (
-                <Button
-                  testID="answer-resume"
-                  style={{ minHeight: TOUCH.taskRow }}
-                  small
-                  label="Answer"
-                  disabled={sendingAnswer}
-                  onPress={() => switchAnswer(answerMode.card.id, true)}
-                />
-              ) : (
-                actions.replying && (
-                  <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
+          <View style={actions.inlineQuote ? { display: "none" } : undefined}>
+            <NeedsSubscriptionLine bot={bot} state={state} />
+            <Composer
+              bot={bot}
+              taskKey={task.key}
+              transcript={transcript}
+              connected={online}
+              connection={state.connection}
+              opened={opened}
+              wait={wait}
+              draft={task.key}
+              answersHere={here}
+              answer={answering}
+              onSeparate={previewId ? () => switchAnswer(previewId, false) : undefined}
+              autoFocus={autoFocus}
+              replyToId={actions.replying?.messageId ?? null}
+              quote={actions.replying}
+              focusAt={focusAt}
+              outside={outside}
+              replyPreview={
+                previewId ? (
+                  <ReplyBar
+                    answer={
+                      // The card shows the question: the bar only says what Send answers.
+                      answering
+                        ? { title: redact(`Answering ${bot.name}`) }
+                        : { title: "Unsent answer", text: "This question is unavailable." }
+                    }
+                    disabled={sendingAnswer}
+                    onClear={() => switchAnswer(previewId, false)}
+                  />
+                ) : answerMode && !extras && !filesAttached ? (
+                  <Button
+                    testID="answer-resume"
+                    style={{ minHeight: TOUCH.taskRow }}
+                    small
+                    label="Answer"
+                    disabled={sendingAnswer}
+                    onPress={() => switchAnswer(answerMode.card.id, true)}
+                  />
+                ) : (
+                  actions.replying && (
+                    <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
+                  )
                 )
-              )
-            }
-            fieldLines={tightChat || tightAnswer ? 1 : undefined}
-            fieldShortfall={
-              hasMessages && jumpHeight > 0 && viewHeight > 0
-                ? jumpShortfall(viewHeight - keyboardInset, readingTop, jumpHeight)
-                : undefined
-            }
-            notice={composerNotice}
-            onNotice={keepComposerNotice}
-            onStarted={(replied) => replied && actions.clearReply(replied)}
-            // Its reply went as it left the field (`onReply`): one chosen since stays.
-            onSent={(_replied, messageId, chosen) => {
-              toEnd();
-              if (chosen) actions.sent(messageId, chosen);
-            }}
-            // Back with its words, the reply is the one chosen again, unless the bar holds another.
-            onReply={(replied, back) =>
-              back ? !actions.replying && actions.env?.reply(back) : actions.clearReply(replied)
-            }
-          />
+              }
+              fieldLines={tightChat || tightAnswer ? 1 : undefined}
+              fieldShortfall={
+                hasMessages && jumpHeight > 0 && viewHeight > 0
+                  ? jumpShortfall(viewHeight - keyboardInset, readingTop, jumpHeight)
+                  : undefined
+              }
+              notice={composerNotice}
+              onNotice={keepComposerNotice}
+              onStarted={(replied) => replied && actions.clearReply(replied)}
+              // Its reply went as it left the field (`onReply`): one chosen since stays.
+              onSent={(_replied, messageId, chosen) => {
+                toEnd();
+                if (chosen) actions.sent(messageId, chosen);
+              }}
+              // Back with its words, the reply is the one chosen again, unless the bar holds another.
+              onReply={(replied, back) =>
+                back ? !actions.replying && actions.env?.reply(back) : actions.clearReply(replied)
+              }
+            />
+          </View>
         )}
       </KeyboardStickyView>
       {!hasComposer &&

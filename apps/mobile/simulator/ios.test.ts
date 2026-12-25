@@ -4250,7 +4250,7 @@ describe("the iOS app", () => {
           tap({ id: "rename-cancel" }),
           ...tapUntilShown(task, { id: "transcript" }, "Open the frame check task"),
           waitFor({ id: "turn-bot" }, 120_000),
-          { longPressOn: { id: "turn-bot" } },
+          tap({ id: "message-actions" }),
           tap("Select Text"),
           waitFor({ id: "select-text-field" }),
         ]);
@@ -4259,7 +4259,7 @@ describe("the iOS app", () => {
         await steps("frame-close-selection", [tap({ id: "select-text-done" })]);
         await steps("frame-reply-thread", [
           waitFor({ id: "turn-bot" }, 60_000),
-          { longPressOn: { id: "turn-bot" } },
+          tap({ id: "message-actions" }),
           waitFor("Reply", 10_000),
           tap("Reply"),
           waitFor({ id: "reply-bar" }, 10_000),
@@ -7332,7 +7332,7 @@ describe("the iOS app", () => {
         tap({ id: "send" }),
         waitFor(lit(answer), 120_000),
         waitGone({ id: "stop" }, 60_000),
-        { longPressOn: { text: lit(answer) } },
+        tap({ id: "message-actions" }),
         waitFor("Select Text", 10_000),
         tap("Reply"),
         waitFor({ id: "reply-bar" }, 10_000),
@@ -7396,13 +7396,13 @@ describe("the iOS app", () => {
           text,
           reactions,
         }));
-      // Touch and hold the bot's message: the system's sheet with what applies.
+      // Open the bot message's system menu with its actions button.
       const holdAnswer = (name: string, choice: string) =>
         steps(name, [
           // The transcript's start above it: the message itself counts as in view under the header's band.
           scrollTo({ id: "transcript-start" }, "UP", TRANSCRIPT_SCROLL_MS),
           still,
-          { longPressOn: { text: lit(answer) } },
+          tap({ id: "message-actions", index: 0 }),
           waitFor("Select Text", 10_000),
           tap(choice),
         ]);
@@ -7418,7 +7418,7 @@ describe("the iOS app", () => {
         waitFor({ text: lit(answer) }, 60_000),
       ]);
       await picturedSteps("engine-held-menu-close", [
-        { longPressOn: { text: lit(answer) } },
+        tap({ id: "message-actions", index: 0 }),
         waitFor("Select Text", 10_000),
         see("React"),
         see("Copy"),
@@ -7431,7 +7431,7 @@ describe("the iOS app", () => {
       ]);
       await steps("engine-held-code", [
         ...scrollToChat({ text: lit(code) }, "DOWN", TRANSCRIPT_SCROLL_MS),
-        { longPressOn: { text: lit(code) } },
+        tap({ id: "message-actions", index: 1 }),
         waitFor("Select Text", 10_000),
         closeMenu,
         waitGone("Select Text", 10_000),
@@ -7533,7 +7533,7 @@ describe("the iOS app", () => {
         waitFor({ text: lit(answer) }, 60_000),
       ]);
       await picturedSteps("quote-send", [
-        { longPressOn: { text: lit(answer) } },
+        tap({ id: "message-actions" }),
         waitFor("Select Text", 10_000),
         tap("Select Text"),
         waitFor({ id: "select-text-field" }, 10_000),
@@ -7589,6 +7589,121 @@ describe("the iOS app", () => {
         see({ id: "quote-back" }),
         notSee({ id: "quoted-passage-status" }),
         capture("quote-jumped"),
+        tap({ id: "quote-back" }),
+        waitGone({ id: "quote-back" }, 10_000),
+      ]);
+    },
+  );
+
+  it(
+    "on the engine: #5845: on iPhone, long-pressing a word in a bot reply selects it in place with Quote beside Copy, opens an inline comment card without leaving the chat, preserves any draft, and jumps back to the exact occurrence",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const answer = Array.from({ length: 40 }, () => "ferns").join(" ");
+      const comment = "Check this line";
+      const draft = "Keep this note";
+      const title = "Inline quote check";
+      onTestFinished(() => engineRemoveBots(url, credential, ["Comfrey"]));
+      const [comfrey] = await engineBots(url, credential, ["Comfrey"], ENGINE_READER);
+      await engineFile(url, credential, comfrey!, "memory/answer.md", answer);
+      await engineFile(url, credential, comfrey!, "memory/notes.md", "Noted.");
+      const key = await engineTask(url, credential, comfrey!, "Read me answer.md", title);
+      await until(
+        "Comfrey's reply",
+        async () =>
+          (await engineReactions(url, credential, key)).some((each) => each.role === "bot") || null,
+        120_000,
+      );
+      launch({ fresh: true, engine: true });
+      await steps("inline-quote-open", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${comfrey}` }),
+        ...openBotTasks(comfrey!),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "task-line", text: lit(title) }, 60_000),
+        waitFor({ id: "composer-field" }, 120_000),
+        waitFor({ text: lit(answer) }, 60_000),
+      ]);
+      // With a draft in the composer, quoting in place hides Send and keeps the draft on Cancel
+      // and on Add to draft.
+      await steps("inline-quote-draft", [
+        typeInto("composer-field", draft),
+        dismissKeyboard,
+        still,
+        { longPressOn: { text: lit(answer) } },
+        waitFor("Quote", 10_000),
+        see("Copy"),
+        tap("Quote"),
+        waitFor({ id: "inline-quote-bar" }, 10_000),
+        see({ id: "turn-bot-quoted" }),
+        see({ id: "quote-excerpt", text: ".*Comfrey.*ferns.*" }),
+        see({ id: "quote-add" }),
+        notSee({ id: "quote-send" }),
+        tap({ id: "quote-cancel" }),
+        waitGone({ id: "inline-quote-bar" }, 10_000),
+        see({ id: "composer-field", text: lit(draft) }),
+        { longPressOn: { text: lit(answer) } },
+        waitFor("Quote", 10_000),
+        tap("Quote"),
+        waitFor({ id: "inline-quote-bar" }, 10_000),
+        tap({ id: "quote-add" }),
+        waitGone({ id: "inline-quote-bar" }, 10_000),
+        see({ id: "composer-field", text: lit(draft) }),
+        see({ id: "composer-quote" }),
+        tap({ id: "composer-quote-remove" }),
+        waitGone({ id: "composer-quote" }, 10_000),
+        tap({ id: "composer-field" }),
+        { eraseText: draft.length + 4 },
+        dismissKeyboard,
+        still,
+      ]);
+      // With an empty composer, Send is offered and sends the quoted occurrence directly.
+      await picturedSteps("inline-quote-send", [
+        { longPressOn: { text: lit(answer) } },
+        waitFor("Quote", 10_000),
+        tap("Quote"),
+        waitFor({ id: "inline-quote-bar" }, 10_000),
+        see({ id: "turn-bot-quoted" }),
+        see({ id: "quote-send" }),
+        tap({ id: "quote-comment" }),
+        { runFlow: { when: { visible: "Continue" }, commands: [tap("Continue")] } },
+        { inputText: comment },
+        see({ id: "quote-comment", text: lit(comment) }),
+        capture("inline-quote-bar"),
+        tap({ id: "quote-send" }),
+        waitGone({ id: "inline-quote-bar" }, 30_000),
+        waitFor({ id: "quoted-passage" }, 60_000),
+        see({ id: "quoted-passage-comment", text: lit(comment) }),
+      ]);
+      const sent = await until("the inline quote on the engine", async () => {
+        const messages = await engineSent(url, credential, key);
+        return messages.length === 2 ? messages : null;
+      });
+      const quoted = sent[1]!.quotes![0]!;
+      expect(sent[1]).toEqual({
+        text: "",
+        files: [],
+        links: [],
+        quotes: [
+          {
+            messageId: expect.any(String),
+            at: expect.any(Number),
+            text: expect.stringContaining("ferns"),
+            comment,
+            cut: false,
+            from: "Comfrey",
+          },
+        ],
+      });
+      expect(answer.slice(quoted.at, quoted.at + quoted.text.length)).toBe(quoted.text);
+      await steps("inline-quote-jump", [
+        tap({ id: "quoted-passage" }),
+        waitFor({ id: "turn-bot-quoted" }, 10_000),
+        see({ id: "quote-back" }),
         tap({ id: "quote-back" }),
         waitGone({ id: "quote-back" }, 10_000),
       ]);
@@ -7831,8 +7946,8 @@ describe("the iOS app", () => {
       await shoot("engine-transcript-links");
       const lookalikeText = `${lit(lookalike().text)}${beside(`${lit(new URL(browserUrl).host)}, this iPhone`)}`;
       await steps("engine-not-links", [
-        // A mailto address is its text: a tap does nothing, and touch and hold shows no address,
-        // only the message's own actions, which Cancel puts away.
+        // A mailto address is its text: a tap does nothing, and touch and hold shows no link
+        // address sheet, only text selection.
         ...scrollToChat(
           { text: lit("Write to the team for a copy.") },
           "DOWN",
@@ -7840,10 +7955,9 @@ describe("the iOS app", () => {
         ),
         tap({ text: lit("Write to the team for a copy.") }),
         { longPressOn: { text: lit("Write to the team for a copy.") } },
-        waitFor("Select Text", 10_000),
+        waitFor("Copy", 10_000),
         notSee(lit(LINK_WORDS.outside)),
-        closeMenu,
-        waitGone("Select Text", 10_000),
+        tap({ text: lit("Write to the team for a copy.") }),
         see({ id: "transcript" }),
         scrollTo({ text: browserText }, "DOWN", TRANSCRIPT_SCROLL_MS),
         see({ text: lookalikeText }),
@@ -8147,7 +8261,7 @@ describe("the iOS app", () => {
               tap({ id: "send" }),
               waitFor(lit(ENGINE_REPLY), 120_000),
               waitGone({ id: "stop" }, 60_000),
-              { longPressOn: { text: lit(ENGINE_REPLY) } },
+              tap({ id: "message-actions" }),
               waitFor("Select Text", 10_000),
               see("Reply"),
               see("React"),
