@@ -2001,9 +2001,11 @@ describe("a skill's commands for a bot with rules", () => {
 
   it("#5080: go by the version said when a bot that asks is started again for its folder", async () => {
     let now = "2.1.358";
+    let asked = 0;
+    const version = () => ((asked += 1), now);
     const e = await session(
       { ".claude/settings.json": "{}" },
-      { version: () => now, more: ruled(["shell"], { permissionMode: "ask" }) },
+      { version, more: ruled(["shell"], { permissionMode: "ask" }) },
     );
     expect(e.opened[0]!.settings).not.toHaveProperty(SWITCH);
     now = "2.1.337";
@@ -2011,6 +2013,8 @@ describe("a skill's commands for a bot with rules", () => {
     await e.turn();
     expect(e.opened).toHaveLength(2);
     expect(e.opened[1]!.settings).toHaveProperty(SWITCH, true);
+    // Once for each start.
+    expect(asked).toBe(2);
   });
 
   it("#5080: no version is asked for a bot without such a rule", async () => {

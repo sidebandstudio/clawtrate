@@ -1705,6 +1705,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     });
   };
 
+  /** What a sentence calls the computer a bot works on: `machine`, or this one. */
+  const computerOf = (machine: string | undefined): string =>
+    machine === undefined
+      ? (options.computerName?.() ?? "this computer")
+      : (options.machineName?.(machine) ?? "the computer it works on");
+
   /** A turn ended by an error: the engine's own line as it is, any other error's words cleaned. */
   const failed = (turn: Running, error: unknown, agent?: string): void => {
     if (
@@ -2509,6 +2515,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         if (event.outcome === "failed" && isTooLong(event.failure)) {
           return tooLong(turn, held, event.failure);
         }
+        if (
+          event.outcome === "failed" &&
+          event.failure.kind === "process_ended" &&
+          event.failure.tooOld === true
+        ) {
+          const name = agentNames[held.agent] ?? held.agent;
+          const line = programNeedsLine(name, "runs", computerOf(held.machine));
+          return finish(turn, "failed", { kind: "other" }, line);
+        }
         // All it said was the line that asks for more: once, the turn goes on with that.
         if (event.outcome === "finished" && turn.more && turn.asks?.of && !turn.asks.said) {
           return turn.stopRequested ? finish(turn, "stopped") : leaves(turn, held);
@@ -2832,11 +2847,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     );
     opening.add(settled);
     void settled.finally(() => opening.delete(settled));
-    /** What a sentence calls the computer the bot works on. */
-    const there = () =>
-      machine === undefined
-        ? (options.computerName?.() ?? "this computer")
-        : (options.machineName?.(machine) ?? "the computer it works on");
     await opened.catch((error: unknown) => {
       // Its program changed since it was asked: nothing of it was started for the turn.
       if (error instanceof CantAnswerOnlyError) throw new LineError(CANT_ONLY_ANSWER);
@@ -2846,7 +2856,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             ? CANT_WORK
             : bot.forWords === true
               ? CANT_ASK_REFUSED
-              : updateToAskLine(AGENT_NAMES[bot.agent as BotAgent], there()),
+              : updateToAskLine(AGENT_NAMES[bot.agent as BotAgent], computerOf(machine)),
         );
       if (error instanceof FolderSettingsError) {
         const { name = "this bot" } = record.view((state) => state.bot(task.botId)) ?? {};
@@ -2854,7 +2864,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       }
       if (error instanceof ProgramNeedsError) {
         const name = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
-        throw new LineError(programNeedsLine(name, error.needs, there()));
+        throw new LineError(programNeedsLine(name, error.needs, computerOf(machine)));
       }
       if (error instanceof UntriedVersionError) {
         const { name = "this bot" } = record.view((state) => state.bot(task.botId)) ?? {};

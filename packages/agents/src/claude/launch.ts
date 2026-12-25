@@ -49,7 +49,7 @@
 // - managedSettings: for a bot that asks where the person's hooks run, what their plugins bring as
 //   code of its own stays out (`WITHOUT_MODS`), as it does with `disableAllHooks`.
 // - env: when asking or for a bot with rules, CLAUDE_CODE_DISABLE_FILE_MENTIONS too: the bot opens
-//   a file a message names with its own tools. Claude Code knows it from 2.1.299 on.
+//   a file a message names with its own tools. Every Claude Code a bot runs on knows it.
 // - A session kept to the bot's folder (`ownFolderOnly`) has more left out: the person's settings,
 //   the instructions of the folders above, Claude Code's own memory, connectors, every tool server
 //   but the bot's (`strictMcpConfig`), a running editor and every skill but the bot's own
@@ -427,8 +427,12 @@ const askRules = (askFirst: readonly string[]): string[] =>
   );
 
 /** Whether the bot's rules refuse commands: its shell, or a tool that runs a skill's. */
-export const refusesCommands = ({ rules }: OpenSessionInput): boolean =>
+const refusesCommands = ({ rules }: OpenSessionInput): boolean =>
   rules?.deny.some((pattern) => ["shell", "Bash", "PowerShell"].includes(pattern)) === true;
+
+/** Whether how a session is started goes by the program's version (`skillCommands`). */
+export const startsByVersion = (input: OpenSessionInput): boolean =>
+  input.answersOnly !== true && (input.permissionMode === "ask" || refusesCommands(input));
 
 /**
  * The options `query` is started with. `resumeSessionId` absent starts a new conversation. `strict`:

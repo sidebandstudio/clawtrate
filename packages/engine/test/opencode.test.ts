@@ -611,6 +611,31 @@ describe("OpenCode, offered", () => {
   );
 
   it.each([
+    ["Studio.local", true, "Update OpenCode on Studio to use this bot."],
+    [undefined, true, "Update OpenCode on this computer to use this bot."],
+    ["Studio.local", undefined, undefined],
+  ] as const)(
+    "#5648: on %s, a turn its program ended at once says to update it only where it is too old: %s",
+    async (host, tooOld, line) => {
+      const failure = { kind: "process_ended", ...(tooOld && { tooOld }) } as const;
+      const { adapter } = openCode({ found: true, signedIn: true, models: MODELS }, [
+        [{ type: "end", outcome: "failed", failure }],
+      ]);
+      const { peer } = await engineWith(adapter, undefined, host);
+      await shellWith(peer, settled);
+      const { taskId } = await botOn(peer);
+      await send(peer, "command", "message.send", { taskId, text: "Hello" });
+      const { events } = (await ended(peer)) as { events: { kind: string; payload: Frame }[] };
+      const { payload } = events.find((event) => event.kind === "turn.ended")!;
+      expect(payload).toMatchObject({
+        status: "failed",
+        failureKind: line === undefined ? "process-ended" : "other",
+        failureMessage: line ?? null,
+      });
+    },
+  );
+
+  it.each([
     [false, "Otto can't run on OpenCode 2 yet. Let Otto run on something else."],
     [
       true,
