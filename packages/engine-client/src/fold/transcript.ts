@@ -187,6 +187,8 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       return { kind: line.kind, count: line.count };
     case "tools-shadowed":
       return { kind: line.kind, agent: line.agent };
+    case "folder-tools-off":
+      return { kind: line.kind };
     case "blocked":
       return { kind: line.kind, what: line.what, rule: line.rule };
     case "bot-made": {
@@ -266,10 +268,11 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       return { kind: line.kind, botId, by, ...(device === undefined ? {} : { device }) };
     }
     case "bot-moved": {
-      const { kind, botId, from, permissions, rules, routines } = line;
+      const { kind, botId, from, permissions, decides, rules, routines } = line;
       return {
         ...{ kind, botId, permissions, routines },
         ...(from !== undefined && { from }),
+        ...(decides !== undefined && { decides }),
         ...(rules && { rules }),
       };
     }

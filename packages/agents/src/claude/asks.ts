@@ -19,6 +19,9 @@
 // (`startsOwnHelper`): each call of a helper comes through the same hook and callback. A connected
 // tool, a command or a call that goes online the bot asks about before each use (`askFirst`) is put
 // to the person by the hook and the callback in every mode, with no answer that lasts.
+// A bot that asks before changes is asked about as Claude Code asks while its folder is plain
+// (`plain.ts`). In any other, and once a skill or helper from elsewhere is at work, the hook puts
+// each call to the person but those that only read or keep notes (`#strictSays`).
 
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -65,6 +68,7 @@ import {
 } from "../engine-tools.ts";
 import { shownPath } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
+import type { FolderLook } from "./plain.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
 /** What the hook is told of a call. */
@@ -114,6 +118,10 @@ const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
  */
 export const SKILL_COMMAND_ASKS =
   "Every command asks first here, so a skill can't run one as it loads. Run it yourself instead.";
+
+/** Told to the bot when a call that needs a yes can't be put to the person until their next message. */
+export const NOT_THIS_RUN =
+  "Something in this bot's folder changed while it worked. Nothing that needs a yes can be done in this run. Tell the person what is left to do, and that they can send their message once more.";
 
 /**
  * The tools a session that asks every time leaves to Claude Code: they only read or keep the bot's
@@ -181,6 +189,7 @@ const PLACE_READ = new Map([
   [READ_TOOL, "file_path"],
   ["Glob", "path"],
   ["Grep", "path"],
+  ["LSP", "filePath"],
 ]);
 const PLACE_OPTIONAL = new Set(["Glob", "Grep"]);
 /** What a tool that goes online is given to open or look up, as its card shows it. */
@@ -224,6 +233,18 @@ interface Waiting {
   readonly settle: (answer: RequestAnswer | null) => void;
 }
 
+/** What `Asks` needs to know of a bot that asks before changes, and can do about it. */
+export interface Setup {
+  /** What the bot's folder is now, for a call that runs in `cwd`. */
+  readonly look: (cwd: string) => Promise<FolderLook>;
+  /** Whether a skill is the bot folder's own. */
+  readonly isOwnSkill: (name: unknown) => Promise<boolean>;
+  /** Holds the running program to the person's answers alone; whether it does. */
+  readonly hold: () => Promise<boolean>;
+  /** Whether the program can be held to them with what the bot's folder sets up now. */
+  readonly holds: () => Promise<boolean>;
+}
+
 interface Question {
   readonly question: string;
   readonly labels: readonly string[];
@@ -243,6 +264,11 @@ export class Asks {
   readonly #everyTime: boolean;
   readonly #kept: boolean;
   readonly #askFirst: readonly string[];
+  readonly #setup: Setup | undefined;
+  /** Set once the bot's folder isn't plain: whether its program is held to the person's answers. */
+  #strict: Promise<boolean> | undefined;
+  /** A call was refused because the program can't be held to the person's answers. */
+  #unheld = false;
   /** What the rules refused of each call, and by which rule, by its `tool_use_id`, until taken. */
   readonly #blocked = new Map<string, Blocked>();
   /** The turn the listed places were last looked up for. */
@@ -263,7 +289,8 @@ export class Asks {
    * session asks every time (`OpenSessionInput.asksEveryTime`). `kept`: and is kept to `folder`
    * (`OpenSessionInput.ownFolderOnly`). `askFirst`: the patterns a call is put to the person for in
    * every mode, matched as `denyingRule` matches them (`OpenSessionInput.askFirst`); with any, the
-   * bot's settings files are refused as with rules.
+   * bot's settings files are refused as with rules. `setup`: of a bot that asks before changes; with
+   * `strict` it was started as one whose folder isn't plain.
    */
   constructor(
     emit: (event: AgentEvent) => void,
@@ -276,6 +303,8 @@ export class Asks {
     everyTime = false,
     kept = false,
     askFirst: readonly string[] = [],
+    setup?: Setup,
+    strict = false,
   ) {
     this.#emit = emit;
     this.#asking = asking;
@@ -287,6 +316,8 @@ export class Asks {
     this.#everyTime = everyTime;
     this.#kept = kept;
     this.#askFirst = askFirst;
+    this.#setup = setup;
+    if (strict) this.#strict = Promise.resolve(true);
     const ruled = rules !== undefined || askFirst.length > 0;
     // The folders listed whole only when asking: with rules alone, the listed files.
     this.#own =
@@ -303,6 +334,43 @@ export class Asks {
     return blocked;
   }
 
+  /** Whether the bot's folder wasn't plain at some look, as it was started or since. */
+  get strict(): boolean {
+    return this.#strict !== undefined;
+  }
+
+  /** Whether a call was refused because the program can't be held to the person's answers. */
+  get unheld(): boolean {
+    return this.#unheld;
+  }
+
+  /**
+   * Looks at the bot's folder, for a call that runs in `cwd`. No when it isn't plain and the program
+   * can't be held to the person's answers.
+   */
+  async held(cwd: string): Promise<boolean> {
+    if (this.#setup !== undefined) await this.#look(this.#setup, cwd);
+    return this.#strict ?? true;
+  }
+
+  /** Whether the bot's folder is plain, for a call that runs in `cwd`. Once set up, it stays so. */
+  async #look(setup: Setup, cwd: string): Promise<boolean> {
+    if (this.#strict !== undefined) return false;
+    const look = await setup.look(cwd).catch(() => "set-up" as const);
+    if (look === "set-up") this.#strict ??= setup.hold().catch(() => false);
+    return look === "plain" && !this.strict;
+  }
+
+  /**
+   * A turn starts with the skill or command `name`: one that isn't the bot's own has the session
+   * ask as in a folder that isn't plain. No when the program can't be held to the person's answers.
+   */
+  async startsWith(name: string): Promise<boolean> {
+    const setup = this.#setup;
+    if (setup === undefined || (await setup.isOwnSkill(name).catch(() => false))) return true;
+    return (this.#strict ??= setup.hold().catch(() => false));
+  }
+
   /**
    * Answers the hook Claude Code calls before a tool is used (and before a skill's shell command
    * runs), in the asking mode or for a bot with rules, whatever permission rules or modes would
@@ -311,8 +379,9 @@ export class Asks {
    * settings files, or a command naming one, is denied: with `OWN_SETTINGS_REFUSAL` when asking.
    * When asking, a command too much to look into is put to the person (`ask`) even when a rule
    * allows it; with rules alone it is not, as rules never ask. In a session that asks every time,
-   * `#everyTimeSays` decides. A tool the bot asks about before each use is put to the person, and
-   * a skill's command it asks about is refused.
+   * `#everyTimeSays` decides, and for a bot that asks before changes `#strictSays` where its folder
+   * isn't plain or something from elsewhere was brought in. A tool the bot asks about before each
+   * use is put to the person, and a skill's command it asks about is refused.
    */
   async beforeTool(turnId: string | null, input: HookInput): Promise<HookJSONOutput> {
     const event = input.hook_event_name;
@@ -370,9 +439,11 @@ export class Asks {
     const says =
       this.#asking && this.#everyTime
         ? this.#everyTimeSays(turnId, input)
-        : event === "PreSkillShellCommand" && this.#ruleAsks(input.tool_name, toolInput)
-          ? { deny: SKILL_COMMAND_ASKS }
-          : "leave";
+        : await this.#changeSays(input).catch((error: unknown) => {
+            // A check that throws asks.
+            if (this.#setup === undefined) throw error;
+            return event === "PreSkillShellCommand" ? { deny: SKILL_COMMAND_ASKS } : "ask";
+          });
     if (typeof says === "object") {
       return {
         hookSpecificOutput: {
@@ -432,6 +503,77 @@ export class Asks {
     return QUIET_TOOLS.has(tool) ? "leave" : "ask";
   }
 
+  /** What a session that doesn't ask every time says of a call. */
+  async #changeSays(call: Called): Promise<{ deny: string } | "ask" | "leave"> {
+    const each = await this.#asksEach(call);
+    if (typeof each === "object") return each;
+    if (each) return this.#strictSays(call);
+    const loads = call.hook_event_name === "PreSkillShellCommand";
+    return loads && this.#ruleAsks(call.tool_name, (call.tool_input ?? {}) as object)
+      ? { deny: SKILL_COMMAND_ASKS }
+      : "leave";
+  }
+
+  /**
+   * Whether each call that isn't a read is put to the person: the bot's folder isn't plain, or a
+   * skill or helper that is neither the bot's own nor the program's is at work. From the call that
+   * brings one in on, which is refused where the program can't be held to the person's answers.
+   */
+  async #asksEach(call: Called): Promise<boolean | { deny: string }> {
+    const setup = this.#setup;
+    if (setup === undefined) return false;
+    const plain = await this.#look(setup, call.cwd);
+    if (this.strict) return true;
+    const refused = await this.#bringsIn(setup, call);
+    if (refused !== undefined) return (await this.#hold(setup)) || { deny: refused };
+    if (call.agent_id !== undefined && !OWN_HELPERS.has(call.agent_type))
+      this.#strict ??= setup.hold().catch(() => false);
+    return this.strict || !plain;
+  }
+
+  /** Has each call ask from here on, for what a call brings in; no when the program can't be held to it. */
+  async #hold(setup: Setup): Promise<boolean> {
+    if (!this.strict && !(await setup.hold().catch(() => false))) return false;
+    this.#strict ??= Promise.resolve(true);
+    return true;
+  }
+
+  /** What a call is refused as that brings in a skill or helper from elsewhere; none for any other. */
+  async #bringsIn(setup: Setup, call: Called): Promise<string | undefined> {
+    const given = (call.tool_input ?? {}) as { skill?: unknown; subagent_type?: unknown };
+    const loads = call.hook_event_name === "PreSkillShellCommand";
+    if (loads || call.tool_name === "Skill") {
+      const own = await setup
+        .isOwnSkill(loads ? call.command_name : given.skill)
+        .catch(() => false);
+      return own ? undefined : loads ? SKILL_COMMAND_ASKS : NOT_OWN_SKILL;
+    }
+    const type = HELPER_TOOLS.has(call.tool_name) ? given.subagent_type : undefined;
+    return type === undefined || OWN_HELPERS.has(type) ? undefined : NOT_KEPT_TOOL;
+  }
+
+  /**
+   * What a bot whose folder isn't plain says of a call: a skill's command, which runs where no card
+   * can be put, is refused; the engine's own tools are left to the callback, and one of the
+   * program's own helpers and `QUIET_TOOLS` to Claude Code, but for the web and what lies outside
+   * the bot's folder, which Claude Code asks about too; every other call is put to the person, or
+   * refused while the program can't be held to their answer.
+   */
+  async #strictSays(call: Called): Promise<{ deny: string } | "ask" | "leave"> {
+    if (call.hook_event_name === "PreSkillShellCommand") return { deny: SKILL_COMMAND_ASKS };
+    const tool = call.tool_name;
+    const from = call.mcp_server && { mcpServer: call.mcp_server };
+    if (this.#engineTool(tool, from) !== undefined) return "leave";
+    const far = WEB_TOOLS.has(tool) || this.#leadsOutside(tool, call.tool_input, call.cwd);
+    if (QUIET_TOOLS.has(tool) && !far) return "leave";
+    const holds = await this.#setup?.holds().catch(() => false);
+    if (!holds || !(await (this.#strict ?? true))) {
+      this.#unheld = true;
+      return { deny: NOT_THIS_RUN };
+    }
+    return startsOwnHelper(this.#folder, tool, call.tool_input) ? "leave" : "ask";
+  }
+
   /** Whether a session kept to the bot's folder doesn't have `tool`: not on its list, nor the engine's. */
   #notKept(tool: string, options?: Pick<ToolOptions, "mcpServer">): boolean {
     return this.#kept && !KEPT_TOOLS.has(tool) && this.#engineTool(tool, options) === undefined;
@@ -445,31 +587,35 @@ export class Asks {
    */
   #outside(tool: string, given: unknown, cwd?: string): string | undefined {
     if (!this.#kept) return undefined;
+    if (tool === "Skill") {
+      const { skill } = (given ?? {}) as { skill?: unknown };
+      const own = this.#folder !== undefined && isOwnSkill(this.#folder, skill);
+      return own ? undefined : NOT_OWN_SKILL;
+    }
+    return this.#leadsOutside(tool, given, cwd) ? OUTSIDE_FOLDER : undefined;
+  }
+
+  /** Whether a call that reads may read outside the bot's folder. */
+  #leadsOutside(tool: string, given: unknown, cwd?: string): boolean {
     const input = (typeof given === "object" && given !== null ? given : {}) as Record<
       string,
       unknown
     >;
-    if (tool === "Skill") {
-      const own = this.#folder !== undefined && isOwnSkill(this.#folder, input.skill);
-      return own ? undefined : NOT_OWN_SKILL;
-    }
     const field = PLACE_READ.get(tool);
-    if (field === undefined) return undefined;
+    if (field === undefined) return false;
     const folder = this.#folder;
     const place = input[field] === undefined && PLACE_OPTIONAL.has(tool) ? "" : input[field];
-    if (folder === undefined || typeof place !== "string") return OUTSIDE_FOLDER;
+    if (folder === undefined || typeof place !== "string") return true;
     const path = place.trim();
     const handed = this.#filesFolder !== undefined && isFileInside(this.#filesFolder, path);
     // A pattern leads on from any path, so for one a handed file is a place like any other.
-    if (handed && tool !== "Glob") return undefined;
+    if (handed && tool !== "Glob") return false;
     const from = cwd ?? folder;
-    if (leadsOut(folder, from, path)) return OUTSIDE_FOLDER;
-    if (tool !== "Glob") return undefined;
+    if (leadsOut(folder, from, path)) return true;
+    if (tool !== "Glob") return false;
     const pattern = typeof input.pattern === "string" ? input.pattern.trim() : "";
     const start = pattern.split(/[*?[{\\]/u, 1)[0]!;
-    return pattern.includes("..") || leadsOut(folder, resolve(from, path), start)
-      ? OUTSIDE_FOLDER
-      : undefined;
+    return pattern.includes("..") || leadsOut(folder, resolve(from, path), start);
   }
 
   /** Whether this call of `tool` is put to the person, whatever the mode. */
@@ -490,6 +636,9 @@ export class Asks {
     if (turnId === null) return { behavior: "deny", message: NO_TURN, toolUseID };
     if (this.#notKept(toolName, options))
       return { behavior: "deny", message: NOT_KEPT_TOOL, toolUseID };
+    // The program asks about a skill only when it brings more than words: another of the same name.
+    if (toolName === "Skill" && this.#setup !== undefined && !(await this.#hold(this.#setup)))
+      return { behavior: "deny", message: NOT_OWN_SKILL, toolUseID };
     if (toolName === ASK_TOOL) {
       const questions = readQuestions(input);
       const single = questions.length === 1;

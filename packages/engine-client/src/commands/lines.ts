@@ -113,8 +113,11 @@ export const LINE_COMMANDS = {
   // says it is undone in the same one.
   async undoRunsOn(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, changeId } = command;
-    await client.command("bot.runs-on.undo", { botId, changeId });
+    const { botId, changeId, withoutAsking } = command;
+    await client.command("bot.runs-on.undo", {
+      ...{ botId, changeId },
+      ...(withoutAsking !== undefined && { withoutAsking }),
+    });
   },
   // One write in the engine, as Settings' Remove: the subscription is gone from that commit, and
   // its line says it is undone in the same one.

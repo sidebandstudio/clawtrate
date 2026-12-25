@@ -79,6 +79,8 @@ interface Proven {
   readonly unlisted: readonly string[];
   /** Whether the engine starts its sign-in, so that this proof starts and stops it. */
   readonly signIn: boolean;
+  /** Its sign-in goes by a page and a code: what `agent.sign-in.away` is given beside the agent. */
+  readonly byCode?: Readonly<Record<string, string>>;
 }
 
 /** The agents this proof installs, in this order. */
@@ -103,7 +105,8 @@ const AGENTS = {
     makes: [".local/bin/kiro-cli-chat", ".local/bin/kiro-cli-term"],
     home: [".kiro", "Library/Application Support/kiro-cli", ".local/share/kiro-cli"],
     unlisted: [],
-    signIn: false,
+    signIn: true,
+    byCode: { account: "builder-id" },
   },
   copilot: {
     program: ".local/bin/copilot",
@@ -112,7 +115,8 @@ const AGENTS = {
     home: [".copilot", "Library/Caches/copilot", ".cache/copilot"],
     // Its program's own marks for this computer.
     unlisted: [".cache/Microsoft/DeveloperTools/deviceid", ".local/state/gh/device-id"],
-    signIn: false,
+    signIn: true,
+    byCode: {},
   },
 } as const satisfies Partial<Record<KnownAgent, Proven>>;
 type BotAgent = keyof typeof AGENTS;
@@ -892,7 +896,11 @@ async function installing(home: string): Promise<void> {
       row.installCommand === installLine(agent, platform),
       `the ${agent} row shows ${JSON.stringify(row.installCommand)}`,
     );
-    hold(row.canSignIn === proven(agent).signIn, `the ${agent} row's canSignIn: ${row.canSignIn}`);
+    const starts = row.canSignIn || row.signsInBy !== undefined;
+    hold(
+      starts === proven(agent).signIn,
+      `the ${agent} row says ${starts ? "the engine starts its sign-in" : "the engine starts no sign-in"}`,
+    );
   }
   if (platform === "linux") {
     await locking(lockTool);
@@ -1114,6 +1122,40 @@ async function installing(home: string): Promise<void> {
 // ---------------------------------------------------------------------------------------------
 // 3. A sign-in started and stopped.
 
+/** One that goes by a page and a code: both come in the answer, and neither is printed here. */
+async function signingInByCode(
+  reached: Owner,
+  agent: BotAgent,
+  given: Readonly<Record<string, string>>,
+): Promise<void> {
+  const answer = await reached.call("agent.sign-in.away", { agent, ...given }, 60_000);
+  const value = answer.value as Record<string, unknown> | undefined;
+  if (platform === "linux" && value?.reason === "no-key-store") {
+    proved(`agent.sign-in.away ${agent}: no key store is here, so no sign-in is started`);
+    return;
+  }
+  hold(
+    value?.result === "started" &&
+      value.way === "device" &&
+      String(value.url).startsWith("https://") &&
+      /^\S+$/u.test(String(value.code ?? "")),
+    `agent.sign-in.away ${agent} answered ${String(value?.reason ?? value?.result ?? answer.reason)}`,
+  );
+  await until(`the ${agent} row showing its sign-in`, 10_000, () =>
+    reached.row(agent)?.signingIn === true ? true : undefined,
+  );
+  proved(`agent.sign-in.away ${agent}: gives its page and a code, and the row shows it signing in`);
+  const stopped = await reached.call("agent.sign-in.stop", { agent }, 30_000);
+  hold(
+    (stopped.value as { result?: string } | undefined)?.result === "stopped",
+    `agent.sign-in.stop ${agent} answered ${JSON.stringify(stopped.value ?? stopped.reason)}`,
+  );
+  await until(`the ${agent} row's return`, 30_000, () =>
+    reached.row(agent)?.signingIn === false ? true : undefined,
+  );
+  proved(`agent.sign-in.stop ${agent}: the row no longer shows it signing in`);
+}
+
 async function signingIn(home: string): Promise<void> {
   const running = await startAsTheApp(home, []);
   const { owner: reached, started } = running;
@@ -1125,6 +1167,11 @@ async function signingIn(home: string): Promise<void> {
       }
       if (!proven(agent).signIn) {
         said(`the engine doesn't start ${agent}'s sign-in, so none is started here`);
+        continue;
+      }
+      const { byCode } = proven(agent);
+      if (byCode !== undefined) {
+        await signingInByCode(reached, agent, byCode);
         continue;
       }
       const before = started.length;

@@ -154,7 +154,9 @@ import {
 import {
   MAX_TASK_LABEL_CHARS,
   type ArchivedList,
+  type ArchivedMany,
   type ArchivedPlace,
+  type ArchivedTogether,
   type ArchiveResult,
 } from "./task-actions.ts";
 import {
@@ -184,6 +186,7 @@ import type {
   AgentSignInStart,
   AllowedAction,
   EngineAgentKind,
+  SignInAccount,
   ImportHome,
   ImportPreview,
   ImportResult,
@@ -419,6 +422,10 @@ export type BridgeCommand =
   | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
   | { type: "machinePhoneRemove"; deviceId: string }
   | { type: "machineVerify"; homeId?: string }
+  // The engine's own update, run on that machine over SSH: for one too old to be asked
+  // (`updateEngine`). It goes on as `engineUpdate` shows it. `stops`: the person was told which bots
+  // at work it stops; without it, it starts only while none is at work.
+  | { type: "machineUpdateEngine"; homeId: string; stops?: true }
   /**
    * The devices let in to the engine in use (`paired-devices.ts`), answered by the desktop host on
    * that engine: read the list, then rename or remove one device of it, or say whether it is the
@@ -898,6 +905,11 @@ export type BridgeCommand =
   | { type: "readBotRoutines"; botId: string }
   /** A page of a routine's runs in the gateway's order, newest finished first, from `offset`. */
   | { type: "readRoutineRuns"; id: string; offset: number }
+  /**
+   * On the engine: the tasks a routine's runs made that `archiveTasks` would archive now. An older
+   * engine refuses.
+   */
+  | { type: "readOldRuns"; id: string }
   /** On the engine: a page of every routine's runs, or one bot's, newest first, from `offset`. */
   | { type: "readRoutineHistory"; botId: string | null; offset: number }
   /** Every routine's runs that started from `from` to `to` (epoch ms), for the calendar. */
@@ -1035,8 +1047,15 @@ export type BridgeCommand =
    * `away`: for a person at another computer, the sign-in that opens nothing there: its address,
    * and the device way's code, come in the answer alone, for the screen that asked. `profileId`:
    * the named subscription of `agent` to sign in, as its account; absent, the agent's own.
+   * `account`: the kind of account chosen, for an agent whose row has `signInAccounts`.
    */
-  | { type: "signInAgent"; agent: EngineAgentKind; away?: true; profileId?: string }
+  | {
+      type: "signInAgent";
+      agent: EngineAgentKind;
+      away?: true;
+      profileId?: string;
+      account?: SignInAccount;
+    }
   | { type: "stopAgentSignIn"; agent: EngineAgentKind; away?: true; profileId?: string }
   /** The code an away sign-in's page showed, for that sign-in alone: kept nowhere. */
   | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string; profileId?: string }
@@ -1273,6 +1292,8 @@ export type BridgeCommand =
       provider: string;
       model: string;
       effort: string | null;
+      /** The person's yes that the bot isn't held to asking first on this agent (`canAskFirst`). */
+      withoutAsking?: string;
       stamp: GatewayStamp;
     }
   | {
@@ -1293,6 +1314,8 @@ export type BridgeCommand =
       botId: string;
       worksOn: string | null;
       account: string;
+      /** As `changeBotAccount`'s. */
+      withoutAsking?: string;
       stamp: GatewayStamp;
     }
   /**
@@ -1409,7 +1432,14 @@ export type BridgeCommand =
    * `runs-on-changed` line's `changeId`. Refused once the bot runs on something else
    * again, or any of it was chosen again.
    */
-  | { type: "undoRunsOn"; botId: string; changeId: string; stamp: GatewayStamp }
+  | {
+      type: "undoRunsOn";
+      botId: string;
+      changeId: string;
+      /** As `changeBotAccount`'s. */
+      withoutAsking?: string;
+      stamp: GatewayStamp;
+    }
   /**
    * On the engine: remove a named subscription a bot added with its Clawtrate tool, its
    * `subscription-added` line's `addId`, with its folder while still empty. Refused once it is
@@ -1666,6 +1696,13 @@ export type BridgeCommand =
   | { type: "archiveTask"; key: string; stop: boolean; stamp: GatewayStamp }
   /** Restore an archived task; with `stamp` (where the list was read), as for archiving. */
   | { type: "restoreTask"; key: string; stamp?: GatewayStamp }
+  /**
+   * On the engine: archive many tasks at once, but for those in which anything was said in the last
+   * 30 days or is unread, open or waiting by then. `restoreTasks` with those it `archived` brings
+   * back exactly them, but for any restored since, archived again or not.
+   */
+  | { type: "archiveTasks"; keys: string[]; stamp: GatewayStamp }
+  | { type: "restoreTasks"; archived: ArchivedTogether[]; stamp: GatewayStamp }
   /** Delete a task and its transcript, stopping an active run first. `stamp` as for archiving. */
   | { type: "deleteTask"; key: string; stamp: GatewayStamp }
   /** A bot's archived tasks, read now, the newest first; with `after`, those archived before it. */
@@ -2033,6 +2070,7 @@ export type BridgeResultByType = {
   machineUse: void;
   machinePhoneRemove: PhoneRemoval;
   machineVerify: void;
+  machineUpdateEngine: void;
   pairedDevices: PairedDevicesRead;
   pairedDeviceRename: PairedDeviceChange;
   pairedDeviceRemove: PairedDeviceChange;
@@ -2142,6 +2180,7 @@ export type BridgeResultByType = {
   refreshRoutines: void;
   readBotRoutines: BotRoutines;
   readRoutineRuns: RoutineRuns;
+  readOldRuns: string[];
   readRoutineHistory: RoutineHistory;
   readCalendarRuns: CalendarRuns;
   readRunConversation: RunConversation;
@@ -2319,6 +2358,8 @@ export type BridgeResultByType = {
   markTask: void;
   archiveTask: ArchiveResult;
   restoreTask: void;
+  archiveTasks: ArchivedMany;
+  restoreTasks: string[];
   deleteTask: void;
   listArchived: ArchivedList;
   changeSidebar: void;
@@ -2963,6 +3004,14 @@ const QUESTION_ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const MAX_LABEL_CHARS = 512;
 /** The most tasks one message or copy links. */
 const MAX_LINKED_TASKS = 200;
+/** The most tasks one command archives or restores, as on the engine. */
+const MAX_TASKS_AT_ONCE = 5000;
+
+function manyKeysOf(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_TASKS_AT_ONCE)
+    throw new Error("invalid task list");
+  return value.map(sessionKey);
+}
 const MAX_ANSWER_CHARS = 4000;
 
 /** The chips' task keys a message carries, when it carries any. */
@@ -4031,6 +4080,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         id: id(command.id, "routine id"),
         offset: count(command.offset, Number.MAX_SAFE_INTEGER, "offset"),
       };
+    case "readOldRuns":
+      return { type: "readOldRuns", id: id(command.id, "routine id") };
     case "readRoutineHistory":
       return {
         type: "readRoutineHistory",
@@ -4243,8 +4294,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "signInAgent":
     case "stopAgentSignIn":
     case "sendAgentSignInCode": {
-      if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
       const { agent } = command;
+      if (agent !== "claude" && agent !== "codex" && agent !== "kiro" && agent !== "copilot")
+        throw new Error("invalid agent");
       // A named subscription of that agent only.
       const account = command.profileId === undefined ? undefined : profileId(command.profileId);
       if (account !== undefined && !account.startsWith(`${agent}:`))
@@ -4253,6 +4305,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (command.type === "sendAgentSignInCode")
         return { type: command.type, agent, code: secretText(command.code), ...named };
       if (command.away !== true) return { type: command.type, agent, ...named };
+      if (command.type === "signInAgent" && command.account !== undefined) {
+        const kind = command.account;
+        if (kind !== "google" && kind !== "github" && kind !== "builder-id")
+          throw new Error("invalid sign-in account");
+        return { type: command.type, agent, away: true, ...named, account: kind };
+      }
       return { type: command.type, agent, away: true, ...named };
     }
     case "checkEngineUpdate":
@@ -4570,6 +4628,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "undoRunsOn",
         botId: botId(command.botId),
         changeId: id(command.changeId, "change"),
+        ...(command.withoutAsking === undefined
+          ? {}
+          : { withoutAsking: providerId(command.withoutAsking) }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoSubscriptionAdd":
@@ -4952,6 +5013,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           command.effort === null || command.effort === undefined
             ? null
             : id(command.effort, "effort"),
+        ...(command.withoutAsking === undefined
+          ? {}
+          : { withoutAsking: providerId(command.withoutAsking) }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "moveBot":
@@ -4960,6 +5024,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: botId(command.botId),
         worksOn: command.worksOn === null ? null : id(command.worksOn, "machine"),
         account: profileId(command.account),
+        ...(command.withoutAsking === undefined
+          ? {}
+          : { withoutAsking: providerId(command.withoutAsking) }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotModel":
@@ -5240,6 +5307,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "machineVerify":
       if (command.homeId === undefined) return { type: command.type };
       return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
+    case "machineUpdateEngine":
+      return {
+        type: command.type,
+        homeId: shortText(command.homeId, MAX_ID_CHARS, "home"),
+        ...(command.stops === true ? { stops: true as const } : {}),
+      };
     case "machinesFound":
     case "workCode":
       return { type: command.type };
@@ -5912,6 +5985,23 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "deleteTask",
         key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "archiveTasks":
+      return {
+        type: "archiveTasks",
+        keys: manyKeysOf(command.keys),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "restoreTasks":
+      if (!Array.isArray(command.archived) || command.archived.length > MAX_TASKS_AT_ONCE)
+        throw new Error("invalid task list");
+      return {
+        type: "restoreTasks",
+        archived: command.archived.map((each: unknown) => {
+          const { keys, at } = (each ?? {}) as Record<string, unknown>;
+          return { keys: manyKeysOf(keys), at: count(at, Number.MAX_SAFE_INTEGER, "time") };
+        }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "restoreTask":

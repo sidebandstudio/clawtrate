@@ -108,6 +108,43 @@ describe("OpenCode on the first-run page", () => {
   });
 });
 
+describe("Kiro and GitHub Copilot, signed out", () => {
+  const shown = (agent: "kiro" | "copilot", signsInBy?: "page" | "code") => {
+    const signedOut: EngineAgent = {
+      ...row(agent, "not-signed-in"),
+      canSignIn: false,
+      signInCommand: `${agent} login`,
+      ...(signsInBy === undefined ? {} : { signsInBy }),
+    };
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(FirstRun, {
+          agents: [signedOut],
+          accounts: [],
+          computer: "this Mac",
+          onStart: () => {},
+          onClose: () => {},
+        }),
+      }),
+    );
+    return html.slice(html.indexOf(`data-agent="${agent}"`));
+  };
+
+  it("#5467: has Sign in and no command where the engine starts it; its command where it can't", () => {
+    for (const [agent, by] of [
+      ["kiro", "code"],
+      ["copilot", "page"],
+    ] as const) {
+      expect(shown(agent, by), agent).toContain(`>${W.signIn}<`);
+      expect(shown(agent, by), agent).not.toContain("<code>");
+      // An engine from before it says nothing of a way.
+      expect(shown(agent), agent).toContain(W.signInByHand);
+      expect(shown(agent), agent).not.toContain(`>${W.signIn}<`);
+    }
+  });
+});
+
 describe("the order of What your bots run on", () => {
   it("lists installed ones first, then the rest, each group in its fixed order", () => {
     const at = (html: string) =>

@@ -85,6 +85,24 @@ describe("the words of the engine's lines", () => {
     expect(said(moved)).toBe("Ada moved here. It asks before changes.");
   });
 
+  it("#2990: says of a bot that moved here on an agent that decides when it asks that it does, with its rules and routines", () => {
+    const moved = { kind: "bot-moved", botId: "ada", decides: "Kiro", routines: 0 } as const;
+    const decides = "Kiro decides by itself when it asks.";
+    for (const permissions of ["ask", "full"] as const) {
+      const on = { ...moved, permissions };
+      expect(said(on)).toBe(`Ada moved here. ${decides}`);
+      expect(said({ ...on, from: "MacBook", rules: true, routines: 2 })).toBe(
+        `Ada moved here from MacBook, and keeps working there. ${decides} Ada has rules of its own, and 2 of Ada's routines are on.`,
+      );
+      expect(said({ ...on, rules: true })).toBe(
+        `Ada moved here. ${decides} Ada has rules of its own.`,
+      );
+      expect(said({ ...on, routines: 1 })).toBe(
+        `Ada moved here. ${decides} One of Ada's routines is on.`,
+      );
+    }
+  });
+
   it("#3190: says the bot can't use Clawtrate's tools, naming the program and what to change", () => {
     expect(said({ kind: "tools-shadowed", agent: "claude" })).toBe(
       "Ada can't use Clawtrate's tools: Claude Code has another tool server named “clawtrate”. " +
@@ -96,6 +114,12 @@ describe("the words of the engine's lines", () => {
     );
     // A program it can't name gives no line.
     expect(said({ kind: "tools-shadowed", agent: "kiro" } as unknown as EngineLine)).toBeNull();
+  });
+
+  it("#5080: says that the connected tools a bot's folder brings stay off while it asks first", () => {
+    expect(said({ kind: "folder-tools-off" })).toBe(
+      "Ada's folder brings connected tools of its own. They stay off while Ada asks first.",
+    );
   });
 
   it("#4093: says a bot's move to another model, its Undo, and a subscription it checked", () => {

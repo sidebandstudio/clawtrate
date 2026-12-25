@@ -734,6 +734,23 @@ describe("a machine reached over SSH", () => {
     expect(runtime.client.state.newEngine).toBeUndefined();
   });
 
+  it("#5412: Connect again to another engine puts away how the earlier engine's update over SSH ended", async () => {
+    const made = await added();
+    const { box, fake, runtime } = made;
+    fake.say.update = Promise.resolve({ refused: "not-running" });
+    runtime.updateEngine((await connected(runtime)).id, false);
+    const card = { phase: "failed", reason: "not-running", ssh: "ran" };
+    await until(runtime.client.store, ({ engineUpdate }) => engineUpdate?.phase === "failed");
+    const { id } = await newKey(made);
+    expect(runtime.client.state.engineUpdate).toMatchObject(card);
+    runtime.connectAgain(id);
+    await connected(runtime);
+    // On the version the earlier one ran.
+    const { connection, engineUpdate } = runtime.client.state;
+    expect(connection.serverVersion).toBe(box.owner.state.connection.serverVersion);
+    expect(engineUpdate).toBeUndefined();
+  });
+
   it("#5462: a machine kept without a key has one once it is connected, though its engine says nothing more", async () => {
     const box = await studio();
     const entry = {
