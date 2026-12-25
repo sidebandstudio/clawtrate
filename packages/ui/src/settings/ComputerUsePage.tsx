@@ -37,8 +37,11 @@ import { allowedOn, availableMac, availableScreen, machineName } from "../format
 import { ALLOWED_LABEL } from "../bots/rule-words.ts";
 import { DOCS_URL } from "../help-prompt.ts";
 import {
+  BotIcon,
   CheckIcon,
   CloseIcon,
+  GearIcon,
+  HelpIcon,
   LockIcon,
   PointerIcon,
   ScreenIcon,
@@ -49,6 +52,7 @@ import { railTaskTitle } from "../rail-task-title.ts";
 import { CoveredBot } from "../settings-close.ts";
 import { botListStamp, screenStamp, shownStamp } from "../stamp.ts";
 import mark from "../assets/logo-mark.png";
+import { InfoSheet } from "./InfoSheet.tsx";
 import {
   RowState,
   SettingsCard,
@@ -109,6 +113,24 @@ export const computerUseWords = {
   lead: (mac: string, mayChange: boolean) =>
     `A bot asks before it uses ${mac}, unless ${mayChange ? "you turn it on here" : "it’s on below"}. You stay in control of each session.`,
   guide: "How it works",
+  permissionsGuide: "How Mac permissions work",
+  section: "Computer use",
+  // What "How it works" says, a step each.
+  steps: [
+    [
+      "1. Choose what a bot may do",
+      "Let it only see the screen, or use the pointer and keyboard too.",
+    ],
+    [
+      "2. Set up the Mac",
+      "Screen Recording lets a bot see the screen. Accessibility lets it click and type.",
+    ],
+    [
+      "3. Approve a task",
+      "A bot asks before each session, unless you let it go ahead. You can watch, take control or stop.",
+    ],
+  ],
+  readGuide: "Read the guide",
   bots: (mac: string) => `Bots on ${mac}`,
   noBots: "No bots yet.",
   // Every bot works on another computer.
@@ -195,11 +217,11 @@ function MacPicture() {
  * Whether macOS has given each permission, read when the page opens and again each time the window
  * comes back, as it does from System Settings. Null until a read answers, and where none is made.
  * An answer that comes after a newer read, or once the page is gone, is dropped, and none is kept
- * past the Mac it was read on. A read that fails says nothing of either.
+ * past the Mac it was read on. "failed": the last read did, so nothing is known of either.
  */
-export function useMacPermissions(reads: boolean): MacPermissions | null {
+export function useMacPermissions(reads: boolean): MacPermissions | "failed" | null {
   const permissions = useBridge().macPermissions;
-  const [read, setRead] = useState<MacPermissions | null>(null);
+  const [read, setRead] = useState<MacPermissions | "failed" | null>(null);
   useEffect(() => {
     if (!reads || !permissions) return;
     let newest = 0;
@@ -208,7 +230,7 @@ export function useMacPermissions(reads: boolean): MacPermissions | null {
       const asked = ++newest;
       permissions.read().then(
         (answer) => open && asked === newest && setRead(answer),
-        () => open && asked === newest && setRead({}),
+        () => open && asked === newest && setRead("failed"),
       );
     };
     look();
@@ -227,12 +249,30 @@ const PERMISSIONS: [MacPermission, string, string, typeof ScreenIcon][] = [
   ["accessibility", W.accessibility, W.accessibilityLine, PointerIcon],
 ];
 
-/** Each permission macOS answered for: a press opens its page in System Settings. */
-function MacPermissionRows({ read }: { read: MacPermissions }) {
+const STEP_ICONS = [BotIcon, GearIcon, PointerIcon];
+
+/**
+ * Each permission: a press opens its page in System Settings. They stand there from the start and say
+ * On or Off once macOS answers, so nothing under them moves. One the app can't tell is said to be so
+ * to a screen reader.
+ */
+function MacPermissionRows({ read, onHelp }: { read: MacPermissions | null; onHelp: () => void }) {
   const permissions = useBridge().macPermissions!;
   return (
     <SettingsGroup
       heading={W.macPermissions}
+      action={
+        <button
+          type="button"
+          className="icon-button cu-help"
+          data-variant="quiet"
+          aria-label={W.permissionsGuide}
+          title={W.permissionsGuide}
+          onClick={onHelp}
+        >
+          <HelpIcon />
+        </button>
+      }
       foot={
         <span className="cu-lock">
           <LockIcon aria-hidden="true" />
@@ -242,7 +282,7 @@ function MacPermissionRows({ read }: { read: MacPermissions }) {
     >
       <SettingsCard testId="computer-use-permissions">
         {PERMISSIONS.map(([key, title, line, Mark]) => {
-          const given = read[key];
+          const given = read?.[key];
           return (
             <SettingsOpenRow
               key={key}
@@ -250,7 +290,9 @@ function MacPermissionRows({ read }: { read: MacPermissions }) {
               title={title}
               line={line}
               value={
-                given === undefined ? undefined : (
+                given === undefined ? (
+                  read && <span className="visually-hidden">{W.unknown(title)}</span>
+                ) : (
                   <RowState tone={given ? "ok" : "off"}>{given ? W.on : W.off}</RowState>
                 )
               }
@@ -703,6 +745,7 @@ export function ComputerUsePage({
   /** Closes Settings and opens a bot's main chat; null where there is no chat to show. */
   openBot?: ((botId: string) => void) | null;
 }) {
+  const bridge = useBridge();
   const state = useClawtrateState();
   const { connection, bots } = state;
   const running = macSession(state);
@@ -710,7 +753,7 @@ export function ComputerUsePage({
   const mac = availableMac(connection);
   const shown = macOf(connection);
   const listed = macBots(bots);
-  const own = onOwnMac(state, useBridge());
+  const own = onOwnMac(state, bridge);
   // Said only once this Mac's engine has given its bots: there are none, or all work elsewhere.
   const none =
     own && listed.length === 0 && botListStamp(connection, state.discovery) !== null
@@ -731,15 +774,21 @@ export function ComputerUsePage({
       : listed.some((bot) => availableScreen(connection, bot) !== undefined);
   // macOS's answers are this Mac's: only its owner, on its own engine, sees them.
   const reads = connection.scopes.includes("owner") && !added;
-  const read = useMacPermissions(reads);
+  const told = useMacPermissions(reads);
+  const failed = told === "failed";
+  const read = failed ? {} : told;
   const answered =
     read !== null && (read.recording !== undefined || read.accessibility !== undefined);
+  const asking = reads && read === null && bridge.macPermissions !== undefined;
+  // One answer that says nothing is a Mac no bot can use: the rows go. A read that failed keeps them.
+  const rows = answered || asking || failed;
   const offer = answered ? macOffer(read) : null;
   // The setup card belongs to the computer it was opened on: it closes once another is in use.
   const [settingUp, setSettingUp] = useState<string | null>(null);
   if (settingUp !== null && (settingUp !== connection.gatewayId || !reads)) setSettingUp(null);
   // The button that opened it goes once both permissions are on: the keyboard then lands beside it.
-  const guide = useRef<HTMLAnchorElement>(null);
+  const guide = useRef<HTMLButtonElement>(null);
+  const [explaining, setExplaining] = useState(false);
   return (
     <div className="cu-page" data-testid="computer-use">
       <SettingsPage>
@@ -749,37 +798,47 @@ export function ComputerUsePage({
               <MacPicture />
               <div className="cu-hero-words">
                 <h4 id="cu-hero-head">{offer ? offer.title : W.head(shown)}</h4>
-                <p>{offer ? W.setUpLine : W.lead(shown, mac !== undefined)}</p>
-                {/* The guide stays the same link in both, so the keyboard can land on it. */}
+                <p data-reads={rows ? "" : undefined}>
+                  {offer ? W.setUpLine : W.lead(shown, mac !== undefined)}
+                </p>
+                {/* The same button in both, so the keyboard can land on it. */}
                 <div className="cu-hero-actions" data-offer={offer ? "" : undefined}>
                   {offer && (
                     <button
                       type="button"
                       className="button"
                       data-variant="primary"
-                      data-size="sm"
                       data-testid="computer-use-set-up"
                       onClick={() => setSettingUp(connection.gatewayId)}
                     >
                       {offer.button}
                     </button>
                   )}
-                  <a
+                  <button
                     ref={guide}
+                    type="button"
                     className="button cu-guide"
                     data-variant="quiet"
                     data-size="sm"
-                    href={COMPUTER_USE_GUIDE}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    onClick={() => setExplaining(true)}
                   >
                     {W.guide}
-                  </a>
+                  </button>
                 </div>
               </div>
             </div>
           </section>
         </div>
+        {rows ? (
+          <MacPermissionRows read={read} onHelp={() => setExplaining(true)} />
+        ) : (
+          <div className="sp-group">
+            <p className="sp-group-foot cu-lock">
+              <LockIcon aria-hidden="true" />
+              <span>{W.permissions(shown)}</span>
+            </p>
+          </div>
+        )}
         {listed.length > 0 && (
           <SettingsGroup heading={W.bots(shown)} foot={foot.join(" ")}>
             <SettingsCard>
@@ -793,16 +852,6 @@ export function ComputerUsePage({
           <SettingsGroup heading={W.bots(shown)}>
             <p className="sp-group-foot">{none.line}</p>
           </SettingsGroup>
-        )}
-        {answered ? (
-          <MacPermissionRows read={read} />
-        ) : (
-          <div className="sp-group">
-            <p className="sp-group-foot cu-lock">
-              <LockIcon aria-hidden="true" />
-              <span>{W.permissions(shown)}</span>
-            </p>
-          </div>
         )}
         <SettingsGroup heading={W.session} headingRef={session}>
           <SettingsCard>
@@ -824,6 +873,25 @@ export function ComputerUsePage({
           </SettingsCard>
         </SettingsGroup>
       </SettingsPage>
+      {explaining && (
+        <InfoSheet
+          title={W.section}
+          testId="computer-use-guide"
+          onClose={() => setExplaining(false)}
+        >
+          <SettingsCard>
+            {W.steps.map(([title, line], at) => {
+              const Mark = STEP_ICONS[at]!;
+              return <SettingsRow key={title} icon={<Mark />} title={title} line={line} />;
+            })}
+          </SettingsCard>
+          <p className="cu-read-guide">
+            <a href={COMPUTER_USE_GUIDE} target="_blank" rel="noopener noreferrer">
+              {W.readGuide}
+            </a>
+          </p>
+        </InfoSheet>
+      )}
       {settingUp !== null && (
         <SetUpMac
           bots={listed}

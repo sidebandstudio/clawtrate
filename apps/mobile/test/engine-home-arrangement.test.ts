@@ -444,6 +444,76 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
     expect(one(drawn, "order-handle-otto").props.accessibilityValue.text).toBe("2 of 2");
   });
 
+  /** Edit order open over Otto, Pip and Fern, each row laid out 60 points tall. */
+  async function editThree() {
+    const chat = await engineWithBots();
+    await bot(chat.me, "Fern", "Waters the plants.");
+    const drawn = await home(chat);
+    await settle(() => where(drawn).rows.length === 3);
+    expect(where(drawn).rows).toEqual(["fern", "otto", "pip"]);
+    await editOrder(drawn);
+    for (const [index, id] of draft(drawn).entries()) {
+      const row = one(drawn, `order-handle-${id}`).parent!.parent!;
+      row.props.onLayout({ nativeEvent: { layout: { y: index * 60, height: 60 } } });
+    }
+    return drawn;
+  }
+  /** The editor's bots, top to bottom. */
+  const draft = (drawn: Drawn) =>
+    drawn.renderer.root
+      .findAll(
+        (node) =>
+          typeof node.type === "string" && /^order-handle-/.test(String(node.props.testID ?? "")),
+      )
+      .map((node) => (node.props.testID as string).slice("order-handle-".length));
+  /** A finger on a bot's handle that moves `dy` points and lets go there. */
+  const dragBy = (drawn: Drawn, id: string, dy: number) => {
+    const pan = rowGesture(drawn.renderer, `order-handle-${id}`);
+    pan.onBegin({ absoluteY: 300 });
+    pan.onUpdate({ absoluteY: 300 + dy });
+    pan.onFinalize({ absoluteY: 300 + dy, canceled: false });
+  };
+
+  it("#1753: Edit order moves no bot past either end: Move up on the first and Move down on the last do nothing, and a drag past the top or the foot stops there", async () => {
+    const drawn = await editThree();
+    await adjust(drawn, "fern", "decrement");
+    await adjust(drawn, "pip", "increment");
+    expect(draft(drawn)).toEqual(["fern", "otto", "pip"]);
+    await act(async () => dragBy(drawn, "fern", -600));
+    await act(async () => dragBy(drawn, "pip", 600));
+    expect(draft(drawn)).toEqual(["fern", "otto", "pip"]);
+    await act(async () => dragBy(drawn, "fern", 600));
+    expect(draft(drawn)).toEqual(["otto", "pip", "fern"]);
+    expect(one(drawn, "order-handle-fern").props.accessibilityValue.text).toBe("3 of 3");
+    await press(one(drawn, "order-done"));
+    await settle(() => where(drawn).rows.join() === "otto,pip,fern");
+  });
+
+  it("#1753: a drop that comes before the editor draws the last one moves the bot dragged, never the one now in its old place", async () => {
+    const drawn = await editThree();
+    // Both drops reach the list before it draws again: the second's row still says Fern is first.
+    await act(async () => {
+      dragBy(drawn, "fern", 120);
+      dragBy(drawn, "fern", 120);
+    });
+    expect(draft(drawn)).toEqual(["otto", "pip", "fern"]);
+    await press(one(drawn, "order-done"));
+    await settle(() => where(drawn).rows.join() === "otto,pip,fern");
+  });
+
+  it("#1753: a bot that shows in a group while Edit order is open stops Done, which says Home changed and keeps nothing", async () => {
+    const drawn = await editThree();
+    await act(async () => dragBy(drawn, "fern", 600));
+    // Made elsewhere meanwhile; by name it falls between Fern and Otto.
+    await bot(drawn.chat.me, "Mint", "Grows the herbs.");
+    await settle(() => drawn.chat.me.client.state.bots.length === 4);
+    await press(one(drawn, "order-done"));
+    await settle(() => native.announced.includes(`Couldn't save the order. ${W.changed}`));
+    expect(where(drawn).rows).toEqual(["fern", "mint", "otto", "pip"]);
+    expect(kept(drawn)).toBeNull();
+    askedNothing(drawn);
+  });
+
   it("F-417: Edit order says this device only, and Done keeps the order over a reload", async () => {
     const chat = await engineWithBots();
     const store = settings();

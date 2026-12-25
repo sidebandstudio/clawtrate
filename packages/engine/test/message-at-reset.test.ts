@@ -65,6 +65,11 @@ function engine() {
       record.snapshot(taskId).turns.find((turn) => turn.id === turnId)?.retry,
     messages: ({ taskId }: Stopped) => record.snapshot(taskId).messages,
     turns: ({ taskId }: Stopped) => record.snapshot(taskId).turns,
+    /** What the list says of the chat: its status, and whether its message waits for the reset. */
+    row: ({ taskId }: Stopped) => {
+      const task = record.shell(2000).tasks.find(({ id }) => id === taskId);
+      return task && [task.status, task.waitsForReset];
+    },
     restart: () => {
       record.close();
       record = testRecord(path, { newId: randomUUID });
@@ -280,5 +285,79 @@ describe("#5276: a message sent again when the plan resets", () => {
     const theirs = e.stopped({}, NOOR);
     expect(e.press(theirs).error).toBe("Only your own message is tried again.");
     expect(e.press(theirs, NOOR).error).toBeNull();
+  });
+});
+
+describe("#5612: the list says that a chat's message waits for the reset", () => {
+  const FAILED = ["failed", undefined];
+  const WAITS = ["failed", true];
+  type Engine = ReturnType<typeof engine>;
+  type Chat = ReturnType<Engine["stopped"]>;
+
+  it("#5612: from the press until it goes, also after a restart, and not when used up again", async () => {
+    const e = engine();
+    const [chat, other] = [e.stopped(), e.stopped()];
+    expect(e.row(chat)).toEqual(FAILED);
+    e.press(chat);
+    expect(e.row(chat)).toEqual(WAITS);
+    expect(e.row(other)).toEqual(FAILED);
+    e.restart();
+    expect(e.row(chat)).toEqual(WAITS);
+    await e.fire(chat);
+    expect(e.row(chat)).toEqual(["queued", undefined]);
+    const again = e.messages(chat).at(-1)!;
+    const turnId = e.stops(again.id, 2 * RESET, RESET + 1);
+    expect(e.row(chat)).toEqual(FAILED);
+    e.press({ taskId: chat.taskId, turnId });
+    expect(e.row(chat)).toEqual(WAITS);
+  });
+
+  it("#5612: also while the same turn waits to be tried again", () => {
+    const e = engine();
+    const chat = e.stopped();
+    e.ok("turn.retry.schedule", { turnId: chat.turnId });
+    expect(e.row(chat)).toEqual(WAITS);
+    e.ok("turn.retry", { turnId: chat.turnId }, RESET);
+    expect(e.row(chat)).toEqual(["queued", undefined]);
+    const { retryTurnId } = e.retry(chat)!;
+    e.ok("turn.retry.cancel", { turnId: chat.turnId, retryTurnId: retryTurnId! });
+    expect(e.row(chat)).toEqual(FAILED);
+  });
+
+  it.each<[string, (e: Engine, chat: Chat) => unknown, unknown]>([
+    ["the person cancels it", (e, { turnId }) => e.ok("turn.retry.cancel", { turnId }), FAILED],
+    ["the person stops it", (e, { turnId }) => e.ok("turn.stop", { turnId }), FAILED],
+    [
+      "its bot moves to another plan",
+      (e) => e.ok("bot.update", { botId: "ada", subscription: "claude", agent: "claude" }),
+      FAILED,
+    ],
+    [
+      "the engine wasn't running at the reset",
+      (e, chat) => e.fire(chat, RESET + GRACE + 1),
+      FAILED,
+    ],
+    [
+      "its bot can't run at the reset",
+      (e, chat) => {
+        e.db.prepare("UPDATE bots SET status = 'failed' WHERE id = 'ada'").run();
+        return e.fire(chat);
+      },
+      FAILED,
+    ],
+    [
+      "somebody writes there",
+      (e, { taskId }) => e.ok("message.send", { taskId, text: "Never mind" }),
+      ["queued", undefined],
+    ],
+    ["the chat is archived", (e, { taskId }) => e.ok("task.archive", { taskId }), undefined],
+    ["the chat is deleted", (e, { taskId }) => e.ok("task.delete", { taskId }), undefined],
+  ])("#5612: no more once %s", async (_, change, row) => {
+    const e = engine();
+    const chat = e.stopped();
+    e.press(chat);
+    expect(e.row(chat)).toEqual(WAITS);
+    await change(e, chat);
+    expect(e.row(chat)).toEqual(row);
   });
 });

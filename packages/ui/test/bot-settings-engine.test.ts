@@ -433,6 +433,17 @@ describe("Model and permissions", () => {
     expect(switchOf(on)).toContain('aria-checked="true"');
   });
 
+  it("#5467: says what to update while the bot's program here is too old to ask", () => {
+    const { accounts, ...more } = bound();
+    const old = accounts.map((each) => ({ ...each, programNeeds: "asks" as const }));
+    const line = "Update Codex on this Mac to use Ask before changes.";
+    const drawn = (bot: Bot) => draw(true, "ready", { ...more, accounts: old }, { bot });
+    expect(drawn(BOT)).toContain(line);
+    // What is known is of the program here, not of the one where the bot works.
+    expect(drawn({ ...BOT, worksOn: "m1" })).not.toContain(line);
+    expect(draw(true, "ready", bound())).not.toContain(line);
+  });
+
   it("is disabled for a viewer who can't manage the bot, and shows its state", () => {
     const html = draw(true, "ready", bound(), {
       bot: { ...BOT, permissions: "ask" },

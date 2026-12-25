@@ -631,11 +631,16 @@ it("#3617: everyone sees that the engine is older, and who may update it is aske
     const checks = asked.includes("checkEngineUpdate");
     current = { ...current, engineUpdate: NOW };
     await mount(current, createElement(Update));
-    return { version, older, checks, offered: offers(["Engine update", "Update engine"]) };
+    return {
+      version,
+      older,
+      checks,
+      offered: offers(["Update studio", "Update Clawtrate on studio"]),
+    };
   });
   const may = {
     ...{ version: true, older: true, checks: true },
-    offered: ["Engine update", "Update engine"],
+    offered: ["Update studio", "Update Clawtrate on studio"],
   };
   const told = { ...may, checks: false, offered: [] };
   expect(seen).toEqual({

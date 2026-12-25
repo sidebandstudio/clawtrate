@@ -18,7 +18,8 @@ export type PhoneWifiCommand = Extract<
       | "sharingOff"
       | "engineKeyRenew"
       | "phoneTailscaleCode"
-      | "phoneTailscaleOff";
+      | "phoneTailscaleOff"
+      | "phoneTailscaleLook";
   }
 >;
 
@@ -30,7 +31,8 @@ export const isPhoneWifiCommand = (command: BridgeCommand): command is PhoneWifi
   command.type === "sharingOff" ||
   command.type === "engineKeyRenew" ||
   command.type === "phoneTailscaleCode" ||
-  command.type === "phoneTailscaleOff";
+  command.type === "phoneTailscaleOff" ||
+  command.type === "phoneTailscaleLook";
 
 /** One of them, on `phone`, this computer's own engine's; refused on a host without it. */
 export async function answerPhoneWifiCommand<C extends PhoneWifiCommand>(
@@ -40,7 +42,10 @@ export async function answerPhoneWifiCommand<C extends PhoneWifiCommand>(
 ): Promise<BridgeResultFor<C>> {
   type Answer = BridgeResultFor<C>;
   if (phone === null || !caller()) {
-    const tailscale = command.type === "phoneTailscaleCode" || command.type === "phoneTailscaleOff";
+    const tailscale =
+      command.type === "phoneTailscaleCode" ||
+      command.type === "phoneTailscaleOff" ||
+      command.type === "phoneTailscaleLook";
     return (tailscale ? { kind: "failed", reason: "refused" } : { kind: "failed" }) as Answer;
   }
   switch (command.type) {
@@ -58,6 +63,8 @@ export async function answerPhoneWifiCommand<C extends PhoneWifiCommand>(
       return (await phone.tailscaleCode(command.engineId, caller)) as Answer;
     case "phoneTailscaleOff":
       return (await phone.tailscaleOff(command.engineId, caller)) as Answer;
+    case "phoneTailscaleLook":
+      return (await phone.tailscaleLook(command.engineId, caller)) as Answer;
     default:
       return (await phone.sharingOff(caller)) as Answer;
   }

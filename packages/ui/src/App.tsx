@@ -41,6 +41,7 @@ import type { Machine } from "./setup/MachinesSection.tsx";
 import { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Shell, type OpenBot } from "./Shell.tsx";
 import type { OpenTask } from "./settings/BotTeams.tsx";
+import { DialogsWait, FromSettings } from "./bots/Dialog.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { OpenSettings, returnFocus, settingsReturn } from "./settings-close.ts";
@@ -53,6 +54,7 @@ import { Brand, TitleBar, UpdateAnnouncer, UpdateButton, type WindowMenu } from 
 import { Restarting } from "./Restarting.tsx";
 import { TrustComputer } from "./TrustComputer.tsx";
 import { UnclaimedCover, useMarkCode, useUnclaimed } from "./setup/Unclaimed.tsx";
+import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
 import { watchTypedWords } from "./typed-words.ts";
 import { useUndoShortcut } from "./undo-shortcut.ts";
@@ -379,6 +381,19 @@ export function App({
   };
   // Get help (#1649) opens over either screen, from a failure's own button or the gateway menu.
   const [helpOpen, setHelpOpen] = useState(false);
+  // Add a computer over SSH, from a setup code's sheet: the one open under it, or one of its own,
+  // kept with the opening of Settings it stands over, if any.
+  const [addingOverSsh, setAddingOverSsh] = useState<{ over: number | null } | null>(null);
+  const settingsShown = settingsOpen ? settingsOpened : null;
+  const addOverSsh = useCallback(() => {
+    // Open under the code's sheet: the first run's own waits closed while Settings is shown.
+    const under = document.querySelector(
+      '[data-testid="add-machine"][open], [data-testid="machine-run"][open]',
+    );
+    if (!under) return setAddingOverSsh({ over: settingsShown });
+    // After the closed sheet has given the keyboard back to what opened it (`Dialog`).
+    requestAnimationFrame(() => under.querySelector<HTMLElement>("[data-b-focus]")?.focus());
+  }, [settingsShown]);
   // The bot's failure it was opened from, when it was; the panel checks that bot too.
   const [helpSubject, setHelpSubject] = useState<HelpSubject | undefined>(undefined);
   const openHelp = useCallback((subject?: HelpSubject) => {
@@ -408,10 +423,9 @@ export function App({
       onWatch={screen === "shell" ? watch : null}
     />
   );
+  const here = state.connection.otherComputer?.here ?? state.connection.computer ?? "this computer";
   return (
-    <OtherComputerSheetProvider
-      here={state.connection.otherComputer?.here ?? state.connection.computer ?? "this computer"}
-    >
+    <OtherComputerSheetProvider here={here} onSsh={addOverSsh} settingsOpen={settingsOpen}>
       <WaitPressProvider>
         <TrustComputer connection={state.connection} />
         <TailscaleCheckProvider connection={state.connection}>
@@ -449,6 +463,21 @@ export function App({
                       onClose={() => setHelpOpen(false)}
                       onOpenTask={drawn === "shell" ? openTask : undefined}
                     />
+                  )}
+                  {addingOverSsh && (
+                    // Settings opened since shows, and this one is back as it was once that closes.
+                    <DialogsWait.Provider
+                      value={settingsShown !== null && settingsShown !== addingOverSsh.over}
+                    >
+                      <FromSettings.Provider value={addingOverSsh.over !== null}>
+                        <WhereBotsLive
+                          here={here}
+                          run={state.connection.machine?.run ?? null}
+                          adding
+                          onClose={() => setAddingOverSsh(null)}
+                        />
+                      </FromSettings.Provider>
+                    </DialogsWait.Provider>
                   )}
                   {drawn !== "shell" && settings}
                   {drawn === "shell" ? (

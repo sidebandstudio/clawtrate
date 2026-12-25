@@ -32,8 +32,8 @@
   - region "Let bots use this Mac":
     - heading "Let bots use this Mac" [level=4]
     - paragraph: A bot asks before it uses this Mac, unless you turn it on here. You stay in control of each session.
-    - link "How it works":
-      - /url: https://clawtrate.dev/docs/#watch-a-bot-s-computer
+    - button "How it works"
+  - paragraph: The first time a bot needs Screen Recording or Accessibility, its task offers to open System Settings on this Mac. Only you can approve a macOS permission.
   - group "Bots on this Mac":
     - heading "Bots on this Mac" [level=4]
     - text: main Ask every time
@@ -66,7 +66,6 @@
       - radio "View and control" [checked]
       - radio "View only"
     - switch "Quartermaster of the Family Calendar and Errands"
-  - paragraph: The first time a bot needs Screen Recording or Accessibility, its task offers to open System Settings on this Mac. Only you can approve a macOS permission.
   - group "During a session":
     - heading "During a session" [level=4]
     - text: Otto is using this Mac Rotate the logs on every machine in the rack before the disks fill up again

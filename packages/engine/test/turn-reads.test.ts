@@ -1076,9 +1076,10 @@ it("#4187: with no team and nothing from Slack or Discord, a call made after its
   const mine = await e.mine();
   e.commit("task.rename", { taskId: e.wrote(OWNERS), title: "Ferry times" }, OWNERS);
   e.end(mine.turnId);
-  expect(await mine.calendar()).toMatchObject(OK);
   expect((await mine.tasks()).text).toContain("Ferry times");
+  // First, as what is read of an account stays out of the profile (#5570).
   expect(await mine.remember("personal")).toMatchObject(OK);
+  expect(await mine.calendar()).toMatchObject(OK);
   expect(e.files("Sails on Sundays")).toEqual([join("profile", "USER.md")]);
 });
 

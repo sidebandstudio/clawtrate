@@ -1493,6 +1493,23 @@ function listed(words: string[]): string {
 }
 
 /**
+ * The notice of a Stop of `run` that didn't go through (#1313), or null. Its id is that one
+ * refusal's, by when it came: once it is dismissed, the next one is said, also in the same words.
+ */
+export function stopNotice(run: Run, bot: string) {
+  if (!run.stopError) return null;
+  return {
+    id: `${run.id}:${run.stopErrorAt ?? ""}:${run.stopError}`,
+    ...(run.stopUnconfirmed
+      ? {
+          title: `${bot} may still be working.`,
+          reason: "Clawtrate couldn't confirm that it stopped.",
+        }
+      : { title: `Couldn't stop ${bot}.`, reason: run.stopError }),
+  };
+}
+
+/**
  * The lines under a stop's note: every helper run and bot run the gateway reported stopped with
  * the run, each recipient whose stop it refused or did not answer, and each message whose delivery
  * is not known (F-298). No process is named: the gateway does not say which run started one.
@@ -1627,6 +1644,10 @@ export function shortReason(details: string | null): string | null {
 const saysWhatToDo = (run: Run): boolean =>
   run.error?.kind === "other" && run.error.detail !== undefined;
 
+/** Why a usage-limited run stopped, where no used-up card says it: its free models, for now. */
+export const usageLimitReason = ({ free, resetsAt, message }: NonNullable<Run["error"]>): string =>
+  free && resetsAt === undefined ? message : RUNS_ON_WORDS.turnUsageLimit;
+
 /** The summary a failed turn shows on both clients. The gateway's or program's words are in Details. */
 function failedTurnReason(run: Run, reason: string, connection?: EngineConnection): string {
   const engine = connection?.engine === true;
@@ -1638,7 +1659,7 @@ function failedTurnReason(run: Run, reason: string, connection?: EngineConnectio
       case "process-ended":
         return "The agent program stopped before the turn finished.";
       case "usage-limit":
-        return RUNS_ON_WORDS.turnUsageLimit;
+        return usageLimitReason(run.error);
       case "not-found":
         return `The agent program isn't on ${machineName(connection)}.`;
       case "not-signed-in":

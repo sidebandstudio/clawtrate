@@ -175,6 +175,11 @@ import { RUNS_ON_WORDS } from "../../../packages/ui/src/bots/runs-on-words.ts";
 import { WORKS_ON_WORDS } from "../../../packages/ui/src/bots/works-on-words.ts";
 import { DECIDES_WORDS } from "../../../packages/ui/src/bots/decides-itself.ts";
 import { ASK_FIRST_LABEL } from "../../../packages/ui/src/bots/words.ts";
+import {
+  DEVICE_LINE,
+  DEVICE_START,
+  SIGN_IN_ACCOUNTS,
+} from "../../../packages/ui/src/setup/first-run-words.ts";
 import { EngineProxy } from "./engine-proxy.ts";
 import {
   ENGINE_CHANGER,
@@ -183,6 +188,8 @@ import {
   ENGINE_NEWEST,
   serveBehindEngine,
   serveJoinEngine,
+  serveKiroEngine,
+  KIRO_SIGN_IN,
   serveMachineEngine,
   JOIN_COMMAND,
   ENGINE_MACHINE,
@@ -246,6 +253,7 @@ import {
   engineIdOf,
   engineRemoveBots,
   engineRemoveSubscription,
+  engineSettled,
   engineRequests,
   engineSend,
   engineSendFiles,
@@ -2172,6 +2180,8 @@ describe("the iOS app", () => {
       // A skipped run opens no task: its row is not a button, and its id sits on its inner line.
       const skipped = { text: `.*${lit(", Skipped: Its last run has not finished.")}` };
       await steps("engine-routine-run-again", [
+        // The engine holds the run's turn: the page says so, with the routine still paused.
+        scrollTo({ text: lit("Running once. It stays paused.") }, "UP"),
         scrollTo(run, "UP"),
         tap(run),
         scrollTo(skipped, "DOWN", 120_000),
@@ -4252,6 +4262,52 @@ describe("the iOS app", () => {
   );
 
   it(
+    "#5625: on the engine: on iPhone, a Stop no answer came to says the bot may still be working, and Try again stops that run",
+    { tags: ["engine"] },
+    async () => {
+      const { engine, link, launchThrough } = await cuttableEngine();
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Otto"]));
+      const [otto] = await engineBots(url, credential, ["Otto"]);
+      const key = await engineWorking(url, credential, otto!);
+      onTestFinished(() => link.release());
+      launchThrough();
+      await steps("stop-unconfirmed-open", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${otto}` }),
+        ...openBotTasks(otto!),
+        waitFor({ id: `task-${lit(key)}` }, 30_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "stop", text: "Stop Otto" }, 60_000),
+      ]);
+      // The Stop never reaches the engine: it is lost with its connection, sent once more on the
+      // next one and lost again, and then the app has had no answer to it.
+      link.holdFrom("turn.stop");
+      await steps("stop-unconfirmed-press", [tap({ id: "stop" })]);
+      for (const time of ["first", "again"] as const) {
+        await until(`the Stop held, ${time}`, async () => link.holding, 60_000);
+        await link.cut();
+        link.release();
+        if (time === "first") link.holdFrom("turn.stop");
+        await link.restore();
+      }
+      await steps("stop-unconfirmed", [
+        waitFor({ text: `.*${lit("Otto may still be working.")}.*` }, 120_000),
+        see({ text: `.*${lit("Clawtrate couldn't confirm that it stopped.")}.*` }),
+        see({ id: "stop-notice-retry" }),
+        see({ id: "stop", text: "Stop Otto" }),
+      ]);
+      await shoot(`stop-unconfirmed-${phonePosture}`);
+      await steps("stop-unconfirmed-again", [
+        tap({ id: "stop-notice-retry" }),
+        waitFor({ text: "Stopped.*Completed actions are not undone\\." }, 120_000),
+        notSee({ id: "stop-notice" }),
+        notSee({ id: "stop" }),
+      ]);
+    },
+  );
+
+  it(
     "on the engine: F-011: on iPhone, the system asks for notifications at the first message sent, not at launch, and a second message asks nothing",
     { tags: ["engine"] },
     async () => {
@@ -5142,6 +5198,61 @@ describe("the iOS app", () => {
     },
   );
 
+  it(
+    "on the engine: #5574: on iPhone, the Settled list ends with Show 3 more, which puts the three oldest under the newest 50 and leaves the list where it is",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Otto"]));
+      const [otto] = await engineBots(url, credential, ["Otto"]);
+      const keys = await engineSettled(url, credential, otto!, 53);
+      const older = { id: "archived-older" };
+      const row = (n: number) => ({ id: `archived-task-${keys[n]}` });
+      launch({ fresh: true, engine: true });
+      await picturedSteps("engine-settled-older", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${otto}` }),
+        ...openBotTasks(otto!),
+        scrollTo({ id: "archived-toggle" }, "DOWN"),
+        tap({ id: "archived-toggle" }),
+        waitFor(row(0), 20_000),
+        scrollTo({ ...older, text: "Show 3 more" }, "DOWN", 60_000),
+        see(row(49)),
+        notSee({ text: "Showing the 50 most recent." }),
+        still,
+        capture("engine-settled-older"),
+        tap(older),
+        waitFor(row(50), 20_000),
+        // The rows that were there stay where they were.
+        see(row(49)),
+        waitGone(older, 20_000),
+        scrollTo(row(52), "DOWN"),
+        still,
+        capture("engine-settled-older-added"),
+      ]);
+      // At the largest text size the row still ends the list, whole.
+      try {
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ engine: true });
+        await steps("engine-settled-older-ax5", [
+          waitFor({ id: "home" }, 120_000),
+          homeRow({ id: `bot-${otto}` }),
+          ...openBotTasks(otto!),
+          scrollTo({ id: "archived-toggle" }, "DOWN", 120_000),
+          tap({ id: "archived-toggle" }),
+          waitFor(row(0), 20_000),
+          scrollTo({ ...older, text: "Show 3 more" }, "DOWN", 180_000),
+          still,
+        ]);
+        await shoot("engine-settled-older-ax5");
+      } finally {
+        await reset(() => textSize("large"));
+      }
+    },
+  );
+
   // The menu's Settle row, read with the note under it.
   const SETTLE_ROW = "Settle, .*";
 
@@ -5571,10 +5682,19 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: on iPhone at the largest text size, a bot's name and a task's title stay whole, and the time moves to a line of its own",
+    "on the engine: on iPhone at the largest text size, a bot's name and a task's title stay whole, and the time moves to a line of its own, also in the Settled list and the bot's profile",
     { tags: ["engine"] },
     async () => {
-      const { otto, disk } = await engineGarden();
+      const { engine, otto, disk } = await engineGarden();
+      const { made } = await engineCommand(engine.url, engine.credential, "task.create", {
+        botId: otto,
+        title: "Old check 5",
+      });
+      const settled = (made as string[])[0]!;
+      await engineCommand(engine.url, engine.credential, "task.archive", {
+        taskId: settled,
+        stop: false,
+      });
       launch({ fresh: true, engine: true });
       await steps("engine-largest-start", [
         waitFor({ id: "home" }, 120_000),
@@ -5630,7 +5750,49 @@ describe("the iOS app", () => {
         }
         expect(checked).toBeGreaterThanOrEqual(2);
         await shoot("engine-bot-tasks-largest");
-        await steps("engine-normal-size", [...backToBots(), waitFor({ id: "home" }, 20_000)]);
+        const row = `archived-task-${settled}`;
+        const title = `archived-title-${settled}`;
+        const time = `archived-time-${settled}`;
+        await steps("engine-largest-settled", [
+          scrollTo({ id: "archived-toggle" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+          tap({ id: "archived-toggle" }),
+          scrollTo({ id: time }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+          still,
+        ]);
+        // Taken before the row is checked, so the same check on main draws the old row.
+        await shoot("engine-settled-largest");
+        const at = await waitForLayout("the Settled row at the largest size", (boxes) =>
+          boxes.has(row) && boxes.has(title) && boxes.has(time) ? boxes : null,
+        );
+        const [rowBox, titleBox, timeBox] = [row, title, time].map((id) => at.get(id)![0]!);
+        // The title reaches the row's end, with nothing beside it, and the time starts under it.
+        expect(titleBox!.x2).toBeGreaterThanOrEqual(rowBox!.x2 - SIZE_TOKENS["space-3"] - 1);
+        expect(timeBox!.y1).toBeGreaterThanOrEqual(titleBox!.y2 - 1);
+        expect(Math.abs(timeBox!.x1 - titleBox!.x1)).toBeLessThanOrEqual(1);
+        const profileTitle = `profile-title-${disk}`;
+        const profileTime = `profile-time-${disk}`;
+        await steps("engine-largest-profile", [
+          scrollTo({ id: "bot-name" }, "UP", LARGEST_TEXT_SCROLL_MS),
+          tap({ id: "bot-name" }),
+          waitFor({ id: "bot-profile" }, 20_000),
+          scrollTo({ id: profileTime }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+          still,
+        ]);
+        await shoot("engine-profile-tasks-largest");
+        const profile = await waitForLayout("the profile's task row at the largest size", (boxes) =>
+          boxes.has(profileTitle) && boxes.has(profileTime) ? boxes : null,
+        );
+        const [profileTitleBox, profileTimeBox] = [profileTitle, profileTime].map(
+          (id) => profile.get(id)![0]!,
+        );
+        expect(profileTimeBox!.y1).toBeGreaterThanOrEqual(profileTitleBox!.y2 - 1);
+        expect(Math.abs(profileTimeBox!.x1 - profileTitleBox!.x1)).toBeLessThanOrEqual(1);
+        await steps("engine-normal-size", [
+          navBack(),
+          waitFor({ id: `bot-tasks-${otto}` }, 20_000),
+          ...backToBots(),
+          waitFor({ id: "home" }, 20_000),
+        ]);
       } finally {
         // Whatever happened, the checks after this one see the usual size.
         await reset(() => textSize("large"));
@@ -6719,6 +6881,75 @@ describe("the iOS app", () => {
   );
 
   it(
+    "#1753: on the engine: on iPhone at the largest text size, Edit order keeps each bot's handle on screen, a drag on a handle moves its bot up, and Done keeps that order on Home",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const names = ["Agrimony", "Alkanet"];
+      onTestFinished(() => engineRemoveBots(url, credential, names));
+      const ids = await engineBots(url, credential, names);
+      const form = process.env.CLAWTRATE_IOS_FORM === "duo" ? "duo-folded" : "iphone";
+      /** The boxes of two ids once the first is above the second. */
+      const inOrder = (what: string, top: string, below: string) =>
+        waitForLayout(
+          what,
+          (at) => {
+            const [a, b] = [at.get(top)?.[0], at.get(below)?.[0]];
+            return a && b && a.y2 <= b.y1 ? { top: a, below: b } : null;
+          },
+          { describe: (at) => whereAre(at, top, below) },
+        );
+      const middle = ({ x1, y1, x2, y2 }: { x1: number; y1: number; x2: number; y2: number }) =>
+        `${Math.round((x1 + x2) / 2)}, ${Math.round((y1 + y2) / 2)}`;
+      const handle = (id: string) => `order-handle-${id}`;
+      try {
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ fresh: true, engine: true });
+        await steps("1753-open", [
+          waitFor({ id: "home" }, 120_000),
+          ...ids.map((id) => homeRow({ id: `bot-${id}` }, LARGEST_TEXT_SCROLL_MS)),
+          scrollTo({ id: "home-sort" }, "UP", LARGEST_TEXT_SCROLL_MS),
+          tap({ id: "home-sort" }),
+          waitFor("Edit order", 20_000),
+          tap("Edit order"),
+          ...ids.map((id) => waitFor({ id: handle(id) }, 20_000)),
+          still,
+        ]);
+        // The editor opens in Home's order: whichever bot it shows second is dragged above the other.
+        const shown = await layout();
+        const [upper, lower] = [...ids].sort(
+          (a, b) => shown.get(handle(a))![0]!.y1 - shown.get(handle(b))![0]!.y1,
+        ) as [string, string];
+        const before = await inOrder("Edit order's handles", handle(upper), handle(lower));
+        const editor = shown.get("order-editor")![0]!;
+        for (const box of [before.top, before.below]) {
+          expect(box.x1).toBeGreaterThanOrEqual(editor.x1);
+          expect(box.x2).toBeLessThanOrEqual(editor.x2);
+          expect(box.x2 - box.x1).toBeGreaterThanOrEqual(TOUCH.roundButton - 1);
+        }
+        await shoot(`1753-order-ax5-${form}`);
+        await steps("1753-drag", [
+          { swipe: { start: middle(before.below), end: middle(before.top), duration: 650 } },
+          still,
+        ]);
+        await inOrder("the handles after the drag", handle(lower), handle(upper));
+        await shoot(`1753-order-dragged-ax5-${form}`);
+        await steps("1753-done", [
+          tap({ id: "order-done" }),
+          waitGone({ id: "order-editor" }, 20_000),
+          homeRow({ id: `bot-${upper}` }, LARGEST_TEXT_SCROLL_MS),
+        ]);
+        await inOrder("Home's rows after Done", `bot-${lower}`, `bot-${upper}`);
+        await shoot(`1753-home-after-ax5-${form}`);
+      } finally {
+        await reset(() => textSize("large"));
+      }
+    },
+  );
+
+  it(
     "on the engine: F-048 F-049 F-265: on iPhone, a held bot's Duplicate… keeps a refused name with its reason and opens the copy, Share… opens the share sheet with the bot's file, and New bot's Import a bot file… opens the import sheet",
     { tags: ["engine"] },
     async () => {
@@ -7633,6 +7864,76 @@ describe("the iOS app", () => {
   );
 
   it(
+    "#1985: on the engine: on iPhone at the largest text size, a one-word bot name and task title longer than a line take one line on Home's rows, Recent and Tasks, never breaking inside the word",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // The accessible names hold whole words, wherever the lines broke. A word longer than its
+      // line is where a break inside a word shows: broken only at a space, the word is one line
+      // ending in "…"; broken inside it, the word takes two lines or more.
+      const WORD_BOT = "Mediaboxbackupsandcertificates";
+      const WORD_TITLE = "Mediaboxbackupdrivefillinguptoo";
+      onTestFinished(() => engineRemoveBots(url, credential, [WORD_BOT, "Jo"]));
+      // Short names in the same places, one line at any size: the controls.
+      const [word, jo] = await engineBots(url, credential, [WORD_BOT, "Jo"]);
+      // Made one after another, so Recent lists them newest first: long, short, Jo's.
+      const joLog = await engineNewTask(url, credential, jo!, "Log");
+      const short = await engineNewTask(url, credential, word!, "Log");
+      const long = await engineNewTask(url, credential, word!, WORD_TITLE);
+      /** Each element's height, and that its accessible name starts with the whole words. */
+      const heightOf = async (id: string, whole: string) => {
+        const view = (await layout()).get(id)?.[0];
+        expect(view?.text.startsWith(whole)).toBe(true);
+        return view!.y2 - view!.y1;
+      };
+      const recent = (key: string) => ({ id: `recent-${lit(key)}` });
+      launch({ fresh: true, engine: true });
+      try {
+        await steps("1985-word-home", [waitFor({ id: "home" }, 120_000), waitFor(recent(joLog))]);
+        await shoot("1985-word-home");
+        textSize("accessibility-extra-extra-extra-large");
+        // Recent's rows differ only in their title or their bot's name.
+        await steps("1985-word-recent-long", [
+          scrollTo(recent(long), "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        await shoot("1985-word-recent-largest");
+        const longRow = await heightOf(`recent-${long}`, `${WORD_TITLE}, ${WORD_BOT}, `);
+        await steps("1985-word-recent-short", [
+          scrollTo(recent(short), "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        const shortRow = await heightOf(`recent-${short}`, `Log, ${WORD_BOT}, `);
+        await steps("1985-word-recent-jo", [
+          scrollTo(recent(joLog), "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        const joRow = await heightOf(`recent-${joLog}`, "Log, Jo, ");
+        await steps("1985-word-home-largest", [homeRow({ id: `bot-name-${word}` })]);
+        const name = await heightOf(`bot-name-${word}`, WORD_BOT);
+        await shoot("1985-word-home-largest");
+        await steps("1985-word-home-control", [homeRow({ id: `bot-name-${jo}` })]);
+        const line = await heightOf(`bot-name-${jo}`, "Jo");
+        expect(name).toBeLessThan(1.5 * line);
+        expect(Math.abs(longRow - shortRow), "Recent's title").toBeLessThan(0.5 * line);
+        expect(Math.abs(shortRow - joRow), "Recent's bot name").toBeLessThan(0.5 * line);
+        await steps("1985-word-tasks", [
+          scrollTo({ id: `bot-${word}` }, "UP", LARGEST_TEXT_SCROLL_MS),
+          ...openBotTasks(word!),
+          scrollTo({ id: `task-title-${lit(long)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        const title = await heightOf(`task-title-${long}`, WORD_TITLE);
+        await shoot("1985-word-tasks-largest");
+        await steps("1985-word-tasks-control", [
+          scrollTo({ id: `task-title-${lit(short)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        expect(title).toBeLessThan(1.5 * (await heightOf(`task-title-${short}`, "Log")));
+      } finally {
+        await reset(() => textSize("large"));
+      }
+    },
+  );
+
+  it(
     "on the engine: hidden controls: a task has no Computer row, Settings no Home and chats, Usage only the limits, and the composer no skill to attach; a held message still offers Reply",
     { tags: ["engine"] },
     async () => {
@@ -8242,16 +8543,33 @@ describe("the iOS app", () => {
         // The foot keeps to its share of the sheet, and the accounts scroll into reach above it.
         const picking = await atRest("the accounts", ["new-bot", "new-bot-foot"]);
         const [foot] = picking.get("new-bot-foot")!;
-        expect(foot!.y2 - foot!.y1).toBeLessThanOrEqual(picking.get("new-bot")![0]!.y2 * 0.36);
-        const codex = { id: "new-bot-account", text: ".*Codex.*" };
+        const [sheet] = picking.get("new-bot")!;
+        expect(foot!.y2 - foot!.y1).toBeLessThanOrEqual((sheet!.y2 - sheet!.y1) * 0.36);
+        // At the list's end the last account shows whole between the header and the foot, and the
+        // list has room for each account. Maestro counts a row behind the foot as in view, so the
+        // list is swiped to its end instead of scrolled to a row.
+        await steps("engine-new-bot-account-end-ax5", [
+          {
+            repeat: {
+              times: 6,
+              commands: [{ swipe: { start: "50%,50%", end: "50%,15%", duration: 400 } }],
+            },
+          },
+          still,
+        ]);
+        const end = await atRest("the accounts' end", ["new-bot-body", "new-bot-account"]);
+        const [list] = end.get("new-bot-body")!;
+        const rows = end.get("new-bot-account")!;
+        const last = rows.at(-1)!;
+        expect(last.y1).toBeGreaterThanOrEqual(list!.y1);
+        expect(last.y2).toBeLessThanOrEqual(list!.y2);
+        // The last account can be the shortest: its title fits one line with no check mark beside it.
+        for (const row of rows)
+          expect(row.y2 - row.y1, row.text).toBeLessThanOrEqual(list!.y2 - list!.y1);
         await steps("engine-new-bot-account-chosen-ax5", [
-          scrollTo(codex, "DOWN", LARGEST_TEXT_SCROLL_MS),
-          tap(codex),
+          tap({ id: "new-bot-account", text: lit(last.text) }),
         ]);
         await shoot("engine-new-bot-account-chosen-ax5", "dark");
-        const chosen = await atRest("Codex chosen", ["new-bot-account", "new-bot-foot"]);
-        const [row] = chosen.get("new-bot-account")!.filter((box) => /Codex/.test(box.text));
-        expect(row!.y2).toBeLessThanOrEqual(chosen.get("new-bot-foot")![0]!.y1);
         await steps("engine-new-bot-ax5-close", [
           tap({ id: "new-bot-back" }),
           tap({ id: "new-bot-close" }),
@@ -8301,7 +8619,7 @@ describe("the iOS app", () => {
         const composer = await layout();
         const [plus] = composer.get("attach")!;
         const [line] = composer.get("composer-field")!;
-        expect(Math.abs((plus!.y1 + plus!.y2) / 2 - (line!.y1 + line!.y2) / 2)).toBeLessThan(8);
+        expect(Math.abs((plus!.y1 + plus!.y2) / 2 - (line!.y1 + line!.y2) / 2)).toBeLessThan(2);
       } finally {
         await reset(
           () => textSize("large"),
@@ -8477,6 +8795,59 @@ describe("the iOS app", () => {
         waitFor({ id: "composer-field" }, 60_000),
       ]);
       await shoot("engine-providers-bot", "dark");
+    },
+  );
+
+  it(
+    "on the engine: #5615: on iPhone, a signed-out Kiro in Settings › Subscriptions has Sign in, which asks how the person signs in, shows the code for Amazon's page, and the row turns Signed in once Kiro is",
+    { tags: ["engine"] },
+    async () => {
+      const shared = env.engine;
+      if (!shared) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      // An engine of this check's own with Kiro on its computer, signed out: the shared one has
+      // Codex alone.
+      const kiro = await serveKiroEngine();
+      onTestFinished(() => kiro.close());
+      await engineBots(kiro.url, kiro.credential, ["Pip"]);
+      simctlOnce(["ui", env.device, "appearance", "light"]);
+      process.env.CLAWTRATE_IOS_ENGINE = kiro.url;
+      process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL = kiro.credential;
+      try {
+        launch({ fresh: true, engine: true });
+      } finally {
+        process.env.CLAWTRATE_IOS_ENGINE = shared.url;
+        process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL = shared.credential;
+      }
+      const start = { id: "providers-sign-in-start-kiro", text: "Sign in" };
+      const question = { text: lit("How do you sign in to Kiro?") };
+      await picturedSteps("engine-kiro-sign-in", [
+        waitFor({ id: "home" }, 120_000),
+        ...openSettings,
+        scrollTo({ id: "providers-open" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "providers-open" }),
+        waitFor({ id: "providers" }, 20_000),
+        scrollTo(start, "DOWN", 30_000),
+        see({ text: lit(DEVICE_START.kiro!) }),
+        notSee({ id: "providers-copy-kiro" }),
+        tap(start),
+        waitFor(question, 20_000),
+        ...Object.values(SIGN_IN_ACCOUNTS).map((words) => see({ text: lit(words) })),
+        still,
+        capture("engine-kiro-sign-in-question", "light"),
+        tap({ text: lit(SIGN_IN_ACCOUNTS.github) }),
+        waitGone(question, 10_000),
+        waitFor({ id: "providers-sign-in-code-kiro", text: lit(KIRO_SIGN_IN.code) }, 30_000),
+        see({ text: lit(DEVICE_LINE.kiro!) }),
+        see({ id: "providers-sign-in-open-kiro" }),
+        still,
+        capture("engine-kiro-sign-in-code", "light"),
+      ]);
+      expect(kiro.asked).toEqual(["github"]);
+      kiro.signIn();
+      await steps("engine-kiro-signed-in", [
+        waitGone({ id: "providers-sign-in-kiro" }, 60_000),
+        scrollTo({ id: "provider-kiro:kiro", text: ".*Signed in" }, "UP", 30_000),
+      ]);
     },
   );
 
@@ -14352,6 +14723,52 @@ describe("the iOS app", () => {
         notSee({ id: "incomplete" }),
         notSee(marker),
       ]);
+    },
+  );
+
+  it(
+    "#1680: on the engine: on iPhone, a run that has sent nothing for two minutes says how long after its line's phrase, in the desktop's words, seen and heard, and no more once something new comes",
+    { tags: ["engine"] },
+    async () => {
+      const { bot, task, goOn } = await holdingBot("Mugwort", ENGINE_BRIEF);
+      const key = await task("Think it over", "Quiet run");
+      launch({ fresh: true, engine: true });
+      await steps("quiet-open", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${bot}` }),
+        ...openBotTasks(bot),
+        waitFor({ id: `task-${lit(key)}` }),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "running-text", text: "Writing" }, 90_000),
+      ]);
+      // The held reply sends nothing more until it is told to go on. The count starts as the chat
+      // sees the run.
+      const quiet = (minutes: string) => `Writing · nothing new for ${minutes} min`;
+      await steps("quiet-said", [
+        waitFor({ id: "running-text", text: quiet("2") }, 180_000),
+        see({ id: "running", text: `Mugwort, thinking: ${quiet("[23]")}\\.` }),
+      ]);
+      const form = isDuo ? "folded" : "iphone";
+      await shoot(`quiet-line-${form}`);
+      if (await shoot())
+        try {
+          textSize("accessibility-extra-extra-extra-large");
+          await steps("quiet-said-largest", [
+            still,
+            see({ id: "running-text", text: quiet("\\d+") }),
+          ]);
+          await shoot(`quiet-line-${form}-largest`, "light");
+        } finally {
+          await reset(() => textSize("large"));
+        }
+      // The reply goes on: the words go at once.
+      await goOn(key);
+      await steps("quiet-cleared", [
+        waitFor({ text: `${lit(HELD_GROWN)}.*` }, 60_000),
+        see({ id: "running-text", text: "Writing" }),
+      ]);
+      await goOn(key);
+      await steps("quiet-ended", [waitGone({ id: "running" }, 60_000)]);
     },
   );
 

@@ -11,6 +11,8 @@ import {
   ProgramNotFoundError,
   notHeldLine,
   notAsked,
+  ProgramNeedsError,
+  programNeedsLine,
   RULES_ENFORCED,
   isAboutServer,
   ruleKind,
@@ -23,6 +25,8 @@ import {
   SignInNeededError,
   TOOL_SERVER_NAME,
   unenforced,
+  untriedLine,
+  UntriedVersionError,
   type AgentAdapter,
   type AgentCapabilities,
   type BotRules,
@@ -106,6 +110,7 @@ import {
   LINE_TOOL_SERVER_CHARS,
   LINE_WARNING_CHARS,
   MODEL_TEXT_MAX_CHARS,
+  FREE_MODELS_CHOICE,
   RULES_CHOICE,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
@@ -352,6 +357,8 @@ export interface TurnRunnerOptions {
   record: EngineRecord;
   /** When a turn's end asks its program for its plan's limits; without it none does. */
   limitReads?: LimitReads;
+  /** Whether `agent` was last found with only its own free models to run; none has with it unset. */
+  hasOnlyFree?: (agent: unknown) => boolean;
   agents: ReadonlyMap<string, AgentAdapter>;
   /**
    * Undefined when the bot is gone; for a turn, given its task. With `current`, the engine's own
@@ -413,6 +420,8 @@ export interface TurnRunnerOptions {
   >;
   /** A machine's name now, which the line of a turn it was cut off from says. */
   machineName?(machineId: string): string | undefined;
+  /** The name of the engine's own computer, which the line of a program to update on it says. */
+  computerName?(): string | undefined;
 }
 
 /** Why a turn bound to a machine doesn't run: it was queued with no subscription to run on there. */
@@ -1089,6 +1098,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     changes,
     machines,
     limitReads,
+    hasOnlyFree = () => false,
   } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
@@ -1417,7 +1427,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
               ? (line ?? null)
               : null;
     // The model choice an authentication is asked for, or the one refused, one line; for a rule
-    // its agent can't be held to, the bot's rules.
+    // its agent can't be held to, the bot's rules; for its agent's free models used up, those.
     const choice =
       failure?.kind === "auth_required"
         ? failureText(failure.choice, MODEL_TEXT_MAX_CHARS)
@@ -1425,7 +1435,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? failureText(turn.model, MODEL_TEXT_MAX_CHARS)
           : isRulesNotHeld(failure)
             ? RULES_CHOICE
-            : null;
+            : failure?.kind === "usage_limit" && failure.free
+              ? FREE_MODELS_CHOICE
+              : null;
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
@@ -1460,9 +1472,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     keepChanged(turn);
     if (status === "finished") markAnswered(turn);
     // A usage limit is the subscription's: a bot on another one goes on. One of the account before
-    // says nothing of the one signed in since.
+    // says nothing of the one signed in since. Its agent's free models used up are all of it only
+    // while it has no other: a bot on another provider's model goes on.
     const sameAccount = session?.account === limitReads?.account(session?.subscription ?? "");
-    if (failure?.kind === "usage_limit" && here && sameAccount) {
+    const all = failure?.kind === "usage_limit" && (!failure.free || hasOnlyFree(session?.agent));
+    if (all && here && sameAccount) {
       commitAs(turn.taskId, `${turn.prefix}:out`, "subscription.out", {
         subscriptionId: session.subscription,
         until: failed?.resetsAt ?? null,
@@ -2146,10 +2160,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     if (notice.kind === "folder_settings_off") {
       // Again only once something else is missing, whatever session, program or start says it.
-      const { helpers, mark, missing } = notice;
+      const { helpers, mark, missing, skills } = notice;
       commitAs(taskId, `folder-settings-off:${taskId}:${mark}`, "turn.notice", {
         taskId,
-        folderSettingsOff: { helpers, ...(missing && { missing }) },
+        folderSettingsOff: { helpers, ...(missing && { missing }), ...(skills && { skills }) },
       });
       return;
     }
@@ -2327,6 +2341,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...(event.startedTaskId === undefined ? {} : { startedTaskId: event.startedTaskId }),
           ...engineFields(turn.engine.get(itemId)),
           ...(filesRead.length > 0 && { filesRead }),
+          ...(status === "completed" && event.onlyReads === true && { onlyReads: true }),
         };
         if (kind === "tool_call") turn.reported.set(itemId, shown);
         const write = () => {
@@ -2703,6 +2718,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     );
     opening.add(settled);
     void settled.finally(() => opening.delete(settled));
+    /** What a sentence calls the computer the bot works on. */
+    const there = () =>
+      machine === undefined
+        ? (options.computerName?.() ?? "this computer")
+        : (options.machineName?.(machine) ?? "the computer it works on");
     await opened.catch((error: unknown) => {
       // Its program changed since it was asked: nothing of it was started for the turn.
       if (error instanceof CantAnswerOnlyError) throw new LineError(CANT_ONLY_ANSWER);
@@ -2712,16 +2732,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             ? CANT_WORK
             : bot.forWords === true
               ? CANT_ASK_REFUSED
-              : updateToAskLine(
-                  AGENT_NAMES[bot.agent as BotAgent],
-                  machine === undefined
-                    ? undefined
-                    : (options.machineName?.(machine) ?? "the computer it works on"),
-                ),
+              : updateToAskLine(AGENT_NAMES[bot.agent as BotAgent], there()),
         );
       if (error instanceof FolderSettingsError) {
         const { name = "this bot" } = record.view((state) => state.bot(task.botId)) ?? {};
         throw new LineError(settingsRefusalText(name, error.refusal));
+      }
+      if (error instanceof ProgramNeedsError) {
+        const name = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
+        throw new LineError(programNeedsLine(name, error.needs, there()));
+      }
+      if (error instanceof UntriedVersionError) {
+        const { name = "this bot" } = record.view((state) => state.bot(task.botId)) ?? {};
+        const program = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
+        throw new LineError(untriedLine(program, error.untried, name));
       }
       // Refused for want of a sign-in the person runs: the line says what to run.
       const line =

@@ -52,6 +52,30 @@
   margin-left: auto;
 }
 
+/* Its buttons are all as tall as each other, on every page. */
+.sp-title-action > .button {
+  height: 36px;
+  padding: 0 15px;
+}
+
+@media (max-width: 687px) {
+  .sp-title-action > .button {
+    height: 33px;
+    padding: 0 12px;
+    font-size: var(--text-sm);
+  }
+}
+
+[data-input="touch"] .sp-title-action > .button {
+  position: relative;
+}
+
+[data-input="touch"] .sp-title-action > .button::after {
+  content: "";
+  position: absolute;
+  inset: calc(50% - 22px) 0;
+}
+
 .sp-title-action:empty {
   display: none;
 }
@@ -234,9 +258,49 @@ button.sp-row:focus-visible {
   color: var(--text-muted);
 }
 
+/* The half in use of a choice between two is lighter than the bar it stands in. */
+:is(.sp-page, .cx-by) .ap-segments button[aria-checked="true"] {
+  background: var(--button-fill);
+}
+
+/* What a row only sets has a smaller mark than what opens a page, and a tile the largest. A drawing on
+   the 24-unit grid fills more of its box than one on the 16, so it takes a smaller box to match. */
 .sp-icon .icon {
   width: 18px;
   height: 18px;
+}
+
+.sp-icon .icon[viewBox="0 0 24 24"] {
+  width: 17px;
+  height: 17px;
+}
+
+.sp-row[data-open] > .sp-icon .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.sp-row[data-open] > .sp-icon .icon[viewBox="0 0 24 24"] {
+  width: 19px;
+  height: 19px;
+}
+
+.sp-icon[data-tile] .icon {
+  width: 22px;
+  height: 22px;
+}
+
+/* Settings draws its icons, its list's too, with a lighter line than the rest of the app, the same on
+   both grids. Appearance keeps the app's own, also on its title row. An icon that sets its line in a
+   rule of two classes keeps it. */
+svg.icon:where(.b-settings *, .b-nav *):not(:where(.ap-page *, .ap-modes *)) {
+  stroke-width: 1.19;
+}
+
+svg.icon:where(.b-settings *, .b-nav *):not(:where(.ap-page *, .ap-modes *)):where(
+    [viewBox="0 0 24 24"]
+  ) {
+  stroke-width: 1.78;
 }
 
 .sp-icon[data-tile] {
@@ -420,4 +484,85 @@ button.sp-row:focus-visible {
   .sp-card {
     border-radius: 16px;
   }
+}
+
+/* A sheet that only explains (InfoSheet.tsx). */
+@media (min-width: 688px) {
+  .b-dialog:has(> .sp-info-sheet) {
+    width: 462px;
+  }
+}
+
+/* Every sheet Settings opens has its title at the left, over its own words, and a plain ×. Those
+   with a head of their own kind get it here; the others' is Review team's (bot-teams.css). */
+.b-dialog[data-from="settings"] {
+  --edge: var(--space-6);
+}
+
+.b-dialog[data-from="settings"] :is(.other-sheet-head, .voice-sheet-head) {
+  display: flex;
+  gap: 10px;
+  min-height: 64px;
+  margin: calc(-1 * var(--space-6)) -8px 8px 0;
+  padding-top: 3px;
+}
+
+.b-dialog[data-from="settings"] :is(.other-sheet-head, .voice-sheet-head, .ap-dialog-head) h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 19px;
+  font-weight: var(--weight-strong);
+  line-height: 1.22;
+  letter-spacing: -0.35px;
+  text-align: left;
+}
+
+.b-dialog[data-from="settings"]
+  :is(.b-head, .other-sheet-head, .voice-sheet-head)
+  > .icon-button:not(:disabled) {
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+}
+
+.b-dialog[data-from="settings"]
+  :is(.b-head, .other-sheet-head, .voice-sheet-head)
+  > .icon-button:not(:disabled):hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+@media (max-width: 687px) {
+  .b-dialog[data-from="settings"] .b-head {
+    padding-left: var(--edge);
+  }
+
+  .b-dialog[data-from="settings"] :is(.other-sheet-head, .voice-sheet-head) {
+    min-height: 60px;
+    margin: calc(-1 * var(--space-6)) -12px 12px 0;
+    padding-top: 5px;
+  }
+}
+
+:is(.sp-info-sheet, .sp-describe-sheet) {
+  --edge: 22px;
+}
+
+@media (max-width: 687px) {
+  :is(.sp-info-sheet, .sp-describe-sheet) {
+    --edge: 17px;
+  }
+}
+
+:is(.sp-info-sheet, .sp-describe-sheet) > .b-body {
+  padding: 0 var(--edge) var(--space-5);
+}
+
+:is(.sp-info-sheet, .sp-describe-sheet) > .b-foot {
+  padding: 14px var(--edge) var(--edge);
+}
+
+.sp-info-sheet .b-actions {
+  justify-content: flex-end;
 }

@@ -368,14 +368,17 @@ test.describe("#2112: With Tailscale by keyboard alone", () => {
     await page.keyboard.press("Escape");
     await expect(shown).toHaveCount(0);
     await expect(open).toBeFocused();
-    // Nothing was asked of the host by opening and closing it.
+    // Nothing was asked of the host by opening and closing it but a look, from the page and the sheet.
     const asked = await page.evaluate(
       () =>
         (
           window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
-        ).clawtrateFixture.sent.filter((each) => each.type.startsWith("phoneTailscale")).length,
+        ).clawtrateFixture.sent.filter(
+          (each) => each.type.startsWith("phoneTailscale") && each.type !== "phoneTailscaleLook",
+        ).length,
     );
     expect(asked).toBe(0);
+    expect(await sentOf(page, "phoneTailscaleLook")).toBe(2);
   });
 
   test("on This Mac, Tab reaches each Turn on by its own method", async ({ page }) => {
@@ -507,5 +510,149 @@ for (const size of WIDTHS)
         await open.click();
         await expect(ask.getByRole("alert")).toHaveCount(0);
         await expect(ask.getByRole("button", { name: "Turn off", exact: true })).toBeVisible();
+      });
+  });
+
+for (const size of WIDTHS)
+  test.describe(`#5138: Sharing and the sheet look at Tailscale as they open, at ${size.name}`, () => {
+    test.use(contextFor(size));
+    const CHECKING = "Checking whether Tailscale is on…";
+    const SLOW = "Tailscale didn't answer in time, so Clawtrate can't tell whether it's on.";
+    const SLOW_ON =
+      "Tailscale didn't answer in time, so Clawtrate can't tell whether it's still on.";
+    const FAILED = "Clawtrate couldn't reach Tailscale.";
+
+    test("#5138: an address that appeared late shows as on once the page has opened", async ({
+      page,
+    }) => {
+      const settings = await computer(page, "look-late", "dark");
+      const card = settings.getByTestId("this-mac-sharing");
+      await expect(card.getByText("Reachable with Tailscale")).toBeVisible();
+      await expect(card.getByRole("button", { name: "Turn off Tailscale…" })).toBeVisible();
+      expect(await sentOf(page, "phoneTailscaleLook")).toBe(1);
+      // Only a look: nothing turned on or off.
+      expect(await sentOf(page, "phoneTailscaleCode")).toBe(0);
+      expect(await sentOf(page, "phoneTailscaleOff")).toBe(0);
+    });
+
+    test("#5138: while the look runs long, Sharing says it is checking, then that it took too long", async ({
+      page,
+    }) => {
+      await page.clock.install();
+      const settings = await computer(page, "look-slow", "dark");
+      const row = settings.getByTestId("tailscale-look");
+      await expect(row.getByText("With Tailscale", { exact: true })).toBeVisible();
+      await expect(row.getByRole("status")).toHaveText(CHECKING);
+      await expect(settings.getByRole("button", { name: "Turn off Tailscale…" })).toHaveCount(0);
+      await picture(page, `this-pc-tailscale-look-checking-dark-${size.name}.png`);
+      await page.clock.runFor(12_000);
+      await expect(row.getByRole("status")).toHaveText(SLOW);
+      await picture(page, `this-pc-tailscale-look-slow-dark-${size.name}.png`);
+    });
+
+    test("#5138: a look that fails says so on Sharing and on the sheet", async ({ page }) => {
+      const settings = await computer(page, "look-fails", "dark");
+      await expect(settings.getByTestId("tailscale-look").getByRole("status")).toHaveText(FAILED);
+      await picture(page, `this-pc-tailscale-look-failed-dark-${size.name}.png`);
+      await settings
+        .getByTestId("this-mac-phone")
+        .getByRole("button", { name: "Make a code" })
+        .click();
+      // The engine recorded that its look couldn't read Tailscale: the sheet opens on it, once.
+      const shown = page.getByTestId("this-mac-phone-sheet");
+      await expect(shown.getByTestId("tailscale-problem")).toHaveText(
+        "Clawtrate couldn't reach Tailscale. Press Try again.",
+      );
+      await expect(shown.getByTestId("tailscale-look")).toHaveCount(0);
+      await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
+      await picture(page, `this-pc-tailscale-sheet-look-failed-dark-${size.name}.png`);
+    });
+
+    test("#5138: the sheet says it is checking while its look runs long", async ({ page }) => {
+      const shown = await sheet(page, "look-slow", "dark");
+      await expect(shown.getByTestId("tailscale-look")).toHaveText(CHECKING);
+      await expect(
+        shown.getByText("Connects from anywhere when it uses Tailscale too."),
+      ).toBeVisible();
+      await picture(page, `this-pc-tailscale-sheet-look-checking-dark-${size.name}.png`);
+    });
+
+    test("#5138: a failed look's line goes from Sharing once Try again on the sheet turns Tailscale on", async ({
+      page,
+    }) => {
+      const settings = await computer(page, "look-fails", "dark");
+      await expect(settings.getByTestId("tailscale-look").getByRole("status")).toHaveText(FAILED);
+      await settings
+        .getByTestId("this-mac-phone")
+        .getByRole("button", { name: "Make a code" })
+        .click();
+      const shown = page.getByTestId("this-mac-phone-sheet");
+      await shown.getByRole("button", { name: "Try again" }).click();
+      await expect(shown.getByTestId("phone-leads")).toHaveText(leads(PC_NAME));
+      await page.keyboard.press("Escape");
+      await expect(shown).toBeHidden();
+      const card = settings.getByTestId("this-mac-sharing");
+      await expect(card.getByText("Reachable with Tailscale")).toBeVisible();
+      await expect(card.getByText("Devices on your Tailscale network.")).toBeVisible();
+      await expect(card.getByText(FAILED)).toHaveCount(0);
+      await expect(settings.getByTestId("tailscale-look")).toHaveCount(0);
+    });
+
+    test("#5138: where Tailscale was on, a look too slow says it can't tell whether it's still on", async ({
+      page,
+    }) => {
+      await page.clock.install();
+      const settings = await computer(page, "look-slow-on", "dark");
+      const row = settings.getByTestId("tailscale-sharing");
+      await expect(row.getByRole("status")).toHaveText(CHECKING);
+      await expect(row.getByText("Reachable with Tailscale")).toBeVisible();
+      await page.clock.runFor(12_000);
+      await expect(row.getByRole("status")).toHaveText(SLOW_ON);
+      await expect(row.getByText("With Tailscale", { exact: true })).toBeVisible();
+      await expect(row.getByText("Reachable with Tailscale")).toHaveCount(0);
+      await expect(row.getByRole("button", { name: "Turn off Tailscale…" })).toBeVisible();
+      await picture(page, `this-pc-tailscale-look-slow-on-dark-${size.name}.png`);
+    });
+
+    for (const way of ["Make a code", "Your iPhone"] as const)
+      test(`#5138: the sheet opened from ${way} on an old reason says it is checking, then shows what its look found`, async ({
+        page,
+      }) => {
+        await openFixture(
+          page,
+          `scene=main&${OTTO_DISK}&access=admin&panel=closed&tailscale=look-found&paired=none`,
+          "dark",
+        );
+        await page.keyboard.press("ControlOrMeta+,");
+        const settings = settingsPage(page);
+        await settings
+          .getByRole("button", { name: /^Computers/ })
+          .first()
+          .click();
+        // Every look's end waits for the test: the engine still holds its old reason.
+        await hold(page);
+        if (way === "Your iPhone")
+          await settings.getByRole("button", { name: "Your iPhone", exact: true }).click();
+        else {
+          await settings.locator('[data-machine="here"] .mh-open').click();
+          await settings
+            .getByTestId("this-mac-phone")
+            .getByRole("button", { name: "Make a code" })
+            .click();
+        }
+        const shown = page.getByTestId("this-mac-phone-sheet");
+        await expect(shown.getByTestId("tailscale-look")).toHaveText(CHECKING);
+        await expect(shown.getByTestId("tailscale-problem")).toHaveCount(0);
+        await expect(shown.getByRole("button", { name: "Try again" })).toHaveCount(0);
+        await release(page);
+        await expect(
+          shown.getByText("It's on, so your devices can connect from anywhere with Tailscale."),
+        ).toBeVisible();
+        await expect(
+          shown.getByTestId("tailscale-row").getByRole("button", { name: "Make a code" }),
+        ).toBeVisible();
+        await expect(shown.getByTestId("tailscale-problem")).toHaveCount(0);
+        await expect(shown.getByTestId("tailscale-look")).toHaveCount(0);
+        expect(await sentOf(page, "phoneTailscaleCode")).toBe(0);
       });
   });

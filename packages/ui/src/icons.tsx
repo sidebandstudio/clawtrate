@@ -578,13 +578,6 @@ export const WaveIcon = (props: IconProps) => (
   </Icon>
 );
 
-/** Read aloud: a speaker. */
-export const SpeakerIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M2.25 6.25v3.5H4.5L8 12.75v-9.5L4.5 6.25zM10.5 6a2.75 2.75 0 0 1 0 4M12.25 4.25a5.25 5.25 0 0 1 0 7.5" />
-  </Icon>
-);
-
 /** A language. */
 export const GlobeIcon = (props: IconProps) => (
   <Icon {...props}>
@@ -757,12 +750,35 @@ export const WalletIcon = (props: IconProps) => (
   </Icon24>
 );
 
-/** Lucide volume-x: speech off. */
-export const MutedIcon = (props: IconProps) => (
+/** Lucide mic-off: no dictation. */
+export const MicOffIcon = (props: IconProps) => (
   <Icon24 {...props}>
-    <path d="M11 4.702a.7.7 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.7.7 0 0 0 11 19.298z" />
-    <path d="m16.5 14.5 5-5" />
-    <path d="m16.5 9.5 5 5" />
+    <path d="m2 2 20 20" />
+    <path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2" />
+    <path d="M5 10v2a7 7 0 0 0 12 5" />
+    <path d="M15 9.34V5a3 3 0 0 0-5.68-1.33" />
+    <path d="M9 9v3a3 3 0 0 0 5.12 2.12" />
+    <path d="M12 19v3" />
+  </Icon24>
+);
+
+/** Lucide circle-help: how something works. */
+export const HelpIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+    <path d="M12 17h.01" />
+  </Icon24>
+);
+
+/** Lucide plug-zap: an app that isn't connected. */
+export const PlugIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z" />
+    <path d="m2 22 3-3" />
+    <path d="M7.5 13.5 10 11" />
+    <path d="M10.5 16.5 13 14" />
+    <path d="m18 3-4 4h6l-4 4" />
   </Icon24>
 );
 

@@ -7,8 +7,8 @@
 // completed run, so it has no failure card. A run's ending follows its last steer. While the engine
 // still holds the run or a joined steer, or no message anchors it, the ending is at the foot.
 // Each run's rows are kept while the run and what they're read from stay the same.
-// The notices above the composer that a Stop the gateway refused leaves are here too. Pure, so
-// the unit tests cover it.
+// The notices above the composer that a Stop that didn't go through leaves are here too. Pure,
+// so the unit tests cover it.
 
 import {
   actionWords,
@@ -34,6 +34,7 @@ import {
   historyEnding,
   resentCopies,
   steersMayRun,
+  stopNotice,
   stoppedWithLines,
   turnErrorOf,
   type EngineConnection,
@@ -521,12 +522,10 @@ const keptPlaces = createKept<
 // The transcript and outbox read the same places from this snapshot.
 const keptEndPlaces = createKept<Transcript, EndPlaces>();
 
-/** Where each run ends, with another bot's message treated as the start of a turn on iPhone. */
+/** Where each run ends. */
 export function endPlaces(transcript: Transcript): EndPlaces {
   return keptEndPlaces(transcript, null, [], () => placeRuns(transcript));
 }
-
-const keptTurns = createKept<Transcript["items"], Transcript["items"]>();
 
 function placeRuns(transcript: Transcript): EndPlaces {
   const active = activeRun(transcript);
@@ -538,15 +537,7 @@ function placeRuns(transcript: Transcript): EndPlaces {
     incomplete: new Set(),
     resent: resentCopies(transcript, transcript.sessionKey),
   };
-  // Some gateways keep a message that started a run from another bot as an assistant row.
   const { placement } = runShape(transcript.runs);
-  const turns = keptTurns(transcript.items, null, [placement], () => {
-    const anchors = new Set(transcript.runs.map((run) => run.anchorItemId));
-    return transcript.items.map((item) =>
-      item.role !== "user" && anchors.has(item.id) ? { ...item, role: "user" as const } : item,
-    );
-  });
-  const history = { ...transcript, items: turns };
   for (const run of transcript.runs) {
     if (places.resent.runs.has(run.id)) continue;
     const place = keptPlaces(
@@ -565,7 +556,7 @@ function placeRuns(transcript: Transcript): EndPlaces {
         const atFoot = run === active || heldByEngine(run, transcript) || run.anchorItemId === null;
         if (atFoot && (run.anchorItemId === null || run.state !== "failed"))
           return { foot: true, next: null, cut: null };
-        const ending = historyEnding(run, history);
+        const ending = historyEnding(run, transcript);
         if (atFoot)
           return { foot: true, next: null, cut: ending.cut?.kind === "echo" ? ending.cut : null };
         return { foot: ending.foot.length > 0, next: ending.at, cut: ending.cut };
@@ -611,16 +602,16 @@ export type Notice = {
   id: string;
   title: string;
   reason: string | null;
-  /** The run whose Stop the gateway refused. */
+  /** The run whose Stop didn't go through. */
   stop?: string;
   /** Try again is offered: that run is the one Stop stops here now. */
   again?: true;
 };
 
 /**
- * The notices a refused Stop leaves (section 16, "The stop request fails"): "Couldn't stop Otto."
- * with the gateway's reason, until it is dismissed (`dismissed`: the refusal dismissed, by run),
- * and Try again while that run is the one Stop stops here (`stoppable`).
+ * The notices a Stop that didn't go through leaves (section 16, "The stop request fails"), in the
+ * desktop's words (`stopNotice`), until that refusal is dismissed (`dismissed`: the notice's id,
+ * by run), and Try again while that run is the one Stop stops here (`stoppable`).
  */
 export function stopNotices(
   transcript: Transcript | undefined,
@@ -628,17 +619,10 @@ export function stopNotices(
   dismissed: ReadonlyMap<string, string>,
   stoppable: string | null,
 ): Notice[] {
-  return (transcript?.runs ?? []).flatMap((run) =>
-    run.stopError && dismissed.get(run.id) !== run.stopError
-      ? [
-          {
-            id: `${run.id}:${run.stopError}`,
-            title: `Couldn't stop ${bot}.`,
-            reason: run.stopError,
-            stop: run.id,
-            ...(run.id === stoppable ? { again: true as const } : {}),
-          },
-        ]
-      : [],
-  );
+  return (transcript?.runs ?? []).flatMap((run) => {
+    const notice = stopNotice(run, bot);
+    return notice && dismissed.get(run.id) !== notice.id
+      ? [{ ...notice, stop: run.id, ...(run.id === stoppable ? { again: true as const } : {}) }]
+      : [];
+  });
 }

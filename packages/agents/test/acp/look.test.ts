@@ -2,9 +2,9 @@
 // `opencode auth list`; and, when the engine asks for them, its models from `opencode models`,
 // with its own default as a session it opens with no model names it. The runs and the session's
 // program are stand-ins; the program found is a file that nothing runs.
-import { chmodSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   COULD_NOT_LOOK,
@@ -12,7 +12,7 @@ import {
   type ProgramCall,
   type ProgramResult,
 } from "../../src/index.ts";
-import { AcpAdapter } from "../../src/acp/adapter.ts";
+import { AcpAdapter, LOOK_VERSION_DEADLINE_MS } from "../../src/acp/adapter.ts";
 import { spawnProgram } from "../../src/name.ts";
 import {
   OPENCODE,
@@ -51,10 +51,19 @@ const OWN = "bravo/large";
 
 type Answer = ProgramResult | "never" | "throws";
 
-/** Its version, read before each start: not one of a look's own runs. */
-const versionRun = (call: ProgramCall) =>
+/**
+ * Its version, read before each start: not one of a look's own runs. `printed`, a run that fails
+ * for none, or one that never ends for null.
+ */
+const versionRun = (call: ProgramCall, printed: string | null = "1.19.6\n") =>
   call.args[0] === "--version"
-    ? { ended: Promise.resolve({ code: 0, stdout: "1.19.6\n" }), stop() {} }
+    ? {
+        ended:
+          printed === null
+            ? new Promise<never>(() => {})
+            : Promise.resolve({ code: printed === "" ? 1 : 0, stdout: printed }),
+        stop() {},
+      }
     : undefined;
 
 /**
@@ -62,14 +71,24 @@ const versionRun = (call: ProgramCall) =>
  * session it opens for its own model names `OWN`.
  */
 function looking(
-  answers: { auth?: Answer; models?: Answer; prices?: Answer; own?: "none" | "fails" } = {},
+  answers: {
+    auth?: Answer;
+    models?: Answer;
+    prices?: Answer;
+    own?: "none" | "fails";
+    version?: string | null;
+  } = {},
+  programPath?: string,
 ) {
+  /** Every run, its version's too, by its first argument. */
+  const runs: string[] = [];
   const calls: ProgramCall[] = [];
   const programs: ScriptedAcp[] = [];
   const adapter = new AcpAdapter({
     agent: OPENCODE,
     version: "0.0.0-test",
     host: { platform: "darwin", exists: () => false },
+    ...(programPath !== undefined && { programPath }),
     start: () => {
       const config = CONFIG.flatMap((option) =>
         option.id !== "model"
@@ -87,7 +106,8 @@ function looking(
       return program.process;
     },
     startProgram: (call) => {
-      const version = versionRun(call);
+      runs.push(call.args[0]!);
+      const version = versionRun(call, answers.version);
       if (version !== undefined) return version;
       calls.push(call);
       const result =
@@ -103,7 +123,7 @@ function looking(
       };
     },
   });
-  return { adapter, calls, programs };
+  return { adapter, calls, programs, runs };
 }
 
 const lookOf = (more: Partial<LookInput> = {}): LookInput => ({
@@ -189,6 +209,118 @@ describe("a look at OpenCode", () => {
     expect(read).toMatchObject({ found: true, models: expect.any(Array) });
     expect("signedIn" in read).toBe(false);
   });
+
+  it("#5467: with no sign-in listed, says so when all it can run are its own free models", async () => {
+    const auth = { code: 0, stdout: SIGNED_OUT };
+    const own = { code: 0, stdout: "opencode/big-pickle\nopencode/iceman-free\n" };
+    const look = async (more: Parameters<typeof looking>[0], input: Partial<LookInput> = {}) =>
+      "onlyFree" in (await looking({ auth, models: own, ...more }).adapter.look(lookOf(input)));
+    expect(await look({})).toBe(true);
+    // Also at a look that keeps the list there is.
+    expect(await look({}, { readModels: () => false })).toBe(true);
+    // One of another provider's among them, or a sign-in: not only those.
+    expect(await look({ models: { code: 0, stdout: LISTED } })).toBe(false);
+    expect(await look({ auth: { code: 0, stdout: SIGNED_IN } })).toBe(false);
+    expect(await look({ auth: { code: 0, stdout: "Unknown command\n" } })).toBe(false);
+  });
+
+  it.each([
+    ["1.0.215\n", "runs"],
+    ["1.0.216\n", "asks"],
+    ["1.14.33\n", "asks"],
+    ["1.14.34\n", undefined],
+    ["local\n", "asks"],
+    ["", "asks"],
+  ])("#5467: says what a newer version than %j is needed for", async (version, needs) => {
+    for (const readModels of [() => true, () => false]) {
+      const look = await looking({ version }).adapter.look(lookOf({ readModels }));
+      expect(look).toMatchObject({ found: true, signedIn: true });
+      expect("needs" in look ? look.needs : undefined).toBe(needs);
+    }
+  });
+
+  it("#5467: one that reads its models asks for its version once, for the session it opens anyway", async () => {
+    const { adapter, runs } = looking();
+    await adapter.look(lookOf());
+    expect(runs.filter((each) => each === "--version")).toHaveLength(1);
+  });
+
+  it("#5467: asks for a version once, first, until the program's file changes", async () => {
+    const answers = { version: "1.19.6\n" };
+    const { adapter, runs } = looking(answers);
+    const input = lookOf({ readModels: () => false });
+    await adapter.look(input);
+    expect(runs.splice(0)).toEqual(["--version", "auth"]);
+    await adapter.look(input);
+    expect(runs.splice(0)).toEqual(["auth"]);
+    appendFileSync(join(input.env.PATH!, "opencode"), "# another\n");
+    answers.version = "1.4.11\n";
+    expect(await adapter.look(input)).toEqual({ found: true, signedIn: true, needs: "asks" });
+    expect(runs.splice(0)).toEqual(["--version", "auth"]);
+    // Another program found, as a change of the PATH brings one.
+    await adapter.look(lookOf({ readModels: () => false }));
+    expect(runs).toEqual(["--version", "auth"]);
+  });
+
+  it("#5467: goes by the version a bot's start read", async () => {
+    const PATH = withProgram();
+    const { adapter, runs } = looking({}, join(PATH, "opencode"));
+    const input = lookOf({ env: { PATH }, readModels: () => false });
+    const session = await adapter.openSession({
+      ...{ cwd: input.cwd, instructions: "", env: input.env, model: "bravo/large" },
+    });
+    await session.close();
+    runs.splice(0);
+    expect(await adapter.look(input)).toEqual({ found: true, signedIn: true });
+    expect(runs).toEqual(["auth"]);
+  });
+
+  it("#5467: asks one too old again at each look, so an update that leaves the file counts", async () => {
+    const answers = { version: "1.0.215\n" };
+    const { adapter } = looking(answers);
+    const input = lookOf({ readModels: () => false });
+    expect(await adapter.look(input)).toMatchObject({ needs: "runs" });
+    answers.version = "1.19.6\n";
+    expect(await adapter.look(input)).toEqual({ found: true, signedIn: true });
+  });
+
+  it("#5467: a version that doesn't come in time costs nothing else, nor another read of the models", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const answers: { version: string | null } = { version: null };
+    const { adapter } = looking(answers);
+    const seen: unknown[] = [];
+    const input = lookOf({ readModels: (each) => (seen.push(each), false) });
+    const cutOff = async () => {
+      let look: unknown;
+      void adapter.look(input).then((answer) => (look = answer));
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+      await vi.advanceTimersByTimeAsync(LOOK_VERSION_DEADLINE_MS);
+      await vi.waitFor(() => expect(look).toBeDefined());
+      return look;
+    };
+    expect(await cutOff()).toEqual({ found: true, signedIn: true });
+    answers.version = "1.4.11\n";
+    expect(await adapter.look(input)).toMatchObject({ needs: "asks" });
+    // What was known of the same file stands.
+    answers.version = null;
+    expect(await cutOff()).toEqual({ found: true, signedIn: true, needs: "asks" });
+    expect(seen).toEqual([{ signedIn: true }, { signedIn: true }, { signedIn: true }]);
+  });
+
+  it.each(["opencode v2.5.1\n", "\u001b[1mopencode\u001b[0m v2.5.1\n", "2.0.0-beta.1\n"])(
+    "#5467: on %j, not tried yet, it starts nothing else of the program, and no bot runs on it",
+    async (version) => {
+      const readModels = vi.fn(() => true);
+      const { adapter, runs, programs } = looking({ version });
+      expect(await adapter.look(lookOf({ readModels }))).toEqual({
+        ...{ found: true, untried: 2 },
+      });
+      expect(runs).toEqual(["--version"]);
+      expect(programs).toEqual([]);
+      expect(readModels).not.toHaveBeenCalled();
+    },
+  );
 
   it("says nothing of its sign-in when that list can't be read, and still lists its models", async () => {
     for (const auth of [

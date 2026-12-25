@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { queueCandidates, plan, unitJobs, useQueueChecks } from "../.github/scripts/ci-plan.ts";
-import { QUEUE_JOBS, passedQueueRun } from "../.github/scripts/queue-checks.ts";
+import { NATIVE_JOBS, QUEUE_JOBS, passedQueueRun } from "../.github/scripts/queue-checks.ts";
 
 const head = "b".repeat(40);
 const base = "a".repeat(40);
@@ -356,7 +356,8 @@ it("#2761: a native test result cannot stand in for an installer or vice versa",
   for (const os of ["macos", "windows"] as const) {
     const installer = `${os}-package` as const;
     for (const name of [os, installer]) {
-      const subset = jobs.filter((job) => ["changes", "check", name].includes(job.name));
+      const own: string[] = [...NATIVE_JOBS[name]];
+      const subset = jobs.filter((job) => ["changes", "check", ...own].includes(job.name));
       const read = () => actions(runs, { total_count: subset.length, jobs: subset });
       expect((await passedQueueRun(push, [name], read(), checkout))?.jobs).toEqual([name]);
       expect(await passedQueueRun(push, [os, installer], read(), checkout)).toBeUndefined();

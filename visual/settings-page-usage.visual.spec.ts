@@ -2,7 +2,7 @@
 // data, each plan's limits, and each bot's own trend. The fixture answers the engine's read with
 // made-up runs (apps/desktop/src/fixture/usage.ts); its subscriptions and limits are set by
 // usage-helpers.ts as the engine's client folds them.
-import { test } from "@playwright/test";
+import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { contextFor, expect, NOW, picture, SIZES } from "./fixture.ts";
 import { heading, openUsage, WIDE } from "./usage-helpers.ts";
@@ -172,21 +172,27 @@ test.describe("Usage on the engine", () => {
     page,
   }) => {
     const usage = await openUsage(page);
-    await usage.getByRole("button", { name: "About how usage is calculated" }).click();
-    const card = usage.locator("#usage-measured");
-    await expect(card).toBeVisible();
-    await expect(card.locator("dt")).toHaveText([
-      "New input",
-      "Cached input",
-      "Output",
-      "Total tokens",
+    const about = usage.getByRole("button", { name: "How usage is calculated" });
+    await about.click();
+    const sheet = page.getByRole("dialog", { name: "How usage is calculated" });
+    await expect(sheet.getByTestId("usage-breakdown").locator(".sp-row")).toHaveText([
+      /^New input[\d,]+$/,
+      /^Cached input[\d,]+$/,
+      /^Output[\d,]+$/,
+      /^Total tokens[\d,]+$/,
     ]);
-    await expect(card.locator("dd")).toHaveText([/^[\d,]+$/, /^[\d,]+$/, /^[\d,]+$/, /^[\d,]+$/]);
-    await expect(card).toContainText("You aren't being charged this amount.");
-    await expect(usage.getByTestId("usage-notes")).toContainText(
+    // The value's note is the figure's own.
+    const note = /Not a bill · Prices cover \d+% of tokens/;
+    await expect(usage.getByTestId("usage-figure-cost")).toHaveText(note);
+    await expect(sheet.locator(".sp-row", { hasText: "Estimated value" })).toHaveText(note);
+    await expect(sheet).toContainText("You aren't being charged this amount.");
+    await expect(sheet.getByTestId("usage-notes")).toContainText(
       /runs? didn't report what .* reported only part .* Read \d+:\d\d\s[AP]M\.$/,
     );
     await picture(page, "settings-page-usage-about-dark-1440.png");
+    await sheet.getByRole("button", { name: "Done" }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(about).toBeFocused();
   });
 
   test("#4655: while another range is read, the last one's figures are gone", async ({ page }) => {
@@ -314,6 +320,80 @@ test.describe("Usage on the engine", () => {
     await expect(page.getByTestId("subscription")).toHaveAttribute("data-account", "codex:codex");
   });
 
+  test("#5506: See usage on a subscription's page counts that one alone, and View all usage all of them", async ({
+    page,
+  }) => {
+    const usage = await openUsage(page);
+    const picker = page.getByTestId("usage-accounts");
+    await usage.getByRole("button", { name: "Open Claude Code" }).click();
+    await page.getByRole("button", { name: "See usage" }).click();
+    await expect(heading(page)).toHaveText("Usage");
+    await expect(heading(page)).toBeFocused();
+    await expect(picker).toHaveText("Claude Code");
+    await expect(usage.locator(".u-key")).toHaveText(["Claude Code"]);
+    // Changed there, it stays changed; asked for all, it is all.
+    await usage.getByTestId("usage-all").click();
+    await expect(picker).toHaveText("All providers");
+    await usage.getByRole("button", { name: "Open Codex" }).click();
+    await page.getByRole("button", { name: "See usage" }).click();
+    await expect(picker).toHaveText("Codex");
+    await page.locator(".b-nav-item", { hasText: "Providers" }).click();
+    await page.getByRole("button", { name: "View all usage" }).click();
+    await expect(picker).toHaveText("All providers");
+  });
+
+  /** The subscriptions there are now: another window removed the others. */
+  const only = (page: Page, id: string) =>
+    page.evaluate((id) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        accounts: {
+          ...state.accounts,
+          accounts: state.accounts.accounts.filter((account) => account.id === id),
+        },
+      }));
+    }, id);
+
+  test("#5506: the sheet says why the value is a dash", async ({ page }) => {
+    const usage = await openUsage(page, "dark", "historygaps");
+    await usage.getByTestId("usage-bot").filter({ hasText: "Quartermaster" }).click();
+    await usage.getByRole("button", { name: "How usage is calculated" }).click();
+    const sheet = page.getByRole("dialog", { name: "How usage is calculated" });
+    await expect(sheet.locator(".sp-row", { hasText: "Estimated value" })).toHaveText(
+      /Not reported–$/,
+    );
+  });
+
+  test("#5506: a chosen subscription that is removed, unused in the range, still has a name", async ({
+    page,
+  }) => {
+    const usage = await openUsage(page, "dark", "historyempty");
+    await usage.getByRole("button", { name: "Open Codex" }).click();
+    await page.getByRole("button", { name: "See usage" }).click();
+    await expect(page.getByTestId("usage-accounts")).toHaveText("Codex");
+    await only(page, "claude:claude");
+    await expect(page.getByTestId("usage-accounts")).toHaveText("A removed provider");
+    await usage.getByTestId("usage-all").click();
+    await expect(page.getByTestId("usage-accounts")).toHaveText("All providers");
+    // With one left there is nothing to choose: the keyboard is on the title, not on nothing.
+    await expect(page.getByTestId("usage-accounts")).toBeDisabled();
+    await expect(heading(page)).toBeFocused();
+  });
+
+  test("#5506: See usage of the only subscription offers nothing more to show", async ({
+    page,
+  }) => {
+    const usage = await openUsage(page, "dark", "historyempty");
+    await only(page, "codex:codex");
+    await usage.getByRole("button", { name: "Open Codex" }).click();
+    await page.getByRole("button", { name: "See usage" }).click();
+    await expect(page.getByTestId("usage-accounts")).toHaveText("All providers");
+    await expect(usage.getByTestId("usage-all")).toHaveCount(0);
+  });
+
   test("#4655: a run that ends is counted: read again, once a minute at most", async ({ page }) => {
     const usage = await openUsage(page);
     await expect(usage.getByTestId("usage-report")).toBeVisible();
@@ -426,5 +506,23 @@ test.describe("Usage on the engine", () => {
     );
     await expect(usage.getByRole("button", { name: "Try again" })).toBeVisible();
     await expect(usage.getByTestId("limit")).toHaveCount(2);
+  });
+});
+
+test.describe("Usage on a phone", () => {
+  const phone = SIZES.find(({ name }) => name === "phone")!;
+  test.use(contextFor(phone));
+
+  test("#5506: at phone width Providers and Bots go across the card, a half each", async ({
+    page,
+  }) => {
+    const usage = await openUsage(page);
+    const across = await usage.locator('[data-choice="usage-lines"]').evaluate((choice) => ({
+      card: choice.parentElement!.clientWidth,
+      choice: choice.getBoundingClientRect().width,
+      halves: [...choice.querySelectorAll("button")].map((each) => Math.round(each.offsetWidth)),
+    }));
+    expect(across.choice).toBeCloseTo(across.card, 0);
+    expect(across.halves[0]).toBe(across.halves[1]);
   });
 });

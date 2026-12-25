@@ -29,14 +29,14 @@ import { TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { guardMarks, mark } from "../marks.ts";
 import { OpenWork } from "../settle.ts";
 import { programEndedWords, type ProgramExit } from "../transport.ts";
+import { majorOf, refuseUntried, UntriedVersionError } from "../tried.ts";
 import { elicitationAsk, OpenAsks, permissionAsk, type AcpAsk } from "./asks.ts";
 import { readSettings, settingRequest, type SessionSettings, type SettingName } from "./config.ts";
-import type { AcpAgent } from "./launch.ts";
+import type { AcpAgent, FreeLimit } from "./launch.ts";
 import {
   ACP_ERRORS,
   ACP_VERSIONS,
   isRecord,
-  majorOf,
   negotiatedVersion,
   UnsupportedVersionError,
   text,
@@ -52,6 +52,12 @@ import { TurnUpdates, type QuestionChunk } from "./updates.ts";
 /** How long a stopped turn's agent has to answer its prompt before its program is ended. */
 export const CANCEL_WAIT_MS = 15_000;
 
+/**
+ * How long a turn on the agent's own free models is quiet before its program is asked whether they
+ * are used up (`AcpAgent.freeLimit`), and how long until it is asked again.
+ */
+export const LIMIT_ASK_MS = 5_000;
+
 /** A program as one start of it gives it to a session. */
 export interface StartedProgram {
   readonly process: AgentProcess;
@@ -59,6 +65,8 @@ export interface StartedProgram {
   readonly secret?: string;
   /** Told the version it reports as it starts, before anything else is sent: a throw refuses it. */
   readonly reports?: (version: string) => void;
+  /** Whether the agent's own free models are used up for the conversation `id`, as it says now. */
+  readonly freeLimit?: (id: string) => Promise<FreeLimit | undefined>;
 }
 
 /**
@@ -101,6 +109,8 @@ interface Turn {
   stopping: boolean;
   /** Stop was asked before its prompt was sent: nothing more is written or sent for it. */
   stopWanted: boolean;
+  /** How often its program was heard from since its prompt was sent. */
+  heard: number;
   /** The model confirmed when its prompt was sent, as it was then. */
   choice?: string;
   readonly ended: Promise<void>;
@@ -116,6 +126,7 @@ const newTurn = (id: string, question?: QuestionChunk): Turn => {
     dispatched: false,
     stopping: false,
     stopWanted: false,
+    heard: 0,
     ended,
     settle,
   };
@@ -135,6 +146,7 @@ export class AcpSession implements AgentSession {
   /** Makes the program's next start ready, for a retired process, then starts it when called. */
   readonly #restart: (() => Promise<() => StartedProgram>) | undefined;
   #reports: StartedProgram["reports"];
+  #freeLimit: StartedProgram["freeLimit"];
   #version = "";
   /**
    * The model the program was started held to, as it was then: undefined for an agent that is
@@ -199,6 +211,7 @@ export class AcpSession implements AgentSession {
     this.#restart = restart;
     this.#mode = input.mode;
     this.#reports = started.reports;
+    this.#freeLimit = started.freeLimit;
     this.#secrets = this.#secretsWith(started.secret);
     this.#rpc = this.#connect(started.process);
   }
@@ -308,6 +321,7 @@ export class AcpSession implements AgentSession {
     const version = isRecord(init.agentInfo) ? text(init.agentInfo.version) : undefined;
     const major = version === undefined ? undefined : majorOf(version);
     if (major !== undefined && majors.includes(major)) return this.#reports?.(version!);
+    if (version !== undefined) refuseUntried(name, version, majors, false);
     const proven = majors.map((each) => `${each}.x`).join(" or ");
     const said = version === undefined ? "no version it can be read by" : `version ${version}`;
     throw new UnsupportedVersionError(
@@ -361,9 +375,10 @@ export class AcpSession implements AgentSession {
       }
       const start = await this.#restart();
       if (this.#isClosed()) throw new Error("the session was closed");
-      const { process, secret, reports } = start();
+      const { process, secret, reports, freeLimit } = start();
       this.#process = process;
       this.#reports = reports;
+      this.#freeLimit = freeLimit;
       this.#secrets = this.#secretsWith(secret);
       this.#rpc = this.#connect(this.#process);
       await this.#handshake();
@@ -602,6 +617,34 @@ export class AcpSession implements AgentSession {
         this.#end(turn, { failure: this.#failure(error, turn.choice) });
       },
     );
+    void this.#watchLimit(turn);
+  }
+
+  /**
+   * Ends `turn` once its program says the agent's own free models are used up: it would wait for
+   * them in silence, for hours, and then go on by itself, so it is ended too. It is asked only
+   * while the turn runs and has been quiet since the last look; no answer changes nothing.
+   */
+  async #watchLimit(turn: Turn): Promise<void> {
+    const ask = this.#freeLimit;
+    if (ask === undefined) return;
+    const runs = () => this.#turn === turn && !turn.stopping;
+    while (runs()) {
+      const { heard } = turn;
+      await this.#clock.sleep(LIMIT_ASK_MS);
+      if (!runs()) return;
+      if (turn.heard !== heard) continue;
+      const limit = await ask(this.#sessionId!);
+      if (limit === undefined || !runs() || turn.heard !== heard) continue;
+      const { until } = limit;
+      const failure: TurnFailure = {
+        kind: "usage_limit",
+        ...(until === undefined ? {} : { resetsAt: new Date(until).toISOString() }),
+        free: true,
+        message: `${this.#agent.name}'s free models are used up for now.`,
+      };
+      return this.#close({ failure });
+    }
   }
 
   async steerTurn(): Promise<void> {
@@ -976,6 +1019,7 @@ export class AcpSession implements AgentSession {
     // Nothing said outside a prompt belongs to a turn: a late update after one ended, and what the
     // agent replays while it loads a conversation (no turn exists until it is loaded), are dropped.
     if (!turn?.dispatched) return;
+    turn.heard += 1;
     for (const event of turn.updates.apply(update)) this.#emit(event);
     const ran = this.#agent.waitsForAnswer ? ranCall(update) : undefined;
     if (ran === undefined || this.#turn !== turn || !this.#asks.waitsOn(ran)) return;
@@ -1047,7 +1091,7 @@ export class AcpSession implements AgentSession {
 
   /** An error for the caller, without a secret. A missed deadline keeps its kind and step. */
   #error(error: unknown): Error {
-    if (error instanceof AcpNoAnswerError) return error;
+    if (error instanceof AcpNoAnswerError || error instanceof UntriedVersionError) return error;
     // Its type kept, and both its words and the version it quotes without a secret.
     if (error instanceof UnsupportedVersionError)
       return new UnsupportedVersionError(

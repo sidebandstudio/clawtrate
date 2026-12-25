@@ -37,6 +37,8 @@ import {
   codexNameCall,
   codexToolServerList,
   codexToolServerSettings,
+  codexToStart,
+  CODEX_NOT_INSTALLED,
   CODEX_PLANS,
   CODEX_SIGN_IN,
   CODEX_TOOL_SERVER_LIST_MS,
@@ -44,9 +46,9 @@ import {
   disabledTools,
   enabledToolServers,
   findCodex,
+  findCodexProgram,
   isToolServerList,
   refuseNul,
-  THIS_HOST,
   type CodexLaunch,
 } from "./launch.ts";
 import { codexLimits } from "./failure.ts";
@@ -75,6 +77,7 @@ import {
 import { Secrets } from "./scrub.ts";
 import { CodexSession } from "./session.ts";
 import { spawnCodex, type CodexProcess } from "./transport.ts";
+import type { CodexProgram } from "./windows.ts";
 
 export interface CodexAdapterOptions {
   /** This app's version, as Codex is told it. */
@@ -147,14 +150,15 @@ export class CodexAdapter implements AgentAdapter {
     if (cannot.length > 0) throw new RulesNotHeldError(notHeldLine("Codex", cannot));
     // A recording's transport stands in for the program, which is then not looked for.
     if (this.#options.start === undefined && !(await findCodex(input.env, this.#options.codexPath)))
-      throw new ProgramNotFoundError("Codex is not installed: there is no `codex` on the PATH");
+      throw new ProgramNotFoundError(CODEX_NOT_INSTALLED);
+    const codex = await this.#codex(input.env, this.#options.start);
     input.beforeActing?.();
     const held = await this.#held(input, rules);
     const named = new Set<string>();
     const stopped = Promise.withResolvers<void>();
     for (;;) {
       input.signal?.throwIfAborted();
-      const session = this.#start(input, held);
+      const session = this.#start(input, codex, held);
       const stop = () => {
         stopped.resolve();
         void session.close();
@@ -178,14 +182,23 @@ export class CodexAdapter implements AgentAdapter {
     }
   }
 
-  #start(input: OpenSessionInput, held: Held | undefined): CodexSession {
+  /**
+   * The `codex` a start of `stand` starts (`codexToStart`). A stand-in for the program, such as a
+   * recording's transport, is given its name alone: the program is not looked for.
+   */
+  async #codex(env: Readonly<Record<string, string>>, stand: unknown): Promise<CodexProgram> {
+    const { codexPath } = this.#options;
+    return stand === undefined ? codexToStart(env, codexPath) : { path: codexPath ?? "codex" };
+  }
+
+  #start(input: OpenSessionInput, codex: CodexProgram, held: Held | undefined): CodexSession {
     const toolsOff = new Map(
       [...(held?.ours ?? [])].map(([name, tools]) => [
         name,
         [...new Set([...(held?.theirs.get(name) ?? []), ...tools.values()])],
       ]),
     );
-    const launch = codexLaunch(input, this.#options.codexPath, THIS_HOST, held?.own, toolsOff);
+    const launch = codexLaunch(input, codex, held?.own, toolsOff);
     refuseNul(launch);
     const start = this.#options.start ?? spawnCodex;
     input.beforeActing?.();
@@ -210,7 +223,7 @@ export class CodexAdapter implements AgentAdapter {
    * at every look and `readModels` is not asked. Its limits are asked for when `readLimits` says so.
    */
   async look(input: LookInput): Promise<AgentLook> {
-    const codex = await findCodex(input.env, this.#options.codexPath);
+    const codex = await findCodexProgram(input.env, this.#options.codexPath);
     if (codex === undefined) return { found: false };
     if (input.signal.aborted) return COULD_NOT_LOOK;
     const start = this.#options.start ?? spawnCodex;
@@ -257,7 +270,7 @@ export class CodexAdapter implements AgentAdapter {
 
   /** `codex login` of the `codex` a session would start. */
   async signInLaunch(input: LookInput): Promise<ProgramLaunch | undefined> {
-    const codex = await findCodex(input.env, this.#options.codexPath);
+    const codex = await findCodexProgram(input.env, this.#options.codexPath);
     return codex === undefined ? undefined : codexProgramLaunch(codex, CODEX_SIGN_IN, input);
   }
 
@@ -266,7 +279,7 @@ export class CodexAdapter implements AgentAdapter {
    * short code and the page to hand over; the program runs until the login ends or is stopped.
    */
   async deviceSignIn(input: LookInput): Promise<DeviceSignInStart> {
-    const codex = await findCodex(input.env, this.#options.codexPath);
+    const codex = await findCodexProgram(input.env, this.#options.codexPath);
     if (codex === undefined) return { failed: "not-found" };
     if (input.signal.aborted) return { failed: "could-not-start" };
     const start = this.#options.start ?? spawnCodex;
@@ -291,10 +304,10 @@ export class CodexAdapter implements AgentAdapter {
   async nameTask(input: NameTaskInput): Promise<string | undefined> {
     const program = "Codex";
     const start = this.#options.startProgram ?? spawnProgram;
-    const { codexPath } = this.#options;
     return withDeadline(program, input, async (signal) => {
       const toolServers = await this.#toolServers(input, signal, true);
-      const call = codexNameCall(input, toolServers, codexPath);
+      const codex = await this.#codex(input.env, this.#options.startProgram);
+      const call = codexNameCall(input, toolServers, codex);
       refuseNul(call);
       return nameOf(
         await runProgram(start, call, program, signal),
@@ -316,7 +329,7 @@ export class CodexAdapter implements AgentAdapter {
         const tools = await this.#toolServers(safe, signal, true);
         signal.throwIfAborted();
         step = "program launch";
-        const launch = imageLaunch(safe, tools, options.codexPath);
+        const launch = imageLaunch(safe, tools, await this.#codex(safe.env, options.start));
         refuseNul(launch);
         process = (options.start ?? spawnCodex)(launch);
       } catch {
@@ -332,7 +345,6 @@ export class CodexAdapter implements AgentAdapter {
   async askOnce(input: AskOnceInput): Promise<AskOnceAnswer> {
     const program = "Codex";
     const start = this.#options.startProgram ?? spawnProgram;
-    const { codexPath } = this.#options;
     const limits = { deadlineMs: input.deadlineMs ?? ASK_DEADLINE_MS, signal: input.signal };
     return withDeadline(program, limits, async (signal) => {
       const toolServers = await this.#toolServers(input, signal);
@@ -344,7 +356,8 @@ export class CodexAdapter implements AgentAdapter {
           signal,
         });
       }
-      const call = codexAskCall(input, toolServers, codexPath);
+      const codex = await this.#codex(input.env, this.#options.startProgram);
+      const call = codexAskCall(input, toolServers, codex);
       refuseNul(call);
       let first = input.onFirstOutput;
       let answer: AskOnceAnswer | undefined;
@@ -443,7 +456,8 @@ export class CodexAdapter implements AgentAdapter {
       });
       if (tools.length === 0) continue;
       input.beforeActing?.();
-      const call = codexToolServerSettings(input, name, this.#options.codexPath);
+      const codex = await this.#codex(input.env, this.#options.startProgram);
+      const call = codexToolServerSettings(input, name, codex);
       const read = this.#read(call, signal).then(disabledTools);
       theirs.set(name, await read.catch(notChecked(tools.map(([pattern]) => pattern))));
       ours.set(name, new Map(tools));
@@ -462,7 +476,8 @@ export class CodexAdapter implements AgentAdapter {
     every = false,
   ): Promise<string[]> {
     try {
-      const call = codexToolServerList(input, this.#options.codexPath, THIS_HOST, every);
+      const codex = await this.#codex(input.env, this.#options.startProgram);
+      const call = codexToolServerList(input, codex, every);
       const listed = await this.#read(call, signal);
       if (required && !isToolServerList(listed)) throw new Error("Could not check tool servers");
       return enabledToolServers(listed);

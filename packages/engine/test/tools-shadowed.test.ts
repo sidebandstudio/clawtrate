@@ -227,9 +227,18 @@ describe("a bot that asks before changes", () => {
   });
 
   it("#5080: says that it works without settings in its folder, and again only once something else is missing", async () => {
-    const off = (helpers: boolean, mark: string, missing?: readonly FolderPart[]): ScriptStep => ({
+    const off = (
+      helpers: boolean,
+      mark: string,
+      missing?: readonly FolderPart[],
+      skills?: "some" | "all",
+    ): ScriptStep => ({
       type: "notice",
-      notice: { kind: "folder_settings_off", helpers, mark, ...(missing && { missing }) },
+      notice: {
+        ...{ kind: "folder_settings_off", helpers, mark },
+        ...(missing && { missing }),
+        ...(skills && { skills }),
+      },
     });
     const { peer, botId } = await engineWith("claude", true, [
       [off(false, "a"), say, off(false, "a")],
@@ -238,14 +247,22 @@ describe("a bot that asks before changes", () => {
       [off(true, "b"), say],
       [off(false, "c", ["plugins", "tools", "helpers"]), say],
       [off(false, "d", ["tools"]), say],
+      [off(false, "e", ["helpers", "commands"], "some"), say],
+      [off(false, "f", [], "some"), say],
+      [off(false, "g", [], "all"), say],
+      [off(false, "h", ["tools"], "all"), say],
     ]);
     const words =
       "Ada's folder has Claude Code settings that don't go with Ask before changes. Ada works without them";
-    expect(lines(await run(peer, botId, 6), "folder-settings-off")).toEqual([
+    expect(lines(await run(peer, botId, 10), "folder-settings-off")).toEqual([
       `${words}.`,
       `${words}, and without the folder's helpers and commands.`,
       `${words}, and without the folder's helpers, connected tools and plugins.`,
       `${words}, and without the folder's connected tools.`,
+      `${words}, and without the folder's helpers, commands and some of its skills.`,
+      `${words}, and without some of the folder's skills.`,
+      `${words}, and without the folder's skills.`,
+      `${words}, and without the folder's connected tools and skills.`,
     ]);
   });
 
@@ -253,7 +270,7 @@ describe("a bot that asks before changes", () => {
     [
       "its program is too old for it",
       () => new CantAskEveryTimeError(),
-      `Update Claude Code on ${process.platform === "darwin" ? "this Mac" : "this computer"} to use Ask before changes.`,
+      "Update Claude Code on this computer to use Ask before changes.",
     ],
     [
       "a file in its folder can't be read",

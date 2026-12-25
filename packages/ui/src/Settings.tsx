@@ -24,6 +24,7 @@ import { createPortal, flushSync } from "react-dom";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { versionLabel } from "./version-label.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { focusUnmoved } from "./chat-focus.ts";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
@@ -47,6 +48,7 @@ import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { useLastVerified, useMachineChange } from "./machine-change.ts";
 import "./bots/bots.css";
+import { FromSettings } from "./bots/Dialog.tsx";
 import { OPENCLAW_UPDATES_HEADING, OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { AppearanceModes, AppearanceSection } from "./appearance/AppearanceSection.tsx";
 import { CloseSettings } from "./settings-close.ts";
@@ -108,6 +110,7 @@ import {
   type SettingsSection,
 } from "./settings-meta.ts";
 import { runsBots } from "./whose.ts";
+import { OFFLINE_TRYING_AGAIN } from "./format.ts";
 export {
   sectionNameOn,
   SETTINGS_SECTIONS,
@@ -140,7 +143,7 @@ export function gatewayState(connection: ConnectionState): string {
 export function gatewayWords(connection: ConnectionState): string {
   const state = gatewayState(connection);
   const trying = connection.status === "connecting" || connection.status === "reconnecting";
-  return trying && state === "Offline" ? "Offline, trying again" : state;
+  return trying && state === "Offline" ? OFFLINE_TRYING_AGAIN : state;
 }
 
 type Section = SettingsSection;
@@ -330,6 +333,14 @@ export function Settings({
   const [pane, setPane] = useState<"nav" | "section">(initialSection ? "section" : "nav");
   const narrow = useNarrow();
   const sectionShown = pane === "section" || !narrow;
+  /** The list in the section's place, with the keyboard on it once the shell shows it, a frame on. */
+  const backToList = () => {
+    setPane("nav");
+    const unmoved = focusUnmoved();
+    requestAnimationFrame(() => {
+      if (unmoved()) toList();
+    });
+  };
   const [announcer, announceHere] = useAnnouncer();
   // The line belongs to the machine verified now (#2701): a confirmed switch empties it, saying
   // nothing, and nothing asked for on a machine before (an answer late, or its frame) says, empties
@@ -346,6 +357,8 @@ export function Settings({
   const [phoneAsk, setPhoneAsk] = useState(0);
   // The subscription whose page Usage opened in Providers: its way back is to Usage.
   const [fromUsage, setFromUsage] = useState<{ account: string } | null>(null);
+  // Providers' way to Usage: the subscription to count alone, or null for all of them.
+  const [usageAsk, setUsageAsk] = useState<{ account: string | null } | null>(null);
   // Updates' rows of computers: each opens Computers at that computer's page.
   const [machineAsk, setMachineAsk] = useState<Pick<Machine, "kind" | "homeId"> | null>(null);
   const setSection = (
@@ -451,11 +464,10 @@ export function Settings({
     // Opened on the list alone (a one-pane window): on the section it would open. Otherwise on the
     // section's heading, as choosing a section does. On the next frame: the shell shows the part
     // Settings asked for (`onPane`) only once Settings is drawn.
-    const opener = document.activeElement;
+    const unmoved = focusUnmoved();
     const focusOpened = () => {
       // Focus moved on since it opened (to a control of the section) stays there.
-      const now = document.activeElement;
-      if (now !== opener && now !== null && now !== document.body) return;
+      if (!unmoved()) return;
       const current = find('.b-nav-item[aria-current="page"]');
       if (!sectionShown && current) return void current.focus();
       // Opened at a row (search found it by its words): that row's control, in view.
@@ -493,10 +505,8 @@ export function Settings({
           const back = sectionRef.current?.querySelector<HTMLElement>(".b-section-head > .b-back");
           // Wide, the section's own Back to the list is hidden: the list is beside it.
           if (back && (narrow || back.dataset.b !== "to-nav")) back.click();
-          else if (narrow) {
-            setPane("nav");
-            requestAnimationFrame(toList);
-          } else return false;
+          else if (narrow) backToList();
+          else return false;
           return true;
         }
       : null;
@@ -515,15 +525,7 @@ export function Settings({
 
   const dot = connectionDot(connection, useWait(connection).stage);
   const toNav = (
-    <BackTo
-      name="Settings"
-      label="Back to settings"
-      data-b="to-nav"
-      onClick={() => {
-        setPane("nav");
-        requestAnimationFrame(toList);
-      }}
-    />
+    <BackTo name="Settings" label="Back to settings" data-b="to-nav" onClick={backToList} />
   );
   const backToChats = (
     <button
@@ -570,7 +572,12 @@ export function Settings({
       find(`[data-plan="${row}"], [data-page="usage-${row}"]`)?.focus();
     },
     onClose,
-    ...(shown.runsBots && { onUsage: () => setSection("usage") }),
+    ...(shown.runsBots && {
+      onUsage: (account?: string) => {
+        setUsageAsk({ account: account ?? null });
+        setSection("usage");
+      },
+    }),
   });
   const usageSection = useUsageSection({
     bots,
@@ -585,6 +592,7 @@ export function Settings({
     active: engine && section === "usage",
     shown: sectionShown,
     away: fromUsage !== null,
+    asked: usageAsk,
     toNav,
     announce,
     onOpenAccount: (account) => setSection("accounts", false, account),
@@ -598,6 +606,7 @@ export function Settings({
     onServiceShown,
     notYet: accessNotYet,
     t3Code,
+    openBot: onOpenBot,
   });
   const skillsSection = useSkillsSection({
     bots,
@@ -901,18 +910,20 @@ export function Settings({
   return (
     <OpenOpenClawUpdates.Provider value={openOpenClaw}>
       <CloseSettings.Provider value={onClose}>
-        {slots?.nav && slots.pane ? (
-          <>
-            {createPortal(nav, slots.nav)}
-            {createPortal(sectionPart, slots.pane)}
-          </>
-        ) : (
-          // No rail to stand in: the two panes over the whole window.
-          <div className="b-settings-page" data-pane={pane}>
-            {nav}
-            {sectionPart}
-          </div>
-        )}
+        <FromSettings.Provider value={true}>
+          {slots?.nav && slots.pane ? (
+            <>
+              {createPortal(nav, slots.nav)}
+              {createPortal(sectionPart, slots.pane)}
+            </>
+          ) : (
+            // No rail to stand in: the two panes over the whole window.
+            <div className="b-settings-page" data-pane={pane}>
+              {nav}
+              {sectionPart}
+            </div>
+          )}
+        </FromSettings.Provider>
       </CloseSettings.Provider>
     </OpenOpenClawUpdates.Provider>
   );

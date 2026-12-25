@@ -216,6 +216,10 @@ describe("what shows of this Mac's background engine", () => {
     expect(updateFailedWords({ state: "failed" })).toBe(
       "The update didn't go through. Try again in a minute.",
     );
+    // Its own words say when to try again: once is enough.
+    expect(updateFailedWords({ state: "failed", why: "bad-signature" })).toBe(
+      "The update server's answer wasn't signed by Clawtrate. Try again in a few minutes.",
+    );
   });
 
   it("#4124: every other state says its own words, and the commands use the full path", () => {

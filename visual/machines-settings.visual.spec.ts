@@ -396,7 +396,7 @@ for (const theme of ["dark", "light"] as const) {
         });
         await machinePage(page, settings, "ssh");
         const card = settings.getByTestId("other-waiting");
-        await expect(card.getByRole("status")).toHaveText("Engine restarting…");
+        await expect(card.getByRole("status")).toHaveText("Restarting Clawtrate on homelab…");
         await expect(card.getByRole("button")).toHaveCount(0);
         await picture(page, name("ssh-restarting"));
       });

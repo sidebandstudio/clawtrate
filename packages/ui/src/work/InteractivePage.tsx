@@ -15,6 +15,7 @@ import { useClawtrateState } from "../bridge.tsx";
 import { HandedNote, handedNote, useHandedText, type HandedRead } from "../HandedPreview.tsx";
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
 import { draftScopeOf } from "../legacy-drafts.ts";
+import { pressedIn } from "../reading-line.ts";
 import { useLiveFrame } from "./live-frame.ts";
 import { useOnScreen } from "./PageFrame.tsx";
 import {
@@ -266,8 +267,14 @@ export function PageSurface({
       const data = event.data;
       if (!frame?.contentWindow || event.source !== frame.contentWindow || !data?.clawtratePage)
         return;
+      if (typeof data.pressed === "boolean") {
+        pressedIn(frame, data.pressed);
+        return;
+      }
       if (data.listening) {
         started = false;
+        // What was pressed in the page before is gone.
+        pressedIn(frame, false);
         // A new start of the page: where the last one drew its parts says nothing of this one.
         mark({ pinned: new Map(), lost: new Set() });
         open();

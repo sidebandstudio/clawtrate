@@ -1,6 +1,6 @@
 - banner:
   - text: Clawtrate
-  - button "Engine update waiting"
+  - button "Devbox update waiting"
 - status
 - navigation "Bots":
   - button "Collapse sidebar"
@@ -47,7 +47,7 @@
   - group "Your computers":
     - heading "Your computers" [level=4]
     - button "Devbox Waiting for bots": Devbox Engine 0.0.9 Waiting for bots
-    - group "Engine update":
-      - status: Updating the engine on Devbox… Waiting for the bots to finish before restarting. Updating now stops them.
+    - group "Clawtrate update":
+      - status: Updating Clawtrate on Devbox… Waiting for the bots to finish before restarting. Updating now stops them.
       - button "Update now"
 - status

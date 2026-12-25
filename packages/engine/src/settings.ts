@@ -6,6 +6,7 @@ import {
   TURN_LIMIT_MIN_MINUTES,
   type EngineSettings,
 } from "./wire/frames.ts";
+import { readMeta, writeMeta } from "./schema.ts";
 import { settingKey, settingWritten } from "./setting-written.ts";
 import { t3Changed } from "./t3code/record.ts";
 import type { Decider, Projector } from "./types.ts";
@@ -20,12 +21,16 @@ export const TURN_LIMIT_REFUSED = `The turn limit is whole minutes from ${TURN_L
 /** Why a turn of the T3 Code switch is refused: only the owner turns it (#49). */
 export const T3_CODE_OWNER_ONLY = "Only the owner can turn this on or off.";
 
+/** Where the choice of OpenCode's free models is kept, once it is made. */
+const FREE_MODELS = "free_models";
+
 /** The settings as kept; the defaults where the row has none. */
 export function readSettings(db: DatabaseSync): EngineSettings {
   const row = db.prepare("SELECT turn_limit_minutes, t3_code FROM settings WHERE id = 1").get();
   return {
     turnLimitMinutes: Number(row?.turn_limit_minutes ?? TURN_LIMIT_DEFAULT_MINUTES),
     ...(row?.t3_code === 1 && { t3Code: true as const }),
+    ...(readMeta(db, FREE_MODELS) !== undefined && { freeModels: true as const }),
   };
 }
 
@@ -45,8 +50,10 @@ export const SETTINGS_DECIDERS: Record<string, Decider> = {
    * (`Command.from.owner`), or by the engine itself once the owner allowed it on its card.
    */
   "settings.set"(state, command) {
-    const { turnLimitMinutes, t3Code } = command.payload;
-    if (turnLimitMinutes === undefined && t3Code === undefined)
+    const { turnLimitMinutes, t3Code, freeModels } = command.payload;
+    if (freeModels !== undefined && freeModels !== true)
+      return { refused: "The free models can only be chosen." };
+    if (turnLimitMinutes === undefined && t3Code === undefined && freeModels === undefined)
       return { refused: TURN_LIMIT_REFUSED };
     if (turnLimitMinutes !== undefined && !isTurnLimit(turnLimitMinutes))
       return { refused: TURN_LIMIT_REFUSED };
@@ -59,6 +66,7 @@ export const SETTINGS_DECIDERS: Record<string, Decider> = {
       ...(turnLimitMinutes !== undefined &&
         now.turnLimitMinutes !== turnLimitMinutes && { turnLimitMinutes }),
       ...(t3Code !== undefined && (now.t3Code === true) !== t3Code && { t3Code }),
+      ...(freeModels === true && now.freeModels !== true && { freeModels }),
     };
     if (Object.keys(changed).length === 0) return { events: [], effects: [] };
     // A bot's line of an earlier change of the limit loses its Undo.
@@ -80,10 +88,11 @@ export const SETTINGS_DECIDERS: Record<string, Decider> = {
 };
 
 export const SETTINGS_PROJECTORS: Record<string, Projector> = {
-  /** Each setting the event names; an event from before T3 Code's switch names only the limit. */
+  /** Each setting the event names, and no other. */
   "settings.changed"(db, event) {
     const now = readSettings(db);
-    const { turnLimitMinutes, t3Code } = event.payload;
+    const { turnLimitMinutes, t3Code, freeModels } = event.payload;
+    if (freeModels === true) writeMeta(db, FREE_MODELS, 1);
     db.prepare(
       `INSERT INTO settings (id, turn_limit_minutes, t3_code) VALUES (1, ?, ?)
        ON CONFLICT (id) DO UPDATE SET turn_limit_minutes = excluded.turn_limit_minutes,

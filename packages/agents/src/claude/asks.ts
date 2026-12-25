@@ -48,6 +48,11 @@ import {
   deniedWords,
   denyingRule,
   denyRule,
+  isAboutOffers,
+  isForAllServers,
+  NAME_A_SERVER,
+  offeringServer,
+  resourceRule,
   refusalText,
   SOMETIMES_ONLINE,
 } from "../rules.ts";
@@ -66,7 +71,7 @@ import {
   runsWithNoCard,
   type EngineServer,
 } from "../engine-tools.ts";
-import { shownPath } from "../text.ts";
+import { offerWords, shownPath } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 import type { FolderLook } from "./plain.ts";
 
@@ -413,8 +418,10 @@ export class Asks {
    * When asking, a command too much to look into is put to the person (`ask`) even when a rule
    * allows it; with rules alone it is not, as rules never ask. In a session that asks every time,
    * `#everyTimeSays` decides, and for a bot that asks before changes `#strictSays` where its folder
-   * isn't plain or something from elsewhere was brought in. A tool the bot asks about before each
-   * use is put to the person, and a skill's command it asks about is refused.
+   * isn't plain or something from elsewhere was brought in. What a tool server offers to read is put
+   * to the person wherever its tools are (`#offers`). A tool the bot asks about before each
+   * use is put to the person, as what its server offers to read is, and a skill's command it asks
+   * about is refused.
    */
   async beforeTool(turnId: string | null, input: HookInput): Promise<HookJSONOutput> {
     const event = input.hook_event_name;
@@ -447,7 +454,20 @@ export class Asks {
       } catch {
         blocked = UNCHECKED_BLOCKED;
       }
-      if (blocked !== undefined) return deny(blocked);
+      if (blocked !== undefined) {
+        const all = isForAllServers(input.tool_name, toolInput as Record<string, unknown>);
+        const text = refusalText(blocked.what);
+        return deny(blocked, all ? `${text} ${NAME_A_SERVER}` : text);
+      }
+    }
+    if (this.#asksOfAll(input.tool_name, toolInput)) {
+      return {
+        hookSpecificOutput: {
+          hookEventName: event,
+          permissionDecision: "deny",
+          permissionDecisionReason: NAME_A_SERVER,
+        },
+      };
     }
     let found: Found;
     try {
@@ -490,6 +510,7 @@ export class Asks {
     const asks =
       says === "ask" ||
       (found === "unchecked" && this.#asking) ||
+      this.#offers(input.tool_name, toolInput) !== undefined ||
       this.#ruleAsks(input.tool_name, toolInput);
     const updatedInput = this.#waitsForHelper(input.tool_name, toolInput);
     if (!asks && updatedInput === undefined) return {};
@@ -528,7 +549,8 @@ export class Asks {
     if (this.#notKept(tool, from)) return { deny: NOT_KEPT_TOOL };
     const refused = REFUSED_TOOLS.get(tool);
     if (refused !== undefined) return { deny: refused };
-    if (this.#engineTool(tool, from) !== undefined) return "leave";
+    if (this.#engineTool(tool, from) !== undefined || this.#isOwnOffer(tool, call.tool_input))
+      return "leave";
     if (this.#kept && WEB_TOOLS.has(tool)) return "ask";
     const outside = this.#outside(tool, call.tool_input, call.cwd);
     if (outside !== undefined) return { deny: outside };
@@ -604,7 +626,8 @@ export class Asks {
     if (call.hook_event_name === "PreSkillShellCommand") return { deny: SKILL_COMMAND_ASKS };
     const tool = call.tool_name;
     const from = call.mcp_server && { mcpServer: call.mcp_server };
-    if (this.#engineTool(tool, from) !== undefined) return "leave";
+    if (this.#engineTool(tool, from) !== undefined || this.#isOwnOffer(tool, call.tool_input))
+      return "leave";
     const far = WEB_TOOLS.has(tool) || this.#leadsOutside(tool, call.tool_input, call.cwd);
     if (QUIET_TOOLS.has(tool) && !far) return "leave";
     const refused = await this.#notHeld();
@@ -668,9 +691,41 @@ export class Asks {
     return pattern.includes("..") || leadsOut(folder, resolve(from, path), start);
   }
 
+  /** The pattern this call of `tool` is put to the person for, whatever the mode, or none. */
+  #askRule(tool: string, given: object): string | undefined {
+    const input = given as Record<string, unknown>;
+    return denyingRule(this.#askFirst, tool, input) ?? resourceRule(this.#askFirst, tool, input);
+  }
+
   /** Whether this call of `tool` is put to the person, whatever the mode. */
   #ruleAsks(tool: string, input: object): boolean {
-    return denyingRule(this.#askFirst, tool, input as Record<string, unknown>) !== undefined;
+    return this.#askRule(tool, input) !== undefined;
+  }
+
+  /** Whether a call is for what the engine's own tool server offers to read: nothing, and no card. */
+  #isOwnOffer(tool: string, given: unknown): boolean {
+    const own = ownServer(this.#engine)?.name;
+    return (
+      own !== undefined && isAboutOffers(tool) && (given as { server?: unknown })?.server === own
+    );
+  }
+
+  /**
+   * The tool server a call asks for what it offers to read, where the bot asks before changes: it
+   * asks as the server's own tools do. None for the engine's own, and for any other call.
+   */
+  #offers(tool: string, input: object): string | undefined {
+    if (!this.#asking || this.#isOwnOffer(tool, input)) return undefined;
+    return offeringServer(tool, input as Record<string, unknown>);
+  }
+
+  /** Whether a call names no tool server while the bot would ask about it: no card could say which. */
+  #asksOfAll(tool: string, given: object): boolean {
+    const input = given as Record<string, unknown>;
+    if (!isForAllServers(tool, input)) return false;
+    // One that every such session refuses is refused in its own words.
+    const refused = this.#kept || (this.#everyTime && REFUSED_TOOLS.has(tool));
+    return (this.#asking && !refused) || resourceRule(this.#askFirst, tool, input) !== undefined;
   }
 
   /** Answers Claude Code's permission callback for a tool call of the turn `turnId`. */
@@ -715,6 +770,8 @@ export class Asks {
       const updatedInput = { questions: input.questions, answers: Object.fromEntries(given) };
       return { behavior: "allow", updatedInput, toolUseID };
     }
+    if (this.#asksOfAll(toolName, input))
+      return { behavior: "deny", message: NAME_A_SERVER, toolUseID };
     const ruleAsked = this.#ruleAsks(toolName, input);
     if ((!this.#asking && !this.#working && !ruleAsked) || this.#readsHanded(toolName, input)) {
       return { behavior: "allow", updatedInput: input, toolUseID };
@@ -731,7 +788,8 @@ export class Asks {
         toolUseID,
       };
     }
-    if (!this.#asking && !ruleAsked) return { behavior: "allow", updatedInput: input, toolUseID };
+    if ((!this.#asking || this.#isOwnOffer(toolName, input)) && !ruleAsked)
+      return { behavior: "allow", updatedInput: input, toolUseID };
     const unchecked = found === "unchecked";
     const engineTool = this.#engineTool(toolName, options);
     const count =
@@ -756,18 +814,25 @@ export class Asks {
       ? [ALLOW_ONCE, ALWAYS_ALLOW, DECLINE_OPTION]
       : [ALLOW_ONCE, DECLINE_OPTION];
     const { exact, ...does } = approvalAction(toolName, input, this.#folder, unchecked);
+    // What a server offers to read goes by the server, as the bot's list has it where it does.
+    const server = resourceRule(this.#askFirst, toolName, input) ?? this.#offers(toolName, input);
     const event =
       engineTool === undefined
         ? request(
             turnId,
             toolUseID,
             "approval",
-            approvalPrompt(toolName, input, options),
+            (server && offerPrompt(toolName, input, server)) ??
+              approvalPrompt(toolName, input, options),
             choices,
             {
               // Kept to the bot's folder, or asked by its list, nothing can be allowed for good, by
-              // the app either.
-              action: { ...does, ...(exact && !this.#kept && !ruleAsked && { exact }) },
+              // the app either. Nor can what a server offers, as its tools can't.
+              action: {
+                ...does,
+                ...(server !== undefined && { tool: server }),
+                ...(exact && !this.#kept && server === undefined && !ruleAsked && { exact }),
+              },
               itemId: toolUseID,
               ...(within !== undefined && { within }),
               ...(ruleAsked && { ruleAsked }),
@@ -1079,6 +1144,17 @@ function approvalPrompt(
   if (options.title) return options.title;
   const named = [options.displayName, options.description].filter(Boolean).join(": ");
   return named || toolName;
+}
+
+/**
+ * What a call reads or lists of what the tool server `server` offers, by the name its card has;
+ * none for a read that names no address, and for its events.
+ */
+function offerPrompt(toolName: string, { uri }: Record<string, unknown>, server: string) {
+  const name = server.replace(/^mcp__/u, "");
+  if (toolName === "ListMcpResourcesTool") return offerWords(name);
+  const reads = toolName === "ReadMcpResourceTool" || toolName === "ReadMcpResourceDirTool";
+  return reads && typeof uri === "string" ? offerWords(name, uri) : undefined;
 }
 
 /**

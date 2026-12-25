@@ -1,7 +1,7 @@
 - banner:
   - text: Clawtrate
-  - button "Updating engine…"
-- status: Updating engine…
+  - button "Updating homelab…"
+- status: Updating Clawtrate on homelab…
 - navigation "Bots":
   - button "Collapse sidebar"
   - navigation "Settings":
@@ -25,13 +25,13 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "homelab, engine restarting."
+  - button "homelab, restarting Clawtrate on homelab."
   - button "Settings"
 - separator "Sidebar width"
 - region "homelab Your bots":
   - button "Back to Computers": Computers
   - heading "homelab Your bots" [level=3]
-  - status: Engine restarting…
+  - status: Restarting Clawtrate on homelab…
   - button "Details"
   - button "Remove Clawtrate from homelab…"
   - status

@@ -39,7 +39,7 @@ import {
   SettingsSwitchRow,
 } from "../settings/parts.tsx";
 import { AddPermissionRow, SaidLine, StepButton, type Said } from "./connect-parts.tsx";
-import { CONNECT_WORDS, groupToAdd, nextStep } from "./connect-words.ts";
+import { CONNECT_WORDS, GROUP_OF, groupToAdd, nextStep, shownGroups } from "./connect-words.ts";
 import { CalendarMark, GmailMark, GoogleMark } from "./parts.tsx";
 import { SendRow, SendUnavailable } from "./SendRow.tsx";
 import {
@@ -290,12 +290,16 @@ export function AbilityRows({
   // The same on a model that may not use an account, which the page says once (`ModelLine`).
   const onModel = bot.google?.access === undefined;
   const off = googleOff(account, offer) || !onModel;
+  const shown = shownGroups(account, offer);
+  const asks = sendOf(account, bot.id) === "ask";
   return (
     <>
       {ABILITY_ORDER.map((ability) => {
         const words = ABILITY_WORDS[ability];
         const offered = account.offered.includes(ability);
         const on = allowed.includes(ability);
+        // What is on can always go off.
+        if (!on && !shown.includes(GROUP_OF[ability])) return null;
         const why = ability === "draft" && `${id}-why`;
         const info = why && <InfoTip id={why} about={words.name} describes={false} />;
         const add = onAdd && groupToAdd(account, ability, offer);
@@ -337,7 +341,7 @@ export function AbilityRows({
           </div>
         );
       })}
-      {send ? (
+      {!asks && !shown.includes("mail") ? null : send ? (
         <SendRow
           account={account}
           bot={bot}
@@ -346,7 +350,7 @@ export function AbilityRows({
           whyNot={onModel ? undefined : MODEL_LINE}
         />
       ) : (
-        <SendUnavailable asks={sendOf(account, bot.id) === "ask"} />
+        <SendUnavailable asks={asks} />
       )}
     </>
   );

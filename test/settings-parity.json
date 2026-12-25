@@ -87,6 +87,7 @@
     "lookT3Code",
     "otherComputerCancel",
     "otherComputerRead",
+    "phoneTailscaleLook",
     "readBotChanges",
     "readBotCopy",
     "readBotDelete",
@@ -192,6 +193,7 @@
     "unlinkService",
     "updateBotTeam",
     "useBotHome",
+    "useFreeModels",
     "workCode",
     "workMachineRemove"
   ],

@@ -83,7 +83,9 @@ test("#531: Escape on Restart to update? goes back to Restart to Update while th
   await openFixture(page, "scene=main&engine=on&updates=ready&engineupdate=ready");
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByRole("button", { name: "Updates", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Update engine", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Update Clawtrate on Devbox", exact: true }),
+  ).toBeVisible();
   const restart = page.getByRole("button", { name: "Restart to Update", exact: true });
   await restart.focus();
   await page.keyboard.press("Enter");

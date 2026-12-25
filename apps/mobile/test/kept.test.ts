@@ -298,8 +298,12 @@ describe("#55: each transcript item's rows, kept while what they're read from is
       ...workspace,
       runs: workspace.runs.map((run) => ({ ...run, state: "stopped" as const })),
     };
-    // The run Raw names, with its step as it was.
-    const renamed = { ...stopped, runs: stopped.runs.map((run) => ({ ...run, id: "run-2" })) };
+    // The run Raw names, with its step as it was: renamed only as the alias of the id history names.
+    const renamed = {
+      ...stopped,
+      runs: stopped.runs.map((run) => ({ ...run, id: "run-2" })),
+      queueAliases: { [RUN]: "run-2" },
+    };
     [base, tools, builtin, workspace, stopped, renamed].reduce((was, next) => {
       const before = turn(was);
       expect(turn(was)).toBe(before);

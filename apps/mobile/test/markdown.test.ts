@@ -497,7 +497,27 @@ describe("the bot's markdown on iOS", () => {
     );
     if (table?.t !== "table") throw new Error("not a table");
     // 15-point text: "short" is narrow, "Medium heading" is 14 × 15 × 0.55 + 16, and 200 characters are capped.
-    expect(columnWidths(table, 15)).toEqual([COLUMN_WIDTH.min, 132, COLUMN_WIDTH.max]);
+    expect(columnWidths(table, 15, 1, 342)).toEqual([COLUMN_WIDTH.min, 132, COLUMN_WIDTH.max]);
+  });
+
+  it("#5555: table columns grow with the person's text size, so a cell's words don't break a letter or two per line", () => {
+    const [table] = parseMarkdown(
+      [
+        "| Drive | Used | Status |",
+        "| --- | --- | --- |",
+        `| Transcodes | 41% | ${"wide ".repeat(40)} |`,
+      ].join("\n"),
+    );
+    if (table?.t !== "table") throw new Error("not a table");
+    // AX5 scales 15-point text 3.12 times: "Transcodes" is 10 × 15 × 3.12 × 0.55 + 16, within bounds that grow too.
+    expect(columnWidths(table, 15, 3.12, 1000)).toEqual([
+      274,
+      COLUMN_WIDTH.min * 3.12,
+      COLUMN_WIDTH.max * 3.12,
+    ]);
+    // On a 402-point iPhone the reply shows 342 points: the 200-character cell gets no more, so
+    // each of its lines reads without scrolling sideways.
+    expect(columnWidths(table, 15, 3.12, 342)).toEqual([274, COLUMN_WIDTH.min * 3.12, 342]);
   });
 
   it("#5524: caches repeated un-marked parses and handles plain text alongside GFM syntax", () => {

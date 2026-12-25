@@ -14,7 +14,7 @@ import {
   type WaitStage,
 } from "./OtherComputer.tsx";
 import { detailText } from "./strip-detail.ts";
-import { ENGINE_RESTARTING } from "./engine-update.ts";
+import { restartingSaid } from "./engine-update.ts";
 import { OpenLoginItems, type StartHere } from "./BackgroundEngine.tsx";
 import { BACKGROUND_WORDS, backgroundStopped, onBackground } from "./background-engine.ts";
 
@@ -201,9 +201,10 @@ export function stripFor(
       // press: the client tries again every second until the engine is back.
       if (connection.engine && stage !== null && stage !== "unreached" && stage !== "stopped") {
         const restarting = state.engineUpdate?.phase === "restarting";
+        const name = machineName(connection);
         return {
           tone: "busy",
-          text: restarting ? ENGINE_RESTARTING : waitLine(stage, machineName(connection)),
+          text: restarting ? restartingSaid(connection) : waitLine(stage, name),
           more: null,
           action: restarting ? null : "retry",
           countdown: false,

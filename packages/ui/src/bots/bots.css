@@ -829,6 +829,22 @@ button.b-choice[data-held] {
   color: var(--text-faint);
 }
 
+/* A row with Set up at its end, where the others say their state. */
+.b-choice-set-up {
+  display: flex;
+  align-items: center;
+}
+
+.b-choice-set-up > .b-choice {
+  flex: 1;
+  min-width: 0;
+}
+
+.b-choice-set-up > .button {
+  flex: none;
+  margin-right: 14px;
+}
+
 /* "Let the gateway choose": set apart from the accounts, its whole line readable. */
 .b-choices.b-gw {
   margin-top: 12px;
@@ -1769,6 +1785,25 @@ button.b-open > .icon {
   flex-direction: column;
   min-height: 0;
   overflow-y: auto;
+}
+
+/* A line between the list and its page, from under the title bar down. It belongs to the list, so it
+   goes with it when the sidebar folds; one pane has nothing to divide (below). */
+.rail:has(> .rail-settings)::after,
+.b-settings-page::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  /* A border, so forced colours keep it. */
+  border-right: 1px solid var(--border);
+  pointer-events: none;
+}
+
+.b-settings-page::after {
+  right: auto;
+  left: calc(var(--rail-width) - 1px);
 }
 
 .bot-list[hidden] {
@@ -2767,6 +2802,11 @@ button.b-open > .icon {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .rail:has(> .rail-settings)::after,
+  .b-settings-page::after {
+    content: none;
+  }
+
   .b-settings-page[data-pane="nav"] > .b-section,
   .b-settings-page[data-pane="section"] > .b-nav {
     display: none;
@@ -3619,12 +3659,8 @@ pre.instructions-text {
   text-wrap: pretty;
 }
 
-/* Settings › Providers, one subscription: the lone Remove… clear of the card above it, and the
-   line naming where its bots move wrapped as a paragraph is (rule 26). */
-.b-subscription-remove {
-  margin-top: 12px;
-}
-
+/* Settings › Providers, one subscription: the line naming where its bots move, wrapped as a paragraph
+   is (rule 26). */
 .b-subscription-moves {
   text-wrap: pretty;
 }

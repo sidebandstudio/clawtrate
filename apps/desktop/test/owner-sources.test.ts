@@ -19,6 +19,7 @@ const SCANNED = [
   "apps/desktop/src/web-host",
   "apps/desktop/src/main",
   "apps/desktop/src/engine",
+  "apps/desktop/src/host",
 ];
 
 /** Collections kept outside the registry's fields: why each one is bounded. */
@@ -138,6 +139,8 @@ const ALLOWED: Record<string, string> = {
     "one drawing of a team's chat, two for each retained step",
   "packages/core/src/open-chat.ts:openChat>starts":
     "one drawing of a team's chat, one for each retained run",
+  "packages/core/src/action-feed.ts:callSteps>byCall":
+    "one drawing of a task's chat, one for each retained tool step",
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "apps/desktop/src/main/sends-going.ts:SENDS":
     "static, the commands that carry a person's words to a bot",
@@ -349,6 +352,97 @@ const ALLOWED: Record<string, string> = {
     "one call's settings files, at most 64, handed to the caller when it ends",
   "apps/desktop/src/main/machines/transport.ts:<anonymous>>chunks":
     "one program's output stream, at most its limit in bytes, gone when it ends",
+  // The desktop host: the machines it reaches, the computers it pairs, their saved views (#3990).
+  "apps/desktop/src/host/device-marks.ts:deviceNews>followed":
+    "one per computer in the app's list, let go when it leaves the list or at stop",
+  "apps/desktop/src/host/device-marks.ts:deviceNews>told":
+    "one key per device of the person's a followed engine told of this launch, so at most their devices on those engines",
+  "apps/desktop/src/host/device-marks.ts:deviceNews>waiting":
+    "at most `MAX_WAITING` (8) to say, the oldest dropped first",
+  "apps/desktop/src/host/device-marks.ts:deviceNews>lately":
+    "at most `MAX_WAITING` (8) said lately, the oldest dropped first",
+  "apps/desktop/src/host/device-marks.ts:markedAlready>looking":
+    "one per computer added for the first time this launch, until its engine's devices are read, or at stop",
+  "apps/desktop/src/host/device-marks.ts:markedAlready>waiting":
+    "one per computer added this launch whose engine has other marked devices, until a window says so",
+  "apps/desktop/src/host/engine-program.ts:ENGINE_LINES.start":
+    "static, the arguments of one engine command, never added to",
+  "apps/desktop/src/host/engine-program.ts:ENGINE_LINES.update":
+    "static, the arguments of one engine command, never added to",
+  "apps/desktop/src/host/engine-program.ts:SHELL_NAMES":
+    "static, the four names read from a login shell",
+  "apps/desktop/src/host/engine-runtime.ts:HOST_ONLY":
+    "static, the three commands a window may not send",
+  "apps/desktop/src/host/google.ts:OUTCOMES.disconnect":
+    "static, the four outcomes of a disconnect",
+  "apps/desktop/src/host/google.ts:OUTCOMES.forget": "static, the two outcomes of a forget",
+  "apps/desktop/src/host/machines.ts:STARTS_NEXT":
+    "static, the four failures Connect again answers by starting Clawtrate there first",
+  "apps/desktop/src/host/machines.ts:withMachines>machines":
+    "one per machine the person added and kept; a removal or Forget takes its entry out",
+  "apps/desktop/src/host/machines.ts:withMachines>places":
+    "not capped yet (#3990): the reading place of each task a window kept one for on the computer in use, cleared when another comes into use",
+  "apps/desktop/src/host/machines.ts:withMachines>pairedMachines":
+    "rebuilt from `machines` as the list comes and at each refresh, one id per kept machine",
+  "apps/desktop/src/host/machines.ts:withMachines>sidebars":
+    "one saved sidebar per paired computer, read at launch; each goes once its engine's own list is read or it has no client",
+  "apps/desktop/src/host/machines.ts:withMachines>sessions":
+    "one bridge session per window, removed when it is disposed",
+  "apps/desktop/src/host/machines.ts:withMachines>listed":
+    "one entry per machine kept, as `machines`",
+  "apps/desktop/src/host/machines.ts:withMachines>inFile":
+    "two ids per machine in the list last written",
+  "apps/desktop/src/host/other-computer.ts:sealedListStore>aside":
+    "the entries the file held that couldn't be used, read once at load",
+  "apps/desktop/src/host/other-computer.ts:sealedListStore>carried":
+    "the computers the file held, none of them this run's; each one saved here drops one",
+  "apps/desktop/src/host/other-computer.ts:sealedListStore>saves":
+    "the marks of each computer this run saved; a save that failed adds none",
+  "apps/desktop/src/host/other-computer.ts:sealedListStore>opened":
+    "the copies that opened this run or the list says were used; a write that lands removes them",
+  "apps/desktop/src/host/other-computer.ts:sealedListStore>restored":
+    "the computers the first load found in copies; a write that lands empties it",
+  "apps/desktop/src/host/other-computer.ts:<anonymous>>left":
+    "one write's copies that couldn't be removed, at most those in `opened`, which it replaces",
+  "apps/desktop/src/host/other-computer.ts:withOtherComputer>remotes":
+    "one per computer kept, by its id; its removal takes it out",
+  "apps/desktop/src/host/other-computer.ts:withOtherComputer>listed":
+    "the computers kept, one entry each; a removal or a revoke takes its entry out",
+  "apps/desktop/src/host/other-computer.ts:withOtherComputer>inFile":
+    "one per computer in the list last written",
+  "apps/desktop/src/host/other-computer.ts:withOtherComputer>replaced":
+    "one per fresh code whose session isn't connected yet; its first connection, its removal or a quit takes it out",
+  "apps/desktop/src/host/other-computer.ts:withOtherComputer>seen":
+    "capped, when each of the latest `SEEN_CODES` (8) codes was first seen, the oldest dropped first",
+  "apps/desktop/src/host/other-computer.ts:withOtherComputer>sessions":
+    "one bridge session per window, removed when it is disposed",
+  "apps/desktop/src/host/phone-wifi.ts:LOOK_REASONS":
+    "static, the seven reasons a look at Tailscale fails",
+  "apps/desktop/src/host/phone-wifi.ts:ON_REASONS": "static, those seven and three more",
+  "apps/desktop/src/host/phone-wifi.ts:OFF_REASONS": "static, those seven and one more",
+  "apps/desktop/src/host/phone-wifi.ts:phoneWifiHost>made":
+    "capped by `keep`, the ids of the latest `KEPT_CODES` (8) codes made here",
+  "apps/desktop/src/host/phone-wifi.ts:phoneWifiHost>joined":
+    "capped by `keep`, the latest `KEPT_CODES` (8) phones that joined with those codes; Remove takes one out",
+  "apps/desktop/src/host/saved-view.ts:savedViews>pending":
+    "one per pairing with a write pending, emptied by that write `SAVED_WRITE_MS` later",
+  "apps/desktop/src/host/saved-view.ts:savedViews>removals":
+    "one count per pairing whose saved view was cleared or forgotten this launch",
+  "apps/desktop/src/host/saved-view.ts:savedViews>gone":
+    "one per pairing forgotten this launch, so a late write can't bring its records back",
+  "apps/desktop/src/host/saved-view.ts:savedViews>written":
+    "what was last written to each record still on disk, dropped with it, so within `SAVED_TOTAL_BYTES` after each eviction",
+  "apps/desktop/src/host/saved-view.ts:savedViews>sidebarAt":
+    "one time per pairing whose sidebar was written this launch",
+  "apps/desktop/src/host/saved-view.ts:savedViews>from":
+    "one per chat record written, until its task is no longer listed or its pairing goes",
+  "apps/desktop/src/host/saved-view.ts:<anonymous>>batch":
+    "one write's pending views, one per pairing, dropped once written",
+  "apps/desktop/src/host/this-mac.ts:UPDATES_OVER":
+    "static, the five engine states an update shows over",
+  "apps/desktop/src/host/this-mac.ts:CONNECTS": "static, the seven offers Connect is pressed on",
+  "apps/desktop/src/host/this-mac.ts:openThisMac>replaced":
+    "one per session of this Mac's engine that a new one replaced in the list this launch",
   // The engine update illustration has a fixed set of parts and keeps no frame history.
   "packages/core/src/engine-scene/motion.ts:strokes": "static, the wrench's keyframes",
   "packages/core/src/engine-scene/motion.ts:pulls": "static, six ratchet pulls",
@@ -468,10 +562,6 @@ describe("the source keeps no collection outside the registry", () => {
     root,
   );
   found.push(...scanFile(`${root}packages/engine/src/desktop-transfer.ts`, root));
-  found.push(...scanFile(`${root}apps/desktop/src/host/computer-requests.ts`, root));
-  found.push(...scanFile(`${root}apps/desktop/src/host/computer-asks.ts`, root));
-  found.push(...scanFile(`${root}apps/desktop/src/host/home-clients.ts`, root));
-  found.push(...scanFile(`${root}apps/desktop/src/host/app-settings.ts`, root));
   const fields = ownerClassFields();
 
   it("every class field holding a collection is one the registry names", () => {
