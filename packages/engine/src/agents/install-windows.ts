@@ -115,6 +115,9 @@ export function windowsInstaller(
       TEMP: temp,
       TMP: temp,
       PATH: `${system};${shell}`,
+      // Without it Windows PowerShell finds no program by its name alone, and starts one given by
+      // its full path in a window of its own, without waiting for it.
+      PATHEXT: ".COM;.EXE;.BAT;.CMD",
       PSModulePath: win32.join(shell, "Modules"),
       COMSPEC: win32.join(system, "cmd.exe"),
       // Codex's script runs only where this says Windows.

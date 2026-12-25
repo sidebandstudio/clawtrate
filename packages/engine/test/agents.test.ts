@@ -3203,6 +3203,7 @@ const WINDOWS_FIXED = {
   TEMP: `${PROFILE}AppData\\Local\\Temp`,
   TMP: `${PROFILE}AppData\\Local\\Temp`,
   PATH: "C:\\Windows\\System32;C:\\Windows\\System32\\WindowsPowerShell\\v1.0",
+  PATHEXT: ".COM;.EXE;.BAT;.CMD",
   PSModulePath: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules",
   COMSPEC: "C:\\Windows\\System32\\cmd.exe",
   OS: "Windows_NT",
