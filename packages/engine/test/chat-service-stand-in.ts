@@ -6,6 +6,7 @@
 import {
   CHAT_FILE_MAX_BYTES,
   CHAT_FRAME_MAX_BYTES,
+  CHAT_OUTDATED,
   CHAT_PRESS_MS,
   CHAT_PROTOCOL,
   CHAT_CARD_MAX,
@@ -163,6 +164,8 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
     origin,
     /** Says no to every connection, as while it is away. */
     away: false,
+    /** The version it speaks. An engine of an older one is told so. */
+    protocol: CHAT_PROTOCOL as number,
     /** What it says first instead of the truth. */
     hello: {} as Record<string, unknown>,
     ready: {} as Record<string, unknown>,
@@ -523,9 +526,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
       const nonce = randomBytes(24).toString("base64url");
       let engineId: string | undefined;
       socket.on("error", () => {});
-      socket.send(
-        JSON.stringify({ t: "hello", protocol: CHAT_PROTOCOL, origin, nonce, ...s.hello }),
-      );
+      socket.send(JSON.stringify({ t: "hello", protocol: s.protocol, origin, nonce, ...s.hello }));
       socket.on("message", (data) => {
         const frame = JSON.parse(String(data)) as Record<string, unknown>;
         if (engineId !== undefined) {
@@ -536,11 +537,12 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
         const key = String(frame.key);
         const known = verify(
           null,
-          Buffer.from(chatSignInText({ origin, nonce })),
+          Buffer.from(chatSignInText({ origin, nonce }, Number(frame.protocol))),
           createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: key }, format: "jwk" }),
           Buffer.from(String(frame.signature), "base64url"),
         );
         if (!known || request.url !== chatEnginePath(chatEngineId(key)!)) return socket.terminate();
+        if (Number(frame.protocol) < s.protocol) return socket.close(CHAT_OUTDATED);
         engineId = chatEngineId(key)!;
         s.signedIn.push(engineId);
         s.socket = socket;

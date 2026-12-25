@@ -64,6 +64,7 @@ export async function createWorld({
       now,
       log: (line) => lines.push(line),
       pressMs: () => world.pressMs,
+      protocol: () => world.protocol,
     });
   };
   await start();
@@ -74,6 +75,8 @@ export async function createWorld({
   const world = {
     /** How long a press waits for its engine, in place of the real time. */
     pressMs: undefined as number | undefined,
+    /** The version the service speaks, when that isn't the engine's. */
+    protocol: undefined as number | undefined,
     slack,
     discord,
     lines,

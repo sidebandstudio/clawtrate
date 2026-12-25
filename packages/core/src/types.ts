@@ -2902,6 +2902,8 @@ export interface ServiceLinksState {
   offered: ChatServiceName[];
   /** False while the engine and the channel service can't reach each other: no link answers. */
   reachable: boolean;
+  /** Not reachable because the engine is too old for the channel service: it has to be updated. */
+  outdated?: true;
   links: ServiceLink[];
   /**
    * The bots that can't be linked now, and why: `codex`, its agent can't be held to only

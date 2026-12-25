@@ -58,6 +58,8 @@ export interface Parts {
   listener: ListenerPort;
   /** For a test that can't wait as long as `CHAT_PRESS_MS`. */
   pressMs?: number | undefined;
+  /** For a test of a service that is newer than its engines. Absent: `CHAT_PROTOCOL`. */
+  protocol?: number | undefined;
   /** What everybody together has used of the host's day. */
   day: { full(): Promise<boolean> };
 }
@@ -74,12 +76,13 @@ export interface RoomHost {
  * What came of a delivery: the engine's own word, or why it has none. `spent`: the engine may ask
  * for nothing more today, so no answer could come. `held`: a question that waits for its computer
  * (`InstallationPort.held`). `ended` and `taken-back`: one that waited and won't run, because its
- * person stopped it or deleted it.
+ * person stopped it or deleted it. `outdated`: its engine is too old to sign in.
  */
 export type Delivered =
   | ChatGot["result"]
   | "away"
   | "silent"
+  | "outdated"
   | "not-linked"
   | "spent"
   | "held"

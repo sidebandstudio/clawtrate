@@ -69,6 +69,7 @@ export async function startNodeHost(options: {
   log: (line: string) => void;
   /** As in `Parts`, read at each press. */
   pressMs?: () => number | undefined;
+  protocol?: () => number | undefined;
 }): Promise<NodeHost> {
   const { settings, now, log } = options;
   const db = new DatabaseSync(options.database);
@@ -228,6 +229,9 @@ export async function startNodeHost(options: {
     day: meter,
     get pressMs() {
       return options.pressMs?.();
+    },
+    get protocol() {
+      return options.protocol?.();
     },
   };
   const listening = new Set<RoomSocket>();

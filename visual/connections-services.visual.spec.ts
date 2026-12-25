@@ -1291,6 +1291,19 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(note).toHaveCount(0);
       });
 
+      test("#5859: an engine too old for Slack is said to need an update, with that page's button", async ({
+        page,
+      }) => {
+        await connections(page, "outdated&updates=nothing-newer&engineupdate=ready", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        const card = page.getByTestId("service-workspace");
+        await expect(card).toContainText(
+          "Clawtrate on Devbox needs an update. After that your bots answer in Slack again.",
+        );
+        await expect(card.getByRole("button")).toHaveText(["Update Clawtrate on Devbox"]);
+        await picture(page, name("outdated"));
+      });
+
       test("#5454: Discord's page says too that the bots' computer can't be reached", async ({
         page,
       }) => {
