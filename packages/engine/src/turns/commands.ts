@@ -50,7 +50,6 @@ import { isId as isModelId } from "../agents/models.ts";
 import {
   cutAtWord,
   NAME_FROM_MESSAGES,
-  ownMessages,
   TITLE_MAX_CHARS,
   titleEvents,
   UNTITLED,
@@ -408,9 +407,7 @@ export function namedBy(
   // cut short by a restart is not asked again.
   const again =
     task?.titleSource === "first-message" &&
-    ownMessages(state.messages(task.id)).filter(
-      (message) => message.role === "person" && message.id !== messageId,
-    ).length < NAME_FROM_MESSAGES;
+    state.ownAsked(task.id, messageId, NAME_FROM_MESSAGES) < NAME_FROM_MESSAGES;
   if (task === undefined || (events.length === 0 && !again)) return { events, effects: [] };
   const effect = { kind: "task.name", payload: { taskId: task.id }, diesWithAgent: true };
   return { events, effects: [effect] };
