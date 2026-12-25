@@ -86,6 +86,7 @@ import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
 import { canFocus, focusChat } from "./chat-focus.ts";
 import {
+  CATCHING_UP,
   liveFlags,
   refreshNoteShown,
   StatusStrip,
@@ -2381,7 +2382,7 @@ export function Shell({
     }) ??
     null;
   const catchingUp =
-    phase === "dropped" && state.connection.status === "connected" && strip?.tone === "warn";
+    phase === "dropped" && state.connection.status === "connected" && strip?.more === CATCHING_UP;
   // Reading again keeps every hold: closing and opening would not read while another view holds
   // the task. A view the host doesn't count as holding it (its open was refused, or a reopen
   // after a reconnect was) is told so, and opens the task instead, unless it has left the task
