@@ -73,8 +73,16 @@ export const linkTeam = (env: Env): string | null =>
  */
 export const SIGN_AFTER_PACKAGING = "CLAWTRATE_WINDOWS_SIGNING";
 
-/** What is wrong with the setting's value, or null when it is unset or `after-packaging`. */
+/**
+ * What is wrong with the setting, or null when it is unset or `after-packaging`. Windows finds a
+ * variable in any letter case, but a copy of its environment only in the case it was set with, so
+ * the name in another case would be read by some of the build's steps and missed by others.
+ */
 function afterPackagingProblem(env: Env): string | null {
+  const other = Object.keys(env).find(
+    (key) => key !== SIGN_AFTER_PACKAGING && key.toUpperCase() === SIGN_AFTER_PACKAGING,
+  );
+  if (other) return `${other} must be written ${SIGN_AFTER_PACKAGING}`;
   const value = env[SIGN_AFTER_PACKAGING];
   return value === undefined || value === "after-packaging"
     ? null

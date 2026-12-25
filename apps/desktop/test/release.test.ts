@@ -123,6 +123,14 @@ describe("signing", () => {
         "CLAWTRATE_WINDOWS_SIGNING must be after-packaging or unset.",
       );
     }
+    // Windows reads the name in any letter case, a copy of its environment only as it was set.
+    for (const name of ["clawtrate_windows_signing", "Clawtrate_Windows_Signing"]) {
+      const env = { [name]: "after-packaging" };
+      const problem = `${name} must be written CLAWTRATE_WINDOWS_SIGNING`;
+      expect(signingProblems(env, "win")).toEqual([problem]);
+      expect(() => signingPlan(env)).toThrow(`${problem}.`);
+      expect(() => updateDefines(env, new Date())).toThrow(`${problem}.`);
+    }
     // A certificate as well would sign twice; the build stops before it starts.
     expect(
       signingProblems({ ...later, WIN_CSC_LINK: "x", WIN_CSC_KEY_PASSWORD: "y" }, "win"),

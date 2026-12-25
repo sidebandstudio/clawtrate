@@ -110,10 +110,10 @@ it("#308: the unsigned check refuses a Windows build whose receipt doesn't say i
 const posix = it.skipIf(process.platform === "win32");
 
 posix.each([
-  [{}, "unsigned"],
-  [{ CLAWTRATE_WINDOWS_SIGNING: "after-packaging" }, "after-packaging"],
-  [{ WIN_CSC_LINK: "fixture", WIN_CSC_KEY_PASSWORD: "fixture" }, "certificate"],
-] as const)("#308: a Windows candidate's receipt says how %j signs it", (signing, recorded) => {
+  ["unsigned", {}],
+  ["after-packaging", { CLAWTRATE_WINDOWS_SIGNING: "after-packaging" }],
+  ["certificate", { WIN_CSC_LINK: "fixture", WIN_CSC_KEY_PASSWORD: "fixture" }],
+] as const)("#308: a Windows candidate's receipt says %s for such a build", (recorded, signing) => {
   const out = mkdtempSync(join(tmpdir(), "candidate-windows-"));
   onTestFinished(() => rmSync(out, { recursive: true, force: true }));
   const built = join(out, "built");

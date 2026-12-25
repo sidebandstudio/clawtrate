@@ -55,7 +55,7 @@ it("#4005: the Windows installer starts the verified file with the update argume
   expect(script.indexOf("ComputeHash")).toBeLessThan(script.indexOf("Process.Start"));
 });
 
-it("#308: an unsigned build starts a signed update as any other, checking its bytes and no publisher signature", async () => {
+it("#308: the update helper checks an installer's bytes and reads no publisher signature", async () => {
   const run = runner("started");
   const installer = windowsInstaller(run);
   expect(await installer.inspect(file)).toBeNull();
