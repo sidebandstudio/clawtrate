@@ -2,7 +2,7 @@
 
 > Your agents, orchestrated.
 
-Clawtrate is a free, open-source Mac app for running a team of bots on your computer with Claude Code, Codex, Gemini, OpenCode, Kiro or GitHub Copilot. It is MIT licensed. Your provider’s rates and limits still apply.
+Clawtrate is a free, open-source Mac app for running a team of bots on your computer with Claude Code, Codex, Gemini, OpenCode or Kiro. It is MIT licensed. Your provider’s rates and limits still apply.
 
 ## What you can do
 

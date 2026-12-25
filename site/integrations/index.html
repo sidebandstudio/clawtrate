@@ -791,7 +791,8 @@
       </section>
       <section id="platforms" class="native">
         <div class="wrap">
-          <h2 data-enter>Bring your own setup</h2>
+          <!-- An older link to a provider that has no panel here leads to all of them. -->
+          <h2 id="provider-copilot" data-enter>Bring your own setup</h2>
           <p class="lede">
             Give each bot its own provider and model. Pick a provider to see how to connect it.
           </p>
@@ -871,22 +872,7 @@
                   height="40"
                   loading="lazy"
                   decoding="async"
-                /><span>Kiro</span></button
-              ><button
-                type="button"
-                id="provider-copilot-tab"
-                data-key="copilot"
-                aria-controls="provider-copilot"
-              >
-                <img
-                  class="mark-img copilot-mark"
-                  src="../assets/logos/github-copilot.svg"
-                  alt=""
-                  width="40"
-                  height="40"
-                  loading="lazy"
-                  decoding="async"
-                /><span>GitHub Copilot</span>
+                /><span>Kiro</span>
               </button>
             </div>
             <div class="outcomes">
@@ -957,21 +943,6 @@
                   <p>
                     Install the Kiro CLI and sign in on the computer where the bot will run. Choose
                     <b>Check again</b> in Clawtrate, then select Kiro for your bot.
-                  </p>
-                </div>
-              </div>
-              <div
-                class="choice copilot"
-                data-panel="copilot"
-                id="provider-copilot"
-                aria-labelledby="provider-copilot-tab"
-              >
-                <div class="provider-copy">
-                  <h3>GitHub Copilot</h3>
-                  <p>
-                    Sign in to the GitHub Copilot CLI with your GitHub account on the computer that
-                    runs your bots. Choose <b>Check again</b> in Clawtrate, then select GitHub
-                    Copilot.
                   </p>
                 </div>
               </div>

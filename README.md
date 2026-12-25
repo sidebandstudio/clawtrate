@@ -18,7 +18,7 @@
 
 **Clawtrate** is a free, open-source Mac app for running your own team of bots. Give each bot a job and [see what it brings back](https://clawtrate.dev/#claws). Follow its work on your iPhone.
 
-Choose [Claude Code](https://clawtrate.dev/integrations/#provider-claude), [Codex](https://clawtrate.dev/integrations/#provider-codex), [OpenCode](https://clawtrate.dev/integrations/#provider-opencode), [Kiro](https://clawtrate.dev/integrations/#provider-kiro) or [GitHub Copilot](https://clawtrate.dev/integrations/#provider-copilot) for each bot. For [Gemini](https://clawtrate.dev/integrations/#provider-gemini), connect Google in OpenCode and select a Gemini model for your bot.
+Choose [Claude Code](https://clawtrate.dev/integrations/#provider-claude), [Codex](https://clawtrate.dev/integrations/#provider-codex), [OpenCode](https://clawtrate.dev/integrations/#provider-opencode) or [Kiro](https://clawtrate.dev/integrations/#provider-kiro) for each bot. For [Gemini](https://clawtrate.dev/integrations/#provider-gemini), connect Google in OpenCode and select a Gemini model for your bot.
 
 <a href="https://clawtrate.dev/#demo"><img width="100%" src=".github/readme/bakery.webp" alt="A baker asks Otto for an Instagram caption. With six of 18 guava rolls prepaid, the draft offers six boxes of two for $8 a box."></a>
 

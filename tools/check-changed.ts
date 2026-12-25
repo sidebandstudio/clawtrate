@@ -204,6 +204,7 @@ function sharedReaders(file: string): string[] {
   // The pages link to one another and their assets. Check the linked destinations too.
   if (file.startsWith("site/"))
     return [
+      "test/site-agents.test.ts",
       "test/site-docs.test.ts",
       "test/site-seo.test.ts",
       "test/site-studio.test.ts",
