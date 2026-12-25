@@ -233,6 +233,20 @@ export const RESOLVE_TRIES = 3;
 export const rulesNotHeldLine = (agent: string, cannot: readonly string[]): string =>
   notHeldLine(AGENT_NAMES[agent as BotAgent] ?? agent, cannot);
 
+/**
+ * Why a turn's message wasn't sent, or its run ended (`left`): the program of `agent` doesn't run by
+ * the rules of asking first. `bot`, only for the person who wrote its message: what to do about it.
+ */
+const rulesNotTakenLine = (agent: string, left: boolean, bot: string | undefined): string => {
+  const [what, next] = left
+    ? ["stopped following the rules for Ask before changes, so this run ended", "Send your message"]
+    : ["didn't take the rules for Ask before changes, so nothing was sent", "Try"];
+  return (
+    `${AGENT_NAMES[agent as BotAgent] ?? agent} ${what}.` +
+    (bot === undefined ? "" : ` ${next} again, or let ${bot} run on something else.`)
+  );
+};
+
 /** The same on the computer `there`, whose Clawtrate is too old to hold them. */
 export const updateThereLine = (there: string | undefined, cannot: readonly string[]): string =>
   `This bot's rules are not enforced on ${there ?? "the computer it works on"}: ` +
@@ -646,8 +660,17 @@ const isRulesNotHeld = (failure: Failure | undefined): boolean =>
 const isFolderChanged = (failure: Failure | undefined): boolean =>
   failure?.kind === "other" && failure.folderChanged === true;
 
-/** Name the agent that ran this turn even if the bot later changes subscriptions. */
-function failureLine(agent: string, failure: Failure | undefined): string | undefined {
+/**
+ * Name the agent that ran this turn even if the bot later changes subscriptions. `bot`: its name
+ * now, for the person who wrote the message.
+ */
+function failureLine(
+  agent: string,
+  failure: Failure | undefined,
+  bot?: string,
+): string | undefined {
+  if (failure?.kind === "other" && (failure.rulesNotTaken === true || failure.rulesLeft === true))
+    return rulesNotTakenLine(agent, failure.rulesLeft === true, bot);
   // Only of a session opened for real work.
   if (failure?.kind === "other" && failure.notKept === true) return CANT_WORK;
   // Only of one opened for an answer alone.
@@ -1406,6 +1429,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   /** Whether the turn's line may ask for its message again: only a person has one to send. */
   const canSendAgain = (turn: Running): boolean =>
     record.view((state) => personCanSendAgain(state, turn.id));
+
+  /** What a sentence calls the bot, by its name as it is now. */
+  const botName = (botId: string): string =>
+    record.view((state) => state.bot(botId)?.name) ?? "this bot";
 
   /** Turns whose session closed while their files went to its machine, and that went again. */
   const carriedAgain = new Set<string>();
@@ -2183,6 +2210,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
       return;
     }
+    if (notice.kind === "asks_without") {
+      // Said before each message goes; its chat says it once (`turn.asks-without`).
+      const running = active.get(taskId);
+      const parts = notice.parts.join(",");
+      if (!running || record.view((state) => state.saidWithout(held.botId)) === parts) return;
+      const { id: turnId } = running;
+      commitAs(taskId, `asks-without:${turnId}`, "turn.asks-without", {
+        ...{ taskId, turnId, agent: held.agent, parts },
+      });
+      return;
+    }
     if (notice.kind === "tool_server_failed") {
       const name = failureText(notice.name, LINE_TOOL_SERVER_CHARS);
       if (name === null) return;
@@ -2432,7 +2470,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           turn,
           event.outcome,
           event.outcome === "failed" ? event.failure : undefined,
-          event.outcome === "failed" ? failureLine(held.agent, event.failure) : undefined,
+          event.outcome === "failed"
+            ? failureLine(
+                held.agent,
+                event.failure,
+                canSendAgain(turn) ? botName(held.botId) : undefined,
+              )
+            : undefined,
         );
     }
   };

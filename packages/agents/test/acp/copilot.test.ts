@@ -218,7 +218,7 @@ describe("a Copilot session", () => {
   );
 
   it("sends a command it names as harmless, and words that only mention one", async () => {
-    const named = { ...COPILOT, commandsInText: ["compact"] };
+    const named: AcpAgent = { ...COPILOT, ownCommands: { only: ["compact"] } };
     for (const [agent, text] of [
       [named, "/Compact"],
       [COPILOT, "/tmp/notes.txt is broken"],

@@ -48,6 +48,7 @@ import { lacksKeyStore } from "./key-store.ts";
 import { acpLaunch, findAcpProgram, type AcpAgent } from "./launch.ts";
 import { newLocalAccess, putFile, type LocalAccess } from "./local-access.ts";
 import { askLocal } from "./local-status.ts";
+import type { OpenCodeRule } from "./opencode-rules.ts";
 import { ACP_ERRORS, isFrom } from "./protocol.ts";
 import { AcpRpcError } from "./rpc.ts";
 import { AcpSession, exitOf, RETIRED_EXIT_MS, shownId, type StartedProgram } from "./session.ts";
@@ -64,6 +65,8 @@ export interface AcpAdapterOptions {
   readonly clock?: Clock;
   /** The system the program runs on; tests give their own. */
   readonly host?: LaunchHost;
+  /** Asks a started program something of itself; tests give a stand-in. */
+  readonly askLocal?: typeof askLocal;
   /** Starts a look's run of the program; tests give a stand-in. */
   readonly startProgram?: StartProgram;
 }
@@ -226,7 +229,12 @@ export class AcpAdapter implements AgentAdapter {
   async openSession(given: OpenSessionInput): Promise<AgentSession> {
     const { agent } = this.#options;
     // Taken once, before anything is awaited: a change to the caller's object later changes nothing.
-    const input: OpenSessionInput = { ...given, env: { ...given.env } };
+    const mode = given.permissionMode && agent.sessionModes?.[given.permissionMode];
+    const input: OpenSessionInput = {
+      ...given,
+      env: { ...given.env },
+      ...(mode === undefined ? {} : { mode }),
+    };
     // No hook here answers a call before it runs: never run with a rule the engine doesn't hold.
     const cannot = [
       ...(input.rules === undefined
@@ -283,8 +291,11 @@ export class AcpAdapter implements AgentAdapter {
     known?: string,
   ): Promise<AcpSession> {
     const start = this.#options.start ?? spawnStdio;
+    const askProgram = this.#options.askLocal ?? askLocal;
     /** The version the program reported once it ran, when that one takes another start. */
     let other: { readonly version: string; readonly ended: Promise<true> } | undefined;
+    /** What the person's own settings forbid, once the program said it: each later start has it. */
+    let theirs: readonly OpenCodeRule[] = [];
     /** The next start made ready, with what is its own. */
     const nextStart = async (): Promise<{ secret?: string; run: () => StartedProgram }> => {
       if (agent.ownStart === undefined) return { run: () => ({ process: start(launch()) }) };
@@ -293,14 +304,19 @@ export class AcpAdapter implements AgentAdapter {
       const takes = version === undefined ? "all" : takesOf(version, input, agent);
       const { password: secret, ...local } = await newLocalAccess();
       const access: LocalAccess = takes === "all" ? { ...local, password: secret } : local;
-      const { freeLimit: limit } = agent;
+      const { freeLimit: limit, rulesInForce: rules } = agent;
       const asks = takes !== "none" && typeof heldTo === "string" && limit?.of(heldTo) === true;
       const run = (): StartedProgram => {
         const own = takes === "all" ? agent.ownFile?.(input, host) : undefined;
         const file = own && putFile(own);
+        let held: ProgramLaunch;
         let process: CodexProcess;
+        const bound = theirs;
         try {
-          process = start(takes === "none" ? launch() : launch({ access, file: file?.path }));
+          held = takes === "none" ? launch() : launch({ access, file: file?.path });
+          if (bound.length > 0)
+            held = { ...held, env: { ...held.env, ...this.#binding(input, host, bound) } };
+          process = start(held);
         } catch (error) {
           file?.drop();
           throw error;
@@ -318,8 +334,19 @@ export class AcpAdapter implements AgentAdapter {
           ...(version === undefined ? {} : { reports }),
           ...(asks && {
             freeLimit: async (id: string) =>
-              limit!.read(await askLocal(access, limit!.path(input.cwd)), id, Date.now()),
+              limit!.read(await askProgram(access, limit!.path(input.cwd)), id, Date.now()),
           }),
+          ...(rules !== undefined &&
+            input.permissionMode !== undefined &&
+            agent.sessionModes?.[input.permissionMode] !== undefined && {
+              rulesInForce: async (id: string) => {
+                const asked = rules.paths(input.cwd, id).map((path) => askProgram(access, path));
+                const said = rules.read(await Promise.all(asked), held, bound);
+                if (typeof said !== "object") return said;
+                theirs = said.theirs;
+                return "again";
+              },
+            }),
         };
       };
       return takes === "all" ? { secret, run } : { run };
@@ -769,12 +796,16 @@ export class AcpAdapter implements AgentAdapter {
    * model that cannot be bound, or a setup of the program's own that could undo the binding, and
    * the program is not started.
    */
-  #binding(input: OpenSessionInput, host: LaunchHost): Readonly<Record<string, string>> {
+  #binding(
+    input: OpenSessionInput,
+    host: LaunchHost,
+    theirs?: readonly OpenCodeRule[],
+  ): Readonly<Record<string, string>> {
     const { agent } = this.#options;
     if (agent.bind === undefined) return {};
     this.#override(input, host);
     if (input.model === undefined) return {};
-    const binding = agent.bind(input.model, input.permissionMode, input.engineAsks?.tools);
+    const binding = agent.bind(input.model, input.permissionMode, input.engineAsks?.tools, theirs);
     if (binding === undefined) {
       // The id as text shows it, and without a secret the caller gave.
       const secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);

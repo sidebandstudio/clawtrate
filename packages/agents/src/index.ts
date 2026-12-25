@@ -1,6 +1,7 @@
 export type * from "./adapter.ts";
 export {
   COULD_NOT_LOOK,
+  ASK_PARTS,
   FOLDER_PARTS,
   MAX_SUBSCRIPTION_WINDOWS,
   STOP_TASKS_WAIT_MS,
@@ -130,6 +131,7 @@ export { OPENCODE } from "./acp/opencode.ts";
 export { freeModelLine, freePickLine } from "./acp/opencode-free.ts";
 export { KIRO } from "./acp/kiro.ts";
 export { COPILOT, COPILOT_SIGN_IN } from "./acp/copilot.ts";
+export { commandsSent } from "./acp/launch.ts";
 export { ownCommandIn } from "./acp/session.ts";
 export { ACP_ASK } from "./acp/asks.ts";
 export {

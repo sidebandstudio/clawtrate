@@ -37,6 +37,7 @@ import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { settingKey, settingWritten } from "../setting-written.ts";
 import { asksFirstWritten } from "./ask-first.ts";
+import { writeMeta } from "../schema.ts";
 import { stmt } from "../statements.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
 import type {
@@ -1464,6 +1465,11 @@ export const lastLookOf = (botId: string): string => `bot-look:${botId}`;
 export const forgetLastLook = (db: DatabaseSync, botId: string): void =>
   void db.prepare("DELETE FROM meta WHERE key = ?").run(lastLookOf(botId));
 
+/** Where what a bot's chat last said it works without is kept, until it no longer asks first. */
+export const saidWithoutOf = (botId: string): string => `asks-without:${botId}`;
+const forgetSaidWithout = (db: DatabaseSync, botId: string): void =>
+  void db.prepare("DELETE FROM meta WHERE key = ?").run(saidWithoutOf(botId));
+
 export const BOT_DECIDERS: Record<string, Decider> = {
   /** What the turn runner reports, when `toolsReported` says it changes the list. */
   "bot.tools.report"(state, command) {
@@ -2259,7 +2265,13 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     }
     keepSubscription(db, id);
     if ("model" in set) keepChoice(db, id);
+    if (set.permissions === "full") forgetSaidWithout(db, id);
     forgetCommandsOf(db, id);
+  },
+  /** With the line in a chat that says it (`turn.asks-without`). */
+  "bot.asks-without"(db, event) {
+    const { botId, parts } = event.payload;
+    writeMeta(db, saidWithoutOf(String(botId)), String(parts));
   },
   "bot.tools.seen"(db, event) {
     db.prepare("UPDATE bots SET tools_json = ? WHERE id = ?").run(
@@ -2460,6 +2472,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare("DELETE FROM bot_references WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM bot_changes WHERE bot_id = ?").run(id);
     forgetLastLook(db, id);
+    forgetSaidWithout(db, id);
     forgetGoogleRead(db, id);
     // Its makes go with it, made or making: their lines went with its tasks.
     db.prepare("DELETE FROM bot_makes WHERE bot_id = ? OR maker_id = ?").run(id, id);
