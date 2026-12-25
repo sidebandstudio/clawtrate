@@ -1833,7 +1833,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     let code = made.code ?? "";
     /** When the code isn't sent any more, by this computer's clock: the two may differ. */
     let sendBy = Infinity;
-    /** Over streams, has the code made, once it or the key it comes with is needed; else why there is none. */
+    /** Over streams, has the code made, for itself or the key with it; else why there is none. */
     const madeCode = async (): Promise<ConnectFailed | null> => {
       if (pair === undefined || given || (code !== "" && Date.now() < sendBy)) return null;
       const its = await pair().catch(async (error: unknown) => {
