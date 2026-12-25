@@ -16,8 +16,9 @@
   - list:
     - listitem: Keep the download. Your browser may say the file isn't commonly downloaded. Choose to keep it.
     - listitem: Open it anyway. Microsoft Defender SmartScreen shows "Windows protected your PC" and names an unknown publisher. Choose More info, then Run anyway.
-    - listitem: Choose who it's for. Installed only for you, it needs no administrator. Installed for everyone on the PC, Windows asks an administrator first.
-    - listitem: Updates check themselves. Clawtrate installs an update from Settings, Updates only after a signed update feed vouches for that exact file.
+    - listitem: Choose "Only for me". Clawtrate can then update itself, and it needs no administrator. If you install it for anyone who uses the computer, Windows asks an administrator first, and you have to download each update from this page.
+    - listitem: Updates check themselves. If you installed it only for you, Clawtrate installs an update from Settings, Updates, but only after a signed update feed vouches for that exact file.
+    - listitem: Minimize it, don't close it. Closing the window quits Clawtrate for now. You stop getting notifications, and bots that live on that PC stop working.
   - heading "Your first task" [level=2]
   - list:
     - listitem: Open Clawtrate from the Start menu.
