@@ -18,7 +18,8 @@
 // state, and repeating, as the window comes forward, and whether the link's words are sent. What it
 // can't show: a keyboard's own repeat timing, which comes from its driver; how Chromium would treat a
 // keyboard's key differently from SendInput's, which Windows marks as injected and Chromium's repeat
-// check doesn't read; and a Mac, where the check is skipped.
+// check doesn't read; Alt+Enter, which Windows sends as another message; a link that starts the app or
+// finds its window minimized; and a Mac, where the check is skipped.
 //
 // The app is a copy of the run's on a data folder of the test's own, so the run's app and its state
 // are left as they were. The check prints which outcome it saw.
@@ -294,6 +295,8 @@ test("#5022: Enter held in another app as a chat link brings the window forward 
       const beside: string[] = [];
       helper.stderr.on("data", (chunk: Buffer) => beside.push(chunk.toString()));
       const closed = new Promise((resolve) => helper!.once("close", resolve));
+      // A helper that stopped is told by its steps' end, not by the write that finds it gone.
+      helper.stdin.on("error", (error) => beside.push(String(error)));
       const next = async <T>(ms: number, stage: string): Promise<T> => {
         const by = Date.now() + ms;
         for (;;) {
@@ -356,7 +359,7 @@ test("#5022: Enter held in another app as a chat link brings the window forward 
       while (!(await sent()) && Date.now() < until) await sleep(250);
       const wasSent = await sent();
       const got = await keydowns();
-      const evidence = { held, forward, repeated, keydowns: got, sent: wasSent };
+      const evidence = { held, forward, repeated, keydowns: got, sent: wasSent, beside };
       await test.info().attach("held-key.json", {
         body: JSON.stringify(evidence, null, 2),
         contentType: "application/json",
@@ -402,7 +405,8 @@ test("#5022: Enter held in another app as a chat link brings the window forward 
       const helperGone = helper && new Promise((resolve) => helper!.once("exit", resolve));
       helper?.stdin.end();
       if (helper && helper.exitCode === null) {
-        await Promise.race([helperGone, sleep(10_000)]);
+        // Longer than its own longest wait, or it is ended with Enter still down.
+        await Promise.race([helperGone, sleep(25_000)]);
         if (helper.exitCode === null) forceEnd(helper.pid!);
       }
       await view?.close().catch(() => {});
