@@ -1010,7 +1010,7 @@ describe("the app started again on a machine it was using", () => {
     await until(again.client.store, (state) => state.connection.saved === undefined);
   });
 
-  it("#3990: forgets the place of a task gone from the engine's list, never of one still listed or missing only from the saved view's part of it", async () => {
+  it("#3990: forgets the place of a task gone from the engine's list, never of one still listed, an archived one a window shows, or one missing only from the saved view's part of it", async () => {
     const local = await thisMac();
     const box = await engineBox();
     await seedBox(box.owner);
@@ -1032,21 +1032,24 @@ describe("the app started again on a machine it was using", () => {
     first.add("box");
     await until(first.client.store, (state) => state.connection.machine?.run?.status === "done");
     const stays = await chatIn(first);
-    const gone = await chatIn(first);
     const window = first.session({});
-    for (const key of [stays, gone]) {
-      const item = first.client.state.transcripts[key]!.items[0]!.id;
-      await window.apply({ type: "keepPlace", key, item, offset: -12 });
-    }
-    expect([...places.keys()].sort()).toEqual([stays, gone].sort());
+    const botId = first.client.state.bots.find((bot) => bot.name === "Ada")!.id;
+    const { key: gone } = await window.apply({ type: "newTask", botId, label: null });
+    const { key: archived } = await window.apply({ type: "newTask", botId, label: null });
+    const listed = (state: ClawtrateState, key: string) =>
+      Object.values(state.tasksByBot).some((tasks) => tasks.some((task) => task.key === key));
+    await until(first.client.store, (state) => listed(state, gone) && listed(state, archived));
+    for (const key of [stays, gone, archived])
+      await window.apply({ type: "keepPlace", key, item: null, offset: 0 });
+    expect([...places.keys()].sort()).toEqual([stays, gone, archived].sort());
+    // The archived chat stays open in the window; the deleted one is open in none.
+    await window.apply({ type: "openSession", key: archived });
     const { gatewayId, target } = first.client.state.connection;
-    await window.apply({ type: "deleteTask", key: gone, stamp: { gatewayId, target } });
-    await until(
-      first.client.store,
-      (state) =>
-        !Object.values(state.tasksByBot).some((tasks) => tasks.some(({ key }) => key === gone)),
-    );
-    expect([...places.keys()]).toEqual([stays]);
+    const stamp = { gatewayId, target };
+    await window.apply({ type: "archiveTask", key: archived, stop: false, stamp });
+    await window.apply({ type: "deleteTask", key: gone, stamp });
+    await until(first.client.store, (state) => !listed(state, gone) && !listed(state, archived));
+    expect([...places.keys()].sort()).toEqual([stays, archived].sort());
     await window.apply({ type: "openSession", key: stays });
     await first.close();
 
