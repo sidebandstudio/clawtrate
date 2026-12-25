@@ -44,6 +44,7 @@ import {
   RETRY_FIRST_MS,
   RETRY_MAX_MS,
   botsAtWork,
+  chatsReadNow,
   computerOf,
   handedForSave,
   parseEngineLink,
@@ -1924,7 +1925,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (!changed) machine.kept = settled(machine.kept!);
     const writing = changed ? Promise.resolve() : keepEntry(machine, settled);
     // How the earlier engine's update ended says nothing of this one, on the same version or not.
-    if (another) leaveUpdate(machine);
+    // With no key kept for that one, its id tells them apart.
+    const had = before.client?.state.connection.gatewayId ?? before.kept?.engineId ?? engineId;
+    if (another || (known === undefined && had !== engineId)) leaveUpdate(machine);
     if (another && !fresh) newEngine = { id: `engine-${++newEngines}`, homeId: id };
     // The same machine's engine again, the one its last client or its kept view had (read now: the
     // view may have been read meanwhile).
@@ -1953,7 +1956,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const failed = (reason: string, ssh: EngineUpdateSsh = "ran", missing?: number) => ({
       state: { ...updateFailure({ reason, missing }), asked: true as const, ssh },
     });
-    const { name, kept } = machine;
+    const { name, kept, client } = machine;
     const { engineId, from, stops, down } = known;
     const watching = watch(machine, Date.now(), signal);
     const { onCheck } = watching;
@@ -2012,7 +2015,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         return failed("not-connected", "no-answer");
       // It is back or was updated meanwhile, or a bot started since the person was asked.
       if (down || (running !== null && running !== from)) return "not-run";
-      if (!stops && botsAtWork(machine.client!.state)) return "not-run";
+      // Who is at work is known only of the client the person was asked on, once its list is read.
+      const read = client !== null && machine.client === client && chatsReadNow(client.state);
+      if (!stops && (!read || botsAtWork(client.state))) return "not-run";
       return await run();
     } finally {
       watching.end();
