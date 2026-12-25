@@ -78,6 +78,7 @@ export const FIRST_RUN_WORDS = {
   unreachable: (name: string, where: string) =>
     `${atStart(where)} won't let Clawtrate reach ${name}'s sign-in.`,
   unchecked: (name: string) => `Couldn't check ${name}.`,
+  updateFirst: (name: string, computer: string) => `Update ${name} on ${computer} to use it.`,
   ready: "Ready",
   setUp: "Set up",
   signIn: "Sign in",

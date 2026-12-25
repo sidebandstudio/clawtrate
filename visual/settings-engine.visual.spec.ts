@@ -1078,6 +1078,31 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         expect(await asked()).toHaveLength(2);
       });
 
+      test("with its program too old to ask, the switch says what to update", async ({ page }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page, true);
+        await asksFirst(page, "ask");
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            accounts: {
+              ...state.accounts,
+              accounts: state.accounts.accounts.map((each) => ({ ...each, programNeeds: "asks" })),
+            },
+          }));
+        });
+        const tab = page.getByTestId("bot-settings");
+        await expect(tab.getByTestId("bot-ask-first-line")).toHaveText(
+          /^Update .+ on this Mac to use Ask before changes\.$/,
+        );
+        await expect(tab.getByRole("switch", { name: "Ask before changes" })).toBeEnabled();
+        await tab.getByTestId("bot-ask-first").scrollIntoViewIfNeeded();
+        await picture(page, `bot-settings-cant-ask-engine-${theme}-${size.name}.png`);
+      });
+
       test("a viewer who can't manage the bot sees its state, and can't press", async ({
         page,
       }) => {

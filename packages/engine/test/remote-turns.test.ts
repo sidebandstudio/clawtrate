@@ -30,6 +30,8 @@ import {
   ENGINE_TICKET_ARGUMENT,
   notHeldLine,
   OPENCODE,
+  ProgramNeedsError,
+  programNeedsLine,
   RulesNotHeldError,
   ScriptedAgent,
   type AgentAdapter,
@@ -2468,6 +2470,45 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await settle(async () =>
       expect(await at.turns()).toMatchObject([{ status: "failed", failureMessage: line }]),
     );
+  });
+
+  it.each([
+    ["asks", "Update Codex on Spare laptop to use Ask before changes."],
+    ["runs", "Update Codex on Spare laptop to use this bot."],
+    ["version", "Couldn't check Codex's version on Spare laptop. Try again."],
+  ] as const)(
+    "#5467: a program there that can't run a bot as it is (%s) is told home, and the chat names the computer",
+    async (needs, line) => {
+      const agent: AgentAdapter = {
+        kind: "scripted",
+        capabilities: () => scripted().capabilities(),
+        openSession: async () => {
+          throw new ProgramNeedsError(programNeedsLine("Codex", needs), needs);
+        },
+      };
+      const at = await machineAndHome(agent);
+      await at.send("Plan the launch.");
+      await settle(async () =>
+        expect(await at.turns()).toMatchObject([{ status: "failed", failureMessage: line }]),
+      );
+    },
+  );
+
+  it("#5467: a computer says what its program needs beside a reason of its own", async () => {
+    const line = programNeedsLine("OpenCode", "asks");
+    const opencode: AgentAdapter = {
+      kind: "opencode",
+      capabilities: () => scripted().capabilities(),
+      openSession: async () => {
+        throw new ProgramNeedsError(line, "asks");
+      },
+    };
+    const at = await machineAndFakeHome(scripted(), { opencode });
+    expect(await at.open("s1", ACP_THERE)()).toMatchObject({
+      ok: false,
+      reason: "Update OpenCode to use Ask before changes.",
+      programNeeds: "asks",
+    });
   });
 
   it("#4320: a turn a rule stopped on another machine says what one stopped here says", async () => {
