@@ -14,7 +14,8 @@ import { AGENTS } from "../bots/bot.ts";
 import type { BotRow } from "../bots/record.ts";
 import { accountsClosedTo } from "../devices/accounts.ts";
 import { readMeta, writeMeta } from "../schema.ts";
-import type { Command, StateView, Turn } from "../types.ts";
+import type { ToolContext } from "../tools/tool.ts";
+import type { Command, StateView, StoredEvent, Turn } from "../types.ts";
 import { AGENT_NAMES, isKnown, type ShellBot } from "../wire/frames.ts";
 
 /** What a bot has read of a Google account, in the order the words name it. */
@@ -26,36 +27,90 @@ export const isGoogleReads = (value: unknown): value is GoogleRead[] =>
   new Set(value).size === value.length;
 
 export const googleReadKey = (botId: string): string => `google-read:${botId}`;
+const CHAT_READ = "google-read-chat:";
+const chatReadKey = (taskId: string): string => CHAT_READ + taskId;
 
-export function googleReads(db: DatabaseSync, botId: string): GoogleRead[] {
-  const kept = readMeta(db, googleReadKey(botId))?.split(",") ?? [];
+function readsAt(db: DatabaseSync, key: string): GoogleRead[] {
+  const kept = readMeta(db, key)?.split(",") ?? [];
   return READS.filter((each) => kept.includes(each));
 }
 
-/** Adds to the bot's mark, never taking anything off it. */
-export function markGoogleRead(db: DatabaseSync, botId: string, read: readonly unknown[]): void {
-  const was = googleReads(db, botId);
+/** Adds to a mark, never taking anything off it. */
+function addReads(db: DatabaseSync, key: string, read: readonly unknown[]): void {
+  const was = readsAt(db, key);
   const now = READS.filter((each) => was.includes(each) || read.includes(each));
-  if (now.length > was.length) writeMeta(db, googleReadKey(botId), now.join(","));
+  if (now.length > was.length) writeMeta(db, key, now.join(","));
 }
+
+export const googleReads = (db: DatabaseSync, botId: string): GoogleRead[] =>
+  readsAt(db, googleReadKey(botId));
+
+export const markGoogleRead = (db: DatabaseSync, botId: string, read: readonly unknown[]): void =>
+  addReads(db, googleReadKey(botId), read);
+
+/** What was read of a Google account in this chat, or came into it from a chat with that mark. */
+export const googleReadIn = (db: DatabaseSync, taskId: string): GoogleRead[] =>
+  readsAt(db, chatReadKey(taskId));
+
+export const googleReadChats = (db: DatabaseSync): string[] =>
+  db
+    .prepare("SELECT substr(key, ?) AS id FROM meta WHERE substr(key, 1, ?) = ?")
+    .all(CHAT_READ.length + 1, CHAT_READ.length, CHAT_READ)
+    .map((row) => String(row.id));
+
+/** Marks the chat for good, and the bot whose chat it is with it. */
+export function markGoogleReadIn(db: DatabaseSync, taskId: string, read: readonly unknown[]): void {
+  if (read.length === 0) return;
+  addReads(db, chatReadKey(taskId), read);
+  const task = db.prepare("SELECT bot_id FROM tasks WHERE id = ?").get(taskId);
+  if (task !== undefined) markGoogleRead(db, String(task.bot_id), read);
+}
+
+/** Something of the chat `from` is now in the chat `to`: what was read there counts as read here. */
+export function passGoogleRead(db: DatabaseSync, from: unknown, to: string | null): void {
+  if (typeof from === "string" && to !== null && from !== to)
+    markGoogleReadIn(db, to, googleReadIn(db, from));
+}
+
+/** `passGoogleRead` for each chat an event names (`googleFrom`), into the event's own. */
+export function passNamedReads(db: DatabaseSync, { taskId, payload }: StoredEvent): void {
+  for (const from of (payload.googleFrom ?? []) as string[]) passGoogleRead(db, from, taskId);
+}
+
+/** For a chat deleted for good. */
+export const forgetGoogleReadIn = (db: DatabaseSync, taskId: string): void =>
+  void db.prepare("DELETE FROM meta WHERE key = ?").run(chatReadKey(taskId));
 
 /** For a bot deleted for good: one made later under its id has read nothing. */
 export const forgetGoogleRead = (db: DatabaseSync, botId: string): void =>
   void db.prepare("DELETE FROM meta WHERE key = ?").run(googleReadKey(botId));
 
+const CHATS_MARKED = "google-read-chats-marked";
+
 /**
  * At a start: each bot the access log holds a finished read of has the mark, also for one from
  * before there was any. The log names a bot by when it was made too, so never one that had its id.
+ * It names no chat, so once, for reads from before chats were marked, each chat of such a bot with a
+ * run that used an account is marked.
  */
 export function markLoggedReads(db: DatabaseSync): void {
+  const chatsMarked = readMeta(db, CHATS_MARKED) !== undefined;
+  const used = db.prepare(`SELECT DISTINCT turns.task_id FROM turns
+    JOIN tasks ON tasks.id = turns.task_id WHERE tasks.bot_id = ? AND turns.used_account = 1`);
   const rows = db
     .prepare(`SELECT DISTINCT l.bot_id, l.capability FROM connection_log l
       JOIN bots b ON b.id = l.bot_id AND b.bot_sequence = l.bot_sequence
       WHERE l.outcome = 'ok' AND l.capability IN ('read', 'calendar-read')`)
     .all();
   for (const row of rows) {
-    markGoogleRead(db, String(row.bot_id), [row.capability === "read" ? "mail" : "calendar"]);
+    const read = [row.capability === "read" ? "mail" : "calendar"];
+    markGoogleRead(db, String(row.bot_id), read);
+    if (chatsMarked) continue;
+    for (const { task_id: taskId } of used.all(String(row.bot_id))) {
+      markGoogleReadIn(db, String(taskId), read);
+    }
   }
+  if (!chatsMarked) writeMeta(db, CHATS_MARKED, 1);
 }
 
 /** What a bot runs on, or would. */
@@ -211,6 +266,66 @@ export function runsMayUseGoogle(state: StateView, botId: string): boolean {
     return on !== undefined && mayUseGoogleOn(state, on);
   });
 }
+
+/**
+ * Whether what is in the chat `from` is kept from the bot: an account was read there and the bot
+ * runs on a model that may not use one, or has a run under way on one (`runsMayUseGoogle`).
+ * `taskId`: the chat of its own that it would go to, which can have a model of its own; `turnId`:
+ * the running turn that would be given it. A bot's own chats are never kept from it: one that has
+ * read an account is held to those models itself.
+ */
+export function keptFromBot(
+  state: StateView,
+  from: string,
+  botId: string,
+  { taskId, turnId }: { taskId?: string | undefined; turnId?: string | undefined } = {},
+): boolean {
+  if (state.googleReadIn(from).length === 0 || state.task(from)?.botId === botId) return false;
+  const row = state.bot(botId);
+  if (row === undefined) return true;
+  const model = (taskId === undefined ? undefined : state.task(taskId)?.model) ?? row.model;
+  if (!mayUseGoogleOn(state, { ...row, model })) return true;
+  if (turnId !== undefined && googleCallRefused(state, botId, [turnId]) !== undefined) return true;
+  return !runsMayUseGoogle(state, botId);
+}
+
+/**
+ * The bot whose chat, the first of `chats`, is kept from the call: it would give its turn what is
+ * in them. Undefined when the call may.
+ */
+export function keptFromCall(
+  { record, botId, taskId, turnId }: Pick<ToolContext, "record" | "botId" | "taskId" | "turnId">,
+  chats: readonly string[],
+): string | undefined {
+  return record.view((state) => {
+    const from = chats.find((id) => keptFromBot(state, id, botId, { taskId, turnId }));
+    return from && (state.bot(state.task(from)?.botId ?? "")?.name ?? "That bot");
+  });
+}
+
+/** Those of the chats an account was read in, each once. */
+export const googleReadOnly = (state: StateView, chats: readonly string[]): string[] =>
+  [...new Set(chats)].filter((id) => state.googleReadIn(id).length > 0);
+
+// What a bot in the middle is told, who tells the person in its own words. With a team another
+// person's bot may read it: never whose account, nor what was read.
+const HAS_READ = "This chat has read a Google account, ";
+
+export const notSentTo = (name: string): string =>
+  `${HAS_READ}and ${name} runs on a model that can't use one. Nothing was sent.`;
+
+const KEPT = "it has read a Google account, and you run on a model that can't use one.";
+export const cantPassOn = (name: string): string => `${name} can't pass on its answer: ${KEPT}`;
+/** The same as a message in the chat of the bot `to`, where a person reads it too. */
+export const cantPassOnTo = (name: string, to: string): string =>
+  `${name} can't pass on its answer to ${to}: it has read a Google account, and ${to} runs on a model that can't use one.`;
+export const cantBeGiven = (name: string): string =>
+  `${name} wrote something you can't be given: ${KEPT}`;
+
+export const CANT_MAKE_FROM = `${HAS_READ}so a bot made from it needs a model that can use one.`;
+export const NOT_IN_PROFILE = `${HAS_READ}so nothing from it goes into what every bot is told about the person.`;
+export const NOT_IN_JOB = `${HAS_READ}so nothing from it goes into what other bots are told about you.`;
+export const NOT_IN_T3_CODE = `${HAS_READ}so nothing from it can be written in T3 Code, whose threads can run on any model.`;
 
 /**
  * Why a call made in `turnIds` can't use a Google account, by the model each of them began on; with

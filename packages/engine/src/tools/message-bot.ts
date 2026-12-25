@@ -2,6 +2,7 @@ import { z } from "zod";
 import { engineToolPrompt } from "@clawtrate/agents";
 import { botCanReceive } from "../bots/index.ts";
 import { sameName, whyNotReady } from "../bots/record.ts";
+import { cantPassOn, keptFromCall } from "../connections/google-models.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { answersReply, cameBack, MAX_TASK_CHAIN } from "./record.ts";
@@ -298,6 +299,8 @@ export const messageBot = defineTool({
     }
     const messages = context.record.view((state) => state.messageBotReply(context.taskId, taskId));
     const reply = messages.map((each) => each.text).join("\n\n");
+    if (reply.trim() !== "" && keptFromCall(context, [taskId]) !== undefined)
+      return naming(cantPassOn(target.name));
     if (reply.trim() !== "") context.commit("handoff.replied", { taskId });
     const preview = cutAtWord(reply, MAX_REPLY_CHARS);
     const first = messages[0];

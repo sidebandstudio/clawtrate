@@ -631,6 +631,7 @@ const CLIENT_TESTS = [
   "packages/engine/test/google-tools.test.ts",
   "packages/engine/test/google-models.test.ts",
   "packages/engine/test/google-send.test.ts",
+  "packages/engine/test/google-passed-on.test.ts",
   "packages/engine/test/retry-and-an-email.test.ts",
   "packages/engine/test/mail-restart.test.ts",
   "packages/engine/test/restart-review.test.ts",

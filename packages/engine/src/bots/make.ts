@@ -13,6 +13,12 @@ import type {
   StateView,
   StoredEvent,
 } from "../types.ts";
+import {
+  CANT_MAKE_FROM,
+  googleReadIn,
+  markGoogleRead,
+  mayUseGoogleOn,
+} from "../connections/google-models.ts";
 import { settingWritten } from "../setting-written.ts";
 import { commandScope } from "../wire/scopes.ts";
 import { chatOfTurn } from "../turns/speaker.ts";
@@ -189,6 +195,7 @@ export function makesNoMore(state: StateView, makerId: string): string | undefin
  * What makes the bot of `created` one the bot `maker` made in the turn `turnId` of the task `taskId`:
  * its main chat is from the person whose words asked for it, and its line in that task, with
  * `line`'s words, is said once its folder is made or failed: never that a bot was made that wasn't.
+ * What was read of a Google account in that task counts as read by the new bot.
  */
 export function madeBy(
   state: StateView,
@@ -196,9 +203,14 @@ export function madeBy(
   created: Exclude<Decision, { refused: string }>,
   { line, ...words }: MadeLine,
   newId: () => string,
-): Exclude<Decision, { refused: string }> {
+): Decision {
   const bot = created.events[0]?.payload.bot as Bot | undefined;
   if (bot === undefined) throw new Error("A new bot is reserved first.");
+  const subscription = created.events[0]?.payload.subscription ?? bot.agent;
+  const on = { ...bot, subscription: String(subscription), worksOn: null };
+  if (state.googleReadIn(taskId).length > 0 && !mayUseGoogleOn(state, on)) {
+    return { refused: CANT_MAKE_FROM };
+  }
   const makeId = newId();
   const shown = { kind: "bot-made", botId: bot.id, name: bot.name, makeId, ...line, undone: false };
   const said: MadeLine = { ...words, line: shown };
@@ -365,6 +377,7 @@ export function madeLine(
 export const MAKE_PROJECTORS: Record<string, Projector> = {
   "bot.made"(db, event) {
     const { makeId, botId, makerId, taskId, turnId, messageId, depth, said } = event.payload;
+    markGoogleRead(db, String(botId), googleReadIn(db, String(taskId)));
     db.prepare(
       `INSERT INTO bot_makes (id, bot_id, maker_id, task_id, turn_id, message_id, depth, line_json)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,

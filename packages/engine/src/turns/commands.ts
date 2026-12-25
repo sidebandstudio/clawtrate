@@ -21,6 +21,7 @@ import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
 import { ENGINE_CARD, letInByYes } from "../chat/tables.ts";
 import { hasAccountsToClose, ONLY_THEIRS } from "../chat/work.ts";
+import { cantPassOnTo, keptFromBot } from "../connections/google-models.ts";
 import { mailChanged } from "../connections/record.ts";
 import { messageQuotes } from "./quotes.ts";
 import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
@@ -1173,6 +1174,17 @@ function unfinishedLine(state: StateView, turn: Turn, failureKind: unknown): str
 const UNFINISHED = { unfinished: { kind: "run-unfinished" } } as const;
 
 /**
+ * What the task that asked is told in place of an answer its bot can't be given
+ * (`connections/google-models.ts`), sent as the engine's own word too; undefined when it can.
+ */
+function keptAnswer(state: StateView, source: Task, turn: Turn): string | undefined {
+  const from = state.task(turn.taskId);
+  if (!from || !keptFromBot(state, from.id, source.botId, { taskId: source.id })) return undefined;
+  const [name, to] = [from.botId, source.botId].map((id) => state.bot(id)?.name);
+  return cantPassOnTo(name ?? "That bot", to ?? "this bot");
+}
+
+/**
  * The reply of `turn`, its handoff's first, come back late to the task that started it: a message
  * there from the bot it went to, keeping the task it came from, with no turn of its own. The next
  * turn there gives it to the agent's program. Nothing for a turn with no words, or a task that is
@@ -1189,9 +1201,12 @@ export function lateReply(
 ): NewEvent[] {
   const source = state.task(handoff.sourceTaskId);
   if (source === undefined || source.archivedAt !== null) return [];
-  const words =
-    unfinished ??
-    cutAtWord(replyWords(state.messageBotReply(source.id, turn.taskId)), MAX_REPLY_CHARS);
+  const reply = cutAtWord(
+    replyWords(state.messageBotReply(source.id, turn.taskId)),
+    MAX_REPLY_CHARS,
+  );
+  const instead = unfinished ?? (reply === "" ? undefined : keptAnswer(state, source, turn));
+  const words = instead ?? reply;
   if (words === "") return [];
   const payload = {
     messageId: newId(),
@@ -1200,7 +1215,7 @@ export function lateReply(
     ordinal: nextOrdinal(state, source.id),
     fromBot: handoff.botId,
     fromTask: turn.taskId,
-    ...(unfinished !== undefined && UNFINISHED),
+    ...(instead !== undefined && UNFINISHED),
     ...carried(state, turn.id),
   };
   return [{ kind: "message.sent", taskId: source.id, payload }];
@@ -1313,9 +1328,12 @@ export function replyRun(
   // A retry waits there: a turn of the reply's own would cancel it. The retry is given it instead.
   if (state.pendingRetries({ taskId: source.id }).length > 0) return late();
   if (whyNotRunnable(state, source) !== undefined) return handoff.gaveUp ? late() : none;
-  const reply =
-    unfinished ??
-    cutAtWord(replyWords(state.messageBotReply(source.id, turn.taskId)), MAX_REPLY_CHARS);
+  const answer = cutAtWord(
+    replyWords(state.messageBotReply(source.id, turn.taskId)),
+    MAX_REPLY_CHARS,
+  );
+  const instead = unfinished ?? (answer === "" ? undefined : keptAnswer(state, source, turn));
+  const reply = instead ?? answer;
   if (reply === "") return none;
   if (whyCommandRefused(state, source.botId, reply) !== undefined) {
     return handoff.gaveUp ? late() : none;
@@ -1323,7 +1341,7 @@ export function replyRun(
   return sendToTask(state, source.id, reply, newId, {
     fromBot: handoff.botId,
     fromTask: turn.taskId,
-    ...(unfinished !== undefined && UNFINISHED),
+    ...(instead !== undefined && UNFINISHED),
     ...carried(state, turn.id),
     // The task's own: what the person sent into that turn is asked there, not here.
     firstMessageId: state.firstMessage(turn, []),

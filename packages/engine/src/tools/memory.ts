@@ -8,6 +8,7 @@ import {
   replace,
   type MemoryPlace,
 } from "../memory/index.ts";
+import { NOT_IN_PROFILE } from "../connections/google-models.ts";
 import { readIn, wordsCount, wordsMayManage, wordsMayUseProfile } from "../turns/speaker.ts";
 import type { MemoryScope, MemorySource } from "../wire/frames.ts";
 import { defineTool, refuse, type Tool, type ToolContext } from "./tool.ts";
@@ -50,6 +51,9 @@ function whyNot(context: ToolContext, scope: MemoryScope): string | undefined {
     if (!record.view((state) => state.bot(botId)?.usesProfile === true))
       return "You don't use the person's profile: the person turned it off for you.";
     if (!mayUseProfile(context)) return NOT_THEIR_PROFILE;
+    // Every bot is given the profile, whatever it runs on.
+    if (record.view((state) => state.googleReadIn(context.taskId)).length > 0)
+      return NOT_IN_PROFILE;
   }
   const manages = read !== "operate" && record.view((state) => wordsMayManage(state, turnId));
   return scope === "task" || manages ? undefined : NOT_THEIR_MEMORY;

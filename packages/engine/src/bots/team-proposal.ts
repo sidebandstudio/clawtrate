@@ -1,6 +1,7 @@
 // A bot team as a bot proposes it (`propose_bot_team`, #4322): a line in the chat that the app draws
 // as a card. Only a person's save makes or changes a team. That save names the card it was reviewed
 // on, and its receipt goes on the card's line in the same write, so one proposal is saved once.
+import { keptFromBot } from "../connections/google-models.ts";
 import type { NewEvent, Payload, StateView, Task } from "../types.ts";
 import type { BotTeamReceipt, ProposedBotTeam, TaskLine } from "../wire/frames.ts";
 import type { BotTeamSettings, KeptBotTeam } from "./teams.ts";
@@ -21,6 +22,16 @@ export const botTeamProposalLost = (bot: string): string =>
 
 const names = (all: readonly string[]): string =>
   all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`;
+
+/** The name of a bot that what was written in the chat `taskId` is kept from; undefined for none. */
+export function keptFromMember(
+  state: StateView,
+  taskId: string,
+  members: readonly { botId: string }[],
+): string | undefined {
+  const kept = members.find(({ botId }) => keptFromBot(state, taskId, botId));
+  return kept && state.bot(kept.botId)?.name;
+}
 
 /** The proposal's line, after the task's last message. */
 export function botTeamProposed(
@@ -69,7 +80,8 @@ function proposalIn(state: StateView, payload: Payload) {
 /**
  * Why a save can't answer the proposal it names; undefined when it can, or names none. Refused for
  * one answered already, one a later proposal in its chat took the place of, and one that no longer
- * fits: `before`, the team it changes, changed since, or a bot it would bring in was removed.
+ * fits: `before`, the team it changes, changed since, a bot it would bring in was removed, or its
+ * chat is kept from one of them now (`keptFromBot`), which a new proposal says.
  */
 export function proposalUnfit(
   state: StateView,
@@ -92,13 +104,18 @@ export function proposalUnfit(
   const saved = Array.isArray(payload.members)
     ? (payload.members as (Payload | null)[])
     : undefined;
+  const members = saved?.flatMap((member) =>
+    typeof member?.botId === "string" && state.bot(member.botId) ? [{ botId: member.botId }] : [],
+  );
+  const told = members ?? before?.members ?? line.team.members;
   const lost = line.team.members.find(({ botId }) => {
     if (saved !== undefined && !saved.some((member) => member?.botId === botId)) return false;
     const bot = state.bot(botId);
     const kept = before?.members.some((member) => member.botId === botId) === true;
     return !kept && (bot === undefined || bot.status === "removed");
   });
-  return lost && botTeamProposalLost(state.bot(lost.botId)?.name ?? lost.name);
+  if (lost) return botTeamProposalLost(state.bot(lost.botId)?.name ?? lost.name);
+  return keptFromMember(state, message.taskId, told) && BOT_TEAM_PROPOSAL_OLD;
 }
 
 /** What a save that answers a proposal (`proposalUnfit` found none) writes on its line. */

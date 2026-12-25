@@ -935,6 +935,7 @@ describe("what the skipped jobs run", () => {
       "apps/desktop/test/no-home-paths.test.ts",
       "packages/ui/test/colour-literals.test.ts",
       "packages/engine/test/google.test.ts",
+      "packages/engine/test/google-passed-on.test.ts",
       "packages/engine/test/google-asks.test.ts",
       "packages/engine/test/google-tools.test.ts",
       "packages/engine/test/google-models.test.ts",

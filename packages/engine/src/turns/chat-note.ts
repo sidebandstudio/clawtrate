@@ -9,6 +9,7 @@ import { isClosedTo } from "../bots/bot.ts";
 import type { BotRow } from "../bots/record.ts";
 import { runsCommand } from "../bots/agent-commands.ts";
 import { wordsElsewhere } from "../briefs/commands.ts";
+import { cantBeGiven, keptFromBot, googleReadOnly } from "../connections/google-models.ts";
 import { readTask } from "../tools/read-task.ts";
 import type { EngineRecord } from "../record.ts";
 import type { KeptChatNote, Message, NewEvent, StateView, Task } from "../types.ts";
@@ -58,15 +59,35 @@ function whoSaid(state: StateView, message: Message, reader: string): string {
   return `${who}, to ${to[0]!.toLowerCase()}${to.slice(1)}`;
 }
 
-/** What `id` names of the chat, as the bot `reader` is given it; undefined once it is gone. */
+/**
+ * The chat whose words `id` names are, or are quoted there; undefined for a person's own and for
+ * the engine's word on a run.
+ */
+function writtenIn(state: StateView, chatId: string, id: string): string | undefined {
+  const message = state.message(id);
+  if (message?.taskId !== chatId) return id;
+  if (message.unfinished !== undefined) return undefined;
+  return message.fromTask ?? (persons(message) && !message.quotes ? undefined : chatId);
+}
+
+const persons = ({ role, fromBot, checkInId, t3Code }: Message): boolean =>
+  role === "person" && fromBot === null && checkInId === null && t3Code === undefined;
+
+/**
+ * What `id` names of the chat, as the bot `reader` is given it, in its chat `taskId` once there is
+ * one; undefined once it is gone. A bot's words that are kept from it (`keptFromBot`) are named and
+ * no more.
+ */
 function entryOf(
   state: StateView,
   chatId: string,
   { id, at }: { id: string; at: number },
-  reader: string,
+  { reader, taskId }: { reader: string; taskId?: string },
   elsewhere: boolean,
 ): HandoffEntry | undefined {
   const message = state.message(id);
+  const from = writtenIn(state, chatId, id);
+  const kept = from !== undefined && keptFromBot(state, from, reader, { taskId });
   // An answer a call waited for has no message in the chat: it is read where it was written.
   const said = message?.taskId === chatId ? [message] : state.messageBotReply(chatId, id);
   if (said.length === 0) return undefined;
@@ -74,10 +95,17 @@ function entryOf(
     message?.taskId === chatId
       ? whoSaid(state, message, reader)
       : botWho(state, state.task(id)?.botId ?? null, reader);
+  if (kept && !(message && persons(message))) {
+    const name = state.bot(state.task(from)?.botId ?? "")?.name ?? "A bot since removed";
+    return { id, who, text: cantBeGiven(name), at, files: [] };
+  }
   const text = replyWords(
     said.map((each) => ({
       ...each,
-      text: withQuotes(elsewhere ? wordsElsewhere(each, reader) : each.text, each.quotes),
+      text: withQuotes(
+        elsewhere ? wordsElsewhere(each, reader) : each.text,
+        kept ? undefined : each.quotes,
+      ),
     })),
   );
   const files = said.flatMap(({ file, files: sent }) => (file === null ? sent : [...sent, file]));
@@ -183,7 +211,7 @@ export function chatNoteEvents(
   const found = state.saidInChat(chat, without, HANDOFF_READ_MESSAGES + 1);
   const entries = found
     .slice(-HANDOFF_READ_MESSAGES)
-    .flatMap((each) => entryOf(state, chat.taskId, each, target.id, false) ?? []);
+    .flatMap((each) => entryOf(state, chat.taskId, each, { reader: target.id }, false) ?? []);
   const before = given[0]?.taskId;
   if (entries.length === 0 && before === undefined) return [];
   const line = (taskId: string, ordinal: number, text: string, more: NewEvent["payload"]) => ({
@@ -207,11 +235,16 @@ export function chatNoteEvents(
   const counts = { messages: kept.length, left, ...(more && { more: true as const }) };
   const chatGiven: ChatGiven = { kind: "team-chat-given", ...counts };
   const { said, ...speaker } = chatSpeaker(state, chat.taskId, waiting, chat.name);
+  const googleFrom = googleReadOnly(
+    state,
+    kept.flatMap(({ id }) => writtenIn(state, chat.taskId, id) ?? []),
+  ).filter((from) => !keptFromBot(state, from, target.id));
   return [
     line(to.taskId, to.ordinal, lineText(chat.name, target.name, chatGiven), {
       fromTask: chat.taskId,
       chatGiven,
       chatNote: { read: kept.map(({ id, at }) => ({ id, at })), ...about, said },
+      ...(googleFrom.length > 0 && { googleFrom }),
       ...speaker,
     }),
   ];
@@ -249,7 +282,7 @@ export function chatNoteText(
     return [HISTORY_OPEN, why, HISTORY_CLOSE].join("\n\n");
   }
   const entries = note.read.flatMap(
-    (each) => entryOf(state, note.chatId, each, reader, elsewhere) ?? [],
+    (each) => entryOf(state, note.chatId, each, { reader, taskId: note.taskId }, elsewhere) ?? [],
   );
   if (entries.length > 0) {
     return fitHandoff({ ...PARTS, intro: introOf(note), entries, timeZone })?.text;

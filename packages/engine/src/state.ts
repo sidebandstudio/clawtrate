@@ -24,6 +24,7 @@ import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
+import { passGoogleRead, passNamedReads } from "./connections/google-models.ts";
 import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
 import { broughtIn, HEARD_SERVICE, othersFiles, type Outside } from "./chat/tables.ts";
 import { ownerName, PEOPLE_PROJECTORS } from "./devices/people.ts";
@@ -986,6 +987,16 @@ export const PROJECTORS: Record<string, Projector> = {
     const elsewhere =
       typeof event.payload.fromTask === "string" && event.payload.unfinished === undefined;
     if (event.payload.others === true || elsewhere) broughtIn(db, String(event.taskId), "words");
+    // What was read of a Google account there counts as read here. A line that gives a bot team's
+    // open chat names the chats itself; a routine's message is from the one its bot made it in.
+    if (elsewhere && chatNote == null) passGoogleRead(db, event.payload.fromTask, event.taskId);
+    passNamedReads(db, event);
+    if (typeof event.payload.checkInId === "string") {
+      const routine = db
+        .prepare("SELECT started_by_task FROM check_ins WHERE id = ?")
+        .get(event.payload.checkInId);
+      passGoogleRead(db, routine?.started_by_task, event.taskId);
+    }
     if (handed !== undefined) handOff(db, event, handed);
     if (typeof event.payload.via === "string") writeMeta(db, HEARD_SERVICE, 1);
     copyFiles(db, event);
