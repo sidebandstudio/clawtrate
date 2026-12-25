@@ -56,6 +56,8 @@ export interface AcpAgent {
    * the environment sets it, in any case, as npm reads its variables.
    */
   readonly npmSettings?: Readonly<Record<string, string>>;
+  /** Variables of every start of the program, a look's runs too, whatever the environment says. */
+  readonly everyStart?: Readonly<Record<string, string>>;
   /**
    * The variable the program reads its settings and sign-in folder from; none when it has no one
    * such folder, and then a session cannot be given a `home`.
@@ -311,7 +313,7 @@ export function acpLaunch(
   input: Pick<OpenSessionInput, "cwd" | "env" | "home">,
   host: LaunchHost = THIS_HOST,
 ): ProgramLaunch {
-  const env: Record<string, string> = { ...input.env };
+  const env: Record<string, string> = { ...input.env, ...agent.everyStart };
   for (const [name, value] of Object.entries(agent.npmSettings ?? {}))
     if (!setsForNpm(input.env, name)) env[name] = value;
   if (input.home !== undefined) {
