@@ -46,6 +46,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent,
   type ClipboardEvent,
   type DragEvent,
@@ -230,6 +231,17 @@ function onDraftWritten(key: string, read: () => void): () => void {
 const draftWritten = (key: string): void => {
   for (const read of [...(draftReaders.get(key) ?? [])]) read();
 };
+
+/** Whether a chat's message field holds no words, followed as they are typed or put there. */
+export function useFieldEmpty(scope: string | null, taskKey: string): boolean {
+  const key = draftHome(`${scope ?? ""}|${taskKey}`);
+  const isEmpty = () => readDraft(key) === "";
+  return useSyncExternalStore(
+    useCallback((changed) => onDraftWritten(key, changed), [key]),
+    isEmpty,
+    isEmpty,
+  );
+}
 
 /**
  * Two drafts for one chat as one: the shown one's words, a blank line, then the other's. Words that

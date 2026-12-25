@@ -14,6 +14,7 @@ import {
   MADE_THEN_REMOVED,
   MAX_MESSAGE_CHARS,
   randomId,
+  STARTER_BOTS,
   withModelsOf,
   type AccountsState,
   type Bot,
@@ -35,6 +36,22 @@ export const FILL_EXAMPLE = "Fill in an example";
 /** The one example a press fills in: useful whatever the bot's job is, and safe to send as is. */
 export const FIRST_REQUEST_EXAMPLE =
   "Tell me what you'll do first and what you need from me to start. Keep it short.";
+/** For a bot without a job, or whose job wasn't read. */
+export const NO_JOB_EXAMPLE =
+  "Give me three examples of what you can do for me here. Keep it short.";
+/** Each starter bot's own, while its job is still the starter's. All change nothing if sent as is. */
+export const STARTER_EXAMPLES: Readonly<Record<StarterBotId, string>> = {
+  scout: "How much sleep do adults need? Answer in a few sentences, with links to your sources.",
+  sol: "What would you put in my morning brief, and what do you need from me to start? Keep it short.",
+  patch: "How can you help with my code, and what do you need from me to start? Keep it short.",
+  keeper: "How full is this computer's disk? Tell me in plain words, and don't change anything.",
+};
+/** The example a new bot's empty chat fills in, for the bot's job. */
+export function chatExample(job: string | null | undefined): string {
+  if (!job) return NO_JOB_EXAMPLE;
+  const starter = STARTER_BOTS.find((each) => each.job === job);
+  return starter ? STARTER_EXAMPLES[starter.id] : FIRST_REQUEST_EXAMPLE;
+}
 export const CREATE = "Create";
 export const CREATE_AND_ASK = "Create and ask";
 /** As long as a message the composer sends. */
