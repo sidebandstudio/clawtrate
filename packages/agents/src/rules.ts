@@ -437,9 +437,9 @@ export const SOMETIMES_ONLINE: ReadonlyMap<string, (input: ToolInput) => boolean
 ]);
 
 /**
- * Its tools that stay on the machine. `Bash` and `PowerShell` are the shell's rule instead, and the
- * tools that read a tool server's resources sit here, not under that server's rule. Making a
- * worktree may fetch from the repository's own remote, as a command can.
+ * Its tools that stay on the machine. `Bash` and `PowerShell` are the shell's rule instead. The
+ * tools that read a tool server's resources sit here, as only that server's rule is about them
+ * (`resourceRule`). Making a worktree may fetch from the repository's own remote, as a command can.
  */
 export const LOCAL_TOOLS: ReadonlySet<string> = new Set([
   "AgentOutputTool",
@@ -533,6 +533,35 @@ export function denyingRule(
   });
 }
 
+/** Claude Code's tools for what a tool server offers beside its tools; `server` says which one's. */
+const RESOURCE_TOOLS: ReadonlySet<string> = new Set([
+  "ListMcpResourcesTool",
+  "ReadMcpResourceDirTool",
+  "ReadMcpResourceTool",
+]);
+
+/** Whether a call of `tool` with `input` is about the resources of every tool server at once. */
+export const isForAllServers = (tool: string, { server }: ToolInput): boolean =>
+  RESOURCE_TOOLS.has(tool) && (typeof server !== "string" || server.trim() === "");
+
+/**
+ * The whole-server rule of `deny` that refuses a call of `tool` for a server's resources, or none:
+ * the one about the server `input` names or, when it names none, any. A server is matched as its
+ * tools' names are, and also with runs of `_` as one: Claude Code names some servers' tools so.
+ */
+export function resourceRule(
+  deny: readonly string[],
+  tool: string,
+  input: ToolInput,
+): string | undefined {
+  if (!RESOURCE_TOOLS.has(tool)) return undefined;
+  const rules = deny.filter((pattern) => ruleKind(pattern) === "server");
+  if (isForAllServers(tool, input)) return rules[0];
+  const named = `mcp__${String(input.server)}`;
+  const short = (name: string) => serverForm(name).replace(/_+/gu, "_").replace(/_$/u, "");
+  return rules.find((each) => isAboutServer(each, named) || short(each) === short(named));
+}
+
 /**
  * Those of `askFirst` that `deny` leaves the bot to use. One it turns off, by itself or with its
  * whole server, is refused and never asked about; a server with only some of its tools off stays.
@@ -579,6 +608,9 @@ export const refusedWords = (pattern: string, tool: string): string =>
 
 /** What the agent is told of a refused call. */
 export const refusalText = (words: string): string => `Not allowed for this bot: ${words}.`;
+
+/** Told to the agent after that for a call `isForAllServers`: one server's may still be allowed. */
+export const NAME_A_SERVER = "Name one server.";
 
 /**
  * A call the rules refused: `what` it would have done, in plain words, and the `rule` that
