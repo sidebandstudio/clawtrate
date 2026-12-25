@@ -153,7 +153,9 @@ import {
 import {
   MAX_TASK_LABEL_CHARS,
   type ArchivedList,
+  type ArchivedMany,
   type ArchivedPlace,
+  type ArchivedTogether,
   type ArchiveResult,
 } from "./task-actions.ts";
 import {
@@ -897,6 +899,11 @@ export type BridgeCommand =
   | { type: "readBotRoutines"; botId: string }
   /** A page of a routine's runs in the gateway's order, newest finished first, from `offset`. */
   | { type: "readRoutineRuns"; id: string; offset: number }
+  /**
+   * On the engine: the tasks a routine's runs made that `archiveTasks` would archive now. An older
+   * engine refuses.
+   */
+  | { type: "readOldRuns"; id: string }
   /** On the engine: a page of every routine's runs, or one bot's, newest first, from `offset`. */
   | { type: "readRoutineHistory"; botId: string | null; offset: number }
   /** Every routine's runs that started from `from` to `to` (epoch ms), for the calendar. */
@@ -1683,6 +1690,13 @@ export type BridgeCommand =
   | { type: "archiveTask"; key: string; stop: boolean; stamp: GatewayStamp }
   /** Restore an archived task; with `stamp` (where the list was read), as for archiving. */
   | { type: "restoreTask"; key: string; stamp?: GatewayStamp }
+  /**
+   * On the engine: archive many tasks at once, but for those in which anything was said in the last
+   * 30 days or is unread, open or waiting by then. `restoreTasks` with those it `archived` brings
+   * back exactly them, but for any restored since, archived again or not.
+   */
+  | { type: "archiveTasks"; keys: string[]; stamp: GatewayStamp }
+  | { type: "restoreTasks"; archived: ArchivedTogether[]; stamp: GatewayStamp }
   /** Delete a task and its transcript, stopping an active run first. `stamp` as for archiving. */
   | { type: "deleteTask"; key: string; stamp: GatewayStamp }
   /** A bot's archived tasks, read now, the newest first; with `after`, those archived before it. */
@@ -2159,6 +2173,7 @@ export type BridgeResultByType = {
   refreshRoutines: void;
   readBotRoutines: BotRoutines;
   readRoutineRuns: RoutineRuns;
+  readOldRuns: string[];
   readRoutineHistory: RoutineHistory;
   readCalendarRuns: CalendarRuns;
   readRunConversation: RunConversation;
@@ -2336,6 +2351,8 @@ export type BridgeResultByType = {
   markTask: void;
   archiveTask: ArchiveResult;
   restoreTask: void;
+  archiveTasks: ArchivedMany;
+  restoreTasks: string[];
   deleteTask: void;
   listArchived: ArchivedList;
   changeSidebar: void;
@@ -2980,6 +2997,14 @@ const QUESTION_ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const MAX_LABEL_CHARS = 512;
 /** The most tasks one message or copy links. */
 const MAX_LINKED_TASKS = 200;
+/** The most tasks one command archives or restores, as on the engine. */
+const MAX_TASKS_AT_ONCE = 5000;
+
+function manyKeysOf(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_TASKS_AT_ONCE)
+    throw new Error("invalid task list");
+  return value.map(sessionKey);
+}
 const MAX_ANSWER_CHARS = 4000;
 
 /** The chips' task keys a message carries, when it carries any. */
@@ -4048,6 +4073,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         id: id(command.id, "routine id"),
         offset: count(command.offset, Number.MAX_SAFE_INTEGER, "offset"),
       };
+    case "readOldRuns":
+      return { type: "readOldRuns", id: id(command.id, "routine id") };
     case "readRoutineHistory":
       return {
         type: "readRoutineHistory",
@@ -5950,6 +5977,23 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "deleteTask",
         key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "archiveTasks":
+      return {
+        type: "archiveTasks",
+        keys: manyKeysOf(command.keys),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "restoreTasks":
+      if (!Array.isArray(command.archived) || command.archived.length > MAX_TASKS_AT_ONCE)
+        throw new Error("invalid task list");
+      return {
+        type: "restoreTasks",
+        archived: command.archived.map((each: unknown) => {
+          const { keys, at } = (each ?? {}) as Record<string, unknown>;
+          return { keys: manyKeysOf(keys), at: count(at, Number.MAX_SAFE_INTEGER, "time") };
+        }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "restoreTask":

@@ -7,17 +7,21 @@ import {
   REGENERATE_FAILED,
   taskLabel,
   type ArchivedTask,
+  type ArchivedTogether,
   type ChatServiceName,
+  type GatewayStamp,
   type MessageHit,
   type MessageSearch,
   type SearchedTo,
   type PersonShown,
   type TaskNameOutcome,
 } from "@clawtrate/core";
-import type { Task } from "@clawtrate/engine/wire";
+import type { Payload, Task } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
-import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
+import { OutcomeUnknownError } from "../errors.ts";
+import { EngineRefusal, NOT_CONNECTED, type Committed } from "../requests.ts";
 import type { Handlers } from "../session.ts";
+import { randomHex } from "../start-recovery.ts";
 import { titleOf } from "../fold/shell.ts";
 import { personOf, viaOf } from "../fold/transcript.ts";
 import { heldTo, heldToHello } from "./bots.ts";
@@ -32,12 +36,62 @@ const STILL_WORKING = new Set(["That task has a turn running.", "That task has a
 /** Reads one search makes at most before it says there may be more. */
 export const SEARCH_PAGES = 5;
 
+/** The most tasks archived or restored in one go: past it they go `TASKS_A_STEP` at a time. */
+const TASKS_AT_ONCE = 2000;
+const TASKS_A_STEP = 1000;
+
 const ROLES: Record<string, MessageHit["role"]> = { person: "user", bot: "assistant" };
 
 /** The engine's answer to `task.name.again`: `empty`, `noModel`, `renamed` or `notSaved` when it fails. */
 type NameAgain =
   | { status: "renamed" | "unchanged"; name: string }
   | { status: "failed"; reason: string };
+
+/** `keys` in the steps they go in, one after the other, so that the engine serves its bots in between. */
+function stepsOf(keys: string[]): string[][] {
+  const size = keys.length > TASKS_AT_ONCE ? TASKS_A_STEP : TASKS_AT_ONCE;
+  const steps = Math.ceil(keys.length / size);
+  return Array.from({ length: steps }, (_, n) => keys.slice(n * size, (n + 1) * size));
+}
+
+/**
+ * A command under one id until the engine at `stamp` answers it. When the connection ends first it
+ * may have been taken: it goes again on the next one, and the engine then says what it did before.
+ * Left for another engine meanwhile, whether it was taken stays unknown.
+ */
+async function sentOnce(
+  client: EngineClient,
+  stamp: GatewayStamp,
+  kind: string,
+  payload: Payload,
+): Promise<Committed> {
+  heldTo(client, stamp);
+  const id = `many:${randomHex()}`;
+  let unknown: unknown;
+  for (;;) {
+    try {
+      return await client.commandOnce(kind, payload, id);
+    } catch (error) {
+      if (error instanceof OutcomeUnknownError) unknown = error;
+      // Cut off again before this try went: the one before it still counts.
+      else if (!unknown || !(error instanceof Error) || error.message !== NOT_CONNECTED)
+        throw error;
+      await new Promise<void>((resolve, reject) => {
+        const check = () => {
+          const { status, gatewayId, target } = client.state.connection;
+          const left =
+            target !== stamp.target || (status === "connected" && gatewayId !== stamp.gatewayId);
+          if (!left && !client.sendsNow()) return;
+          stop();
+          if (left) reject(unknown);
+          else resolve();
+        };
+        const stop = client.store.subscribe(check);
+        check();
+      });
+    }
+  }
+}
 
 type Hit = {
   taskId: string;
@@ -129,6 +183,33 @@ export const TASK_LIST_COMMANDS = {
   async restoreTask(command, { client }) {
     if (command.stamp !== undefined) heldTo(client, command.stamp);
     await client.command("task.restore", { taskId: command.key });
+  },
+  async archiveTasks(command, { client }) {
+    const archived: ArchivedTogether[] = [];
+    let failed = false;
+    try {
+      for (const taskIds of stepsOf(command.keys)) {
+        // Every engine that takes this says when it did.
+        const step = await sentOnce(client, command.stamp, "tasks.archive", { taskIds });
+        if (step.made.length > 0) archived.push({ keys: step.made, at: step.at ?? 0 });
+      }
+    } catch (error) {
+      // Those archived before a later step failed are answered, for their Undo.
+      if (archived.length === 0) throw error;
+      failed = true;
+    }
+    const asked = new Set(command.keys);
+    const tasks = Object.values(client.state.tasksByBot).flat();
+    return { archived, failed, left: tasks.some(({ key }) => asked.has(key)) };
+  },
+  async restoreTasks(command, { client }) {
+    const restored: string[] = [];
+    for (const { keys, at: archivedAt } of command.archived)
+      for (const taskIds of stepsOf(keys)) {
+        const payload = { taskIds, archivedAt };
+        restored.push(...(await sentOnce(client, command.stamp, "tasks.restore", payload)).made);
+      }
+    return restored;
   },
   async deleteTask(command, { client }) {
     heldTo(client, command.stamp);
