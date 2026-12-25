@@ -58,6 +58,8 @@ test.describe("first bot, with a key held", () => {
     await job.fill(JOB);
     await repeatsAlone(page, "Enter");
     await settle(page);
+    // Creating turns the field off, so one still on has started nothing that ends later.
+    await expect(job).toBeEnabled();
     expect(await madeAndAsked(page)).toEqual([]);
     await job.press("Enter");
     await expect

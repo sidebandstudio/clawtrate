@@ -57,6 +57,7 @@ async function open(page: Page, supported = true) {
       const invoke = host.invoke.bind(host);
       host.invoke = async (command) => {
         if (command.type !== "sendMessage") return invoke(command);
+        document.body.dataset.sends = String(Number(document.body.dataset.sends ?? 0) + 1);
         if (command.text === "Try again") throw new Error("The engine is offline.");
         const sent = {
           ...row("sent", "user", command.text),
@@ -96,6 +97,9 @@ async function select(page: Page, which = "first") {
   );
 }
 
+/** How many messages the page has sent. */
+const sends = (page: Page) => page.evaluate(() => Number(document.body.dataset.sends ?? 0));
+
 test.describe("reply quotes, with a key held", () => {
   test.use(contextFor(SIZES.find((size) => size.name === "1440")!));
 
@@ -110,12 +114,13 @@ test.describe("reply quotes, with a key held", () => {
       await repeatsAlone(page, "Enter", command);
       await settle(page);
       await expect(comment(page)).toHaveValue("Slower, please.");
-      await expect(page.locator('[data-message="sent"]')).toHaveCount(0);
+      expect(await sends(page)).toBe(0);
       await expect(draft(page)).toHaveCount(0);
     }
     await page.keyboard.press("ControlOrMeta+Enter");
     await expect(page.locator('[data-message="sent"]')).toHaveCount(1);
     await expect(comment(page)).toHaveCount(0);
+    expect(await sends(page)).toBe(1);
   });
 });
 
