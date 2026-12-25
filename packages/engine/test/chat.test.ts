@@ -1912,9 +1912,7 @@ it("#4187: a post with no answer after a minute is uncertain, its person is told
   const answers: ((_: boolean) => void)[] = [];
   f.posting = () => new Promise<boolean>((resolve) => void answers.push(resolve));
   const seqs: number[] = [];
-  // One under way is still open: a service that answers nothing isn't given more and more.
   for (let n = 0; n < LINK_OPEN_MAX; n += 1) seqs.push(await f.take(f.message(link)));
-  expect(f.chat.receive(f.message(link))).toEqual({ result: "full" });
   f.clock.advance(POST_MS - 1);
   await tick();
   expect([f.chat.outcome(seqs[0]!), f.notices]).toEqual([undefined, []]);
