@@ -46,6 +46,7 @@ import {
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
 import { useReaderTools } from "./ReaderFind.tsx";
 import { editable, ReadingBar, selectAllKey, selectPageText } from "./ReadingBar.tsx";
+import type { StepRef } from "./links.tsx";
 import { useReadingView, WideButton, type ReadingFile } from "./reading-view.tsx";
 import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
 import {
@@ -143,11 +144,11 @@ export function Reader({
   list: TaskFileList | null;
   now: number;
   initialView: View | null;
-  focusStep: string | null;
+  focusStep: StepRef | null;
   backLabel: string;
   onBack: () => void;
   /** Null while the chat draws no steps, with Show commands off (#3888). */
-  onShowInChat: ((stepId: string) => void) | null;
+  onShowInChat: ((step: StepRef) => void) | null;
   announce: (text: string) => void;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
   /** What the head calls it where that isn't the file's name. */
@@ -823,7 +824,7 @@ function SourceLine({
 }: {
   step: FileSource | null;
   bot: string;
-  onShowInChat: ((stepId: string) => void) | null;
+  onShowInChat: ((step: StepRef) => void) | null;
 }) {
   if (!step)
     return (
@@ -846,12 +847,7 @@ function SourceLine({
         {step.at ? ` at ${clockTime(step.at)}` : ""}
       </span>
       {onShowInChat && (
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          onClick={() => onShowInChat(step.stepId)}
-        >
+        <button type="button" className="button" data-size="sm" onClick={() => onShowInChat(step)}>
           Show in chat
         </button>
       )}
@@ -880,7 +876,7 @@ function Outcome({
   hasContent: boolean;
   onRetry: () => void;
   sourceStep: FileSource | null;
-  onShowInChat: ((stepId: string) => void) | null;
+  onShowInChat: ((step: StepRef) => void) | null;
   facts: {
     name: string;
     path: string;
@@ -946,7 +942,7 @@ function Outcome({
             type="button"
             className="button"
             data-size="sm"
-            onClick={() => onShowInChat(sourceStep.stepId)}
+            onClick={() => onShowInChat(sourceStep)}
           >
             Show in chat
           </button>
@@ -1138,7 +1134,7 @@ export function stepChange(source: FileSource, read: StepRead | null, engine: bo
 }
 
 /** A change by its run and step: another run can use the same step id. */
-const changeId = (source: FileSource) => runStepKey(source.runId, source.stepId);
+const changeId = (source: StepRef) => runStepKey(source.runId, source.stepId);
 const changeIds = (changes: FileSource[]) => changes.map(changeId).join("\n");
 
 const actionTitle = (source: FileSource, name: string) =>
@@ -1167,8 +1163,8 @@ export function ChangesView({
   name: string;
   changes: FileSource[];
   checkout: boolean;
-  focusStep: string | null;
-  onShowInChat: ((stepId: string) => void) | null;
+  focusStep: StepRef | null;
+  onShowInChat: ((step: StepRef) => void) | null;
   now: number;
 }) {
   const [steps, setSteps] = useState<StepChange[]>(() =>
@@ -1233,7 +1229,7 @@ export function ChangesView({
   useEffect(() => {
     if (!focusStep || focused.current) return;
     const block = listRef.current?.querySelector<HTMLElement>(
-      `[data-step="${CSS.escape(focusStep)}"]`,
+      `[data-step="${CSS.escape(changeId(focusStep))}"]`,
     );
     if (block) {
       focused.current = true;
@@ -1257,7 +1253,7 @@ export function ChangesView({
               <section
                 className="change"
                 key={changeId(change.source)}
-                data-step={change.source.stepId}
+                data-step={changeId(change.source)}
                 aria-label={head}
               >
                 <p className="change-head">
@@ -1273,7 +1269,7 @@ export function ChangesView({
                       type="button"
                       className="button"
                       data-size="sm"
-                      onClick={() => onShowInChat(change.source.stepId)}
+                      onClick={() => onShowInChat(change.source)}
                     >
                       Show in chat
                     </button>

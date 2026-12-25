@@ -158,13 +158,13 @@ export function CardScope({
   const stepStates = useRef(new Map<string, StepState>());
   const handover: StepHandover = useMemo(
     () => ({
-      note: (callId, value) => {
+      note: (key, value) => {
         const states = stepStates.current;
-        states.delete(callId);
-        states.set(callId, value);
+        states.delete(key);
+        states.set(key, value);
         while (states.size > MAX_STEP_STATES) states.delete(states.keys().next().value as string);
       },
-      stateOf: (callId) => stepStates.current.get(callId),
+      stateOf: (key) => stepStates.current.get(key),
     }),
     [],
   );

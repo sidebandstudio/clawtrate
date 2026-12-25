@@ -93,6 +93,7 @@ import {
   type ActionEnv,
 } from "./ActionCards.tsx";
 import { useEngineMachine } from "../bridge.tsx";
+import { callSelector, type CallRef } from "../work/links.tsx";
 import { callsClawtrateTool, failedCallEndedOn, failedCallKept } from "../live.ts";
 import { MemoryReceipts } from "../memory/MemoryReceipt.tsx";
 import { BriefReply } from "../brief/BriefReply.tsx";
@@ -434,7 +435,11 @@ function itemEntries(
       const drawn = callEntries(
         block.callId,
         block.name,
-        () => ({ type: "action", call: callFromBlock(block, found?.step, found?.run) }),
+        () => ({
+          type: "action",
+          // Of its run without its step too, so what is open of it stays when the step goes or comes.
+          call: { ...(run && { runId: run.id }), ...callFromBlock(block, found?.step, found?.run) },
+        }),
         cards,
         run?.id ?? found?.run.id ?? null,
       );
@@ -1105,9 +1110,9 @@ export function ActionScope({
       },
       effort,
       ...(runEfforts ? { runEfforts } : {}),
-      arriving: (callId: string) =>
-        arrived.current.has(callId) ? "again" : drawn.current ? "new" : "first",
-      drew: (callId: string) => void arrived.current.add(callId),
+      arriving: (key: string) =>
+        arrived.current.has(key) ? "again" : drawn.current ? "new" : "first",
+      drew: (key: string) => void arrived.current.add(key),
       on,
       quick,
     };
@@ -1128,13 +1133,7 @@ export function ActionScope({
     runEfforts,
   ]);
 
-  // Focus follows the call's element, known by its id alone: of an id two runs made, the later run's.
-  useKeepFocus(
-    (callId) =>
-      transcript.runs.findLast((run) =>
-        run.steps.some((step) => step.kind === "tool" && step.toolCallId === callId),
-      )?.id,
-  );
+  useKeepFocus();
   // Cards drawn with the feed's first drawing are not arrivals; later ones are, once.
   const drawn = useRef(false);
   const arrived = useRef(new Set<string>());
@@ -1155,13 +1154,13 @@ export function ActionScope({
  * When the control that held focus is replaced (a card becoming a fold, a
  * fold splitting), focus moves to the same control in what replaced it, or
  * to the replacement's line (section 2, Input). Controls are found by their
- * call and their own name, never by position. A card that left the
+ * call, of its run, and their own name, never by position. A card that left the
  * conversation for its run's block (#4730) gives focus to the closed line that
  * holds it, or, without one, to the transcript. A working line gives it to the
  * line its run ends with.
  */
-function useKeepFocus(runOf: (callId: string) => string | undefined) {
-  const last = useRef<{ element: HTMLElement; call: string; control: string } | null>(null);
+function useKeepFocus() {
+  const last = useRef<{ element: HTMLElement; call: CallRef; control: string } | null>(null);
   const working = useRef<{ element: HTMLElement; run: string } | null>(null);
   useEffect(() => {
     const onFocus = (event: FocusEvent) => {
@@ -1178,7 +1177,8 @@ function useKeepFocus(runOf: (callId: string) => string | undefined) {
             : element.getAttribute("aria-label")
               ? `[aria-label="${CSS.escape(element.getAttribute("aria-label")!)}"]`
               : ":scope > summary";
-      last.current = { element, call: holder.dataset.call!, control };
+      const call = { id: holder.dataset.call!, runId: holder.dataset.callRun };
+      last.current = { element, call, control };
     };
     document.addEventListener("focusin", onFocus);
     return () => document.removeEventListener("focusin", onFocus);
@@ -1195,8 +1195,8 @@ function useKeepFocus(runOf: (callId: string) => string | undefined) {
     if (!held || held.element.isConnected) return;
     if (active && active !== document.body) return;
     const holder =
-      document.querySelector<HTMLElement>(`[data-call="${CSS.escape(held.call)}"]`) ??
-      document.querySelector<HTMLElement>(`[data-first="${CSS.escape(held.call)}"]`);
+      document.querySelector<HTMLElement>(callSelector(held.call)) ??
+      document.querySelector<HTMLElement>(callSelector(held.call, "data-first"));
     const closedPanel = holder?.closest<HTMLElement>(LIVE_FOLD);
     if (closedPanel) {
       document
@@ -1206,7 +1206,7 @@ function useKeepFocus(runOf: (callId: string) => string | undefined) {
     }
     const closedLine = holder?.closest<HTMLElement>("details.run-line:not([open])");
     if (!holder || closedLine) {
-      const runId = runOf(held.call);
+      const { runId } = held.call;
       const line =
         closedLine ??
         (runId
@@ -1608,12 +1608,11 @@ function openHolders(element: Element): void {
  * it (7.8). A call in a closed fold brings the fold's line. Returns whether
  * a card was found.
  */
-export function showAction(callId: string, root: ParentNode = document): boolean {
+export function showAction(call: CallRef, root: ParentNode = document): boolean {
   // An action card or row, else the Messaged line or T3 Code card the call is drawn as.
-  const call = CSS.escape(callId);
   const element =
-    root.querySelector<HTMLElement>(`#${CSS.escape(actionDomId(callId))}`) ??
-    root.querySelector<HTMLElement>(`:is(.card.messaged, .peer-line)[data-call="${call}"]`);
+    root.querySelector<HTMLElement>(`#${CSS.escape(actionDomId(call))}`) ??
+    root.querySelector<HTMLElement>(`:is(.card.messaged, .peer-line)${callSelector(call)}`);
   if (!element) return false;
   openHolders(element);
   const fold = element.closest<HTMLDetailsElement>(".action[data-fold]");

@@ -1,5 +1,6 @@
 import {
   botMainConversation,
+  callSteps,
   gatewayStamp,
   listedTasks as listedTasksOf,
   mapSessionRow,
@@ -179,8 +180,10 @@ import { ExchangePage } from "./work/ExchangePage.tsx";
 import {
   choose,
   revealStep,
+  stepFiles,
   WorkLinksContext,
   type FileRequest,
+  type StepRef,
   type WorkLinks,
 } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
@@ -576,7 +579,7 @@ export function Shell({
   // a nonce it has handled, so a reused one would never open.
   const artifactNonce = useRef(0);
   const [openFilePath, setOpenFilePath] = useState<string | null>(null);
-  const [backTo, setBackTo] = useState<{ path: string; stepId: string } | null>(null);
+  const [backTo, setBackTo] = useState<{ path: string; step: StepRef } | null>(null);
   const [chatNote, setChatNote] = useState("");
   /**
    * Says `words` in the chat's own line, if they still hold at the next frame. The line is emptied on
@@ -1916,7 +1919,7 @@ export function Shell({
         setFileRequest((previous) => ({
           path: target.path,
           source: "workspace",
-          stepId: null,
+          step: null,
           view: null,
           nonce: (previous?.nonce ?? 0) + 1,
         }));
@@ -2210,15 +2213,20 @@ export function Shell({
     [],
   );
   const runs = transcript?.runs;
+  const queueAliases = transcript?.queueAliases;
+  const calls = useMemo(
+    () => (runs && queueAliases ? callSteps({ runs, queueAliases }) : null),
+    [runs, queueAliases],
+  );
   const showInChat = useCallback(
-    (stepId: string, from: { path: string }) => {
-      const callId = stepId.startsWith("tool:") ? stepId.slice(5) : stepId;
+    (step: StepRef, from: { path: string }) => {
+      const call = { id: step.stepId.replace(/^tool:/, ""), runId: step.runId };
       const still = stillOnMachine;
       const reveal = () => {
         if (!still()) return;
-        const found = taskKey !== null && revealStep(taskKey, callId);
+        const found = taskKey !== null && revealStep(taskKey, call);
         sayInChat(found ? SHOWING_STEP : NOT_IN_CHAT, still);
-        if (found) setBackTo({ path: from.path, stepId });
+        if (found) setBackTo({ path: from.path, step });
       };
       if (drawerOpen) {
         // As a drawer the pane closes so the step can be seen; it keeps its place.
@@ -2385,20 +2393,13 @@ export function Shell({
   });
   const workLinks = useMemo<WorkLinks>(
     () => ({
-      pathsOf: (callId) => {
-        for (const run of runs ?? []) {
-          const step = run.steps.find((each) => each.toolCallId === callId);
-          if (step?.files)
-            return { paths: step.files.paths, change: step.toolName?.toLowerCase() !== "read" };
-        }
-        return { paths: [], change: false };
-      },
+      filesOf: (call) => calls && stepFiles(calls, call),
       openFile: (path, from) => {
         choose();
         setFileRequest((previous) => ({
           path,
           source: "task",
-          stepId: from.stepId,
+          step: from.step,
           view: from.change ? "changes" : "source",
           nonce: (previous?.nonce ?? 0) + 1,
         }));
@@ -2421,7 +2422,7 @@ export function Shell({
       },
       openExchange,
     }),
-    [runs, backShown, goBackToFile, setPanel, setWorkTab, bridge, openExchange],
+    [calls, backShown, goBackToFile, setPanel, setWorkTab, bridge, openExchange],
   );
   const phase = useSyncPhase(state, taskKey);
   // Connected is not caught up: until the open task has loaded again after a
