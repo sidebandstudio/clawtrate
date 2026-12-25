@@ -2948,19 +2948,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   const run = async (turn: Running): Promise<void> => {
-    const { task: queuedTask, messages, turns } = record.snapshot(turn.taskId);
-    const attempt = record.view((state) => state.attempt(turn.id));
+    const { queuedTask, messages, waiting, attempt } = record.view((state) => ({
+      queuedTask: state.task(turn.taskId),
+      messages: state.messages(turn.taskId),
+      waiting: state.turn(turn.id),
+      attempt: state.attempt(turn.id),
+    }));
     // A turn a restart put back while it ran goes again from its begin, once (`turns/recovery.ts`).
-    const resuming = turns.some(
-      (each) =>
-        each.id === turn.id &&
-        each.status === "running" &&
-        attempt?.phase === "queued" &&
-        attempt.recoveredAt !== null,
-    );
-    const queued = turns.find(
-      (each) => each.id === turn.id && (each.status === "queued" || resuming),
-    );
+    const resuming =
+      waiting?.status === "running" && attempt?.phase === "queued" && attempt.recoveredAt !== null;
+    const queued = waiting?.status === "queued" || resuming ? waiting : undefined;
     const message = messages.find((each) => each.id === queued?.messageId);
     // Stopped or cancelled while it waited.
     if (queuedTask === undefined || message === undefined) return;

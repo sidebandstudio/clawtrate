@@ -365,6 +365,13 @@ const SQL_TASK_BY_ID = "SELECT * FROM tasks WHERE id = ?";
 const SQL_TASK_CHAIN = "SELECT chain_json FROM tasks WHERE id = ?";
 const SQL_MAIN_TASK = "SELECT * FROM tasks WHERE bot_id = ? AND main = 1";
 const SQL_MESSAGES_BY_TASK = "SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal";
+// Found by the lines' own sources (`import/record.ts`), so no message above them is read.
+const OWN = `task_id = :taskId AND ordinal > COALESCE((SELECT MAX(ordinal) FROM messages
+  WHERE task_id = :taskId AND source >= 'import-line:' AND source < 'import-line;'), -1)`;
+const SQL_OWN_MESSAGES = `SELECT * FROM messages WHERE ${OWN} ORDER BY ordinal`;
+const SQL_OWN_ASKED = `SELECT COUNT(*) AS count FROM (SELECT 1 FROM messages
+  WHERE ${OWN} AND role = 'person' AND id <> :except ORDER BY ordinal LIMIT :most)`;
+const SQL_HEARD_IN = "SELECT 1 FROM messages WHERE task_id = ? AND via IS NOT NULL LIMIT 1";
 // A `message_bot` call's reply is its first turn's words. A person's handed message's answer may be
 // a retry's: the words of its latest attempt, the one that answered, never a file's caption.
 const SQL_MESSAGE_BOT_REPLY = `SELECT messages.* FROM handoffs
@@ -601,6 +608,10 @@ export function stateView(
       const rows = stmt(db, SQL_MESSAGES_BY_TASK).all(taskId);
       return toMessages(db, rows);
     },
+    ownMessages: (taskId) => toMessages(db, stmt(db, SQL_OWN_MESSAGES).all({ taskId })),
+    ownAsked: (taskId, except, most) =>
+      Number(stmt(db, SQL_OWN_ASKED).get({ taskId, except, most })?.count),
+    heardIn: (taskId) => stmt(db, SQL_HEARD_IN).get(taskId) !== undefined,
     messageBotReply(sourceTaskId, taskId) {
       return answerOf(toMessages(db, stmt(db, SQL_MESSAGE_BOT_REPLY).all(sourceTaskId, taskId)));
     },
