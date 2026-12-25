@@ -1507,6 +1507,8 @@ export type BridgeCommand =
   | { type: "deletedBotsSaid"; ids: number[] }
   /** On the engine: the bot's own skills, from its folder, and its agent's, as last reported. */
   | { type: "listBotSkills"; botId: string }
+  /** On the engine: the names of the bot's skills it works without while it asks first. */
+  | { type: "listUnusedSkills"; botId: string }
   /** On the engine: one of the bot's own skills, its description and instructions apart. */
   | { type: "readBotSkill"; botId: string; name: string }
   /** On the engine: a new skill of the bot's own, `skills/<name>/SKILL.md`. */
@@ -2339,6 +2341,7 @@ export type BridgeResultByType = {
   listDeletedBots: DeletedBots;
   deletedBotsSaid: void;
   listBotSkills: BotSkills;
+  listUnusedSkills: { names: string[] };
   readBotSkill: BotSkillRead;
   addBotSkill: void;
   listBotReferences: BotReferences;
@@ -4693,6 +4696,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         throw new Error("Deleted bots go by their ids.");
       return { type: command.type, ids: command.ids };
     case "listBotSkills":
+    case "listUnusedSkills":
       return { type: command.type, botId: botId(command.botId) };
     case "readBotSkill":
       return { type: command.type, botId: botId(command.botId), name: ownSkillName(command.name) };

@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
-import type { AgentAdapter } from "@clawtrate/agents";
+import { type AgentAdapter, unusedSkills } from "@clawtrate/agents";
 import { googleAccounts, offeredGroups, type GoogleOptions } from "./connections/accounts.ts";
 import { grantSet } from "./connections/record.ts";
 import { retryEffectHandlers } from "./turns/retry.ts";
@@ -1041,6 +1041,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           botsRoot,
           profile,
           preview: async (taskId, title, profile) => runner?.preview(taskId, title, profile),
+          unusedSkills: (folder) => unusedSkills(folder, env),
         }),
         ...taskFileReaders({ record, botsRoot }),
         ...library.readers,

@@ -83,6 +83,7 @@
     "listProfileItems",
     "listSharedSkills",
     "listUnclaimedRoutines",
+    "listUnusedSkills",
     "listWorkspace",
     "lookT3Code",
     "otherComputerCancel",

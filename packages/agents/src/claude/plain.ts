@@ -435,13 +435,24 @@ export interface GivenSkill {
   readonly names: readonly string[];
 }
 
-/**
- * The skills in the folder `path` that can be given so, the names of those that can't, and whether
- * one there is a plugin, which is none of either.
- */
+/** The most bytes of a skill's text that are read for its header. */
+const HEADER_MAX_BYTES = 64 * 1024;
+/** The start of the file at `path`, as far as a header goes. */
+async function startOf(path: string): Promise<string> {
+  if (!(await stat(path)).isFile()) return "";
+  const file = await open(path, "r");
+  try {
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(HEADER_MAX_BYTES), 0);
+    return buffer.toString("utf8", 0, bytesRead);
+  } finally {
+    await file.close();
+  }
+}
+
+/** The skills in the folder `path` that can be given so, and the names of those that can't. */
 async function skillsToGive(path: string, left: Left) {
   const given: GivenSkill[] = [];
-  const not: string[] = [];
+  const not: { readonly name: string; readonly plugin: boolean }[] = [];
   let plugins = false;
   for (const name of (await namesAt(path, left)).toSorted()) {
     const at = join(path, name);
@@ -454,10 +465,10 @@ async function skillsToGive(path: string, left: Left) {
       !parts.some((part) => part.startsWith(".claude") || PLUGIN_PARTS.has(part)) &&
       (await isHeld(() => helpersAreHeld(join(at, "agents"), left)));
     if (!alone) {
-      if (!plugin) not.push(name);
+      not.push({ name, plugin });
       continue;
     }
-    const text = await readFile(join(at, "SKILL.md"), "utf8").catch(() => "");
+    const text = await startOf(join(at, "SKILL.md")).catch(() => "");
     const header =
       /^\uFEFF?---[ \t]*\r?\n[\s\S]*?^name:[ \t]*["']?([\p{L}\p{N}_. -]+?)["']?[ \t]*\r?$/mu;
     const called = header.exec(text.split(/\r?\n---[ \t]*(?:\r?\n|$)/u, 1)[0]!)?.[1] ?? name;
@@ -512,6 +523,8 @@ export interface FolderSetup {
   readonly missing?: readonly FolderPart[];
   /** Whether some or all of the folder's skills are left out, where any is. */
   readonly skillsOut?: "some" | "all";
+  /** The names of those in the bot's own folder that are, plugins among them. */
+  readonly leftOut?: readonly string[];
 }
 
 /** Of a folder that is plain, or that its program was started in as if it was. */
@@ -596,6 +609,7 @@ export async function heldFolder(
   }
   const near = alone ? [real] : [...(await upFrom(real, homes))];
   const skills: GivenSkill[] = [];
+  const leftOut: string[] = [];
   let out = false;
   if (without.has("project"))
     for (const each of near) {
@@ -610,7 +624,11 @@ export async function heldFolder(
       if (found.plugins) missing.add("plugins");
       // Of two with one name the nearer one counts.
       const has = (name: string) => skills.some(({ path }) => basename(path) === name);
-      if (found.not.some((name) => !has(name))) out = true;
+      for (const { name, plugin } of found.not) {
+        if (has(name)) continue;
+        if (each === real) leftOut.push(name);
+        if (!plugin) out = true;
+      }
       for (const skill of found.given) if (!has(basename(skill.path))) skills.push(skill);
     }
   const { deny, ask } = rulesTogether(rules);
@@ -642,8 +660,15 @@ export async function heldFolder(
     ),
     missing: FOLDER_PARTS.filter((part) => missing.has(part)),
     ...(out && { skillsOut: skills.length > 0 ? "some" : "all" }),
+    leftOut,
   };
 }
+
+/** The names of the skills in a bot's `folder` that it works without while it asks first. */
+export const unusedSkills = async (
+  folder: string,
+  env: Readonly<Record<string, string>>,
+): Promise<readonly string[]> => (await heldFolder(folder, env)).leftOut ?? [];
 
 /** The name in the bot's folder of a skill that Claude Code calls `name`, given as `skills` say. */
 export function folderSkillName(name: unknown, skills: readonly GivenSkill[]): unknown {
