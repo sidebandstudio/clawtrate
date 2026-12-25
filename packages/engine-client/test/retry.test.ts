@@ -12,9 +12,10 @@ import {
   type BridgeSession,
 } from "@clawtrate/core";
 import type { ScriptStep } from "@clawtrate/agents";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { readWhole } from "../src/commands/files.ts";
+import { NOT_TO_RETRY } from "../src/commands/retry.ts";
 import { OutcomeUnknownError } from "../src/errors.ts";
 import { accountIdOf, createEngineSession, DEFAULT_MODEL } from "../src/index.ts";
 import { EngineRefusal } from "../src/requests.ts";
@@ -269,6 +270,34 @@ describe("#5276: a message sent again when the plan resets", () => {
     await until(me.client, () => persons(me, key).length === 3);
     expect(persons(me, key).at(-1)).toMatchObject({ replyTo: { messageId: answer.id } });
   });
+});
+
+it("#5682: the brief a bot started its own task with is refused, as another bot's message is, and nothing goes", async () => {
+  const { me, session, key, messageId, turn } = await sent([FAIL, ANSWER]);
+  const record = me.client.record(key)!;
+  const [first, ...rest] = record.messages;
+  const { botId } = record.task!;
+  const startedBy = { botId, taskId: "t1", depth: 1 };
+  const theirs = [
+    // As the engine stores a brief: in the person's place, with no command of a client's.
+    {
+      ...record,
+      task: { ...record.task!, startedBy },
+      messages: [{ ...first!, commandId: null }, ...rest],
+    },
+    { ...record, messages: [{ ...first!, fromBot: botId }, ...rest] },
+  ];
+  for (const held of theirs) {
+    const reads = vi.spyOn(me.client, "record").mockReturnValue(held);
+    await expect(session.apply({ type: "sendAgain", key, messageId })).rejects.toThrow(
+      NOT_TO_RETRY,
+    );
+    const put = { type: "dismissNotRun", key, runId: turn.id, stamp: stamp(me.client) } as const;
+    await expect(session.apply(put)).rejects.toThrow(NOT_TO_RETRY);
+    reads.mockRestore();
+  }
+  expect(frames(me, "message.send")).toHaveLength(1);
+  expect(frames(me, "message.delete")).toHaveLength(0);
 });
 
 describe("a message whose turn never started, on the engine", () => {

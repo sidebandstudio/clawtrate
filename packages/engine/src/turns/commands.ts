@@ -1393,6 +1393,17 @@ function writerOf(state: StateView, task: Task, message: Message): string | null
 }
 
 /**
+ * Whether a person wrote the message the turn runs for, so they can send it again: not a routine,
+ * another bot, a bot that started its own task or T3 Code.
+ */
+export function personCanSendAgain(state: StateView, turnId: string): boolean {
+  const message = state.message(state.turn(turnId)?.messageId ?? "");
+  if (message?.role !== "person" || message.checkInId !== null || message.t3Code !== undefined)
+    return false;
+  return writerOf(state, state.task(message.taskId)!, message) === null;
+}
+
+/**
  * The message of `task` a reply answers, as the reply keeps it: undefined when it answers none,
  * null when `id` names no message of that task that can take a reply.
  */
