@@ -3,6 +3,7 @@
 // client's. Whether the person asked is read from the record, never from what the message says.
 import type { DatabaseSync } from "node:sqlite";
 import { cleanText } from "@clawtrate/agents";
+import { MAX_BOT_JOB_CHARS } from "@clawtrate/core";
 import type {
   Command,
   Decider,
@@ -18,16 +19,17 @@ import {
   googleReadIn,
   markGoogleRead,
   mayUseGoogleOn,
-  NOT_IN_NEW_BOT,
 } from "../connections/google-models.ts";
 import { settingWritten } from "../setting-written.ts";
 import { commandScope } from "../wire/scopes.ts";
 import { chatOfTurn } from "../turns/speaker.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { NOT_ONE_LINE, type Bot } from "./bot.ts";
+import { botProposed, suggestedIn } from "./bot-proposal.ts";
 import { deletedBy } from "./deleted.ts";
-import { BOT_DECIDERS, stoppingRemoval, type BotRow } from "./record.ts";
+import { BOT_DECIDERS, createBot, stoppingRemoval, type BotRow } from "./record.ts";
 import { ownSkillKey } from "./skill-changes.ts";
+import { receiptProjector } from "./team-proposal.ts";
 
 /**
  * A bot a person made is at depth 0, and a bot made by a bot is one deeper than its maker. A bot
@@ -171,6 +173,8 @@ const NOT_ASKED =
   '"Ask me again in a new message."';
 const SETTLING = "Your own settings are being changed; try again in a moment.";
 const ONE_A_TURN = "You have already made a bot in this turn; one turn makes at most one.";
+const ONE_SUGGESTED =
+  "You have already suggested a bot in this turn; one turn suggests at most one.";
 const CHAIN_FULL =
   `You were made by a bot, down a chain of ${MAX_MADE_CHAIN} bots each made by the one ` +
   "before, the most there may be: you cannot make another.";
@@ -178,6 +182,8 @@ const TOO_MANY =
   `You have made ${MAX_UNUSED_MADE} bots that the person has not used yet, the most a bot may. ` +
   "The person can remove one or talk to it first.";
 const NO_JOB = "A new bot needs a job: say what it is for.";
+/** New bot's own limit: what is suggested opens there whole, never cut. */
+const JOB_TOO_LONG = `The person reads the job before they make the bot: say it in at most ${MAX_BOT_JOB_CHARS} characters.`;
 const NOTHING_TO_UNDO = "That bot has been removed already, so there is nothing to undo.";
 /** A bot's name as a line shows it: one line, cut to a name's length. */
 export const nameInLine = (name: string): string => cleanText(name, LINE_NAME_CHARS);
@@ -237,7 +243,8 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
    * otherwise, and the job given, with a line in the maker's task. Only from the maker's main
    * task, in a turn a client's message started, one a turn, within the chain and the ceiling.
    * `asks`: the run still asks after its maker's Ask before changes was turned off for the next one
-   * (`stop-asking.ts`), and so does what it makes.
+   * (`stop-asking.ts`), and so does what it makes. In a chat that read a Google account it makes
+   * nothing: it suggests the bot, by the same limits (`bot-proposal.ts`).
    */
   "bot.make"(state, command, newId) {
     const { botId, taskId, name, job } = command.payload;
@@ -253,10 +260,9 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     // The settings it copies are the settled ones, never one side of a change still being made.
     if (maker.pending > 0) return { refused: SETTLING };
     if (state.madeInTurn(turn.id)) return { refused: ONE_A_TURN };
+    if (suggestedIn(state, turn)) return { refused: ONE_SUGGESTED };
     const full = makesNoMore(state, maker.id);
     if (full !== undefined) return { refused: full };
-    // Every other bot is told its job, whatever it runs on.
-    if (state.googleReadIn(task.id).length > 0) return { refused: NOT_IN_NEW_BOT };
     if (typeof job !== "string" || job.trim() === "") return { refused: NO_JOB };
     // Its name goes into a line in the task.
     if (typeof name === "string" && NOT_ONE_LINE.test(name)) {
@@ -268,12 +274,25 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     const permissions = command.payload.asks === true ? "ask" : maker.permissions;
     const subscription = state.newBotSubscription(agent) ?? maker.subscription;
     const payload = { name, job, agent, subscription, model, effort, fast, permissions };
+    // Every other bot is told a bot's job, whatever it runs on, so from such a chat it is only
+    // suggested, and a person makes it. New bot is where they hear that its name is taken.
+    const suggests = state.googleReadIn(task.id).length > 0;
     const create = BOT_DECIDERS["bot.create"] as Decider;
-    const made$ = create(state, { ...command, payload }, newId);
+    const made$ = suggests
+      ? createBot(state, { ...command, payload }, newId, true)
+      : create(state, { ...command, payload }, newId);
     if ("refused" in made$) return made$;
     // Its model is the maker's, so its choice is the maker's as kept, not one made now.
     const [reserved, ...others] = made$.events;
     if (reserved === undefined) throw new Error("A new bot is reserved first.");
+    const bot = reserved.payload.bot as Bot;
+    if (suggests) {
+      const words = cleanText(job, Infinity);
+      if (words === "") return { refused: NO_JOB };
+      if ([...words].length > MAX_BOT_JOB_CHARS) return { refused: JOB_TOO_LONG };
+      const event = botProposed(state, task, { name: bot.name, job: words }, newId);
+      return { events: [event], effects: [] };
+    }
     const created = {
       ...made$,
       events: [
@@ -295,7 +314,6 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
         ...others,
       ],
     };
-    const bot = reserved.payload.bot as Bot;
     // What the new bot was told, for the person to see: data, never followed.
     const shown = cleanText(job, LINE_JOB_CHARS);
     const jobCut = shown !== cleanText(job, Infinity);
@@ -406,6 +424,7 @@ export const MAKE_PROJECTORS: Record<string, Projector> = {
       event.taskId,
     );
   },
+  "bot.proposal.receipt": receiptProjector,
   "bot.touched"(db, event) {
     db.prepare("UPDATE bots SET client_changed = 1 WHERE id = ?").run(String(event.payload.botId));
   },
