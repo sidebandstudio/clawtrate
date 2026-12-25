@@ -1,6 +1,9 @@
 // The Windows packaged checks' own desktop helper (e2e-packaged/windows.ts), as far as it runs here:
 // what it asks PowerShell to do, and how it reads the answers (#5498).
+import { join } from "node:path";
 import { beforeEach, expect, it, vi } from "vitest";
+import { windowCloseFile } from "../apps/desktop/src/main/window-close.ts";
+import { tempDir } from "./temp-dir.ts";
 
 const shell = vi.hoisted(() => ({
   calls: [] as { args: string[]; env: NodeJS.ProcessEnv }[],
@@ -13,56 +16,69 @@ vi.mock("node:child_process", () => ({
   },
 }));
 
-const { askToClose, DESK_SOURCE, pictureLines, trayMenuFrom } =
+const { cancelledSignOut, DESK_SOURCE, exitFromTray, pictureLines, quitsWhenClosed, trayMenuFrom } =
   await import("../e2e-packaged/windows.ts");
 
 beforeEach(() => {
   shell.calls.length = 0;
 });
 
-it("#5498: the checks ask the app to quit as Windows does at sign-out, not by closing its window", () => {
-  shell.answer = "1 0\r\n";
-  expect(askToClose(4242)).toBeNull();
-  const [call] = shell.calls;
-  expect(call!.args[0]).toBe("powershell.exe");
-  const script = call!.args.at(-1)!;
-  expect(script).toContain("[ClawtrateCheck.Desk]::AskEndSession(4242)");
-  expect(script).not.toMatch(/taskkill/i);
-  // WM_QUERYENDSESSION for a sign-out, to every top-level window, answered by the app's own.
-  expect(call!.env.CLAWTRATE_DESK_SOURCE).toBe(DESK_SOURCE);
-  expect(DESK_SOURCE).toContain(
-    "SendMessageTimeout(hwnd, 0x11, IntPtr.Zero, new IntPtr(0x80000000L)",
-  );
-  expect(DESK_SOURCE).toContain('ClassOf(hwnd) != "Chrome_WidgetWin_1"');
-  // No window of the app's yet: it says so, and a caller asks again or forces it.
-  shell.answer = "0 0\r\n";
-  expect(askToClose(4242)).toBe("no window of the app's answered");
+it("#5498: a check that ends its app starts it with Keep running off, as the app reads its own setting", () => {
+  const data = join(tempDir("desk-"), "data");
+  expect(windowCloseFile(join(data, "window-close.json")).keepsRunning()).toBe(true);
+  quitsWhenClosed(data);
+  expect(windowCloseFile(join(data, "window-close.json")).keepsRunning()).toBe(false);
 });
 
-it("#5498: what the icon's menu showed is read from the script's lines: the icon's place, the items, Exit and the picture", () => {
-  const png = Buffer.from("\x89PNG\r\n\x1a\nmenu");
-  const read = trayMenuFrom(
-    [
-      "icon 0,0,0,0",
-      "shown 1700,980,1724,1004",
-      "items Open Clawtrate|Exit",
-      "exit 1760,1050",
-      `png ${png.toString("base64")}`,
-      "",
-    ].join("\r\n"),
+it("#5498: a cancelled sign-out is asked about, then told to every window as one that goes on", () => {
+  shell.answer = "1 0\r\n";
+  expect(cancelledSignOut(4242)).toEqual({ asked: 1, held: 0 });
+  const [call] = shell.calls;
+  expect(call!.args[0]).toBe("powershell.exe");
+  expect(call!.args.at(-1)).toContain("[ClawtrateCheck.Desk]::CancelledSignOut(4242)");
+  expect(call!.env.CLAWTRATE_DESK_SOURCE).toBe(DESK_SOURCE);
+  // WM_QUERYENDSESSION for a sign-out, then WM_ENDSESSION with FALSE, never with TRUE.
+  const asked = DESK_SOURCE.indexOf(
+    "SendMessageTimeout(hwnd, 0x11, IntPtr.Zero, new IntPtr(0x80000000L)",
   );
-  expect(read).toEqual({
-    icon: "0,0,0,0",
-    shownIcon: "1700,980,1724,1004",
+  expect(asked).toBeGreaterThan(0);
+  expect(DESK_SOURCE.indexOf("SendMessageTimeout(hwnd, 0x16, IntPtr.Zero,")).toBeGreaterThan(asked);
+  expect(DESK_SOURCE).not.toContain("0x16, new IntPtr(1)");
+});
+
+it("#5498: Exit is pressed by the script that opened the icon's menu, after its picture, and its lines say what was there", () => {
+  const png = Buffer.from("\x89PNG\r\n\x1a\nmenu");
+  shell.answer = [
+    "icon S_FALSE 0,0,0,0",
+    "chevron Show Hidden Icons",
+    "shown S_OK 1700,980,1724,1004",
+    "items Open Clawtrate|Exit",
+    `png ${png.toString("base64")}`,
+    "pressed Exit",
+    "",
+  ].join("\r\n");
+  expect(exitFromTray(4242)).toEqual({
+    icon: "S_FALSE 0,0,0,0",
+    shownIcon: "S_OK 1700,980,1724,1004",
+    chevron: "Show Hidden Icons",
     items: ["Open Clawtrate", "Exit"],
-    exit: { x: 1760, y: 1050 },
+    pressed: true,
     png,
   });
-  // On the taskbar at once: no hidden icons were shown, and a menu with no Exit has none.
-  expect(trayMenuFrom("icon 1,2,3,4\nitems Open Clawtrate\npng ")).toMatchObject({
+  expect(shell.calls).toHaveLength(1);
+  const script = shell.calls[0]!.args.at(-1)!;
+  const picture = script.indexOf("'png '");
+  expect(script.indexOf("CopyFromScreen")).toBeLessThan(picture);
+  expect(script.indexOf("$box.Y + $box.Height / 2), $false)", picture)).toBeGreaterThan(picture);
+  // The hidden icons' button by its names first, and never another Clawtrate's icon.
+  expect(script.indexOf("'Show Hidden Icons'")).toBeLessThan(script.indexOf("'SystemTrayIcon'"));
+  expect(script).toContain("::AnothersIconAt($id, $x, $y)");
+  // On the taskbar at once: no hidden icons were shown, and a menu with no Exit had none pressed.
+  expect(trayMenuFrom("icon S_OK 1,2,3,4\nitems Open Clawtrate\npng ")).toMatchObject({
     shownIcon: null,
+    chevron: null,
     items: ["Open Clawtrate"],
-    exit: null,
+    pressed: false,
   });
 });
 

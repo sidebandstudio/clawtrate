@@ -28,6 +28,7 @@ import {
   askToClose,
   forceEnd,
   mainWindowTitle,
+  quitsWhenClosed,
   windowsProcesses,
   type WindowsProcess,
 } from "./windows.ts";
@@ -272,6 +273,8 @@ async function launchFromConsole(
   const bin = join(dir, "bin");
   const record = join(dir, "codex-console.txt");
   codexStandIn(bin, record, SYSTEM_ROOT);
+  // Its close at the end quits it, rather than putting its window away (#5498).
+  quitsWhenClosed(userData);
   const place = launchPlace(dir);
   const env = standInEnvironment(place.env, {
     systemRoot: SYSTEM_ROOT,
@@ -474,7 +477,7 @@ test("#312: started from a console, the app keeps running with its engine after 
   // Nothing of the app held the console, so a person's prompt closes it with `exit` too.
   expect(held, "the processes on the console as it closed").toEqual([first.console.launcher]);
 
-  // And it quits when Windows asks as at sign-out, leaving nothing of it running.
+  // And it closes when asked, leaving nothing of it running.
   await browser!.close();
   browser = undefined;
   expect(askToClose(main.pid), "asking the app to close").toBeNull();

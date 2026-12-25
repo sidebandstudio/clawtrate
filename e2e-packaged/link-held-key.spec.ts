@@ -26,7 +26,7 @@
 import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { join, win32 } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -35,7 +35,7 @@ import { CHAT_LINK_SCHEME } from "../packages/core/src/chat-link.ts";
 import { debuggingPort } from "./desktop-driver.ts";
 import { CHECKOUT, launchArgs, launchPlace, packagedExecutable } from "./global-setup.ts";
 import { quitWithin, withCleanup } from "./quit.ts";
-import { askToClose, forceEnd, mainWindowTitle } from "./windows.ts";
+import { askToClose, forceEnd, mainWindowTitle, quitsWhenClosed } from "./windows.ts";
 
 test.skip(
   process.platform !== "win32",
@@ -246,7 +246,8 @@ test("#5022: Enter held in another app as a chat link brings the window forward 
     mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "held-key-")),
   );
   const data = join(dir, "data");
-  mkdirSync(data, { recursive: true });
+  // Its close at the end quits it, rather than putting its window away (#5498).
+  quitsWhenClosed(data);
   const place = launchPlace(dir);
   const exe = packagedExecutable(APP);
   const copy = spawn(exe, launchArgs(data, SANDBOX, CHECKOUT), {
@@ -411,8 +412,7 @@ test("#5022: Enter held in another app as a chat link brings the window forward 
       }
       await view?.close().catch(() => {});
       if (copy.exitCode !== null) return;
-      // Asked once its window has shown, as Windows asks at sign-out (askToClose): closing the
-      // window no longer quits it (#5498).
+      // Windows refuses the close message until the window is shown.
       const shown = await expect
         .poll(() => mainWindowTitle(copy.pid!), { timeout: 20_000 })
         .toBe("Clawtrate")
@@ -430,7 +430,7 @@ test("#5022: Enter held in another app as a chat link brings the window forward 
           15_000,
         ));
       if (!quit) forceEnd(copy.pid!);
-      expect(refused, "asking the copy to quit").toBeNull();
+      expect(refused, "asking the copy to close").toBeNull();
       expect(quit, "the copy quit within 15 seconds").toBe(true);
     },
   );

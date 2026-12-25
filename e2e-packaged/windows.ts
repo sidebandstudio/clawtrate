@@ -1,7 +1,7 @@
 // What the launch check needs to ask Windows about processes, through
 // PowerShell, which every Windows has. Used only when the check runs there.
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export type WindowsProcess = { pid: number; ppid: number; command: string };
@@ -195,8 +195,8 @@ foreach ($id in @(${pids.map(Number).join(", ")})) { "$id $([ClawtrateCheck.Toke
 
 /**
  * What the checks ask of Windows' desktop, in C# 5 for Windows PowerShell's Add-Type: the
- * process's top-level windows, Windows' question at sign-out, a person's close, the place of its
- * icon in the notification area and a press of the mouse. Compiled once a run
+ * process's top-level windows, a person's close, a sign-out that is asked about and then cancelled,
+ * the place of its icon in the notification area and a press of the mouse. Compiled once a run
  * (`prepareWindowsDesk`), since a compile can take tens of seconds while the antivirus looks.
  */
 export const DESK_SOURCE = `
@@ -244,17 +244,24 @@ public static class Desk {
     GetClassName(hwnd, name, name.Capacity);
     return name.ToString();
   }
-  // Windows asks every top-level window at sign-out. Gives how many of the app's own windows
-  // (Chromium's, class Chrome_WidgetWin_1) answered, and how many of those said not yet.
-  public static int[] AskEndSession(int pid) {
+  // A sign-out the person cancels, as when another app holds it: Windows asks every top-level
+  // window, and then tells each that the session goes on. Gives how many of the app's own windows
+  // (Chromium's, class Chrome_WidgetWin_1) answered, and how many of those said no.
+  public static int[] CancelledSignOut(int pid) {
     int asked = 0, held = 0;
-    foreach (IntPtr hwnd in TopLevel(pid)) {
+    List<IntPtr> windows = TopLevel(pid);
+    foreach (IntPtr hwnd in windows) {
       IntPtr answer;
       // WM_QUERYENDSESSION for a sign-out (ENDSESSION_LOGOFF), never waiting on a window that hangs.
       if (SendMessageTimeout(hwnd, 0x11, IntPtr.Zero, new IntPtr(0x80000000L), 0x2, 5000, out answer) == IntPtr.Zero) continue;
       if (ClassOf(hwnd) != "Chrome_WidgetWin_1") continue;
       asked++;
       if (answer == IntPtr.Zero) held++;
+    }
+    foreach (IntPtr hwnd in windows) {
+      IntPtr ignored;
+      // WM_ENDSESSION with FALSE: the session isn't ending.
+      SendMessageTimeout(hwnd, 0x16, IntPtr.Zero, new IntPtr(0x80000000L), 0x2, 5000, out ignored);
     }
     return new int[] { asked, held };
   }
@@ -278,22 +285,43 @@ public static class Desk {
     GetWindowRect(hwnd, rect);
     return rect;
   }
-  // Where Windows says the process's icon is (left, top, right, bottom), through Electron's own
-  // host window for it, whose icons are numbered from 2; null where it says nothing.
-  public static int[] IconRect(int pid) {
-    foreach (IntPtr hwnd in TopLevel(pid)) {
-      if (ClassOf(hwnd) != "Electron_NotifyIconHostWindow") continue;
-      for (uint id = 2; id < 10; id++) {
-        IconId icon = new IconId();
-        icon.cbSize = (uint)Marshal.SizeOf(typeof(IconId));
-        icon.hWnd = hwnd;
-        icon.uID = id;
-        icon.guidItem = Guid.Empty;
-        int[] rect = new int[4];
-        if (Shell_NotifyIconGetRect(ref icon, rect) == 0) return rect;
-      }
+  // What Windows answers about the icon of one of Electron's host windows, whose icons are numbered
+  // from 2: its result, then left, top, right, bottom. S_OK (0) for one it shows, S_FALSE (1) for one
+  // behind the hidden icons, or, where no icon has either, the first one's failure.
+  static int[] IconOf(IntPtr hwnd) {
+    int[] first = null;
+    for (uint id = 2; id < 10; id++) {
+      IconId icon = new IconId();
+      icon.cbSize = (uint)Marshal.SizeOf(typeof(IconId));
+      icon.hWnd = hwnd;
+      icon.uID = id;
+      icon.guidItem = Guid.Empty;
+      int[] rect = new int[4];
+      int result = Shell_NotifyIconGetRect(ref icon, rect);
+      int[] said = new int[] { result, rect[0], rect[1], rect[2], rect[3] };
+      if (result >= 0) return said;
+      if (first == null) first = said;
     }
+    return first;
+  }
+  // That answer for the process's own icon; null where it has no host window for one.
+  public static int[] Icon(int pid) {
+    foreach (IntPtr hwnd in TopLevel(pid))
+      if (ClassOf(hwnd) == "Electron_NotifyIconHostWindow") return IconOf(hwnd);
     return null;
+  }
+  // Whether another process's icon is the one at x, y: another Clawtrate's looks the same.
+  public static bool AnothersIconAt(int pid, int x, int y) {
+    bool found = false;
+    EnumWindows(delegate (IntPtr hwnd, IntPtr data) {
+      uint owner;
+      GetWindowThreadProcessId(hwnd, out owner);
+      if (owner == (uint)pid || ClassOf(hwnd) != "Electron_NotifyIconHostWindow") return true;
+      int[] at = IconOf(hwnd);
+      if (at[0] == 0 && x >= at[1] && x < at[3] && y >= at[2] && y < at[4]) found = true;
+      return !found;
+    }, IntPtr.Zero);
+    return found;
   }
   // A press of the mouse at x, y on the screen, as a person's: the button down and let go there,
   // through SendInput (link-held-key.spec.ts sends a person's click the same way).
@@ -342,18 +370,29 @@ function desk(script: string): [string, NodeJS.ProcessEnv] {
 }
 
 /**
- * Asks a process to end as Windows does at sign-out: every top-level window of it gets
- * WM_QUERYENDSESSION for a sign-out, and Clawtrate begins its own quit at that. Closing its window
- * no longer quits it on Windows (#5498). Never forces it. Returns why it couldn't ask, as when the
- * app has no window yet.
+ * Turns "Keep running when the window closes" off in the app's data folder before its start, as a
+ * person who turned it off in Settings left it: closing its window then quits it, its engine stopped
+ * first (#5498). For every check that has to end its app and isn't about what a close does.
+ */
+export function quitsWhenClosed(data: string): void {
+  mkdirSync(data, { recursive: true });
+  writeFileSync(join(data, "window-close.json"), JSON.stringify({ keepRunning: false }));
+}
+
+/**
+ * Asks a process to close its windows; never forces it. The app quits at that only where its data
+ * folder says so (`quitsWhenClosed`). Returns taskkill's complaint if the request could not be sent.
  */
 export function askToClose(pid: number): string | null {
   try {
-    const [script, env] = desk(`[ClawtrateCheck.Desk]::AskEndSession(${Number(pid)}) -join ' '`);
-    const [asked] = powershell(script, env, 60_000, "ignore").trim().split(" ").map(Number);
-    return asked! > 0 ? null : "no window of the app's answered";
+    execFileSync("taskkill.exe", ["/PID", String(Number(pid))], {
+      stdio: "pipe",
+      timeout: 5_000,
+      killSignal: "SIGKILL",
+    });
+    return null;
   } catch (error) {
-    return `the question could not be asked: ${readFailure(error)}`;
+    return (error as { stderr?: Buffer }).stderr?.toString().trim() || String(error);
   }
 }
 
@@ -369,77 +408,103 @@ export function windowsShown(pid: number): number {
   return Number(powershell(script, env, 60_000).trim());
 }
 
-/** A press of the left mouse button at `x`, `y` on the screen, in pixels. */
-export function pressAt(x: number, y: number): void {
-  const [script, env] = desk(
-    `[void][ClawtrateCheck.Desk]::SetProcessDPIAware(); [ClawtrateCheck.Desk]::Press(${Math.round(x)}, ${Math.round(y)}, $false)`,
-  );
-  powershell(script, env, 60_000);
+/** A sign-out that Windows asks the process about and the person cancels: how many windows of the app's answered, and how many said no. */
+export function cancelledSignOut(pid: number): { asked: number; held: number } {
+  const [script, env] = desk(`[ClawtrateCheck.Desk]::CancelledSignOut(${Number(pid)}) -join ' '`);
+  const [asked, held] = powershell(script, env, 60_000).trim().split(" ").map(Number);
+  return { asked: asked!, held: held! };
 }
 
-/** What `openTrayMenu` saw: where Windows put the icon, the menu's items and its picture. */
+/** What `exitFromTray` saw: where Windows put the icon, the menu's items and its picture. */
 export type TrayMenu = {
-  /** The icon's place as Windows first reported it, and once the hidden icons were shown. */
+  /** What Windows answered about the icon at first, and once the hidden icons were shown. */
   icon: string;
   shownIcon: string | null;
+  /** The name of what was pressed to show the hidden icons; null when nothing had to be. */
+  chevron: string | null;
   items: string[];
-  /** The middle of Exit on the screen, in pixels. */
-  exit: { x: number; y: number } | null;
+  /** Whether Exit was there and pressed. */
+  pressed: boolean;
   /** The open menu alone, as a PNG. */
   png: Buffer;
 };
 
 /**
- * Right-presses the process's own icon in the notification area, as a person does, and reads the
- * menu it opens, which it leaves open. The icon is found where Windows says it is, through the
- * process's own host window, so another Clawtrate's icon is never pressed. An icon Windows keeps
- * behind "Show hidden icons" is pressed once that is open.
+ * Right-presses the process's own icon in the notification area, as a person does, reads the menu it
+ * opens, takes its picture and presses Exit there, all in one script: a menu left open for a second
+ * one could close meanwhile. The icon is pressed where Windows says it is, and only where no other
+ * process's icon is, since another Clawtrate's looks the same. One that Windows keeps behind "Show
+ * hidden icons" is pressed once that is open.
  */
-export function openTrayMenu(pid: number): TrayMenu {
+export function exitFromTray(pid: number): TrayMenu {
   const [script, env] = desk(trayMenuScript(pid));
-  return trayMenuFrom(powershell(script, env, 120_000));
+  try {
+    return trayMenuFrom(powershell(script, env, 120_000));
+  } catch (error) {
+    // How far it came, for the failure's report: never the picture.
+    const said = String((error as { stdout?: unknown }).stdout ?? "")
+      .split(/\r?\n/)
+      .filter((line) => line && !line.startsWith("png "));
+    throw new Error(`the icon's menu could not be used, after: ${said.join("; ") || "nothing"}`, {
+      cause: error,
+    });
+  }
 }
 
-/** `openTrayMenu`'s PowerShell, after the helper is loaded. */
+/** `exitFromTray`'s PowerShell, after the helper is loaded. */
 export function trayMenuScript(pid: number): string {
   return `
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase, System.Drawing
 [void][ClawtrateCheck.Desk]::SetProcessDPIAware()
 $ae = [Windows.Automation.AutomationElement]
 $id = ${Number(pid)}
-function Say($rect) { if ($null -eq $rect) { 'none' } else { $rect -join ',' } }
-# Whether Windows shows the icon at $rect: what is under its middle is Clawtrate's.
-function OnIcon($rect) {
-  if ($null -eq $rect -or $rect[2] -le $rect[0] -or $rect[3] -le $rect[1]) { return $false }
-  $at = New-Object Windows.Point ([int](($rect[0] + $rect[2]) / 2)), ([int](($rect[1] + $rect[3]) / 2))
-  try { return $ae::FromPoint($at).Current.Name -like 'Clawtrate*' } catch { return $false }
+# Windows' result and the place it gave: S_OK for an icon it shows, S_FALSE for one behind the hidden
+# icons, an error for one it doesn't have.
+function Say($at) {
+  if ($null -eq $at) { return 'no host window' }
+  $code = switch ($at[0]) { 0 { 'S_OK' } 1 { 'S_FALSE' } default { '0x{0:X8}' -f $at[0] } }
+  $code + ' ' + ($at[1..4] -join ',')
 }
-$rect = [ClawtrateCheck.Desk]::IconRect($id)
-'icon ' + (Say $rect)
-if (-not (OnIcon $rect)) {
+# Whether Windows shows the icon there: Clawtrate's is under its middle, and it is no other process's.
+function OnIcon($at) {
+  if ($null -eq $at -or $at[0] -ne 0 -or $at[3] -le $at[1] -or $at[4] -le $at[2]) { return $false }
+  $x = [int](($at[1] + $at[3]) / 2); $y = [int](($at[2] + $at[4]) / 2)
+  if ([ClawtrateCheck.Desk]::AnothersIconAt($id, $x, $y)) { return $false }
+  try {
+    # The icon's picture can be a nameless part of what has its name.
+    $part = $ae::FromPoint((New-Object Windows.Point $x, $y))
+    for ($up = 0; $up -lt 4 -and $null -ne $part; $up++) {
+      if ($part.Current.Name -like 'Clawtrate*') { return $true }
+      $part = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($part)
+    }
+  } catch {}
+  return $false
+}
+$at = [ClawtrateCheck.Desk]::Icon($id)
+'icon ' + (Say $at)
+if (-not (OnIcon $at)) {
   $ignore = [Windows.Automation.PropertyConditionFlags]::IgnoreCase
-  $chevron = New-Object Windows.Automation.OrCondition -ArgumentList (, [Windows.Automation.Condition[]]@(
-    (New-Object Windows.Automation.PropertyCondition($ae::AutomationIdProperty, 'SystemTrayIcon', $ignore)),
-    (New-Object Windows.Automation.PropertyCondition($ae::NameProperty, 'Show Hidden Icons', $ignore)),
-    (New-Object Windows.Automation.PropertyCondition($ae::NameProperty, 'Notification Chevron', $ignore))))
+  $bars = @($ae::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -eq 'Shell_TrayWnd' })
+  # By its names first: other items of Windows 11's taskbar can have its automation ID too.
   $button = $null
-  foreach ($bar in $ae::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)) {
-    if ($bar.Current.ClassName -ne 'Shell_TrayWnd') { continue }
-    $button = $bar.FindFirst([Windows.Automation.TreeScope]::Descendants, $chevron)
-    if ($button) { break }
+  foreach ($way in @($ae::NameProperty, 'Show Hidden Icons'), @($ae::NameProperty, 'Notification Chevron'), @($ae::AutomationIdProperty, 'SystemTrayIcon')) {
+    foreach ($bar in $bars) {
+      if (-not $button) { $button = $bar.FindFirst([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition($way[0], $way[1], $ignore))) }
+    }
   }
   if (-not $button) { throw 'the icon is not on the taskbar, and it has no Show hidden icons' }
+  'chevron ' + $button.Current.Name
   $box = $button.Current.BoundingRectangle
   [ClawtrateCheck.Desk]::Press([int]($box.X + $box.Width / 2), [int]($box.Y + $box.Height / 2), $false)
-  for ($i = 0; $i -lt 20 -and -not (OnIcon $rect); $i++) {
+  for ($i = 0; $i -lt 20 -and -not (OnIcon $at); $i++) {
     Start-Sleep -Milliseconds 250
-    $rect = [ClawtrateCheck.Desk]::IconRect($id)
+    $at = [ClawtrateCheck.Desk]::Icon($id)
   }
-  'shown ' + (Say $rect)
-  if (-not (OnIcon $rect)) { throw 'the icon is not where Windows says it is' }
+  'shown ' + (Say $at)
+  if (-not (OnIcon $at)) { throw 'the icon is not where Windows says it is' }
 }
 $before = @([ClawtrateCheck.Desk]::Shown($id, $false))
-[ClawtrateCheck.Desk]::Press([int](($rect[0] + $rect[2]) / 2), [int](($rect[1] + $rect[3]) / 2), $true)
+[ClawtrateCheck.Desk]::Press([int](($at[1] + $at[3]) / 2), [int](($at[2] + $at[4]) / 2), $true)
 $menu = $null
 for ($i = 0; $i -lt 40 -and $null -eq $menu; $i++) {
   Start-Sleep -Milliseconds 250
@@ -450,17 +515,22 @@ Start-Sleep -Milliseconds 500
 $items = @($ae::FromHandle($menu).FindAll([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition($ae::ControlTypeProperty, [Windows.Automation.ControlType]::MenuItem))))
 'items ' + (($items | ForEach-Object { $_.Current.Name }) -join '|')
 $exit = $items | Where-Object { $_.Current.Name -eq 'Exit' } | Select-Object -First 1
-if ($exit) { $box = $exit.Current.BoundingRectangle; 'exit ' + [int]($box.X + $box.Width / 2) + ',' + [int]($box.Y + $box.Height / 2) }
+if ($exit) { $box = $exit.Current.BoundingRectangle }
 $r = [ClawtrateCheck.Desk]::RectOf($menu)
 $picture = New-Object Drawing.Bitmap ($r[2] - $r[0]), ($r[3] - $r[1])
 $drawing = [Drawing.Graphics]::FromImage($picture)
 $drawing.CopyFromScreen($r[0], $r[1], 0, 0, $picture.Size)
 $bytes = New-Object IO.MemoryStream
 $picture.Save($bytes, [Drawing.Imaging.ImageFormat]::Png)
-'png ' + [Convert]::ToBase64String($bytes.ToArray())`;
+'png ' + [Convert]::ToBase64String($bytes.ToArray())
+if ($exit) {
+  if (@([ClawtrateCheck.Desk]::Shown($id, $false)) -notcontains $menu) { throw 'the menu closed before Exit was pressed' }
+  [ClawtrateCheck.Desk]::Press([int]($box.X + $box.Width / 2), [int]($box.Y + $box.Height / 2), $false)
+  'pressed Exit'
+}`;
 }
 
-/** What `openTrayMenu`'s script printed, line by line. */
+/** What `exitFromTray`'s script printed, line by line. */
 export function trayMenuFrom(out: string): TrayMenu {
   const said = new Map(
     out
@@ -469,12 +539,12 @@ export function trayMenuFrom(out: string): TrayMenu {
       .filter(Boolean)
       .map((line) => [line.slice(0, line.indexOf(" ")), line.slice(line.indexOf(" ") + 1)]),
   );
-  const exit = said.get("exit")?.split(",").map(Number);
   return {
-    icon: said.get("icon") ?? "none",
+    icon: said.get("icon") ?? "nothing",
     shownIcon: said.get("shown") ?? null,
+    chevron: said.get("chevron") ?? null,
     items: said.get("items")?.split("|") ?? [],
-    exit: exit?.length === 2 ? { x: exit[0]!, y: exit[1]! } : null,
+    pressed: said.get("pressed") === "Exit",
     png: Buffer.from(said.get("png") ?? "", "base64"),
   };
 }

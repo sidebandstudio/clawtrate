@@ -25,6 +25,7 @@ import { captureHostState } from "../apps/desktop/test/update/host-state.ts";
 import { readSteps } from "../apps/desktop/test/update/screen-test-steps.ts";
 import { observeRefusal } from "../apps/desktop/test/update/refusal-observation.ts";
 import { stopElectron } from "../apps/desktop/test/update/stop-electron.ts";
+import { quitsWhenClosed } from "../e2e-packaged/windows.ts";
 import { feedFor, feedServer, json, payload } from "../apps/desktop/test/update/harness.ts";
 import { fileKeyFor, FILE_EXTENSION } from "../apps/desktop/src/main/update/feed.ts";
 import { PRIVATE_DIRECTORIES_TIMEOUT_MS } from "../apps/desktop/src/main/private-update-directory.ts";
@@ -208,6 +209,8 @@ const test = base.extend<{
           );
         }
       }
+      // On Windows a close then quits each app of the test, rather than putting its window away.
+      if (process.platform === "win32") quitsWhenClosed(profile);
       if (quietChecks) {
         mkdirSync(profile, { recursive: true });
         writeFileSync(join(profile, "quiet-checks"), "");
@@ -1247,8 +1250,8 @@ test.describe("saved work across an update's restart", () => {
     );
 
     // The stub installer only records the hand-off: nothing is installed, and the app doesn't quit
-    // by itself. relaunch() ends it as the fixture ends every app (stopElectron): Windows' question
-    // at sign-out on Windows and SIGTERM on macOS, each forced after 15 seconds. On macOS the run still going can
+    // by itself. relaunch() ends it as the fixture ends every app (stopElectron): a close request on
+    // Windows and SIGTERM on macOS, each forced after 15 seconds. On macOS the run still going can
     // raise the quit question, so the app may end only by that forced stop. relaunch() then starts
     // the same build on the same data folder, reporting 1.1.0. This checks the first window after
     // an app ended with a run going, not a signed install or a graceful upgrade. Nothing is pressed
