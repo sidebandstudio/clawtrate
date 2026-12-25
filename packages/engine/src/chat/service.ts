@@ -658,7 +658,13 @@ export class ChatServices {
     // posts is exact.
     const { until = Infinity } = checked?.what.kind === "press" ? checked.what : {};
     if (this.#options.clock.now() + this.#ahead >= until) return;
-    const result = checked === undefined ? "refused" : this.#take(checked);
+    // By this computer's clock, as everything here compares it with that.
+    const reply = checked?.reply && {
+      ...checked.reply,
+      until: checked.reply.until - this.#ahead,
+    };
+    const result =
+      checked === undefined ? "refused" : this.#take({ ...checked, ...(reply && { reply }) });
     this.#socket.got({ t: "got", linkId, eventId, result });
     // After that word of it, as with its last link over the engine leaves.
     if (checked?.what.kind === "removed") this.#over(linkId, checked.what.why);
@@ -722,6 +728,7 @@ export class ChatServices {
       others,
       direct,
       sentAt,
+      ahead: this.#ahead,
       ...(reply && { replyUntil: reply.until, alone: true }),
     });
     if ("seq" in received) {

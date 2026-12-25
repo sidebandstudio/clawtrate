@@ -39,6 +39,18 @@ it("#4187: a question asked with a command is answered at that command's own add
   expect(await engine.waiting()).toEqual([]);
 });
 
+it("#5841: a command is answered at its address by a computer whose clock is twenty minutes ahead", async () => {
+  const { at, engine, linkId, service } = await linked(DISCORD_DIRECT.placeId);
+  service.cut();
+  await soon(() => expect(engine.links()?.reachable).toBe(false));
+  engine.clock.advance(20 * 60_000);
+  await soon(() => expect(engine.links()?.reachable).toBe(true));
+  const asked = at.interaction();
+  service.deliver(linkId, asked);
+  expect(await service.got(asked.eventId)).toBe("running");
+  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+});
+
 it("#4187: the words, the sender and the time are Discord's own, never the service's", async () => {
   const { at, linkId, seen, service } = await linked(DISCORD_DIRECT.placeId);
   const asked = at.interaction();
