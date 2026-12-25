@@ -2,7 +2,7 @@
 import { Gateway, type Session } from "./gateway.ts";
 import { DAY, minuteLimit } from "../room.ts";
 import { LINES } from "../words.ts";
-import { heardIn } from "./heard.ts";
+import { heardIn, rolesIn } from "./heard.ts";
 import { ServiceLink } from "./link.ts";
 import { createPosts } from "./posts.ts";
 
@@ -56,6 +56,18 @@ export function startListener(parts: ListenerParts): Listener {
   let heard = 0;
   const thisMinute = minuteLimit(HEARD_A_MINUTE, now);
   const today = minuteLimit(HEARD_A_DAY, now, DAY);
+  /**
+   * In Discord's list the role it made for the app stands beside the app, under the same name.
+   * Whoever picks that one asks nobody. An hour of its own: what they read next still goes out. With
+   * the message's id Discord posts it once, also when that comes again after a restart.
+   */
+  const pickedRole = async (raw: Record<string, unknown>, me: string): Promise<void> => {
+    const named = rolesIn(raw);
+    if (!named || !named.roles.includes((await posts.ownRole(named.server, me)) ?? "")) return;
+    const { channel, id: nonce, user } = named;
+    const content = LINES.pickApp();
+    await posts.call({ call: "post", channel, content, hourly: `role ${user}`, nonce });
+  };
   const link = new ServiceLink({
     origin: parts.origin,
     sign: parts.sign,
@@ -78,7 +90,7 @@ export function startListener(parts: ListenerParts): Listener {
     session: parts.session,
     message(raw, session) {
       const message = heardIn(raw, session.me);
-      if (!message) return;
+      if (!message) return void pickedRole(raw, session.me).catch(() => {});
       const { channel, server, user } = message;
       const soon = thisMinute(user);
       if (!soon || !today(user)) {
