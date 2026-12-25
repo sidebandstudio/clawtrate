@@ -4648,8 +4648,8 @@ describe("the iOS app", () => {
       const [main] = await engineTasks(at.url, at.credential, pip);
       const kept = () => engineWorksOn(at.url, at.credential, pip);
       const W = WORKS_ON_WORDS;
-      // The engine runs on the Simulator's own Mac, and the app is its owner there.
-      const here = "this Mac";
+      // The app is the engine's owner, on another device: it names the engine's computer.
+      const here = ENGINE_COMPUTER;
       const open = (fresh: boolean) => {
         process.env.CLAWTRATE_IOS_ENGINE = at.url;
         process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL = at.credential;
@@ -8152,8 +8152,8 @@ describe("the iOS app", () => {
           tap({ id: "profile-delete" }),
           waitFor({ id: "bot-delete-title", text: lit("Delete Pip?") }, 30_000),
           see({ id: "bot-delete-lead", text: lit("Deleting Pip can't be undone.") }),
-          // The engine runs on the Simulator's own Mac.
-          see({ text: "This Mac removes" }),
+          // The app names the engine's computer, though it holds the owner's credential.
+          see({ text: `${lit(ENGINE_COMPUTER)} removes` }),
           // The folder switch starts off; on, the folder moves to what goes.
           see({ ...folder, checked: false, enabled: true }),
         ]);
@@ -8441,7 +8441,8 @@ describe("the iOS app", () => {
           waitFor(
             {
               id: "new-bot-cant-run",
-              text: `${lit("Codex isn't signed in on ")}.+${lit(", so it can't run this bot.")}`,
+              // By the computer's name, never "this Mac", though the app holds the owner's credential.
+              text: lit(`Codex isn't signed in on ${ENGINE_COMPUTER}, so it can't run this bot.`),
             },
             60_000,
           ),
