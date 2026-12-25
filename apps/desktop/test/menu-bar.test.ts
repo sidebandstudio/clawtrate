@@ -464,7 +464,7 @@ describe("the main process's own part of a quit", () => {
     const move = part("const moveHost =", "\n};");
     // Shutting the Mac down, it asks nothing and moves nothing, and opens nothing after it.
     expect(move).toMatch(
-      /mayGo\(\) \{\s+if \(quitting \|\| endingSession\) return false;[^}]+confirmQuit\(true\)/,
+      /mayGo\(asks\) \{\s+if \(quitting \|\| endingSession\) return false;[^}]+confirmQuit\(true\)/,
     );
     expect(move).toContain("if (!endingSession) openAfterQuit(");
     // What has asked already quits in one place, where `before-quit` asks no more.
@@ -479,6 +479,18 @@ describe("the main process's own part of a quit", () => {
     expect(part("const askQuit", "\n});")).toMatch(
       /quitting \|\| endingSession\s+\? 1\s+: dialog\.showMessageBoxSync/,
     );
+  });
+
+  it("#5730: the move's small window closing doesn't quit a start that goes on, nor does one of Clawtrate's own come beside it", () => {
+    expect(part('app.on("window-all-closed", () => {\n  // The move', "\n});")).toMatch(
+      /if \(askingToMove\) return;[^}]+app\.quit\(\)/,
+    );
+    expect(part("askingToMove = true;", "askingToMove = false;")).toContain("await askAtStart(");
+    const move = part("const moveHost =", "\n};");
+    expect(move).toMatch(/moving\(\) \{[^}]+if \(window\) return;/);
+    // It is gone before a question about a bot at work.
+    expect(move.indexOf("asks?.();")).toBeLessThan(move.indexOf("confirmQuit(true)"));
+    expect(move).toContain("asks?.();");
   });
 
   it("#4124: Keep working closes the window as the last close does, also when asked again", () => {

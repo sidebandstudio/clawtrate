@@ -227,8 +227,13 @@ export interface MoveHost {
   say(question: Question): Promise<boolean>;
   /** Clawtrate quits, or the Mac shuts down: nothing is asked, said or moved any more. */
   ending(): boolean;
-  /** Asks before a bot at work is stopped, and not again about the same bots. */
-  mayGo(): boolean;
+  /**
+   * Asks before a bot at work is stopped, and not again about the same bots. `asks` is called just
+   * before it does.
+   */
+  mayGo(asks?: () => void): boolean;
+  /** Shows that it moves, where no window says so, and gives what takes that away. */
+  moving(): (() => void) | undefined;
   /** Quits, and opens the Clawtrate in Applications once this one is gone. */
   leave(moved: boolean): void;
 }
@@ -236,14 +241,33 @@ export interface MoveHost {
 const says = async (host: MoveHost, question: Question) =>
   !host.ending() && (await host.say(question));
 
+/** A quicker move shows nothing: it would only flash. */
+export const MOVING_AFTER_MS = 500;
+
 /** Moves, or says why it couldn't. True: the app is quitting. */
 async function moves(mover: Mover, host: MoveHost): Promise<boolean> {
-  const result = await mover.move(host.mayGo);
-  if (result === "failed") await says(host, QUESTIONS.failed);
+  let away: (() => void) | undefined;
+  const late = setTimeout(() => {
+    if (!host.ending()) away = host.moving();
+  }, MOVING_AFTER_MS);
+  // It never stands beside a question.
+  const gone = () => {
+    clearTimeout(late);
+    away?.();
+    away = undefined;
+  };
+  const mayGo = () => host.mayGo(gone);
+  const result = await mover.move(mayGo);
   // A bot may have begun to work meanwhile. A person who stays opens the copy later (`watchArrival`).
-  if (result !== "moved" || !(host.ending() || host.mayGo())) return false;
-  host.leave(true);
-  return true;
+  if (result === "moved" && (host.ending() || mayGo())) {
+    // What shows by now stays until the app is gone.
+    clearTimeout(late);
+    host.leave(true);
+    return true;
+  }
+  gone();
+  if (result === "failed") await says(host, QUESTIONS.failed);
+  return false;
 }
 
 /** Offers the Clawtrate that is in Applications already. True: the app is quitting. */

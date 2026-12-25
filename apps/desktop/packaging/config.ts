@@ -149,7 +149,8 @@ export function builderConfig(
     // need no node_modules. Nothing else is shipped: not the web preview's or
     // the fixture mode's builds, and no source. resources/icon.png, generated
     // from the logo, is the window icon on Windows and Linux (the main process
-    // reads it from the archive); macOS takes its icon from the bundle.
+    // reads it from the archive); macOS takes its icon from the bundle, and shows
+    // this one while Clawtrate moves to Applications.
     files: [
       "package.json",
       "out/main/**",
