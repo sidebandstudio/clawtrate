@@ -788,20 +788,23 @@ describe("OpenCode's prices", () => {
   it("#5570: that don't come leave those known before, so a bot that has read runs on, and are asked for again within the hour", async () => {
     const s = await setup();
     hasRead(s);
-    const list = { now: LIST };
+    const list = { now: LIST.filter(({ id }) => id !== "opencode/unsaid") };
     const readsAfter = looks(s, list);
     expect(await readsAfter(0)).toBe(1);
-    list.now = unpriced;
+    // Without them, all as they were known, and asked for again.
+    list.now = unpriced.filter(({ id }) => id !== "opencode/unsaid");
     expect(await readsAfter(MODELS_KEEP_MS)).toBe(2);
     expect(await s.run(s.chat())).toMatchObject({ status: "finished" });
-    // One the list never said a price of stays closed.
-    expect(s.refusal("bot.update", { botId: "otto", model: "opencode/unsaid" })).toBe(HELD);
     expect(await readsAfter(MODELS_EMPTY_KEEP_MS - 1)).toBe(2);
+    // One whose price was never known stays closed.
+    list.now = unpriced;
+    expect(await readsAfter(1)).toBe(3);
+    expect(s.refusal("bot.update", { botId: "otto", model: "opencode/unsaid" })).toBe(HELD);
     // The next that come count, and a list with all of them stands for the day.
     list.now = [model(PAID, true, "Paid"), model("opencode/other", false)];
-    expect(await readsAfter(1)).toBe(3);
+    expect(await readsAfter(MODELS_EMPTY_KEEP_MS)).toBe(4);
     expect(await s.run(s.chat())).toMatchObject({ failureMessage: wontRun("Paid") });
-    expect(await readsAfter(MODELS_EMPTY_KEEP_MS)).toBe(3);
+    expect(await readsAfter(MODELS_EMPTY_KEEP_MS)).toBe(4);
   });
 
   it("#5570: missing from a list kept before there were any are asked for within the hour too", async () => {
