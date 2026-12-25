@@ -251,6 +251,8 @@ export const WINDOWS_PATHS = [
   "packages/engine/test/helpers.ts",
   "packages/engine/test/ports.ts",
   "packages/engine/test/socket.ts",
+  // The older records' check reads it by path.
+  "packages/engine/test/fixtures/waited-handoff-74.json",
 ];
 
 // The engine-package job runs on a pull request only when it changes one of ENGINE_PATHS: the
