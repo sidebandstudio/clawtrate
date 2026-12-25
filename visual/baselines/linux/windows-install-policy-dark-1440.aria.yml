@@ -1,0 +1,46 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - strong: No bots
+  - status
+  - button "Routines"
+  - button "This PC, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots run on your own Claude or ChatGPT plan. Set up the one you have.
+  - heading "What your bots run on" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Your Claude plan. Not on this PC.
+      - button "Set up"
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Step 1 of 2
+      - list:
+        - listitem:
+          - paragraph: PowerShell's policy on this PC stopped the installer.
+          - paragraph: Run OpenAI's command in PowerShell, then press Check again.
+          - code: $env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex
+          - button "Copy"
+          - button "Check again"
+          - button "Try again"
+        - listitem:
+          - paragraph: Sign in
+  - button "Skip for now"
+  - button "Start" [disabled]
+- status

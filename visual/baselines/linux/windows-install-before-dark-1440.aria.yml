@@ -1,0 +1,38 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - strong: No bots
+  - status
+  - button "Routines"
+  - button "This PC, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots run on your own Claude or ChatGPT plan. Set up the one you have.
+  - heading "What your bots run on" [level=3]
+  - button "Set up both"
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Your Claude plan. Not on this PC.
+      - button "Set up"
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Your ChatGPT plan. Not on this PC.
+      - button "Set up"
+  - button "Skip for now"
+  - button "Start" [disabled]
+- status

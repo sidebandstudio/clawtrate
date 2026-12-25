@@ -949,10 +949,12 @@ export function FirstRun({
     void bridge.invoke({ type: "stopAgentSignIn", agent }).catch(() => {});
   };
   const checkAgain = (agent: EngineAgentKind) => {
+    // A policy refusal stands until the program is found: the maker's command stays in view.
+    const kept = done[agent]?.install === "blocked-by-policy" ? "blocked-by-policy" : undefined;
     void bridge
       .invoke({ type: "refreshAccounts", fresh: true })
       .catch(() => {})
-      .then(() => mark(agent, { install: undefined, signIn: undefined }));
+      .then(() => mark(agent, { install: kept, signIn: undefined }));
   };
   // The rows listed, and those folded under More agents.
   const listed = agents.filter((each) => !folded.includes(each.agent));
@@ -1103,6 +1105,25 @@ export function FirstRun({
               </Button>
             </div>
             {byCommand()}
+          </Step>
+        );
+      else if (mine.install === "blocked-by-policy")
+        first = (
+          <Step
+            n={1}
+            at="now"
+            title={INSTALL_ENDS["blocked-by-policy"]!(facts.name, computer)}
+            line={W.runCommand(facts.maker, "PowerShell")}
+          >
+            {row.installCommand && <Code line={row.installCommand} />}
+            <div className="fr-acts">
+              <Button primary={primary} onClick={() => checkAgain(agent)}>
+                {W.checkAgain}
+              </Button>
+              <Button primary={false} onClick={() => install(agent)}>
+                {W.tryAgain}
+              </Button>
+            </div>
           </Step>
         );
       else if (mine.install === "timed-out")

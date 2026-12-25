@@ -54,6 +54,9 @@ export const INSTALL_ENDS: Partial<Record<Failure, (name: string, where: string)
   "still-not-found": (name, where) =>
     `The installer finished, but ${name} still isn't on ${where}.`,
   "cannot-start": () => "The installer couldn't be started.",
+  "too-long": () => "It took too long, so Clawtrate stopped it.",
+  // Windows refused the saved installer under the computer's PowerShell policy.
+  "blocked-by-policy": (_, where) => `PowerShell's policy on ${where} stopped the installer.`,
   unfinished: () => "Its last install was cut off.",
   busy: () => "Try again in a few minutes.",
 };
