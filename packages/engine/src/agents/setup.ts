@@ -94,6 +94,16 @@ import {
   type InstallLock,
   type Reservation,
 } from "./install.ts";
+import {
+  INTERNET_ZONE,
+  NOT_HELD,
+  POLICY_REFUSED,
+  WINDOWS_INSTALLERS,
+  WINDOWS_SCRIPT,
+  windowsInstallCheck,
+  windowsInstaller,
+  windowsInstallLaunch,
+} from "./install-windows.ts";
 import { installedBy, installLine, signedInBy, signInCommand } from "./installers.ts";
 
 /** How long a look's checks have; a look cut short finds nothing and nothing acts on it. */
@@ -108,7 +118,8 @@ export const LOOK_AGAIN_MS = 5_000;
 /**
  * How long the engine waits for an installer. Then it stops waiting and answers `timed-out`; the
  * installer, the lock and the start record are left as they are, as the desktop app's copy of this
- * install leaves them: neither ever ends an installer.
+ * install leaves them: neither ever ends an installer. On Windows the engine then ends it, and
+ * everything it started, and answers `too-long`.
  */
 export const INSTALL_LIMIT_MS = 15 * 60_000;
 /**
@@ -186,7 +197,7 @@ export interface AgentSetUp {
   readonly home: string;
   /** An installer's `LANG`; `en_US.UTF-8` when not given. */
   readonly lang?: string;
-  /** This computer's system; installs are offered on macOS and Linux. */
+  /** This computer's system; installs are offered on macOS, Linux and Windows. */
   readonly platform?: NodeJS.Platform;
   /** Fetches an installer; tests give a stand-in. */
   readonly fetch?: InstallerGet;
@@ -366,9 +377,13 @@ export type InstallAnswer =
       /**
        * `busy`: an install of it started less than `INSTALL_HOLD_MS` ago elsewhere (another copy of
        * the app or another engine) or here in a way that can't be told; `unfinished`: one on record
-       * that is older, which did not finish; `cannot-start`: nothing ran.
+       * that is older, which did not finish; `cannot-start`: nothing ran. On Windows only:
+       * `blocked-by-policy`, the PC's PowerShell policy didn't let the installer run, and
+       * `too-long`, the engine ended it at its time limit.
        */
       reason:
+        | "blocked-by-policy"
+        | "too-long"
         | "timed-out"
         | "installer-failed"
         | "still-not-found"
@@ -825,6 +840,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const canInstallHere =
     installLock !== undefined &&
     (platform === "darwin" || lockRunnable(installLock, setUp?.canRun));
+  /** On Windows, the PowerShell and fixed variables an install runs with; none where it can't. */
+  const windowsInstall =
+    platform === "win32" && setUp !== undefined
+      ? windowsInstaller(env, setUp.home, setUp.canRun ?? canRun)
+      : undefined;
+  const installsHere = canInstallHere || windowsInstall !== undefined;
   const windows = platform === "win32" ? (setUp?.windows ?? THIS_WINDOWS) : undefined;
   /** A sign-in is started only where its command can be checked exactly. */
   const canSignInHere = setUp !== undefined;
@@ -944,6 +965,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    * Known by the program's own handle, never by its process id, which another program can get.
    */
   const installersAlive = new Set<BotAgent>();
+  /** On Windows, the installers this engine started and hasn't seen end: its close ends them. */
+  const windowsInstallers = new Set<SetUpChild>();
   const signIns = new Map<string, SignIn>();
   /** By subscription, its last sign-in to end, until that one's program has exited. */
   const leaving = new Map<string, Leaving>();
@@ -1030,7 +1053,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         lookedAt: seen?.lookedAt ?? null,
         canAskFirst: canAskFirst(agents, agent),
         // Only a kind whose line the engine runs; a person-run line is shown, never run here.
-        canInstall: canInstallHere && known && installedBy(agent) === "engine",
+        canInstall: installsHere && known && installedBy(agent) === "engine",
         canSignIn:
           (away ? canSignInAway : canSignInHere) &&
           (windows === undefined || startsHere.get(agent) === true) &&
@@ -1543,6 +1566,105 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     }
   };
 
+  /**
+   * The install of `agent` on Windows, in the order a Mac's goes: a look that finds no program;
+   * none of this engine's own still running; the maker's Windows script fetched and saved, with
+   * the internet's mark, to a new folder of its own; a fresh look; and the start, which lets only
+   * the command built here through. The holder takes the lock itself (`install-windows.ts`). Its
+   * time limit and the engine's close end it, and everything the installer started with it.
+   */
+  const installWindows = async (
+    agent: BotAgent,
+    stopped: () => boolean,
+    began: () => void,
+  ): Promise<InstallAnswer> => {
+    const failed = (reason: Extract<InstallAnswer, { result: "failed" }>["reason"]) =>
+      ({ result: "failed", reason }) as const;
+    if (windowsInstall === undefined || (agent !== "claude" && agent !== "codex"))
+      return failed("cannot-start");
+    const first = await look(defaultTarget(agent));
+    if (!first.finished) return failed("cannot-start");
+    if (first.state !== "not-found") return { result: "already" };
+    if (installersAlive.has(agent)) return failed("busy");
+    let bytes: Uint8Array;
+    try {
+      bytes = await fetchInstaller(
+        WINDOWS_INSTALLERS[agent],
+        (ms, fn) => clock.after(ms, fn),
+        setUp!.fetch,
+        undefined,
+        closing.signal,
+      );
+    } catch {
+      return failed("download-failed");
+    }
+    if (closed) return failed("cannot-start");
+    let script: string;
+    try {
+      script = await prepareAttempt(installRoot, agent, bytes, undefined, {
+        name: WINDOWS_SCRIPT,
+        zone: INTERNET_ZONE,
+      });
+    } catch {
+      return failed("cannot-start");
+    }
+    const removeFolder = (): void => quietly(() => removeAttempt(script));
+    const fresh = await look(defaultTarget(agent));
+    if (closed || stopped() || !fresh.finished || fresh.state !== "not-found") {
+      removeFolder();
+      return fresh.finished && fresh.state !== "not-found"
+        ? { result: "already" }
+        : failed("cannot-start");
+    }
+    let child: SetUpChild;
+    try {
+      const launch = windowsInstallLaunch(windowsInstall, agent, script);
+      // The starter is given only the command built here, with only its own variables.
+      windowsInstallCheck(windowsInstall, agent, installRoot)(launch);
+      child = setUp!.start(launch);
+    } catch {
+      removeFolder();
+      return failed("cannot-start");
+    }
+    installersRunning.add(agent);
+    installersAlive.add(agent);
+    windowsInstallers.add(child);
+    void child.exited.then(() => {
+      installersAlive.delete(agent);
+      windowsInstallers.delete(child);
+    });
+    began();
+    changed();
+    try {
+      let cancel = (): void => {};
+      const late = new Promise<"late">((resolve) => {
+        cancel = clock.after(INSTALL_LIMIT_MS, () => resolve("late"));
+      });
+      const ended = await Promise.race([child.exited, late, shut]);
+      cancel();
+      if (ended === "closed" || ended === "late") {
+        // Ended by its own handle: Windows then closes its job, and its processes end.
+        await child.end();
+        removeFolder();
+        if (ended === "closed") return failed("cannot-start");
+        installersRunning.delete(agent);
+        await look(defaultTarget(agent));
+        return failed("too-long");
+      }
+      installersRunning.delete(agent);
+      removeFolder();
+      if (!ended.started || ended.code === NOT_HELD) return failed("cannot-start");
+      if (ended.code === LOCK_BUSY) return failed("busy");
+      if (ended.code === POLICY_REFUSED) return failed("blocked-by-policy");
+      const after = await look(defaultTarget(agent));
+      if (ended.code !== 0) return failed("installer-failed");
+      return after.state === "not-found" ? failed("still-not-found") : { result: "installed" };
+    } finally {
+      installersRunning.delete(agent);
+      changed();
+    }
+  };
+
   /** One install of an agent at a time: a second call gets the first one's answer. */
   const installNow = async (
     agent: unknown,
@@ -1551,11 +1673,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (closed) return CLOSING;
     if (setUp === undefined) return notAvailable;
     if (!isAgent(agent) || !kinds.includes(agent)) return { refused: agentRefusal(agent) };
-    if (!canInstallHere || installedBy(agent) !== "engine") {
+    if (!installsHere || installedBy(agent) !== "engine") {
       return { value: { result: "failed", reason: "not-supported" } };
     }
-    // Before anything is fetched: the installer's PATH is made of this home.
-    const homeRefused = installHomeRefused(setUp.home);
+    // Before anything is fetched: the installer's PATH is made of this home. Windows' places are
+    // checked as the engine starts (`windowsInstaller`).
+    const homeRefused = windowsInstall === undefined ? installHomeRefused(setUp.home) : undefined;
     if (homeRefused !== undefined) return { refused: homeRefused };
     const known = installs.get(agent);
     if (known !== undefined && bots === undefined) known.wanted = true;
@@ -1563,7 +1686,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (answering === undefined) {
       const wanted = bots === undefined;
       const stopped = () => bots?.signal.aborted === true && installs.get(agent)?.wanted !== true;
-      answering = install(agent, wanted, stopped, () => bots?.began());
+      answering =
+        windowsInstall === undefined
+          ? install(agent, wanted, stopped, () => bots?.began())
+          : installWindows(agent, stopped, () => bots?.began());
       installs.set(agent, { answer: answering, wanted });
       void answering.finally(() => installs.delete(agent));
     }
@@ -2161,7 +2287,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         return going.child?.end();
       });
       signIns.clear();
-      await Promise.all(ending);
+      // On Windows an installer under way ends with the engine, and everything it started.
+      await Promise.all([...ending, ...[...windowsInstallers].map((child) => child.end())]);
     },
   };
 }

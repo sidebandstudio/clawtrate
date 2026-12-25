@@ -114,6 +114,23 @@ function variable(
   return value?.trim() || undefined;
 }
 
+/**
+ * On Windows, the folders an installer's own places are made of: the person's profile and its
+ * local application data, as the environment names them, else under `home`. The engine's install
+ * gives an installer these, and the look finds its program in the folders made of them.
+ */
+export function windowsPlaces(
+  env: Readonly<Record<string, string>>,
+  home: string,
+): { profile: string; local: string; system: string } {
+  const profile = variable(env, "USERPROFILE", true) ?? home;
+  return {
+    profile,
+    local: variable(env, "LOCALAPPDATA", true) ?? win32.join(profile, "AppData", "Local"),
+    system: variable(env, "SYSTEMROOT", true) ?? "C:\\Windows",
+  };
+}
+
 /** The folders the installers put their programs in, in the table's order, each once. */
 export function installerFolders(
   env: Readonly<Record<string, string>>,
@@ -121,8 +138,7 @@ export function installerFolders(
   home: string,
 ): string[] {
   if (platform !== "win32") return [posix.join(variable(env, "HOME", false) ?? home, ".local/bin")];
-  const profile = variable(env, "USERPROFILE", true) ?? home;
-  const local = variable(env, "LOCALAPPDATA", true) ?? win32.join(profile, "AppData", "Local");
+  const { profile, local } = windowsPlaces(env, home);
   return [
     win32.join(profile, ".local", "bin"),
     win32.join(local, "Programs", "OpenAI", "Codex", "bin"),

@@ -55,6 +55,11 @@ export const INSTALL_WORDS = {
       `${PLACE}.`,
     "timed-out": (program) =>
       `Installing ${program} is taking longer than usual. It may still finish by itself.`,
+    "too-long": (program) =>
+      `${program} didn't finish installing. It took too long, so Clawtrate stopped it.`,
+    "blocked-by-policy": (program) =>
+      `The PowerShell policy on the bot's computer didn't let ${program}'s installer run. ` +
+      `${COMPUTERS} shows ${program}'s own command, ${ROW}.`,
   } satisfies Record<Failure, (program: string) => string>,
 } as const;
 

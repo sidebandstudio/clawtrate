@@ -31,6 +31,7 @@ import {
   rmdirSync,
   rmSync,
   unlinkSync,
+  writeFileSync,
   writeSync,
   type Stats,
 } from "node:fs";
@@ -164,7 +165,7 @@ export const installLockFile = (lock: InstallLock, home: string, spec: Installer
   join(home, ...lock.folder, spec.lock);
 
 /** An attempt's folder in the engine's own `root`, with its agent in its name, and its script. */
-const ATTEMPT = /^attempt-([a-z]+)-[A-Za-z0-9]{6}$/;
+export const ATTEMPT = /^attempt-([a-z]+)-[A-Za-z0-9]{6}$/;
 const SCRIPT = "install.sh";
 
 /** The installer as the network answered, before it is trusted with anything. */
@@ -182,8 +183,11 @@ export class InstallerFetchError extends Error {
   override readonly name = "InstallerFetchError";
 }
 
+/** Where an installer is fetched from, and the only hosts a redirect may lead to. */
+type InstallerSource = Pick<InstallerSpec, "url" | "hosts">;
+
 /** Only HTTPS, on the default port, to one of the installer's hosts, with no credentials. */
-function allowed(url: URL, spec: InstallerSpec): void {
+function allowed(url: URL, spec: InstallerSource): void {
   if (
     url.protocol !== "https:" ||
     url.port !== "" ||
@@ -201,7 +205,7 @@ function allowed(url: URL, spec: InstallerSpec): void {
  * cancels that.
  */
 export async function fetchInstaller(
-  spec: InstallerSpec,
+  spec: InstallerSource,
   after: (ms: number, fn: () => void) => () => void,
   get: InstallerGet = httpsGet,
   deadlineMs = INSTALLER_FETCH_MS,
@@ -308,21 +312,25 @@ function writeAll(fd: number, bytes: Uint8Array, write: WriteSome): void {
 /**
  * A new 0700 folder of the engine's own in `root`, named for `agent`, holding the installer,
  * created by this attempt and written whole; on any failure the folder goes and nothing is
- * returned.
+ * returned. `name` is the script's file name; `zone`, on Windows, the mark a browser gives a
+ * download, written to the file's `Zone.Identifier` before a byte of the script.
  */
 export async function prepareAttempt(
   root: string,
   agent: BotAgent,
   script: Uint8Array,
   write: WriteSome = writeSync,
+  { name = SCRIPT, zone }: { name?: string; zone?: string } = {},
 ): Promise<string> {
   await mkdir(root, { recursive: true, mode: 0o700 });
   const folder = await mkdtemp(join(root, `attempt-${agent}-`));
-  const path = join(folder, SCRIPT);
+  const path = join(folder, name);
   try {
     // `wx`: created here, never one that was there.
     const fd = openSync(path, "wx", 0o600);
     try {
+      // Marked while still empty, so it is never a script without its mark.
+      if (zone !== undefined) writeFileSync(`${path}:Zone.Identifier`, zone, { flag: "wx" });
       writeAll(fd, script, write);
     } finally {
       closeSync(fd);
