@@ -1,8 +1,8 @@
-// Slack and Discord in Settings › Connections (#4187): a row on the list for each workspace or
-// server while the engine keeps a link there, also one that ended or is still being removed, and
-// Add an app for a service with none; a page for each, with its links, Change bot and Unlink, and,
-// while one answers, what a linked bot can do there; and linking, one step at a time, as the engine
-// says it stands. Nothing shows unless the engine offers the service.
+// Slack and Discord in Settings › Connections (#4187): a row on the list for each Slack workspace,
+// and one for Discord, while the engine keeps a link there, also one that ended or is still being
+// removed, and Add an app for a service with none; a page for each, with its links, Change bot and
+// Unlink, and, while one answers, what a linked bot can do there; and linking, one step at a time,
+// as the engine says it stands. Nothing shows unless the engine offers the service.
 
 import type {
   Bot,
@@ -57,6 +57,7 @@ import {
 } from "./ServiceDialogs.tsx";
 import { ServiceMark } from "./service-marks.tsx";
 import {
+  apart,
   askUseMeans,
   endedNote,
   filesWords,
@@ -703,13 +704,13 @@ export function useServiceLinks({
   const { workspace } = group.links[0]!;
   const unreachable = outOfReach(links, group.links);
   const live = group.links.filter((each) => each.trouble === null);
+  const yours = live.filter((each) => each.by === null);
+  // What someone can do there goes by their own links, and by anyone's only where they have none.
+  const said = yours.length > 0 ? yours : live;
   // Said only where the service guarantees it, for every link that answers.
   const onlyDirect =
-    live.length > 0 && live.every((each) => each.direct && each.audience === "private");
-  const files = filesWords(
-    service,
-    live.filter((each) => each.by === null),
-  );
+    said.length > 0 && said.every((each) => each.direct && each.audience === "private");
+  const files = filesWords(service, yours);
   const chat = live.find(ownChat);
   const linkMore = chat && (
     <button
@@ -828,11 +829,12 @@ export function useServiceLinks({
     // Over already: it is only listed still, so taking it off asks nothing.
     const past = trouble === "moved" || trouble === "ended" || trouble === "unrevoked";
     const away = past ? SERVICE_WORDS.takeOff : SERVICE_WORDS.unlink;
+    const title = `${placeTitle(link)}${apart(link, group.links)}`;
     const row = (
       <SettingsRow
         icon={face ? <Avatar bot={face} className="cx-link-face" /> : undefined}
-        title={placeTitle(link)}
-        info={<OpenPlace at={link} />}
+        title={title}
+        info={<OpenPlace at={link} name={title} />}
         line={
           <>
             {line}
@@ -849,7 +851,7 @@ export function useServiceLinks({
                 className="button"
                 data-size="sm"
                 data-move={link.id}
-                aria-label={`${SERVICE_WORDS.changeBot}, ${placeTitle(link)}`}
+                aria-label={`${SERVICE_WORDS.changeBot}, ${title}`}
                 disabled={busy}
                 onClick={() => setOver({ pick: link.id })}
               >
@@ -862,7 +864,7 @@ export function useServiceLinks({
                 className="button"
                 data-size="sm"
                 data-repair={link.id}
-                aria-label={`${SERVICE_WORDS.repair[repair](service)}, ${placeTitle(link)}`}
+                aria-label={`${SERVICE_WORDS.repair[repair](service)}, ${title}`}
                 disabled={busy || waiting || linkable.length === 0}
                 onClick={() => start(service)}
               >
@@ -874,7 +876,7 @@ export function useServiceLinks({
               className="button"
               data-size="sm"
               data-unlink={link.id}
-              aria-label={`${away}, ${placeTitle(link)}`}
+              aria-label={`${away}, ${title}`}
               disabled={busy}
               onClick={() => (past ? end(link, true) : setOver({ unlink: link.id }))}
             >
@@ -993,7 +995,10 @@ export function useServiceLinks({
       () => bridge.invoke({ type: "unlinkService", linkId, reviewed, stamp }),
       past
         ? SERVICE_WORDS.takenOff
-        : SERVICE_WORDS.unlinkDone(botName(link.botId), placeWords(link, true)),
+        : SERVICE_WORDS.unlinkDone(
+            botName(link.botId),
+            `${placeWords(link, true)}${apart(link, group.links)}`,
+          ),
     ).then((done) => {
       answered();
       // The button pressed went with its row.
@@ -1099,7 +1104,7 @@ export function useServiceLinks({
                     line={SERVICE_WORDS.faceLine}
                   />
                 )}
-                {live.some((each) => !each.direct) && (
+                {said.some((each) => !each.direct) && (
                   <SettingsRow
                     icon={<EyeIcon />}
                     title={SERVICE_WORDS.channelName[service]}
@@ -1130,6 +1135,7 @@ export function useServiceLinks({
           {picking && (
             <PickBot
               link={picking}
+              where={`${placeWords(picking)}${apart(picking, group.links)}`}
               bots={bots}
               state={links}
               onPick={(to) =>
@@ -1142,7 +1148,7 @@ export function useServiceLinks({
             <MoveConfirm
               link={moving}
               title={SERVICE_WORDS.moveTitle(
-                placeWords(moving),
+                `${placeWords(moving)}${apart(moving, group.links)}`,
                 botName(moving.botId),
                 botName(over.to),
               )}
@@ -1200,7 +1206,7 @@ export function useServiceLinks({
             <Confirm
               title={SERVICE_WORDS.unlinkTitle(
                 botName(unlinking.botId),
-                placeWords(unlinking, true),
+                `${placeWords(unlinking, true)}${apart(unlinking, group.links)}`,
               )}
               text={
                 <>
