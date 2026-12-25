@@ -51,6 +51,12 @@ const OWN = "bravo/large";
 
 type Answer = ProgramResult | "never" | "throws";
 
+/** Its version, read before each start: not one of a look's own runs. */
+const versionRun = (call: ProgramCall) =>
+  call.args[0] === "--version"
+    ? { ended: Promise.resolve({ code: 0, stdout: "1.19.6\n" }), stop() {} }
+    : undefined;
+
 /**
  * An adapter whose look's runs answer as given, by their first argument, keeping each call; the
  * session it opens for its own model names `OWN`.
@@ -81,6 +87,8 @@ function looking(
       return program.process;
     },
     startProgram: (call) => {
+      const version = versionRun(call);
+      if (version !== undefined) return version;
       calls.push(call);
       const result =
         call.args[0] === "auth"
@@ -435,6 +443,8 @@ describe("OpenCode's starts, one at a time", () => {
         return program.process;
       },
       startProgram: (call) => {
+        const version = versionRun(call);
+        if (version !== undefined) return version;
         runs.push(call);
         return { ended: new Promise((resolve) => (endRun = resolve)), stop() {} };
       },
@@ -443,8 +453,7 @@ describe("OpenCode's starts, one at a time", () => {
     const signal = new AbortController().signal;
 
     const first = adapter.openSession(input);
-    await flush();
-    expect(programs).toHaveLength(1);
+    await vi.waitFor(() => expect(programs).toHaveLength(1));
     // Its sign-in alone: the engine keeps the models it has.
     const look = adapter.look({ env: { PATH: folder }, cwd: "/", signal, readModels: () => false });
     const second = adapter.openSession(input);
@@ -464,8 +473,7 @@ describe("OpenCode's starts, one at a time", () => {
     // Each in the order it asked: the second session, then the look.
     await answer(programs[0]!);
     await first;
-    await flush();
-    expect(programs).toHaveLength(2);
+    await vi.waitFor(() => expect(programs).toHaveLength(2));
     expect(runs).toEqual([]);
     await answer(programs[1]!);
     await second;
@@ -483,6 +491,8 @@ describe("OpenCode's starts, one at a time", () => {
       host: { platform: "darwin", exists: () => false },
       start: () => new ScriptedAcp().on("initialize", undefined).process,
       startProgram: (call) => {
+        const version = versionRun(call);
+        if (version !== undefined) return version;
         runs.push(call);
         return { ended: Promise.resolve({ code: 0, stdout: "" }), stop() {} };
       },

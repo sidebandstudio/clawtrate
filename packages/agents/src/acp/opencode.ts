@@ -13,6 +13,7 @@ import { OWN_TOOLS, TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { cleanText, NOT_ONE_LINE } from "../text.ts";
 import { ASK_LABEL_MAX_CHARS, type FormQuestion, type QuestionForm } from "./asks.ts";
 import type { AcpAgent } from "./launch.ts";
+import { LOCAL_HOST, type LocalAccess } from "./local-access.ts";
 import { isRecord, text } from "./protocol.ts";
 
 const QUESTION_ID = /^q\d+$/;
@@ -325,6 +326,19 @@ export function openCodeFree(stdout: string): ReadonlyMap<string, boolean | unde
   return free;
 }
 
+/** What one start of OpenCode is given of its own. */
+const openCodeStart = ({ port, password }: LocalAccess) => ({
+  args: [
+    `--hostname=${LOCAL_HOST}`,
+    "--no-mdns",
+    ...(port === undefined ? [] : [`--port=${port}`]),
+  ],
+  env:
+    password === undefined
+      ? {}
+      : { OPENCODE_SERVER_USERNAME: "opencode", OPENCODE_SERVER_PASSWORD: password },
+});
+
 /** A terminal's escape sequence, taken out whole. */
 // eslint-disable-next-line no-control-regex
 const ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/gu;
@@ -360,6 +374,8 @@ export const OPENCODE: AcpAgent = {
   permissionKinds: ["allow_once", "reject_once"],
   bindingOverride: openCodeOverride,
   questionForm: openCodeQuestions,
+  ownStart: openCodeStart,
+  from: { runs: "1.0.216", asks: "1.14.34" },
   signInList: { args: ["auth", "list"], read: openCodeSignedIn },
   modelList: {
     args: ["models"],
