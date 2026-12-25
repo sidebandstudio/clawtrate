@@ -65,6 +65,8 @@ const recorded = vi.hoisted(() => ({
   trayCreated: 0,
   trayUpdates: 0,
   failTray: false,
+  /** The tray's picture couldn't be read. */
+  emptyIcon: false,
   /** The Windows tray's tooltip and what a press on its icon does, while it is there. */
   trayTip: null as string | null,
   trayClick: null as (() => void) | null,
@@ -141,6 +143,11 @@ vi.mock("electron", () => {
         return this;
       },
       setWindowOpenHandler() {},
+      // Its page loads again, in a process of its own.
+      reload() {
+        calls.push("reload");
+        this.crashed = false;
+      },
       setIgnoreMenuShortcuts: (ignore: boolean) => calls.push(`ignore shortcuts ${ignore}`),
       emit(name: string, ...args: unknown[]) {
         for (const listener of this.heard.get(name) ?? []) listener(...args);
@@ -228,6 +235,9 @@ vi.mock("electron", () => {
     }
     restore() {
       calls.push("restore");
+    }
+    setOverlayIcon(icon: unknown, description: string) {
+      calls.push(`overlay ${icon ? "dot" : "none"} ${description}`);
     }
     show() {
       calls.push("show");
@@ -324,12 +334,14 @@ vi.mock("electron", () => {
     ipcMain: {
       handle: (channel: string, handler: Listener) => recorded.handlers.set(channel, handler),
       on(channel: string, handler: Listener) {
-        if (channel === "clawtrate:computer-keys") recorded.handlers.set(channel, handler);
+        if (channel === "clawtrate:computer-keys" || channel === "clawtrate:badge")
+          recorded.handlers.set(channel, handler);
       },
     },
     nativeImage: {
       createFromBitmap: () => ({}),
       createFromPath: (path: string) => ({
+        isEmpty: () => recorded.emptyIcon,
         resize: ({ width }: { width: number }) => ({ path, width }),
       }),
       createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
@@ -492,6 +504,7 @@ beforeEach(() => {
   recorded.trayCreated = 0;
   recorded.trayUpdates = 0;
   recorded.failTray = false;
+  recorded.emptyIcon = false;
   recorded.trayTip = null;
   recorded.trayClick = null;
   recorded.dockVisible = true;
@@ -2699,7 +2712,7 @@ describe("#5498: on Windows the window the person closes is put away, and Clawtr
   const keepRunning = (window: FakeWindow, on: boolean) =>
     recorded.handlers.get("clawtrate:window-close:set")!(own(window), on);
 
-  it("#5498: closing the window hides it with its page, and Clawtrate stays by the clock with Open Clawtrate and Exit", async () => {
+  it("#5498: closing the window hides it with its page, and Clawtrate stays in the notification area with Open Clawtrate and Exit", async () => {
     const { window } = await shown();
     expect(window.visible).toBe(true);
     expect(recorded.trayTip).toBe("Clawtrate");
@@ -2749,27 +2762,37 @@ describe("#5498: on Windows the window the person closes is put away, and Clawtr
     expect(focused()).toBe(true);
   });
 
-  it("#5498: the first close says once that Clawtrate still runs, and one it couldn't say waits for the next close", async () => {
+  it("#5498: the first close says once that Clawtrate still runs and how to quit, told only once Windows shows it", async () => {
     const { window, notifier } = await shown();
-    // Off or quiet the first time: nothing shown. Then shown.
+    expect(STILL_RUNNING).toBe(
+      "Clawtrate is still running. To quit, use Exit on its icon in the notification area.",
+    );
+    // Off or quiet the first time: nothing shown. Then asked, but Windows never shows it. Then shown.
+    const seen: (() => void)[] = [];
     const said = vi
       .spyOn(notifier, "showOwn")
       .mockReturnValueOnce(null)
-      .mockReturnValue(() => {});
+      .mockImplementation((_body, _chosen, shownBy) => {
+        if (shownBy) seen.push(shownBy);
+        return () => {};
+      });
+    const kept = () => JSON.parse(readFileSync(join(dataDir, "window-close.json"), "utf8"));
     window.close();
     press("Open Clawtrate");
     window.close();
     press("Open Clawtrate");
+    expect(existsSync(join(dataDir, "window-close.json"))).toBe(false);
     window.close();
-    expect(said).toHaveBeenCalledTimes(2);
-    expect(said).toHaveBeenNthCalledWith(1, STILL_RUNNING, expect.any(Function));
-    expect(said).toHaveBeenNthCalledWith(2, STILL_RUNNING, expect.any(Function));
-    expect(JSON.parse(readFileSync(join(dataDir, "window-close.json"), "utf8"))).toEqual({
-      keepRunning: true,
-      told: true,
-    });
+    expect(said).toHaveBeenCalledTimes(3);
+    for (const call of said.mock.calls)
+      expect(call).toEqual([STILL_RUNNING, expect.any(Function), expect.any(Function)]);
+    seen.at(-1)!();
+    expect(kept()).toEqual({ keepRunning: true, told: true });
+    press("Open Clawtrate");
+    window.close();
+    expect(said).toHaveBeenCalledTimes(3);
     // Chosen, it brings the window back.
-    (said.mock.calls[1]![1] as () => void)();
+    (said.mock.calls[2]![1] as () => void)();
     expect(window.visible).toBe(true);
     // A later start says nothing.
     afresh();
@@ -2835,7 +2858,8 @@ describe("#5498: on Windows the window the person closes is put away, and Clawtr
     expect(window.closed).toBe(true);
   });
 
-  it("#5498: Windows signing out holds the session while the engine stops, then Clawtrate quits and its window closes", async () => {
+  it("#5498: Windows signing out with a bot working here holds the session until the engine has stopped, then Clawtrate quits", async () => {
+    recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
     let end!: () => void;
     recorded.engineStop = new Promise<void>((resolve) => (end = resolve));
     const { window } = await shown();
@@ -2846,15 +2870,44 @@ describe("#5498: on Windows the window the person closes is put away, and Clawtr
     expect(recorded.quits).toBe(1);
     expect(quit()).toBe(true);
     await vi.waitFor(() => expect(recorded.runtimeUse).toContain("engine.stop"));
+    // Asked again while the engine stops: still held.
+    const still = { reasons: ["logoff"], preventDefault: vi.fn() };
+    window.listeners.get("query-session-end")!(still);
+    expect(still.preventDefault).toHaveBeenCalledOnce();
     expect(recorded.quits).toBe(1);
     end();
     await vi.waitFor(() => expect(recorded.quits).toBe(2));
     expect(quit()).toBe(false);
+    // Stopped, the engine holds nothing.
+    const after = { reasons: ["logoff"], preventDefault: vi.fn() };
+    window.listeners.get("query-session-end")!(after);
+    expect(after.preventDefault).not.toHaveBeenCalled();
     window.close();
     expect(window.closed).toBe(true);
   });
 
-  it("#5498: a session that ends without asking first quits, and a quit already under way is left to go on", async () => {
+  it("#5498: Windows signing out with no bot working here starts the clean stop and holds nothing", async () => {
+    recorded.tasks = { a: [{ key: "one", botId: "a", status: "idle" } as Task] };
+    recorded.engineStop = new Promise<void>(() => {});
+    const { window } = await shown();
+    const asked = { reasons: ["logoff"], preventDefault: vi.fn() };
+    window.listeners.get("query-session-end")!(asked);
+    expect(asked.preventDefault).not.toHaveBeenCalled();
+    expect(recorded.quits).toBe(1);
+    expect(quit()).toBe(true);
+    await vi.waitFor(() => expect(recorded.runtimeUse).toContain("engine.stop"));
+    // A bot that starts meanwhile holds the next question, while the engine still stops.
+    recorded.store!.update((state) => ({
+      ...state,
+      tasksByBot: { a: [{ key: "one", botId: "a", status: "running" } as Task] },
+    }));
+    const next = { reasons: ["shutdown"], preventDefault: vi.fn() };
+    window.listeners.get("query-session-end")!(next);
+    expect(next.preventDefault).toHaveBeenCalledOnce();
+    expect(recorded.quits).toBe(1);
+  });
+
+  it("#5498: a session that ends without asking first quits, and a quit already under way with a bot working is held until the engine stops", async () => {
     const first = await shown();
     first.window.listeners.get("session-end")!({ reasons: ["critical"] });
     expect(recorded.quits).toBe(1);
@@ -2862,19 +2915,33 @@ describe("#5498: on Windows the window the person closes is put away, and Clawtr
     first.window.close();
     expect(first.window.closed).toBe(true);
     afresh();
+    recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
     recorded.engineStop = new Promise<void>(() => {});
     const second = await shown();
+    // Exit, then Windows asks while the engine stops.
+    press("Exit");
+    expect(recorded.quits).toBe(1);
     expect(quit()).toBe(true);
     const asked = { reasons: ["shutdown"], preventDefault: vi.fn() };
     second.window.listeners.get("query-session-end")!(asked);
     second.window.listeners.get("session-end")!({ reasons: ["shutdown"] });
-    expect(asked.preventDefault).not.toHaveBeenCalled();
-    expect(recorded.quits).toBe(0);
+    expect(asked.preventDefault).toHaveBeenCalledOnce();
+    // The quit under way is the one: no second one is begun.
+    expect(recorded.quits).toBe(1);
   });
 
-  it("#5498: a page that goes while the window is away leaves Clawtrate by the clock, and Open makes a new window", async () => {
+  it("#5498: a page that goes while the window is away loads again in the same hidden window, once, and a second loss closes it", async () => {
     const { window } = await shown();
     window.close();
+    recorded.calls.length = 0;
+    window.webContents.crashed = true;
+    window.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+    expect(recorded.calls).toEqual(["reload"]);
+    expect(window.closed).toBe(false);
+    expect(window.visible).toBe(false);
+    // Windows can still ask it about a sign-out.
+    expect(window.listeners.has("query-session-end")).toBe(true);
+    // Lost again while still away: closed, and Clawtrate stays with its icon.
     window.webContents.crashed = true;
     window.webContents.emit("render-process-gone", {}, { reason: "crashed" });
     expect(window.closed).toBe(true);
@@ -2882,17 +2949,49 @@ describe("#5498: on Windows the window the person closes is put away, and Clawtr
     expect(recorded.tray).not.toBeNull();
     press("Open Clawtrate");
     expect(recorded.windows).toHaveLength(2);
+    // Back and away again, a new window's page may load again once more.
+    const next = recorded.windows[1]!;
+    await next.listeners.get("ready-to-show")!();
+    next.close();
+    recorded.calls.length = 0;
+    next.webContents.crashed = true;
+    next.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+    expect(recorded.calls).toEqual(["reload"]);
   });
 
-  it("#5498: with no icon by the clock, closing the window quits as before", async () => {
+  it("#5498: a window put away and shown again gets the taskbar's dot back", async () => {
+    const { window } = await shown();
+    const badge = recorded.handlers.get("clawtrate:badge")!;
+    badge(own(window), 3);
+    window.close();
+    recorded.calls.length = 0;
+    press("Open Clawtrate");
+    expect(recorded.calls).toContain("overlay dot 3 tasks need attention");
+    badge(own(window), 0);
+    window.close();
+    recorded.calls.length = 0;
+    press("Open Clawtrate");
+    expect(recorded.calls.filter((call) => call.startsWith("overlay"))).toEqual([]);
+  });
+
+  it("#5498: when Electron can't make the icon, or its picture can't be read, closing the window quits as before", async () => {
     recorded.failTray = true;
     const { window } = await shown();
-    // Windows was asked for it, and refused its menu: nothing is left there.
+    // Asked for, and its menu refused: nothing is left there.
     expect(recorded.trayCreated).toBe(1);
     expect(recorded.tray).toBeNull();
     expect(recorded.trayTip).toBeNull();
     window.close();
     expect(window.closed).toBe(true);
+    expect(recorded.quits).toBe(1);
+    afresh();
+    recorded.failTray = false;
+    recorded.emptyIcon = true;
+    const next = await shown();
+    expect(recorded.trayCreated).toBe(1);
+    expect(recorded.trayTip).toBeNull();
+    next.window.close();
+    expect(next.window.closed).toBe(true);
     expect(recorded.quits).toBe(1);
   });
 

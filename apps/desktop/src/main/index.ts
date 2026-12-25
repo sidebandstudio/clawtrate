@@ -134,7 +134,14 @@ import {
   loginItemKeeper,
   opensWindow,
 } from "./login-item.ts";
-import { backgroundBots, caughtUp, menuBarOf, quitAsker, worksWithoutWindow } from "./menu-bar.ts";
+import {
+  backgroundBots,
+  caughtUp,
+  menuBarOf,
+  quitAsker,
+  workingBotIds,
+  worksWithoutWindow,
+} from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
 import { followAsks } from "./computer-ask-notice.ts";
 import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
@@ -307,6 +314,10 @@ let quitting = false;
  * Windows too, while Clawtrate keeps running in the notification area (#5498).
  */
 let putAway = false;
+/** On Windows, the page of the window put away went and loaded again, once while it is away. */
+let reloadedAway = false;
+/** Windows takes the taskbar's dot with the window as it hides: this sets it again as it is shown. */
+let overlayAgain: ((win: BrowserWindow) => void) | undefined;
 /** What closing the window does on Windows, and whether Clawtrate said once that it still runs. */
 let windowClose: WindowClose | undefined;
 /** Takes Clawtrate's icon out of Windows' notification area; set while it is there. */
@@ -625,10 +636,15 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
       event.preventDefault();
       putAwayWindow(win);
     });
-    // A page that goes while the window is away is closed with it: the Dock or the notification
-    // area opens a new one.
+    // A page that goes while the window is away is closed with it: the Dock opens a new one. On
+    // Windows its page loads again, once while it is away, so a window is still there for Windows
+    // to ask about a sign-out (query-session-end below). A second loss closes it too.
     win.webContents.on("render-process-gone", () => {
-      if (putAway && window === win) win.destroy();
+      if (!putAway || window !== win) return;
+      if (process.platform === "win32" && !reloadedAway) {
+        reloadedAway = true;
+        win.webContents.reload();
+      } else win.destroy();
     });
     // Shown in any way, by macOS's own menus too, the window is back.
     win.on("show", cameBack);
@@ -645,14 +661,16 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     followCaptionColors(win, initialRow!);
     followMenuKeys(win);
     followFullScreen(win);
-    // Windows signing out, restarting or shutting down: Electron quits nothing itself, and the
-    // process may end any time after `session-end`. Asked first, the session waits while the engine
-    // stops and Clawtrate quits, and Windows then goes on. Told it is over, it quits as it can.
+    win.on("show", () => overlayAgain?.(win));
+    // Windows signing out, restarting or shutting down: Electron quits nothing itself, and ends the
+    // process at once after `session-end`. Asked first, Clawtrate begins its clean stop. Only while
+    // a bot on this PC is working does it hold the session, also with a quit already under way,
+    // until the engine has stopped: Windows says Clawtrate is preventing it meanwhile. Otherwise
+    // Windows goes on, and the engine stops as far as it gets. Told it is over, it quits as it can.
     win.on("query-session-end", (event) => {
-      if (quitting) return;
       endingSession = true;
-      if (engineProcess && !engineStopped) event.preventDefault();
-      app.quit();
+      if (botsWorkHere()) event.preventDefault();
+      if (!quitting) app.quit();
     });
     win.on("session-end", () => {
       endingSession = true;
@@ -663,6 +681,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     if (window !== win) return;
     window = null;
     putAway = false;
+    reloadedAway = false;
     dictation = undefined;
     serviceSettings = undefined;
     calling = undefined;
@@ -1850,6 +1869,10 @@ async function startInterface(): Promise<void> {
     if (macMode && fromAppPage(event) && (raw === "recording" || raw === "accessibility"))
       void openPermission(helpers(), raw, accessible, (url) => shell.openExternal(url));
   });
+  let overlay: { icon: "dot" | null; description: string } = { icon: null, description: "" };
+  overlayAgain = (win) => {
+    if (overlay.icon) win.setOverlayIcon(dot, overlay.description);
+  };
   ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
     const count = parseBadgeCount(raw);
     if (count === null) return;
@@ -1858,6 +1881,7 @@ async function startInterface(): Promise<void> {
         platform: process.platform,
         setBadgeCount: (value) => app.setBadgeCount(value),
         setOverlay: (icon, description) => {
+          overlay = { icon, description };
           for (const win of BrowserWindow.getAllWindows()) {
             win.setOverlayIcon(icon ? dot : null, description);
           }
@@ -1939,10 +1963,11 @@ async function startInterface(): Promise<void> {
     if (on) {
       notifications.calling(null);
       refreshMenuBar?.();
-      // The first time on Windows, one line says Clawtrate still runs. Unseen, it waits for the next.
+      // The first time on Windows, one line says Clawtrate still runs: told once Windows shows it.
+      // Not shown, it waits for the next close.
       const closing = windowClose;
-      if (closing && !closing.told() && notifications.showOwn(STILL_RUNNING, openWindow) !== null)
-        closing.markTold();
+      if (closing && !closing.told())
+        notifications.showOwn(STILL_RUNNING, openWindow, () => closing.markTold());
     }
     // Nobody reads the chat open in a window put away: a reply there is unread on every device.
     if (window && !window.isDestroyed()) sessions.get(window.webContents.id)?.away?.(on);
@@ -2015,7 +2040,8 @@ async function startInterface(): Promise<void> {
   if (quitting || firstWindow?.isDestroyed()) return;
   started = true;
   window = firstWindow;
-  // Clawtrate by the clock while it runs (#5498): its icon and Open bring the window, Exit quits.
+  // Clawtrate in the notification area while it runs (#5498): its icon and Open bring the window,
+  // Exit quits.
   if (process.platform === "win32")
     removeTray =
       showWindowsTray(join(RESOURCES, "icon.png"), { open: openWindow, exit: () => app.quit() }) ??
@@ -2203,6 +2229,12 @@ function stayOpen(choice: "keep" | "cancel"): void {
 
 /** Set once the engine has closed and its process has ended: quitting then goes ahead. */
 let engineStopped = false;
+/** Whether a bot on this computer's own engine is working, while that engine still runs. */
+const botsWorkHere = () =>
+  engineProcess !== null &&
+  !engineStopped &&
+  thisMac !== null &&
+  workingBotIds(thisMac.state).length > 0;
 /** The longest a quit waits for a machine's forward to close. */
 const MACHINES_CLOSE_MS = 5_000;
 app.on("before-quit", (event) => {
@@ -2275,6 +2307,7 @@ function putAwayWindow(win: BrowserWindow): void {
 function cameBack(): void {
   if (!putAway) return;
   putAway = false;
+  reloadedAway = false;
   windowAway?.(false);
 }
 

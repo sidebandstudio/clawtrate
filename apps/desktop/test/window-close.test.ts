@@ -1,9 +1,15 @@
 // What closing the window does on Windows, as kept in the app's data folder (#5498).
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { windowCloseFile } from "../src/main/window-close.ts";
+
+vi.mock("node:fs", async (actual) => {
+  const real = await actual<typeof fs>();
+  return { ...real, writeFileSync: vi.fn(real.writeFileSync) };
+});
 
 let dir: string;
 beforeEach(() => {
@@ -41,4 +47,21 @@ it("#5498: a file it can't read keeps Clawtrate running, and a change it can't w
   // Said once is said for this start, also when it can't be kept.
   lost.markTold();
   expect(lost.told()).toBe(true);
+});
+
+it("#5498: a write cut short leaves the choice and the line as they were", async () => {
+  const real = await vi.importActual<typeof fs>("node:fs");
+  const path = join(dir, "window-close.json");
+  const first = windowCloseFile(path);
+  expect(first.setKeepsRunning(false)).toBe(true);
+  first.markTold();
+  // The disk fills halfway through the next write.
+  vi.mocked(fs.writeFileSync).mockImplementationOnce((file, data) => {
+    real.writeFileSync(file, String(data).slice(0, 5));
+    throw Object.assign(new Error("no room"), { code: "ENOSPC" });
+  });
+  expect(first.setKeepsRunning(true)).toBe(false);
+  const after = windowCloseFile(path);
+  expect([after.keepsRunning(), after.told()]).toEqual([false, true]);
+  expect(readdirSync(dir)).toEqual(["window-close.json"]);
 });

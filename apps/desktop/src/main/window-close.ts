@@ -2,10 +2,11 @@
 // notification area, unless the person turned that off in Settings. Kept in the app's data folder
 // with whether Clawtrate has said once, after a close, that it still runs.
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 
 /** The one line Clawtrate says, the first time the window is put away, under its own name. */
-export const STILL_RUNNING = "Still running in the notification area, by the clock.";
+export const STILL_RUNNING =
+  "Clawtrate is still running. To quit, use Exit on its icon in the notification area.";
 
 export type WindowClose = {
   /** Whether closing the window keeps Clawtrate running: on until the person turns it off. */
@@ -14,7 +15,7 @@ export type WindowClose = {
   setKeepsRunning(on: boolean): boolean;
   /** Whether Clawtrate has said that it still runs after a close. */
   told(): boolean;
-  /** It has said so: never again, also when this can't be written. */
+  /** Windows showed it: never again, also when this can't be written. */
   markTold(): void;
 };
 
@@ -29,11 +30,15 @@ export function windowCloseFile(path: string): WindowClose {
   } catch {
     // The defaults.
   }
+  // Whole or not at all: a crash while writing leaves the file before it.
   const write = (next: Kept) => {
+    const writing = `${path}.writing`;
     try {
-      writeFileSync(path, JSON.stringify(next), { mode: 0o600 });
+      writeFileSync(writing, JSON.stringify(next), { mode: 0o600 });
+      renameSync(writing, path);
       return true;
     } catch {
+      rmSync(writing, { force: true });
       return false;
     }
   };

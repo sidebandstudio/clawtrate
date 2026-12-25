@@ -14,16 +14,17 @@ export const windowsTrayTemplate = (actions: TrayActions): MenuItemConstructorOp
 
 /**
  * Puts the icon, `icon` at the size of a small icon on the main display, in the notification area.
- * What it returns takes it away. Null when Windows refused it: with no icon there, closing the
- * window has to quit.
+ * What it returns takes it away. Null when Electron couldn't make it, or the picture couldn't be
+ * read: with no icon, closing the window has to quit. When Windows itself refuses the icon, as a
+ * shell with no notification area does, Electron only logs it and this can't tell.
  */
 export function showWindowsTray(icon: string, actions: TrayActions): (() => void) | null {
   let tray: Tray | undefined;
   try {
     const size = Math.round(16 * screen.getPrimaryDisplay().scaleFactor);
-    tray = new Tray(
-      nativeImage.createFromPath(icon).resize({ width: size, height: size, quality: "best" }),
-    );
+    const picture = nativeImage.createFromPath(icon);
+    if (picture.isEmpty()) return null;
+    tray = new Tray(picture.resize({ width: size, height: size, quality: "best" }));
     tray.setToolTip("Clawtrate");
     tray.setContextMenu(Menu.buildFromTemplate(windowsTrayTemplate(actions)));
   } catch {
