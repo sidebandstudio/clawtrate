@@ -356,6 +356,67 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         expect(await places()).toEqual(before);
       });
 
+    test("#5364: a settled chat is found by its name and by its messages, says so, and is reopened when chosen", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&search=on`);
+      await onEngine(page);
+      await page.evaluate(
+        async ({ at }) => {
+          type Settled = { key: string; title: string; updatedAt: number | null };
+          type Command = { type: string; query?: string; botId?: string | null };
+          const fixture = (
+            window as unknown as {
+              clawtrateFixture: { invoke(command: Command): Promise<unknown> };
+            }
+          ).clawtrateFixture;
+          const original = fixture.invoke.bind(fixture);
+          const { tasks } = (await original({ type: "listArchived", botId: "otto" })) as {
+            tasks: Settled[];
+          };
+          const [task] = tasks;
+          Object.assign(window, { settledTitle: task!.title });
+          fixture.invoke = async (command) => {
+            if (command.type !== "searchMessages") return original(command);
+            const reply = (await original(command)) as { hits: unknown[]; titles: object };
+            const hit = {
+              sessionKey: task!.key,
+              sessionId: null,
+              messageId: "m-settled",
+              botId: "otto",
+              role: "assistant",
+              timestamp: at,
+              snippet: `${command.query} is done.`,
+              plain: true,
+              settled: true,
+            };
+            return {
+              ...reply,
+              hits: [...reply.hits, hit],
+              titles: { ...reply.titles, [task!.key]: task!.title },
+              settled: [task],
+            };
+          };
+        },
+        { at: NOW.getTime() - 9 * 86_400_000 },
+      );
+      const title = await page.evaluate(
+        () => (window as unknown as { settledTitle: string }).settledTitle,
+      );
+      await page.keyboard.press("ControlOrMeta+K");
+      const palette = page.getByTestId("search-palette");
+      await page.keyboard.type(title.split(" ")[0]!);
+      const chat = palette.getByRole("option", { name: `Task ${title}, settled, Otto` });
+      await expect(chat).toContainText("Otto · Settled");
+      const message = palette.getByRole("option", { name: `Message in ${title}, settled, from` });
+      await expect(message).toContainText("Otto · Settled");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`search-engine-settled-dark-${size.name}.png`);
+      await chat.click();
+      await expect(palette).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    });
+
     test("F-731: Enter on a file result opens it in its bot's Files and closes the palette", async ({
       page,
     }) => {
