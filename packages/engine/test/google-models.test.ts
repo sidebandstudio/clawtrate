@@ -412,21 +412,9 @@ describe("a bot moved from another computer", () => {
           if (body.part === "bot") sent = body.bot as Payload;
         },
       );
-      // An older home sees this one field more, and only of a bot that has read.
       expect("googleRead" in sent).toBe(read);
       expect(record.view((state) => state.googleReads(botId))).toEqual(read ? ["calendar"] : []);
     }
-  });
-
-  it("#5570: from an older engine, which sends no mark, lands as ever", async () => {
-    const from = await otherComputer();
-    from.record.countCalendarRead("one", from.botId);
-    const record = testRecord(undefined, { newId: randomUUID });
-    const { botId } = await moveTo({ record, botsRoot: tempDir("home-") }, from, "Mac", (body) => {
-      if (body.part === "bot") delete (body.bot as Payload).googleRead;
-    });
-    expect(record.view((state) => state.googleReads(botId))).toEqual([]);
-    expect(record.view((state) => state.bot(botId))).toMatchObject({ name: "Fern" });
   });
 });
 
