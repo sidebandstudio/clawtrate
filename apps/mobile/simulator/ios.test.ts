@@ -74,8 +74,10 @@ import {
   duoTouchTool,
   foldTool,
   hasDuoLabel,
+  holdDuo,
   scrollDuoUntilVisible,
   stopDuoTouch,
+  swipeDuoRight,
   tapDuo,
   waitForDuoGone,
   waitForDuoLabels,
@@ -193,6 +195,7 @@ import {
   ENGINE_LINKED,
   ENGINE_LINKER,
   ENGINE_LINK_UPDATE,
+  ENGINE_LIMITED,
   ENGINE_NOTER,
   ENGINE_PONDERER,
   ENGINE_READER,
@@ -1226,7 +1229,7 @@ describe("the iOS app", () => {
         see({ id: "status-strip-action", text: "Retry now" }),
         see({ id: `bot-${sorrel}` }),
         see({ id: `bot-${tansy}` }),
-        // Settings' words name the machine it can't reach.
+        // Settings' words follow the strip: connecting while it tries by itself, can't reach after.
         see({ text: "Settings, .*" }),
         notSee({ text: "Settings, Connected to .+" }),
       ]);
@@ -2178,6 +2181,19 @@ describe("the iOS app", () => {
         { status: "skipped-busy", taskId: null },
         { status: "sent", turn: { state: "running" } },
       ]);
+      // The same at the largest text size, where the skipped run's reason wraps.
+      textSize("accessibility-extra-extra-extra-large");
+      try {
+        await picturedSteps("engine-routine-largest", [
+          scrollTo(run, "UP", LARGEST_TEXT_SCROLL_MS),
+          capture("engine-routine-largest-run"),
+          scrollTo(skipped, "DOWN", LARGEST_TEXT_SCROLL_MS),
+          scrollTo({ id: "routine-run-.*", text: ".*, Running" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+          capture("engine-routine-largest-skipped"),
+        ]);
+      } finally {
+        await reset(() => textSize("large"));
+      }
       await engineGoOn(url, credential, burnet!);
       await engineGoOn(url, credential, burnet!);
       const ended = await until("the run's turn to end", async () => {
@@ -5673,35 +5689,35 @@ describe("the iOS app", () => {
         await duoPosture("upright");
         const fold = { id: `pane-fold-${otto}` };
         const row = { id: `pane-task-${backup}` };
-        await picturedSteps("engine-duo-list-held", [
-          waitFor({ id: "conversation-list" }),
-          see(fold),
-          see(row),
-          capture("engine-duo-list-unfolded"),
-          tap(fold),
-          waitGone(row),
-          see(fold),
-          capture("engine-duo-list-folded"),
-          tap(fold),
-          waitFor(row),
-          { swipe: { from: row, direction: "RIGHT" } },
-          waitFor({ id: `swipe-settle-${backup}`, text: "Settle" }, 10_000),
-          capture("engine-duo-list-swiped"),
-          // A tap on a row closes the one swiped open, and opens nothing.
-          tap(row),
-          waitGone({ id: `swipe-settle-${backup}` }),
-          { longPressOn: row },
-          waitFor(SETTLE_ROW, 10_000),
-          see("Rename"),
-        ]);
+        const settle = { id: `swipe-settle-${backup}` };
+        // Beside a chat, the list is Home. Its All tasks brings the grouped list beside the chat.
+        const allTasks = { id: "home-all" };
+        await waitForDuoLabels(allTasks);
+        tapDuo(allTasks);
+        await waitForDuoLabels(fold, row);
+        await shoot("engine-duo-list-unfolded");
+        tapDuo(fold);
+        await waitForDuoGone(row);
+        await waitForDuoLabels(fold);
+        await shoot("engine-duo-list-folded");
+        tapDuo(fold);
+        await waitForDuoLabels(row);
+        swipeDuoRight(row);
+        const swiped = await waitForDuoLabels(settle);
+        expect(swiped.entries[0]!.label).toBe("Settle");
+        await shoot("engine-duo-list-swiped");
+        // A tap on a row closes the one swiped open, and opens nothing.
+        tapDuo(row);
+        await waitForDuoGone(settle);
+        holdDuo(row);
+        const { screen } = await waitForDuoLabels(new RegExp(`^${SETTLE_ROW}`), /^Rename$/);
         await shoot("engine-duo-list-held");
-        await steps("engine-duo-list-held-cancel", [
-          closeMenu,
-          waitGone("Rename", 10_000),
-          waitFor(row),
-        ]);
+        // In the chat's pane, away from the row and its menu.
+        tapDuo({ point: { x: Math.round(screen.width * 0.75), y: Math.round(screen.height / 2) } });
+        await waitForDuoGone(/^Rename$/);
+        await waitForDuoLabels(row);
       } finally {
-        await reset(() => duoPosture("folded"));
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );
@@ -7508,17 +7524,24 @@ describe("the iOS app", () => {
         LONG_TITLE,
       );
       const backup = await engineTask(url, credential, otto!, "Did the backup run?", "Log");
-      const { made } = await engineCommand(url, credential, "checkin.create", {
-        botId: otto,
-        name: LONG_ROUTINE,
-        text: "Check the certificates and the backups.",
-        schedule: { kind: "once", at: Date.now() + 30 * 24 * 3_600_000 },
-        target: "new-task",
-      });
-      const routine = made[0]!;
-      onTestFinished(async () => {
-        await engineCommand(url, credential, "checkin.remove", { checkInId: routine });
-      });
+      const at = Date.now() + 30 * 24 * 3_600_000;
+      const ottoRoutine = async (name: string) => {
+        const { made } = await engineCommand(url, credential, "checkin.create", {
+          botId: otto,
+          name,
+          text: "Check the certificates and the backups.",
+          schedule: { kind: "once", at },
+          target: "new-task",
+        });
+        const id = made[0]!;
+        onTestFinished(async () => {
+          await engineCommand(url, credential, "checkin.remove", { checkInId: id });
+        });
+        return id;
+      };
+      const routine = await ottoRoutine(LONG_ROUTINE);
+      // Its name sorts after the long one's, so it is below it in the list.
+      const tidy = await ottoRoutine("Tidy");
       /** Each element's height, and that it holds the whole string. */
       const heightOf = async (id: string, whole: string) => {
         const view = (await layout()).get(id)?.[0];
@@ -7565,25 +7588,35 @@ describe("the iOS app", () => {
         await steps("engine-long-control-title", [
           scrollTo({ id: `task-title-${backup}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
         ]);
-        expect(title).toBeGreaterThan(1.8 * (await heightOf(`task-title-${backup}`, "Log")));
+        const line = await heightOf(`task-title-${backup}`, "Log");
+        expect(title).toBeGreaterThan(1.8 * line);
         await shoot("engine-long-tasks-largest");
-        const routineRow = { id: `routine-${routine}` };
+        // The header, with the long name, reaches past the middle of the screen, where a scroll
+        // would start, so the swipes start under it.
+        const swipeTo = (id: string): Step => ({
+          repeat: {
+            times: 12,
+            while: { notVisible: { id: `routine-${id}` } },
+            commands: [{ swipe: { start: "50%,90%", end: "50%,62%", duration: 450 } }, still],
+          },
+        });
+        /** A routine row's height, and that its accessible name starts with the whole name. */
+        const rowHeightOf = async (id: string, name: string) => {
+          const view = (await layout()).get(`routine-${id}`)?.[0];
+          expect(view?.text.startsWith(`${name}, `)).toBe(true);
+          return view!.y2 - view!.y1;
+        };
         await steps("engine-long-routine-largest", [
           // Routines is in the navigation bar, above the tasks however far they scrolled.
           ...tapUntilShown({ text: "Routines" }, { id: "routines-screen" }, "Open Routines"),
-          // The header, with the long name, reaches past the middle of the screen, where a scroll
-          // would start, so the swipes start under it.
-          {
-            repeat: {
-              times: 12,
-              while: { notVisible: routineRow },
-              commands: [{ swipe: { start: "50%,90%", end: "50%,62%", duration: 450 } }, still],
-            },
-          },
+          swipeTo(routine),
         ]);
-        const routines = await layout();
-        expect(routines.get(`routine-${routine}`)?.[0]?.text.startsWith(LONG_ROUTINE)).toBe(true);
+        const routineHeight = await rowHeightOf(routine, LONG_ROUTINE);
         await shoot("engine-routines-long-largest");
+        await steps("engine-long-control-routine", [swipeTo(tidy)]);
+        // The rows differ only in their names: the long one's is taller by most of a line or
+        // more, so its name wraps. `line` is the one-line task title's height at this size.
+        expect(routineHeight - (await rowHeightOf(tidy, "Tidy"))).toBeGreaterThan(0.8 * line);
         await steps("engine-long-back-largest", [
           navBack(),
           waitFor({ id: `bot-tasks-${otto}` }),
@@ -8339,6 +8372,24 @@ describe("the iOS app", () => {
           still,
         ]);
         expect(keyboard(await layout()), "the keyboard as New bot opens").toEqual([]);
+        // On a 375-point iPhone SE, Name opens behind the pinned Next, and a tap on it lands on
+        // Next. Drag the form up, slowly so it doesn't coast, until Name is clear of the buttons.
+        for (let drag = 0; ; drag += 1) {
+          const at = await layout();
+          const [field] = at.get("new-bot-name") ?? [];
+          const [foot] = at.get("new-bot-foot") ?? [];
+          if (field && foot && field.y2 <= foot.y1) break;
+          if (!field || !foot || drag === 3)
+            throw new Error(
+              `Name stays behind New bot's buttons: ${whereAre(at, "new-bot-name", "new-bot-foot")}`,
+            );
+          // Past the overlap, room for the touch to travel before the form starts to scroll.
+          const from = foot.y1 - 8;
+          const to = from - (field.y2 - foot.y1) - 32;
+          await steps(`1837-name-clear-${drag + 1}`, [
+            { swipe: { start: `8,${from}`, end: `8,${to}`, duration: 1_500 } },
+          ]);
+        }
         await steps("1837-name", [
           tap({ id: "new-bot-name" }),
           // A fresh device's first keyboard shows its tip about sliding to type.
@@ -11289,6 +11340,112 @@ describe("the iOS app", () => {
         tap({ id: "turn-error-line" }),
         waitFor({ id: "turn-error" }, 10_000),
       ]);
+    },
+  );
+
+  it(
+    "#5258: on the engine: on iPhone, a run its subscription's usage limit stopped says which one is used up and until when, and Move puts the bot on another of its agent's, its long name whole at the largest text size",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const garden = "Riverside community garden";
+      onTestFinished(() => engineRemoveBots(url, credential, ["Rampion"]));
+      // Rampion runs on a subscription of this check's own, where its agent stops at the limit.
+      // While the check runs, new bots start on another of its own with a long name, so Move goes
+      // there and its label has to wrap.
+      const homes = ["allotment", "garden"].map((name) =>
+        mkdtempSync(join(tmpdir(), `clawtrate-ios-${name}-`)),
+      );
+      onTestFinished(() => {
+        for (const home of homes) rmSync(home, { recursive: true, force: true });
+      });
+      const {
+        made: [allotment],
+      } = await engineSubscription(url, credential, "Allotment", homes[0]!);
+      const {
+        made: [riverside],
+      } = await engineSubscription(url, credential, garden, homes[1]!);
+      onTestFinished(async () => {
+        await engineCommand(url, credential, "subscription.default.set", {
+          agent: "codex",
+          subscription: "codex",
+        });
+        for (const each of [riverside!, allotment!])
+          await engineRemoveSubscription(url, credential, each);
+      });
+      await engineCommand(url, credential, "subscription.default.set", {
+        agent: "codex",
+        subscription: riverside,
+      });
+      const [rampion] = await engineBots(url, credential, ["Rampion"], ENGINE_LIMITED);
+      await engineCommand(url, credential, "bot.update", {
+        botId: rampion,
+        subscription: allotment,
+      });
+      const key = await engineTask(url, credential, rampion!, "Plan the beds", "Limit check");
+      const open = [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${rampion}` }),
+        ...openBotTasks(rampion!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+      ];
+      const move = { id: "turn-error-move", text: `Move to your ChatGPT plan.+${garden}` };
+      const moved = {
+        id: "turn-error-title",
+        text: `Rampion now runs on your ChatGPT plan.+${garden}\\.`,
+      };
+      // At the largest text size the card is taller than the chat, which opens at its end: the
+      // end of Move's label, or of the title once moved, is in view. Each wraps inside the chat's
+      // column, as wide as the composer, the title left of Dismiss, so no part of a name is cut off.
+      const largest = async (name: string, shown: typeof move) => {
+        try {
+          textSize("accessibility-extra-extra-extra-large");
+          launch({ engine: true });
+          await steps(name, [...open, waitFor(shown, 120_000), still]);
+          const boxes = await layout();
+          const column = boxes.get("composer")?.[0];
+          expect(column, "composer").toBeDefined();
+          expect(boxes.get(shown.id), shown.id).toBeDefined();
+          for (const id of ["turn-error-title", "turn-error-move", "turn-error-retry"])
+            for (const box of boxes.get(id) ?? []) {
+              expect(box.x1, id).toBeGreaterThanOrEqual(column!.x1 - 1);
+              expect(box.x2, id).toBeLessThanOrEqual(column!.x2 + 1);
+            }
+          const title = boxes.get("turn-error-title")?.[0];
+          const dismiss = boxes.get("turn-error-dismiss")?.[0];
+          if (title && dismiss) expect(title.x2).toBeLessThanOrEqual(dismiss.x1 + 1);
+          await shoot(name);
+        } finally {
+          await reset(() => textSize("large"));
+        }
+      };
+      launch({ fresh: true, engine: true });
+      await steps("engine-used-up-card", [
+        ...open,
+        scrollTo(move, "DOWN", 120_000),
+        still,
+        see({ id: "turn-error-title", text: "Your ChatGPT plan.+Allotment is used up until .+" }),
+        notSee({ id: "turn-error-reason" }),
+        notSee({ id: "turn-error-reset" }),
+        notSee({ id: "turn-error-retry" }),
+      ]);
+      await shootPostures("engine-used-up");
+      await largest("engine-used-up-largest", move);
+      launch({ engine: true });
+      await steps("engine-used-up-move", [
+        ...open,
+        scrollTo(move, "DOWN", 120_000),
+        still,
+        tap({ id: "turn-error-move" }),
+        waitFor(moved, 30_000),
+        see({ id: "turn-error-retry" }),
+        notSee({ id: "turn-error-move" }),
+      ]);
+      await shootPostures("engine-used-up-moved");
+      await largest("engine-used-up-moved-largest", moved);
     },
   );
 

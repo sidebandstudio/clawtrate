@@ -1269,6 +1269,37 @@ export const botUpdate =
     return refused === undefined ? update : { refused };
   };
 
+const decidesItself = (agent: BotAgent): string =>
+  `${AGENT_NAMES[agent]} decides by itself when it asks. Nothing was changed.`;
+const asksNow = (bot: string, agent: BotAgent): string =>
+  `${bot} asks before changes, but ${AGENT_NAMES[agent]} decides that by itself. ` +
+  `To use ${AGENT_NAMES[agent]}, turn off Ask before changes first. Nothing was changed.`;
+
+/**
+ * A command that can change a bot's agent or its Ask before changes, held to agents that decide by
+ * themselves when to ask (`asksFirst`, `canAskFirst` in `agents/setup.ts`): a bot that asks first
+ * goes to one only with the person's yes to that agent (`withoutAsking`, its kind), and asking is
+ * never turned on there. The setting sent again as it is turns nothing on.
+ */
+export const heldToAsking =
+  (asksFirst: (agent: unknown) => boolean) =>
+  (decider: Decider): Decider =>
+  (state, command, newId) => {
+    const decided = decider(state, command, newId);
+    if ("refused" in decided) return decided;
+    const row = state.bot(botIdOf(command));
+    const written = decided.events.find(({ kind }) => kind === "bot.set")?.payload.set as
+      | Payload
+      | undefined;
+    if (row === undefined || written === undefined) return decided;
+    const agent = (written.agent ?? row.agent) as BotAgent;
+    if ((written.permissions ?? row.permissions) !== "ask" || asksFirst(agent)) return decided;
+    if (row.permissions !== "ask") return { refused: decidesItself(agent) };
+    return agent === row.agent || command.payload.withoutAsking === agent
+      ? decided
+      : { refused: asksNow(row.name, agent) };
+  };
+
 /**
  * What `bot.duplicate` does. `ownTurn`: the run a bot makes the copy in. When it copies itself, its
  * agent waits on the call there, so that run alone keeps no copy from being made.

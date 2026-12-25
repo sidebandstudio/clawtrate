@@ -726,6 +726,8 @@ export const RUN: Bound = flagged<Run>()({
   stopRequestedAt: NUMBER,
   finishedBeforeStop: FLAG,
   stopError: text(MAX_ATTEMPT_ERROR_CHARS),
+  stopErrorAt: NUMBER,
+  stopUnconfirmed: FLAG,
   lastSeq: NUMBER,
   ending: runEnding,
   outcomeKnown: FLAG,
@@ -1099,6 +1101,12 @@ const engineLine = union<EngineLine, "kind">("kind")({
     kind: ENUM,
     agent: ENUM,
   }),
+  "folder-tools-off": object<Extract<EngineLine, { kind: "folder-tools-off" }>>()({ kind: ENUM }),
+  "folder-asks-each": object<Extract<EngineLine, { kind: "folder-asks-each" }>>()({ kind: ENUM }),
+  "folder-settings-off": object<Extract<EngineLine, { kind: "folder-settings-off" }>>()({
+    kind: ENUM,
+    helpers: FLAG,
+  }),
   // The engine cuts what was blocked and the rule to 200 characters each.
   blocked: object<Extract<EngineLine, { kind: "blocked" }>>()({
     kind: ENUM,
@@ -1239,6 +1247,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
     botId: ID,
     from: LINE_NAME,
     permissions: ENUM,
+    decides: LINE_NAME,
     rules: FLAG,
     routines: NUMBER,
   }),
@@ -1669,6 +1678,7 @@ const connection = object<ConnectionState>()({
       results: json(MAX_MACHINE_RESULTS_CHARS),
       opened: FLAG,
       again: FLAG,
+      by: ID,
     }),
     check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID }),
     setup: object<NonNullable<MachineState["setup"]>>()({ by: ID, removal: FLAG, join: joinWait }),
@@ -2410,6 +2420,11 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     computer: NAME,
     app: FLAG,
   }),
+  markedAlready: object<NonNullable<ClawtrateState["markedAlready"]>>()({
+    id: ID,
+    computer: NAME,
+    count: NUMBER,
+  }),
   deviceJoined: object<NonNullable<ClawtrateState["deviceJoined"]>>()({
     id: ID,
     name: NAME,
@@ -2450,6 +2465,8 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       canAskFirst: FLAG,
       canInstall: FLAG,
       canSignIn: FLAG,
+      signsInBy: ENUM,
+      signInAccounts: list(4, ENUM),
       installCommand: text(512),
       signInCommand: text(512),
       installing: FLAG,
@@ -2691,6 +2708,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     updating: object<Extract<EngineUpdateState, { phase: "updating" }>>()({
       phase: ENUM,
       waitsForBots: FLAG,
+      stopsBots: FLAG,
     }),
     restarting: object<Extract<EngineUpdateState, { phase: "restarting" }>>()({ phase: ENUM }),
     updated: object<Extract<EngineUpdateState, { phase: "updated" }>>()({
@@ -2702,6 +2720,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     "rolled-back": object<Extract<EngineUpdateState, { phase: "rolled-back" }>>()({
       phase: ENUM,
       version: NAME,
+      ssh: ENUM,
     }),
     failed: object<Extract<EngineUpdateState, { phase: "failed" }>>()({
       phase: ENUM,
@@ -2710,6 +2729,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       cutOff: FLAG,
       detail: ENUM,
       missing: NUMBER,
+      ssh: ENUM,
     }),
   }),
   showChannelChats: FLAG,

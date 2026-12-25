@@ -715,7 +715,7 @@ it("#3617: where no other device can reach the engine, a code's sheet says what 
   await open(listed([OWNER, SAM]), { personCode: { kind: "no-way-in" } });
   await press("Add a device for Sam");
   expect(text()).toContain(
-    "Your phone can't reach this Mac yet. Check that Tailscale is on and signed in on this Mac, then press Try again.",
+    "Your other devices can't reach this Mac yet. Check that Tailscale is on and signed in on this Mac, then press Try again.",
   );
   expect(buttons()).toContain("Try again");
 });

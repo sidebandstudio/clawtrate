@@ -2249,6 +2249,101 @@ test.describe("errors and resync", () => {
     await expect(notices).toHaveCount(0);
   });
 
+  test("#1313: a dismissed refusal of Stop stays away as Stop is pressed again, and the next one is said in the same words", async ({
+    page,
+  }) => {
+    await open(page, "stop-failed", "&gateway=on");
+    // A Stop from here waits for its answer: `answer` gives what the client then says of the run.
+    await page.evaluate(() => {
+      const fixture = (window as unknown as { clawtrateFixture: { send: unknown } })
+        .clawtrateFixture as { send: (c: unknown) => Promise<unknown> };
+      const original = fixture.send;
+      fixture.send = (command: unknown) =>
+        (command as { type: string }).type === "stopRun"
+          ? new Promise(() => {})
+          : original(command);
+    });
+    /** The run with a refusal that came at `at`, always in the same words, or with none. */
+    const answer = (at: number | null) =>
+      page.evaluate((at) => {
+        const said = at === null ? { stopError: null } : { stopError: "Busy.", stopErrorAt: at };
+        (
+          window as unknown as {
+            clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+          }
+        ).clawtrateFixture.setState((state) => {
+          const key = "agent:otto:disk-space";
+          const transcript = state.transcripts[key]!;
+          const runs = transcript.runs.map((run: Run) => ({ ...run, ...said }));
+          return {
+            ...state,
+            transcripts: { ...state.transcripts, [key]: { ...transcript, runs } },
+          };
+        });
+      }, at);
+    const notice = page.getByRole("alert").filter({ hasText: "Couldn't stop Otto. Busy." });
+    const dismiss = async () => {
+      await expect(notice).toHaveCount(1);
+      await notice.getByRole("button", { name: "Dismiss" }).click();
+      await expect(notice).toHaveCount(0);
+    };
+    await answer(1);
+    await dismiss();
+    await page.getByTestId("stop").click();
+    // The page has the old words until the client says they are over: they aren't said again.
+    await expect(page.getByText("Stopping", { exact: true })).not.toHaveCount(0);
+    await expect(notice).toHaveCount(0);
+    await answer(null);
+    await expect(notice).toHaveCount(0);
+    await answer(2);
+    await dismiss();
+    // Refused so fast that the page hears of the new refusal alone, never that the old one is over.
+    await field(page).press("Escape");
+    await answer(3);
+    await expect(notice).toHaveCount(1);
+  });
+
+  test("#1313: a Stop no answer came to says the bot may still be working, and Try again stops that run, never a newer one", async ({
+    page,
+  }) => {
+    await open(page, "stop-failed", "&gateway=on");
+    const asked = await page.evaluate(() => {
+      const fixture = (
+        window as unknown as {
+          clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+        }
+      ).clawtrateFixture;
+      let id = "";
+      fixture.setState((state) => {
+        const [key, transcript] = Object.entries(state.transcripts).find(([, each]) =>
+          each.runs.some((run: Run) => run.stopError !== null),
+        )!;
+        const run = transcript.runs.find((each: Run) => each.stopError !== null)!;
+        id = run.id;
+        const runs = [
+          { ...run, stopError: "The engine didn't confirm it.", stopUnconfirmed: true as const },
+          { ...run, id: "newer", stopError: null },
+        ];
+        return { ...state, transcripts: { ...state.transcripts, [key]: { ...transcript, runs } } };
+      });
+      return id;
+    });
+    const notice = page.getByRole("group", { name: "Notifications" }).getByRole("alert");
+    await expect(notice).toHaveCount(1);
+    await expect(notice.locator(".shelf-text")).toHaveText(
+      "Otto may still be working. Clawtrate couldn't confirm that it stopped.",
+    );
+    await notice.getByRole("button", { name: "Try again" }).click();
+    const stopped = await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { sent: { type: string; runId?: string }[] } }
+      ).clawtrateFixture.sent
+        .filter((each) => each.type === "stopRun")
+        .map((each) => each.runId),
+    );
+    expect(stopped).toEqual([asked]);
+  });
+
   test("F-103: a notice belongs to its task: another task does not show it, and it is there on return", async ({
     page,
   }) => {

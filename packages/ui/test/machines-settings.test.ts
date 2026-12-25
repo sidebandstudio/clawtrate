@@ -347,7 +347,7 @@ describe("an SSH machine's phone", () => {
   it.each<[Refused | "failed", string, string]>([
     [
       "no-phone",
-      "Your phone can't reach homelab yet. Check that Tailscale is on and signed in on homelab, then press Try again.",
+      "Your other devices can't reach homelab yet. Check that Tailscale is on and signed in on homelab, then press Try again.",
       "Try again",
     ],
     ["not-installed", "Clawtrate isn't installed on homelab any more.", "Install again"],
@@ -356,8 +356,8 @@ describe("an SSH machine's phone", () => {
       "Clawtrate isn't running on homelab. Press Try again to start it there.",
       "Try again",
     ],
-    ["phone-code-failed", "Couldn't make a code for your phone. Press Try again.", "Try again"],
-    ["failed", "Couldn't make a code for your phone. Press Try again.", "Try again"],
+    ["phone-code-failed", "Couldn't make a code. Press Try again.", "Try again"],
+    ["failed", "Couldn't make a code. Press Try again.", "Try again"],
   ])(
     "%s: the row's grey line in its words, with its one button where it is",
     (state, line, button) => {
@@ -1019,9 +1019,9 @@ describe("#4178: a name of the person's own for another computer", () => {
 
   it.each<[string, object, string]>([
     [
-      "SSH settings, for an unknown host key",
-      { state: "host-unknown", runOnce: "ssh homelab" },
-      "homelab isn't one of your known SSH hosts yet.",
+      "own choice, for one whose key couldn't be read",
+      { state: "host-unknown", why: "unread" },
+      "Clawtrate couldn't check Den.",
     ],
     [
       "own choice, for one not reached",
@@ -1206,7 +1206,7 @@ describe("#4124: both sides of this Mac", () => {
 });
 
 describe("phones on this Mac's background bots", () => {
-  const LETS_IN = "Phones can't reach this Mac yet. To let them in, run this in Terminal:";
+  const LETS_IN = "Let devices in";
   const TURNS_OFF =
     "To remove every phone and app at once, including this one, run this in Terminal:";
   const AND_BACK =
@@ -1224,10 +1224,10 @@ describe("phones on this Mac's background bots", () => {
     backgroundEngine,
   };
 
-  it("#4124: with no way in, the command that opens one stands in place of the code; then the code", () => {
+  it("#4124: with no way in, the button that opens one stands in place of the code; then the code", () => {
     const html = page({ ...base, ...shut });
     expect(html).toContain(LETS_IN);
-    expect(commands(html)).toEqual([`${program} tunnel on`, `${program} sharing off`]);
+    expect(commands(html)).toEqual([`${program} sharing off`]);
     expect(html).not.toContain("Make a code");
     expect(html).toContain(TURNS_OFF);
     // Under the command, once: only sharing off takes this app's own connection.
@@ -1266,12 +1266,14 @@ describe("phones on this Mac's background bots", () => {
     expect(page(alone)).not.toContain("run this in Terminal");
   });
 
-  it("#4124: without the program's link, or on an engine from before it could make a phone's code, today's page stands", () => {
+  it("#4124: without the program's link phones are let in all the same, and an engine from before it could make a phone's code says it isn't available yet", () => {
     const bare = { ...base, ...shut, backgroundEngine: { state: "open", app: "on" } as const };
     const older = { ...base, ...shut, phoneCodes: false };
     expect(page(bare)).not.toContain("run this in Terminal");
-    for (const each of [bare, older])
-      expect(page(each)).toContain("Connecting a phone isn't available yet.");
+    expect(page(bare)).toContain(LETS_IN);
+    expect(page({ ...bare, tunnel: { on: true, available: true } })).toContain("Make a code");
+    expect(page(older)).toContain("Connecting a phone isn't available yet.");
+    expect(page(older)).not.toContain(LETS_IN);
     // Turning sharing off needs nothing of the engine.
     expect(commands(page(older))).toEqual([`${program} sharing off`]);
   });

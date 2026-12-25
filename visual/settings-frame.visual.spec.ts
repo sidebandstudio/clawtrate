@@ -12,6 +12,7 @@ import {
   SIZES,
 } from "./fixture.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
+import { pairedMac } from "./paired-mac.ts";
 
 const WIDE = { ...SIZES.find((size) => size.name === "1440")!, height: 1300 };
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -105,6 +106,67 @@ test.describe("settings frame, from the keyboard", () => {
     await find("mac access", "Computer use");
     await find("your phone", "Computers");
     await expect(settings.getByTestId("settings-your-phone")).toBeFocused();
+  });
+});
+
+for (const size of [WIDE, PHONE])
+  test.describe(`settings frame, the way back ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#5506: the way back stands above the title and names the page it leads to", async ({
+      page,
+    }) => {
+      const settings = await open(page, "dark");
+      const title = settings.locator("#b-section-title");
+      const list = page.getByRole("navigation", { name: "Settings" });
+      /** The way back's words, and that it ends above where the title begins. */
+      const above = async (label: string, name: string) => {
+        const back = settings.getByRole("button", { name: label });
+        await expect(back).toHaveText(name);
+        const [over, under] = [(await back.boundingBox())!, (await title.boundingBox())!];
+        expect(over.y + over.height).toBeLessThanOrEqual(under.y);
+        return back;
+      };
+      for (const [name, row] of [
+        ["Providers", ".providers-row"],
+        ["Computers", ".mh-row"],
+      ] as const) {
+        await list.getByRole("button", { name, exact: true }).click();
+        await expect(title).toHaveText(name);
+        await settings.locator(row).first().click();
+        await (await above(`Back to ${name}`, name)).click();
+        await expect(title).toHaveText(name);
+        // Beside the list a page of its own has no way back to it.
+        if (size.phone) await (await above("Back to settings", "Settings")).click();
+        else
+          await expect(settings.getByRole("button", { name: "Back to settings" })).toHaveCount(0);
+      }
+      await expect(list).toBeVisible();
+    });
+  });
+
+test.describe("settings frame, the way back to a long name", () => {
+  test.use(contextFor(PHONE, "dark"));
+
+  test("#5506: a computer's long name is cut inside the page, and kept whole in the label", async ({
+    page,
+  }) => {
+    const name = "the-computer-under-the-stairs-that-keeps-every-bot-running";
+    const settings = await open(page, "dark");
+    await pairedMac(page, "manager", name);
+    const list = page.getByRole("navigation", { name: "Settings" });
+    await list.getByRole("button", { name: "Computers", exact: true }).click();
+    await settings.locator(".mh-row").first().click();
+    await settings.getByRole("button", { name: /^Details/ }).click();
+    const back = settings.getByRole("button", { name: `Back to ${name}`, exact: true });
+    await expect(back).toHaveAttribute("title", `Back to ${name}`);
+    const [button, line] = [
+      (await back.boundingBox())!,
+      (await settings.locator(".sp-title-row").boundingBox())!,
+    ];
+    expect(button.x + button.width).toBeLessThanOrEqual(line.x + line.width);
+    // Cut with an ellipsis, not clipped by the page.
+    expect(await back.locator("span").evaluate((it) => it.scrollWidth > it.clientWidth)).toBe(true);
   });
 });
 

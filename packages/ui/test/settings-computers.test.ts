@@ -378,7 +378,7 @@ describe("#4657: Settings › Computers' phone row", () => {
     });
     expect(list.asked).toEqual(["pairedDevices"]);
     expect(list.groups().some((each) => each.startsWith(W.pairedWith("this Mac")))).toBe(true);
-    expect(list.text(list.row())).toBe(`Phones and other appsPip's phone, Desk${W.paired}`);
+    expect(list.text(list.row())).toBe(`Phones and other computersPip's phone, Desk${W.paired}`);
     await act(() => (list.row().props.onClick as () => void)());
     expect(list.opened).toEqual(["page this Mac"]);
   });

@@ -312,6 +312,35 @@ describe("a bot's profile on the engine", () => {
     expect((await session.apply({ type: "readBotJob", botId })).job).toBe(draft);
   });
 
+  it("#1699: once the phone may no longer change bots, a job's Save sends nothing and Change goes", async () => {
+    const chosen = await pip();
+    const { botId, session, sent } = chosen;
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("bot-job-change"));
+    await pressButton(view, "bot-job-change");
+    await act(async () =>
+      view.root.findByProps({ testID: "bot-job-field" }).props.onChangeText("Tends the orchard."),
+    );
+    const save = view.root.find(
+      (node) =>
+        typeof node.type === "string" &&
+        ["Pressable", "Button"].includes(node.type) &&
+        node.props.testID === "bot-job-save",
+    ).props.onPress;
+    // The press lands after access goes and before the profile draws again.
+    await act(async () => {
+      chosen.engine.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, canManage: false },
+      }));
+      save({ nativeEvent: {} });
+    });
+    expect(sent.map((command) => command.type)).not.toContain("setBotJob");
+    expect(ids(view)).not.toContain("bot-job-field");
+    expect(ids(view)).not.toContain("bot-job-change");
+    expect((await session.apply({ type: "readBotJob", botId })).job).toBe(JOB);
+  });
+
   it("#1522: pull to refresh on a bot's profile reads its job again", async () => {
     const chosen = await pip();
     const { botId, session, stamp } = chosen;

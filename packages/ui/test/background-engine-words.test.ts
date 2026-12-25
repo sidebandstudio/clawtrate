@@ -8,6 +8,8 @@ import {
   type BotHome,
   type ClawtrateState,
   type ConnectionState,
+  type TailscaleProblem,
+  type WifiProblem,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
@@ -22,6 +24,7 @@ import {
   unfinishedWords,
   updateFailedWords,
 } from "../src/background-engine.ts";
+import { letInFailedWords, letInHelp } from "../src/setup/LetPhonesIn.tsx";
 import { stripFor } from "../src/StatusStrip.tsx";
 import { initialState } from "@clawtrate/core";
 
@@ -512,7 +515,7 @@ describe("what the app can't do yet on this Mac's background bots", () => {
     lan: { on: false, listening: false },
     backgroundEngine: { state: "open", launcher: true, app: "on" },
   };
-  const NONE = { google: false, folder: false, sharingOff: null, letIn: null };
+  const NONE = { google: false, folder: false, phones: false, sharingOff: null, letIn: null };
   const listed = (home: Partial<BotHome>) => [{ current: true, ...home } as BotHome];
   const beside: ConnectionState = {
     ...on,
@@ -524,8 +527,9 @@ describe("what the app can't do yet on this Mac's background bots", () => {
     const all = {
       google: true,
       folder: true,
+      phones: true,
       sharingOff: "~/.local/bin/clawtrate-engine sharing off",
-      letIn: "~/.local/bin/clawtrate-engine tunnel on",
+      letIn: "tailscale",
     };
     expect(notYetOf(on)).toEqual(all);
     expect(notYetOf(beside, listed({ thisMac: true }))).toEqual(all);
@@ -552,15 +556,20 @@ describe("what the app can't do yet on this Mac's background bots", () => {
     expect(notYetOf({ ...on, googleAccounts: true }).google).toBe(false);
   });
 
-  it("#4124: a command only while the engine runs and this Mac has its program", () => {
+  it("#4124: a command only while the engine runs and this Mac has its program, and Let devices in without it too", () => {
+    const { sharingOff, letIn } = notYetOf({
+      ...on,
+      backgroundEngine: { state: "open", app: "on" },
+    });
+    expect({ sharingOff, letIn }).toEqual({ sharingOff: null, letIn: "tailscale" });
     for (const backgroundEngine of [
-      { state: "open", app: "on" },
       { state: "stopped", launcher: true, app: "on" },
       { state: "no-answer", app: "on" },
     ] as BackgroundEngine[])
       expect(notYetOf({ ...on, backgroundEngine })).toEqual({
         google: true,
         folder: true,
+        phones: false,
         sharingOff: null,
         letIn: null,
       });
@@ -568,10 +577,9 @@ describe("what the app can't do yet on this Mac's background bots", () => {
 
   it("#4124: the way in is Tailscale where it can be, else the Wi-Fi, and none once a phone can get in or it isn't known", () => {
     const way = (change: Partial<ConnectionState>) => notYetOf({ ...on, ...change }).letIn;
-    const wifi = "~/.local/bin/clawtrate-engine lan on";
     const missing = { on: false, available: false };
-    expect(way({ tunnel: missing })).toBe(wifi);
-    // On and not listening: the command would change nothing.
+    expect(way({ tunnel: missing })).toBe("wifi");
+    // On and not listening: turning it on would change nothing.
     expect(way({ tunnel: missing, lan: { on: true, listening: false } })).toBeNull();
     expect(way({ lan: { on: true, listening: true } })).toBeNull();
     expect(way({ tunnel: { on: true, available: true } })).toBeNull();
@@ -580,5 +588,55 @@ describe("what the app can't do yet on this Mac's background bots", () => {
     // An engine from before it makes a phone's code for a device here.
     expect(way({ phoneCodes: false })).toBeNull();
     expect(notYetOf({ ...on, phoneCodes: false }).sharingOff).not.toBeNull();
+  });
+
+  it("#4124: each reason no phone was let in says why and what to do next, with no command", () => {
+    const wifi = (wifi: WifiProblem) => letInFailedWords("wifi", { kind: "not-let-in", wifi });
+    const tailscale = (tailscale: TailscaleProblem) =>
+      letInFailedWords("tailscale", { kind: "not-let-in", tailscale });
+    expect(tailscale("not-running")).toBe(
+      "Tailscale isn't running on this Mac. Open it, then press Try again.",
+    );
+    expect(tailscale("not-signed-in")).toBe(
+      "Tailscale on this Mac isn't signed in. Sign in, then press Try again.",
+    );
+    expect(tailscale("no-https")).toBe(
+      "HTTPS certificates are off for your Tailscale network. Turn them on in Tailscale's admin console, then press Try again.",
+    );
+    expect(tailscale("slow")).toBe("Tailscale took too long to answer. Press Try again.");
+    expect(wifi({ kind: "port-taken", port: 4791 })).toBe(
+      "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.",
+    );
+    expect(wifi({ kind: "no-key", why: "gone" })).toBe(
+      "This Mac lost the key your devices check. To let devices in, make a new key.",
+    );
+    expect(wifi({ kind: "no-key", why: "unreadable" })).toBe(
+      "Clawtrate can't read the key your devices check. Restart this Mac, then press Try again.",
+    );
+    expect(wifi({ kind: "failed" })).toBe("Clawtrate couldn't turn this on. Press Try again.");
+    // A host that failed with no reason, by the way that was pressed.
+    expect(letInFailedWords("wifi", { kind: "failed" })).toBe(wifi({ kind: "failed" }));
+    expect(letInFailedWords("tailscale", { kind: "failed" })).toBe(tailscale("refused"));
+    expect(letInFailedWords("wifi", { kind: "busy", message: "Wait." })).toBe("Wait.");
+    // What the state says instead.
+    expect(letInFailedWords("wifi", { kind: "changed" })).toBeNull();
+    expect(letInFailedWords("wifi", { kind: "done" })).toBeNull();
+  });
+
+  it("#4124: the Wi-Fi is offered after Tailscale only while it is off, and a new key only where the key is why", () => {
+    const tailscale = { kind: "not-let-in", tailscale: "not-running" } as const;
+    expect(letInHelp("tailscale", tailscale, true)).toBe("wifi");
+    expect(letInHelp("tailscale", { kind: "failed" }, true)).toBe("wifi");
+    // On, and it doesn't listen: turning it on would change nothing.
+    expect(letInHelp("tailscale", tailscale, false)).toBeNull();
+    for (const why of ["gone", "unreadable"] as const)
+      expect(letInHelp("wifi", { kind: "not-let-in", wifi: { kind: "no-key", why } }, true)).toBe(
+        "key",
+      );
+    const taken = { kind: "not-let-in", wifi: { kind: "port-taken", port: 4791 } } as const;
+    expect(letInHelp("wifi", taken, true)).toBeNull();
+    expect(letInHelp("wifi", { kind: "failed" }, true)).toBeNull();
+    for (const answer of [{ kind: "busy", message: "Wait." }, { kind: "changed" }] as const)
+      expect(letInHelp("tailscale", answer, true)).toBeNull();
   });
 });

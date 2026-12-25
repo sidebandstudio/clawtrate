@@ -76,6 +76,8 @@ export type ListenerCall =
     }
   | { call: "edit"; channel: string; message: string; content: string; button?: Button }
   | { call: "remove"; channel: string; message: string }
+  /** What a server is called. Answered with its `name`, where the app was added to it. */
+  | { call: "server"; server: string }
   /** The file follows in binary frames, each a `pieceOf` this call. */
   | { call: "file"; channel: string; name: string; size: number };
 
@@ -172,7 +174,8 @@ export function heardOf(value: unknown): Heard | null {
 /** A call on the list, with nothing else in it, or null. */
 export function callOf(value: unknown): ListenerCall | null {
   const given = record(value) ?? {};
-  const { call, channel, message, name, content, button, size, hourly, nonce } = given;
+  const { call, channel, message, name, content, button, server, size, hourly, nonce } = given;
+  if (call === "server") return snowflake(server) ? { call, server } : null;
   if (!snowflake(channel)) return null;
   if (call === "post" || call === "edit") {
     if (!text(content, CONTENT_MAX) || content.trim() === "") return null;
