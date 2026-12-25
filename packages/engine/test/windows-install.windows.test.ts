@@ -196,7 +196,7 @@ const NOTHING_SET =
   "MachinePolicy=Undefined UserPolicy=Undefined Process=Undefined CurrentUser=Undefined LocalMachine=Undefined";
 
 /**
- * The holder for `agent` started on `script`, saved as an install saves it. `extra` goes in its
+ * The holder for `agent` started on `script`, its text or its very bytes, saved as an install saves it. `extra` goes in its
  * environment and `before` (`scopes`) runs first: stand-ins for the PC's policies, only where a
  * case says so. With administrator rights, as on a hosted runner, it runs without the one line
  * that refuses those, unless `whole`; a case below is of that line. `beside`: its lock is one of
@@ -205,7 +205,7 @@ const NOTHING_SET =
 async function holder(
   place: ReturnType<typeof profile>,
   agent: "claude" | "codex",
-  script: string,
+  script: string | Uint8Array,
   options: {
     extra?: Record<string, string>;
     before?: string;
@@ -215,7 +215,7 @@ async function holder(
     beside?: number;
   } = {},
 ): Promise<{ child: SetUpChild; path: string }> {
-  const bytes = new TextEncoder().encode(script);
+  const bytes = typeof script === "string" ? new TextEncoder().encode(script) : script;
   const path = await prepareAttempt(join(place.home, "installs"), agent, bytes, undefined, {
     name: WINDOWS_SCRIPT,
     close: async (folder) => {
@@ -431,21 +431,37 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
     "#2109: RemoteSigned refuses a marked script whose good signature is of a publisher the PC doesn't trust, as Codex's is",
     async () => {
       const place = profile();
-      // Windows' own signed module, under the installer's name, for its bytes and signature alone.
-      const signed = join(
+      // Windows' own signed module, byte for byte whatever its encoding, for its signature alone:
+      // all it does is define functions.
+      const module = join(
         dirname(place.installer.powershell),
         ...["Modules", "PSDiagnostics", "PSDiagnostics.psm1"],
       );
-      const text = readFileSync(signed, "utf8");
-      const bytes = readFileSync(signed);
-      expect(Buffer.from(text, "utf8").equals(bytes), "a module that is plain UTF-8").toBe(true);
-      const status = join(place.home, "signature.txt");
-      const { child } = await holder(place, "claude", text, {
-        extra: { PSExecutionPolicyPreference: "RemoteSigned" },
-        before: `[IO.File]::WriteAllText(${ps(status)},(Get-AuthenticodeSignature -LiteralPath $env:CLAWTRATE_INSTALLER).Status)`,
-      });
-      expect((await child.exited).code).toBe(POLICY_REFUSED);
-      expect(readFileSync(status, "utf8")).toBe("Valid");
+      const bytes = readFileSync(module);
+      const extra = { PSExecutionPolicyPreference: "RemoteSigned" };
+      const signature = join(place.home, "signature.txt");
+      // What Windows says of the saved script, and whether the PC trusts who signed it.
+      const before = `
+$signature=Get-AuthenticodeSignature -LiteralPath $env:CLAWTRATE_INSTALLER
+$trusted=@(foreach ($at in 'CurrentUser','LocalMachine') {
+  $store=[Security.Cryptography.X509Certificates.X509Store]::new('TrustedPublisher',$at)
+  $store.Open('ReadOnly')
+  foreach ($each in $store.Certificates) {$each.Thumbprint}
+  $store.Close()
+}) -contains $signature.SignerCertificate.Thumbprint
+[IO.File]::WriteAllText(${ps(signature)},"$($signature.Status), trusted: $trusted")`;
+      const [refused, control] = await Promise.all([
+        holder(place, "claude", bytes, { extra, before, beside: 1 }),
+        // The control: the same bytes without the mark pass everything else the holder asks.
+        holder(place, "claude", bytes, { extra, beside: 2, marked: false }),
+      ]);
+      const [end, ran] = [await refused.child.exited, await control.child.exited];
+      expect(
+        readFileSync(signature, "utf8"),
+        `${module} is no script with a good signature of a publisher this PC doesn't trust, so this case can't tell`,
+      ).toBe("Valid, trusted: False");
+      expect(end.code).toBe(POLICY_REFUSED);
+      expect([0, INSTALLER_FAILED]).toContain(ran.code);
     },
     SLOW,
   );
