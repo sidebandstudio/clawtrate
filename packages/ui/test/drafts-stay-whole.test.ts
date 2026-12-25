@@ -524,6 +524,21 @@ describe("#5866: one chat open in two windows", () => {
     expect(a.readDraftHandTo(TO)).toEqual(juniper);
   });
 
+  it("#5866: words put back while no box shows the draft are read beside another window's, and a secret stays its own", async () => {
+    const [a, b] = [await openWindow(), await openWindow()];
+    a.writeDraft(TO, "Water the beds");
+    a.writeDraft(TO, "");
+    b.writeDraft(TO, "Pick the beans");
+    expect(a.latestDraft(TO)).toBe("Pick the beans");
+    a.writeDraft(TO, `Water the beds\n${a.latestDraft(TO)}`);
+    expect(kept.get(DRAFT)).toBe("Water the beds\nPick the beans");
+    expect(b.latestDraft(TO)).toBe("Water the beds\nPick the beans");
+    b.writeDraft(TO, "");
+    b.writeDraft(TO, "a secret", true);
+    a.writeDraft(TO, "Mulch the path");
+    expect(b.latestDraft(TO)).toBe("a secret");
+  });
+
   it("#5866: a message taken back in one window goes above the words and tasks another keeps there", async () => {
     const [a, b] = [await openWindow(), await openWindow()];
     const back = (window: Window, text: string, link: string) =>

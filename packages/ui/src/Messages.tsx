@@ -43,7 +43,7 @@ import { arrivesWhole } from "./whole-reply.ts";
 import { messageOfWords, namedAfter, quotedAs, type Sent } from "./whose.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
 import { ShelfRow } from "./Composer.tsx";
-import { readDraft, writeDraft } from "./kept-drafts.ts";
+import { latestDraft, readDraft, writeDraft } from "./kept-drafts.ts";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
@@ -1300,7 +1300,7 @@ export function ThreadView({
   const workMachines = useClawtrateSelector((state) => state.workMachines);
   const text = useSyncExternalStore(onThreadDraft, () => readDraft(draftKey));
   const setText = (next: string | ((current: string) => string)) => {
-    writeDraft(draftKey, typeof next === "string" ? next : next(readDraft(draftKey)));
+    writeDraft(draftKey, typeof next === "string" ? next : next(latestDraft(draftKey)));
     threadListeners.forEach((listener) => listener());
   };
   useEffect(

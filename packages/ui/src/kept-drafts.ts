@@ -35,6 +35,15 @@ export function takeKept(key: string): boolean {
   seen.set(key, kept);
   return true;
 }
+/**
+ * The words of `key` as the last window left them, for whoever goes on to write there: what is put
+ * back, taken back or heard while no box shows the draft stands beside another window's words, never
+ * over them. A read that a write follows is always this one.
+ */
+export function latestDraft(key: string): string {
+  takeKept(key);
+  return readDraft(key);
+}
 /** The keys that start with `start` of the drafts kept here and in the browser. */
 export function draftKeys(start: string): string[] {
   const keys = new Set(drafts.keys());
