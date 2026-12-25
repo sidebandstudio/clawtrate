@@ -473,7 +473,7 @@ describe("F-591: while OpenClaw updates, the strip and the footer say so", () =>
     // Nothing the engine knows: not a version that changed, not a gateway that is away.
     const plain = state(null, { ...down, serverVersion: "2026.11.6", openclawUpdate: null });
     expect(strip(plain)).toEqual({
-      tone: "warn",
+      tone: "busy",
       text: "Reconnecting",
       more: "showing saved messages",
       action: "retry",

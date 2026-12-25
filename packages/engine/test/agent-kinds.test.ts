@@ -105,17 +105,18 @@ describe("the agents an engine knows and the ones it offers", () => {
     }
     expect(installLine("opencode", "aix")).toBeUndefined();
     expect(installedBy("opencode")).toBe("person");
-    // Kiro's: its own sign-in, and its maker's own line for each system, which the person runs.
+    // Kiro's: its own sign-in, and its maker's own line for each system.
     expect(signInCommand("kiro")).toBe("kiro-cli login");
     expect(SIGN_INS.kiro).toEqual({ program: "kiro-cli", args: ["login"], homeVariable: null });
     for (const platform of ["darwin", "linux"] as const) {
-      expect(installLine("kiro", platform)).toBe("curl -fsSL https://cli.kiro.dev/install | bash");
+      expect(installLine("kiro", platform)).toBe(
+        "curl -fsSL https://cli.kiro.dev/install | bash -s -- --version 3.14.0",
+      );
     }
     expect(installLine("kiro", "win32")).toBe("irm 'https://cli.kiro.dev/install.ps1' | iex");
     expect(installLine("kiro", "aix")).toBeUndefined();
-    expect(installedBy("kiro")).toBe("person");
-    expect(installedBy("claude")).toBe("engine");
-    expect(installedBy("codex")).toBe("engine");
+    for (const agent of ["claude", "codex", "kiro", "copilot"] as const)
+      expect(installedBy(agent)).toBe("engine");
   });
 
   it("says which kinds need a chosen model: OpenCode, Kiro and GitHub Copilot", () => {

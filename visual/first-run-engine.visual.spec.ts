@@ -21,8 +21,8 @@ const COMMANDS = {
   claude: "curl -fsSL https://claude.ai/install.sh | bash",
   codex: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
   opencode: "npm install -g opencode-ai@1",
-  kiro: "curl -fsSL https://cli.kiro.dev/install | bash",
-  copilot: "npm install -g @github/copilot@1",
+  kiro: "curl -fsSL https://cli.kiro.dev/install | bash -s -- --version 3.14.0",
+  copilot: "curl -fsSL https://gh.io/copilot-install | VERSION=v1.0.129 bash",
 };
 
 const row = (
@@ -403,6 +403,35 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(codex).toContainText("Try again in a few minutes.");
       await expect(codex.getByRole("button")).toHaveText(["Try again"]);
       await picture(page, "install-busy", size.name);
+    });
+
+    test("under More agents, Kiro and GitHub Copilot install with Set up, and then show their sign-in", async ({
+      page,
+    }) => {
+      const byHand = { canSignIn: false } as const;
+      const rows = (kiro: EngineAgent) => [
+        row("claude", "ready"),
+        row("codex", "not-found"),
+        row("opencode", "not-found", { ...byHand, canInstall: false }),
+        kiro,
+        row("copilot", "not-found", byHand),
+      ];
+      const shown = await firstRun(page, rows(row("kiro", "not-found", byHand)));
+      await shown.getByRole("button", { name: "More agents" }).click();
+      const [openCode, kiro, copilot] = ["opencode", "kiro", "copilot"].map((agent) =>
+        agentRow(page, agent),
+      );
+      await expect(openCode!.locator("code")).toHaveText(COMMANDS.opencode);
+      await expect(copilot!.getByRole("button")).toHaveText(["Set up"]);
+      await kiro!.getByRole("button", { name: "Set up" }).click();
+      await agents(page, rows(row("kiro", "not-found", { ...byHand, installing: true })));
+      await expect(kiro!).toContainText("Installing Kiro…");
+      await picture(page, "more-agents-installing", size.name);
+      const signIn = { ...byHand, signInCommand: "kiro-cli login" };
+      await agents(page, rows(row("kiro", "not-signed-in", signIn)));
+      await expect(kiro!).toContainText("Not signed in yet.");
+      await expect(kiro!.locator("code")).toHaveText("kiro-cli login");
+      expect(await calls(page)).toEqual([{ type: "installAgent", agent: "kiro" }]);
     });
 
     test("where the engine can't install, Other ways has the maker's command", async ({ page }) => {

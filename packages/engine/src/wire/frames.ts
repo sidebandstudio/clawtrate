@@ -422,7 +422,7 @@ export type ServiceLinking =
       laterIgnored: boolean;
     } & ServiceLinkPlace)
   | { step: "linking"; service: ChatService; botId: string }
-  /** `appId`: the app's own id at Slack, when the person signed in there for this link. */
+  /** `appId`: the app's own id at the service, when the person signed in there for this link. */
   | { step: "linked"; service: ChatService; linkId: string; appId?: string }
   | { step: "ended"; service: ChatService; why: "cancelled" | "expired" | "admin" | "refused" };
 
@@ -4172,6 +4172,9 @@ export const lanPortTaken = (port: number): string =>
 
 /** Why no code for the local network is made while the engine doesn't listen there; told as above. */
 export const LAN_NO_ADDRESS = "This computer has no address on the local network now.";
+
+/** Why no phone's code is made while neither Tailscale nor the local network has an address; told as above. */
+export const NO_PHONE_HOST = "No phone can reach this computer yet.";
 
 /**
  * The engine on the local network. `on` as a person last set it, kept across restarts; `listening`

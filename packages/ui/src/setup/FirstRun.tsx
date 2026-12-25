@@ -843,6 +843,9 @@ export function FirstRun({
   if (lookedAt.length > 0) setHere(hereNow);
   const folded = foldedAgents(given, hereNow);
   const none = given.length > 0 && given.every((each) => hereNow[each.agent] === false);
+  // Once none was there, the lead stays until one is ready: it doesn't change as one is installed.
+  const [settingUp, setSettingUp] = useState(false);
+  if (none && !settingUp) setSettingUp(true);
   const [more, setMore] = useState(false);
   /** While the folded rows go, after More agents closed. */
   const [closing, setClosing] = useState(false);
@@ -957,7 +960,9 @@ export function FirstRun({
   // The rows listed, and those folded under More agents.
   const listed = agents.filter((each) => !folded.includes(each.agent));
   const tucked = agents.filter((each) => folded.includes(each.agent));
-  const bothAtOnce = listed.filter((each) => each.state === "not-found" && each.canInstall);
+  const bothAtOnce = listed.filter(
+    (each) => each.state === "not-found" && each.canInstall && !BY_HAND.includes(each.agent),
+  );
   const setUpBoth = () => {
     setQueue(bothAtOnce.map((each) => each.agent));
     for (const each of bothAtOnce) install(each.agent);
@@ -969,6 +974,8 @@ export function FirstRun({
   const ready = agents.some(
     (each) => each.state === "ready" || (BY_HAND.includes(each.agent) && each.state === "unknown"),
   );
+  // One is ready: a look at the others later says nothing of setting one up.
+  if (ready && settingUp) setSettingUp(false);
   /** The one white button before one is Ready: the open row's step, else the first row's. */
   const lead = ready
     ? null
@@ -1144,7 +1151,7 @@ export function FirstRun({
             n={2}
             at="later"
             title={W.signIn}
-            line={installing ? W.signInLater(facts.account) : undefined}
+            line={installing && row.canSignIn ? W.signInLater(facts.account) : undefined}
           />
         </>
       );
@@ -1294,7 +1301,9 @@ export function FirstRun({
   /** A row; `fold` marks one under More agents, coming in or going. */
   const rowOf = (row: EngineAgent, fold?: Fold) => {
     const { agent, state } = row;
-    if (BY_HAND.includes(agent)) return byHandRow(row, fold);
+    // One the engine can install is set up like any other until it is there.
+    if (BY_HAND.includes(agent) && !(state === "not-found" && row.canInstall))
+      return byHandRow(row, fold);
     const facts = AGENT_FACTS[agent];
     const mine = done[agent] ?? {};
     // A row with nothing under way and nothing to say shows its Set up again.
@@ -1388,7 +1397,11 @@ export function FirstRun({
             )}
           </>
         ) : (
-          <Welcome title={W.welcome} lead={none ? W.leadNone : W.lead} gateway={gateway} />
+          <Welcome
+            title={W.welcome}
+            lead={none || (settingUp && !ready) ? W.leadNone : W.lead}
+            gateway={gateway}
+          />
         )}
         <div className="fr-part">
           <h3>{W.part}</h3>

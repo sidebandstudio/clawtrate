@@ -3,9 +3,11 @@
 // `.github/workflows/engine-proofs.yml` runs it on macOS and Linux:
 //
 // 1. `serve`, `status`, `pair`, a device paired with the code, `sharing off`, `serve` stopped.
-// 2. On macOS, each agent's program installed by the engine's own install; on Linux, the row's
-//    command and the install's plain refusal.
-// 3. Each agent's own sign-in started and stopped, where its program is there.
+// 2. On Linux, the lock tool and what it answers; two engines asked for the same install at once;
+//    an installer that fails, tried again; and the service's engine started again in the middle of
+//    each install.
+//    Then each agent's program installed by the engine's own install.
+// 3. Each sign-in the engine starts itself started and stopped, where its program is there.
 // 4. `service install`, `status`, `pair`, the engine ended by its pid and started again by the
 //    system, and `service uninstall`.
 //
@@ -15,6 +17,7 @@ import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto";
 import {
   accessSync,
+  chmodSync,
   constants,
   existsSync,
   lstatSync,
@@ -36,26 +39,87 @@ import {
   type EngineSocket,
 } from "../../engine-client/src/index.ts";
 import {
+  BASH,
   httpsGet,
+  INSTALL_LOCKS,
   INSTALLER_MAX_BYTES,
   INSTALLERS,
   installLockFile,
   installPath,
-  LOCKF,
+  LOCK_BUSY,
   startRecord,
   type InstallerGet,
+  type InstallLock,
 } from "../src/agents/install.ts";
-import { installLine } from "../src/agents/installers.ts";
+import { COPILOT_VERSION, installLine, KIRO_VERSION } from "../src/agents/installers.ts";
 import { setUpStarter, STOP_GRACE_MS } from "../src/agents/setup.ts";
 import { PIN_PATTERN } from "../src/lan/key.ts";
 import { realEngineOptions } from "../src/real.ts";
 import { SERVICE_LABEL, SERVICE_LOG, SYSTEMD_UNIT } from "../src/service.ts";
 import { startEngine, type Engine } from "../src/start.ts";
-import { ENGINE_PROTOCOL, type ShellAgent } from "../src/wire/frames.ts";
+import {
+  ENGINE_PROTOCOL,
+  isOffered,
+  offerUnreleased,
+  type KnownAgent,
+  type ShellAgent,
+} from "../src/wire/frames.ts";
 
-/** The agents whose installer the engine runs, the ones this proof installs. */
-const AGENTS = ["codex", "claude"] as const;
-type BotAgent = (typeof AGENTS)[number];
+/** What this proof knows of one agent whose installer the engine runs; each path is from the home. */
+interface Proven {
+  /** Its program, where its installer puts it. */
+  readonly program: string;
+  /** The one version the engine installs, where it names one. */
+  readonly version?: string;
+  /** What else its installer makes. */
+  readonly makes: readonly string[];
+  /** Its program's own home, which the program writes whenever it runs, as a look runs it. */
+  readonly home: readonly string[];
+  /** What it writes as it installs though its maker's pages don't list it: allowed, and named on a line. */
+  readonly unlisted: readonly string[];
+  /** Whether the engine starts its sign-in, so that this proof starts and stops it. */
+  readonly signIn: boolean;
+}
+
+/** The agents this proof installs, in this order. */
+const AGENTS = {
+  codex: {
+    program: ".local/bin/codex",
+    makes: [".local/bin/codex-code-mode-host"],
+    home: [".codex"],
+    unlisted: [],
+    signIn: true,
+  },
+  claude: {
+    program: ".local/bin/claude",
+    makes: [".local/share/claude"],
+    home: [".claude", ".claude.json"],
+    unlisted: [".cache/claude", ".local/state/claude"],
+    signIn: true,
+  },
+  kiro: {
+    program: ".local/bin/kiro-cli",
+    version: KIRO_VERSION,
+    makes: [".local/bin/kiro-cli-chat", ".local/bin/kiro-cli-term"],
+    home: [".kiro", "Library/Application Support/kiro-cli", ".local/share/kiro-cli"],
+    unlisted: [],
+    signIn: false,
+  },
+  copilot: {
+    program: ".local/bin/copilot",
+    version: COPILOT_VERSION.replace(/^v/, ""),
+    makes: [],
+    home: [".copilot", "Library/Caches/copilot", ".cache/copilot"],
+    // Its program's own marks for this computer.
+    unlisted: [".cache/Microsoft/DeveloperTools/deviceid", ".local/state/gh/device-id"],
+    signIn: false,
+  },
+} as const satisfies Partial<Record<KnownAgent, Proven>>;
+type BotAgent = keyof typeof AGENTS;
+const KINDS = Object.keys(AGENTS) as BotAgent[];
+const proven = (agent: BotAgent): Proven => AGENTS[agent];
+/** Those a released engine offers, as the service runs one; read before the rest are offered here. */
+const RELEASED = KINDS.filter(isOffered);
 
 const { platform } = process;
 const ROOT = join(import.meta.dirname, "..", "..", "..");
@@ -111,9 +175,14 @@ interface Ran {
 }
 
 /** Runs a program with its output read, ended by its own handle past `ms`. */
-function run(command: string, args: readonly string[], ms = 60_000): Promise<Ran> {
+function run(
+  command: string,
+  args: readonly string[],
+  ms = 60_000,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<Ran> {
   return new Promise((resolve) => {
-    const child = spawn(command, [...args], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, [...args], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
     if (child.pid !== undefined) ours.add(child.pid);
     const out: Buffer[] = [];
     const err: Buffer[] = [];
@@ -252,6 +321,8 @@ const keeping = (started: Started[]): typeof spawn =>
   }) as unknown as typeof spawn;
 
 interface Owner {
+  /** What the engine welcomed it with. */
+  welcome: Record<string, unknown>;
   /** Every frame's text the engine sent: its events as a client hears them. */
   texts: string[];
   /** Every list of agents a shell carried, in order. */
@@ -265,7 +336,11 @@ interface Owner {
   close(): void;
 }
 
-async function owner(port: number, secret: string): Promise<Owner> {
+/** A connection to the engine: its owner's, by its secret, or a device's, by its session or a code. */
+async function owner(
+  port: number,
+  hello: { credential: string } | { pair: { code: string; name: string } },
+): Promise<Owner> {
   const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
   const texts: string[] = [];
   const shells: ShellAgent[][] = [];
@@ -282,11 +357,20 @@ async function owner(port: number, secret: string): Promise<Owner> {
     if (frame.t === "answer") answers.get(String(frame.id))?.(frame);
   });
   await new Promise((resolve, reject) => socket.once("open", resolve).once("error", reject));
-  socket.send(JSON.stringify({ t: "hello", protocol: ENGINE_PROTOCOL, credential: secret }));
-  hold((await welcomed).t === "welcome", "the engine refused its owner");
+  socket.send(JSON.stringify({ t: "hello", protocol: ENGINE_PROTOCOL, ...hello }));
+  const greeted = await welcomed;
+  hold(greeted.t === "welcome", "the engine refused its owner or a device of its own");
+  // The agents it reads, said before the shell as the app does: unsaid, only two are sent to it.
+  socket.send(
+    JSON.stringify({
+      ...{ t: "call", id: "reads", kind: "connection.understands" },
+      payload: { agents: KINDS },
+    }),
+  );
   socket.send(JSON.stringify({ t: "follow", stream: "shell" }));
   let next = 0;
   return {
+    welcome: greeted,
     texts,
     shells,
     row: (agent) => shells.at(-1)?.find((each) => each.agent === agent),
@@ -336,25 +420,37 @@ interface Running {
   started: Started[];
 }
 
-/** The engine with the real options and the set-up the desktop's launch passes, and its owner. */
-async function startAsTheApp(home: string, started: Started[]): Promise<Running> {
-  const secret = randomBytes(32).toString("base64url");
-  const engine = await startEngine({
-    home,
-    ownerSecret: secret,
-    ...realEngineOptions(process.env),
-    setUp: { home: homedir(), start: setUpStarter(keeping(started)), fetch: keptGet },
-  });
-  const reached = await owner(engine.port, secret);
-  // The first follow looks at each agent; the shell shows `looking` until it ends.
-  await until("the first look at each agent", 60_000, () =>
-    AGENTS.every((agent) => {
+/** Once a shell shows how each of these agents' programs is. */
+const looked = (reached: Owner, agents: readonly BotAgent[] = KINDS): Promise<true> =>
+  until("the first look at each agent", 60_000, () =>
+    agents.every((agent) => {
       const state = reached.row(agent)?.state;
       return state !== undefined && state !== "looking";
     })
       ? true
       : undefined,
   );
+
+/**
+ * The engine with the real options and the set-up the desktop's launch passes, and its owner.
+ * `person`: the home folder of whom it installs for. `fetch`: what gives it each installer.
+ */
+async function startAsTheApp(
+  home: string,
+  started: Started[],
+  person = homedir(),
+  fetch: InstallerGet = keptGet,
+): Promise<Running> {
+  const secret = randomBytes(32).toString("base64url");
+  const engine = await startEngine({
+    home,
+    ownerSecret: secret,
+    ...realEngineOptions({ ...process.env, HOME: person }),
+    setUp: { home: person, start: setUpStarter(keeping(started)), fetch },
+  });
+  const reached = await owner(engine.port, { credential: secret });
+  // The first follow looks at each agent; the shell shows `looking` until it ends.
+  await looked(reached);
   return { engine, owner: reached, started };
 }
 
@@ -366,34 +462,16 @@ async function stop({ engine, owner: reached }: Running): Promise<void> {
 // ---------------------------------------------------------------------------------------------
 // 2. Installing an agent's program.
 
-/**
- * The folders named for an agent's program that it writes as it installs, though its maker's
- * pages do not list them: allowed, and named on a line of their own.
- */
-const UNLISTED: Readonly<Record<BotAgent, readonly string[]>> = {
-  claude: [".cache/claude", ".local/state/claude"],
-  codex: [],
-};
-
-/** The paths under the person's home each installer documents as its own, and the shared lock's. */
+/** The paths under the person's home that are an installer's and its program's own, and the shared lock's. */
 function documented(agent: BotAgent, home: string): string[] {
-  const own =
-    agent === "claude"
-      ? [".local/bin/claude", ".local/share/claude", ".claude", ".claude.json"]
-      : [".local/bin/codex", ".local/bin/codex-code-mode-host", ".codex"];
-  const lock = installLockFile(home, INSTALLERS[agent]!);
+  const { program, makes, home: own } = proven(agent);
+  const lock = installLockFile(INSTALL_LOCKS[platform]!, home, INSTALLERS[agent]!);
   return [
-    ...own.map((path) => join(home, path)),
+    ...[program, ...makes, ...own].map((path) => join(home, path)),
     lock,
     join(dirname(lock), INSTALLERS[agent]!.starts),
   ];
 }
-
-/** Each program's own home, which its program writes whenever it runs, as a look runs it. */
-const OWN_HOME: Readonly<Record<BotAgent, readonly string[]>> = {
-  claude: [".claude", ".claude.json"],
-  codex: [".codex"],
-};
 
 /** The shell profiles an installer could add its folder to `PATH` in: none may change. */
 const PROFILES = [".profile", ".bash_profile", ".bashrc", ".zprofile", ".zshrc", ".zshenv"];
@@ -424,9 +502,13 @@ const maybeSystem = (home: string, path: string): boolean => {
   return (
     parts[0] === "Library" &&
     parts[1] !== "LaunchAgents" &&
-    !parts.some((part) => /claude|codex|anthropic|openai/i.test(part))
+    !parts.some((part) => /claude|codex|anthropic|openai|kiro|copilot/i.test(part))
   );
 };
+
+/** What is in macOS's Applications folder: no installer here may put an app there or take one away. */
+const applications = (): string =>
+  platform === "darwin" ? readdirSync("/Applications").toSorted().join(", ") : "";
 
 /** `paths` counted by their first three folders under `home`. */
 function grouped(home: string, paths: readonly string[]): string {
@@ -522,36 +604,301 @@ function keptVersion(home: string, agent: BotAgent): string | undefined {
   }
 }
 
+/**
+ * Linux's lock as an install takes it, in a folder of this proof's own, with `sleep` for an
+ * installer: taken once, refused with `LOCK_BUSY` while held, and held until its installer has
+ * ended, also when `flock` itself was ended first. Then each answer `INSTALL_LOCKS` counts on.
+ */
+async function locking({ tool, flags, unsure, neverStarted }: InstallLock): Promise<void> {
+  const lock = join(newFolder("lock"), "install.lock");
+  const take = () => run(tool, [...flags, lock, BASH, "-c", "exit 0"]);
+  hold((await take()).code === 0, "a free lock could not be taken");
+  const holder = spawn(tool, [...flags, lock, BASH, "-c", "sleep 6; exit 0"], { stdio: "ignore" });
+  const ended = new Promise((resolve) => holder.once("exit", resolve));
+  await until("the lock's being held", 4_000, async () =>
+    (await take()).code === LOCK_BUSY ? true : undefined,
+  );
+  holder.kill("SIGKILL");
+  await ended;
+  const after = (await take()).code;
+  hold(after === LOCK_BUSY, `with flock ended and its installer running, the lock gave ${after}`);
+  await until("the lock's release at its installer's end", 15_000, async () =>
+    (await take()).code === 0 ? true : undefined,
+  );
+  proved(
+    `${tool} ${flags.join(" ")} refuses a held lock with ${LOCK_BUSY}, and holds it until its installer has ended, also with flock itself ended first`,
+  );
+
+  const answers = async (what: string, wanted: number, started: boolean, args: string[]) => {
+    const { code } = await run(tool, [...flags, ...args]);
+    hold(code === wanted, `${tool} answered ${code} for ${what}`);
+    hold(
+      !unsure.includes(wanted) && neverStarted.includes(wanted) === !started,
+      `the engine takes ${wanted}, ${tool}'s answer for ${what}, for something else`,
+    );
+    proved(`${tool} answers ${wanted} for ${what}`);
+  };
+  for (const [signal, number] of [
+    ["TERM", 15],
+    ["KILL", 9],
+  ] as const)
+    await answers(`a script ended by SIG${signal}`, 128 + number, true, [
+      lock,
+      BASH,
+      "-c",
+      `kill -${signal} $$`,
+    ]);
+  const closed = newFolder("closed");
+  chmodSync(closed, 0o000);
+  await answers("a lock file in a folder it may not read", 66, false, [
+    join(closed, "install.lock"),
+    BASH,
+    "-c",
+    "exit 0",
+  ]);
+  await answers("a lock file in a folder that isn't there", 66, false, [
+    join(newFolder("missing"), "none", "install.lock"),
+    BASH,
+    "-c",
+    "exit 0",
+  ]);
+  await answers("a bash that isn't there", 69, false, [
+    lock,
+    join(newFolder("no-bash"), "bash"),
+    "-c",
+    "exit 0",
+  ]);
+}
+
+/** An answer to `agent.install`: its result, or why it failed. */
+const installAnswer = (answer: Record<string, unknown>): string => {
+  const value = answer.value as { result?: string; reason?: string } | undefined;
+  return value?.result === "failed" ? String(value.reason) : String(value?.result ?? answer.reason);
+};
+
+/**
+ * What `agent`'s program in the home of `person` prints first for its version, which is the fixed
+ * one where the engine names one; undefined when it doesn't run.
+ */
+async function programRuns(person: string, agent: BotAgent): Promise<string | undefined> {
+  const { program, version } = proven(agent);
+  const ran = await run(join(person, program), ["--version"], 60_000, {
+    ...process.env,
+    HOME: person,
+  });
+  if (ran.code !== 0) return undefined;
+  const says = firstLine(ran.stdout);
+  hold(
+    version === undefined || /\d+\.\d+\.\d+/.exec(says)?.[0] === version,
+    `the installed ${agent} says ${says}, and the engine installs ${version}`,
+  );
+  return says;
+}
+
+/** Two engines, each with its own home, asked at the same moment to install for the same person. */
+async function installingTwice(): Promise<void> {
+  const person = realpathSync(newFolder("person"));
+  const both = await Promise.all(
+    ["one", "two"].map((name) => startAsTheApp(join(newFolder(name), "home"), [], person)),
+  );
+  for (const agent of KINDS) {
+    const answers = await Promise.all(
+      both.map(({ owner: reached }) => reached.call("agent.install", { agent }, INSTALL_WAIT_MS)),
+    );
+    const said = answers.map(installAnswer);
+    hold(
+      said.toSorted().join(" ") === "busy installed",
+      `two engines asked at once to install ${agent} answered ${said.join(" and ")}`,
+    );
+    const version = await programRuns(person, agent);
+    hold(version !== undefined, `${agent}, installed by one of two engines, does not run`);
+    proved(
+      `two engines asked at once to install ${agent} for one person: one installs it (${version}), the other says busy`,
+    );
+  }
+  for (const each of both) await stop(each);
+}
+
+/**
+ * An installer that ends with an error, a made-up one, and the maker's own on the second press: the
+ * first leaves no start on record, so the second starts at once and installs.
+ */
+async function triedAgain(lockTool: InstallLock): Promise<void> {
+  const person = realpathSync(newFolder("person"));
+  const home = join(newFolder("again"), "home");
+  let fails = true;
+  const running = await startAsTheApp(home, [], person, async (url, signal) => {
+    if (!fails) return keptGet(url, signal);
+    const body = (async function* () {
+      yield Buffer.from("#!/bin/bash\nexit 1\n");
+    })();
+    return { status: 200, location: null, body, close: () => {} };
+  });
+  for (const agent of KINDS) {
+    const spec = INSTALLERS[agent]!;
+    const records = startRecord(dirname(installLockFile(lockTool, person, spec)), spec.starts);
+    const before = running.started.length;
+    const press = async () =>
+      installAnswer(await running.owner.call("agent.install", { agent }, INSTALL_WAIT_MS));
+    fails = true;
+    const first = await press();
+    hold(first === "installer-failed", `an installer that ended with an error answered ${first}`);
+    const left = records.names().length;
+    hold(left === 0, `the ${agent} install that failed left ${left} starts on record`);
+    fails = false;
+    const second = await press();
+    const version = await programRuns(person, agent);
+    hold(
+      second === "installed" && version !== undefined && running.started.length === before + 2,
+      `the second press for ${agent} answered ${second} after ${running.started.length - before} starts`,
+    );
+    proved(
+      `an installer of ${agent} that ends with an error leaves no start on record, and a second press starts it again: ${second} (${version})`,
+    );
+  }
+  await stop(running);
+}
+
+/** How long after an installer began each restart comes: the later ones find more of it in place. */
+const RESTARTS_MS = [200, 1_500, 4_000];
+
+/**
+ * The service's engine started again in the middle of each install, more than once, asked by a
+ * device: each installer ends with its engine, what it left never counts as installed unless the
+ * program runs, and the next press goes on at once.
+ */
+async function restartedMidway(lockTool: InstallLock): Promise<void> {
+  const manager = await run("systemctl", ["--user", "show-environment"]);
+  if (manager.code !== 0) {
+    said("no user service manager answers here, so a restart during an install is not proven");
+    return;
+  }
+  const person = realpathSync(newFolder("person"));
+  const home = join(newFolder("restarted"), "home");
+  // The person's home is made up, the unit's folder the one the user manager reads.
+  const env = {
+    ...process.env,
+    HOME: person,
+    XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"),
+  };
+  const engineFor = (...args: string[]) =>
+    run(process.execPath, [BIN, ...args, "--home", home], 60_000, env);
+  const made = await engineFor("service", "install");
+  hold(made.code === 0, `service install failed: ${firstLine(made.stderr)}`);
+  const portNow = async (): Promise<number> =>
+    Number(
+      /listens on 127\.0\.0\.1:(\d+)\./.exec(await serviceRunning(home, START_MS + 10_000))?.[1],
+    );
+  const { code } = JSON.parse((await engineFor("pair", "--here", "--json")).stdout) as {
+    code: string;
+  };
+  let device = await owner(await portNow(), { pair: { code, name: "Proof runner" } });
+  const credential = (device.welcome.device as { token: string }).token;
+  await looked(device, RELEASED);
+
+  for (const agent of KINDS) {
+    if (!RELEASED.includes(agent)) {
+      said(`the service runs a released engine, which doesn't offer ${agent}: not proven for it`);
+      continue;
+    }
+    const spec = INSTALLERS[agent]!;
+    const lock = installLockFile(lockTool, person, spec);
+    const records = startRecord(dirname(lock), spec.starts);
+    for (const after of RESTARTS_MS) {
+      const press: { answer?: string } = {};
+      // Its answer is lost with the engine: the race it is in ends with this run.
+      device.call("agent.install", { agent }, INSTALL_WAIT_MS).then(
+        (answer) => (press.answer = installAnswer(answer)),
+        () => {},
+      );
+      await until(`the ${agent} installer's start`, 90_000, () =>
+        device.row(agent)?.installing || press.answer !== undefined ? true : undefined,
+      );
+      if (press.answer === undefined) await sleep(after);
+      if (press.answer !== undefined) {
+        hold(press.answer === "installed", `agent.install ${agent} answered ${press.answer}`);
+        said(`the ${agent} installer ended before a restart ${after} ms after its start`);
+        break;
+      }
+      const own = readdirSync(join(home, "installs"), { recursive: true });
+      said(`in the ${agent} installer's own folder right before that: ${own.join(", ")}`);
+      device.close();
+      // Past the unit's own limit on how often it starts: these are the proof's restarts.
+      await run("systemctl", ["--user", "reset-failed", SYSTEMD_UNIT]);
+      const again = await run("systemctl", ["--user", "restart", SYSTEMD_UNIT]);
+      hold(again.code === 0, `the service did not restart: ${firstLine(again.stderr)}`);
+      const { found } = changedSince(person, 0, []);
+      said(
+        `left by the ${agent} installer, ended ${after} ms after its start: ${grouped(person, found) || "nothing"}`,
+      );
+
+      device = await owner(await portNow(), { credential });
+      await looked(device, RELEASED);
+      // The engine tries the lock itself as it starts, so this try comes only after that.
+      await until(`the end of the ${agent} installer's script`, 20_000, () =>
+        readdirSync(join(home, "installs")).length === 0 ? true : undefined,
+      );
+      proved(`the engine that started took away the script of the ended ${agent} installer`);
+      const free = await run(lockTool.tool, [...lockTool.flags, lock, "/usr/bin/true"]);
+      hold(free.code === 0, `after the restart the ${agent} lock is still held: ${free.code}`);
+      const state = device.row(agent)?.state;
+      // A look that finds the program clears the start.
+      const onRecord = records.names().length;
+      hold(
+        onRecord === (state === "not-found" ? 1 : 0),
+        `the look says ${state} of ${agent}, and ${onRecord} of its starts are on record`,
+      );
+      const version = await programRuns(person, agent);
+      hold(
+        state === "not-found" ? version === undefined : version !== undefined,
+        `after a restart ${after} ms into its install, the look says ${state} of ${agent}, whose program ${version === undefined ? "does not run" : `says ${version}`}`,
+      );
+      proved(
+        `the engine started again ${after} ms into the install of ${agent}: the installer ended with it, and the look says ${state}${version === undefined ? "" : `, its program running (${version})`}`,
+      );
+      if (state !== "not-found") break;
+    }
+    const wasThere = device.row(agent)?.state !== "not-found";
+    const pressed = installAnswer(await device.call("agent.install", { agent }, INSTALL_WAIT_MS));
+    const version = await programRuns(person, agent);
+    hold(
+      pressed === (wasThere ? "already" : "installed") && version !== undefined,
+      `the press after the restarts answered ${pressed} for ${agent}, whose program ${version === undefined ? "does not run" : "runs"}`,
+    );
+    hold(records.names().length === 0, `the ${agent} install left its start on record`);
+    proved(`the next press for ${agent} answers ${pressed}, and its program runs (${version})`);
+  }
+  device.close();
+  const removed = await engineFor("service", "uninstall");
+  hold(removed.code === 0, `service uninstall failed: ${firstLine(removed.stderr)}`);
+}
+
 async function installing(home: string): Promise<void> {
   const person = homedir();
+  for (const name of ["GITHUB_TOKEN", "GH_TOKEN", "COPILOT_GITHUB_TOKEN"])
+    hold(process.env[name] === undefined, `${name} is set, and no account may be here`);
   const running = await startAsTheApp(home, []);
   const { owner: reached, started } = running;
-  for (const agent of AGENTS) {
+  for (const agent of KINDS) {
     hold(reached.row(agent)?.state === "not-found", `before any install, the look found ${agent}`);
   }
-  proved(`before: the look finds no program for ${AGENTS.join(" or ")}`);
+  proved(`before: the look finds no program for ${KINDS.join(" or ")}`);
 
+  const lockTool = INSTALL_LOCKS[platform]!;
+  for (const agent of KINDS) {
+    const row = reached.row(agent)!;
+    hold(row.canInstall, `the ${agent} row offers no install`);
+    hold(
+      row.installCommand === installLine(agent, platform),
+      `the ${agent} row shows ${JSON.stringify(row.installCommand)}`,
+    );
+    hold(row.canSignIn === proven(agent).signIn, `the ${agent} row's canSignIn: ${row.canSignIn}`);
+  }
   if (platform === "linux") {
-    for (const agent of AGENTS) {
-      const row = reached.row(agent)!;
-      hold(row.canInstall === false, `the ${agent} row offers an install on Linux`);
-      hold(
-        row.installCommand === installLine(agent, "linux"),
-        `the ${agent} row shows ${JSON.stringify(row.installCommand)}`,
-      );
-      const answer = await reached.call("agent.install", { agent }, 30_000);
-      const value = answer.value as { result?: string; reason?: string } | undefined;
-      hold(
-        answer.ok === true && value?.result === "failed" && value.reason === "not-supported",
-        `agent.install ${agent} on Linux answered ${JSON.stringify(answer)}`,
-      );
-      hold(started.length === 0, "an install on Linux started a program");
-      proved(
-        `Linux: the ${agent} row shows "${row.installCommand}", and agent.install answers not-supported, starting nothing`,
-      );
-    }
-    await stop(running);
-    return;
+    await locking(lockTool);
+    await installingTwice();
+    await triedAgain(lockTool);
+    await restartedMidway(lockTool);
   }
 
   // The checkout, the runner's tools, the runner itself and this job's temporary folder (which holds
@@ -563,13 +910,15 @@ async function installing(home: string): Promise<void> {
     join(person, "actions-runner"),
     home,
   ].filter((each): each is string => each !== undefined && each !== "");
-  for (const agent of AGENTS) {
+  for (const agent of KINDS) {
     const spec = INSTALLERS[agent]!;
-    const lock = installLockFile(person, spec);
+    const lock = installLockFile(lockTool, person, spec);
+    const taking = [...lockTool.flags, lock];
     const since = Date.now() - 1_000;
     const before = started.length;
     const profilesBefore = profiles(person);
     const pathBefore = writablePath(person, skip);
+    const appsBefore = applications();
     hops.length = 0;
     fetched.bytes = 0;
     const answer = await reached.call("agent.install", { agent }, INSTALL_WAIT_MS);
@@ -589,16 +938,49 @@ async function installing(home: string): Promise<void> {
     });
     hold(row.state === "not-signed-in", `after the install, the ${agent} row is ${row.state}`);
     const launches = started.slice(before);
+    const launch = launches[0];
+    const script = launch?.args[taking.length + 1];
+    const own = spec.args ?? [];
+    const launched = [...taking, BASH, script, ...own];
     hold(
       launches.length === 1 &&
-        launches[0]!.command === LOCKF &&
-        launches[0]!.args.slice(0, 5).join(" ") === `-k -s -t 0 ${lock}` &&
-        launches[0]!.env?.PATH === installPath(person),
+        launch!.command === lockTool.tool &&
+        JSON.stringify(launch!.args) === JSON.stringify(launched),
       `the install of ${agent} started ${JSON.stringify(launches.map((each) => [each.command, ...each.args]))}`,
     );
-    proved(
-      `agent.install ${agent}: installed by ${launches[0]!.command} ${launches[0]!.args.slice(0, 5).join(" ")} /bin/bash <its script>, with PATH=${launches[0]!.env?.PATH}; the row showed installing, and its look now finds the program, not signed in`,
+    // The language is the runner's; every other variable is one the engine names.
+    const { LANG: _, ...given } = launch!.env ?? {};
+    const wanted: Record<string, string> = {
+      HOME: person,
+      PATH: installPath(person),
+      ...spec.env,
+    };
+    const names = Object.keys({ ...given, ...wanted });
+    hold(
+      names.every((name) => given[name] === wanted[name]),
+      `the install of ${agent} was given other variables: ${names.filter((name) => given[name] !== wanted[name]).join(", ")}`,
     );
+    const terminal = await run(BASH, ["-c", ": < /dev/tty"]);
+    hold(
+      JSON.stringify(launch!.stdio) === JSON.stringify(["ignore", "ignore", "ignore"]) &&
+        terminal.code !== 0,
+      `the installer of ${agent} had a terminal, or a stream of the engine's`,
+    );
+    const version = await programRuns(person, agent);
+    hold(version !== undefined, `the installed ${agent} does not run`);
+    proved(
+      `agent.install ${agent}: installed by ${[launch!.command, ...taking, BASH, "<its script>", ...own].join(" ")}, with ${Object.entries(
+        wanted,
+      )
+        .map(([name, value]) => `${name}=${value}`)
+        .join(
+          " ",
+        )} and no terminal; the row showed installing, its look now finds the program, not signed in, and the program runs (${version})`,
+    );
+    const apps = applications();
+    hold(apps === appsBefore, `the install of ${agent} changed Applications, now ${apps}`);
+    if (platform === "darwin")
+      proved(`the install of ${agent} put no app in Applications and took none away`);
     said(
       `the ${agent} installer is ${fetched.bytes} bytes; the engine takes up to ${INSTALLER_MAX_BYTES}`,
     );
@@ -611,11 +993,13 @@ async function installing(home: string): Promise<void> {
     );
     proved(`the install of ${agent} made or changed none of ~/${PROFILES.join(", ~/")}`);
 
-    // An agent installed before is looked at meanwhile, and its program writes its own home.
-    const earlier = AGENTS.slice(0, AGENTS.indexOf(agent)).flatMap((each) =>
-      OWN_HOME[each].map((path) => join(person, path)),
-    );
-    const allowed = [...documented(agent, person), ...earlier];
+    const allowed = documented(agent, person);
+    // An agent installed before is looked at meanwhile, and its program may still write its own files.
+    const others = KINDS.slice(0, KINDS.indexOf(agent)).map((each) => {
+      const { program, makes, home: own, unlisted } = proven(each);
+      const paths = [program, ...makes, ...own, ...unlisted].map((path) => join(person, path));
+      return { agent: each, paths };
+    });
     const { found: changed, unread } = changedSince(person, since, skip);
     hold(
       unread.length === 0,
@@ -647,10 +1031,24 @@ async function installing(home: string): Promise<void> {
         `${meanwhile.length} paths in ~/Library outside LaunchAgents, named for neither agent, changed meanwhile, not counted as the installer's: ${grouped(person, meanwhile)}`,
       );
     }
-    const left = changed.filter((path) => !meanwhile.includes(path));
-    const unlisted = UNLISTED[agent].map((path) => join(person, path));
+    let left = changed.filter((path) => !meanwhile.includes(path));
+    for (const other of others) {
+      const theirs = left.filter(
+        (path) =>
+          placeOf(path) === undefined &&
+          other.paths.some((each) => inside(path, each) || inside(each, path)),
+      );
+      if (theirs.length === 0) continue;
+      said(
+        `${theirs.length} paths of ${other.agent}'s own, installed before, changed meanwhile, not counted as the ${agent} installer's: ${grouped(person, theirs)}`,
+      );
+      left = left.filter((path) => !theirs.includes(path));
+    }
+    const unlisted = proven(agent).unlisted.map((path) => join(person, path));
     const named = left.filter(
-      (path) => placeOf(path) === undefined && unlisted.some((each) => inside(path, each)),
+      (path) =>
+        placeOf(path) === undefined &&
+        unlisted.some((each) => inside(path, each) || inside(each, path)),
     );
     if (named.length > 0) {
       said(
@@ -680,8 +1078,8 @@ async function installing(home: string): Promise<void> {
       `the install of ${agent} made or changed ${left.length - named.length} other files and folders in the person's home, walked whole but for ${skip.map((path) => (inside(path, person) ? `~/${relative(person, path)}` : path)).join(", ")}; all are under ${where.join(", ")}`,
     );
 
-    const free = await run(LOCKF, ["-k", "-s", "-t", "0", lock, "/usr/bin/true"]);
-    hold(free.code === 0, `the lock ${lock} is still held: lockf exited ${free.code}`);
+    const free = await run(lockTool.tool, [...taking, "/usr/bin/true"]);
+    hold(free.code === 0, `the lock ${lock} is still held: ${lockTool.tool} exited ${free.code}`);
     const records = startRecord(dirname(lock), spec.starts).names();
     hold(records.length === 0, `the install's start record is still there: ${records.length}`);
     const installs = join(home, "installs");
@@ -699,18 +1097,16 @@ async function installing(home: string): Promise<void> {
   }
   await stop(running);
 
-  for (const agent of AGENTS) {
+  for (const agent of KINDS) {
     const version = keptVersion(home, agent);
     if (version !== undefined) {
       proved(`the engine's look read ${agent}'s version and kept it: ${version}`);
       continue;
     }
-    // Codex's look is over `app-server`, which gives no version; every other look reads one.
-    hold(agent === "codex", `the engine's look kept no version for ${agent}`);
-    const own = await run(join(person, ".local", "bin", agent), ["--version"]);
-    hold(own.code === 0, `the installed ${agent} does not run: ${firstLine(own.stderr)}`);
+    // Only Claude Code's look reads one.
+    hold(agent !== "claude", `the engine's look kept no version for ${agent}`);
     said(
-      `the engine's look keeps no version for ${agent}; the installed program says ${firstLine(own.stdout)}`,
+      `the engine's look keeps no version for ${agent}; the installed program says ${await programRuns(person, agent)}`,
     );
   }
 }
@@ -722,9 +1118,13 @@ async function signingIn(home: string): Promise<void> {
   const running = await startAsTheApp(home, []);
   const { owner: reached, started } = running;
   try {
-    for (const agent of AGENTS) {
+    for (const agent of KINDS) {
       if (reached.row(agent)?.state === "not-found") {
         said(`no ${agent} program is on this runner, so no sign-in of it is started`);
+        continue;
+      }
+      if (!proven(agent).signIn) {
+        said(`the engine doesn't start ${agent}'s sign-in, so none is started here`);
         continue;
       }
       const before = started.length;
@@ -1013,6 +1413,8 @@ async function main(): Promise<void> {
     process.exitCode = 1;
     return;
   }
+  // The engines this process starts offer every agent; the program's own (`bin.ts`), the released.
+  offerUnreleased(true);
   try {
     await withNoApp();
     const home = join(newFolder("agents"), "home");

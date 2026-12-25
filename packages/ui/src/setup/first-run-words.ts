@@ -42,8 +42,8 @@ export const AGENT_FACTS: Readonly<
 };
 
 /**
- * The agents a person installs and signs in to in a terminal of their own: their row shows the
- * command to run and Check again.
+ * The agents a person signs in to in a terminal of their own, and installs there where the engine
+ * can't: their row shows the command to run and Check again.
  */
 export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro", "copilot"];
 
@@ -61,7 +61,7 @@ export const INSTALL_ENDS: Partial<Record<Failure, (name: string, where: string)
 export const FIRST_RUN_WORDS = {
   welcome: "Welcome to Clawtrate",
   lead: "Your bots run on an agent you already have, on your own plan.",
-  /** While none of the programs is on the computer. */
+  /** While none of the programs is on the computer, and until the first one set up is ready. */
   leadNone: "Your bots run on your own Claude or ChatGPT plan. Set up the one you have.",
   part: "What your bots run on",
   /** The row the agents that aren't on the computer fold under. */

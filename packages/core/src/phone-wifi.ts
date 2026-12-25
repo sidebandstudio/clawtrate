@@ -69,6 +69,9 @@ export type PhoneRemoval = { kind: "removed" } | { kind: "failed" };
 /** Try again on the Sharing card: the local network turned on again, and no code made. */
 export type WifiOn = { kind: "on" } | Exclude<PhoneWifiCode, { kind: "made" }>;
 
+/** Why the local network couldn't be turned on. */
+export type WifiProblem = Exclude<WifiOn, { kind: "on" | "no-network" }>;
+
 /** A code for a secure address the person typed: its link names that address, with no pin. */
 export type PhoneAddressCode =
   | Extract<PhoneWifiCode, { kind: "made" }>

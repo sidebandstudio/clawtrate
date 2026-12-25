@@ -45,7 +45,16 @@ describe("the speech helper's packaging", () => {
       NSSpeechRecognitionUsageDescription: "Clawtrate turns what you say into text on this Mac.",
     });
     for (const env of [{}, { CSC_NAME: "Some Developer (TEAMID)" }])
-      expect(builderConfig(env, "45.3.2").mac!.extendInfo).toEqual(USAGE_STRINGS);
+      expect(builderConfig(env, "45.3.2").mac!.extendInfo).toMatchObject(USAGE_STRINGS);
+  });
+
+  it("#5423: says in the app's Info.plist alone why the app connects to the local network", () => {
+    const why = {
+      NSLocalNetworkUsageDescription: "Clawtrate connects to your other computers on this network.",
+    };
+    expect(builderConfig({}, "45.3.2").mac!.extendInfo).toEqual({ ...USAGE_STRINGS, ...why });
+    // The helper, whose Info.plist holds `USAGE_STRINGS`, reaches no network.
+    expect(USAGE_STRINGS).not.toHaveProperty("NSLocalNetworkUsageDescription");
   });
 
   it("gives the app electron-builder's default entitlements and the microphone, and the helper only the microphone", () => {

@@ -1,0 +1,60 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "This Mac Your bots":
+  - button "Back to Computers": Computers
+  - heading "This Mac Your bots" [level=3]
+  - text: Bots work while this Mac is awake. Running
+  - button "Bring your bots over None found on this Mac yet"
+  - heading "Phones and other computers" [level=4]
+  - text: Connect a phone or computer
+  - button "About Connect a phone or computer"
+  - text: Once you let devices in, they can connect on the same Wi-Fi as this Mac.
+  - button "Try again"
+  - alert: This Mac lost the key your devices check. To let devices in, make a new key.
+  - button "Make a new key"
+  - alertdialog "Make a new key?":
+    - heading "Make a new key?" [level=2]
+    - paragraph: Devices that check the old key stop connecting. Each needs a new setup code.
+    - button "Cancel"
+    - button "Make a new key"
+  - text: "To remove every phone and app at once, including this one, run this in Terminal:"
+  - code: ~/.local/bin/clawtrate-engine sharing off
+  - button "Copy command"
+  - paragraph: This also disconnects this app. To connect it again, you then need the administrator's command on this Mac.
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - paragraph: Remove any you don't know.
+    - text: iPhone Last seen yesterday 5:40 PM · Joined Nov 13, 5:40 PM
+    - button "Rename iPhone": Rename
+    - button "Remove iPhone": Remove
+  - button "Details"
+  - button "Remove this Mac from this app…"
+  - status
+- status

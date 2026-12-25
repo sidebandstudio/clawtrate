@@ -4,6 +4,7 @@ import {
   botMainConversation,
   GIVE_UP_MS,
   initialState,
+  shownKeyOf,
   type ClawtrateState,
   type MachineRun,
 } from "@clawtrate/core";
@@ -48,6 +49,7 @@ import {
   doorCode,
   engineBox,
   hadDevice,
+  hostKey,
   heldWaits,
   PHONE_CODE,
   PHONE_HOST,
@@ -616,11 +618,11 @@ describe("a machine reached over SSH", () => {
 
   it.each<[string, Say, keyof MachineRun["results"], string, object]>([
     [
-      "an unknown host, with the line to run once",
-      { proof: { code: 255, stderr: "Host key verification failed.\n" }, known: false },
+      "a computer on the way that isn't known",
+      { proof: { code: 255, stderr: "Host key verification failed.\n" }, jump: true, known: false },
       "reach",
       "connected",
-      { state: "host-unknown", runOnce: "ssh box" },
+      { state: "host-unknown", why: "jump", via: "gate" },
     ],
     [
       "a refused sign-in",
@@ -1224,6 +1226,8 @@ describe("a machine reached over SSH", () => {
       run: (...args) => now().run(...args),
       resolve: (...args) => now().resolve(...args),
       known: (...args) => now().known(...args),
+      newKey: (...args) => now().newKey(...args),
+      keepKey: (...args) => now().keepKey(...args),
       forward: (...args) => now().forward(...args),
       settingsText: (...args) => now().settingsText(...args),
       peersText: (...args) => now().peersText(...args),
@@ -1417,19 +1421,20 @@ describe("a machine reached over SSH", () => {
     await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
   });
 
-  it("stops at once when ssh says the host isn't known yet, with the line to run once", async () => {
+  it("#5442: stops at once when ssh says the host isn't known any more, and reads no key by itself", async () => {
     const { fake, runtime } = await inUse({}, 10_000);
     const session = runtime.session({});
     onTestFinished(() => session.dispose());
-    fake.say.down = true;
-    fake.say.known = false;
+    fake.say.shows = "one";
+    fake.kept.length = 0;
     await fake.drop();
     await session.apply({ type: "retry" });
     const stopped = await until(
       runtime.client.store,
       (state) => state.connection.wait?.gaveUp !== undefined && state.connection,
     );
-    expect(stopped.wait?.gaveUp).toEqual({ why: "host-unknown", runOnce: "ssh box" });
+    expect(stopped.wait?.gaveUp).toEqual({ why: "host-unknown" });
+    expect(fake.calls).not.toContain("key");
     expect(stopped.wait?.failed).toBe(1);
     expect(stopped.retryAt).toBeNull();
     // Only the person can fix it: nothing is tried quietly.
@@ -1437,6 +1442,75 @@ describe("a machine reached over SSH", () => {
     await pause(QUIET_MS * 3);
     expect(triesOf(fake)).toBe(tries);
     expect(runtime.client.state.connection.wait?.gaveUp?.why).toBe("host-unknown");
+  });
+
+  it("#5442: stops at once when it shows another key than the one known, and only a press tries it again", async () => {
+    const { fake, runtime } = await inUse({}, 50);
+    const wait = () => runtime.client.state.connection.wait;
+    const { line } = hostKey("one");
+    fake.kept.push(line);
+    fake.say.shows = "two";
+    await fake.drop();
+    await until(runtime.client.store, (state) => state.connection.wait?.gaveUp !== undefined);
+    const result = {
+      ...{ state: "ssh-failed", hostKey: true },
+      forget: "ssh-keygen -R box.example -f ~/.ssh/known_hosts",
+    };
+    const card = { why: "other-key", result };
+    expect(wait()).toMatchObject({ failed: 1, gaveUp: card });
+    expect(runtime.client.state.connection.retryAt).toBeNull();
+
+    // Its own key again, or not: nothing is tried by itself, and the card stays.
+    fake.say.shows = "one";
+    const tries = triesOf(fake);
+    await pause(QUIET_MS * 3);
+    expect(triesOf(fake)).toBe(tries);
+    expect(wait()?.gaveUp).toEqual(card);
+
+    // Try again, on a computer that is off, or shows that key still: the card stays, untried.
+    const pressed = async () => {
+      const before = runOf(runtime.client.state);
+      runtime.connectAgain(undefined, "w1");
+      await until(runtime.client.store, (state) => {
+        const run = runOf(state);
+        return run?.status !== "running" && run?.results !== before?.results;
+      });
+    };
+    for (const away of [{ down: true }, { down: false, shows: "two" }]) {
+      Object.assign(fake.say, away);
+      await pressed();
+      const after = triesOf(fake);
+      await pause(QUIET_MS * 3);
+      expect(triesOf(fake)).toBe(after);
+      expect(wait()?.gaveUp).toEqual(card);
+    }
+    expect(fake.kept).toEqual([line]);
+
+    // Its known key: connected as usual, and the card goes.
+    fake.say.shows = "one";
+    await pressed();
+    const { connection } = await onMachine(runtime);
+    expect(connection.wait).toBeUndefined();
+    expect(fake.calls).not.toContain("key");
+  });
+
+  it("#5442: asks for the person's OK in place of that card once the old key was forgotten", async () => {
+    const { fake, runtime } = await inUse({}, 50);
+    fake.kept.push(hostKey("one").line);
+    fake.say.shows = "two";
+    await fake.drop();
+    await until(runtime.client.store, (state) => state.connection.wait?.gaveUp !== undefined);
+    fake.kept.length = 0;
+    runtime.connectAgain(undefined, "w1");
+    await until(
+      runtime.client.store,
+      (state) => state.connection.wait?.gaveUp?.why === "host-unknown",
+    );
+    await until(runtime.client.store, (state) => runOf(state)?.status === "stopped");
+    expect(runOf(runtime.client.state)?.results.connect).toMatchObject({
+      key: hostKey("two").key,
+    });
+    expect(fake.kept).toEqual([]);
   });
 
   it("keeps trying, without giving up, when ssh can't connect for now", () => {
@@ -2342,5 +2416,166 @@ describe("#3744 #3772: the machine's engine restarting with the forward up", () 
     await onMachine(runtime);
     await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
     expect(forwardsOf(fake)).toBe(2);
+  });
+});
+
+describe("a computer this one never signed in to", () => {
+  const stopOf = (runtime: Awaited<ReturnType<typeof app>>) => {
+    const run = runOf(runtime.client.state);
+    return run?.results.connect ?? run?.results.reach;
+  };
+  /** Until the run after `before` ended: a yes starts one of its own. */
+  const next = (runtime: Awaited<ReturnType<typeof app>>, before: MachineRun) =>
+    until(runtime.client.store, (state) => {
+      const run = runOf(state);
+      return run !== null && run.status !== "running" && run.results !== before.results && run;
+    });
+  /** The one line for a person who knows why: it forgets that name's key, and accepts none. */
+  const CHANGED = {
+    state: "ssh-failed",
+    hostKey: true,
+    forget: "ssh-keygen -R box.example -f ~/.ssh/known_hosts",
+  };
+  const print = (word: string) => hostKey(word).key.fingerprint;
+
+  it("#5442: stops at its key, keeps nothing, and goes on once the person said yes to that very key", async () => {
+    const { runtime, fake } = await added({ shows: "one" });
+    expect(runtime.add("box", "w1")).toEqual({ state: "started" });
+    const run = await ended(runtime);
+    expect(run).toMatchObject({ name: "box", step: "connected", status: "stopped", by: "w1" });
+    expect(shownKeyOf(run)).toEqual(hostKey("one").key);
+    expect(fake.kept).toEqual([]);
+    expect(fake.calls).toEqual(["true", "key"]);
+    // The windows are told its kind and fingerprint, never the line the host holds.
+    expect(JSON.stringify(runtime.client.state)).not.toContain(hostKey("one").line.split(" ")[2]);
+
+    expect(runtime.add("box", "w1", print("one"))).toEqual({ state: "started" });
+    expect((await next(runtime, run)).status).toBe("done");
+    expect(fake.kept).toEqual([hostKey("one").line]);
+    await onMachine(runtime);
+    expect(fake.calls.filter((call) => call === "key")).toHaveLength(1);
+  });
+
+  it("#5442: goes no further when another key answers right after the one shown", async () => {
+    const { runtime, fake } = await added({ shows: "one", thenShows: "two" });
+    runtime.add("box", "w1");
+    const run = await ended(runtime);
+    expect(shownKeyOf(run)).toEqual(hostKey("one").key);
+    runtime.add("box", "w1", print("one"));
+    const stopped = await next(runtime, run);
+    // The key shown is the one kept, and the other one is refused: a stop, and nothing to say yes to.
+    expect(fake.kept).toEqual([hostKey("one").line]);
+    expect(stopOf(runtime)).toEqual(CHANGED);
+    expect(shownKeyOf(stopped)).toBeNull();
+    expect(fake.calls).not.toContain("look");
+    runtime.add("box", "w1", print("two"));
+    await next(runtime, stopped);
+    expect(fake.kept).toEqual([hostKey("one").line]);
+    expect(stopOf(runtime)).toEqual(CHANGED);
+  });
+
+  it("#5442: keeps nothing for a yes to any key but the one that name's last run stopped at", async () => {
+    const { runtime, fake } = await added({ shows: "one" });
+    // Before any was shown.
+    runtime.add("box", "w1", print("one"));
+    let run = await ended(runtime);
+    expect(shownKeyOf(run)).toEqual(hostKey("one").key);
+    expect(fake.kept).toEqual([]);
+    // Another key's, and that key's for another name.
+    for (const [name, yes] of [
+      ["box", print("two")],
+      ["sam@box", print("one")],
+    ] as const) {
+      runtime.add(name, "w1", yes);
+      run = await next(runtime, run);
+      expect(shownKeyOf(run)).toEqual(hostKey("one").key);
+      expect(fake.kept).toEqual([]);
+    }
+    // And one shown before the latest run read the key again.
+    fake.say.shows = "two";
+    runtime.add("box", "w1", print("one"));
+    run = await next(runtime, run);
+    expect(shownKeyOf(run)).toEqual(hostKey("two").key);
+    expect(fake.kept).toEqual([]);
+  });
+
+  it("#5442: does one press's work for two, and one computer's at a time", async () => {
+    const reading = Promise.withResolvers<void>();
+    const { runtime, fake } = await added({ shows: "one", reading: reading.promise });
+    expect(runtime.add("box", "w1")).toEqual({ state: "started" });
+    // A second computer, from another window, while the first one's key is read.
+    expect(runtime.add("mini", "w2")).toEqual({ state: "busy" });
+    reading.resolve();
+    const first = await ended(runtime);
+    expect(first).toMatchObject({ name: "box", by: "w1" });
+    // Then the second: its key is the one in question, and the first one's yes comes too late.
+    runtime.add("mini", "w2");
+    const second = await next(runtime, first);
+    expect(second).toMatchObject({ name: "mini", by: "w2" });
+    runtime.add("box", "w1", print("one"));
+    const again = await next(runtime, second);
+    expect(again.name).toBe("box");
+    expect(shownKeyOf(again)).toEqual(hostKey("one").key);
+    expect(fake.kept).toEqual([]);
+    // Connect pressed twice: one run, one line.
+    expect(runtime.add("box", "w1", print("one"))).toEqual({ state: "started" });
+    expect(runtime.add("box", "w1", print("one"))).toEqual({ state: "busy" });
+    expect((await next(runtime, again)).status).toBe("done");
+    expect(fake.kept).toEqual([hostKey("one").line]);
+  });
+
+  it("#5442: says so when its key couldn't be read, or couldn't be kept, and signs in to nothing", async () => {
+    const { runtime, fake } = await added({ shows: "one", unwritable: true });
+    runtime.add("box", "w1");
+    const run = await ended(runtime);
+    runtime.add("box", "w1", print("one"));
+    const stopped = await next(runtime, run);
+    expect(stopOf(runtime)).toEqual({ state: "host-unknown", why: "unsaved" });
+    expect(fake.calls).toEqual(["true", "key"]);
+    // It went away between the refusal and the reading.
+    delete fake.say.unwritable;
+    const read = fake.transport.newKey;
+    fake.transport.newKey = async () => null;
+    runtime.add("box", "w1");
+    await next(runtime, stopped);
+    expect(stopOf(runtime)).toEqual({ state: "host-unknown", why: "unread" });
+    fake.transport.newKey = read;
+  });
+
+  it("#5442: asks a bot's own add nothing: it reads no key, and keeps none", async () => {
+    const { runtime, fake } = await added({ shows: "one" });
+    const run = await runtime.addStaying("box", new AbortController().signal);
+    expect(run).toMatchObject({ status: "stopped" });
+    expect(stopOf(runtime)).toEqual({ state: "host-unknown" });
+    expect(fake.calls).toEqual(["true"]);
+    expect(fake.kept).toEqual([]);
+  });
+
+  it("#5442: asks again for one already added whose key is gone, and is a clear stop for one that shows another", async () => {
+    const { runtime, fake } = await inUse({}, 10_000);
+    fake.say.shows = "one";
+    await fake.drop();
+    // Pressed by no window, as for a bot: nobody is asked, so its key isn't read.
+    const added = runOf(runtime.client.state)!;
+    runtime.connectAgain();
+    const quiet = await next(runtime, added);
+    expect(stopOf(runtime)).toEqual({ state: "host-unknown" });
+    expect(fake.calls).not.toContain("key");
+    runtime.connectAgain(undefined, "w1");
+    const run = await next(runtime, quiet);
+    expect(run).toMatchObject({ again: true, by: "w1", status: "stopped" });
+    expect(shownKeyOf(run)).toEqual(hostKey("one").key);
+    runtime.connectAgain(undefined, "w1", print("one"));
+    expect((await next(runtime, run)).status).toBe("done");
+    expect(fake.kept).toEqual([hostKey("one").line]);
+
+    fake.say.shows = "two";
+    await fake.drop();
+    const before = runOf(runtime.client.state)!;
+    runtime.connectAgain(undefined, "w1");
+    const other = await next(runtime, before);
+    expect(stopOf(runtime)).toEqual(CHANGED);
+    expect(shownKeyOf(other)).toBeNull();
+    expect(fake.kept).toEqual([hostKey("one").line]);
   });
 });

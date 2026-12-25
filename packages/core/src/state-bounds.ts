@@ -726,6 +726,8 @@ export const RUN: Bound = flagged<Run>()({
   stopRequestedAt: NUMBER,
   finishedBeforeStop: FLAG,
   stopError: text(MAX_ATTEMPT_ERROR_CHARS),
+  stopErrorAt: NUMBER,
+  stopUnconfirmed: FLAG,
   lastSeq: NUMBER,
   ending: runEnding,
   outcomeKnown: FLAG,
@@ -1638,6 +1640,7 @@ const connection = object<ConnectionState>()({
     host: text(MAX_GATEWAY_URL_CHARS),
     current: FLAG,
     here: NAME,
+    lan: FLAG,
   }),
   machine: object<MachineState>()({
     kept: object<KeptMachineState>()({
@@ -1668,6 +1671,7 @@ const connection = object<ConnectionState>()({
       results: json(MAX_MACHINE_RESULTS_CHARS),
       opened: FLAG,
       again: FLAG,
+      by: ID,
     }),
     check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID }),
     setup: object<NonNullable<MachineState["setup"]>>()({ by: ID, removal: FLAG, join: joinWait }),
@@ -2402,6 +2406,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   botHomeId: ID,
   // A partial list could hide the focused home. Keep the sidebar collection whole or omit it.
   botHomes: json(8_388_608),
+  newEngine: object<NonNullable<ClawtrateState["newEngine"]>>()({ id: ID, name: NAME }),
   deviceMarked: object<NonNullable<ClawtrateState["deviceMarked"]>>()({
     id: ID,
     name: NAME,

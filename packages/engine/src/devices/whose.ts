@@ -3,13 +3,20 @@
 // (`writes.ts`). A Member also changes only their own chats and their own messages, removes only
 // their own files from what is still to be sent, and may stop any run. The engine refuses the rest,
 // and marks a chat and a message, so an app hides it without knowing a role.
+import { ANOTHER_COMPUTER } from "../bots/ask-words.ts";
 import { takenBack } from "../bots/team-stop.ts";
 import { waitsFor } from "../tools/put.ts";
 import type { StateView, StoredEvent } from "../types.ts";
 import { routineMark, type ShownCheckIn } from "../checkins/state.ts";
 import { wordsPutBack } from "../checkins/bot-changes.ts";
 import { reworded } from "../checkins/words.ts";
-import { broughtMarks, labelShown, writerLabel, type KeptWriter } from "../moved-writer.ts";
+import {
+  broughtMarks,
+  labelShown,
+  withoutComputer,
+  writerLabel,
+  type KeptWriter,
+} from "../moved-writer.ts";
 import type { Message, Payload, PersonShown, Task, TaskLine } from "../wire/frames.ts";
 import type { Devices } from "./devices.ts";
 import { REMOVED_WITH, routineOf } from "./people-commands.ts";
@@ -311,18 +318,37 @@ export function lineFor(
   return { line: { ...rest, device: name, ...(works && { works }) } };
 }
 
-/** The messages a search found as the viewer is told them: who sent each person's. */
-export function hitsFor<T extends { messageId: string }>(
+/** Whether a message's line names a computer, which goes by who it is sent to (`movedLineFor`). */
+export const namesComputer = (line: unknown): boolean => isLine(line, "bot-moved");
+
+/** A message as told where a moved bot's line names its computer only if they see the computers. */
+export const movedLineFor = <T extends { line?: unknown }>(said: T, seesComputers: boolean): T =>
+  !seesComputers && isLine(said.line, "bot-moved") && said.line.from !== undefined
+    ? { ...said, line: { ...said.line, from: ANOTHER_COMPUTER } }
+    : said;
+
+/** A Member, or a device that is nobody's, changes no chat but their own. */
+const changesNot = (viewer: Viewer, person: string | null): boolean =>
+  (viewer.standing === "member" || isNobodys(viewer)) && !isTheirs(viewer, person);
+
+/**
+ * The messages a search found as the viewer is told them: who sent each person's, and with a team,
+ * in an archived chat, whether they can't restore it. `from`: who started each chat.
+ */
+export function hitsFor<T extends { messageId: string; taskId: string; archived?: true }>(
   state: StateView,
   hits: readonly T[],
   viewer: Viewer,
-): (T & Pick<Message, "from">)[] {
+  from: () => ReadonlyMap<string, string>,
+): (T & Pick<Message, "from" | "cantChange">)[] {
   const ids = hits.map(({ messageId }) => messageId);
   // Each stands alone here.
   const whose = whoseMessages(state, ids, viewer, writerLabel);
   return hits.map((hit) => {
-    const from = whose.get(hit.messageId)?.from;
-    return { ...hit, ...(from && { from }) };
+    const sender = whose.get(hit.messageId)?.from;
+    const shut =
+      hit.archived && state.team() && changesNot(viewer, stillHere(state, from().get(hit.taskId)));
+    return { ...hit, ...(sender && { from: sender }), ...(shut && { cantChange: true as const }) };
   });
 }
 
@@ -342,11 +368,12 @@ export function chatFor<T extends Task>(
   const own = isTheirs(viewer, person);
   const nobodys = isNobodys(viewer);
   const member = viewer.standing === "member";
+  const shut = changesNot(viewer, person);
   const whose = own || nobodys ? undefined : shownAs(state, person, viewer);
   return {
     ...marked(task),
     ...(!own && { cantWrite: true as const, ...(whose && { whose }) }),
-    ...((member || nobodys) && !own && { cantChange: true as const }),
+    ...(shut && { cantChange: true as const }),
     ...((member || nobodys) && { cantDelete: true as const }),
   };
 }
@@ -370,6 +397,7 @@ export function movedFor(state: StateView, payload: Payload, viewer: Viewer): Pa
 /**
  * With a team, whose each of these messages of people is, by its id, and to a Member, or a device
  * that is nobody's, whether they can't change it. With none, only who wrote one of a moved chat.
+ * That one's computer is named only to whoever may see the computers here, as in `movedLineFor`.
  */
 export function whoseMessages(
   state: StateView,
@@ -385,11 +413,12 @@ export function whoseMessages(
     if (sender !== undefined) names.set(sender, shown(state, sender, viewer));
   // One from nobody's device is no one's own while there are others it could be of.
   if (names.has(null) && state.severalPeople()) names.set(null, { unknown: true });
+  const sees = viewer.scopes.includes("manage");
   const owner = viewer.owner || !team ? "Your" : `${state.ownerName() ?? "The owner"}'s`;
   return new Map(
     messageIds.map((id) => {
       const { person = null, sender, moved } = writers.get(id) ?? {};
-      const name = moved && label(moved, owner);
+      const name = moved && label(sees ? moved : withoutComputer(moved), owner);
       const from = name === undefined ? names.get(sender) : { name };
       const cant =
         team &&

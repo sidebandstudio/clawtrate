@@ -144,6 +144,15 @@ function MoveList({ move, to }: { move: EngineMove; to: string }) {
   );
 }
 
+/**
+ * The bots ticked as the sheet opens: every bot, or, while a move goes on or stopped part way, only
+ * its own, as the choice comes back when one of them can't go.
+ */
+export const tickedAtFirst = (
+  move: EngineMove | undefined,
+  bots: readonly { id: string }[],
+): Set<string> => new Set((move && move.state !== "moved" ? move.bots : bots).map((bot) => bot.id));
+
 export function MoveSheet({ here, onClose }: { here: string; onClose: () => void }) {
   const bridge = useBridge();
   const { bots, engineWork } = useClawtrateState();
@@ -151,10 +160,7 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
   const to = joinedTo(here, engineWork?.computer);
   // The move the sheet shows: one running or stopped as it opens, or the one it started.
   const [following, setFollowing] = useState(move && move.state !== "moved" ? move.id : null);
-  // The ticks: every bot, or those of a move that one of them kept here.
-  const [chosen, setChosen] = useState(
-    () => new Set((move?.cantGo ? move.bots : bots).map((bot) => bot.id)),
-  );
+  const [chosen, setChosen] = useState(() => tickedAtFirst(move, bots));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const shown = move?.id === following ? move : undefined;

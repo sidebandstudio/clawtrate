@@ -66,14 +66,27 @@ describe("parseBridgeCommand", () => {
         const command = { type: "backgroundEngineConnect", drawn: { ...each, app }, sharing: true };
         expect(parseBridgeCommand(command)).toEqual(command);
       }
-    // Start and Update carry only what was drawn: no version, path or port gets past here.
-    for (const type of ["backgroundEngineStart", "backgroundEngineUpdate"]) {
+    // Each of these carries only what was drawn: no version, path or port gets past here.
+    for (const type of [
+      "backgroundEngineStart",
+      "backgroundEngineUpdate",
+      "backgroundEngineNewKey",
+    ]) {
       const command = { type, drawn: { state: "stopped", app: "on" } };
       const more = { version: "9.9.9", path: "/tmp/x", args: ["--home", "/tmp/x"], port: 1 };
       expect(
         parseBridgeCommand({ ...command, ...more, drawn: { ...command.drawn, ...more } }),
       ).toEqual(command);
     }
+    // Let devices in names one of two ways, and nothing of either.
+    const letIn = { type: "backgroundEngineLetIn", drawn: { state: "open", app: "on" } };
+    for (const way of ["tailscale", "wifi"])
+      expect(parseBridgeCommand({ ...letIn, way, port: 1, host: "other.example" })).toEqual({
+        ...letIn,
+        way,
+      });
+    for (const way of [undefined, "tunnel-on", "", ["wifi"], { port: 1 }])
+      expect(() => parseBridgeCommand({ ...letIn, way })).toThrow("invalid way");
     const press = { type: "backgroundEngineRemove", drawn: { state: "open", app: "on" } };
     expect(parseBridgeCommand(press)).toEqual(press);
     for (const offer of ["toString", "", 1])

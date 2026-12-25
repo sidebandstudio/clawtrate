@@ -1,6 +1,6 @@
 - status
 - region "Codex · Side project":
-  - button "Back to Providers"
+  - button "Back to Providers": Providers
   - heading "Codex · Side project" [level=3]
   - button "Name Side project"
   - term: New bots start here

@@ -27,13 +27,13 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "Add a computer":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "Add a computer" [level=3]
   - text: Run your bots on another computer Good once, until 5:45 PM.
   - code: PICTURESONLYABCDEFGH
   - button "Copy"
   - text: "Whoever controls this Mac can then do anything on the other computer that you can. On the other computer, run this, then paste the code:"
-  - code: clawtrate-engine work on && clawtrate-engine work join --address 'wss://mac-mini.example.invalid#key=PicturesOnlyPicturesOnlyPicturesOnlyPicturE' --engine engine-pictures-only
+  - code: ~/.local/bin/clawtrate-engine work on && ~/.local/bin/clawtrate-engine work join --address 'wss://mac-mini.example.invalid#key=PicturesOnlyPicturesOnlyPicturesOnlyPicturE' --engine engine-pictures-only
   - button "Copy"
   - button "Set up over SSH Or connect one with a setup code. Its bots live there."
   - status

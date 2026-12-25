@@ -230,7 +230,7 @@ it("a one-to-one chat brought over from OpenClaw says once that it isn't known w
   ];
   expect(texts.map((text) => labels()[text])).toEqual(shown);
   // As each person of a team is shown it.
-  const viewer = { owner: true, person: null, standing: "owner" } as never;
+  const viewer = { owner: true, person: null, standing: "owner", scopes: ["manage"] } as never;
   const { messages } = record.snapshot(chatOf(record, "mixed"));
   const whose = record.view((state) =>
     whoseMessages(
@@ -294,7 +294,7 @@ it("a page of a chat being brought over says the same of each message as the cha
       if (event.kind === "import.messages") pages.push(event);
     },
   );
-  const viewer = { owner: true, person: null, standing: "owner" } as never;
+  const viewer = { owner: true, person: null, standing: "owner", scopes: ["manage"] } as never;
   type Said = Pick<Message, "id" | "role" | "from" | "writerUnknown" | "broughtOver">;
   const said = ({ id, role, from, writerUnknown, broughtOver }: Said) =>
     role === "person" && [id, from, writerUnknown, broughtOver];

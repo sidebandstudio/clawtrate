@@ -178,11 +178,16 @@ const app = (page: Page, name: string) =>
 const addApp = (page: Page) => page.getByRole("button", { name: "Add app", exact: true }).click();
 
 /**
- * A service's page, opened from its row or, by the service alone while nothing is linked there,
- * from Add an app, with the keyboard on its title.
+ * A service's page, opened from its row or, while nothing is linked there, from Add an app, with
+ * the keyboard on its title.
  */
-async function service(page: Page, id: string, name: "Slack" | "Discord") {
-  if (id.includes(":")) await row(page, id).click();
+async function service(
+  page: Page,
+  id: string,
+  name: "Slack" | "Discord",
+  offered = id === "slack",
+) {
+  if (!offered) await row(page, id).click();
   else {
     await expect(row(page, id)).toHaveCount(0);
     await addApp(page);
@@ -223,10 +228,70 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(slack).toHaveAccessibleName(/^Slack, Harbour Press/);
         await expect(slack.getByRole("img", { name: /Otto/ })).toBeVisible();
         await expect(slack.locator("img.cx-logo")).toHaveAttribute("alt", "");
-        const discord = row(page, "discord:880000000000000001");
-        await expect(discord).toContainText("Riverside Rowing");
+        const discord = row(page, "discord");
+        await expect(discord).toContainText("#rota");
         await expect(discord.getByRole("img", { name: /Pip/ })).toBeVisible();
         await picture(page, name("list"));
+      });
+
+      test("#5454: Discord is one row and one page, with every linked place under Links", async ({
+        page,
+      }) => {
+        await connections(page, "servers", theme);
+        const discord = page
+          .getByRole("region", { name: "Connections" })
+          .locator('[data-page^="connection:discord"]');
+        await expect(discord).toHaveCount(1);
+        await expect(discord).toHaveAccessibleName(/^Discord, Direct messages and 2 more/);
+        await picture(page, name("servers-list"));
+        await service(page, "discord", "Discord");
+        const linked = page.getByTestId("service-links");
+        await expect(linked.locator('[data-testid^="link-"]')).toHaveCount(3);
+        await expect(page.getByTestId("link-link-discord-direct")).toContainText(
+          "Your direct messages with Clawtrate",
+        );
+        // Two channels of one name are told apart by their servers, and lead each to its own.
+        for (const [link, called, server] of [
+          ["link-discord", "Harbour Press", "880000000000000001/880000000000000002"],
+          ["link-discord-other", "Night crew", "880000000000000011/880000000000000012"],
+        ]) {
+          const place = page.getByTestId(`link-${link}`);
+          await expect(place).toContainText(`#rota in ${called}`);
+          await expect(place.getByRole("link", { name: "Open in Discord" })).toHaveAttribute(
+            "href",
+            `https://discord.com/channels/${server}`,
+          );
+        }
+        // Nor by hearing one name twice.
+        const names = await linked
+          .locator("button, a")
+          .evaluateAll((all) => all.map((each) => each.getAttribute("aria-label")));
+        expect(new Set(names).size).toBe(names.length);
+        await aligned(page);
+        await picture(page, name("servers"));
+        await page
+          .getByTestId("link-link-discord")
+          .getByRole("button", { name: /^Unlink/ })
+          .click();
+        const confirm = page.getByTestId("confirm");
+        await expect(confirm.getByRole("heading")).toHaveText(/ from #rota in Harbour Press\?$/);
+        await picture(page, name("servers-unlink"));
+        await confirm.getByRole("button", { name: "Unlink", exact: true }).click();
+        await expect(linked.locator('[data-testid^="link-"]')).toHaveCount(2);
+        // One alone needs no more than its name.
+        await expect(page.getByTestId("link-link-discord-other")).toContainText("#rota");
+        await expect(page.getByTestId("link-link-discord-other")).not.toContainText("Night crew");
+        await page.getByRole("button", { name: "Back to Connections" }).click();
+        await expect(discord).toContainText("Direct messages and #rota");
+        // A bot's own page says where that bot answers.
+        await page.getByRole("radio", { name: "By bot" }).click();
+        await page
+          .getByTestId("connections-by-bot")
+          .getByRole("button", { name: "Pip", exact: true })
+          .click();
+        await expect(page.getByTestId("bot-places").getByRole("button")).toHaveAccessibleName(
+          /^Discord, Direct messages$/,
+        );
       });
 
       test("#4187: a service with nothing linked offers it, says what it asks for and how messages travel", async ({
@@ -252,7 +317,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("add-slack"));
         await page.getByRole("button", { name: "Back to Connections" }).click();
         await expect(title(page)).toBeFocused();
-        await service(page, "discord", "Discord");
+        await service(page, "discord", "Discord", true);
         await expect(page.getByTestId("service-discord")).toContainText(
           "Clawtrate checks who you are once so only you can ask this bot.",
         );
@@ -291,7 +356,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(canDo).toContainText("Answers in Slack carry the bot's name.");
         await picture(page, name("slack"));
         await page.getByRole("button", { name: "Back to Connections" }).click();
-        await service(page, "discord:880000000000000001", "Discord");
+        await service(page, "discord", "Discord");
         await expect(page.getByTestId("link-link-discord")).toContainText("#rota");
         await expect(page.getByTestId("service-can-do")).toContainText(SEND_FILES);
         // Discord shows every answer as Clawtrate's.
@@ -500,13 +565,75 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await engineStep(page, "back");
         await expect(confirm.getByRole("heading")).toHaveText("Let Otto answer you in Slack?");
 
-        // Discord has its own command, and a conversation that ended is linked again first.
+        // With no direct messages linked there is nothing to link one from, nor once their link ended.
         await connections(page, "linked", theme);
-        await service(page, "discord:880000000000000001", "Discord");
+        await service(page, "discord", "Discord");
         await expect(more).toHaveCount(0);
         await connections(page, "removed", theme);
         await service(page, "slack:T0HARBOUR", "Slack");
         await expect(more).toHaveCount(0);
+      });
+
+      test("#5460: from linked direct messages in Discord a channel is linked with /clawtrate link typed there, and no page in the browser", async ({
+        page,
+      }) => {
+        await connections(page, "answers", theme);
+        await service(page, "discord", "Discord");
+        const more = page.getByRole("button", { name: "Link a channel", exact: true });
+        await more.click();
+        const card = page.getByTestId("link-command");
+        await expect(card.getByRole("heading")).toHaveText("Use /clawtrate link in Discord");
+        await expect(card).toContainText("Type it in the channel where you want to ask Otto.");
+        const waits = "Waiting for /clawtrate link in Discord";
+        await expect(card.getByRole("status")).toHaveText(waits);
+        await expect(page.getByTestId("service-linking")).toContainText(waits);
+        await picture(page, name("discord-waits"));
+        await engineStep(page, "expired");
+        await page.getByTestId("link-expired").getByRole("button", { name: "Start again" }).click();
+        // The same once more, and not Add to Discord.
+        await expect(card).toBeVisible();
+        await engineStep(page, "mentioned");
+        const confirm = page.getByTestId("link-confirm");
+        await expect(confirm.getByRole("heading")).toHaveText("Let Otto answer in #rota?");
+        await expect(confirm.getByRole("link", { name: "Open in Discord" })).toBeVisible();
+        await confirm.getByRole("button", { name: "Link", exact: true }).click();
+        await page.getByTestId("link-done").getByRole("button", { name: "Done" }).click();
+        const links = page.getByTestId("service-links");
+        await expect(links).toContainText("Your direct messages with Clawtrate");
+        await expect(links).toContainText("#rota");
+        expect(await sentTypes(page)).toEqual([
+          "linkServiceChannel",
+          "linkServiceChannel",
+          "confirmServiceLink",
+        ]);
+
+        // Where the engine can only go over Discord's own page, the page says that.
+        await connections(page, "answers", theme, { says: "wait" });
+        await service(page, "discord", "Discord");
+        await more.click();
+        await expect(card).toHaveCount(0);
+        await expect(page.getByTestId("service-linking")).toContainText(
+          "Press Authorize in your browser, then Go back to Clawtrate.",
+        );
+        await expect(more).toBeDisabled();
+      });
+
+      test('#5460: "…" links another channel in Discord the same way, with no second sign-in', async ({
+        page,
+      }) => {
+        await connections(page, "answers", theme);
+        await service(page, "discord", "Discord");
+        await page.getByRole("button", { name: "Manage Discord" }).click();
+        const more = page.getByTestId("service-more");
+        await expect(more).toContainText("Ask a bot in another Discord channel.");
+        await expect(more.getByRole("button")).toHaveText(["", "Link a channel"]);
+        await picture(page, name("discord-more"));
+        await more.getByRole("button", { name: "Link a channel" }).click();
+        await expect(more).toHaveCount(0);
+        await expect(page.getByTestId("link-command").getByRole("heading")).toHaveText(
+          "Use /clawtrate link in Discord",
+        );
+        expect(await sentTypes(page)).toEqual(["linkServiceChannel"]);
       });
 
       test("#4187: when the time runs out a card says that nothing was linked, with one button to start again", async ({
@@ -680,7 +807,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(link.getByRole("button")).toHaveText(["Unlink"]);
         await picture(page, name("newer"));
         await page.getByRole("button", { name: "Back to Connections" }).click();
-        await service(page, "discord:880000000000000001", "Discord");
+        await service(page, "discord", "Discord");
         await expect(page.getByTestId("link-link-discord")).toContainText("Goes to Pip.");
         // Nor does a step or an end it doesn't know, of a linking this window saw.
         for (const linking of [
@@ -1000,10 +1127,10 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("answers-slack"));
 
         await page.getByRole("button", { name: "Back to Connections" }).click();
-        await service(page, "discord:@me", "Discord");
+        await service(page, "discord", "Discord");
         await onlyAnswers(page, 1);
-        await expect(page.getByTestId("service-workspace")).toHaveText(
-          "Direct messages in Discord",
+        await expect(page.getByTestId("link-link-discord")).toContainText(
+          "Your direct messages with Clawtrate",
         );
         await picture(page, name("answers-discord"));
       });
@@ -1031,10 +1158,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await onlyAnswers(page, 2);
 
         await page.getByRole("button", { name: "Back to Connections" }).click();
-        await service(page, "discord:880000000000000001", "Discord");
+        await service(page, "discord", "Discord");
         await onlyAnswers(page, 1);
-        // The service names no server, and that is said once.
-        await expect(page.getByTestId("service-workspace")).toHaveText("A Discord server");
         await picture(page, name("rooms-discord"));
       });
 
@@ -1116,7 +1241,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           page,
         }) => {
           await connections(page, scene, theme);
-          const at = id === "slack" ? "slack:T0HARBOUR" : "discord:880000000000000001";
+          const at = id === "slack" ? "slack:T0HARBOUR" : "discord";
           await expect(row(page, at)).toContainText(needs);
           await service(page, at, id === "slack" ? "Slack" : "Discord");
           const link = page.getByTestId(`link-link-${id}`);
@@ -1127,6 +1252,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           await expect(link.getByText(PERMISSION)).toHaveCount(repair ? 1 : 0);
           await expect(page.getByTestId("service-can-do")).toHaveCount(0);
           await expect(page.getByText(TRANSIT)).toBeVisible();
+          // Nothing is left there to open.
+          await expect(link.getByRole("link")).toHaveCount(0);
           await picture(page, name(scene));
           if (!repair) {
             await link.getByRole("button").click();
@@ -1162,6 +1289,44 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("unreachable"));
         await note.getByRole("button", { name: "Try again" }).click();
         await expect(note).toHaveCount(0);
+      });
+
+      test("#5454: Discord's page says too that the bots' computer can't be reached", async ({
+        page,
+      }) => {
+        await connections(page, "unreachable", theme);
+        await service(page, "discord", "Discord");
+        const note = page.getByTestId("service-unreachable");
+        await expect(note).toContainText("Discord can't reach your bots");
+        await note.getByRole("button", { name: "Try again" }).click();
+        await expect(page.getByTestId("service-workspace")).toHaveCount(0);
+      });
+
+      test("#5454: another Owner's channel in Discord changes nothing of what your page says you can do", async ({
+        page,
+      }) => {
+        await connections(page, "servers", theme);
+        await page.evaluate(() =>
+          (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+            ...state,
+            serviceLinks: {
+              ...state.serviceLinks!,
+              links: state
+                .serviceLinks!.links.filter((each) => each.id !== "link-discord-other")
+                .map((each) => {
+                  if (each.id !== "link-discord") return each;
+                  // As the engine says someone else's: with no name and no id of its place.
+                  const { placeId: _, ...theirs } = each;
+                  return { ...theirs, place: null, workspace: null, by: "Rae" };
+                }),
+            },
+          })),
+        );
+        await service(page, "discord", "Discord");
+        await expect(page.getByTestId("link-link-discord")).toContainText("Channel Rae linked");
+        const can = page.getByTestId("service-can-do");
+        await expect(can).toContainText("Who sees the answers");
+        await expect(can).not.toContainText("Answer in a channel");
       });
 
       test("#4187: once Slack is signed in again, a channel that ended has only to be linked again", async ({
@@ -1401,7 +1566,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(page.getByTestId("b-announcer")).toHaveText(
           "Pip's access to desk@example.com and club@example.com removed",
         );
-        await places.getByRole("button", { name: "Discord, Riverside Rowing" }).click();
+        await places.getByRole("button", { name: "Discord, #rota" }).click();
         await expect(title(page)).toHaveText("Discord");
         await expect(title(page)).toBeFocused();
         await expect(page.getByTestId("link-link-discord")).toContainText("Goes to Pip.");
@@ -1449,7 +1614,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           await expect(page.getByText("Unlinked. Linking again starts over.")).toHaveCount(0);
           await expect(title(page)).toBeFocused();
           await page.getByRole("button", { name: "Back to Connections" }).click();
-          await expect(row(page, "discord:880000000000000001")).toBeVisible();
+          await expect(row(page, "discord")).toBeVisible();
           await expect(row(page, "slack:T0HARBOUR")).toHaveCount(0);
         });
 
@@ -1678,16 +1843,19 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         const linked = page.getByTestId("link-done");
         await expect(linked).toContainText("Send Clawtrate a message in Discord to ask Otto.");
         const own = linked.getByRole("link", { name: "Open Discord", exact: true });
-        await expect(own).toHaveAttribute("href", "https://discord.com/channels/@me");
+        await expect(own).toHaveAttribute("href", "https://discord.com/users/900000000000000001");
         await expect(own).toBeFocused();
         await picture(page, name("linked-direct"));
         await linked.getByRole("button", { name: "Done" }).click();
-        await expect(row(page, "discord:@me")).toContainText("Direct messages in Discord");
+        await expect(row(page, "discord")).toContainText("Direct messages");
 
         await connections(page, "place", theme);
         await expect(confirm.getByRole("heading")).toHaveText("Let Otto answer in #rota?");
-        await expect(confirm).not.toContainText(/Place|Where you used/);
-        await expect(confirm).toContainText("Discord serverRiverside Rowing");
+        // Discord names no server, so the channel itself opens there.
+        await expect(confirm.getByRole("link", { name: "Open in Discord" })).toHaveAttribute(
+          "href",
+          "https://discord.com/channels/880000000000000001/880000000000000002",
+        );
         await confirm.getByRole("button", { name: "Change" }).click();
         await confirm.getByRole("radio", { name: /^Pip/ }).click();
         await expect(confirm.getByRole("heading")).toHaveText("Let Pip answer in #rota?");
@@ -1703,7 +1871,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         );
         await done.getByRole("button", { name: "Done" }).click();
         await expect(done).toHaveCount(0);
-        await expect(row(page, "discord:880000000000000001")).toContainText("Riverside Rowing");
+        await expect(row(page, "discord")).toContainText("#rota");
       });
     });
   }

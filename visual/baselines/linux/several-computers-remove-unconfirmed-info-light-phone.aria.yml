@@ -1,6 +1,6 @@
 - status
 - region "box":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "box" [level=3]
   - text: Over SSH Connected
   - button "Switch to box": Switch

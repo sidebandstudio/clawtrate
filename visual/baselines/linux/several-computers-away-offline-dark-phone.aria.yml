@@ -1,6 +1,6 @@
 - status
 - region "mini":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "mini" [level=3]
   - text: Over SSH Offline
   - button "Retry"

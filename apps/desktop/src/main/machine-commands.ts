@@ -70,12 +70,12 @@ export async function answerMachineCommand<C extends MachineCommand>(
           from: [...found.from],
         })) as Answer;
       case "machineAdd":
-        return machines.add(command.name, command.by) as Answer;
+        return machines.add(command.name, command.by, command.trust) as Answer;
       case "machineConnectAgain":
         return (
           command.cancel
             ? machines.cancelConnectAgain(command.homeId)
-            : machines.connectAgain(command.homeId, command.by)
+            : machines.connectAgain(command.homeId, command.by, command.trust)
         ) as Answer;
       case "machineRemove":
         return (await machines.remove(command.homeId)) as Answer;

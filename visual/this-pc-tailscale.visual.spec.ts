@@ -50,7 +50,7 @@ async function sheet(page: Page, tailscale: string, theme: Theme, wifi?: string)
   const settings = await computer(page, tailscale, theme, wifi);
   await settings.getByTestId("this-mac-phone").getByRole("button", { name: "Make a code" }).click();
   const shown = page.getByTestId("this-mac-phone-sheet");
-  await expect(shown.getByRole("heading", { name: "Connect a phone" })).toBeVisible();
+  await expect(shown.getByRole("heading", { name: "Connect a phone or computer" })).toBeVisible();
   return shown;
 }
 
@@ -89,12 +89,12 @@ for (const size of WIDTHS)
 
       test("panel 4 is With Tailscale alone, its line, its i, and Turn on", async ({ page }) => {
         const shown = await sheet(page, "off", theme);
-        await expect(shown.getByText("A phone needs a way to reach this PC.")).toBeVisible();
+        await expect(shown.getByText("It needs a way to reach this PC.")).toBeVisible();
         await expect(shown.getByTestId("wifi-row")).toHaveCount(0);
         const row = shown.getByTestId("tailscale-row");
         await expect(row.getByText("With Tailscale", { exact: true })).toBeVisible();
         await expect(
-          row.getByText("Your phone connects from anywhere when it uses Tailscale too."),
+          row.getByText("Connects from anywhere when it uses Tailscale too."),
         ).toBeVisible();
         await expect(row.getByRole("button", { name: "About With Tailscale" })).toBeVisible();
         await expect(row.getByRole("button", { name: "Turn on", exact: true })).toBeFocused();
@@ -127,7 +127,7 @@ for (const size of WIDTHS)
         const settings = await computer(page, "on", theme);
         const card = settings.getByTestId("this-mac-sharing");
         await expect(card.getByText("Reachable with Tailscale")).toBeVisible();
-        await expect(card.getByText("Phones on your Tailscale network.")).toBeVisible();
+        await expect(card.getByText("Devices on your Tailscale network.")).toBeVisible();
         await expect(card.getByRole("button", { name: "Turn off Tailscale…" })).toBeVisible();
         await expect(card.getByRole("button", { name: "Turn off sharing…" })).toBeVisible();
         await picture(page, name("sharing"));
@@ -142,7 +142,7 @@ for (const size of WIDTHS)
         await expect(ask.getByRole("heading", { name: "Turn off Tailscale?" })).toBeVisible();
         await expect(
           ask.getByText(
-            "Phones that connect with Tailscale can't reach this PC until you turn it on again. They aren't removed.",
+            "Devices that connect with Tailscale can't reach this PC until you turn it on again. They aren't removed.",
           ),
         ).toBeVisible();
         await picture(page, name("off-ask"));

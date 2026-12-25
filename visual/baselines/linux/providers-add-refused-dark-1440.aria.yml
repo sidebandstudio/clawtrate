@@ -27,7 +27,7 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "Add a subscription":
-  - button "Back to Providers"
+  - button "Back to Providers": Providers
   - heading "Add a subscription" [level=3]
   - group "Add a subscription":
     - radiogroup "Agent":

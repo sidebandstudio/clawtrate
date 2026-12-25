@@ -16,6 +16,7 @@ import type {
   TailscaleOff,
   TailscaleProblem,
   WifiOn,
+  WifiProblem,
 } from "@clawtrate/core";
 import {
   EngineRefusal,
@@ -50,6 +51,13 @@ export function takenPort(error: unknown): number | undefined {
   return Number.isInteger(port) && error.reason === lanPortTaken(port) ? port : undefined;
 }
 
+/** Why the engine refused to turn the local network on, as a kind. */
+export function wifiProblem(error: unknown): WifiProblem {
+  const port = takenPort(error);
+  if (port !== undefined) return { kind: "port-taken", port };
+  return keyMissing(error) ?? { kind: "failed" };
+}
+
 /** Turns the local network on, when it isn't: on, or why not, as a kind. */
 export async function wifiOn(engine: OwnerCalls, caller: () => boolean): Promise<WifiOn> {
   const failed = { kind: "failed" } as const;
@@ -58,8 +66,7 @@ export async function wifiOn(engine: OwnerCalls, caller: () => boolean): Promise
   try {
     on = await engine.call("lan.on", {});
   } catch (error) {
-    const port = takenPort(error);
-    return port === undefined ? (keyMissing(error) ?? failed) : { kind: "port-taken", port };
+    return wifiProblem(error);
   }
   const { addresses } = (on ?? {}) as { addresses?: unknown };
   return Array.isArray(addresses) && addresses.length === 0
@@ -231,7 +238,7 @@ const thrown = (error: unknown): "refused" | "failed" =>
   error instanceof EngineRefusal || error instanceof NotAvailable ? "refused" : "failed";
 
 /** The engine's answer to `tunnel.on`: the host its entry serves the engine at, or why none. */
-function tunnelHost(on: unknown): { host: string } | { reason: TailscaleProblem } {
+export function tunnelHost(on: unknown): { host: string } | { reason: TailscaleProblem } {
   const { result, host, reason } = (on ?? {}) as Record<string, unknown>;
   if (result === "on" && typeof host === "string" && host !== "") return { host };
   return { reason: result === "failed" ? reasonOf(ON_REASONS, reason) : "failed" };

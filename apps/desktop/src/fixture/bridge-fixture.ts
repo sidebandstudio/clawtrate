@@ -8,6 +8,7 @@ import {
   backgroundEngineAnswer,
   backgroundEngineOf,
   onBackgroundEngine,
+  readThere,
   withBothSides,
 } from "./background-engine.ts";
 import { onThisMac, phoneWifiAnswer, tailscaleAnswer, withTailscale } from "./phone-wifi.ts";
@@ -989,7 +990,12 @@ export function createFixtureBridge(
   const backgroundEngine = options.background ? backgroundEngineOf(options.background) : null;
   if (backgroundEngine)
     state = withBothSides(
-      onBackgroundEngine(state, backgroundEngine, options.background === "ready"),
+      onBackgroundEngine(
+        state,
+        backgroundEngine,
+        readThere(options.background!),
+        options.background!,
+      ),
       options.background!,
     );
   let snapshot = pageState(state);
@@ -1581,6 +1587,11 @@ export function createFixtureBridge(
         releaseHold(command.key, view);
         // Answered as a delayed answer, so a test can hold a close while the page moves on.
         return new Promise<void>((resolve) => deferred(resolve, 0));
+      }
+      case "dismissNewEngine": {
+        const { newEngine: _said, ...rest } = state;
+        set(rest);
+        return;
       }
       case "dismissDeviceJoined": {
         const { deviceJoined: _closed, ...rest } = state;

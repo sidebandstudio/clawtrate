@@ -8,7 +8,7 @@
 import { fromBase64, sha256Hex, toBase64 } from "./bytes.ts";
 
 /** Raised with every change that one side alone would misread. An unknown one never signs in. */
-export const CHAT_PROTOCOL = 3;
+export const CHAT_PROTOCOL = 4;
 /** A frame is refused above this, and `text` above its own bound. */
 export const CHAT_FRAME_MAX_BYTES = 256 * 1024;
 export const CHAT_TEXT_MAX_BYTES = 8 * 1024;
@@ -16,6 +16,11 @@ export const CHAT_TEXT_MAX_BYTES = 8 * 1024;
 export const CHAT_SIGN_MS = 2_500;
 /** The engine has recorded a delivery by then, or the person is told it won't run. */
 export const CHAT_GOT_MS = 2_000;
+/**
+ * The same for Post and Don't post, whose person looks at the card meanwhile. A computer that wakes
+ * needs some seconds to connect again, and the service's host lets work go on for thirty.
+ */
+export const CHAT_PRESS_MS = 15_000;
 /** One post's text, by `chatLength`. Slack itself cuts a post after about 4,000, wherever that is. */
 export const CHAT_PART_MAX = { slack: 3_500, discord: 1_900 } as const;
 /**
@@ -115,8 +120,9 @@ export function chatPlaceAddress(at: {
 /**
  * The person's own conversation with the app. In Slack it is made from the app's id and the
  * workspace's alone (https://docs.slack.dev/interactivity/deep-linking/), and null where either isn't
- * Slack's. In Discord it is always the page of the person's own messages: the conversation has an id
- * of its own, which nobody has before its first message.
+ * Slack's. In Discord it is the app's profile, where Message opens the conversation: the address of
+ * the conversation itself opens nothing before its first message. Without an id of Discord's it is
+ * the page of the person's own messages.
  */
 export function chatDirectAddress(at: {
   service: ChatServiceName;
@@ -124,7 +130,10 @@ export function chatDirectAddress(at: {
   appId?: string | undefined;
 }): string | null {
   const { appId = "", service, workspaceId } = at;
-  if (service === "discord") return "https://discord.com/channels/@me";
+  if (service === "discord")
+    return DISCORD_ID.test(appId)
+      ? `https://discord.com/users/${appId}`
+      : "https://discord.com/channels/@me";
   return service === "slack" && SLACK_ID.test(workspaceId) && SLACK_APP_ID.test(appId)
     ? `https://slack.com/app_redirect?app=${appId}&team=${workspaceId}`
     : null;
@@ -180,6 +189,8 @@ export const chatSignInText = ({ origin, nonce }: Pick<ChatHello, "origin" | "no
 export interface ChatReady {
   t: "ready";
   engineId: string;
+  /** The service's own time, which the `until` of a press goes by. */
+  at: number;
   links: string[];
   /** Links that ended while the engine was away, in the last day, with the reason. */
   ended: { linkId: string; why: ChatEnded }[];
@@ -189,7 +200,7 @@ export interface ChatReady {
    */
   stopped: { linkId: string; threadId: string }[];
   /**
-   * The questions given up in the last day, the newest ones (`ChatLate`). The engine goes by them
+   * What was given up in the last day, the newest ones (`ChatLate`). The engine goes by them
    * before it sends anything, as with `stopped`. Not said: there is none.
    */
   late?: { linkId: string; eventId: string }[];
@@ -239,12 +250,13 @@ export type ChatCall =
    */
   | { t: "call"; id: string; kind: "start"; service: ChatServiceName }
   /**
-   * The person of `linkId`, whose direct messages are linked, wants a channel of that workspace too.
-   * No page is opened: answered with `ChatBegun`, and `place` follows once that same person
-   * mentions the app in a channel. Person and workspace are the link's own, as the service holds
-   * them. It lasts ten minutes, takes the place of the person's request before it, ends with that
-   * link, and only a shared place can be linked with it. A service that can't do it answers
-   * `refused`, and the person signs in as for a first link.
+   * The person of `linkId`, whose direct messages are linked, wants a channel too: of that workspace
+   * in Slack, of any server in Discord. No page is opened: answered with `ChatBegun`, and `place`
+   * follows once that same person mentions the app in a channel, or uses `/clawtrate link` in one.
+   * Person and workspace are the link's own, as the service holds them. It lasts ten minutes, takes
+   * the place of the person's request before it, ends with that link, and only a shared place can be
+   * linked with it. A service that can't do it answers `refused`, and the person signs in as for a
+   * first link.
    */
   | { t: "call"; id: string; kind: "channel"; linkId: string }
   /**
@@ -252,7 +264,10 @@ export type ChatCall =
    * places they may link. Another engine's code, or a second use, is refused.
    */
   | { t: "call"; id: string; kind: "finish"; request: string; code: string }
-  /** The person confirmed one bot for one place. From now on it is delivered. */
+  /**
+   * The person confirmed one bot for one place. From now on it is delivered. Answered with
+   * `ChatLinked` where a server's name is known, else with null.
+   */
   | {
       t: "call";
       id: string;
@@ -352,19 +367,27 @@ export interface ChatStarted extends ChatBegun {
 export interface ChatFinished {
   workspace: string;
   person: string;
-  /** The app's own id at Slack, which leads to the person's conversation with it. */
+  /** The app's own id at the service, which leads to the person's conversation with it. */
   appId?: string;
   /**
-   * The private conversation first. A shared place comes later, as `place`, once the person mentions
-   * the app there. A name is empty where the service gives none.
+   * The private conversation first. A shared place comes later, as `place`, once the person uses the
+   * app there. A name is empty where the service gives none.
    */
   places: { place: ChatServicePlace; name: string }[];
 }
 /**
+ * What the Discord server of the channel just linked is called: only where the app was added to that
+ * server, and Discord said it in time. The service keeps it nowhere and never sends it again.
+ */
+export interface ChatLinked {
+  server: string;
+}
+/**
  * The shared place of a link being made: where the person first mentioned the app, and when. It
- * stays the first one until `link` or `cancel`. Sent again after each `ready` until then. Once the
- * person mentioned the app in another place since, it is sent once more with `later`: still the
- * first place, and nothing of the other. The engine then says that a later mention was ignored.
+ * stays the first one until `link` or `cancel`. Sent again after each `ready` until then, with no
+ * name: the service keeps none. Once the person mentioned the app in another place since, it is
+ * sent once more with `later`: still the first place, and nothing of the other. The engine then says
+ * that a later mention was ignored.
  */
 export interface ChatPlaceSeen {
   t: "place";
@@ -413,8 +436,12 @@ export type ChatDelivery = ChatServicePlace & {
     | { kind: "message"; text: string; files: ChatServiceFile[] }
     /** "Ask" on one message. `own`: the linked person wrote it; else its words are a stranger's. */
     | { kind: "ask"; text: string; files: ChatServiceFile[]; own: boolean; question: string }
-    /** Pressed on a card by the person it was shown to. */
-    | { kind: "press"; card: string; press: ChatPress }
+    /**
+     * Pressed on a card by the person it was shown to. Post and Don't post come with `until`, in the
+     * service's time: from then on the engine doesn't take them, and says no `got`. Until then the
+     * same one comes again after a `ready`, and is taken once.
+     */
+    | { kind: "press"; card: string; press: ChatPress; until?: number }
     | { kind: "stop" }
     /** The app was removed there, or its sign-in ended. The link is over at the service. */
     | { kind: "removed"; why: ChatEnded }
@@ -442,6 +469,11 @@ export interface ChatGot {
  * given up, where the engine is connected, and after each `ready` for a day. For that day the service
  * answers all that names it and would show there with `too-late`, and takes its sign away without a
  * word. A send that names a question whose `got` hasn't come yet counts as its `running`.
+ *
+ * Post and Don't post are given up the same way after `CHAT_PRESS_MS`, and a Post also by a no that
+ * comes after it. Then every send that names the press is `too-late`, `card-gone` too, so its card
+ * still stands. The engine has the answer wait again. The service writes a press down before it hands it over, so one that a restart
+ * of its own cut off counts as given up.
  */
 export interface ChatLate {
   t: "late";
@@ -466,7 +498,7 @@ export interface ChatHere {
 // its size in `x-clawtrate-size`. For Slack it answers `ChatFileHandedOver`, whose id a `files`
 // send then posts. Discord takes a file only with its post, so there the request is the send:
 // `x-clawtrate-send` holds a `ChatFileSend` as JSON, and the answer is a `ChatSendOutcome`. Its
-// `eventId` counts as that of any other send, also for a question that was given up.
+// `eventId` counts as that of any other send, also for what was given up.
 
 export const chatFilePath = (linkId: string, fileId?: string): string =>
   fileId === undefined ? `/file/${linkId}` : `/file/${linkId}/${fileId}`;
@@ -513,7 +545,8 @@ export interface ChatSend {
   threadId: string;
   /**
    * The delivery this is about. The service has one that was answered with `running` as open until a
-   * card or a `status` other than `working` comes for it.
+   * card or a `status` other than `working` comes for it. All that a press on Post or Don't post
+   * brings about names that press, and nothing else does.
    */
   eventId?: string;
   reply?: string;
@@ -592,6 +625,7 @@ export type ChatAnswer =
         | ChatStarted
         | ChatBegun
         | ChatFinished
+        | ChatLinked
         | ChatSendOutcome
         | ChatRevoking
         | ChatReadsOn

@@ -660,11 +660,22 @@ describe("#3617: what each role may ask for", () => {
     expect((await snapshotOf(sam, own!)).task).not.toHaveProperty("cantChange");
     for (const peer of [kit, me])
       expect(Object.values(await marks(peer)).flat()).toEqual(Array(6).fill(undefined));
+    e.end(e.send(own!, MEMBERS).turnId);
+    e.end(e.send(owners!, OWNERS).turnId);
+    e.end(e.send(kits!, MANAGERS).turnId);
     // One put away says it too.
     for (const taskId of [own!, owners!]) await request(kit, "command", "task.archive", { taskId });
     const { value } = await request(sam, "read", "tasks.archived", { botId: e.ada });
     const away = (value as { tasks: Frame[] }).tasks.map(({ id, cantChange }) => [id, cantChange]);
     expect(Object.fromEntries(away)).toEqual({ [own!]: undefined, [owners!]: true });
+    // So does a message a search finds in one, and only there (#5364).
+    const found = async (peer: Peer) => {
+      const answer = await request(peer, "read", "messages.search", { text: "hello" });
+      const { hits } = answer.value as { hits: Frame[] };
+      return Object.fromEntries(hits.map(({ taskId, cantChange }) => [taskId, cantChange]));
+    };
+    expect(await found(sam)).toEqual({ [own!]: undefined, [owners!]: true, [kits!]: undefined });
+    expect(Object.values(await found(kit))).toEqual([undefined, undefined, undefined]);
   });
 
   it("#3617: a Member's chat stays theirs, also with someone else's answers and messages in it", async () => {

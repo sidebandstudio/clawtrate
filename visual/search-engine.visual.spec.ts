@@ -267,6 +267,156 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`The engine's search results at ${size.name}`, () => {
     test.use(contextFor(size));
 
+    for (const found of ["some", "none"] as const)
+      test(`#5362: a search through very many messages says that it goes on, then how far back it got, with ${found} found`, async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=main&${OTTO_DISK}&search=on`);
+        await onEngine(page);
+        // Each part of the search stops a day earlier. The last one it reads by itself, and the one
+        // asked for, wait until the test lets them go.
+        await page.evaluate((now) => {
+          type Command = { type: string; after?: { at: number } };
+          const fixture = (
+            window as unknown as {
+              clawtrateFixture: { invoke(command: Command): Promise<unknown> };
+            }
+          ).clawtrateFixture;
+          const original = fixture.invoke.bind(fixture);
+          let parts = 0;
+          const OLDER = [1, 2, 3].map((n) => ({
+            sessionKey: "agent:otto:main",
+            sessionId: null,
+            messageId: `older-${n}`,
+            botId: "otto",
+            role: "user",
+            timestamp: now - 20 * 86_400_000,
+            snippet: `Something older, number ${n}`,
+          }));
+          fixture.invoke = async (command) => {
+            if (command.type !== "searchMessages") return original(command);
+            const at = (command.after?.at ?? now) - 86_400_000;
+            const reply = (await original(command)) as { hits: unknown[] };
+            parts += 1;
+            if (command.after) reply.hits = parts === 11 ? OLDER : [];
+            if (parts >= 10) await new Promise((go) => Object.assign(window, { lastPart: go }));
+            return parts > 11 ? reply : { ...reply, searchedTo: { at, id: `m-${at}` } };
+          };
+        }, NOW.getTime());
+        await page.keyboard.press("ControlOrMeta+K");
+        const palette = page.getByTestId("search-palette");
+        await page.keyboard.type(found === "some" ? "router" : "kayak");
+        await expect.poll(() => page.evaluate(() => "lastPart" in window)).toBe(true);
+        const status = palette.getByTestId("search-status").locator("p");
+        await expect(status).toHaveText(["Searching…"]);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`search-engine-reading-${found}-dark-${size.name}.png`);
+        const go = () =>
+          page.evaluate(() => {
+            const held = window as unknown as { lastPart?(): void };
+            held.lastPart!();
+            delete held.lastPart;
+          });
+        await go();
+        const older = palette.getByTestId("search-group-older");
+        await expect(older).toContainText(
+          found === "some" ? /Searched back to \w+ \d+\./ : /Nothing found back to \w+ \d+\./,
+        );
+        const action = older.locator('[id="s-opt-messages_58_older"]');
+        await expect(action).toHaveAccessibleName("Search older messages");
+        await expect(status).toHaveCount(0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(
+          `search-engine-searched-back-${found}-dark-${size.name}.png`,
+        );
+        // Asked for with the keyboard, it goes on in its place, and what it finds comes below.
+        const rows = palette.getByRole("option");
+        const count = await rows.count();
+        for (let n = 1; n < count; n += 1) await page.keyboard.press("ArrowDown");
+        await expect(action).toHaveAttribute("aria-selected", "true");
+        const places = () =>
+          rows.evaluateAll(
+            (all, first) => all.slice(0, first).map((row) => row.getBoundingClientRect().top),
+            count,
+          );
+        const before = await places();
+        await page.keyboard.press("Enter");
+        await expect(action).toHaveAccessibleName("Searching…");
+        expect(await places()).toEqual(before);
+        await expect.poll(() => page.evaluate(() => "lastPart" in window)).toBe(true);
+        await go();
+        await expect(rows).toHaveCount(count + 3);
+        expect(await places()).toEqual(before);
+        await expect(action).toHaveAttribute("aria-selected", "true");
+        // With every message read, the action's own row says so, still in its place.
+        await expect.poll(() => page.evaluate(() => "lastPart" in window)).toBe(true);
+        await go();
+        await expect(action).toHaveAccessibleName("Searched all messages.");
+        await expect(older).not.toContainText(/back to/);
+        expect(await places()).toEqual(before);
+      });
+
+    test("#5364: a settled chat is found by its name and by its messages, says so, and is reopened when chosen", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&search=on`);
+      await onEngine(page);
+      await page.evaluate(
+        async ({ at }) => {
+          type Settled = { key: string; title: string; updatedAt: number | null };
+          type Command = { type: string; query?: string; botId?: string | null };
+          const fixture = (
+            window as unknown as {
+              clawtrateFixture: { invoke(command: Command): Promise<unknown> };
+            }
+          ).clawtrateFixture;
+          const original = fixture.invoke.bind(fixture);
+          const { tasks } = (await original({ type: "listArchived", botId: "otto" })) as {
+            tasks: Settled[];
+          };
+          const [task] = tasks;
+          Object.assign(window, { settledTitle: task!.title });
+          fixture.invoke = async (command) => {
+            if (command.type !== "searchMessages") return original(command);
+            const reply = (await original(command)) as { hits: unknown[]; titles: object };
+            const hit = {
+              sessionKey: task!.key,
+              sessionId: null,
+              messageId: "m-settled",
+              botId: "otto",
+              role: "assistant",
+              timestamp: at,
+              snippet: `${command.query} is done.`,
+              plain: true,
+              settled: true,
+            };
+            return {
+              ...reply,
+              hits: [...reply.hits, hit],
+              titles: { ...reply.titles, [task!.key]: task!.title },
+              settled: [task],
+            };
+          };
+        },
+        { at: NOW.getTime() - 9 * 86_400_000 },
+      );
+      const title = await page.evaluate(
+        () => (window as unknown as { settledTitle: string }).settledTitle,
+      );
+      await page.keyboard.press("ControlOrMeta+K");
+      const palette = page.getByTestId("search-palette");
+      await page.keyboard.type(title.split(" ")[0]!);
+      const chat = palette.getByRole("option", { name: `Task ${title}, settled, Otto` });
+      await expect(chat).toContainText("Otto · Settled");
+      const message = palette.getByRole("option", { name: `Message in ${title}, settled, from` });
+      await expect(message).toContainText("Otto · Settled");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`search-engine-settled-dark-${size.name}.png`);
+      await chat.click();
+      await expect(palette).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    });
+
     test("F-731: Enter on a file result opens it in its bot's Files and closes the palette", async ({
       page,
     }) => {
