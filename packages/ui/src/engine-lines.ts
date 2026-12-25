@@ -359,6 +359,10 @@ export function engineLineWords(
           `Rename or remove that server in ${program}'s settings.`,
       );
     }
+    case "folder-tools-off":
+      return plain(
+        `${bot}'s folder brings connected tools of its own. They stay off while ${bot} asks first.`,
+      );
     case "blocked":
       return plain(blockedWords(line.what, line.rule));
     case "bot-made":

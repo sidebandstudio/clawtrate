@@ -37,8 +37,10 @@
 //   effort or speed is applied to the live session with `setModel` and `applyFlagSettings`. In a
 //   session that asks every time, or asks first about a tool Claude Code asks about,
 //   `disableAllHooks` too: the hooks and mods set up in Claude Code don't run there, so only the
-//   person's answer counts. The hooks above still do, as an administrator's do; in the second, and
-//   in one kept to the bot's folder, one that fails blocks the call (`onFailure`). A session that
+//   person's answer counts. So it is in Ask before changes where the bot's folder isn't plain
+//   (`strict`, see `plain.ts`), and the tool servers the folder brings stay off there
+//   (`disabledMcpjsonServers`). The hooks above still do, as an administrator's do; in the last two,
+//   and in one kept to the bot's folder, one that fails blocks the call (`onFailure`). A session that
 //   asks every time has CLAUDE_CODE_DISABLE_CRON in its environment, so nothing Claude Code's own
 //   scheduler was given earlier in the conversation comes due there.
 // - A session kept to the bot's folder (`ownFolderOnly`) has more left out: the person's settings,
@@ -382,11 +384,15 @@ const askRules = (askFirst: readonly string[]): string[] =>
     pattern === "shell" ? [...SHELL_TOOLS] : pattern === "web" ? [] : [pattern],
   );
 
-/** The options `query` is started with. `resumeSessionId` absent starts a new conversation. */
+/**
+ * The options `query` is started with. `resumeSessionId` absent starts a new conversation. `strict`:
+ * the bot asks before changes and its folder isn't plain; the names of the tool servers it brings.
+ */
 export function queryOptions(
   input: OpenSessionInput,
   executable: string,
   callbacks: QueryCallbacks,
+  strict?: readonly string[],
 ): Options {
   const permissionMode = claudeMode(input.permissionMode);
   const server = input.toolServer;
@@ -430,7 +436,7 @@ export function queryOptions(
         ? callbacks.beforeTool
         : undefined,
       callbacks.ticketTool,
-      askFirst.length > 0 || input.ownFolderOnly === true,
+      askFirst.length > 0 || input.ownFolderOnly === true || strict !== undefined,
     ),
     stderr: callbacks.stderr,
     includePartialMessages: true,
@@ -440,7 +446,10 @@ export function queryOptions(
     ...(input.effort === undefined ? {} : { effort: input.effort as EffortLevel }),
     settings: {
       fastMode: input.fast === true,
-      ...((input.asksEveryTime === true || askFirst.length > 0) && { disableAllHooks: true }),
+      ...((input.asksEveryTime === true || askFirst.length > 0 || strict !== undefined) && {
+        disableAllHooks: true,
+      }),
+      ...(strict !== undefined && strict.length > 0 && { disabledMcpjsonServers: [...strict] }),
       ...(input.ownFolderOnly === true && {
         autoMemoryEnabled: false,
         disableClaudeAiConnectors: true,

@@ -17,6 +17,8 @@ import {
   RulesNotHeldError,
   CantAnswerOnlyError,
   CantAskEveryTimeError,
+  FolderSettingsError,
+  settingsRefusalText,
   serverForm,
   SignInNeededError,
   TOOL_SERVER_NAME,
@@ -117,7 +119,7 @@ import type { LimitReads } from "../subscriptions/limit-reads.ts";
 import { signedInBy } from "../agents/installers.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../agents/setup.ts";
-import { CANT_ASK_REFUSED } from "../devices/roles.ts";
+import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
 import { whyNotRunnable } from "./commands.ts";
 import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
@@ -2122,6 +2124,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
       return;
     }
+    if (notice.kind === "folder_tools_off") {
+      // Once in a chat, whatever session of it says so.
+      commitAs(taskId, `folder-tools-off:${taskId}`, "turn.notice", {
+        taskId,
+        folderToolsOff: true,
+      });
+      return;
+    }
     if (notice.kind === "tool_server_failed") {
       const name = failureText(notice.name, LINE_TOOL_SERVER_CHARS);
       if (name === null) return;
@@ -2676,7 +2686,22 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Its program changed since it was asked: nothing of it was started for the turn.
       if (error instanceof CantAnswerOnlyError) throw new LineError(CANT_ONLY_ANSWER);
       if (error instanceof CantAskEveryTimeError)
-        throw new LineError(bot.forWork === undefined ? CANT_ASK_REFUSED : CANT_WORK);
+        throw new LineError(
+          bot.forWork !== undefined
+            ? CANT_WORK
+            : bot.forWords === true
+              ? CANT_ASK_REFUSED
+              : updateToAskLine(
+                  AGENT_NAMES[bot.agent as BotAgent],
+                  machine === undefined
+                    ? undefined
+                    : (options.machineName?.(machine) ?? "the computer it works on"),
+                ),
+        );
+      if (error instanceof FolderSettingsError) {
+        const { name = "this bot" } = record.view((state) => state.bot(task.botId)) ?? {};
+        throw new LineError(settingsRefusalText(name, error.refusal));
+      }
       // Refused for want of a sign-in the person runs: the line says what to run.
       const line =
         error instanceof SignInNeededError

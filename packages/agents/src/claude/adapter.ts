@@ -57,7 +57,8 @@ import {
 import { notAsked, notHeldLine, RulesNotHeldError } from "../rules.ts";
 import { readClaudeLimits } from "./limits.ts";
 import { readClaudeModels } from "./models.ts";
-import { ClaudeSession } from "./session.ts";
+import { folderLook, FolderSettingsError, heldFolder } from "./plain.ts";
+import { asksBeforeChanges, ClaudeSession, LOOK_MS } from "./session.ts";
 import { answersOnlyOn, askingOn, asksEveryTimeOn, stampOf, VERSION_READ_MS } from "./version.ts";
 
 export interface ClaudeAdapterOptions {
@@ -184,9 +185,27 @@ export class ClaudeAdapter implements AgentAdapter {
     return asksEveryTimeOn(await this.#readVersion(executable, input));
   }
 
+  /** Whether the bot's folder is set up (`plain.ts`); yes when the look takes too long. */
+  async #isSetUp(input: OpenSessionInput): Promise<boolean> {
+    const late = (this.#options.clock ?? SYSTEM_CLOCK).sleep(LOOK_MS).then(() => "set-up");
+    return (await Promise.race([folderLook(input.cwd, input.env), late])) === "set-up";
+  }
+
+  /**
+   * The names of the tool servers a folder that is set up brings. Fails with `FolderSettingsError`
+   * when its settings can't be held to the person's answers, or the look takes too long.
+   */
+  async #heldFolder(input: OpenSessionInput): Promise<string[]> {
+    const late = (this.#options.clock ?? SYSTEM_CLOCK).sleep(LOOK_MS).then(() => undefined);
+    const servers = await Promise.race([heldFolder(input.cwd, input.env), late]);
+    if (servers === undefined) throw new FolderSettingsError("unchecked");
+    return servers;
+  }
+
   /**
    * Fails when there is no `claude` to start, or none that can be held to `answersOnly`,
-   * `asksEveryTime`, `ownFolderOnly` or a connected tool of `askFirst`.
+   * `asksEveryTime`, `ownFolderOnly`, a connected tool of `askFirst`, or to ask before changes in a
+   * folder that isn't plain.
    */
   async openSession(input: OpenSessionInput): Promise<AgentSession> {
     const executable = await findClaude(input.env, this.#options.claudePath);
@@ -215,6 +234,12 @@ export class ClaudeAdapter implements AgentAdapter {
       if (!(await this.#readAsks(executable, input)))
         throw new RulesNotHeldError(notHeldLine("this version of Claude Code", notAsked(asked)));
     }
+    let strict: string[] | undefined;
+    if (asksBeforeChanges(input) && (await this.#isSetUp(input))) {
+      input.beforeActing?.();
+      if (!(await this.#readAsks(executable, input))) throw new CantAskEveryTimeError();
+      strict = await this.#heldFolder(input);
+    }
     const run = this.#options.run ?? (await loadQuery());
     const log = this.#options.log ?? ((line: string) => console.warn(line));
     const newUuid = this.#options.newUuid ?? randomUUID;
@@ -226,6 +251,9 @@ export class ClaudeAdapter implements AgentAdapter {
       log,
       newUuid,
       clock,
+      ...(strict && { strict }),
+      holds: () => this.#readAsks(executable, input),
+      heldFolder: () => this.#heldFolder(input),
       ...(engineTickets === undefined ? {} : { engineTickets }),
     });
   }

@@ -1832,6 +1832,8 @@ export type EngineLine =
    * tool server's name, so the bot can't use the engine's tools. Once an agent session.
    */
   | { kind: "tools-shadowed"; agent: "claude" | "codex" }
+  /** `folder-tools-off`: the connected tools the bot's folder brings stay off while it asks first. */
+  | { kind: "folder-tools-off" }
   /**
    * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,
    * and the `rule` that refused it as the engine names it (`no mcp__mail__send`, `only habits.md`).

@@ -1466,6 +1466,11 @@ export type TaskLine =
       agent: "claude" | "codex";
     }
   /**
+   * `folder-tools-off`: the bot asks before changes, and the connected tools its folder brings stay
+   * off meanwhile. Once a task. The sentence is `folderToolsOffText`.
+   */
+  | { kind: "folder-tools-off" }
+  /**
    * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,
    * and the `rule` that refused it, each one line cut to `LINE_BLOCKED_CHARS`. A row in the chat,
    * never a card and never a question. The sentence is `blockedText`.
@@ -2504,6 +2509,10 @@ export { AGENT_NAMES };
 export const toolsShadowedText = (bot: string, program: string): string =>
   `${bot} can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
   `Rename or remove that server in ${program}'s settings.`;
+
+/** A `folder-tools-off` line's sentence, of the task's bot. */
+export const folderToolsOffText = (bot: string): string =>
+  `${bot}'s folder brings connected tools of its own. They stay off while ${bot} asks first.`;
 
 /** `full`: the bot never asks. `ask`: it asks before acting. */
 export const PERMISSIONS = ["full", "ask"] as const;

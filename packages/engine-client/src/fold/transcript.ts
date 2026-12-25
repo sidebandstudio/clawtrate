@@ -187,6 +187,8 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       return { kind: line.kind, count: line.count };
     case "tools-shadowed":
       return { kind: line.kind, agent: line.agent };
+    case "folder-tools-off":
+      return { kind: line.kind };
     case "blocked":
       return { kind: line.kind, what: line.what, rule: line.rule };
     case "bot-made": {
