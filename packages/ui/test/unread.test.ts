@@ -70,6 +70,15 @@ it("#3535: a hidden call leaves replies off the badge, but failures, waits and o
   expect(badgeCount({ otto: [waiting] }, {}, null, atHide, reply.key)).toBe(1);
 });
 
+it("#5612: the badge counts a failed chat the same while its message waits for the reset and after", () => {
+  const atHide = task(100, false);
+  const failed: Task = { ...task(150), status: "failed" };
+  const waits: Task = { ...failed, status: "idle", waitsForReset: true };
+  for (const calling of [null, failed.key])
+    for (const each of [failed, waits])
+      expect(badgeCount({ otto: [each] }, {}, null, atHide, calling)).toBe(1);
+});
+
 it("#3535: my spoken message stays off the hidden badge while queued or running, but a failure of that same turn counts", () => {
   const hidden = task(100, false);
   for (const status of ["queued", "running"] as const) {
