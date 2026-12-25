@@ -36,7 +36,7 @@
           - button "Sign in"
     - listitem:
       - paragraph: Codex
-      - paragraph: Your ChatGPT plan. Not on this Mac.
+      - paragraph: Works with any ChatGPT plan, even the free one. Not on this Mac.
       - button "Set up"
   - button "Skip for now"
   - button "Start" [disabled]
