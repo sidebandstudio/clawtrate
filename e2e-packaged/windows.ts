@@ -478,6 +478,10 @@ export type TrayMenu = {
  * too. Where Windows gives no place on the screen for it, each icon named Clawtrate there is pressed
  * in turn: another Clawtrate's looks the same, so only a menu of the process itself is read and
  * pressed. Every press is on the taskbar, on what the hidden icons are shown in, or on that menu.
+ *
+ * On GitHub it says the names of everything there, and a failure has a picture of that corner of the
+ * screen. On a person's own computer those can be private, so there it says only Clawtrate's own
+ * names and how many others there are, and its one picture is of the app's own menu.
  */
 export function exitFromTray(pid: number): TrayMenu {
   const [script, env] = desk(trayMenuScript(pid));
@@ -504,6 +508,8 @@ $under = [Windows.Automation.TreeScope]::Descendants
 [void]$desk::SetProcessDPIAware()
 $id = ${Number(pid)}
 function Note($line) { [Console]::Out.WriteLine($line) }
+# Other apps' names and the corner of the screen are for GitHub's log alone.
+$github = $env:GITHUB_ACTIONS -ceq 'true'
 # A picture of a part of the screen, for the log.
 function Picture($r) {
   $picture = New-Object Drawing.Bitmap ($r[2] - $r[0]), ($r[3] - $r[1])
@@ -517,17 +523,20 @@ $bar = [IntPtr]::Zero
 trap {
   Note "failed $($_.Exception.Message)"
   # The corner with the hidden icons and what opens over them, as a person would see it.
-  try { $r = $desk::RectOf($bar); Picture @([Math]::Max($r[0], $r[2] - 480), ($r[3] - 300), $r[2], $r[3]) } catch { Note "no picture: $($_.Exception.Message)" }
+  if ($github) { try { $r = $desk::RectOf($bar); Picture @([Math]::Max($r[0], $r[2] - 480), ($r[3] - 300), $r[2], $r[3]) } catch { Note "no picture: $($_.Exception.Message)" } }
   break
 }
 $bar = $desk::Taskbar()
 if ($bar -eq [IntPtr]::Zero) { throw 'there is no taskbar' }
 $shell = $desk::Owner($bar)
 Note "app $id, taskbar $shell"
-# A window's process and kind, never its title.
+# A window's process, kind and place. Off GitHub another app's is only that, with its process ID.
 function Whose($window) {
+  if ($window -eq [IntPtr]::Zero) { return 'no window' }
   $owner = $desk::Owner($window)
-  "$((Get-Process -Id $owner -ErrorAction SilentlyContinue).ProcessName) $owner $($desk::ClassOf($window)) at $($desk::RectOf($window) -join ',')"
+  $name = (Get-Process -Id $owner -ErrorAction SilentlyContinue).ProcessName
+  $what = if ($github -or $owner -eq $id -or $owner -eq $shell -or $name -eq 'Clawtrate') { "$name $owner $($desk::ClassOf($window))" } else { "another app $owner" }
+  "$what at $($desk::RectOf($window) -join ',')"
 }
 # An element's name; empty for one that went meanwhile.
 function NameOf($part) { try { $part.Current.Name } catch { '' } }
@@ -537,6 +546,14 @@ function Plain($name) { $name -replace '^\\P{L}+|\\P{L}+$', '' }
 function IsClawtrate($part) { (Plain (NameOf $part)) -like 'Clawtrate*' }
 # A name for the log, where a first character that isn't a letter, and any the log can't show, is its code.
 function Coded($name) { [regex]::Replace($name, '^\\P{L}|[^\\x20-\\x7E]', { param($found) '<U+{0:X4}>' -f [int][char]$found.Value }) }
+# Names for the log. An icon's or a taskbar button's can hold an account or a window's title, so off
+# GitHub only those that are Clawtrate and no more are said, and the others counted.
+function Told($names) {
+  $names = @($names | Where-Object { $_ })
+  $said = @($names | Where-Object { $github -or (Plain $_) -eq 'Clawtrate' })
+  $rest = @(if ($said.Count -lt $names.Count) { "$($names.Count - $said.Count) more" })
+  (@($said | Select-Object -First 30 | ForEach-Object { Coded $_ }) + $rest) -join '|'
+}
 # Windows' result and the place it gave: S_OK for an icon it shows, S_FALSE for one behind the hidden
 # icons, an error for one it doesn't have.
 function Say($at) {
@@ -611,9 +628,10 @@ function Settled($read, $tries) {
   }
   ''
 }
-# The names in a window, for the log.
+# The names in a window: all in the app's own, else as Told says them.
 function Names($window) {
-  @($ae::FromHandle($window).FindAll($under, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { NameOf $_ } | Where-Object { $_ } | Select-Object -First 30 | ForEach-Object { Coded $_ }) -join '|'
+  $names = @($ae::FromHandle($window).FindAll($under, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { NameOf $_ } | Where-Object { $_ })
+  if ($desk::Owner($window) -eq $id) { @($names | Select-Object -First 30 | ForEach-Object { Coded $_ }) -join '|' } else { Told $names }
 }
 # What is under the middle of the place Windows gave: its window, then the names there, inside out.
 function Under($at) {
@@ -621,9 +639,9 @@ function Under($at) {
   $names = @()
   try {
     $part = $ae::FromPoint((New-Object Windows.Point $x, $y))
-    for ($up = 0; $up -lt 4 -and $null -ne $part; $up++) { $names += Coded (NameOf $part); $part = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($part) }
+    for ($up = 0; $up -lt 4 -and $null -ne $part; $up++) { $names += NameOf $part; $part = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($part) }
   } catch {}
-  "under it $(Whose ($desk::RootAt($x, $y))), named $($names -join '|')"
+  "under it $(Whose ($desk::RootAt($x, $y))), named $(Told $names)"
 }
 # Ends the script, with what is on the taskbar and which windows of its process are on the screen.
 function Lost($why) {
@@ -633,15 +651,15 @@ function Lost($why) {
 }
 function ShowHidden {
   if ($null -ne (Flyout)) { return }
-  $button = $null
+  $button = $null; $by = $null
   # By its names first: other items of Windows 11's taskbar can have its automation ID too.
   foreach ($way in @($ae::NameProperty, 'Show Hidden Icons'), @($ae::NameProperty, 'Notification Chevron'), @($ae::AutomationIdProperty, 'SystemTrayIcon')) {
-    if (-not $button) { $button = $ae::FromHandle($bar).FindFirst($under, (New-Object Windows.Automation.PropertyCondition($way[0], $way[1], [Windows.Automation.PropertyConditionFlags]::IgnoreCase))) }
+    if (-not $button) { $by = $way[1]; $button = $ae::FromHandle($bar).FindFirst($under, (New-Object Windows.Automation.PropertyCondition($way[0], $way[1], [Windows.Automation.PropertyConditionFlags]::IgnoreCase))) }
   }
   if (-not $button) { Lost 'the taskbar has no Show hidden icons' }
   $box = $button.Current.BoundingRectangle
   $x = [int]($box.X + $box.Width / 2); $y = [int]($box.Y + $box.Height / 2)
-  Note "chevron $($button.Current.Name) at $x,$y"
+  Note "chevron $by at $x,$y"
   if (-not (InTray $x $y)) { throw "over Show hidden icons is $(Whose ($desk::RootAt($x, $y)))" }
   $script:before = @($desk::OnScreen())
   # Twice at most: a menu still open can take the first press, only to close.
@@ -707,6 +725,11 @@ for ($n = 0; $n -lt 4 -and $null -eq $menu; $n++) {
 if ($null -eq $menu) { throw 'no menu of the app itself opened' }
 $items = @(Items $menu)
 Note "items $(($items | ForEach-Object { Plain (NameOf $_) }) -join '|')"
+# Ends the script when another window lies over Exit: then it is neither in the picture nor pressed.
+function ExitShows {
+  $root = $desk::RootAt($x, $y)
+  if ($root -ne $menu) { throw "over Exit at $x,$y is $(Whose $root)" }
+}
 $exit = $items | Where-Object { (Plain (NameOf $_)) -eq 'Exit' } | Select-Object -First 1
 if ($exit) {
   $box = $exit.Current.BoundingRectangle
@@ -715,11 +738,11 @@ if ($exit) {
   # The icon's own tooltip can lie over the menu, and goes once the pointer has left the icon.
   $desk::Point($x, $y)
   for ($i = 0; $i -lt 16 -and $desk::RootAt($x, $y) -ne $menu; $i++) { Start-Sleep -Milliseconds 250 }
+  ExitShows
 }
 Picture ($desk::RectOf($menu))
 if ($exit) {
-  $root = $desk::RootAt($x, $y)
-  if ($root -ne $menu) { throw "over Exit at $x,$y is $(Whose $root)" }
+  ExitShows
   $desk::Press($x, $y, $false)
   Note 'pressed Exit'
 }`;

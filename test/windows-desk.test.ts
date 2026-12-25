@@ -82,7 +82,8 @@ it("#5498: Exit is pressed by the script that opened the icon's menu, after its 
   const picture = script.indexOf("Picture ($desk::RectOf($menu))");
   expect(picture).toBeGreaterThan(0);
   // Exit is pressed only where the app's own menu is under it.
-  const own = script.indexOf("if ($root -ne $menu) { throw", picture);
+  expect(script).toMatch(/function ExitShows \{[^}]+if \(\$root -ne \$menu\) \{ throw/);
+  const own = script.indexOf("  ExitShows\n", picture);
   expect(own).toBeGreaterThan(picture);
   expect(script.indexOf("$desk::Press($x, $y, $false)", picture)).toBeGreaterThan(own);
   // The hidden icons' button by its names first, and never another Clawtrate's icon.
@@ -109,6 +110,21 @@ it("#5498: an icon and a menu item are known by their letters, whatever Windows 
   expect(script.split("-like 'Clawtrate*'")).toHaveLength(2);
   expect(script).not.toContain("-notlike 'Clawtrate*'");
   expect(script.split("(IsClawtrate $part)")).toHaveLength(3);
+});
+
+it("#5498: other apps' names and the corner of the screen are in GitHub's log alone", () => {
+  shell.answer = "";
+  exitFromTray(4242);
+  const script = shell.calls[0]!.args.at(-1)!;
+  expect(script).toContain("$github = $env:GITHUB_ACTIONS -ceq 'true'");
+  // The corner's picture, another app's process and kind, and any name that isn't Clawtrate's.
+  expect(script).toContain("if ($github) { try { $r = $desk::RectOf($bar); Picture ");
+  expect(script).toContain("if ($github -or $owner -eq $id -or $owner -eq $shell -or");
+  expect(script).toContain("$github -or (Plain $_) -eq 'Clawtrate'");
+  // The menu's own picture is taken only once nothing lies over Exit.
+  const shows = script.indexOf("  ExitShows\n");
+  expect(shows).toBeGreaterThan(0);
+  expect(shows).toBeLessThan(script.indexOf("Picture ($desk::RectOf($menu))"));
 });
 
 it("#5498: a script that fails says every line it had come to, and logs its picture apart", () => {
