@@ -354,7 +354,8 @@ function writeAll(fd: number, bytes: Uint8Array, write: WriteSome): void {
 /**
  * A new 0700 folder of the engine's own in `root`, named for `agent`, holding the installer,
  * created by this attempt and written whole; on any failure the folder goes and nothing is
- * returned. `name` is the script's file name; `zone`, on Windows, the mark a browser gives a
+ * returned. `name` is the script's file name. On Windows, where a mode says nothing, `close` closes
+ * the empty folder to others before the file is made, and `zone` is the mark a browser gives a
  * download, written to the file's `Zone.Identifier` before a byte of the script.
  */
 export async function prepareAttempt(
@@ -362,12 +363,17 @@ export async function prepareAttempt(
   agent: BotAgent,
   script: Uint8Array,
   write: WriteSome = writeSync,
-  { name = SCRIPT, zone }: { name?: string; zone?: string } = {},
+  {
+    name = SCRIPT,
+    zone,
+    close,
+  }: { name?: string; zone?: string; close?: (folder: string) => Promise<void> } = {},
 ): Promise<string> {
   await mkdir(root, { recursive: true, mode: 0o700 });
   const folder = await mkdtemp(join(root, `attempt-${agent}-`));
   const path = join(folder, name);
   try {
+    await close?.(folder);
     // `wx`: created here, never one that was there.
     const fd = openSync(path, "wx", 0o600);
     try {
@@ -396,12 +402,12 @@ export const attemptsOf = (root: string, agent: BotAgent): string[] =>
 
 /**
  * An attempt's folder whose installer has ended, removed only as `prepareAttempt` makes it: with
- * the script in it, a plain file, or nothing yet. With anything else in it, it stays as it is.
+ * the script `name` in it, a plain file, or nothing yet. With anything else in it, it stays.
  */
-export function removeEnded(folder: string): void {
+export function removeEnded(folder: string, name: string = SCRIPT): void {
   const inside = readdirSync(folder, { withFileTypes: true });
-  if (inside.some((entry) => entry.name !== SCRIPT || !entry.isFile())) return;
-  if (inside.length > 0) unlinkSync(join(folder, SCRIPT));
+  if (inside.some((entry) => entry.name !== name || !entry.isFile())) return;
+  if (inside.length > 0) unlinkSync(join(folder, name));
   rmdirSync(folder);
 }
 

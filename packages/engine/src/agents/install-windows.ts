@@ -9,25 +9,42 @@
 // - puts itself in a job that Windows closes when the holder ends, however it ends, ending every
 //   process the installer started with it (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`);
 // - takes a mutex named for the agent and the person, which Windows frees when the holder ends,
-//   a crash too; one held elsewhere ends it with `LOCK_BUSY`, having run nothing.
-// Then it runs the saved file, so the PC's PowerShell policy decides whether it may run. A refusal
-// ends it with `POLICY_REFUSED`. It never sets, asks for or works around that policy.
+//   a crash too; one held elsewhere ends it with `LOCK_BUSY`, having run nothing;
+// - opens the saved file so that nobody can write to it, rename it or delete it until the holder
+//   ends, and refuses one whose SHA-256 isn't that of the bytes the engine fetched (`NOT_HELD`);
+// - asks Windows' application control whether the file may run, whatever the PowerShell policy
+//   is: PowerShell itself skips that question under `Bypass`;
+// - reads the PC's PowerShell policy in every place one can be set.
+//
+// Where anyone set a policy, in any scope, it decides whether the saved file may run, as it would
+// for any download. Only where none is set does the holder give its own process, and nothing that
+// it starts, `Bypass`: Windows PowerShell then runs no scripts at all, and the makers' own line
+// (`irm ... | iex`) isn't asked either. `RemoteSigned` would run neither installer. Claude Code's
+// has no signature, and the signer of Codex's isn't a publisher the PC trusts, so PowerShell would
+// ask, in a window nobody sees. `docs/decisions.md` has the reasons.
+//
+// Any refusal, and any answer the holder doesn't expect, ends it with `POLICY_REFUSED`. It writes
+// no policy to a scope that lasts, takes no mark off a file and tries nothing a second way.
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { basename, dirname, win32 } from "node:path";
 import type { ProgramLaunch } from "@clawtrate/agents";
 import { ATTEMPT, LOCK_BUSY, type InstallerSpec } from "./install.ts";
 import { windowsPlaces } from "./installers.ts";
 
-/** The agents the engine installs on Windows, each from its maker's own Windows script. */
+/** The agents the engine installs on Windows, each from its maker's own Windows script. A person is
+ * told its `maker` and its `url` before anything is fetched. */
 export const WINDOWS_INSTALLERS: Readonly<
-  Record<"claude" | "codex", Pick<InstallerSpec, "url" | "hosts" | "env">>
+  Record<"claude" | "codex", Pick<InstallerSpec, "url" | "hosts" | "env"> & { maker: string }>
 > = {
   claude: {
+    maker: "Anthropic",
     url: "https://claude.ai/install.ps1",
     hosts: ["claude.ai", "downloads.claude.ai"],
     env: {},
   },
   codex: {
+    maker: "OpenAI",
     url: "https://chatgpt.com/codex/install.ps1",
     hosts: ["chatgpt.com", "releases.openai.com"],
     env: { CODEX_NON_INTERACTIVE: "1" },
@@ -38,9 +55,12 @@ export const WINDOWS_INSTALLERS: Readonly<
 export const WINDOWS_SCRIPT = "install.ps1";
 /** The mark a browser leaves on a file from the internet. Windows' policies read it. */
 export const INTERNET_ZONE = "[ZoneTransfer]\r\nZoneId=3\r\n";
-/** Windows refused the installer under the PC's PowerShell policy, or a policy limits the session. */
+/** A setting of the PC refused the installer or limits the session, or couldn't be read. */
 export const POLICY_REFUSED = 77;
-/** The holder could not hold the install (no job, no mutex, or administrator rights): nothing ran. */
+/**
+ * The holder could not hold the install (no job, no mutex, administrator rights, or a file that
+ * isn't the one fetched): nothing ran.
+ */
 export const NOT_HELD = 78;
 
 /** A path on a local drive, plain: no `..`, no stream, nothing PowerShell or a list would split. */
@@ -52,13 +72,15 @@ const plainDrivePath = (path: string): boolean =>
 /** What every Windows install runs with: its PowerShell and its fixed variables. */
 export interface WindowsInstaller {
   readonly powershell: string;
+  /** Windows' own tool for a folder's permissions. */
+  readonly icacls: string;
   readonly env: Readonly<Record<string, string>>;
 }
 
 /**
  * The PowerShell and the fixed environment an install runs with on this PC; none where Windows'
  * own folder, the profile or the local application data is not a plain path on a drive, or
- * PowerShell can't be run. libuv gives a child the engine's own value of each logon variable that
+ * PowerShell or `icacls` can't be run. libuv gives a child the engine's own value of each logon variable that
  * its environment lacks, so every one of them is named here, the unused ones empty.
  */
 export function windowsInstaller(
@@ -72,10 +94,12 @@ export function windowsInstaller(
   const system = win32.join(root, "System32");
   const shell = win32.join(system, "WindowsPowerShell", "v1.0");
   const powershell = win32.join(shell, "powershell.exe");
-  if (!canRun(powershell)) return undefined;
+  const icacls = win32.join(system, "icacls.exe");
+  if (!canRun(powershell) || !canRun(icacls)) return undefined;
   const temp = win32.join(local, "Temp");
   return {
     powershell,
+    icacls,
     env: {
       SYSTEMROOT: root,
       WINDIR: root,
@@ -100,8 +124,16 @@ export function windowsInstaller(
   };
 }
 
-const kernel32 = (name: string, returns: string, takes: string) =>
-  `$t.DefinePInvokeMethod('${name}','kernel32.dll','Public, Static, PinvokeImpl','Standard',${returns},[Type[]]@(${takes}),'Winapi','Unicode').SetImplementationFlags('PreserveSig')`;
+const native = (dll: string, name: string, returns: string, takes: string) =>
+  `$t.DefinePInvokeMethod('${name}','${dll}.dll','Public, Static, PinvokeImpl','Standard',${returns},[Type[]]@(${takes}),'Winapi','Unicode').SetImplementationFlags('PreserveSig')`;
+
+/** The scopes of a PowerShell policy, as `Get-ExecutionPolicy -List` names and orders them. */
+const SCOPES = "MachinePolicy UserPolicy Process CurrentUser LocalMachine";
+/** Where Windows PowerShell keeps a policy that lasts, for the PC and for the person. */
+const POLICY_KEYS = [
+  "Software\\Policies\\Microsoft\\Windows\\PowerShell",
+  "Software\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell",
+];
 
 /** The holder's code: fixed text with single quotes only, the same for every attempt of `agent`. */
 export const holderCode = (agent: keyof typeof WINDOWS_INSTALLERS): string =>
@@ -112,10 +144,33 @@ export const holderCode = (agent: keyof typeof WINDOWS_INSTALLERS): string =>
     `if ([Security.Principal.WindowsPrincipal]::new($me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {exit ${NOT_HELD}}`,
     "try {",
     "$t=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('ClawtrateInstall'),'Run').DefineDynamicModule('ClawtrateInstall').DefineType('Job','Public, Class')",
-    kernel32("CreateJobObjectW", "[IntPtr]", "[IntPtr],[IntPtr]"),
-    kernel32("SetInformationJobObject", "[Boolean]", "[IntPtr],[Int32],[IntPtr],[UInt32]"),
-    kernel32("AssignProcessToJobObject", "[Boolean]", "[IntPtr],[IntPtr]"),
-    kernel32("GetCurrentProcess", "[IntPtr]", ""),
+    native("kernel32", "CreateJobObjectW", "[IntPtr]", "[IntPtr],[IntPtr]"),
+    native(
+      "kernel32",
+      "SetInformationJobObject",
+      "[Boolean]",
+      "[IntPtr],[Int32],[IntPtr],[UInt32]",
+    ),
+    native("kernel32", "AssignProcessToJobObject", "[Boolean]", "[IntPtr],[IntPtr]"),
+    native("kernel32", "GetCurrentProcess", "[IntPtr]", ""),
+    native(
+      "advapi32",
+      "SaferIdentifyLevel",
+      "[Boolean]",
+      "[UInt32],[IntPtr],[IntPtr].MakeByRefType(),[String]",
+    ),
+    native(
+      "advapi32",
+      "SaferComputeTokenFromLevel",
+      "[Boolean]",
+      "[IntPtr],[IntPtr],[IntPtr].MakeByRefType(),[UInt32],[IntPtr]",
+    ),
+    native(
+      "advapi32",
+      "RegOpenKeyExW",
+      "[Int32]",
+      "[IntPtr],[String],[UInt32],[UInt32],[IntPtr].MakeByRefType()",
+    ),
     "$k=$t.CreateType()",
     "$m=[Runtime.InteropServices.Marshal]",
     // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, its LimitFlags at offset 16: kill on job close.
@@ -130,41 +185,106 @@ export const holderCode = (agent: keyof typeof WINDOWS_INSTALLERS): string =>
     `} catch {exit ${NOT_HELD}}`,
     `if (!$held) {exit ${LOCK_BUSY}}`,
     "$file=$env:CLAWTRATE_INSTALLER",
-    "Remove-Item Env:CLAWTRATE_INSTALLER",
+    "$sum=$env:CLAWTRATE_INSTALLER_SHA256",
+    "Remove-Item Env:CLAWTRATE_INSTALLER,Env:CLAWTRATE_INSTALLER_SHA256",
+    // Read by others, written, renamed or deleted by nobody, until this process ends. A file that
+    // can't be opened is one something on the PC blocks or took away.
+    `try {$open=[IO.File]::Open($file,'Open','Read','Read')} catch {exit ${POLICY_REFUSED}}`,
+    `try {$found=[BitConverter]::ToString([Security.Cryptography.SHA256CryptoServiceProvider]::new().ComputeHash($open)).Replace('-','')} catch {exit ${NOT_HELD}}`,
+    `if ($found -ne $sum) {exit ${NOT_HELD}}`,
+    "try {",
+    // Windows' application control on this very file: first as PowerShell asks it (WLDP), then
+    // AppLocker and software restriction policies themselves, which PowerShell leaves out where
+    // WLDP only audits. SAFER_CODE_PROPERTIES: its size, what to check, the path, and no window.
+    // A null token says nothing restricts the file.
+    `if ('None','Audit' -notcontains [string][Management.Automation.Security.SystemPolicy]::GetLockdownPolicy($file,$null)) {exit ${POLICY_REFUSED}}`,
+    "$wide=[IntPtr]::Size -eq 8",
+    "$size=if ($wide) {136} else {112}",
+    "$code=$m::AllocHGlobal($size)",
+    "for ($i=0; $i -lt $size; $i++) {$m::WriteByte($code,$i,0)}",
+    "$m::WriteInt32($code,0,$size)",
+    "$m::WriteInt32($code,4,13)",
+    "$m::WriteIntPtr($code,8,$m::StringToHGlobalUni($file))",
+    "$m::WriteInt32($code,$(if ($wide) {128} else {108}),2)",
+    "$level=[IntPtr]::Zero",
+    "$token=[IntPtr]::Zero",
+    `if (!$k::SaferIdentifyLevel(1,$code,[ref]$level,'SCRIPT') -or !$k::SaferComputeTokenFromLevel($level,[IntPtr]::Zero,[ref]$token,1,[IntPtr]::Zero) -or $token -ne [IntPtr]::Zero) {exit ${POLICY_REFUSED}}`,
+    // Every scope by PowerShell's own reading. It calls a value it can't read or doesn't know
+    // unset, so the places they are kept in are read here too: there, any value is one set.
+    "$scopes=@(Get-ExecutionPolicy -List)",
+    `if (($scopes.ForEach({[string]$_.Scope}) -join ' ') -ne '${SCOPES}') {exit ${POLICY_REFUSED}}`,
+    "$unset=@($scopes | Where-Object {[string]$_.ExecutionPolicy -ne 'Undefined'}).Count -eq 0",
+    // HKEY_LOCAL_MACHINE and HKEY_CURRENT_USER, to read. Only "no such key" (2, 3) is none there.
+    "foreach ($hive in -2147483646,-2147483647) {",
+    `foreach ($at in ${POLICY_KEYS.map((key) => `'${key}'`).join(",")}) {`,
+    "$key=[IntPtr]::Zero",
+    "$opened=$k::RegOpenKeyExW([IntPtr]::new($hive),$at,0,0x20019,[ref]$key)",
+    "if (2,3 -contains $opened) {continue}",
+    `if ($opened -ne 0) {exit ${POLICY_REFUSED}}`,
+    "$names=[Microsoft.Win32.RegistryKey]::FromHandle([Microsoft.Win32.SafeHandles.SafeRegistryHandle]::new($key,$true)).GetValueNames()",
+    "if (@($names | Where-Object {'EnableScripts','ExecutionPolicy' -contains $_}).Count -gt 0) {$unset=$false}",
+    "}",
+    "}",
+    // This process alone, and only here. PowerShell throws where a group policy outranks it.
+    "if ($unset) {Set-ExecutionPolicy Bypass -Scope Process -Force}",
+    `} catch {exit ${POLICY_REFUSED}}`,
     "try {",
     // As the maker's own line runs it: an error the script doesn't stop on doesn't stop it.
     "$ErrorActionPreference='Continue'",
     "$global:LASTEXITCODE=0",
-    "& $file",
+    // PowerShell asks its policy as it puts this pipeline together; then the first command runs,
+    // before a line of the installer. The policy is an environment variable, so what the
+    // installer starts would get it: it goes first.
+    "if ($unset) {& {begin {Remove-Item Env:PSExecutionPolicyPreference}} | & $file} else {& $file}",
     "if ($LASTEXITCODE -ne 0) {exit 1}",
     "exit 0",
     "} catch {",
     // Windows' refusal comes before the file runs: its record names no script and no command.
     // An error the script throws names the script.
     `if ($_.Exception -is [Management.Automation.PSSecurityException] -and $_.FullyQualifiedErrorId -eq 'UnauthorizedAccess' -and !$_.InvocationInfo.ScriptName -and !$_.InvocationInfo.MyCommand) {exit ${POLICY_REFUSED}}`,
+    // The antivirus refused what the file says.
+    `if ($_.FullyQualifiedErrorId -like 'ScriptContainedMaliciousContent*') {exit ${POLICY_REFUSED}}`,
     "exit 1",
     "}",
   ].join("\n");
 
-/** The start of an attempt's saved script `script`, as it must be: nothing else is started. */
+/** What `bytes` must hash to when the holder reads them back. */
+export const installerSum = (bytes: Uint8Array): string =>
+  createHash("sha256").update(bytes).digest("hex");
+
+/**
+ * The start of an attempt's saved script `script`, whose SHA-256 must be `sum`, as it must be:
+ * nothing else is started.
+ */
 export const windowsInstallLaunch = (
   installer: WindowsInstaller,
   agent: keyof typeof WINDOWS_INSTALLERS,
   script: string,
+  sum: string,
 ): ProgramLaunch => ({
   command: installer.powershell,
   args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", holderCode(agent)],
-  env: { ...installer.env, ...WINDOWS_INSTALLERS[agent].env, CLAWTRATE_INSTALLER: script },
+  env: {
+    ...installer.env,
+    ...WINDOWS_INSTALLERS[agent].env,
+    CLAWTRATE_INSTALLER: script,
+    CLAWTRATE_INSTALLER_SHA256: sum,
+  },
   cwd: dirname(script),
 });
 
 /**
  * The check of an install's start on Windows: exactly what `windowsInstallLaunch` builds for
- * `agent`, its script an attempt's own of that agent in `root`, run in its folder. It throws before
- * anything starts.
+ * `agent`, its script an attempt's own of that agent in `root`, run in its folder, and its sum
+ * that of the bytes fetched. It throws before anything starts.
  */
 export const windowsInstallCheck =
-  (installer: WindowsInstaller, agent: keyof typeof WINDOWS_INSTALLERS, root: string) =>
+  (
+    installer: WindowsInstaller,
+    agent: keyof typeof WINDOWS_INSTALLERS,
+    root: string,
+    bytes: Uint8Array,
+  ) =>
   (launch: ProgramLaunch): void => {
     const script = launch.env.CLAWTRATE_INSTALLER;
     const fine =
@@ -173,6 +293,22 @@ export const windowsInstallCheck =
       ATTEMPT.exec(basename(dirname(script)))?.[1] === agent &&
       dirname(dirname(script)) === root &&
       launch.windowsVerbatimArguments === undefined &&
-      isDeepStrictEqual(launch, windowsInstallLaunch(installer, agent, script));
+      isDeepStrictEqual(
+        launch,
+        windowsInstallLaunch(installer, agent, script, installerSum(bytes)),
+      );
     if (!fine) throw new Error("refusing a command the install doesn't start");
   };
+
+/**
+ * The start that closes an attempt's empty folder to everyone but the person, with the system's
+ * own tool: nothing is inherited from the folder above any more; whoever owns it (the person: the
+ * engine just made it) has everything, and the system, which checks files for viruses, may read.
+ * Both go for what is put in it. Names are given as SIDs: Windows translates the others.
+ */
+export const closeFolderLaunch = (installer: WindowsInstaller, folder: string): ProgramLaunch => ({
+  command: installer.icacls,
+  args: [folder, "/inheritance:r", "/grant:r", "*S-1-3-4:(OI)(CI)F", "*S-1-5-18:(OI)(CI)RX", "/q"],
+  env: { ...installer.env },
+  cwd: dirname(folder),
+});

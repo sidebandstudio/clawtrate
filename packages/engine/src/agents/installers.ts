@@ -127,7 +127,7 @@ export const installedBy = (agent: KnownAgent): "engine" | "person" => INSTALLER
 export const signInCommand = (agent: KnownAgent): string => SIGN_IN_COMMANDS[agent];
 
 /** A variable's value, read the way the system reads its names; blank is none. */
-function variable(
+export function variable(
   env: Readonly<Record<string, string>>,
   name: string,
   windows: boolean,

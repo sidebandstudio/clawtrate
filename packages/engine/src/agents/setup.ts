@@ -103,11 +103,13 @@ import {
   POLICY_REFUSED,
   WINDOWS_INSTALLERS,
   WINDOWS_SCRIPT,
+  closeFolderLaunch,
+  installerSum,
   windowsInstallCheck,
   windowsInstaller,
   windowsInstallLaunch,
 } from "./install-windows.ts";
-import { installedBy, installLine, signedInBy, signInCommand } from "./installers.ts";
+import { installedBy, installLine, signedInBy, signInCommand, variable } from "./installers.ts";
 
 /** How long a look's checks have; a look cut short finds nothing and nothing acts on it. */
 export const LOOK_DEADLINE_MS = 20_000;
@@ -1524,9 +1526,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   /**
    * As a Linux engine starts: each agent with a start on record, or a script left by an install,
-   * has its lock tried. Held, that install runs on and is followed; free, its scripts go.
+   * has its lock tried. Held, that install runs on and is followed; free, its scripts go. On
+   * Windows, a script left by an engine that crashed goes, unless an installer still holds it open.
    */
   const takeUp = async (): Promise<void> => {
+    if (windowsInstall !== undefined)
+      for (const agent of kinds)
+        for (const folder of scriptsOf(agent)) quietly(() => removeEnded(folder, WINDOWS_SCRIPT));
     if (!canInstallHere || !installLock.tellsRunning) return;
     for (const agent of kinds) {
       if (INSTALLERS[agent] === undefined) continue;
@@ -1700,10 +1706,21 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     }
   };
 
+  /** On Windows, an attempt's empty folder closed to everyone but the person, or a throw. */
+  const closeFolder = async (folder: string): Promise<void> => {
+    const child = setUp!.start(closeFolderLaunch(windowsInstall!, folder));
+    windowsInstallers.add(child);
+    const cancel = clock.after(LOCK_TRY_MS, () => void child.end());
+    const { code } = await child.exited;
+    cancel();
+    windowsInstallers.delete(child);
+    if (code !== 0) throw new Error("the installer's folder couldn't be closed to others");
+  };
+
   /**
    * The install of `agent` on Windows, in the order a Mac's goes: a look that finds no program;
    * the maker's Windows script fetched and saved, with the internet's mark, to a new folder of its
-   * own; a fresh look; and the start, which lets only
+   * own that only the person can write to; a fresh look; and the start, which lets only
    * the command built here through. The holder takes the lock itself (`install-windows.ts`). Its
    * time limit and the engine's close end it, and everything the installer started with it.
    */
@@ -1719,6 +1736,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const first = await look(defaultTarget(agent));
     if (!first.finished) return failed("cannot-start");
     if (first.state !== "not-found") return { result: "already" };
+    // The engine's own process was given a PowerShell policy: one is set, and it isn't changed.
+    if (variable(env, "PSEXECUTIONPOLICYPREFERENCE", true) !== undefined)
+      return failed("blocked-by-policy");
     let bytes: Uint8Array;
     try {
       bytes = await fetchInstaller(
@@ -1737,6 +1757,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       script = await prepareAttempt(installRoot, agent, bytes, undefined, {
         name: WINDOWS_SCRIPT,
         zone: INTERNET_ZONE,
+        close: closeFolder,
       });
     } catch {
       return failed("cannot-start");
@@ -1751,9 +1772,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     }
     let child: SetUpChild;
     try {
-      const launch = windowsInstallLaunch(windowsInstall, agent, script);
+      const launch = windowsInstallLaunch(windowsInstall, agent, script, installerSum(bytes));
       // The starter is given only the command built here, with only its own variables.
-      windowsInstallCheck(windowsInstall, agent, installRoot)(launch);
+      windowsInstallCheck(windowsInstall, agent, installRoot, bytes)(launch);
       child = setUp!.start(launch);
     } catch {
       removeFolder();
