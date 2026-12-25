@@ -485,3 +485,33 @@ svg.icon:where(.b-settings *, .b-nav *):not(:where(.ap-page *, .ap-modes *)):whe
     border-radius: 16px;
   }
 }
+
+/* A sheet that only explains (InfoSheet.tsx). */
+@media (min-width: 688px) {
+  .b-dialog:has(> .sp-info-sheet) {
+    width: 462px;
+  }
+}
+
+/* Its title and its × are Review team's (bot-teams.css). */
+.sp-info-sheet {
+  --edge: 22px;
+}
+
+@media (max-width: 687px) {
+  .sp-info-sheet {
+    --edge: 17px;
+  }
+}
+
+.sp-info-sheet > .b-body {
+  padding: 0 var(--edge) var(--space-5);
+}
+
+.sp-info-sheet > .b-foot {
+  padding: 14px var(--edge) var(--edge);
+}
+
+.sp-info-sheet .b-actions {
+  justify-content: flex-end;
+}

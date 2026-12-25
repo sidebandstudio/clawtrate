@@ -2817,15 +2817,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.getByTestId("subscription").locator("dd.b-wrap-value")).toHaveText(
         "None yet",
       );
-      // The lone Remove… sits 12px under the card above it, touching nothing.
-      const gap = await settings
-        .locator(".b-subscription-remove")
-        .evaluate(
-          (row) =>
-            row.getBoundingClientRect().top -
-            row.previousElementSibling!.getBoundingClientRect().bottom,
-        );
-      expect(gap).toBe(12);
+      // See usage and Remove… share a row, 18px under the card above it.
+      const actions = settings.locator(".providers-actions");
+      await expect(actions.getByRole("button")).toHaveText(["See usage", "Remove…"]);
+      const gap = await actions.evaluate(
+        (row) =>
+          row.getBoundingClientRect().top -
+          row.previousElementSibling!.getBoundingClientRect().bottom,
+      );
+      expect(gap).toBe(18);
       await keepCommands(page);
       await settings.locator('[data-bs="remove-subscription"]').click();
       const ask = page.getByRole("alertdialog", {
