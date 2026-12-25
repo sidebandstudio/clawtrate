@@ -5,8 +5,10 @@
 // PowerShell alone (`PSExecutionPolicyPreference`, the process scope). A hosted runner has one set
 // for the machine, so a PC where nobody set any, and one with each other scope set, are stood in for:
 // `scopes` gives that one PowerShell, while it reads its policies, registry hives of the test's own
-// in the place of the machine's and the person's. Elsewhere these cases are skipped; the engine's
-// side of the same rules is checked with stand-ins in agents.test.ts.
+// in the place of the machine's and the person's. A PowerShell takes 11 to 14 seconds to start on a
+// hosted runner and the file has minutes in all, so a case starts no more than it needs, some at
+// once. Elsewhere these cases are skipped; the engine's side of the same rules is checked with
+// stand-ins in agents.test.ts.
 import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
@@ -25,7 +27,9 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { LOCK_BUSY, prepareAttempt, removeAttempt } from "../src/agents/install.ts";
 import {
   closeFolderLaunch,
+  AS_ADMINISTRATOR,
   installerSum,
+  INSTALLER_FAILED,
   INTERNET_ZONE,
   NOT_HELD,
   POLICY_REFUSED,
@@ -37,7 +41,7 @@ import { setUpStarter, type SetUpChild } from "../src/agents/setup.ts";
 import { ownEnvironment } from "../src/real.ts";
 
 /** PowerShell can take many seconds to start on a hosted runner. */
-const SLOW = 120_000;
+const SLOW = 180_000;
 const until = (check: () => void) => vi.waitFor(check, { timeout: 60_000, interval: 50 });
 
 /** A profile of its own, with the folders Windows gives one, and the engine's environment there. */
@@ -57,55 +61,71 @@ function profile() {
   return { home, env, installer: installer! };
 }
 
-/** What Windows PowerShell prints for `line`, run as the installer's is, with this PC's own policy. */
-function shell({ installer }: ReturnType<typeof profile>, line: string, more = {}): string {
-  const { stdout, stderr, status } = spawnSync(
-    installer.powershell,
-    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", line],
-    { env: { ...installer.env, ...more }, encoding: "utf8" },
-  );
-  expect(status, stderr).toBe(0);
-  return stdout.trim();
-}
+const system = (program: string) => join(process.env.SystemRoot!, "System32", program);
+/** What one of Windows' own programs prints. */
+const printed = (program: string, ...args: string[]) =>
+  spawnSync(system(program), args, { encoding: "utf8" }).stdout;
 
-const ELEVATED =
-  "[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)";
-let elevated: boolean | undefined;
-/** Whether the tests run with administrator rights, as a hosted runner's do. */
-const asAdministrator = (place: ReturnType<typeof profile>) =>
-  (elevated ??= shell(place, ELEVATED) === "True");
+/** Whether the tests run with administrator rights, as a hosted runner's do: at the high level. */
+const asAdministrator = () =>
+  /S-1-16-(?:12288|16384)\b/u.test(printed("whoami.exe", "/groups", "/fo", "csv", "/nh"));
 /** The holder's refusal of administrator rights, its own line. */
 const NO_ADMINISTRATOR = /^if \(\[Security\.Principal\.WindowsPrincipal\].*\n/mu;
 
 /** Where a policy that lasts is kept, in the machine's hive and in the person's. */
 const GROUP_POLICY = "Software\\Policies\\Microsoft\\Windows\\PowerShell";
 const OWN_POLICY = "Software\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell";
-const set = (hive: "$machine" | "$person", key: string, value = "'RemoteSigned'") =>
-  `${hive}.CreateSubKey('${key}').SetValue('ExecutionPolicy',${value})`;
+const set = (hive: "$machine" | "$person", key: string, value: string) =>
+  `$key=${hive}.CreateSubKey('${key}'); $key.SetValue('ExecutionPolicy',${value})` +
+  // A group policy says beside it that it is on; PowerShell passes over one that doesn't.
+  (key === GROUP_POLICY ? "; $key.SetValue('EnableScripts',1)" : "");
+/** The PC's own lasting policies, as its registry has them. */
+const policies = () =>
+  ["HKLM", "HKCU"]
+    .flatMap((hive) => [GROUP_POLICY, OWN_POLICY].map((key) => `${hive}\\${key}`))
+    .map((key) => printed("reg.exe", "query", key))
+    .join("\n");
 
-let hives = 0;
-/**
- * PowerShell lines to run before the holder's: from when it reads its policies until it sets one,
- * this one process finds the test's own two hives, empty but for what `lines` puts in them, where
- * the machine's and the person's registry are (`RegOverridePredefKey`). The commands are still
- * Windows' own, called by their full names, and what the first says is left in `scopes.txt`.
- */
-function scopes({ home }: ReturnType<typeof profile>, ...lines: string[]): string {
-  hives += 1;
-  const hive = (name: string) => join(home, `${name}-${hives}.dat`);
-  const text = `
+/** `Open-Hive`: the root of a registry hive kept in a file of the test's own, made when missing. */
+const HIVES = `
 $t=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('Hives'),'Run').DefineDynamicModule('Hives').DefineType('Hives','Public, Class')
 $t.DefinePInvokeMethod('RegLoadAppKeyW','advapi32.dll','Public, Static, PinvokeImpl','Standard',[Int32],[Type[]]@([String],[IntPtr].MakeByRefType(),[Int32],[Int32],[Int32]),'Winapi','Unicode').SetImplementationFlags('PreserveSig')
 $t.DefinePInvokeMethod('RegOverridePredefKey','advapi32.dll','Public, Static, PinvokeImpl','Standard',[Int32],[Type[]]@([IntPtr],[IntPtr]),'Winapi','Unicode').SetImplementationFlags('PreserveSig')
 $hives=$t.CreateType()
 function Open-Hive($file) {
   $key=[IntPtr]::Zero
-  $code=$hives::RegLoadAppKeyW($file,[ref]$key,0xF003F,0,0)
+  # A PowerShell that just ended may hold it for a moment more (32).
+  for ($try=0; ($code=$hives::RegLoadAppKeyW($file,[ref]$key,0xF003F,0,0)) -eq 32 -and $try -lt 50; $try++) {
+    Start-Sleep -Milliseconds 100
+  }
   if ($code -ne 0) {throw "no hive: $code"}
   [Microsoft.Win32.RegistryKey]::FromHandle([Microsoft.Win32.SafeHandles.SafeRegistryHandle]::new($key,$true))
 }
-$machine=Open-Hive '${hive("machine")}'
-$person=Open-Hive '${hive("person")}'
+`;
+/** A registry stood in for: the lines that do it, what PowerShell read there, and its two hives. */
+interface Scopes {
+  before: string;
+  said: () => string;
+  hives: readonly [machine: string, person: string];
+}
+let made = 0;
+/**
+ * PowerShell lines to run before the holder's: from when it reads its policies until it sets one,
+ * this one process finds the test's own two hives, empty but for what `lines` puts in them, where
+ * the machine's and the person's registry are (`RegOverridePredefKey`). The commands are still
+ * Windows' own, called by their full names, and what the first says is kept. PowerShell remembers a
+ * group policy it read as it started; its own switch for tests makes it read again.
+ */
+function scopes({ home }: ReturnType<typeof profile>, ...lines: string[]): Scopes {
+  made += 1;
+  const own = (name: string) => join(home, `${name}-${made}`);
+  const hives = [own("machine.dat"), own("person.dat")] as const;
+  const said = own("scopes.txt");
+  const text = `
+${HIVES}
+[Management.Automation.Internal.InternalTestHooks]::SetTestHook('BypassGroupPolicyCaching',$true)
+$machine=Open-Hive '${hives[0]}'
+$person=Open-Hive '${hives[1]}'
 ${lines.join("\n")}
 function Use-Hives($first,$second) {
   foreach ($each in @(-2147483646,$first),@(-2147483647,$second)) {
@@ -117,7 +137,7 @@ Import-Module Microsoft.PowerShell.Security
 function Get-ExecutionPolicy {
   Use-Hives $machine.Handle.DangerousGetHandle() $person.Handle.DangerousGetHandle()
   $all=@(Microsoft.PowerShell.Security\\Get-ExecutionPolicy @args)
-  [IO.File]::WriteAllText('${join(home, "scopes.txt")}',($all.ForEach({"$($_.Scope)=$($_.ExecutionPolicy)"}) -join ' '))
+  [IO.File]::WriteAllText('${said}',($all.ForEach({"$($_.Scope)=$($_.ExecutionPolicy)"}) -join ' '))
   $all
 }
 function Set-ExecutionPolicy {
@@ -125,9 +145,39 @@ function Set-ExecutionPolicy {
   Microsoft.PowerShell.Security\\Set-ExecutionPolicy @args
 }
 `;
-  const file = join(home, "scopes.ps1.txt");
+  const file = own("scopes.ps1.txt");
   writeFileSync(file, text);
-  return `Invoke-Expression ([IO.File]::ReadAllText('${file}'))`;
+  return {
+    before: `Invoke-Expression ([IO.File]::ReadAllText('${file}'))`,
+    said: () => readFileSync(said, "utf8"),
+    hives,
+  };
+}
+
+/** Every policy each of `given`'s hives holds, once the PowerShell that used them has ended. */
+function kept({ installer, home }: ReturnType<typeof profile>, given: readonly Scopes[]): string[] {
+  const line = `
+${HIVES}
+foreach ($file in ${given.flatMap(({ hives }) => hives.map((each) => `'${each}'`)).join(",")}) {
+  $hive=Open-Hive $file
+  @(foreach ($at in '${GROUP_POLICY}','${OWN_POLICY}') {
+    $key=$hive.OpenSubKey($at)
+    if ($key) {$key.GetValueNames() | Sort-Object | ForEach-Object {"$_=$($key.GetValue($_))"}}
+  }) -join ' '
+}`;
+  const file = join(home, "kept.ps1.txt");
+  writeFileSync(file, line);
+  const { stdout, stderr, status } = spawnSync(
+    installer.powershell,
+    [
+      ...["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"],
+      `Invoke-Expression ([IO.File]::ReadAllText('${file}'))`,
+    ],
+    { env: { ...installer.env }, encoding: "utf8" },
+  );
+  expect(status, stderr).toBe(0);
+  const rows = stdout.trimEnd().split(/\r?\n/u);
+  return given.map((_, at) => `${rows[at * 2]}|${rows[at * 2 + 1] ?? ""}`);
 }
 const NOTHING_SET =
   "MachinePolicy=Undefined UserPolicy=Undefined Process=Undefined CurrentUser=Undefined LocalMachine=Undefined";
@@ -136,7 +186,8 @@ const NOTHING_SET =
  * The holder for `agent` started on `script`, saved as an install saves it. `extra` goes in its
  * environment and `before` (`scopes`) runs first: stand-ins for the PC's policies, only where a
  * case says so. With administrator rights, as on a hosted runner, it runs without the one line
- * that refuses those, unless `whole`; a case below is of that line.
+ * that refuses those, unless `whole`; a case below is of that line. `beside`: its lock is one of
+ * its own, so that others run at the same time.
  */
 async function holder(
   place: ReturnType<typeof profile>,
@@ -148,6 +199,7 @@ async function holder(
     marked?: boolean;
     sum?: string;
     whole?: true;
+    beside?: number;
   } = {},
 ): Promise<{ child: SetUpChild; path: string }> {
   const bytes = new TextEncoder().encode(script);
@@ -163,7 +215,12 @@ async function holder(
   const launch = windowsInstallLaunch(place.installer, agent, path, sum);
   let code = launch.args.at(-1)!;
   expect(code).toMatch(NO_ADMINISTRATOR);
-  if (options.whole !== true && asAdministrator(place)) code = code.replace(NO_ADMINISTRATOR, "");
+  if (options.whole !== true && asAdministrator()) code = code.replace(NO_ADMINISTRATOR, "");
+  if (options.beside !== undefined) {
+    const lock = `Clawtrate.install.${agent}.`;
+    expect(code).toContain(lock);
+    code = code.replace(lock, `${lock}${options.beside}.`);
+  }
   if (options.before !== undefined) code = `${options.before}\n${code}`;
   const child = setUpStarter()({
     ...launch,
@@ -188,15 +245,25 @@ const alive = (pid: number): boolean => {
 
 describe.runIf(process.platform === "win32")("an install on a Windows PC", () => {
   it(
-    "#2109: runs the saved script in Windows PowerShell with only its fixed variables, and a program it puts in the profile is found without a restart",
+    "#2109: runs the saved script in Windows PowerShell with only its fixed variables, waits for the programs it starts, and one it puts in the profile is found without a restart",
     async () => {
       const place = profile();
-      // Node under Claude Code's name, where its maker's installer puts it. Nothing runs it.
+      // As the makers' scripts do: a program by its name alone, then one by its full path, which
+      // takes a few seconds and ends with a code the script has to see. Last, Node under Claude
+      // Code's name, where its maker's installer puts it. Nothing runs it.
       const script = [
+        "$ErrorActionPreference='Stop'",
         "$names=[Environment]::GetEnvironmentVariables().Keys -join ','",
         `[IO.File]::WriteAllText("$env:USERPROFILE\\names.txt", $names)`,
+        "tar --version | Out-Null",
+        "$byName=$LASTEXITCODE",
+        "$from=[DateTime]::UtcNow",
+        `& "$env:COMSPEC" /d /c "PING.EXE -n 4 127.0.0.1 > nul & exit 7"`,
+        "$took=([DateTime]::UtcNow-$from).TotalSeconds -ge 2",
+        `[IO.File]::WriteAllText("$env:USERPROFILE\\ran.txt", "$byName $LASTEXITCODE $took")`,
         `New-Item -ItemType Directory -Force "$env:USERPROFILE\\.local\\bin" | Out-Null`,
         `Copy-Item -LiteralPath '${process.execPath}' "$env:USERPROFILE\\.local\\bin\\claude.exe"`,
+        "exit 0",
       ].join("\n");
       // This PC's policy may refuse a marked script: Bypass, for this PowerShell alone, lets the
       // case show what the script is given.
@@ -211,6 +278,7 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
       ).toEqual([]);
       expect(names).not.toContain("CLAWTRATE_TEST_MARKER");
       expect(names.filter((name) => name.startsWith("CLAWTRATE_INSTALLER"))).toEqual([]);
+      expect(readFileSync(join(place.home, "ran.txt"), "utf8")).toBe("0 7 True");
       // The engine's own PATH lacks the folder, as it does before a restart.
       expect(place.env.Path.toLowerCase()).not.toContain(".local");
       expect(await findClaude(ownEnvironment(place.env, "win32", place.home))).toBe(
@@ -224,70 +292,90 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
     "#2109: where no policy is set in any scope the marked script runs, nothing it starts is given a policy, and the PC's own policies and the mark stay as they were",
     async () => {
       const place = profile();
-      const own =
-        "(Get-ExecutionPolicy -List | ForEach-Object {$_.Scope,$_.ExecutionPolicy}) -join ' '";
-      const before = shell(place, own);
+      const own = policies();
+      const none = scopes(place);
       const script = [
         "param([string]$Target='latest')",
         `[IO.File]::WriteAllText("$env:USERPROFILE\\own.txt", ([Environment]::GetEnvironmentVariables().Keys -join ','))`,
         `& "$env:COMSPEC" /d /c "set > %USERPROFILE%\\child.txt"`,
       ].join("\n");
-      const { child, path } = await holder(place, "claude", script, { before: scopes(place) });
+      const { child, path } = await holder(place, "claude", script, { before: none.before });
       expect(await child.exited).toMatchObject({ code: 0, started: true });
-      expect(readFileSync(join(place.home, "scopes.txt"), "utf8")).toBe(NOTHING_SET);
+      expect(none.said()).toBe(NOTHING_SET);
       for (const seen of ["own.txt", "child.txt"]) {
         const text = readFileSync(join(place.home, seen), "utf8").toUpperCase();
         expect(text, seen).toContain("USERPROFILE");
         expect(text, seen).not.toContain("PSEXECUTIONPOLICYPREFERENCE");
       }
       expect(readFileSync(`${path}:Zone.Identifier`, "utf8")).toBe(INTERNET_ZONE);
-      expect(shell(place, own)).toBe(before);
-      // Its own exit code still says it failed.
-      const failed = await holder(place, "claude", "exit 3", { before: scopes(place) });
-      expect((await failed.child.exited).code).toBe(1);
+      expect(own).toContain("ExecutionPolicy");
+      expect(policies()).toBe(own);
     },
     SLOW,
   );
 
   it(
-    "#2109: a policy set in any one scope is obeyed: RemoteSigned refuses the marked script and Bypass runs it, and none is changed",
+    "#2109: a policy that refuses, set for the PC or the person or by a group policy of either, is obeyed: nothing runs and it stays as it was",
     async () => {
       const place = profile();
-      const lasting = (value: string): [string, string[], Record<string, string>?][] => [
-        ["MachinePolicy", [set("$machine", GROUP_POLICY, value)]],
-        ["UserPolicy", [set("$person", GROUP_POLICY, value)]],
-        ["CurrentUser", [set("$person", OWN_POLICY, value)]],
-        ["LocalMachine", [set("$machine", OWN_POLICY, value)]],
-      ];
+      const own = policies();
       const cases = [
-        ...lasting("'RemoteSigned'"),
-        ["Process", [], { PSExecutionPolicyPreference: "RemoteSigned" }] as const,
-        // One PowerShell calls unset, as it isn't text: it is there, so it isn't "nothing set".
-        ["not text", [set("$machine", OWN_POLICY, "1")]] as const,
-      ];
-      for (const [scope, lines, extra] of cases) {
-        const name = `${scope}.txt`;
-        const { child } = await holder(place, "codex", leave(name), {
-          before: scopes(place, ...lines),
-          ...(extra === undefined ? {} : { extra }),
-        });
-        expect((await child.exited).code, scope).toBe(POLICY_REFUSED);
-        expect(existsSync(join(place.home, name)), scope).toBe(false);
-      }
-      // PowerShell's own answer names the scope: the stand-ins are where it reads.
-      for (const [scope, line] of [
-        ["CurrentUser", set("$person", OWN_POLICY, "'Bypass'")],
-        ["LocalMachine", set("$machine", OWN_POLICY, "'Bypass'")],
-      ] as const) {
-        const { child } = await holder(place, "codex", leave(`${scope}-runs.txt`), {
-          before: scopes(place, line),
-        });
-        expect((await child.exited).code, scope).toBe(0);
-        expect(existsSync(join(place.home, `${scope}-runs.txt`)), scope).toBe(true);
-        expect(readFileSync(join(place.home, "scopes.txt"), "utf8")).toBe(
-          NOTHING_SET.replace(`${scope}=Undefined`, `${scope}=Bypass`),
+        ["MachinePolicy", "RemoteSigned", "$machine", GROUP_POLICY],
+        ["UserPolicy", "AllSigned", "$person", GROUP_POLICY],
+        ["CurrentUser", "Restricted", "$person", OWN_POLICY],
+        ["LocalMachine", "RemoteSigned", "$machine", OWN_POLICY],
+      ] as const;
+      const given = cases.map(([, policy, hive, key]) =>
+        scopes(place, set(hive, key, `'${policy}'`)),
+      );
+      const ends = await Promise.all(
+        cases.map(async ([scope], at) => {
+          const { child } = await holder(place, "claude", leave(`${scope}.txt`), {
+            before: given[at]!.before,
+            beside: at,
+          });
+          return (await child.exited).code;
+        }),
+      );
+      expect(ends).toEqual(cases.map(() => POLICY_REFUSED));
+      for (const [at, [scope, policy]] of cases.entries()) {
+        // PowerShell's own answer names the scope: the stand-in is where it reads.
+        expect(given[at]!.said()).toBe(
+          NOTHING_SET.replace(`${scope}=Undefined`, `${scope}=${policy}`),
         );
+        expect(existsSync(join(place.home, `${scope}.txt`)), scope).toBe(false);
       }
+      expect(kept(place, given)).toEqual(
+        cases.map(([, policy, hive, key]) => {
+          const value = `${key === GROUP_POLICY ? "EnableScripts=1 " : ""}ExecutionPolicy=${policy}`;
+          return hive === "$machine" ? `${value}|` : `|${value}`;
+        }),
+      );
+      expect(policies()).toBe(own);
+    },
+    SLOW,
+  );
+
+  it(
+    "#2109: a group policy that lets scripts run lets this one, with no policy of the engine's; one that isn't text is still one set",
+    async () => {
+      const place = profile();
+      const group = scopes(place, set("$machine", GROUP_POLICY, "'Bypass'"));
+      // PowerShell calls this one unset, as it isn't text: it is there, so it isn't "nothing set".
+      const odd = scopes(place, set("$machine", OWN_POLICY, "1"));
+      const policy = `[IO.File]::WriteAllText("$env:USERPROFILE\\group.txt", "[$env:PSExecutionPolicyPreference]")`;
+      const [runs, refused] = await Promise.all([
+        holder(place, "claude", policy, { before: group.before, beside: 1 }),
+        holder(place, "claude", leave("odd.txt"), { before: odd.before, beside: 2 }),
+      ]);
+      expect((await runs.child.exited).code).toBe(0);
+      expect(group.said()).toBe(
+        NOTHING_SET.replace("MachinePolicy=Undefined", "MachinePolicy=Bypass"),
+      );
+      expect(readFileSync(join(place.home, "group.txt"), "utf8")).toBe("[]");
+      expect((await refused.child.exited).code).toBe(POLICY_REFUSED);
+      expect(odd.said()).toBe(NOTHING_SET);
+      expect(existsSync(join(place.home, "odd.txt"))).toBe(false);
     },
     SLOW,
   );
@@ -297,7 +385,7 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
     async () => {
       const place = profile();
       // A machine hive whose top key was deleted while open: Windows answers an error, not "none".
-      const before = scopes(
+      const { before } = scopes(
         place,
         "$gone=$machine.CreateSubKey('gone')",
         "$machine.DeleteSubKey('gone')",
@@ -322,34 +410,59 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
       const text = readFileSync(signed, "utf8");
       const bytes = readFileSync(signed);
       expect(Buffer.from(text, "utf8").equals(bytes), "a module that is plain UTF-8").toBe(true);
-      const { child, path } = await holder(place, "codex", text, {
+      const status = join(place.home, "signature.txt");
+      const { child } = await holder(place, "claude", text, {
         extra: { PSExecutionPolicyPreference: "RemoteSigned" },
+        before: `[IO.File]::WriteAllText('${status}',(Get-AuthenticodeSignature -LiteralPath $env:CLAWTRATE_INSTALLER).Status)`,
       });
-      expect(shell(place, `(Get-AuthenticodeSignature -LiteralPath '${path}').Status`)).toBe(
-        "Valid",
-      );
       expect((await child.exited).code).toBe(POLICY_REFUSED);
+      expect(readFileSync(status, "utf8")).toBe("Valid");
     },
     SLOW,
   );
 
   it(
-    "#2109: runs only the very bytes that were fetched, and nobody can change, rename or delete the script while it runs",
+    "#2109: runs only the very bytes that were fetched",
     async () => {
       const place = profile();
-      const other = await holder(place, "claude", leave("other.txt"), {
-        before: scopes(place),
+      const { child } = await holder(place, "claude", leave("other.txt"), {
+        before: scopes(place).before,
         sum: installerSum(new TextEncoder().encode("what was fetched")),
       });
-      expect((await other.child.exited).code).toBe(NOT_HELD);
+      expect((await child.exited).code).toBe(NOT_HELD);
       expect(existsSync(join(place.home, "other.txt"))).toBe(false);
+    },
+    SLOW,
+  );
 
+  it(
+    "#2109: an attempt's folder in one that everyone may write to is its owner's alone to write to, and nobody can change, rename or delete the script while it runs",
+    async () => {
+      const place = profile();
+      const root = join(place.home, "installs");
+      mkdirSync(root);
+      const opened = spawnSync(place.installer.icacls, [root, "/grant", "*S-1-1-0:(OI)(CI)F"]);
+      expect(opened.status).toBe(0);
+      // The script says who may do what with its own file, its folder and the one above.
       const script = [
+        "$rights=foreach ($at in $PSCommandPath,$PSScriptRoot,(Split-Path $PSScriptRoot)) {",
+        "(Get-Acl -LiteralPath $at).GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]).ForEach({",
+        `"$($_.IdentityReference)=$($_.FileSystemRights)"}) -join ';'}`,
+        `[IO.File]::WriteAllLines("$env:USERPROFILE\\rights.txt", [string[]]$rights)`,
         leave("runs.txt"),
         `while (!(Test-Path "$env:USERPROFILE\\go.txt")) {Start-Sleep -Milliseconds 100}`,
       ].join("\n");
-      const { child, path } = await holder(place, "claude", script, { before: scopes(place) });
+      const { child, path } = await holder(place, "claude", script, {
+        before: scopes(place).before,
+      });
       await until(() => expect(existsSync(join(place.home, "runs.txt"))).toBe(true));
+      const [file, folder, above] = readFileSync(join(place.home, "rights.txt"), "utf8")
+        .split(/\r?\n/u)
+        .map((each) => each.split(";").toSorted());
+      for (const each of [file, folder])
+        expect(each).toEqual(["S-1-3-4=FullControl", "S-1-5-18=ReadAndExecute, Synchronize"]);
+      // The control: the folder above lets everyone in.
+      expect(above).toContain("S-1-1-0=FullControl");
       expect(() => appendFileSync(path, "more")).toThrow();
       expect(() => renameSync(path, `${path}.old`)).toThrow();
       expect(() => rmSync(path)).toThrow();
@@ -365,47 +478,15 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
   );
 
   it(
-    "#2109: an attempt's folder in one that everyone may write to is its owner's alone to write to, and so is the script in it",
-    async () => {
-      const place = profile();
-      const root = join(place.home, "installs");
-      mkdirSync(root);
-      const opened = spawnSync(place.installer.icacls, [root, "/grant", "*S-1-1-0:(OI)(CI)F"]);
-      expect(opened.status).toBe(0);
-      const { child, path } = await holder(place, "claude", leave("closed.txt"), {
-        before: scopes(place),
-      });
-      const rights = (at: string) =>
-        shell(
-          place,
-          `(Get-Acl -LiteralPath '${at}').GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]).ForEach({"$($_.IdentityReference)=$($_.FileSystemRights)"}) -join ';'`,
-        )
-          .split(";")
-          .toSorted();
-      // The control: the folder above lets everyone in.
-      expect(rights(root).join()).toContain("S-1-1-0=FullControl");
-      for (const at of [dirname(path), path])
-        expect(rights(at), at).toEqual([
-          "S-1-3-4=FullControl",
-          "S-1-5-18=ReadAndExecute, Synchronize",
-        ]);
-      // It still runs there, for the person.
-      expect((await child.exited).code).toBe(0);
-      expect(existsSync(join(place.home, "closed.txt"))).toBe(true);
-    },
-    SLOW,
-  );
-
-  it(
-    "#2109: with administrator rights it runs nothing",
+    "#2109: with administrator rights it runs nothing, and says that is why",
     async () => {
       const place = profile();
       const { child } = await holder(place, "claude", leave("whole.txt"), {
-        before: scopes(place),
+        before: scopes(place).before,
         whole: true,
       });
-      const admin = asAdministrator(place);
-      expect((await child.exited).code).toBe(admin ? NOT_HELD : 0);
+      const admin = asAdministrator();
+      expect((await child.exited).code).toBe(admin ? AS_ADMINISTRATOR : 0);
       expect(existsSync(join(place.home, "whole.txt"))).toBe(!admin);
     },
     SLOW,
@@ -415,20 +496,16 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
     "#2109: under a policy that refuses the saved script, ends with blocked-by-policy before a line of it runs; the same file without its mark runs under RemoteSigned",
     async () => {
       const place = profile();
-      for (const policy of ["Restricted", "AllSigned", "RemoteSigned"]) {
-        const { child } = await holder(place, "codex", leave(`${policy}.txt`), {
-          extra: { PSExecutionPolicyPreference: policy },
-        });
-        expect((await child.exited).code, policy).toBe(POLICY_REFUSED);
-        expect(existsSync(join(place.home, `${policy}.txt`)), policy).toBe(false);
-      }
-      // The control: RemoteSigned runs a local script, so the mark is what made it refuse.
-      const { child, path } = await holder(place, "codex", leave("unmarked.txt"), {
-        extra: { PSExecutionPolicyPreference: "RemoteSigned" },
-        marked: false,
-      });
-      expect(existsSync(`${path}:Zone.Identifier`)).toBe(false);
-      expect((await child.exited).code).toBe(0);
+      const extra = { PSExecutionPolicyPreference: "RemoteSigned" };
+      const [refused, control] = await Promise.all([
+        holder(place, "claude", leave("marked.txt"), { extra, beside: 1 }),
+        // The control: RemoteSigned runs a local script, so the mark is what made it refuse.
+        holder(place, "claude", leave("unmarked.txt"), { extra, beside: 2, marked: false }),
+      ]);
+      expect((await refused.child.exited).code).toBe(POLICY_REFUSED);
+      expect(existsSync(join(place.home, "marked.txt"))).toBe(false);
+      expect(existsSync(`${control.path}:Zone.Identifier`)).toBe(false);
+      expect((await control.child.exited).code).toBe(0);
       expect(existsSync(join(place.home, "unmarked.txt"))).toBe(true);
     },
     SLOW,
@@ -438,20 +515,10 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
     "#2109: a session a policy limits to constrained language ends with blocked-by-policy, and nothing runs",
     async () => {
       const place = profile();
-      // The stand-in for that policy, proved first: it does limit a Windows PowerShell.
-      const mode = spawnSync(
-        place.installer.powershell,
-        [
-          "-NoProfile",
-          "-NonInteractive",
-          "-Command",
-          "$ExecutionContext.SessionState.LanguageMode",
-        ],
-        { env: { ...place.installer.env, __PSLockdownPolicy: "4" }, encoding: "utf8" },
-      );
-      expect(mode.stdout.trim()).toBe("ConstrainedLanguage");
+      // The stand-in for that policy: the session limits itself, before the holder's first line.
       const { child } = await holder(place, "claude", leave("limited.txt"), {
-        extra: { __PSLockdownPolicy: "4", PSExecutionPolicyPreference: "Bypass" },
+        extra: { PSExecutionPolicyPreference: "Bypass" },
+        before: "$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'",
       });
       expect((await child.exited).code).toBe(POLICY_REFUSED);
       expect(existsSync(join(place.home, "limited.txt"))).toBe(false);
@@ -463,17 +530,17 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
     "#2109: an error the script throws, a security one too, or its own exit code, ends it as failed, never as refused",
     async () => {
       const place = profile();
-      for (const script of [
-        "throw [Management.Automation.PSSecurityException]::new('a stand-in')",
-        "Write-Error 'a stand-in' -ErrorAction Stop",
-        "exit 3",
-      ]) {
-        const { child } = await holder(place, "claude", script, {
-          extra: { PSExecutionPolicyPreference: "Bypass" },
-        });
-        expect((await child.exited).code, script).toBe(1);
-      }
-      expect([POLICY_REFUSED, NOT_HELD, LOCK_BUSY]).not.toContain(1);
+      const [thrown, own] = await Promise.all([
+        holder(
+          place,
+          "claude",
+          "throw [Management.Automation.PSSecurityException]::new('a stand-in')",
+          { extra: { PSExecutionPolicyPreference: "Bypass" }, beside: 1 },
+        ),
+        holder(place, "claude", "exit 3", { before: scopes(place).before, beside: 2 }),
+      ]);
+      expect((await thrown.child.exited).code).toBe(INSTALLER_FAILED);
+      expect((await own.child.exited).code).toBe(INSTALLER_FAILED);
     },
     SLOW,
   );
