@@ -492,7 +492,8 @@ function fitsEvent(event: Members): boolean {
                 Array.isArray(missing) &&
                 missing.length <= FOLDER_PARTS.length &&
                 missing.every((part) => FOLDER_PARTS.includes(part)),
-            )) ||
+            ) &&
+            maybe(notice.skills, (skills) => skills === "some" || skills === "all")) ||
           notice.kind === "engine_tools_ready")
       );
     }
@@ -596,7 +597,7 @@ function namedFields(event: Members, rules: BotRules | undefined): Members {
       const said = {
         warning: ["text"],
         tool_server_failed: ["name"],
-        folder_settings_off: ["helpers", "mark", "missing"],
+        folder_settings_off: ["helpers", "mark", "missing", "skills"],
       }[kind as string];
       return { ...named, notice: only(event.notice, ["kind", ...(said ?? [])]) };
     }

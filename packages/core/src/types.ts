@@ -1864,10 +1864,11 @@ export type EngineLine =
   | { kind: "folder-tools-off" }
   /** `folder-asks-each`: it asks about every command, for its folder's own settings. */
   | { kind: "folder-asks-each" }
-  /** `folder-settings-off`: it works without those, and without `missing` of its folder. */
+  /** `folder-settings-off`: it works without those, and `missing` and `skills` of its folder. */
   | {
       kind: "folder-settings-off";
       missing: readonly ("helpers" | "commands" | "tools" | "plugins")[];
+      skills?: "some" | "all";
     }
   /**
    * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,
