@@ -268,7 +268,11 @@ describe("a resumed conversation", () => {
   it("shows nothing said outside a prompt, its replay and late history included, and the next turn has only its own words", async () => {
     const acp = replay(new ScriptedAcp());
     // Listening from before the load, so anything the replay made would be heard.
-    const session = new AcpSession(OPENCODE, acp.process, { ...BASE, resumeSessionId: "ses_old" });
+    const session = new AcpSession(
+      OPENCODE,
+      { process: acp.process },
+      { ...BASE, resumeSessionId: "ses_old" },
+    );
     const heard = new Heard(session);
     await session.open("1.2.3");
     expect(acp.sentOf("session/load")[0]).toMatchObject({
