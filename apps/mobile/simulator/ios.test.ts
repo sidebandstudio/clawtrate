@@ -411,6 +411,17 @@ const scrollToChat = (selector: Selector, direction: "UP" | "DOWN", ms = 30_000)
   { scrollUntilVisible: { element: selector, direction: "UP", timeout: ms, centerElement: true } },
   still,
 ];
+/** Which of `ids` Jump to latest sits on while it shows: none, by the design's rule (#5645). */
+const underJump = (at: LayoutMap, ids: readonly string[]) => {
+  const pill = at.get("jump-to-latest")?.[0];
+  return pill
+    ? ids.filter((id) =>
+        (at.get(id) ?? []).some(
+          (box) => box.y1 < pill.y2 && box.y2 > pill.y1 && box.x1 < pill.x2 && box.x2 > pill.x1,
+        ),
+      )
+    : [];
+};
 /**
  * A swipe down that takes a page near its top to the top, where it only bounces. Scrolling up stops
  * once a row counts as in view, which it can do under the header.
@@ -11728,15 +11739,8 @@ describe("the iOS app", () => {
           };
           for (const time of [1, 2]) {
             await steps(`${name}-up-${time}`, [{ swipe: drag }, still]);
-            const at = await layout();
-            const pill = at.get("jump-to-latest")?.[0];
-            if (!pill) continue;
-            for (const id of ["turn-error-move", "turn-error-retry", "turn-error-help"])
-              for (const box of at.get(id) ?? [])
-                expect(
-                  box.y1 < pill.y2 && box.y2 > pill.y1 && box.x1 < pill.x2 && box.x2 > pill.x1,
-                  `Jump to latest on ${id}`,
-                ).toBe(false);
+            const buttons = ["turn-error-move", "turn-error-retry", "turn-error-help"];
+            expect(underJump(await layout(), buttons), "under Jump to latest").toEqual([]);
           }
           await shoot(`${name}-up`);
         } finally {
@@ -11771,7 +11775,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "#5516: on the engine: on iPhone, a run its subscription's usage limit stopped offers Try again at the reset, which waits with Cancel until Cancel offers it again, whole at the largest text size",
+    "#5516 #5645: on the engine: on iPhone, a run its subscription's usage limit stopped offers Try again at the reset, which waits with Cancel until Cancel offers it again, whole at the largest text size, where Jump to latest sits on none of the card's buttons",
     { tags: ["engine"] },
     async () => {
       const { url, credential } = ownEngine();
@@ -11848,6 +11852,8 @@ describe("the iOS app", () => {
             expect(box.x2, id).toBeLessThanOrEqual(column!.x2 + 1);
           }
         }
+        const buttons = [cancel.id, "turn-error-move", "turn-error-help"];
+        expect(underJump(boxes, buttons), "under Jump to latest").toEqual([]);
         await shoot("engine-trying-at-reset-largest");
       } finally {
         await reset(() => textSize("large"));
