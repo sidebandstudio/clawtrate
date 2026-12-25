@@ -221,7 +221,7 @@ describe("Connect to another computer", () => {
     expect(open).toContain("There: Settings, Computers, Connect a phone, then Copy code.");
     expect(open).toContain("It runs there with no window");
     expect(open).toContain(
-      "In a terminal there, run <code>clawtrate-engine pair</code> and copy the link it prints.",
+      "In a terminal there, run <code>~/.local/bin/clawtrate-engine pair</code> and copy the link it prints.",
     );
   });
 

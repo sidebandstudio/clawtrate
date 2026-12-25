@@ -73,6 +73,7 @@ import { ScheduleList, Templates } from "./Schedule.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
 import { runTask, useRunRefresh } from "./runHistory.ts";
 import { useKeyedRead, type Read } from "./read.ts";
+import { useReadRun, type Reading } from "./readRun.ts";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import {
   lastCutOff,
@@ -544,6 +545,7 @@ function RunView({
   run,
   on,
   connected,
+  reading,
   taskStatus,
   announce,
   onOpenTask,
@@ -555,6 +557,7 @@ function RunView({
   /** The machine the routine runs on. */
   on: string;
   connected: boolean;
+  reading: Reading;
   taskStatus: Task["status"] | undefined;
   announce: (text: string) => void;
   onOpenTask: (botId: string, key: string) => void;
@@ -565,19 +568,22 @@ function RunView({
   // shows the engine's reason.
   const unsent = run.status !== "ok";
   const key = run.sessionKey;
-  const [read, retry] = useKeyedRead(
+  const readIt = () =>
+    bridge.invoke({
+      type: "readRunConversation",
+      id: routine.id,
+      runId: run.runId,
+      runAt: run.runAt,
+      sessionKey: run.sessionKey,
+    });
+  const [first, retry] = useKeyedRead(
     unsent || key === null
       ? null
       : `${gateway}:${routine.id}:${run.runId ?? run.runAt}:${run.turn}:${taskStatus}`,
-    () =>
-      bridge.invoke({
-        type: "readRunConversation",
-        id: routine.id,
-        runId: run.runId,
-        runAt: run.runAt,
-        sessionKey: run.sessionKey,
-      }),
+    readIt,
   );
+  const mark = runTask(useClawtrateState(), run)?.unreadMarker ?? null;
+  const read = useReadRun(key === null ? null : { key, mark }, first, readIt, connected, reading);
   const waiting = read.status === "ready" && read.value.status === "kept" && read.value.waiting;
   const chat = key !== null && (
     <OpenChat waiting={!!waiting} onClick={() => onOpenTask(routine.botId, key)} />
@@ -753,6 +759,7 @@ export function RoutinesView({
   narrow,
   phone,
   openBot = null,
+  reading,
   onUnsaved,
 }: {
   state: ClawtrateState;
@@ -769,6 +776,8 @@ export function RoutinesView({
   phone: boolean;
   /** The bot open beside Routines, which a new routine starts on when no bot is chosen here. */
   openBot?: string | null;
+  /** How the window reads chats, for a run read here. */
+  reading: Reading;
   /** Told whether the open editor holds changes that aren't saved. */
   onUnsaved?: (unsaved: boolean) => void;
 }) {
@@ -1278,6 +1287,7 @@ export function RoutinesView({
                 workLinks={workLinks}
                 on={on}
                 connected={state.connection.status === "connected"}
+                reading={reading}
               />
             ) : running ? (
               <p className="r-hint" role="status" data-testid="run-starting">
