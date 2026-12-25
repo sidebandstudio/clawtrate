@@ -348,7 +348,7 @@ function answered(
     ...record,
     messages: change(
       record.messages,
-      ({ id, line }) => id === messageId && line?.kind === kind && line.receipt === null,
+      ({ id, line }) => id === messageId && line?.kind === kind,
       (message) => ({
         ...message,
         line: { ...message.line!, receipt: payload.receipt } as Message["line"],

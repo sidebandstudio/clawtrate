@@ -2,6 +2,7 @@
 // subscription, sent only by Create and ask, exactly as written, once; and a Create whose answer
 // was lost tried again under the same id, with what it sent kept as it was shown.
 import {
+  BOT_PROPOSAL_ANSWERED,
   CHANGED_WHILE_CHOOSING,
   HostReplyLost,
   initialAccountsState,
@@ -626,6 +627,26 @@ describe("New bot's first request", () => {
     expect(openedDraft()).toBe(own);
     remember("new-bot", null);
     expect(openedDraft()).toBeNull();
+  });
+
+  it("#5686: a Create from a suggestion refused after New bot was closed leaves no draft of its words", () => {
+    const own = { draft: { name: "Ada", request: "Plan my week." }, step: "account" };
+    remember("new-bot", own);
+    const proposal = { messageId: "m1", proposalId: "p1" };
+    openSuggested({ name: "Maple", job: "Plans the week.", proposal, on: ON });
+    const typed = openedDraft();
+    const sent = attemptFor(null, "", [], ON, { ...CHOSE, name: "Maple", proposal });
+    holdCreate(sent, false)();
+    remember("new-bot", null);
+    const said: NotMade[] = [];
+    const leave = createFailed.set((failed) => said.push(failed) > 0);
+    answeredAway(sent, false, { error: new Error(BOT_PROPOSAL_ANSWERED) }, connection);
+    leave();
+    expect(said).toMatchObject([{ on: ON, typed }]);
+    expect(openedDraft()).toBe(own);
+    remember("new-bot", null);
+    expect(openedDraft()).toBeNull();
+    expect(openedDraft([], ON)).toBeNull();
   });
 
   it("#5686: a Create from a suggestion names its card on every try, and any other names none", () => {

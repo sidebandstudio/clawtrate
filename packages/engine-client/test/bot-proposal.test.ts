@@ -1,9 +1,9 @@
 // A new bot a bot suggested, in the app: its card as the client folds it from a real engine in this
 // process, and New bot's Create made from it.
-import { botMainConversation, DEFAULT_MODEL } from "@clawtrate/core";
+import { BOT_PROPOSAL_ANSWERED, botMainConversation, DEFAULT_MODEL } from "@clawtrate/core";
+import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BOT_PROPOSAL_ANSWERED } from "../../engine/src/bots/bot-proposal.ts";
 import { openRecord } from "../../engine/src/record.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -49,7 +49,7 @@ async function suggested() {
       proposal: { messageId: card.messageId, proposalId: card.line.proposalId },
       stamp: stamp(me.client),
     });
-  return { address, me, ada, key, card, names, create };
+  return { home: first.home, address, me, ada, key, card, names, create };
 }
 
 describe("a new bot a bot suggested, in the app", () => {
@@ -80,5 +80,18 @@ describe("a new bot a bot suggested, in the app", () => {
     await again.apply({ type: "openSession", key });
     await until(again.client, () => cardIn(again, key));
     expect(cardIn(again, key)?.line.receipt).toEqual(receipt);
+  });
+
+  it("#5686: a bot whose folder couldn't be made gives the card back, to be used again", async () => {
+    const { home, me, key, card, create } = await suggested();
+    const root = join(home, "bots");
+    chmodSync(root, 0o500);
+    await create("Willow").catch(() => {});
+    chmodSync(root, 0o700);
+    await until(me.client, () => cardIn(me, key)?.line.receipt === null || undefined);
+    expect(cardIn(me, key)).toEqual(card);
+    const { botId } = await create("Fern");
+    await until(me.client, () => cardIn(me, key)?.line.receipt);
+    expect(cardIn(me, key)?.line.receipt).toEqual({ botId, name: "Fern" });
   });
 });

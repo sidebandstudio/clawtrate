@@ -60,14 +60,18 @@ const cardOf = (page: Page) => page.getByTestId("bot-proposal");
 const newBot = (page: Page) => page.getByTestId("new-bot");
 const setUp = (page: Page) => cardOf(page).getByRole("button", { name: "Set it up" });
 
-/** From New bot's first step to its Create, on the first subscription that can answer. */
-async function create(page: Page) {
+/** From New bot's first step to the one with Create, on the first subscription that can answer. */
+async function choose(page: Page) {
   await newBot(page).getByRole("button", { name: "Next" }).click();
   const choices = newBot(page).getByRole("radiogroup", { name: "Subscriptions" });
   await choices
     .locator('[role="radio"]:not([aria-disabled="true"]):not([disabled])')
     .first()
     .click();
+}
+
+async function create(page: Page) {
+  await choose(page);
   await newBot(page).getByTestId("create").click();
   await expect(newBot(page)).toHaveCount(0);
 }
@@ -133,6 +137,22 @@ test.describe("a suggested bot, one size", () => {
     await page.locator('[data-key="agent:otto:disk-space"]').click();
     await expect(cardOf(page)).toContainText("Willow is ready");
     await expect(setUp(page)).toHaveCount(0);
+  });
+
+  test("#5686: with the card used on another device since, New bot says so, keeps what is there, and the next press makes an ordinary bot", async ({
+    page,
+  }) => {
+    await open(page);
+    await put(page, MAPLE);
+    await setUp(page).click();
+    await newBot(page).getByRole("textbox", { name: "Name" }).fill("Willow");
+    await put(page, { ...MAPLE, receipt: { botId: "pip", name: "Pip" } });
+    await choose(page);
+    await newBot(page).getByTestId("create").click();
+    await expect(newBot(page)).toContainText("A bot was already made from that suggestion.");
+    await newBot(page).getByTestId("create").click();
+    await expect(newBot(page)).toHaveCount(0);
+    await expect(page.getByTestId("bot").filter({ hasText: "Willow" })).toHaveCount(1);
   });
 
   test("#5686: a draft of the person's own is there again after a suggestion was set aside", async ({

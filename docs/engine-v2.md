@@ -1720,13 +1720,15 @@ So a second press, or a press on an earlier card, never makes a second team. The
 
 In a chat with a mark of what was read of an account, `make_bot` makes no bot ([`bots/bot-proposal.ts`](../packages/engine/src/bots/bot-proposal.ts)). `bot.make` holds the call to the limits it has in any other chat and then writes a system message in the task with the line `bot-proposed`: `{ botId, proposalId, name, job, receipt }`, `receipt` null. No bot is made and no other bot is told of it. The run ends as any does, and nothing waits for an answer. Characters a screen doesn't show are taken out of the job first. One longer than New bot holds (400 characters) is refused, so the person gets it whole. A name another bot has is not: New bot says so. One turn suggests one bot at most.
 
-The app shows a card whose "Set it up" opens New bot with the name and the job. The Create there is the ordinary `bot.create`, with what the person left in it and `proposal`: `{ messageId, proposalId }`. The bot is the person's own, as any they make in New bot. The same commit's `bot.proposal.receipt` event sets the line's `receipt`: `{ botId, name }`. A Create that names a suggestion is refused whole when:
+The app shows a card whose "Set it up" opens New bot with the name and the job. The Create there is the ordinary `bot.create`, with what the person left in it and `proposal`: `{ messageId, proposalId }`. The bot is the person's own, as any they make in New bot. The same commit's `bot.proposal.receipt` event sets the line's `receipt`: `{ botId, name }`. When the bot's folder can't be made, the commit that says so sets it back to null, and the card can be used again. A Create that names a suggestion is refused whole when:
 
 | The suggestion              | The person is told                                        |
 | --------------------------- | --------------------------------------------------------- |
-| Was used already            | "That suggestion was used already."                       |
+| Was used already            | "A bot was already made from that suggestion."            |
 | Has a later one in its chat | "There is a newer suggestion in that chat. Use that one." |
 | Isn't there                 | "That suggestion is no longer there."                     |
+
+New bot keeps what the person has there. The next press makes an ordinary bot of it.
 
 An app from before the line leaves it out and shows the bot's words. The iPhone app shows the message's text.
 

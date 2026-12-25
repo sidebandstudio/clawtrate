@@ -78,11 +78,13 @@ export function proposalIn<K extends "bot-team-proposed" | "bot-proposed">(
 export const isNewest = (state: StateView, { id, taskId, line }: Message): boolean =>
   state.messages(taskId).findLast((each) => each.line?.kind === line?.kind)?.id === id;
 
-/** A receipt on its proposal's line: written once, never over another. */
+/**
+ * A receipt on its proposal's line. The command that writes it refuses a proposal that has one; a
+ * bot that couldn't be made takes its own back (`botProposalReopened`).
+ */
 export const receiptProjector: Projector = (db, event) => {
   db.prepare(
-    `UPDATE messages SET line_json = json_set(line_json, '$.receipt', json(?))
-     WHERE id = ? AND json_extract(line_json, '$.receipt') IS NULL`,
+    "UPDATE messages SET line_json = json_set(line_json, '$.receipt', json(?)) WHERE id = ?",
   ).run(JSON.stringify(event.payload.receipt), String(event.payload.messageId));
   db.prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?").run(
     event.occurredAt,

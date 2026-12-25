@@ -15,6 +15,7 @@ import type {
 import {
   cleanJob,
   firstChoice,
+  isProposalRefused,
   MADE_THEN_REMOVED,
   MAX_BOT_JOB_CHARS,
   nameTaken,
@@ -946,6 +947,9 @@ export function NewBot({
         if (first) setFirstRequestFailed(true);
         else {
           const said = error instanceof Error ? error.message : String(error);
+          // Its card can't be used any more: what stands here is the person's own from now on, and
+          // the next press makes an ordinary bot of it.
+          if (isProposalRefused(said)) setDraft((was) => ({ ...was, suggested: undefined }));
           // A name another bot has, by the list the app holds, is said under the name, which
           // takes focus on its step. Anything else stays above Create, where it was pressed: a
           // bot made, then removed, too, whatever bot has its name since.

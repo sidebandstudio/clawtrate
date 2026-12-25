@@ -595,7 +595,8 @@ function failAway(attempt: CreateAttempt, first: boolean, why: string): boolean 
   const { on, typed } = attempt;
   if (!createFailed.give({ why, on, first, typed })) return false;
   attemptDone(attempt, first);
-  if (typed === undefined) return true;
+  // A card keeps its own words.
+  if (typed === undefined || isSuggested(typed)) return true;
   keepTyped((typed as { draft?: unknown }).draft ?? typed, on);
   if (first) remember(firstDraft(on), typed);
   else putBy.push(typed);

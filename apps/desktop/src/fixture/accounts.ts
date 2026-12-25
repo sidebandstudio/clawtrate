@@ -75,6 +75,7 @@ import { isUpdateRunScene, type UpdateRunScene } from "./openclaw-update.ts";
 import { GATEWAY_ID } from "./bridge-fixture.ts";
 import {
   ADMIN_SCOPES,
+  BOT_PROPOSAL_ANSWERED,
   CONNECTION_CHANGED_AFTER_SEND,
   HostReplyLost,
   INTERACTIVE_SCOPES,
@@ -1424,6 +1425,20 @@ const withReceipt = (
         ]),
       );
 
+/** Whether a bot was made from the suggestion already, which refuses a Create that names it. */
+const suggestionUsed = (
+  transcripts: ClawtrateState["transcripts"],
+  press: { messageId: string } | undefined,
+): boolean =>
+  Object.values(transcripts).some(({ items }) =>
+    items.some(
+      ({ messageId, engineLine }) =>
+        messageId === press?.messageId &&
+        engineLine?.kind === "bot-proposed" &&
+        engineLine.receipt !== null,
+    ),
+  );
+
 /** New bot's `create=failed-once` and `create=account-unchecked-once`: whether a Create has been refused yet. */
 let refusedOnce = false;
 
@@ -1883,6 +1898,8 @@ export function accountCommand(
         return Promise.reject(
           new Error("This change was made for another gateway, so nothing was sent."),
         );
+      if (command.proposal && suggestionUsed(get().transcripts, command.proposal))
+        return Promise.reject(new Error(BOT_PROPOSAL_ANSWERED));
       const name = command.name.trim() || "New bot";
       const starter = params.starter?.endsWith(`:${name}`)
         ? params.starter.slice(0, -name.length - 1)

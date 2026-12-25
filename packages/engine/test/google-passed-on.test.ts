@@ -17,6 +17,7 @@ import {
   Live,
   TOOLS_RULES,
 } from "../src/index.ts";
+import { ONE_SUGGESTED } from "../src/bots/make.ts";
 import { MOVE_CHANGED, MOVE_NOT_TAKEN } from "../src/move.ts";
 import { viewEvent } from "../src/older-view.ts";
 import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
@@ -46,7 +47,7 @@ const NOT_PROFILE =
 const NOT_JOB =
   "This chat has read a Google account, so nothing from it goes into what other bots are told about you.";
 const SUGGESTED =
-  "The person sees a card with this name and job. They make the bot there, or change it first. Nothing is made yet. Don't say it's ready.";
+  "The person sees a card with this name and job. They make the bot there, or change it first. Nothing is made yet. Don't say it's ready. The iPhone app shows only the name, so say in a few words what the bot is for.";
 const NOT_IN_TEAM =
   "This chat has read a Google account, so nothing from it goes into a bot team. Propose the team in a new chat.";
 const NOT_T3 =
@@ -727,6 +728,21 @@ describe("a bot made from a chat", () => {
     expect(s.told(chat)).toContain("Maple");
     expect(s.told(chat)).not.toContain("Fern");
     s.nothingToOtto();
+  });
+
+  it("#5686: asked to suggest a second bot in one run, it is told the first one's card is there, not that it failed", async () => {
+    const s = await bots();
+    const taskId = await s.readChat(s.main("maple"));
+    s.plays("maple", [
+      use("make_bot", { name: "Fern", job: SECRET }),
+      use("make_bot", { name: "Willow", job: SECRET }),
+    ]);
+    await s.says(taskId, "Make two");
+    expect(s.told(taskId)).toBe(ONE_SUGGESTED);
+    const calls = s.record.snapshot(taskId).items.filter(({ kind }) => kind === "tool");
+    expect(calls.map(({ status }) => status)).toEqual(["done", "done"]);
+    const cards = s.messages(taskId).filter((each) => each.line?.kind === "bot-proposed");
+    expect(cards.map(({ line }) => line)).toMatchObject([{ name: "Fern" }]);
   });
 
   it("#5686: that read an account puts up no card to allow it, whatever its bot asks about, as it makes nothing", async () => {
