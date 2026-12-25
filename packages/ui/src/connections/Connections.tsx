@@ -670,6 +670,7 @@ export function useConnectionsSection({
     if (busy || !account) return;
     setOver(null);
     setCame(null);
+    setEnded(null);
     setBusy(true);
     const question = await bridge
       .invoke({
@@ -773,7 +774,8 @@ export function useConnectionsSection({
     const disconnects = !!account && canDisconnect(account, offer);
     // "…" only when it holds something: an account to choose or add, or something to do with this.
     const more = accounts.length > 1 || canRemove || connects || signsIn || disconnects;
-    // While Google is being told, the page stays as it was: only its answer says what is left there.
+    // While a disconnect asked for here tells Google, the page stays as it was: only Google's answer
+    // says what is left there.
     const before =
       over !== null && typeof over === "object" && "disconnect" in over
         ? over.disconnect.account

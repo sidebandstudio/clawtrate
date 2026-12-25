@@ -278,7 +278,7 @@ test("#5827: while Google is being told, the account's page stays as it was, and
     });
     const ask = page.getByTestId("connections-disconnect");
     await ask.getByRole("button", { name: "Disconnect", exact: true }).click();
-    // The engine has ended every bot's access, and the page has heard that.
+    // The engine has ended every bot's access, and says so while Google hasn't answered.
     await expect
       .poll(() => owner.state.connections!.accounts.map(({ revokePending }) => revokePending))
       .toEqual([true]);
