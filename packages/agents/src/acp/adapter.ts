@@ -38,7 +38,7 @@ import {
 import { startPrintedSignIn } from "./device-sign-in.ts";
 import { lacksKeyStore } from "./key-store.ts";
 import { acpLaunch, findAcpProgram, type AcpAgent } from "./launch.ts";
-import { newLocalAccess } from "./local-access.ts";
+import { newLocalAccess, putFile, type LocalAccess } from "./local-access.ts";
 import { ACP_ERRORS, isFrom } from "./protocol.ts";
 import { AcpRpcError } from "./rpc.ts";
 import { AcpSession, exitOf, RETIRED_EXIT_MS, shownId, type StartedProgram } from "./session.ts";
@@ -59,21 +59,30 @@ export interface AcpAdapterOptions {
   readonly startProgram?: StartProgram;
 }
 
-/** What one start of a program adds to its arguments and its environment. */
-type Added = { readonly args: readonly string[]; readonly env: Readonly<Record<string, string>> };
-/** The program's launch, with what one start of it adds; `before` stands for the agent's `args`. */
-type LaunchWith = (added: Added, before?: readonly string[]) => ProgramLaunch;
+/** The program's launch, for a start given `own`; `args` stand for the agent's. */
+type LaunchWith = (
+  own?: { readonly access: LocalAccess; readonly file?: string | undefined },
+  args?: readonly string[],
+) => ProgramLaunch;
 
-/** `acpLaunch`, with what each start adds. */
+/** `acpLaunch`, for each start. */
 const launchWith =
   (agent: AcpAgent, program: string, input: OpenSessionInput, host: LaunchHost): LaunchWith =>
-  ({ args, env }, before = agent.args) =>
-    acpLaunch(
-      { ...agent, args: [...before, ...args] },
+  (given, before = agent.args) => {
+    const own =
+      given &&
+      agent.ownStart?.({
+        access: given.access,
+        env: input.env,
+        ...(given.file === undefined ? {} : { file: given.file }),
+      });
+    return acpLaunch(
+      { ...agent, args: [...before, ...(own?.args ?? [])] },
       program,
-      { ...input, env: { ...input.env, ...env } },
+      { ...input, env: { ...input.env, ...own?.env } },
       host,
     );
+  };
 
 /**
  * How much of `ownStart` a program of `version` takes (`AcpAgent.from`): all of it, only what is
@@ -239,18 +248,23 @@ export class AcpAdapter implements AgentAdapter {
     let other: { readonly version: string; readonly ended: Promise<true> } | undefined;
     /** The next start made ready, with what is its own. */
     const nextStart = async (): Promise<{ secret?: string; run: () => StartedProgram }> => {
-      if (agent.ownStart === undefined)
-        return { run: () => ({ process: start(launch({ args: [], env: {} })) }) };
+      if (agent.ownStart === undefined) return { run: () => ({ process: start(launch()) }) };
       input.beforeActing?.();
       const version = known ?? (await this.#versionOf(launch, agent, signal));
       const takes = version === undefined ? "all" : takesOf(version, input, agent);
       const { password: secret, ...local } = await newLocalAccess();
-      const added =
-        takes === "none"
-          ? { args: [], env: {} }
-          : agent.ownStart(takes === "all" ? { ...local, password: secret } : local);
       const run = (): StartedProgram => {
-        const process = start(launch(added));
+        const own = takes === "all" ? agent.ownFile?.(input, host) : undefined;
+        const file = own && putFile(own);
+        let process: CodexProcess;
+        try {
+          const access = takes === "all" ? { ...local, password: secret } : local;
+          process = start(takes === "none" ? launch() : launch({ access, file: file?.path }));
+        } catch (error) {
+          file?.drop();
+          throw error;
+        }
+        process.transport.onExit(() => file?.drop());
         /** It can be updated after its version was read: what it reports is held to the same. */
         const reports = (said: string) => {
           if (isFrom(said, "0.0.0") === undefined || takesOf(said, input, agent) === takes) return;
@@ -323,7 +337,7 @@ export class AcpAdapter implements AgentAdapter {
     if (from === undefined || startProgram === undefined) return undefined;
     const limits = { deadlineMs: VERSION_DEADLINE_MS, signal };
     return withDeadline(name, limits, async (within) => {
-      const call = { ...launch({ args: ["--version"], env: {} }, []), stdin: "" };
+      const call = { ...launch(undefined, ["--version"]), stdin: "" };
       const { code, stdout } = await runProgram(startProgram, call, name, within);
       return code === 0 ? stdout : "";
     }).catch(() => "");
@@ -362,7 +376,7 @@ export class AcpAdapter implements AgentAdapter {
       if (signal.aborted) throw new Error(`${agent.name} was stopped`);
       const launch = launchWith(asked, program, session, host);
       try {
-        launch({ args: [], env: {} });
+        launch();
       } catch {
         // Its own error can name the environment.
         throw new Error(`${agent.name} could not be started`);

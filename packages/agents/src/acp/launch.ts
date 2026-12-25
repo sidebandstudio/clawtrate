@@ -7,7 +7,7 @@ import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "..
 import type { QuestionForm } from "./asks.ts";
 import type { SettingName } from "./config.ts";
 import type { PrintedSignIn } from "./device-sign-in.ts";
-import type { LocalAccess } from "./local-access.ts";
+import type { LocalAccess, OwnFile } from "./local-access.ts";
 
 /** One agent that speaks ACP: its program and what it does differently. */
 export interface AcpAgent {
@@ -156,12 +156,27 @@ export interface AcpAgent {
   readonly permissionKinds?: readonly string[];
   /**
    * What each start of the program gets of its own: the arguments after `args`, and the variables
-   * over the session's. Not given: every start is the same.
+   * over the session's, `env`. Not given: every start is the same.
    */
-  readonly ownStart?: (access: LocalAccess) => {
+  readonly ownStart?: (given: {
+    readonly access: LocalAccess;
+    readonly env: Readonly<Record<string, string>>;
+    /** Where this start's `ownFile` is. */
+    readonly file?: string;
+  }) => {
     readonly args: readonly string[];
     readonly env: Readonly<Record<string, string>>;
   };
+  /** A program each start gets of its own, gone when it ends; undefined when it needs none. */
+  readonly ownFile?: (
+    input: Pick<OpenSessionInput, "env" | "permissionMode">,
+    host: LaunchHost,
+  ) => OwnFile | undefined;
+  /**
+   * For a program that runs nothing it asked about before the answer: a turn ends when such a call
+   * goes on while its question is still open. Not given: the turn goes on.
+   */
+  readonly waitsForAnswer?: true;
   /**
    * The first version that runs here, and the first that runs a session that asks before changes
    * and takes all of `ownStart`. The program's version is read before each start. Not given: none
