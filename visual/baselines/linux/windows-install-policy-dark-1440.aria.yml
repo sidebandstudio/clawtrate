@@ -26,14 +26,14 @@
   - list:
     - listitem:
       - paragraph: Claude Code
-      - paragraph: Your Claude plan. Not on this PC.
+      - paragraph: Your Claude plan. Not on this PC. Set up downloads and runs Anthropic's own installer from https://claude.ai/install.ps1.
       - button "Set up"
     - listitem:
       - paragraph: Codex
       - paragraph: Step 1 of 2
       - list:
         - listitem:
-          - paragraph: PowerShell's policy on this PC stopped the installer.
+          - paragraph: A security setting on this PC stopped the installer.
           - paragraph: Run OpenAI's command in PowerShell, then press Check again.
           - code: $env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex
           - button "Copy"

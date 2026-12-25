@@ -24,8 +24,13 @@ const ROW = "under What your bots run on";
 const PLACE = `${COMPUTERS}, ${ROW}`;
 
 export const INSTALL_WORDS = {
-  card: (program: string) =>
-    `Install ${program} on the bot's computer? Clawtrate can't uninstall it.`,
+  /** `from`, on Windows: whose installer is downloaded and run, and from where. */
+  card: (program: string, from?: { maker: string; url: string }) =>
+    `Install ${program} on the bot's computer? ` +
+    (from === undefined
+      ? ""
+      : `This downloads and runs ${from.maker}'s own installer from ${from.url}. `) +
+    "Clawtrate can't uninstall it.",
   /** The line; `signIn` is what the look after the install found. */
   installed: (bot: string, program: string, signIn: string | undefined) =>
     `${bot} installed ${program}.` +
@@ -58,7 +63,7 @@ export const INSTALL_WORDS = {
     "too-long": (program) =>
       `${program} didn't finish installing. It took too long, so Clawtrate stopped it.`,
     "blocked-by-policy": (program) =>
-      `The PowerShell policy on the bot's computer didn't let ${program}'s installer run. ` +
+      `A security setting on the bot's computer didn't let ${program}'s installer run. ` +
       `${COMPUTERS} shows ${program}'s own command, ${ROW}.`,
   } satisfies Record<Failure, (program: string) => string>,
 } as const;

@@ -55,11 +55,15 @@ export const INSTALL_ENDS: Partial<Record<Failure, (name: string, where: string)
     `The installer finished, but ${name} still isn't on ${where}.`,
   "cannot-start": () => "The installer couldn't be started.",
   "too-long": () => "It took too long, so Clawtrate stopped it.",
-  // Windows refused the saved installer under the computer's PowerShell policy.
-  "blocked-by-policy": (_, where) => `PowerShell's policy on ${where} stopped the installer.`,
+  // Windows refused the saved installer: a PowerShell policy, application control or an antivirus.
+  "blocked-by-policy": (_, where) => `A security setting on ${where} stopped the installer.`,
   unfinished: () => "Its last install was cut off.",
   busy: () => "Try again in a few minutes.",
 };
+
+/** The address of the PowerShell script `installCommand` runs, on a Windows engine; else none. */
+export const scriptAddress = (installCommand: string | null | undefined): string | undefined =>
+  /\birm (https:\/\/\S+\.ps1)\b/u.exec(installCommand ?? "")?.[1];
 
 export const FIRST_RUN_WORDS = {
   welcome: "Welcome to Clawtrate",
@@ -76,6 +80,9 @@ export const FIRST_RUN_WORDS = {
     `Not on ${where} yet. Install it with this command, then press Check again.`,
   signInByHand: "Not signed in yet. Sign in with this command, then press Check again.",
   planNotHere: (plan: string, where: string) => `${plan}. Not on ${where}.`,
+  /** Said before the press of `button`, on Windows. */
+  runsInstaller: (button: string, maker: string, address: string) =>
+    `${button} downloads and runs ${maker}'s own installer from ${address}.`,
   notSignedIn: "Not signed in",
   /** `where`: the machine the agent runs on, as `notHere` names it. */
   unreachable: (name: string, where: string) =>

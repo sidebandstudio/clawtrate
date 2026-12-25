@@ -27,7 +27,7 @@
           - paragraph: Sign in
     - listitem:
       - paragraph: Codex
-      - paragraph: Your ChatGPT plan. Not on this PC.
+      - paragraph: Your ChatGPT plan. Not on this PC. Set up downloads and runs OpenAI's own installer from https://chatgpt.com/codex/install.ps1.
       - button "Set up"
   - button "Skip for now"
   - button "Start" [disabled]

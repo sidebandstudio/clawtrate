@@ -1,11 +1,14 @@
 // The Clawtrate tool that installs an agent's program, as Install in the first run and in
 // Settings › Providers does, with the same call (`agent.install`). It starts at once when the
-// owner's own message began the run, else after a card. The call waits until the install has ended.
+// owner's own message began the run, else after a card. On Windows it always asks: there the maker's
+// script may run where the PC's PowerShell runs none, so the person is told that, and the address,
+// before anything is downloaded. The call waits until the install has ended.
 // A Stop, or the run's end, before the installer has begun means nothing is installed. Once it has
 // begun nothing ends it: a Stop then ends only the wait, and the line in the task says how the
 // install ended.
 import { z } from "zod";
 import { INSTALL_CALL, INSTALL_WORDS, installKey } from "../agents/install-line.ts";
+import { WINDOWS_INSTALLERS } from "../agents/install-windows.ts";
 import { settingNotTheOwner } from "../setting-changes.ts";
 import { ownersTurn } from "../turns/speaker.ts";
 import type { BotAgent } from "../wire/frames.ts";
@@ -47,10 +50,10 @@ export const installAgent = defineTool({
     "its maker's own installer, as Install in Settings › Providers (called Subscriptions in the " +
     "iPhone app and older apps) does. Use it only when the person asks for it. It takes a few " +
     "minutes, and the call waits until it has ended. Clawtrate can't uninstall it, and once it has " +
-    "begun nothing stops it, a Stop neither. In a run the person's own message didn't start it asks " +
-    "them first. The task shows a line once it is installed. Its answer says whether it is signed " +
-    "in, and whether to open its sign-in page with sign_in_agent in the same turn, or why it wasn't " +
-    "installed.",
+    "begun nothing stops it, a Stop neither. In a run the person's own message didn't start, and " +
+    "always on Windows, it asks them first. The task shows a line once it is installed. Its answer " +
+    "says whether it is signed in, and whether to open its sign-in page with sign_in_agent in the " +
+    "same turn, or why it wasn't installed.",
   input: {
     agent: z.enum(INSTALLED_BY_BOTS).describe("The agent to install: claude or codex."),
   },
@@ -80,8 +83,14 @@ export const installAgent = defineTool({
     if (!row.canInstall) return refuse(failed["not-supported"](program));
     if (row.installUnfinished) return refuse(failed.unfinished(program));
     heldToRun(context);
-    if (context.checks?.asks(context) || runAsks(context, callScope(INSTALL_CALL)))
-      await ask(context, installKey(agent), { card: INSTALL_WORDS.card(program) });
+    const script = WINDOWS_INSTALLERS[agent];
+    const from = row.installCommand?.includes(script.url) ? script : undefined;
+    if (
+      from !== undefined ||
+      context.checks?.asks(context) ||
+      runAsks(context, callScope(INSTALL_CALL))
+    )
+      await ask(context, installKey(agent), { card: INSTALL_WORDS.card(program, from) });
     // One may have begun while the card was up.
     if (programs.isInstalling(agent)) return refuse(failed.busy(program));
 

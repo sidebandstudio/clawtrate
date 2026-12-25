@@ -330,6 +330,30 @@ describe("#1649: Get help's repairs, on iPhone", () => {
     expect(off("help-program-fix")).toBe(false);
   });
 
+  it("#2109: on iPhone, a Windows computer's Install says before the press whose installer it downloads and runs, and from where", async () => {
+    const checks = engineHelpChecks(
+      answer({ agents: [{ agent: "codex", state: "not-found", signInCommand: null }] }),
+      PHONE,
+    );
+    const says = "Install downloads and runs OpenAI's own installer from";
+    const engine = (installCommand: string) =>
+      store.update((state) => ({
+        ...state,
+        engineAgents: [
+          { agent: "codex", state: "not-found", canInstall: true, installCommand } as EngineAgent,
+        ],
+      }));
+    await open(checks);
+    await act(async () =>
+      engine("$env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex"),
+    );
+    expect(textOf(view!.root)).toContain(`${says} https://chatgpt.com/codex/install.ps1.`);
+    expect(sent("installAgent")).toEqual([]);
+    // A Mac's is as it was.
+    await act(async () => engine("curl -fsSL https://chatgpt.com/codex/install.sh | sh"));
+    expect(textOf(view!.root)).not.toContain(says);
+  });
+
   it("#5405: on iPhone, an install another copy already runs is said as being installed, not as one that didn't finish", async () => {
     const checks = engineHelpChecks(
       answer({ agents: [{ agent: "codex", state: "not-found", signInCommand: null }] }),

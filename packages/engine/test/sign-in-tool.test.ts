@@ -235,6 +235,8 @@ async function engineWith(
     bot?: Frame;
     /** The system the engine says it runs on. */
     platform?: NodeJS.Platform;
+    /** Its environment besides the PATH. */
+    env?: Record<string, string>;
     /** Puts into the record what it opens on, before the engine starts. */
     before?: (record: EngineRecord, db: DatabaseSync) => void;
   } = {},
@@ -294,7 +296,7 @@ async function engineWith(
     home,
     ownerSecret: SECRET,
     agents: new Map(KNOWN_AGENTS.map((kind) => [kind, adapterFor(kind)] as const)),
-    env: { PATH: stand.path },
+    env: { PATH: stand.path, ...options.env },
     clock,
     setUp: {
       start: stand.start,
@@ -1713,6 +1715,35 @@ describe("#3873: a bot installs an agent's program", () => {
     expect(said(await e.ended(2)).map(({ text }) => text)).toEqual([
       "Ada installed Codex. It's signed in already.",
     ]);
+  });
+
+  it("#2109: on Windows a bot always asks first, and its card says whose installer is downloaded and run, and from where", async () => {
+    // The person's own message, to a bot that works without asking.
+    const e = await without(
+      { [INSTALL]: [install()] },
+      {
+        platform: "win32",
+        env: { USERPROFILE: "C:\\Users\\someone", LOCALAPPDATA: "C:\\Users\\someone\\Local" },
+      },
+    );
+    await e.say(INSTALL);
+    const shown = await e.when((each) => openCard(each) !== undefined);
+    const { id: requestId, turnId, prompt } = openCard(shown)!;
+    expect(prompt).toBe(
+      "Install Codex on the bot's computer? This downloads and runs OpenAI's own installer from https://chatgpt.com/codex/install.ps1. Clawtrate can't uninstall it.",
+    );
+    expect(e.stand.fetched).toEqual([]);
+    expect(e.stand.launches).toEqual([]);
+    const answer = { turnId, requestId, answer: { optionId: "allow_once" } };
+    expect(await send(e.peer, "command", "request.answer", answer)).toMatchObject({ ok: true });
+    // Its folder is closed to others, then the installer runs.
+    await e.launched(1);
+    expect(e.stand.fetched).toEqual(["https://chatgpt.com/codex/install.ps1"]);
+    e.stand.children[0]!.exit(0);
+    await e.launched(2);
+    e.stand.looks.codex = SIGNED_OUT;
+    e.stand.children[1]!.exit(0);
+    expect(said(await e.ended(1)).map(({ text }) => text)).toEqual([INSTALLED]);
   });
 
   it("#3873: a bot chooses only between Claude Code and Codex, and no address, version or option of its own reaches the install", async () => {

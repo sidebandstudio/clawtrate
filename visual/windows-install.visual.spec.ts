@@ -105,14 +105,20 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`Set up on a Windows PC at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("#2109: Set up is offered for both, and the maker's PowerShell line is behind it", async ({
+    test("#2109: before the press each row says whose installer Set up downloads and runs, and from where, and nothing has run", async ({
       page,
     }) => {
       const shown = await welcome(page);
-      await expect(agentRow(page, "claude")).toContainText("Not on this PC.");
+      await expect(agentRow(page, "claude")).toContainText(
+        "Not on this PC. Set up downloads and runs Anthropic's own installer from https://claude.ai/install.ps1.",
+      );
+      await expect(agentRow(page, "codex")).toContainText(
+        "Not on this PC. Set up downloads and runs OpenAI's own installer from https://chatgpt.com/codex/install.ps1.",
+      );
       await expect(shown.getByRole("button", { name: "Set up both" })).toBeVisible();
       await expect(shown.getByText("Clawtrate can't install it")).toHaveCount(0);
       await picture(page, "before", size.name);
+      expect(await calls(page)).toEqual([]);
     });
 
     test("#2109: Set up checks first, then shows the installer the engine runs, with its line", async ({
@@ -172,13 +178,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(codex.getByRole("button", { name: "Try again" })).toBeVisible();
     });
 
-    test("#2109: a refusal by the PC's PowerShell policy says so, shows the maker's own line and leads with Check again", async ({
+    test("#2109: a refusal by a setting of the PC says so, shows the maker's own line and leads with Check again", async ({
       page,
     }) => {
       await welcome(page);
       await setUp(page, "codex", { result: "failed", reason: "blocked-by-policy" });
       const codex = agentRow(page, "codex");
-      await expect(codex).toContainText("PowerShell's policy on this PC stopped the installer.");
+      await expect(codex).toContainText("A security setting on this PC stopped the installer.");
       await expect(codex).toContainText(
         "Run OpenAI's command in PowerShell, then press Check again.",
       );
@@ -227,7 +233,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await calls(page)).toEqual([{ type: "installAgent", agent: "claude" }]);
     });
 
-    test("#2109: from Settings, the same page refused by the policy ends with Done", async ({
+    test("#2109: from Settings, the same page refused by the PC ends with Done", async ({
       page,
     }) => {
       await openFixture(page, "scene=main&bot=otto&access=admin");
@@ -248,7 +254,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(shown.getByRole("heading", { name: "What your bots run on" })).toBeVisible();
       await agentRow(page, "codex").getByRole("button", { name: "Set up" }).click();
       await expect(agentRow(page, "codex")).toContainText(
-        "PowerShell's policy on this PC stopped the installer.",
+        "A security setting on this PC stopped the installer.",
       );
       await expect(shown.getByRole("button", { name: "Done" })).toBeVisible();
       await picture(page, "settings-policy", size.name);

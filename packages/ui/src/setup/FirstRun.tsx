@@ -33,6 +33,7 @@ import {
   DEVICE_START,
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
+  scriptAddress,
   SIGN_IN_ACCOUNTS,
 } from "./first-run-words.ts";
 import { ServerIcon } from "./machine-icons.tsx";
@@ -1495,7 +1496,12 @@ export function FirstRun({
         </span>
       );
     } else if (state === "not-found") {
-      line = ready ? W.notHere(computer) : W.planNotHere(AGENT_FACTS[agent].plan, computer);
+      const missing = ready ? W.notHere(computer) : W.planNotHere(facts.plan, computer);
+      const address = row.canInstall ? scriptAddress(row.installCommand) : undefined;
+      line =
+        address === undefined
+          ? missing
+          : `${missing} ${W.runsInstaller(W.setUp, facts.maker, address)}`;
       end = (
         <Button primary={lead === agent} onClick={() => install(agent)}>
           {W.setUp}

@@ -58,8 +58,10 @@ import {
   OUTCOME_WORDS,
 } from "../../../../packages/ui/src/help-prompt.ts";
 import {
+  AGENT_FACTS,
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
+  scriptAddress,
 } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
@@ -454,6 +456,13 @@ export function HelpSheet({
                 const held = doing !== null && doing.key === account ? doing : null;
                 const offered = offeredFix(check);
                 const agent = account === undefined ? "" : agentOf(account);
+                const installs =
+                  offered === "install"
+                    ? state.engineAgents?.find((each) => each.agent === agent)
+                    : undefined;
+                const address = installs?.canInstall
+                  ? scriptAddress(installs.installCommand)
+                  : undefined;
                 const spoken = [check.line, check.instead, check.reason, from].filter(Boolean);
                 return (
                   // The engine checks each of its programs under one id.
@@ -487,6 +496,15 @@ export function HelpSheet({
                         spacing={8}
                         modifiers={[padding({ leading: MARK_WIDTH + MARK_GAP })]}
                       >
+                        {installs === undefined || address === undefined
+                          ? null
+                          : note(
+                              W.runsInstaller(
+                                "Install",
+                                AGENT_FACTS[installs.agent].maker,
+                                address,
+                              ),
+                            )}
                         {held?.step === "device" || held?.step === "paste"
                           ? null
                           : bordered(

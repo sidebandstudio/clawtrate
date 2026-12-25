@@ -21,12 +21,12 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent you already have, on your own plan.
+  - paragraph: Your bots run on your own Claude or ChatGPT plan. Set up the one you have.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
       - paragraph: Claude Code
-      - paragraph: Your Claude plan. Not on this PC.
+      - paragraph: Your Claude plan. Not on this PC. Set up downloads and runs Anthropic's own installer from https://claude.ai/install.ps1.
       - button "Set up"
     - listitem:
       - paragraph: Codex
