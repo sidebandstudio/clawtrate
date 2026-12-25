@@ -178,6 +178,9 @@ export function uncheckedLine(account: GatewayAccount): string {
 export const uncheckedAgent = (account: GatewayAccount): string =>
   ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider);
 
+/** An agent with nothing but free models of its own, which nobody chose yet. */
+export const NOT_SET_UP = "Not set up";
+
 /**
  * On the engine, why a new bot can't start on an account: its agent's program isn't on `computer`
  * (the one its bots run on), is too old or not tried yet there, isn't signed in, couldn't be
@@ -190,7 +193,7 @@ export function engineState(account: GatewayAccount, computer: string): string |
   if (account.programUntried !== undefined)
     return `Version ${account.programUntried} doesn't work yet`;
   if (account.status === "missing") return "Not signed in";
-  if (account.freeModels === "offered") return "Not set up";
+  if (account.freeModels === "offered") return NOT_SET_UP;
   return null;
 }
 
