@@ -422,14 +422,59 @@ function blocks(nodes: RootContent[], source: string): Block[] {
   });
 }
 
+const GFM_EXTENSIONS = [gfm()];
+const GFM_MDAST_EXTENSIONS = [gfmFromMarkdown()];
+const MARKDOWN_CACHE_MAX = 300;
+const MARKDOWN_CACHE_MAX_CHARS = 8_192;
+const markdownCache = new Map<string, Block[]>();
+// Plain single-line text without markdown syntax, HTML entities, or URLs/emails.
+const PLAIN_TEXT = /^[^\r\n*_~`\\[\]<>&#!|:@]+$/;
+const PLAIN_TEXT_BLOCK_START = /^[-+*>=#\d\s]/;
+const PLAIN_TEXT_WWW = /\bwww\./i;
+
+function isPlainParagraph(text: string): boolean {
+  if (text.length === 0) return false;
+  if (text.charCodeAt(text.length - 1) <= 32) return false;
+  if (PLAIN_TEXT_BLOCK_START.test(text)) return false;
+  if (!PLAIN_TEXT.test(text)) return false;
+  return !PLAIN_TEXT_WWW.test(text);
+}
+
 /** `mark`: where in `text` a sent quote's passage is (`passageRange`), to highlight it. */
 export function parseMarkdown(
   text: string,
   mark: { start: number; end: number } | null = null,
 ): Block[] {
+  if (mark === null) {
+    const cached = markdownCache.get(text);
+    if (cached !== undefined) {
+      markdownCache.delete(text);
+      markdownCache.set(text, cached);
+      return cached;
+    }
+    if (isPlainParagraph(text)) {
+      const result: Block[] = [{ t: "p", children: [{ t: "text", text }] }];
+      if (text.length <= MARKDOWN_CACHE_MAX_CHARS) {
+        markdownCache.set(text, result);
+        if (markdownCache.size > MARKDOWN_CACHE_MAX) {
+          const oldest = markdownCache.keys().next().value;
+          if (oldest !== undefined) markdownCache.delete(oldest);
+        }
+      }
+      return result;
+    }
+  }
   marking = mark;
   try {
-    return blocks(markdownTree(text).children, text);
+    const result = blocks(markdownTree(text).children, text);
+    if (mark === null && text.length <= MARKDOWN_CACHE_MAX_CHARS) {
+      markdownCache.set(text, result);
+      if (markdownCache.size > MARKDOWN_CACHE_MAX) {
+        const oldest = markdownCache.keys().next().value;
+        if (oldest !== undefined) markdownCache.delete(oldest);
+      }
+    }
+    return result;
   } finally {
     marking = null;
   }
@@ -451,7 +496,7 @@ export function questionInlines(text: string): Inline[] | null {
 }
 
 function markdownTree(text: string) {
-  return fromMarkdown(text, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  return fromMarkdown(text, { extensions: GFM_EXTENSIONS, mdastExtensions: GFM_MDAST_EXTENSIONS });
 }
 
 /** In sent text, replace thread links alone. All surrounding words keep their original spelling. */
@@ -598,7 +643,7 @@ export function carriesCredential(url: string, redact: (text: string) => string)
  */
 export function shownSource(text: string, redact: (text: string) => string): string {
   const source = redact(text);
-  const tree = fromMarkdown(source, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  const tree = markdownTree(source);
   const cuts: Array<{ start: number; end: number; kept: string }> = [];
   const walk = (node: Nodes, kept = false) => {
     const at = node.position;

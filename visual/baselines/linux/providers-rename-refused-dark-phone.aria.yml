@@ -1,6 +1,6 @@
 - status
 - region "Claude Code · Garden":
-  - button "Back to Providers"
+  - button "Back to Providers": Providers
   - heading "Claude Code · Garden" [level=3]
   - term: Name
   - definition:

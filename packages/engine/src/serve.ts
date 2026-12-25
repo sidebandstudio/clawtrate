@@ -326,8 +326,10 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   const command = servedCommand(options.programRoot, home, options.personHome);
   const program = servedProgram(options.programRoot, home, options.personHome);
   const google = options.google?.(home);
+  const typed = typedProgram(options.programRoot, options.personHome);
   const engine = await startEngine({
     home,
+    program: typed,
     ...(google && { google }),
     ownerSecret: makeSecret(),
     waitForYes: "never",
@@ -367,7 +369,6 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     if (options.stop.aborted) return close();
     options.stop.addEventListener("abort", close, { once: true });
   });
-  const typed = typedProgram(options.programRoot, options.personHome);
   options.stdout.write(
     engine.held !== undefined
       ? // Held closed: it listens nowhere, and no device can be let in.

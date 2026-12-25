@@ -41,8 +41,8 @@
     - button "Slack, Harbour Press Otto has access":
       - text: Slack, Harbour Press Harbour Press
       - img "Otto has access"
-    - button "Discord, Riverside Rowing Pip has access":
-      - text: Discord, Riverside Rowing Riverside Rowing
+    - 'button "Discord, #rota Pip has access"':
+      - text: "Discord, #rota #rota"
       - img "Pip has access"
     - paragraph: Access to an account is separate for every bot. A new bot starts with none.
   - status

@@ -342,6 +342,12 @@ export const ENGINE_RULER_TOOLS = [
   "mcp__mail__send",
 ];
 
+/**
+ * The job of a bot whose agent stops each turn at its subscription's usage limit, which it says
+ * resets three hours after the engine started.
+ */
+export const ENGINE_LIMITED = "Plans the beds, as far as its plan allows.";
+
 /** Each job's turns, for a bot whose own job it is. */
 const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map([
   [
@@ -355,6 +361,21 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
     ],
   ],
   [ENGINE_LOOKER, [[ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS), say(ENGINE_LOOKED)]]],
+  [
+    ENGINE_LIMITED,
+    [
+      [
+        {
+          type: "end",
+          outcome: "failed",
+          failure: {
+            kind: "usage_limit",
+            resetsAt: new Date(Date.now() + 3 * 3_600_000).toISOString(),
+          },
+        },
+      ],
+    ],
+  ],
   [
     ENGINE_NARRATOR,
     [

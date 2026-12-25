@@ -31,6 +31,7 @@ import {
   useState,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
 import { Menu, type MenuEntry } from "../Menu.tsx";
@@ -72,7 +73,9 @@ import { canManage, failedRunOffer } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
 import { runTask, useRunRefresh } from "./runHistory.ts";
+import { OldRuns } from "./OldRuns.tsx";
 import { useKeyedRead, type Read } from "./read.ts";
+import { useReadRun, type Reading } from "./readRun.ts";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import {
   lastCutOff,
@@ -299,6 +302,8 @@ function Page({
   on,
   oneTask,
   folderWait,
+  oldRuns,
+  runsRef,
 }: {
   routine: Routine;
   runs: Read<RoutineRuns>;
@@ -313,6 +318,9 @@ function Page({
   oneTask: ReactNode;
   /** While it waits for its bot's folder: what that says, with the way to the bot's chat. */
   folderWait: ReactNode;
+  /** What settles the chats of its old runs, and the heading it hands focus to (`OldRuns`). */
+  oldRuns: ReactNode;
+  runsRef: RefObject<HTMLHeadingElement | null>;
 }) {
   const listRef = useRef<HTMLUListElement>(null);
   const olderRef = useRef<HTMLButtonElement>(null);
@@ -422,7 +430,9 @@ function Page({
         {oneTask}
       </section>
       <section className="r-section" aria-labelledby="r-runs">
-        <h3 id="r-runs">Runs</h3>
+        <h3 id="r-runs" ref={runsRef} tabIndex={-1}>
+          Runs
+        </h3>
         {runs.status === "loading" ? (
           <p className="r-hint">Loading runs…</p>
         ) : runs.status === "error" ? (
@@ -533,6 +543,7 @@ function Page({
             runs.
           </p>
         )}
+        {oldRuns}
       </section>
     </>
   );
@@ -544,6 +555,7 @@ function RunView({
   run,
   on,
   connected,
+  reading,
   taskStatus,
   announce,
   onOpenTask,
@@ -555,6 +567,7 @@ function RunView({
   /** The machine the routine runs on. */
   on: string;
   connected: boolean;
+  reading: Reading;
   taskStatus: Task["status"] | undefined;
   announce: (text: string) => void;
   onOpenTask: (botId: string, key: string) => void;
@@ -565,19 +578,22 @@ function RunView({
   // shows the engine's reason.
   const unsent = run.status !== "ok";
   const key = run.sessionKey;
-  const [read, retry] = useKeyedRead(
+  const readIt = () =>
+    bridge.invoke({
+      type: "readRunConversation",
+      id: routine.id,
+      runId: run.runId,
+      runAt: run.runAt,
+      sessionKey: run.sessionKey,
+    });
+  const [first, retry] = useKeyedRead(
     unsent || key === null
       ? null
       : `${gateway}:${routine.id}:${run.runId ?? run.runAt}:${run.turn}:${taskStatus}`,
-    () =>
-      bridge.invoke({
-        type: "readRunConversation",
-        id: routine.id,
-        runId: run.runId,
-        runAt: run.runAt,
-        sessionKey: run.sessionKey,
-      }),
+    readIt,
   );
+  const mark = runTask(useClawtrateState(), run)?.unreadMarker ?? null;
+  const read = useReadRun(key === null ? null : { key, mark }, first, readIt, connected, reading);
   const waiting = read.status === "ready" && read.value.status === "kept" && read.value.waiting;
   const chat = key !== null && (
     <OpenChat waiting={!!waiting} onClick={() => onOpenTask(routine.botId, key)} />
@@ -753,6 +769,7 @@ export function RoutinesView({
   narrow,
   phone,
   openBot = null,
+  reading,
   onUnsaved,
 }: {
   state: ClawtrateState;
@@ -769,6 +786,8 @@ export function RoutinesView({
   phone: boolean;
   /** The bot open beside Routines, which a new routine starts on when no bot is chosen here. */
   openBot?: string | null;
+  /** How the window reads chats, for a run read here. */
+  reading: Reading;
   /** Told whether the open editor holds changes that aren't saved. */
   onUnsaved?: (unsaved: boolean) => void;
 }) {
@@ -894,6 +913,7 @@ export function RoutinesView({
   const here = state.connection.computer ?? "this computer";
   // A pause, a resume or a delete is said in the view's notice, with Undo, as Settle is.
   const notices = useActionRunner(announce);
+  const runsRef = useRef<HTMLHeadingElement>(null);
   const actions = useRoutineActions(
     announce,
     store.routines,
@@ -1278,6 +1298,7 @@ export function RoutinesView({
                 workLinks={workLinks}
                 on={on}
                 connected={state.connection.status === "connected"}
+                reading={reading}
               />
             ) : running ? (
               <p className="r-hint" role="status" data-testid="run-starting">
@@ -1305,6 +1326,19 @@ export function RoutinesView({
                 onOpenTask={onOpenTask}
                 onRun={(each) => onNav({ ...nav, run: each })}
                 on={on}
+                runsRef={runsRef}
+                oldRuns={
+                  live && (
+                    <OldRuns
+                      key={live.id}
+                      routine={live}
+                      connection={state.connection}
+                      notices={notices}
+                      announce={announce}
+                      heading={runsRef}
+                    />
+                  )
+                }
                 folderWait={
                   waits !== null && shown ? (
                     <div className="r-state r-run-status" role="status" data-testid="routine-state">

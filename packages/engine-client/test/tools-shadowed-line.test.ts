@@ -66,3 +66,22 @@ describe("the line that says a bot can't use Clawtrate's tools", () => {
     expect(record.snapshot(taskId).messages).toEqual([]);
   });
 });
+
+it("#5080: the line that says a folder's tools stay off is drawn in the words the engine wrote", () => {
+  const record = testRecord(undefined, { newId: randomUUID });
+  const taskId = taskIdOf(createTask(record));
+  record.commit({
+    id: "notice",
+    kind: "turn.notice",
+    payload: { taskId, folderToolsOff: true },
+    at: 5000,
+  });
+  const shown = record.snapshot(taskId);
+  const held = fromSnapshot({ t: "task.snapshot", taskId, ...shown, task: shown.task ?? null });
+  const { items } = transcriptOf(taskId, held, null);
+  expect(items.map((item) => item.engineLine)).toEqual([{ kind: "folder-tools-off" }]);
+  const { text } = held.messages[0]!;
+  const bot = text.slice(0, text.indexOf("'s folder"));
+  expect(text).toContain("They stay off while");
+  expect(drawn(items[0]!, bot)).toBe(text);
+});

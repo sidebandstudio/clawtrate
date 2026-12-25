@@ -3,7 +3,6 @@
 
 import {
   AttachmentStore,
-  batchSnapshots,
   createStore,
   type BridgeCommand,
   type BridgeResultFor,
@@ -605,11 +604,48 @@ export function useRuntime(): Runtime {
   return value;
 }
 
-/** The client's state, one snapshot per 16 ms at most. */
+/**
+ * Leading+trailing coalescing of store updates: an idle transition delivers at once (0 ms) so
+ * chat opens and snapshots never wait a frame, while high-frequency bursts stay capped at 16 ms.
+ */
+export function throttleSnapshots(
+  subscribe: (listener: () => void) => () => void,
+  onChange: () => void,
+  intervalMs = 16,
+): () => void {
+  let last = -Infinity;
+  let pending = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const flush = () => {
+    timer = null;
+    if (!pending) return;
+    pending = false;
+    last = Date.now();
+    onChange();
+  };
+  const stop = subscribe(() => {
+    const now = Date.now();
+    if (timer === null && now - last >= intervalMs) {
+      last = now;
+      onChange();
+      return;
+    }
+    pending = true;
+    if (timer === null) timer = setTimeout(flush, Math.max(0, intervalMs - (now - last)));
+  });
+  return () => {
+    stop();
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    pending = false;
+  };
+}
+
+/** The client's state, immediate when idle and one snapshot per 16 ms at most during bursts. */
 export function useClawtrateState(): ClawtrateState {
   const { client } = useRuntime();
   const subscribe = useCallback(
-    (changed: () => void) => batchSnapshots(client.store.subscribe, changed),
+    (changed: () => void) => throttleSnapshots(client.store.subscribe, changed),
     [client],
   );
   return useSyncExternalStore(subscribe, client.store.get);

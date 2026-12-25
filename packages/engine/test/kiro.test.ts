@@ -1,9 +1,11 @@
 // Kiro on an engine that offers it, as every released build does. Its row has its own install
 // line and sign-in command, never another program's, and tells the app it can't hold asks first;
-// the engine never runs that install or starts that sign-in; it runs on one subscription; and a
+// its sign-in goes by a code alone; it runs on one subscription; and a
 // bot on it starts on Kiro's own model, is given no permission mode and isn't told it asks first,
-// as Kiro asks as its own settings say. No program is started: the adapter here is a stand-in with
-// the Kiro adapter's own capabilities, and the look's answer is the test's.
+// as Kiro asks as its own settings say. The adapter here is a stand-in with the Kiro adapter's own
+// capabilities, and the look's answer is the test's. The one program started is a script written
+// here that prints a made-up page and code.
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   AcpAdapter,
@@ -12,19 +14,19 @@ import {
   SignInNeededError,
   type AgentAdapter,
   type AgentLook,
+  type DeviceSignIn,
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { KIRO_LINES } from "../src/agents/installers.ts";
+import { KIRO_LINES, signInNeededLine } from "../src/agents/installers.ts";
 import { startEngine, type ShellAgent } from "../src/index.ts";
 import { ASKS_FIRST_TEXT } from "../src/situation.ts";
 import {
   AGENTS,
   CHOICE_NEEDED_LINE,
   isOffered,
-  signInNeededLine,
   type ShellSubscription,
 } from "../src/wire/frames.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -38,6 +40,15 @@ const MODELS = [
 /** The Kiro adapter's own capabilities, read from it: nothing is started for that. */
 const KIRO_CAPABILITIES = new AcpAdapter({ agent: KIRO, version: "0.0.0-test" }).capabilities();
 
+/** A sign-in by a page and a code that waits; both are made up. */
+const DEVICE: DeviceSignIn = {
+  url: "https://view.awsapps.com/start/#/device?user_code=MADE-UPAA",
+  code: "MADE-UPAA",
+  ended: new Promise(() => {}),
+  exited: Promise.resolve(),
+  stop: async () => {},
+};
+
 /** Kiro as the engine sees it: the adapter's capabilities, a look, and scripted turns. */
 function kiro(look: AgentLook, turns: ScriptStep[][], refuse?: Error) {
   const agent = new ScriptedAgent({
@@ -46,17 +57,24 @@ function kiro(look: AgentLook, turns: ScriptStep[][], refuse?: Error) {
     capabilities: KIRO_CAPABILITIES,
   });
   const opened: OpenSessionInput[] = [];
+  /** The kind of account each sign-in was started with. */
+  const told: unknown[] = [];
   const adapter: AgentAdapter = {
     kind: "kiro",
     capabilities: () => agent.capabilities(),
     look: async () => look,
+    signInAccounts: ["google", "github", "builder-id"],
+    deviceSignIn: async ({ account }) => {
+      told.push(account);
+      return { started: DEVICE };
+    },
     async openSession(input) {
       opened.push(input);
       if (refuse !== undefined) throw refuse;
       return agent.openSession(input);
     },
   };
-  return { adapter, opened, agent };
+  return { adapter, opened, agent, told };
 }
 
 /** A stand-in for every program the engine could start for a sign-in or an install. */
@@ -71,14 +89,18 @@ function setUpStand() {
   };
 }
 
-async function engineWith(adapter: AgentAdapter, others: [string, AgentAdapter][] = []) {
+async function engineWith(
+  adapter: AgentAdapter,
+  others: [string, AgentAdapter][] = [],
+  path = tempDir("path-"),
+) {
   const setUp = setUpStand();
   const fetched: string[] = [];
   const engine = await startEngine({
     home: join(tempDir("engine-kiro-"), "home"),
     ownerSecret: SECRET,
     agents: new Map([["kiro", adapter], ...others]),
-    env: { PATH: tempDir("path-") },
+    env: { PATH: path },
     clock: manualClock(),
     setUp: {
       start: setUp.start,
@@ -86,8 +108,9 @@ async function engineWith(adapter: AgentAdapter, others: [string, AgentAdapter][
       home: tempDir("person-"),
       fetch: async (url) => {
         fetched.push(String(url));
-        throw new Error("never fetched");
+        throw new Error("nothing is fetched here");
       },
+      canRun: () => true,
     },
   });
   onTestFinished(() => engine.close());
@@ -141,29 +164,33 @@ describe("Kiro, released", () => {
 });
 
 describe("Kiro, offered", () => {
-  it("not on this computer: its own install line to copy, which the engine never runs", async () => {
+  it("#5467: not on this computer: the engine offers to install it, from its maker's own address", async () => {
     const { adapter } = kiro({ found: false }, []);
     const { peer, setUp, fetched } = await engineWith(adapter);
     const row = rowOf(await shellWith(peer, settled))!;
     expect(row).toMatchObject({
       state: "not-found",
       installCommand: KIRO_LINES.posix,
-      canInstall: false,
+      canInstall: true,
       signInCommand: "kiro-cli login",
       canSignIn: false,
       installing: false,
     });
     expect(KIRO_LINES).toEqual({
-      posix: "curl -fsSL https://cli.kiro.dev/install | bash",
+      posix: "curl -fsSL https://cli.kiro.dev/install | bash -s -- --version 3.14.0",
       windows: "irm 'https://cli.kiro.dev/install.ps1' | iex",
     });
-    const asked = await send(peer, "call", "agent.install", { agent: "kiro" });
-    expect(asked).toMatchObject({ ok: true, value: { result: "failed", reason: "not-supported" } });
-    expect(setUp.started).toEqual([]);
     expect(fetched).toEqual([]);
+    const asked = await send(peer, "call", "agent.install", { agent: "kiro" });
+    expect(asked).toMatchObject({
+      ok: true,
+      value: { result: "failed", reason: "download-failed" },
+    });
+    expect(fetched).toEqual(["https://cli.kiro.dev/install"]);
+    expect(setUp.started).toEqual([]);
   });
 
-  it("there: signed in, signed out or not known, as its look says, and its sign-in left to its own command", async () => {
+  it("#5467: there: signed in, signed out or not known, as its look says, and its sign-in by a code alone", async () => {
     for (const [signedIn, state] of [
       [true, "ready"],
       [false, "not-signed-in"],
@@ -174,23 +201,106 @@ describe("Kiro, offered", () => {
         ...(signedIn === undefined ? {} : { signedIn }),
         ...(signedIn === false ? {} : { models: MODELS }),
       };
-      const { adapter } = kiro(look, []);
+      const { adapter, told } = kiro(look, []);
       const { peer, setUp } = await engineWith(adapter);
       const row = rowOf(await shellWith(peer, settled))!;
+      // An app that doesn't know `signsInBy` has its command to show.
       expect(row, state).toMatchObject({
         state,
         signInCommand: "kiro-cli login",
         canSignIn: false,
+        signsInBy: "code",
+        signInAccounts: ["google", "github", "builder-id"],
       });
-      for (const kind of ["agent.sign-in", "agent.sign-in.away"]) {
-        const asked = await send(peer, "call", kind, { agent: "kiro" });
-        expect(asked, kind).toMatchObject({
-          ok: true,
-          value: { result: "failed", reason: "not-supported" },
+      const here = await send(peer, "call", "agent.sign-in", { agent: "kiro" });
+      expect(here).toMatchObject({
+        ok: true,
+        value: { result: "failed", reason: "not-supported" },
+      });
+      // Never started on an account the person didn't choose.
+      for (const account of [undefined, "someone", 4]) {
+        const asked = await send(peer, "call", "agent.sign-in.away", { agent: "kiro", account });
+        expect(asked.value).toEqual({
+          result: "failed",
+          reason: "account-needed",
+          line: "Sign in to Kiro on your computer in Clawtrate.",
         });
       }
+      expect(told).toEqual([]);
+      const chosen = { agent: "kiro", account: "google" };
+      const { value } = await send(peer, "call", "agent.sign-in.away", chosen);
+      expect(told).toEqual(signedIn === true ? [] : ["google"]);
+      expect(value, state).toMatchObject(
+        signedIn === true
+          ? { result: "already" }
+          : { result: "started", way: "device", url: DEVICE.url, code: DEVICE.code },
+      );
       expect(setUp.started).toEqual([]);
     }
+  });
+
+  it("#5467: a sign-in stopped while its code waits ends its program, and the next has a code of its own", async () => {
+    // Writes down its process and how it was asked, gives each start its own code, and says that it
+    // is done as it is told to end.
+    const path = tempDir("path-");
+    const log = join(path, "log");
+    writeFileSync(log, "");
+    const script = [
+      "#!/bin/sh",
+      `trap 'exit 0' TERM`,
+      `echo "$$ $*" >> '${log}'`,
+      `echo "Code: MADE-UPA$(/usr/bin/grep -c '' '${log}')"`,
+      `echo "Open this URL: ${DEVICE.url}"`,
+      "while :; do /bin/sleep 0.02; done",
+      "",
+    ].join("\n");
+    writeFileSync(join(path, "kiro-cli"), script);
+    chmodSync(join(path, "kiro-cli"), 0o755);
+    const runs = () =>
+      readFileSync(log, "utf8")
+        .split("\n")
+        .filter((line) => line !== "")
+        .map((line) => ({ pid: Number(line.split(" ")[0]), asked: line.split(" ").at(-1) }));
+    const isRunning = (pid: number) => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    const real = new AcpAdapter({ agent: KIRO, version: "0.0.0-test" });
+    const { adapter } = kiro({ found: true, signedIn: false }, []);
+    const { peer } = await engineWith(
+      { ...adapter, deviceSignIn: (input) => real.deviceSignIn!(input) },
+      [],
+      path,
+    );
+    await shellWith(peer, settled);
+    const start = async (account: string) =>
+      (await send(peer, "call", "agent.sign-in.away", { agent: "kiro", account })).value as Frame;
+    const stop = () => send(peer, "call", "agent.sign-in.away.stop", { agent: "kiro" });
+
+    const first = await start("google");
+    expect(first).toMatchObject({ result: "started", code: "MADE-UPA1" });
+    expect(isRunning(runs()[0]!.pid)).toBe(true);
+    expect((await stop()).value).toEqual({ result: "stopped" });
+    await vi.waitFor(() => expect(isRunning(runs()[0]!.pid)).toBe(false));
+
+    // The first one's end, which said it was done, is not the second's.
+    const second = await start("github");
+    expect(second).toMatchObject({ result: "started", code: "MADE-UPA2" });
+    expect(second.id).not.toBe(first.id);
+    expect(runs().map(({ asked }) => asked)).toEqual(["google", "github"]);
+    expect(isRunning(runs()[1]!.pid)).toBe(true);
+    const looked = await send(peer, "call", "agents.look", {});
+    expect((looked.value as Frame).agents).toContainEqual(
+      expect.objectContaining({
+        ...{ agent: "kiro", state: "not-signed-in", signingIn: true },
+        ...{ lastSignIn: "not-finished", lastSignInId: first.id },
+      }),
+    );
+    await stop();
+    await vi.waitFor(() => expect(isRunning(runs()[1]!.pid)).toBe(false));
   });
 
   it("lists the models its look gave, its own marked", async () => {
@@ -271,6 +381,26 @@ describe("Kiro, offered", () => {
     expect(await made("Kira", "kiro")).toBe("full");
   });
 
+  it("#2990: the engine changes a bot that asks before changes to Kiro only with the yes to it, and turns asking on for none there", async () => {
+    const { adapter } = kiro({ found: true, signedIn: true, models: MODELS }, []);
+    const { peer } = await engineWith(adapter, [["claude", new ScriptedAgent({ turns: [] })]]);
+    await shellWith(peer, settled);
+    const { botId } = await botOn(peer, { agent: "claude" });
+    const update = (payload: Frame) => send(peer, "command", "bot.update", { botId, ...payload });
+    const move = { agent: "kiro", subscription: "kiro", model: null, effort: null };
+    expect(await update(move)).toMatchObject({
+      ok: false,
+      reason:
+        "Kira asks before changes, but Kiro decides that by itself. To use Kiro, turn off Ask before changes first. Nothing was changed.",
+    });
+    expect(await update({ ...move, withoutAsking: "kiro" })).toMatchObject({ ok: true });
+    expect(await update({ permissions: "full" })).toMatchObject({ ok: true });
+    expect(await update({ permissions: "ask" })).toMatchObject({
+      ok: false,
+      reason: "Kiro decides by itself when it asks. Nothing was changed.",
+    });
+  });
+
   it("a new bot starts on Kiro's own model, is given no permission mode and isn't told it asks first", async () => {
     const { adapter, opened, agent } = kiro({ found: true, signedIn: true, models: MODELS }, [
       [{ type: "say", pieces: ["Hello ", "there."] }],
@@ -342,7 +472,7 @@ describe("Kiro, offered", () => {
       failureMessage: signInNeededLine("kiro"),
     });
     expect(signInNeededLine("kiro")).toBe(
-      "Kiro isn't signed in for this model. Run kiro-cli login in Terminal, then try again.",
+      "Kiro isn't signed in. Sign in to it in Settings, then try again.",
     );
   });
 

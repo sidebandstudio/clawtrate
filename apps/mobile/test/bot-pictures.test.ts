@@ -6,7 +6,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { BotFiles } from "../src/components/BotFiles.tsx";
 import { SHARE_WORDS, type ShareFile } from "../src/host/share.ts";
-import { createInlinePictures } from "../src/inline-pictures.ts";
+import { createInlinePictures, DISPLAY_PIXELS } from "../src/inline-pictures.ts";
 import { DARK } from "../src/theme/tokens.ts";
 import { handedOverFiles } from "../src/transcript.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
@@ -387,4 +387,57 @@ it("F-535: only one gateway picture transfer runs at once, and queued rows that 
     batch[3]!.artifactId,
   ]);
   expect(images()).toHaveLength(1);
+});
+
+it("#1667: a picture that failed stays failed when its row scrolls away and back, and reads again only on Try again", async () => {
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce({ status: "failed", message: "Service unavailable." })
+    .mockResolvedValue(content);
+  const app = phone(send);
+  const away = async () => {
+    await app.show(false);
+    await app.show(true);
+    // Far offscreen the transcript unmounts the row itself.
+    await act(async () => tree!.unmount());
+    tree = undefined;
+    await app.show(true);
+  };
+  await app.show(true);
+  await away();
+  expect(JSON.stringify(host("bot-picture-error").props.children)).toContain(
+    "Service unavailable.",
+  );
+  expect(send).toHaveBeenCalledTimes(1);
+  await act(async () => host("bot-picture-retry").props.onPress({ nativeEvent: {} }));
+  expect(send).toHaveBeenCalledTimes(2);
+  await act(async () => images()[0]!.props.onError());
+  await away();
+  expect(JSON.stringify(host("bot-picture-error").props.children)).toContain("couldn't draw");
+  expect(send).toHaveBeenCalledTimes(2);
+  await act(async () => host("bot-picture-retry").props.onPress({ nativeEvent: {} }));
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(images()).toHaveLength(1);
+});
+
+it("#1667: a picture that fails to draw gives its share of the on-screen budget to the next one", async () => {
+  const app = phone(vi.fn().mockResolvedValue(content));
+  app.picturePixels.mockResolvedValue(DISPLAY_PIXELS);
+  await app.show(true, true, false, attachments(2));
+  expect(images()).toHaveLength(1);
+  expect(host("bot-picture-show").props.accessibilityLabel).toBe("Show picture: Picture 2");
+  await act(async () => images()[0]!.props.onError());
+  expect(host("bot-picture-error")).toBeDefined();
+  expect(() => host("bot-picture-show")).toThrow();
+  expect(images()).toHaveLength(1);
+});
+
+it("#1667: VoiceOver reads a picture by the description it was made from", async () => {
+  await phone(vi.fn().mockResolvedValue(content)).show(true, true, false, attachments(1));
+  await act(async () =>
+    images()[0]!.props.onLoad({ nativeEvent: { source: { width: 800, height: 400 } } }),
+  );
+  expect(host("bot-picture").props.accessibilityLabel).toBe(
+    "Picture made from the description: Picture 1",
+  );
 });

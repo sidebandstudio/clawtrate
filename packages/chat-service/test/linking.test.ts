@@ -330,7 +330,7 @@ describe("linking", () => {
       expect(world.slack.of("oauth.v2.access")).toEqual([]);
     });
 
-    it("#4187: is refused for a link that isn't this engine's own conversation at Slack", async () => {
+    it("#4187: is refused for a link that isn't this engine's own conversation", async () => {
       const engine = await world.engine();
       const other = await world.engine();
       await world.link(engine);
@@ -338,7 +338,6 @@ describe("linking", () => {
       await world.post(world.event(world.mention("here")));
       await engine.seen("place");
       await engine.call(channel(value.request));
-      await world.linkDiscord(other, "800000000000000001");
       const refused = { ok: false, why: "refused" };
       expect(await other.call({ kind: "channel", linkId: "link-9" })).toMatchObject(refused);
       expect(await other.call({ kind: "channel", linkId: "link-1" })).toMatchObject(refused);

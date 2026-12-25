@@ -5,11 +5,11 @@
 // temporary folder of the test's own, which it removes, with a drive letter of its own for one
 // of them while it runs. Where a case starts the app, a stand-in program the test compiles runs
 // from that spelling of its folder and says the path Windows gives it, which is what
-// process.execPath reads; the pinned installer's own PowerShell check for a running app is then
-// asked whether it finds it, with one stand-in running and again with two, as the app runs as
-// several processes, and both are stopped. The two whole launches read the
-// computer's registry at a key nobody has and change nothing there. No installer is started.
-// Elsewhere these are skipped.
+// process.execPath reads; the installer's own PowerShell check for a running app
+// (packaging/installer.nsh) is then asked whether it finds it, with one stand-in running and again
+// with two, as the app runs as several processes, and both are stopped. The two whole launches
+// read the computer's registry at a key nobody has and change nothing there. No installer is
+// started. Elsewhere these are skipped.
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -23,7 +23,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -32,8 +31,9 @@ import { runUpdatePowerShell } from "../../src/main/private-update-directory.ts"
 import { windowsInstaller, type RunScript } from "../../src/main/windows-install.ts";
 
 /**
- * The test's folders: the app's, others beside it, a junction to it, a file in it, folders whose
- * names hold a quote, and the app's folder by its short name and through a drive letter.
+ * The test's folders: the app's, another whose name begins with the app's, junctions to it (one
+ * named by the start of the app's folder's name), a file in it, folders whose names hold quotes,
+ * symbols and other scripts, and the app's folder by its short name and through a drive letter.
  */
 type Folders = Record<
   | "root"
@@ -71,11 +71,11 @@ type Case = {
    * Starts the stand-in from this path, and the guard gets the folder Windows names for it in
    * place of `app`. The case then also asks the installer's own check, with the per-user value,
    * whether it finds the stand-in, alone and then with a second one from the same path. It expects
-   * the two to be found exactly when the guard lets the update start.
+   * both to be found exactly when the guard lets the update start, unless `found` says otherwise.
    */
   launch?: (at: Folders) => string;
-  /** What the installer's check says of one stand-in alone, where the case asserts it. */
-  alone?: boolean;
+  /** Whether the installer's check finds the launched app, where it differs from the guard. */
+  found?: boolean;
   /** A refusal that names the quote, the one a person can act on by running the installer. */
   quoted?: true;
   /** Why the case can't show anything on this computer, or null. It then fails with that reason. */
@@ -196,7 +196,7 @@ const cases: Case[] = [
     allowed: false,
   },
   {
-    name: "a per-user registration of a folder whose name begins the app's refuses",
+    name: "a per-user registration of a junction to the app's folder, named by the start of its name, refuses",
     machine: null,
     user: s((at) => at.claw),
     allowed: false,
@@ -260,9 +260,6 @@ const cases: Case[] = [
     machine: null,
     user: mine,
     launch: program((at) => at.app),
-    // The check asks the matches for their Count. Windows PowerShell 5.1 gives a single CimInstance
-    // none, so one running process reads as no running app; two or more are an array, which has one.
-    alone: false,
     allowed: true,
   },
   {
@@ -305,51 +302,47 @@ const cases: Case[] = [
     allowed: true,
   },
   {
-    name: "a second copy started from another folder refuses and is left alone by the installer",
+    name: "a second copy started from a folder whose name begins the app's refuses and is left alone by the installer",
     machine: null,
     user: mine,
     launch: program((at) => at.other),
     allowed: false,
   },
   {
-    name: "a registration with a quote, which breaks the installer's check, refuses",
+    name: "a registration with a quote, spaces, symbols and other scripts refuses, and the installer finds its app",
     machine: null,
     user: s((at) => at.quote),
     launch: program((at) => at.quote),
     quoted: true,
+    found: true,
     allowed: false,
   },
   {
-    name: "a registration with a curly quote, which breaks the installer's check, refuses",
+    name: "a registration with each curly quote refuses, and the installer finds its app",
     machine: null,
     user: s((at) => at.curly),
     launch: program((at) => at.curly),
     quoted: true,
+    found: true,
     allowed: false,
   },
 ];
 
-const builder = createRequire(join(import.meta.dirname, "../../package.json")).resolve(
-  "electron-builder",
-);
-const builderLib = join(createRequire(builder).resolve("app-builder-lib/package.json"), "..");
-
 /**
- * The arguments the pinned installer gives PowerShell to find a running copy under `folder`,
- * with NSIS's `$$` and `$INSTDIR` filled in as it fills them.
+ * The arguments the installer gives PowerShell to find a running copy, with NSIS's `$$` filled in
+ * as it fills them. The folder goes in CLAWTRATE_INSTALL_DIR.
  */
-function installerCheck(folder: string): string {
-  const nsh = readFileSync(
-    join(builderLib, "templates", "nsis", "include", "allowOnlyOneInstallerInstance.nsh"),
-    "utf8",
-  );
-  const line = /!macro FIND_PROCESS[\s\S]*?nsExec::Exec `"\$PowerShellPath" ([^`]+)`/.exec(
+function installerCheck(): string {
+  const nsh = readFileSync(join(import.meta.dirname, "../../packaging/installer.nsh"), "utf8");
+  const running = /^!define CLAWTRATE_RUNNING "(.*)"$/m.exec(nsh)![1]!;
+  const line = /!macro CLAWTRATE_POWERSHELL[\s\S]*?nsExec::Exec `"\$PowerShellPath" ([^`]+)`/.exec(
     nsh,
   )![1]!;
+  const find = /!insertmacro CLAWTRATE_POWERSHELL "(.*)"\s+Pop \$\{_RETURN\}/.exec(nsh)![1]!;
   return line
-    .replaceAll("$$", "\0")
-    .replace("$INSTDIR", () => folder)
-    .replaceAll("\0", () => "$");
+    .replace("${CLAWTRATE_RUNNING}", () => running)
+    .replace("${COMMAND}", () => find)
+    .replaceAll("$$", "$");
 }
 
 /** The installer's PowerShell: the 32-bit one on 64-bit Windows, as the installer runs 32-bit. */
@@ -451,14 +444,17 @@ function Read-Said($said) {
   while (-not [IO.File]::Exists($said) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 100 }
   [IO.File]::ReadAllText($said)
 }
-# Whether the installer's check finds a running app.
-function Test-Found($check) {
+# Whether the installer's check finds a running app in the folder. A failed search fails the case.
+function Test-Found($check, $folder) {
   $ask = New-Object Diagnostics.ProcessStartInfo($plan.shell, $check)
   $ask.UseShellExecute = $false
   $ask.CreateNoWindow = $true
+  $ask.EnvironmentVariables['CLAWTRATE_INSTALL_DIR'] = $folder
   $asked = [Diagnostics.Process]::Start($ask)
   $asked.WaitForExit()
-  $asked.ExitCode -eq 0
+  if ($asked.ExitCode -eq 0) { return $true }
+  if ($asked.ExitCode -eq 3) { return $false }
+  throw "The installer's search failed with exit code $($asked.ExitCode)"
 }
 function Put($root, $key, $value) {
   if ($null -eq $value) { return }
@@ -475,10 +471,11 @@ function Put($root, $key, $value) {
     $made.SetValue('InstallLocation', $data, [Microsoft.Win32.RegistryValueKind]$value.kind)
   } finally { $made.Dispose() }
 }
-# Read as UTF-8: two folders' names hold a quote outside ASCII.
+# Read as UTF-8: two folders' names hold characters outside ASCII.
 $plan = [IO.File]::ReadAllText($env:CLAWTRATE_GUARD_CASES) | ConvertFrom-Json
 Add-Type -TypeDefinition $standIn -OutputAssembly $plan.program -OutputType ConsoleApplication
-foreach ($copy in $plan.copies) { Copy-Item -LiteralPath $plan.program -Destination $copy }
+# Not Copy-Item: its destination reads brackets as a pattern.
+foreach ($copy in $plan.copies) { [IO.File]::Copy($plan.program, $copy) }
 $ids = @([UpdateLaunch]::Identity(7, 0, 0), [UpdateLaunch]::Identity(7, [uint32]::MaxValue, [uint32]::MaxValue),
   [UpdateLaunch]::Identity(7, 0, 5), [UpdateLaunch]::Identity(7, [uint32]::MaxValue, 0))
 "identity $(ConvertTo-Json -Compress -InputObject $ids)"
@@ -517,10 +514,10 @@ for ($i = 0; $i -lt $cases.Count; $i++) {
       $seen += $null -eq [UpdateLaunch]::Refusal($m, $u, $key, $app)
     }
     if ($null -ne $c.check) {
-      $alone = Test-Found $c.check
+      $alone = Test-Found $c.check $c.folder
       $running += [TestProgram]::Start($c.launch, "$said.second")
       $null = Read-Said "$said.second"
-      $found = Test-Found $c.check
+      $found = Test-Found $c.check $c.folder
     }
   } catch {
     $failed = $_.Exception.Message
@@ -582,8 +579,9 @@ describe.runIf(process.platform === "win32")("the update helper's install guard 
   beforeAll(async () => {
     root = realpathSync.native(mkdtempSync(join(tmpdir(), "clawtrate-guard-")));
     const app = join(root, "Clawtrate");
-    const made = [app, join(root, "Other"), join(root, "Claw")];
-    made.push(join(root, "Claw'trate"), join(root, "Claw\u2019trate"));
+    const made = [app, join(root, "Clawtrate2")];
+    made.push(join(root, "Claw'trate & $x `y [1] (2) \u00e9\u043a\u10e5\u540d"));
+    made.push(join(root, "Claw\u2018\u2019\u201a\u201btrate"));
     for (const folder of made) mkdirSync(folder);
     // The app's folder by its 8.3 name, if this volume gives it one, and by a letter of its own.
     const short = (
@@ -600,16 +598,17 @@ describe.runIf(process.platform === "win32")("the update helper's install guard 
       root,
       app,
       other: made[1]!,
-      claw: made[2]!,
+      claw: join(root, "Claw"),
       link: join(root, "Link"),
       exe: join(app, "Clawtrate.exe"),
       gone: join(root, "Gone"),
-      quote: made[3]!,
-      curly: made[4]!,
+      quote: made[2]!,
+      curly: made[3]!,
       short,
       drive: `${letter}:\\Clawtrate`,
     };
     symlinkSync(at.app, at.link, "junction");
+    symlinkSync(at.app, at.claw, "junction");
     const value = (v: Value) => v && { kind: v.kind, data: v.data?.(at) };
     const resolved = cases.map((c) => ({
       machine: value(c.machine),
@@ -619,7 +618,8 @@ describe.runIf(process.platform === "win32")("the update helper's install guard 
       cwd: (c.cwd ?? ((f) => f.root))(at),
       closed: c.closed ?? null,
       launch: c.launch?.(at) ?? null,
-      check: c.launch ? installerCheck(c.user!.data!(at)) : null,
+      check: c.launch ? installerCheck() : null,
+      folder: c.launch ? c.user!.data!(at) : null,
     }));
     const { source } = await helper();
     writeFileSync(join(root, "guard.cs"), source);
@@ -654,15 +654,17 @@ describe.runIf(process.platform === "win32")("the update helper's install guard 
     }
   });
 
-  it.each(cases)("#309: $name", ({ name, allowed, launch, alone, quoted }) => {
+  it.each(cases)("#309: $name", ({ name, allowed, launch, found, quoted }) => {
     const result = seen.get(name);
     const answers = Array.isArray(allowed) ? allowed : [allowed];
-    // For a launch the installer must find the app exactly when the guard lets the update start.
+    // For a launch the installer must find one stand-in and two exactly when the guard lets the
+    // update start, or as the case says.
+    const finds = launch ? (found ?? allowed === true) : null;
     expect(
       {
         answers: result?.answers,
         why: result?.why,
-        alone: alone === undefined ? undefined : result?.alone,
+        alone: result?.alone,
         found: result?.found,
         failed: result?.failed,
       },
@@ -670,8 +672,8 @@ describe.runIf(process.platform === "win32")("the update helper's install guard 
     ).toEqual({
       answers,
       why: answers[0] ? null : quoted ? "quoted" : "elsewhere",
-      alone,
-      found: launch ? allowed === true : null,
+      alone: finds,
+      found: finds,
       failed: null,
     });
   });

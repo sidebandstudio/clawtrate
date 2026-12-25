@@ -10,9 +10,11 @@ import { posix, win32 } from "node:path";
 import type { AgentModel, PermissionMode, RequestAnswer, RequestOption } from "../adapter.ts";
 import type { LaunchHost } from "../codex/launch.ts";
 import { OWN_TOOLS, TOOL_SERVER_NAME } from "../engine-tools.ts";
+import { pathOf } from "../find.ts";
 import { cleanText, NOT_ONE_LINE } from "../text.ts";
 import { ASK_LABEL_MAX_CHARS, type FormQuestion, type QuestionForm } from "./asks.ts";
 import type { AcpAgent } from "./launch.ts";
+import { LOCAL_HOST } from "./local-access.ts";
 import { isRecord, text } from "./protocol.ts";
 
 const QUESTION_ID = /^q\d+$/;
@@ -299,17 +301,19 @@ const OWN_PROVIDER = "opencode";
 /**
  * `opencode models opencode --verbose`, read: which of OpenCode's own models cost nothing. Each
  * model is its id on a line, then what OpenCode knows of it as JSON over the lines after it; only
- * its prices for input and output are taken. OpenCode itself offers its models with no price to a
+ * its prices for input and output are taken, undefined where they can't be read. Output that is cut
+ * short names none. OpenCode itself offers its models with no price to a
  * person who isn't signed in. Another provider's prices say nothing: a local model has none, and
  * one on a ChatGPT plan is given as 0.
  */
-export function openCodeFree(stdout: string): ReadonlyMap<string, boolean> {
-  const free = new Map<string, boolean>();
+export function openCodeFree(stdout: string): ReadonlyMap<string, boolean | undefined> {
+  const free = new Map<string, boolean | undefined>();
   const lines = stdout.split(/\r?\n/u);
   for (const [at, id] of lines.entries()) {
     if (!id.startsWith(`${OWN_PROVIDER}/`) || lines[at + 1] !== "{") continue;
     const end = lines.indexOf("}", at);
-    if (end < 0) break;
+    if (end < 0) return new Map();
+    free.set(id, undefined);
     let told: unknown;
     try {
       told = JSON.parse(lines.slice(at + 1, end + 1).join("\n"));
@@ -322,6 +326,64 @@ export function openCodeFree(stdout: string): ReadonlyMap<string, boolean> {
   }
   return free;
 }
+
+/** Shells OpenCode runs no command in. */
+const NO_COMMANDS_IN = ["fish", "nu"];
+
+/** The shell OpenCode runs a bot's commands in: the person's own, or the system's. */
+function commandShell(env: Readonly<Record<string, string>>, host: LaunchHost): string {
+  const { SHELL: own } = env;
+  if (own && posix.isAbsolute(own) && !NO_COMMANDS_IN.includes(posix.basename(own).toLowerCase()))
+    if (host.exists(own)) return own;
+  if (host.platform === "darwin") return "/bin/zsh";
+  const folders = pathOf(env).split(":").filter(posix.isAbsolute);
+  return folders.map((each) => posix.join(each, "bash")).find(host.exists) ?? "/bin/sh";
+}
+
+/**
+ * The shell of a bot whose commands can ask first: `commandShell`, without what only OpenCode's
+ * start is given.
+ * It keeps that shell's name, by which OpenCode tells the bot how to write a command.
+ */
+const openCodeShell: NonNullable<AcpAgent["ownFile"]> = ({ env, permissionMode }, host) => {
+  if (permissionMode === "full-access" || host.platform === "win32") return undefined;
+  const shell = commandShell(env, host);
+  const words = [
+    "#!/bin/sh",
+    "unset OPENCODE_SERVER_USERNAME OPENCODE_SERVER_PASSWORD",
+    `exec '${shell.replaceAll("'", "'\\''")}' "$@"`,
+  ];
+  return { name: posix.basename(shell), words: `${words.join("\n")}\n` };
+};
+
+/** The binding `env` holds, with `shell` as the one commands run in. */
+function withShell(
+  env: Readonly<Record<string, string>>,
+  shell: string | undefined,
+): Record<string, string> {
+  const binding = env[OPENCODE_BINDING_VARIABLE];
+  if (binding === undefined || shell === undefined) return {};
+  return { [OPENCODE_BINDING_VARIABLE]: JSON.stringify({ ...JSON.parse(binding), shell }) };
+}
+
+/** What one start of OpenCode is given of its own. */
+const openCodeStart: NonNullable<AcpAgent["ownStart"]> = ({
+  access: { port, password },
+  env,
+  file,
+}) => ({
+  args: [
+    `--hostname=${LOCAL_HOST}`,
+    "--no-mdns",
+    ...(port === undefined ? [] : [`--port=${port}`]),
+  ],
+  env: {
+    ...withShell(env, file),
+    ...(password === undefined
+      ? {}
+      : { OPENCODE_SERVER_USERNAME: "opencode", OPENCODE_SERVER_PASSWORD: password }),
+  },
+});
 
 /** A terminal's escape sequence, taken out whole. */
 // eslint-disable-next-line no-control-regex
@@ -358,6 +420,10 @@ export const OPENCODE: AcpAgent = {
   permissionKinds: ["allow_once", "reject_once"],
   bindingOverride: openCodeOverride,
   questionForm: openCodeQuestions,
+  ownStart: openCodeStart,
+  from: { runs: "1.0.216", asks: "1.14.34" },
+  ownFile: openCodeShell,
+  waitsForAnswer: true,
   signInList: { args: ["auth", "list"], read: openCodeSignedIn },
   modelList: {
     args: ["models"],

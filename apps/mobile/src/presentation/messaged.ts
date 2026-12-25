@@ -538,3 +538,28 @@ export function createSameView(): () => (key: string, view: MessagedView) => Mes
     };
   };
 }
+
+/** Persistent variant of `createSameView` for lazy virtualized row rendering, pruned by `keep`/`clear`. */
+export function createKeyedView(): {
+  same: (key: string, view: MessagedView) => MessagedView;
+  keep: (keys: ReadonlySet<string>) => void;
+  clear: () => void;
+} {
+  type Kept = { said: string; view: MessagedView };
+  const kept = new Map<string, Kept>();
+  return {
+    same(key, view) {
+      const said = JSON.stringify(view);
+      const found = kept.get(key);
+      const now = found?.said === said ? found : { said, view };
+      kept.set(key, now);
+      return now.view;
+    },
+    keep(keys) {
+      for (const key of kept.keys()) if (!keys.has(key)) kept.delete(key);
+    },
+    clear() {
+      kept.clear();
+    },
+  };
+}

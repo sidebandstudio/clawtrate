@@ -272,8 +272,7 @@ export const TASK_COMMANDS = {
     return going;
   },
   async stopRun(command, { client, mine }) {
-    mine(command.key);
-    await client.command("turn.stop", { turnId: command.runId });
+    await client.stopTurn(mine(command.key), command.runId);
   },
   // One still waiting here behind the ones before it (`Shown.queue`) never reaches the engine.
   async cancelQueued(command, { client, mine }) {

@@ -21,13 +21,14 @@ import {
 import { hostname } from "node:os";
 import { basename, isAbsolute, join, relative } from "node:path";
 import { addAbortSignal, type Readable, type Writable } from "node:stream";
-import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
 import { WebSocket, type RawData } from "ws";
 import {
   ASK_LABEL_MAX_CHARS,
   ASK_PROMPT_MAX_CHARS,
   CantAskEveryTimeError,
+  FolderSettingsError,
+  type SettingsRefusal,
   checkAskFirst,
   checkRules,
   COMMAND_TEXT_MAX_CHARS,
@@ -65,10 +66,10 @@ import {
   type Receiving,
   writeFailed,
 } from "./carry.ts";
-import { CANT_ASK_REFUSED } from "./devices/roles.ts";
+import { CANT_ASK_REFUSED, updateToAskLine } from "./devices/roles.ts";
 import { HomeInUseError, prepareHome } from "./home.ts";
-import { keyedSocket, keyUrl, showsKey } from "./key-check.ts";
-import { PIN_PATTERN, pinOf } from "./lan/key.ts";
+import { keyedSocket, keyUrl, pinnedSocket, showsKey } from "./key-check.ts";
+import { PIN_PATTERN } from "./lan/key.ts";
 import {
   MOVE_LOST,
   MOVE_NOT_JOINED,
@@ -90,7 +91,14 @@ import { setEffort } from "./tools/run-settings.ts";
 import { shellModels, type KeptModel } from "./agents/models.ts";
 import { sendFile } from "./tools/send-file.ts";
 import { processStartedAt } from "./update.ts";
-import { ENGINE_PROTOCOL, isDeviceName, isOffered, type Payload } from "./wire/frames.ts";
+import {
+  AGENT_NAMES,
+  type BotAgent,
+  ENGINE_PROTOCOL,
+  isDeviceName,
+  isOffered,
+  type Payload,
+} from "./wire/frames.ts";
 import { MAX_CLIENT_FRAME_BYTES } from "./wire/protocol.ts";
 
 /** This computer's switch and limit, in its home. */
@@ -242,6 +250,15 @@ const HIDDEN = "[hidden]";
  * program's error naming a path here, reaches the home only as a fixed line.
  */
 export class Said extends Error {}
+/** A refusal the home says in words of its own: these are for one from before it could. */
+class SaidThere extends Said {
+  readonly why: { readonly cantAsk: true } | { readonly folderSettings: SettingsRefusal };
+
+  constructor(why: SaidThere["why"], message: string) {
+    super(message);
+    this.why = why;
+  }
+}
 /** A frame to the home stays within what the home takes from a socket. */
 const WORK_FRAME_BYTES = MAX_CLIENT_FRAME_BYTES;
 
@@ -803,18 +820,10 @@ function socketTo({ address, pin, key }: Reached, other?: () => void): WebSocket
     const carrier = new WebSocket(keyUrl(url), options);
     return keyedSocket(carrier, key, (found) => found === "other" && other?.(), options);
   }
-  const socket = new WebSocket(url, {
-    ...options,
-    ...(pin !== undefined && { rejectUnauthorized: false }),
-  });
+  if (pin !== undefined) return pinnedSocket(url, pin, undefined, options);
+  const socket = new WebSocket(url, options);
   // Every failure also closes the socket, which is where each is handled.
   socket.on("error", () => {});
-  if (pin !== undefined) {
-    socket.once("upgrade", (response) => {
-      const shown = (response.socket as TLSSocket).getPeerX509Certificate();
-      if (shown === undefined || pinOf(shown.publicKey) !== pin) socket.terminate();
-    });
-  }
   return socket;
 }
 
@@ -1298,6 +1307,8 @@ export function startWork(options: WorkOptions): Work {
               error instanceof Said || error instanceof RulesNotHeldError
                 ? error.message
                 : otherwise,
+            // Beside the reason, which a home from before reads.
+            ...(error instanceof SaidThere && error.why),
             ...(error instanceof NotCarriedError && {
               notCarried: { why: error.why, fileId: error.fileId },
             }),
@@ -2139,8 +2150,22 @@ export function startWork(options: WorkOptions): Work {
             (value) => (cancel(), resolve(value)),
             (error: unknown) => {
               cancel();
+              if (error instanceof FolderSettingsError)
+                return reject(new SaidThere({ folderSettings: error.refusal }, error.message));
               const cant = error instanceof CantAskEveryTimeError;
-              reject(cant ? new Said(CANT_ASK_REFUSED) : error);
+              reject(
+                cant
+                  ? asked.asksEveryTime === true
+                    ? new Said(CANT_ASK_REFUSED)
+                    : new SaidThere(
+                        { cantAsk: true },
+                        updateToAskLine(
+                          AGENT_NAMES[asked.agent as BotAgent],
+                          "the computer it works on",
+                        ),
+                      )
+                  : error,
+              );
             },
           );
         });

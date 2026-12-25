@@ -15,6 +15,7 @@
 // - `kiro-cli whoami` prints "Logged in with …" first when signed in. UNVERIFIED: signed out,
 //   every request after `initialize` is refused with the protocol's auth-required error, as its
 //   documentation says; no run signed out.
+// - `kiro-cli login --use-device-flow` prints "Code: …" and "Open this URL: …", then waits.
 // - Nothing it offers holds "asks first" in a way the folder it works in can't undo, so it is
 //   given no permission mode and asks as its own settings say.
 
@@ -74,6 +75,18 @@ export const KIRO: AcpAgent = {
   // in the person's own Kiro settings, past the bot and past Clawtrate: only the one-time ones
   // are offered.
   permissionKinds: ["allow_once", "reject_once"],
+  // Its plain `login` prints neither its page nor a code. This one prints both and waits; seen on
+  // 3.14.0 up to there, on the same host for each kind of account. It isn't known that the page
+  // lets a person choose another kind, so the program is told which.
+  deviceSignIn: {
+    args: ["login", "--use-device-flow"],
+    accounts: {
+      google: ["--social", "google"],
+      github: ["--social", "github"],
+      "builder-id": ["--license", "free"],
+    },
+    host: "view.awsapps.com",
+  },
   signInList: { args: ["whoami"], read: kiroSignedIn },
   sessionModels: kiroModels,
 };

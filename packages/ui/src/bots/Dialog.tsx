@@ -92,15 +92,23 @@ export function Dialog({
     const fallback = fallbackFocus?.current;
     if (!dialog) return;
     if (!waitsNow.current) show(dialog);
+    const giveBack = () => {
+      // Its control going dropped focus to the page. Anywhere else, something put it there since
+      // (#531): it stays.
+      const now = document.activeElement;
+      if (now !== null && now !== document.body) return;
+      // Behind a dialog still open, the browser does not let it take focus: nothing happens.
+      if (opener?.isConnected && !opener.closest("[inert]")) opener.focus();
+      else if (fallback?.isConnected) fallback.focus();
+      // It went while the dialog was open, as Work's controls do when Work closes.
+      else if (opener) focusChat();
+    };
     return () => {
       if (dialog.open) dialog.close();
-      requestAnimationFrame(() => {
-        // Behind a dialog still open, the browser does not let it take focus: nothing happens.
-        if (opener?.isConnected && !opener.closest("[inert]")) opener.focus();
-        else if (fallback?.isConnected) fallback.focus();
-        // It went while the dialog was open, as Work's controls do when Work closes.
-        else if (opener) focusChat();
-      });
+      // Now, before any effect that finds the keyboard on the page puts it somewhere itself; and
+      // on the next frame, for a control that can't take it yet.
+      giveBack();
+      requestAnimationFrame(giveBack);
     };
   }, [opener, fallbackFocus]);
   // As it goes from the page, not after it: nothing is drawn between it and the one under it.
@@ -203,6 +211,7 @@ export function Confirm({
   onCancel,
   busy,
   fallbackFocus,
+  plain,
 }: {
   title: string;
   text: ReactNode;
@@ -212,6 +221,8 @@ export function Confirm({
   onCancel: () => void;
   busy?: boolean;
   fallbackFocus?: RefObject<HTMLElement | null>;
+  /** The action takes nothing away: its button isn't red. */
+  plain?: true;
 }) {
   return (
     <Dialog
@@ -244,7 +255,8 @@ export function Confirm({
           <button
             type="button"
             className="button"
-            data-tone="danger"
+            data-tone={plain ? undefined : "danger"}
+            data-variant={plain && "primary"}
             disabled={busy}
             onClick={onAction}
           >

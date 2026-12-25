@@ -1364,14 +1364,16 @@ export type TaskLine =
   | { kind: "asking-turned-off"; botId: string; by: "owner" | "device"; device?: string }
   /**
    * `bot-moved`: the bot arrived here, in its main chat once, from the computer called `from` then,
-   * where it keeps working. The rest is as it arrived: its `permissions`, whether it had `rules` or
-   * an Ask first list, and how many of its `routines` were on.
+   * where it keeps working. The rest is as it arrived: its `permissions`, or the name of its agent
+   * (`decides`) where that decides by itself when it asks; whether it had `rules` or an Ask first
+   * list, and how many of its `routines` were on.
    */
   | {
       kind: "bot-moved";
       botId: string;
       from?: string;
       permissions: BotPermissions;
+      decides?: string;
       rules?: true;
       routines: number;
     }
@@ -1465,6 +1467,11 @@ export type TaskLine =
       kind: "tools-shadowed";
       agent: "claude" | "codex";
     }
+  /**
+   * `folder-tools-off`: the bot asks before changes, and the connected tools its folder brings stay
+   * off meanwhile. Once a task. The sentence is `folderToolsOffText`.
+   */
+  | { kind: "folder-tools-off" }
   /**
    * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,
    * and the `rule` that refused it, each one line cut to `LINE_BLOCKED_CHARS`. A row in the chat,
@@ -2470,13 +2477,6 @@ export const CHOICE_REQUIRED: Readonly<Record<KnownAgent, boolean>> = {
   copilot: true,
 };
 
-/**
- * A turn's line when its agent, one the person signs in to in a terminal of their own, refused it
- * for want of a sign-in: what to run there. The command is the agent's own (`signInCommand`).
- */
-export const signInNeededLine = (agent: KnownAgent): string =>
-  `${AGENT_NAMES[agent]} isn't signed in for this model. Run ${SIGN_IN_COMMANDS[agent]} in Terminal, then try again.`;
-
 /** Each known kind's own sign-in, as a person runs it on the engine's computer. */
 export const SIGN_IN_COMMANDS: Readonly<Record<KnownAgent, string>> = {
   claude: "claude auth login",
@@ -2504,6 +2504,10 @@ export { AGENT_NAMES };
 export const toolsShadowedText = (bot: string, program: string): string =>
   `${bot} can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
   `Rename or remove that server in ${program}'s settings.`;
+
+/** A `folder-tools-off` line's sentence, of the task's bot. */
+export const folderToolsOffText = (bot: string): string =>
+  `${bot}'s folder brings connected tools of its own. They stay off while ${bot} asks first.`;
 
 /** `full`: the bot never asks. `ask`: it asks before acting. */
 export const PERMISSIONS = ["full", "ask"] as const;
@@ -3265,15 +3269,30 @@ export interface ShellAgent {
   /** Whether this engine may run `installCommand` and start the sign-in here. */
   canInstall: boolean;
   canSignIn: boolean;
+  /**
+   * How this engine starts the sign-in of an agent for which `canSignIn` stays false, so that an app
+   * that doesn't know this field goes on showing `signInCommand`: `page` with `agent.sign-in`, whose
+   * page opens on this computer, or by a code from another one; `code` with `agent.sign-in.away`
+   * alone, on this computer too. Not there for Claude Code and Codex, or where it can't start one.
+   */
+  signsInBy?: "page" | "code";
+  /**
+   * The kinds of account the person chooses one of first, which `agent.sign-in.away` then has to
+   * name as `account`; not there for an agent that isn't told.
+   */
+  signInAccounts?: ("google" | "github" | "builder-id")[];
   /** The one line an install runs on this computer, as text to show; null with none for it. */
   installCommand: string | null;
   /** The one command a person runs to sign in on this computer, as text to show. */
   signInCommand: string | null;
-  /** While the installer the engine started runs; not while it fetches or looks first. */
+  /**
+   * While an installer runs that the engine started, not while it fetches or looks first; on Linux
+   * also one from before the engine started again.
+   */
   installing: boolean;
   /**
-   * A start of an install is on record, older than the engine's hold, and no program is found:
-   * one that did not finish. The person can run `installCommand` by hand.
+   * A start of an install is on record, no installer runs any more (on macOS: it is older than the
+   * engine's hold), and no program is found. The person can run `installCommand` by hand.
    */
   installUnfinished: boolean;
   /** While the sign-in program the engine started runs. */
@@ -4172,6 +4191,9 @@ export const lanPortTaken = (port: number): string =>
 
 /** Why no code for the local network is made while the engine doesn't listen there; told as above. */
 export const LAN_NO_ADDRESS = "This computer has no address on the local network now.";
+
+/** Why no phone's code is made while neither Tailscale nor the local network has an address; told as above. */
+export const NO_PHONE_HOST = "No phone can reach this computer yet.";
 
 /**
  * The engine on the local network. `on` as a person last set it, kept across restarts; `listening`

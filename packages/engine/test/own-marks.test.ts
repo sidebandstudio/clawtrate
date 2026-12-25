@@ -218,6 +218,57 @@ describe("#3617: each person has their own read marks", () => {
     expect(await e.unreadFor(sent.taskId!)).toEqual(["sam"]);
   });
 
+  it("#5365: a Member is offered, and may settle and reopen, the old runs of their own routines alone, and one unread for anyone stays", async () => {
+    const e = await engine();
+    e.team();
+    const schedule = { kind: "once", at: 86_400_000 };
+    const routine = { botId: "ada", name: "Morning", text: "Plan", target: "new-task", schedule };
+    /** A routine of `who`'s with a run whose answer they have read. */
+    const ran = (who: Person) => {
+      const checkInId = e.done("checkin.create", routine, FROM[who]).receipt.made[0]!;
+      const { events } = e.done("checkin.run", { checkInId }, FROM[who]);
+      const { taskId, payload } = events.find(({ kind }) => kind === "message.sent")!;
+      const turnId = e.turnOf(String(payload.messageId));
+      e.done("turn.begin", { turnId, subscriptionId: "codex", canSteer: false });
+      e.say(turnId);
+      e.end(turnId);
+      e.done("task.mark", { taskId, unread: false }, FROM[who]);
+      return { checkInId, taskId: taskId! };
+    };
+    const old = async (peer: Peer, checkInId: string) =>
+      (
+        await request(
+          peer,
+          "checkin.runs.old",
+          { checkInId, now: 30 * 86_400_000 + 1_000_000 },
+          "read",
+        )
+      ).value;
+    const [sams, mine] = [ran("sam"), ran("me")];
+    expect(await old(e.peers.sam, sams.checkInId)).toEqual({ taskIds: [sams.taskId] });
+    expect(await old(e.peers.sam, mine.checkInId)).toEqual({ taskIds: [] });
+    expect(await old(e.peers.nobody, mine.checkInId)).toEqual({ taskIds: [] });
+    for (const peer of [e.peers.me, e.peers.kit])
+      expect(await old(peer, sams.checkInId)).toEqual({ taskIds: [sams.taskId] });
+    // One chat that isn't theirs among them, and none is settled.
+    const both = { taskIds: [sams.taskId, mine.taskId], archivedAt: 1 };
+    for (const kind of ["tasks.archive", "tasks.restore"])
+      for (const peer of [e.peers.sam, e.peers.nobody])
+        expect(await request(peer, kind, both), kind).toMatchObject({ ok: false });
+    const own = { taskIds: [sams.taskId] };
+    const { at: archivedAt, ...settled } = await request(e.peers.sam, "tasks.archive", own);
+    expect(settled).toMatchObject({ ok: true, made: [sams.taskId] });
+    const undo = { ...own, archivedAt };
+    expect(await request(e.peers.sam, "tasks.restore", undo)).toMatchObject({
+      ok: true,
+      made: [sams.taskId],
+    });
+    // The Manager still has it unread: nobody settles it with the rest.
+    await e.mark(e.peers.kit, sams.taskId, true);
+    expect(await old(e.peers.sam, sams.checkInId)).toEqual({ taskIds: [] });
+    expect(await request(e.peers.sam, "tasks.archive", own)).toMatchObject({ ok: true, made: [] });
+  });
+
   it("#3617: Mark as read and Mark as unread are for who pressed, on each of their devices, also of someone else's chat", async () => {
     const e = await engine();
     e.team();

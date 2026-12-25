@@ -8,9 +8,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { request } from "node:http";
 import {
   blockedBy,
+  CantAskEveryTimeError,
   CARD_TEXT_MAX_CHARS,
   ENGINE_PROOF_MAX_CHARS,
   ENGINE_TICKET,
+  FolderSettingsError,
+  settingsRefusalOf,
   ENGINE_TICKET_ARGUMENT,
   TOOLS_MAX,
   tokensUsed,
@@ -477,6 +480,7 @@ function fitsEvent(event: Members): boolean {
         isObject(notice) &&
         ((notice.kind === "warning" && isLine(notice.text)) ||
           (notice.kind === "tool_server_failed" && isName(notice.name)) ||
+          notice.kind === "folder_tools_off" ||
           notice.kind === "engine_tools_ready")
       );
     }
@@ -1466,13 +1470,18 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               link.calls.delete(body.id as string);
               if (body.ok === true) return waiting.resolve(body.value);
               const reason = isText(body.reason) ? body.reason : "The machine refused.";
+              const refusal = settingsRefusalOf(body.folderSettings);
               waiting.reject(
                 body.rulesNotHeld === true
                   ? new RulesNotHeldThereError(
                       reason,
                       Array.isArray(body.unheld) ? body.unheld.filter(isText) : [],
                     )
-                  : (notCarriedOf(body.notCarried) ?? new Error(reason)),
+                  : body.cantAsk === true
+                    ? new CantAskEveryTimeError()
+                    : refusal !== undefined
+                      ? new FolderSettingsError(refusal)
+                      : (notCarriedOf(body.notCarried) ?? new Error(reason)),
               );
               return;
             }

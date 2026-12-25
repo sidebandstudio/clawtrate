@@ -1,6 +1,6 @@
 - status
 - region "Connections":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Connections" [level=3]
   - button "Activity"
   - button "Add app"
@@ -16,8 +16,11 @@
     - 'heading "Let Pip answer in #rota?" [level=2]'
     - text: Pip
     - button "Change"
-    - term: Discord server
-    - definition: Riverside Rowing
+    - term: Place
+    - definition:
+      - 'link "Open in Discord, #rota"':
+        - /url: https://discord.com/channels/880000000000000001/880000000000000002
+        - text: Open in Discord
     - term: Who sees the answers
     - definition: Only you, until you post one
     - paragraph: Pip can answer from its own files.

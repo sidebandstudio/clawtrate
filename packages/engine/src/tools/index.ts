@@ -89,7 +89,7 @@ export const SETTINGS_RULES = settingsRules(
     "rename_device renames one; remove_device removes one and turn_sharing_off removes them all, " +
     "each after a card. Making a setup code, turning sharing on and saying which devices are the " +
     "person's own stay theirs, on that computer's page in Settings › Computers: a code and sharing " +
-    "under Connect a phone, and This is mine or Not mine under Paired devices. Never show a code in " +
+    "under Connect a phone or computer, and This is mine or Not mine under Paired devices. Never show a code in " +
     "the chat or ask for one there. " +
     "list_computers lists the person's other computers as Clawtrate on their Mac shows them, and " +
     "connect_computer_again connects one of them again, rename_computer gives one a name, and " +

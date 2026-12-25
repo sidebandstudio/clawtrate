@@ -77,6 +77,30 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
   });
 }
 
+test("#531: Escape on Restart to update? goes back to Restart to Update while the bots' work redraws Settings, never to Update engine", async ({
+  page,
+}) => {
+  await openFixture(page, "scene=main&engine=on&updates=ready&engineupdate=ready");
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByRole("button", { name: "Updates", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Update engine", exact: true })).toBeVisible();
+  const restart = page.getByRole("button", { name: "Restart to Update", exact: true });
+  await restart.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alertdialog")).toBeVisible();
+  // The state changes in the same task as Escape closes it, so Settings draws again with the close.
+  await page.getByRole("alertdialog").evaluate((dialog) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState: (update: (s: ClawtrateState) => ClawtrateState) => void };
+    };
+    dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+    clawtrateFixture.setState((state) => ({ ...state }));
+  });
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await settle(page);
+  await expect(restart).toBeFocused();
+});
+
 // A failed inspection's plain reason and its "Copy details" control, in both themes.
 for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
   for (const theme of THEMES)

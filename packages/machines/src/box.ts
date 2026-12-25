@@ -8,6 +8,7 @@ import type {
   Forward,
   ForwardFailed,
   RunOptions,
+  ShownText,
   Transport,
 } from "./transport.ts";
 
@@ -22,6 +23,7 @@ export interface Box {
     files: readonly string[],
     options: CallOptions,
   ): Promise<Answer>;
+  newKey(host: string, options: CallOptions): Promise<ShownText | null>;
   forward(remotePort: number, options: CallOptions): Promise<Forward | ForwardFailed>;
 }
 
@@ -33,6 +35,7 @@ export function boxNamed(transport: Transport, name: string): Box | null {
     run: (command, options) => transport.run(name, command, options),
     resolve: (options) => transport.resolve(name, options),
     known: (hostName, port, files, options) => transport.known(hostName, port, files, options),
+    newKey: (host, options) => transport.newKey(name, host, options),
     forward: (remotePort, options) => transport.forward(name, remotePort, options),
   };
 }

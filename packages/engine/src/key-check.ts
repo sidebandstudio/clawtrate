@@ -1,15 +1,17 @@
-// The other end of an engine's `/key` (`key-way.ts`): a socket to an engine that has to show its own
-// key first. Nothing is said to one that shows another, a code least of all. The desktop app checks
-// a computer elsewhere with it, and a computer that works for another engine checks that one.
+// The other end of an engine's `/key` (`key-way.ts`), and of its listener on the local network
+// (`lan/lan.ts`): a socket to an engine that has to show its own key first. Nothing is said to one
+// that shows another, a code least of all. The desktop app checks a computer elsewhere with it, and
+// a computer that works for another engine checks that one.
 
 import type { X509Certificate } from "node:crypto";
+import { isIP } from "node:net";
 import type { Duplex } from "node:stream";
 import { connect } from "node:tls";
 import { createWebSocketStream, WebSocket, type ClientOptions } from "ws";
 import { pinOf } from "./lan/key.ts";
 
 /** How long an engine has to show its key: what it gives a session itself (`KEY_SESSION_MS`). */
-const SHOW_MS = 10_000;
+export const SHOW_MS = 10_000;
 
 /** The address beside `url`'s where an engine shows its key. */
 export const keyUrl = (url: string): string => new URL("/key", url).href;
@@ -87,6 +89,52 @@ export function keyedSocket(
     tell(null);
     clearTimeout(late);
     carrier.terminate();
+  });
+  return socket;
+}
+
+/**
+ * A socket to an engine whose connection shows its key itself, as on the local network. The
+ * certificate is the engine's own, so its key alone decides, once the encryption stands and before
+ * even the request for the socket goes: for any key but `pin` it closes, with nothing said, after
+ * `other`. `failed`: told why a connection wasn't made, by the system's own code.
+ */
+export function pinnedSocket(
+  url: string,
+  pin: string,
+  other: () => void = () => {},
+  options: ClientOptions = {},
+  failed: (code: string | undefined) => void = () => {},
+): WebSocket {
+  const { hostname, port } = new URL(url);
+  const host = hostname.replace(/^\[|\]$/g, "");
+  const session = connect({
+    host,
+    port: Number(port || 443),
+    ...(isIP(host) === 0 && { servername: host }),
+    rejectUnauthorized: false,
+    minVersion: "TLSv1.3",
+  });
+  const late = setTimeout(() => session.destroy(), SHOW_MS);
+  const socket = new WebSocket(url, {
+    ...options,
+    createConnection: ((_: unknown, done: (error: Error | null, session?: Duplex) => void) => {
+      session.once("secureConnect", () => {
+        if (isKey(session.getPeerX509Certificate(), pin)) return done(null, session);
+        other();
+        session.destroy();
+      });
+      session.once("error", (error: NodeJS.ErrnoException) => failed(error.code));
+      session.once("close", () => done(new Error("Another key, or no answer.")));
+    }) as never,
+  });
+  // Every failure also closes the socket.
+  session.on("error", () => {});
+  socket.on("error", () => {});
+  socket.once("open", () => clearTimeout(late));
+  socket.once("close", () => {
+    clearTimeout(late);
+    session.destroy();
   });
   return socket;
 }

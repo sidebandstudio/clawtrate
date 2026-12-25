@@ -24,7 +24,13 @@ import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
 import { createOwnSkills } from "./bots/own-skills.ts";
 import { canAsk } from "./bots/can-ask.ts";
-import { botCreate, botUpdate, moveFromTwoLine } from "./bots/record.ts";
+import {
+  BOT_DECIDERS,
+  botCreate,
+  botUpdate,
+  heldToAsking,
+  moveFromTwoLine,
+} from "./bots/record.ts";
 import { settingChangeBot } from "./setting-changes.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
@@ -101,7 +107,7 @@ import { createLibrary, type Library } from "./library/library.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, notGivenTo, T3_CHANGES, type ToolEndpoint } from "./tools/server.ts";
 import { keepWork, moveWords, type KeptWork } from "./keep-work.ts";
-import { MOVE_NOT_JOINED, moveLander, ownBots, type OwnBots } from "./move.ts";
+import { MOVE_NOT_JOINED, moveLander, moveSaid, ownBots, type OwnBots } from "./move.ts";
 import {
   createMachineHub,
   ITS_MACHINE,
@@ -255,6 +261,8 @@ export interface StartEngineOptions {
    * while `IN_APP_UPDATE` is off.
    */
   update?: StartUpdate;
+  /** This engine's program as a person types it on this computer (`typedProgram`). */
+  program?: string;
   /**
    * The port stays the one from the last start, kept in the record whatever points at it, or
    * `fallback` when none is kept; `free` is asked before listening, and a port it says is held
@@ -638,8 +646,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         // One that hasn't said counts as one that can, as an agent there does (`there`).
         notGivenTo(here, reachesT3)(agent, rules, worksOn != null, sendsFiles(worksOn) !== false),
     });
+    const asksFirst = (agent: unknown) => canAskFirst(agents, agent);
+    const keepsAsking = heldToAsking(asksFirst);
     // A bot's change of its own list is held to the same as a person's.
-    const updateBot = botUpdate(canAskOf);
+    const updateBot = keepsAsking(botUpdate(canAskOf));
     // A subscription's home is never the engine's own folder or inside it. A bot's add is undone
     // only while its own last look hasn't found it signed in.
     const deciders = {
@@ -647,10 +657,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         engineHome: folder,
         signedIn: (subscription) => programs?.foundSignedIn(subscription) === true,
       }),
-      "bot.create": botCreate((agent) => canAskFirst(agents, agent)),
+      "bot.create": botCreate(asksFirst),
       "bot.update": updateBot,
+      "bot.relocate": keepsAsking(BOT_DECIDERS["bot.relocate"]!),
+      "bot.runs-on.undo": keepsAsking(BOT_DECIDERS["bot.runs-on.undo"]!),
       "setting.change.bot": settingChangeBot(updateBot),
-      "bot.setting.change": settingChange((agent) => canAskFirst(agents, agent)),
+      "bot.setting.change": settingChange(asksFirst),
+      "move.said": moveSaid(asksFirst),
       // A new grant only for a group this build offers, never on an account being disconnected.
       "grant.set": grantSet(offeredGroups(options.google), (id) => accounts?.stopping(id) === true),
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
@@ -801,6 +814,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     });
     asked = askedUpdates({
       ...{ record, updates, version, computer: names.own, clock },
+      ...(options.program !== undefined && { program: options.program }),
       runs: () => options.programRoot !== undefined && updateRuns(options.programRoot),
       // Every engine but the desktop app's own is started with the program.
       inApp: options.update === undefined,
