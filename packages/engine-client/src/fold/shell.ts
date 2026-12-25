@@ -308,6 +308,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...routineOf(task),
     ...routineRunOf(task),
     ...(task.personAtMac === true && { personAtMac: true as const }),
+    ...(task.loadsTools === true && { loadsTools: true as const }),
     ...(task.usesMac === true && { usesMac: true as const }),
     ...(task.mayUseMac === true && { mayUseMac: true as const }),
     ...(task.cantChange === true && { cantChange: true as const }),

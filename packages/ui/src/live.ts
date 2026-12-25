@@ -604,6 +604,8 @@ export function statusLineFor(
     nothingNewFor?: number | null;
     /** The bot waits while someone uses its Mac (`Task.personAtMac`). */
     personAtMac?: boolean | undefined;
+    /** The run waits while OpenCode loads the person's own tools (`Task.loadsTools`). */
+    loadsTools?: boolean | undefined;
     /** The calls that have just ended and still say they run (`phraseCallOf`). */
     quick?: ReadonlySet<string>;
   },
@@ -700,7 +702,9 @@ export function statusLineFor(
       badge: null,
       phrase: writes(run)
         ? actionWords.PHRASES.writing
-        : (note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking),
+        : options.loadsTools
+          ? actionWords.PHRASES.loadingTools
+          : (note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking),
       tone: "live",
       startedAt: null,
       callId: null,

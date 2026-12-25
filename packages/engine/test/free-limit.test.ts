@@ -287,6 +287,42 @@ it("#5080: a bot that asks first says when OpenCode didn't take its rules, and t
   expect(pids).toHaveLength(2);
 });
 
+it("#5810: while OpenCode loads the person's tools the run is running, and Stop ends it with nothing sent", async () => {
+  const folder = tempDir("engine-loading-");
+  const log = join(folder, "log");
+  const { peer, pids } = await engineOn(join(folder, "home"), {
+    startEnv: () => ({ FAKE_LOADING: log }),
+  });
+  const { botId, taskId } = await otto(peer);
+  await send(peer, "command", "bot.update", { botId, permissions: "ask" });
+  await send(peer, "command", "message.send", { taskId, text: "Hello" });
+  await vi.waitFor(() => expect(readFileSync(log, "utf8")).toBe("asked\n"), 5_000);
+  peer.send({ t: "unfollow", stream: "task", taskId });
+  peer.send({ t: "follow", stream: "task", taskId });
+  const [turn] = await until(peer, (frame) =>
+    frame.t === "task.snapshot" ? (frame.turns as Turn[]) : undefined,
+  );
+  expect(turn).toMatchObject({ status: "running" });
+  // The task's row says so while it lasts.
+  const row = (loads: true | undefined) =>
+    until(peer, (frame) => {
+      if (frame.t !== "shell") return undefined;
+      const task = (frame.tasks as { id: string; loadsTools?: true }[]).find(
+        ({ id }) => id === taskId,
+      );
+      return task !== undefined && task.loadsTools === loads ? task : undefined;
+    });
+  peer.send({ t: "follow", stream: "shell" });
+  await row(true);
+  await send(peer, "command", "turn.stop", { turnId: turn!.id });
+  expect(await ended(peer)).toMatchObject({ status: "stopped" });
+  peer.send({ t: "follow", stream: "shell" });
+  expect(await row(undefined)).not.toHaveProperty("loadsTools");
+  expect(readFileSync(log, "utf8")).toBe("asked\n");
+  // It goes on loading.
+  expect(running(pids[0]!)).toBe(true);
+});
+
 it("#5080: a bot's chat says once what it works without on OpenCode while it asks first, and again once that was off", async () => {
   const { peer } = await engineOn(join(tempDir("engine-free-"), "home"));
   const { botId, taskId } = await otto(peer);

@@ -848,6 +848,11 @@ export type Task = {
   /** On the engine, its bot waits because someone uses its Mac: present and true only meanwhile. */
   personAtMac?: true;
   /**
+   * On the engine, its run waits while OpenCode loads the tools the person added to it: present and
+   * true only meanwhile.
+   */
+  loadsTools?: true;
+  /**
    * On the engine, its bot has the engine's Mac: present and true only meanwhile, and only on a
    * connection that may watch it.
    */

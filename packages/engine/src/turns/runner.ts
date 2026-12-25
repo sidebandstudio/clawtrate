@@ -142,6 +142,7 @@ import type { LimitedInput, LimitedTurn } from "../chat/limited.ts";
 import { withoutAsks } from "../chat/reading.ts";
 import { CANT_ONLY_ANSWER, CANT_WORK, ONLY_ANSWERS_HERE, WORK_OFF } from "../chat/work.ts";
 import type { Live } from "./live.ts";
+import type { LoadingTasks } from "./loading.ts";
 import {
   cutOffLine,
   FilesNotSentError,
@@ -271,6 +272,11 @@ const toolTwiceLine = (agent: string, tool: string, name: string, again: boolean
   `You added a tool named ${tool} to ${AGENT_NAMES[agent as BotAgent] ?? agent}, in place of its own. ` +
   `${name} can't leave it out while it asks before changes, so nothing was sent.` +
   (again ? ` Rename that tool, or let ${name} run on something else.` : "");
+
+/** The same, where the program was still loading what the person added to it. */
+const stillLoadingLine = (agent: string, again: boolean): string =>
+  `${AGENT_NAMES[agent as BotAgent] ?? agent} is still loading the tools you added to it, so nothing was sent.` +
+  (again ? " Try again in a moment." : "");
 
 /** The same on the computer `there`, whose Clawtrate is too old to hold them. */
 export const updateThereLine = (there: string | undefined, cannot: readonly string[]): string =>
@@ -417,6 +423,8 @@ export interface TurnRunnerOptions {
     preview?(botId: string, taskId: string): BotSetup | undefined;
   };
   live: Live;
+  /** Told which tasks' turns wait for their program to load the person's tools. */
+  loading?: LoadingTasks;
   clock: TurnClock;
   /** The environment an agent's program runs with. */
   env?: Readonly<Record<string, string>>;
@@ -695,6 +703,7 @@ function failureLine(
   name = "this bot",
 ): string | undefined {
   if (failure?.kind === "other" && (failure.rulesNotTaken === true || failure.rulesLeft === true)) {
+    if (failure.stillLoading === true) return stillLoadingLine(agent, bot !== undefined);
     const tool = cleanText(failure.toolTwice ?? "", LINE_TOOL_SERVER_CHARS);
     return tool === "" || failure.rulesLeft === true
       ? rulesNotTakenLine(agent, failure.rulesLeft === true, bot)
@@ -1169,6 +1178,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     machines,
     limitReads,
     hasOnlyFree = () => false,
+    loading,
   } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
@@ -1562,7 +1572,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         until: failed?.resetsAt ?? null,
       });
     }
-    if (active.get(turn.taskId) === turn) active.delete(turn.taskId);
+    if (active.get(turn.taskId) === turn) {
+      active.delete(turn.taskId);
+      loading?.set(turn.taskId, false);
+    }
     if (active.size === 0) stopLimitCheck();
     const held = turn.session;
     if (held?.ownFolder !== undefined) void closeSession(turn.taskId, held);
@@ -1583,7 +1596,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       reasons: [...reasons],
     });
     turn.ended = true;
-    if (active.get(turn.taskId) === turn) active.delete(turn.taskId);
+    if (active.get(turn.taskId) === turn) {
+      active.delete(turn.taskId);
+      loading?.set(turn.taskId, false);
+    }
     if (active.size === 0) stopLimitCheck();
     turn.markStarted();
     turn.markEnded();
@@ -1604,7 +1620,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return finish(turn, "failed", { kind: "other" }, MACHINE_GONE);
     }
     turn.ended = true;
-    if (active.get(turn.taskId) === turn) active.delete(turn.taskId);
+    if (active.get(turn.taskId) === turn) {
+      active.delete(turn.taskId);
+      loading?.set(turn.taskId, false);
+    }
     if (active.size === 0) stopLimitCheck();
     turn.markStarted();
     turn.markEnded();
@@ -2343,6 +2362,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const turn = active.get(taskId);
     // Work that outlives its turn is not the next turn's.
     if (turn === undefined || turn.session !== held || event.turnId !== turn.id) return;
+    if (event.type === "loading") return loading?.set(taskId, event.loading);
     // Kept as the turn ends, in that commit, whatever ends it.
     if (event.type === "usage") {
       const { type: _type, turnId: _turnId, ...said } = event;

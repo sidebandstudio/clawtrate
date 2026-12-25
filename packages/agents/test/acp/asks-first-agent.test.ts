@@ -3,13 +3,16 @@
 
 import { spawn } from "node:child_process";
 import { chmodSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import type { PermissionMode, RequestEvent, TurnEndedEvent } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
-import type { LocalAccess } from "../../src/acp/local-access.ts";
+import { LOCAL_HOST, type LocalAccess } from "../../src/acp/local-access.ts";
+import { askLocal } from "../../src/acp/local-status.ts";
 import {
   OPENCODE,
   OPENCODE_ASKING_AGENT,
@@ -17,7 +20,7 @@ import {
   openCodeBinding,
   openCodeRulesInForce,
 } from "../../src/acp/opencode.ts";
-import { RULES_TRIES } from "../../src/acp/session.ts";
+import { LOADING_MS, LOADING_SAID_MS, RULES_TRIES } from "../../src/acp/session.ts";
 import { spawnCodex } from "../../src/codex/transport.ts";
 import { configSent } from "./opencode-answers.ts";
 import { flush, CONFIG, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
@@ -299,12 +302,13 @@ async function open({
   };
   const acps: ScriptedAcp[] = [];
   const asked: string[] = [];
+  const clock = new ManualClock();
   let env: Readonly<Record<string, string>> = {};
   let read: Settings = {};
   const adapter = new AcpAdapter({
     agent: OPENCODE,
     version: "1",
-    clock: new ManualClock(),
+    clock,
     start: (launch) => {
       env = launch.env;
       const acp = started();
@@ -339,7 +343,7 @@ async function open({
     return ((await heard.ended(turnId)) as TurnEndedEvent & { failure: unknown }).failure;
   };
   const bindings = () => JSON.parse(env[OPENCODE_BINDING_VARIABLE]!) as Settings;
-  return { acp: acps[0]!, acps, bindings, session, heard, asked, failureOf };
+  return { acp: acps[0]!, acps, bindings, session, heard, asked, clock, failureOf };
 }
 
 describe("a person's no in their own OpenCode, for a bot that asks first", () => {
@@ -531,6 +535,137 @@ describe("the tools of a bot that asks first on OpenCode", () => {
     for (const acp of acps) expect(acp.sentOf("session/prompt")).toEqual([]);
   });
 
+  /** An OpenCode still loading: each time its tools are asked for, `answers` has one to give. */
+  const loading = async () => {
+    const answers: ((tools: unknown) => void)[] = [];
+    const it = await open({ tools: () => new Promise((resolve) => answers.push(resolve)) });
+    const start = (turnId: string) => void it.session.startTurn({ turnId, text: "hi", files: [] });
+    const asksFor = (times: number) => vi.waitFor(() => expect(answers).toHaveLength(times));
+    return { ...it, answers, start, asksFor };
+  };
+
+  it("#5810: a message waits until they are loaded, and then goes out", async () => {
+    const { acp, answers, start, asksFor } = await loading();
+    start("t1");
+    await asksFor(1);
+    await flush();
+    expect(acp.sentOf("session/prompt")).toEqual([]);
+    answers[0]!(TOOLS);
+    await acp.next("session/prompt");
+    expect(answers).toHaveLength(1);
+  });
+
+  it("#5810: after 90 seconds nothing is sent, and the next message waits for the same answer of the same OpenCode", async () => {
+    expect(LOADING_MS).toBe(90_000);
+    const { acp, acps, answers, clock, heard, start, asksFor } = await loading();
+    const ended = heard.ended("t1");
+    start("t1");
+    await asksFor(1);
+    await flush();
+    clock.pass(LOADING_MS);
+    expect(await ended).toMatchObject({
+      outcome: "failed",
+      failure: { ...NOT_TAKEN, stillLoading: true },
+    });
+    expect(heard.events.at(-1)).toMatchObject({ type: "turn_ended" });
+    start("t2");
+    await flush();
+    expect(acp.sentOf("session/prompt")).toEqual([]);
+    answers[0]!(TOOLS);
+    await acp.next("session/prompt");
+    expect([acps.length, answers.length]).toEqual([1, 1]);
+  });
+
+  it("#5810: the chat is told of that wait after 5 seconds, until it is over", async () => {
+    expect(LOADING_SAID_MS).toBe(5_000);
+    const { acp, answers, clock, heard, start, asksFor } = await loading();
+    const said = () => heard.events.filter(({ type }) => type === "loading");
+    start("t1");
+    await asksFor(1);
+    await flush();
+    expect(said()).toEqual([]);
+    clock.pass(LOADING_SAID_MS);
+    await flush();
+    const on = { type: "loading", turnId: "t1", loading: true };
+    expect(said()).toEqual([on]);
+    answers[0]!(TOOLS);
+    await acp.next("session/prompt");
+    expect(said()).toEqual([on, { ...on, loading: false }]);
+  });
+
+  it("#5810: a wait of less than that isn't told, nor one for anything else", async () => {
+    const { acp, answers, clock, heard, start, asksFor } = await loading();
+    start("t1");
+    await asksFor(1);
+    await flush();
+    answers[0]!(TOOLS);
+    await acp.next("session/prompt");
+    clock.pass(LOADING_SAID_MS);
+    await flush();
+    expect(heard.events.filter(({ type }) => type === "loading")).toEqual([]);
+    let answer!: (rules: unknown) => void;
+    const slow = new Promise((resolve) => (answer = resolve));
+    const other = await open({ tools: () => new Promise(() => {}), says: () => slow });
+    void other.session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await vi.waitFor(() => expect(other.asked.length).toBeGreaterThan(0));
+    await flush();
+    other.clock.pass(LOADING_SAID_MS);
+    await flush();
+    expect(other.heard.events.filter(({ type }) => type === "loading")).toEqual([]);
+    answer(undefined);
+  });
+
+  it("#5810: Stop ends that wait at once, and OpenCode goes on loading", async () => {
+    const { acp, acps, answers, session, heard, start, asksFor } = await loading();
+    const ended = heard.ended("t1");
+    start("t1");
+    await asksFor(1);
+    await flush();
+    await session.interruptTurn();
+    expect(await ended).toMatchObject({ outcome: "stopped" });
+    start("t2");
+    await flush();
+    answers[0]!(TOOLS);
+    await acp.next("session/prompt");
+    expect([acps.length, answers.length]).toEqual([1, 1]);
+  });
+
+  it("#5810: that answer has as long as OpenCode runs, and any other only its time", async () => {
+    const server = createServer((_, answer) => void setTimeout(() => answer.end("[1]"), 200));
+    await new Promise<void>((resolve) => server.listen(0, LOCAL_HOST, resolve));
+    onTestFinished(() => void server.close());
+    const { port } = server.address() as AddressInfo;
+    const short = AbortSignal.timeout(20);
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(short);
+    onTestFinished(() => timeout.mockRestore());
+    const asks = [false, true].map((untilItEnds) =>
+      askLocal({ port }, "/tools", undefined, untilItEnds),
+    );
+    expect(await Promise.all(asks)).toEqual([undefined, [1]]);
+  });
+
+  it("#5810: one a person added, loaded late, is left out from the next start on", async () => {
+    const { acps, answers, bindings, start, asksFor } = await loading();
+    start("t1");
+    await asksFor(1);
+    answers[0]!([...TOOLS, "weather"]);
+    await asksFor(2);
+    expect(acps).toHaveLength(2);
+    answers[1]!([...TOOLS, "weather"]);
+    await acps[1]!.next("session/prompt");
+    expect(acps[0]!.sentOf("session/prompt")).toEqual([]);
+    const { permission } = bindings().agent![OPENCODE_ASKING_AGENT]!;
+    expect(decided(rulesOf(permission), "weather", "*")).toBe("deny");
+  });
+
+  it("#5810: an OpenCode that says nothing of its rules isn't waited for, and ends", async () => {
+    const tools = () => new Promise(() => {});
+    const { asked, heard, failureOf } = await open({ tools, says: () => undefined });
+    expect(await failureOf("t1")).toEqual(NOT_TAKEN);
+    expect(asked).toHaveLength(RULES_TRIES);
+    expect(heard.events.at(-1)).toMatchObject({ type: "session", status: "closed" });
+  });
+
   it.each([
     ["says so when the person has plugins", ["one"], { withoutPlugins: true }],
     ["says nothing of plugins when there are none", [], {}],
@@ -677,7 +812,8 @@ describe("each message of a bot that asks first on OpenCode", () => {
   });
 
   it("#5080: asks OpenCode for the chat's own folder", () => {
-    for (const path of OPENCODE.rulesInForce!.paths("/my work", "s/1"))
+    const { paths, loaded } = OPENCODE.rulesInForce!;
+    for (const path of [...paths("/my work", "s/1"), loaded("/my work")])
       expect(path).toMatch(
         /^\/(?:agent|config|experimental\/tool\/ids|session\/s%2F1)\?directory=%2Fmy%20work$/u,
       );

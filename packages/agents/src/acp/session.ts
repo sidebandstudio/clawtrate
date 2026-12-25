@@ -62,8 +62,18 @@ export const LIMIT_ASK_MS = 5_000;
 /** How often a program that doesn't answer is asked by which rules it runs, or in which folder. */
 export const RULES_TRIES = 3;
 
-/** It doesn't run by its rules, with the person's own tool that is why where that is known. */
-type RulesNotKept = false | { readonly toolTwice: string };
+/**
+ * How long a turn waits for its program to load what the person added to it. OpenCode may first wait
+ * a minute for another start of it that was cut off, looking again every 2 seconds; the rest is for
+ * the loading itself.
+ */
+export const LOADING_MS = 90_000;
+
+/** How long it has waited for that before it says so. */
+export const LOADING_SAID_MS = 5_000;
+
+/** It doesn't run by its rules, with why where that is known: the person's own tool, or it still loads. */
+type RulesNotKept = false | { readonly toolTwice: string } | { readonly stillLoading: true };
 
 /** A program as one start of it gives it to a session. */
 export interface StartedProgram {
@@ -77,10 +87,13 @@ export interface StartedProgram {
   /**
    * Whether it runs the conversation `id` by the rules it was started with, as it says now
    * (`AcpAgent.rulesInForce`), and then what the bot does without. "again": not until it is started
-   * once more, which then has them. `toolTwice`: it can't, for this tool.
+   * once more, which then has them. `toolTwice`: it can't, for this tool. `stillLoading`: it
+   * hadn't loaded yet what the person added to it when `inTime`, which gives an answer that comes
+   * while the turn waits for one, gave none.
    */
   readonly rulesInForce?: (
     id: string,
+    inTime: (answer: Promise<unknown>) => Promise<{ readonly answer: unknown } | undefined>,
   ) => Promise<readonly AskPart[] | RulesNotKept | "again" | undefined>;
   /** Whether it goes on with the conversation `id` in another folder (`AcpAgent.otherFolder`). */
   readonly otherFolder?: (id: string) => Promise<boolean | undefined>;
@@ -110,7 +123,9 @@ class ModeNotTakenError extends Error {
   override readonly name = "ModeNotTakenError";
 }
 
-const isRulesNotTaken = (failure: TurnFailure | undefined): failure is TurnFailure =>
+const isRulesNotTaken = (
+  failure: TurnFailure | undefined,
+): failure is Extract<TurnFailure, { kind: "other" }> =>
   failure?.kind === "other" && failure.rulesNotTaken === true;
 
 /** An id as error text shows it: quoted, any control character or line break escaped, kept short. */
@@ -624,8 +639,8 @@ export class AcpSession implements AgentSession {
     // Stopped, or closed, while it was being set up.
     if (this.#turn !== turn) return;
     if (turn.stopWanted) return this.#end(turn, { outcome: "stopped" });
-    // The next turn starts it anew: it reads its settings only then.
-    if (isRulesNotTaken(failed)) return this.#close({ failure: failed });
+    // The next turn starts it anew: it reads its settings only then. One still loading goes on.
+    if (isRulesNotTaken(failed) && !failed.stillLoading) return this.#close({ failure: failed });
     if (failed !== undefined) return this.#end(turn, { failure: failed });
     // Read after the settings it waited on.
     const may = refusalNow(this.#input);
@@ -885,14 +900,31 @@ export class AcpSession implements AgentSession {
   /**
    * What the bot does without, once the program says it runs by the rules it was started with, or
    * that it doesn't. Asked again when it doesn't answer, while the turn is the one. Once a turn it is
-   * started again for them.
+   * started again for them. While it is loading the turn waits `LOADING_MS` in all.
    */
   async #byItsRules(wanted: Wanted, turn: Turn): Promise<readonly AskPart[] | RulesNotKept> {
     if (this.#rulesInForce === undefined) return [];
+    let over: Promise<void> | undefined;
+    const inTime = async (answer: Promise<unknown>) => {
+      over ??= Promise.race([this.#clock.sleep(LOADING_MS), turn.ended]);
+      let waits = true;
+      let said = false;
+      const says = (loading: boolean) => {
+        if (this.#turn !== turn) return;
+        said = loading;
+        this.#emit({ type: "loading", turnId: turn.id, loading });
+      };
+      void this.#clock.sleep(LOADING_SAID_MS).then(() => waits && says(true));
+      const loaded = answer.then((given) => ({ answer: given }));
+      const inTheEnd = await Promise.race([loaded, over.then(() => undefined)]);
+      waits = false;
+      if (said) says(false);
+      return inTheEnd;
+    };
     let again = false;
     for (let tries = 0; tries < RULES_TRIES; tries += 1) {
       if (this.#turn !== turn || turn.stopWanted) return [];
-      const inForce = await this.#rulesInForce(this.#sessionId!);
+      const inForce = await this.#rulesInForce(this.#sessionId!, inTime);
       if (inForce === "again") {
         if (this.#turn !== turn || turn.stopWanted) return [];
         if (again) return false;

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // A made-up OpenCode for the tests of its free models' limit: the handshake, a conversation, and
 // what it says it is doing, as OpenCode 1.19 does. The words of a prompt say what its turn does. No model is behind it, and it asks nothing of anyone.
+import { appendFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 
@@ -74,6 +75,9 @@ if (given("port") !== undefined) {
     if (request.headers.authorization !== `Basic ${right}` || env.FAKE_LOCKED)
       return response.writeHead(401).end();
     const url = new URL(request.url, "http://127.0.0.1");
+    // One still loading: it never says its tools, and writes down that it was asked.
+    if (env.FAKE_LOADING && url.pathname === "/experimental/tool/ids")
+      return appendFileSync(env.FAKE_LOADING, "asked\n");
     const says = {
       "/session/status": status,
       "/agent": [{ name: own, permission: rules }],
@@ -133,6 +137,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     for (const each of answers.keys()) send({ id: each, result: { stopReason: "cancelled" } });
     answers.clear();
   } else if (method === "session/prompt") {
+    if (env.FAKE_LOADING) appendFileSync(env.FAKE_LOADING, "sent\n");
     const words = params.prompt.map((block) => block.text).join(" ");
     answers.set(id, true);
     const end = () => {

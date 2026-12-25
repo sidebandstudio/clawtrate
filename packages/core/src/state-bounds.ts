@@ -2008,6 +2008,7 @@ const task = flagged<Task>()({
   }),
   routineRun: object<TaskRoutineRun>()({ id: ID, endedAt: NUMBER, failed: FLAG, brief: FLAG }),
   personAtMac: FLAG,
+  loadsTools: FLAG,
   usesMac: FLAG,
   mayUseMac: FLAG,
   cantChange: FLAG,

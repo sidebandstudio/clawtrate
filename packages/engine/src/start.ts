@@ -121,6 +121,7 @@ import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { virtualScreen } from "./tools/virtual-screen.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
 import { Live } from "./turns/live.ts";
+import { loadingTasks } from "./turns/loading.ts";
 import {
   createTunnel,
   tunnelHolds,
@@ -555,6 +556,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let scheduler: CheckInScheduler | undefined;
   let t3Watcher: T3Watcher | undefined;
   let programs: AgentWork | undefined;
+  const loading = loadingTasks();
   // The owner's apps that carry out a change to their computers, as the server and the tools share it.
   const computers = createComputerRequests();
   // And the one app a message came from, for the settings it keeps itself.
@@ -1111,6 +1113,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       clock,
       live,
+      loading,
       tools,
       programs,
       canAskEveryTime: (agent) => knownToAskEveryTime(agents, agent),
@@ -1231,6 +1234,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         agents,
         resolveBot,
         live,
+        loading,
         clock,
         env: { ...env },
         situation,
