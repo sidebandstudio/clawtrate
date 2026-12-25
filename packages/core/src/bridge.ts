@@ -413,6 +413,10 @@ export type BridgeCommand =
   | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
   | { type: "machinePhoneRemove"; deviceId: string }
   | { type: "machineVerify"; homeId?: string }
+  // The engine's own update, run on that machine over SSH: for one too old to be asked
+  // (`updateEngine`). It goes on as `engineUpdate` shows it. `stops`: the person was told which bots
+  // at work it stops; without it, it starts only while none is at work.
+  | { type: "machineUpdateEngine"; homeId: string; stops?: true }
   /**
    * The devices let in to the engine in use (`paired-devices.ts`), answered by the desktop host on
    * that engine: read the list, then rename or remove one device of it, or say whether it is the
@@ -2037,6 +2041,7 @@ export type BridgeResultByType = {
   machineUse: void;
   machinePhoneRemove: PhoneRemoval;
   machineVerify: void;
+  machineUpdateEngine: void;
   pairedDevices: PairedDevicesRead;
   pairedDeviceRename: PairedDeviceChange;
   pairedDeviceRemove: PairedDeviceChange;
@@ -5252,6 +5257,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "machineVerify":
       if (command.homeId === undefined) return { type: command.type };
       return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
+    case "machineUpdateEngine":
+      return {
+        type: command.type,
+        homeId: shortText(command.homeId, MAX_ID_CHARS, "home"),
+        ...(command.stops === true ? { stops: true as const } : {}),
+      };
     case "machinesFound":
     case "workCode":
       return { type: command.type };

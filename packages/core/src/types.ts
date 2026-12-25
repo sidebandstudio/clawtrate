@@ -1528,6 +1528,14 @@ export type EngineUpdateFailure =
 export type EngineUpdateDetail = "no-room" | "disk-full" | "unfinished" | "unexpected";
 
 /**
+ * On an end of an update that went over SSH (`machineUpdateEngine`), as one tried again does too:
+ * `ran`; `down`, neither version came up; or nothing was run, for `sign-in`, signing in there
+ * failed, `no-answer`, it gave no proper answer, or `other`, another engine answers there than the
+ * one known.
+ */
+export type EngineUpdateSsh = "ran" | "down" | "sign-in" | "no-answer" | "other";
+
+/**
  * The engine's own update from the app (`engine.update`), kept by the engine's client across the
  * restart the update makes; absent until a check or an update, and once dismissed.
  * - `checking`: the check is out; `available` or `current` is its answer.
@@ -1551,10 +1559,11 @@ export type EngineUpdateState =
   | { phase: "available"; current: string; newest: string }
   | { phase: "current"; current: string; asked?: true }
   | { phase: "waiting" }
-  | { phase: "updating"; waitsForBots?: true }
+  // `stopsBots`, over SSH: its restart waits for no bot, not for one that starts meanwhile either.
+  | { phase: "updating"; waitsForBots?: true; stopsBots?: true }
   | { phase: "restarting" }
   | { phase: "updated"; from: string; to: string; atNextStart?: true }
-  | { phase: "rolled-back"; version: string }
+  | { phase: "rolled-back"; version: string; ssh?: EngineUpdateSsh }
   | {
       phase: "failed";
       reason: EngineUpdateFailure;
@@ -1563,6 +1572,7 @@ export type EngineUpdateState =
       detail?: EngineUpdateDetail;
       /** With `no-room`: how many bytes more have to be free, where the engine said it. */
       missing?: number;
+      ssh?: EngineUpdateSsh;
     };
 
 /**

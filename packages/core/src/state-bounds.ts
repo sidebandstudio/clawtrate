@@ -2696,6 +2696,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     updating: object<Extract<EngineUpdateState, { phase: "updating" }>>()({
       phase: ENUM,
       waitsForBots: FLAG,
+      stopsBots: FLAG,
     }),
     restarting: object<Extract<EngineUpdateState, { phase: "restarting" }>>()({ phase: ENUM }),
     updated: object<Extract<EngineUpdateState, { phase: "updated" }>>()({
@@ -2707,6 +2708,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     "rolled-back": object<Extract<EngineUpdateState, { phase: "rolled-back" }>>()({
       phase: ENUM,
       version: NAME,
+      ssh: ENUM,
     }),
     failed: object<Extract<EngineUpdateState, { phase: "failed" }>>()({
       phase: ENUM,
@@ -2715,6 +2717,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       cutOff: FLAG,
       detail: ENUM,
       missing: NUMBER,
+      ssh: ENUM,
     }),
   }),
   showChannelChats: FLAG,
