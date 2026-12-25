@@ -217,7 +217,11 @@ export function botEffectHandlers(
         at: payload.createdAt as number,
         closedTo: (payload.closedTo ?? null) as NonNullable<Bot["closedTo"]> | null,
       };
-      if (copyOf === undefined) return { bot: before ?? createBot(botsRoot, input) };
+      if (copyOf === undefined) {
+        const filesFrom = payload.instructionsFrom;
+        const bot = before ?? createBot(botsRoot, input);
+        return { bot, ...(typeof filesFrom === "string" && { filesFrom }) };
+      }
       // A copy gets the files the person gave the source, as the record has them, that the source
       // still has. They are given from when the copy was made: what its own folder holds, so its
       // list and its files always match, also for one made before the engine stopped, or whose
@@ -245,7 +249,7 @@ export function botEffectHandlers(
             })
           : await whole(before);
       const given = references.map((file) => ({ ...file, addedAt: bot.createdAt }));
-      return { bot, ...(given.length > 0 && { references: given }) };
+      return { bot, filesFrom: copyOf, ...(given.length > 0 && { references: given }) };
     }),
     "bot.move": report("create", (payload) => ({
       bot: moveBot(botsRoot, text(payload, "from"), text(payload, "botId")),
