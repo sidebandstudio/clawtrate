@@ -17,6 +17,8 @@ import {
   isAboutOffers,
   settingsRefusalOf,
   ENGINE_TICKET_ARGUMENT,
+  PROGRAM_NEEDS,
+  ProgramNeedsError,
   TOOLS_MAX,
   tokensUsed,
   usageCount,
@@ -1492,6 +1494,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               if (body.ok === true) return waiting.resolve(body.value);
               const reason = isText(body.reason) ? body.reason : "The machine refused.";
               const refusal = settingsRefusalOf(body.folderSettings);
+              const needs = PROGRAM_NEEDS.find((each) => each === body.programNeeds);
               waiting.reject(
                 body.rulesNotHeld === true
                   ? new RulesNotHeldThereError(
@@ -1502,7 +1505,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                     ? new CantAskEveryTimeError()
                     : refusal !== undefined
                       ? new FolderSettingsError(refusal)
-                      : (notCarriedOf(body.notCarried) ?? new Error(reason)),
+                      : (notCarriedOf(body.notCarried) ??
+                        (needs === undefined
+                          ? new Error(reason)
+                          : new ProgramNeedsError(reason, needs))),
               );
               return;
             }

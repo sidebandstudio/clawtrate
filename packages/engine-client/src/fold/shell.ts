@@ -360,6 +360,7 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   installUnfinished: agent.installUnfinished,
   ...(agent.signedOutBecause === undefined ? {} : { signedOutBecause: agent.signedOutBecause }),
   ...(agent.version === undefined ? {} : { version: agent.version }),
+  ...(agent.programNeeds === undefined ? {} : { programNeeds: agent.programNeeds }),
   signingIn: agent.signingIn,
   lastSignIn: agent.lastSignIn,
   // Absent from an engine that gives no mark: the page then keeps to what it saw running.

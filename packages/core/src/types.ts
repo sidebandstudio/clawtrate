@@ -1495,6 +1495,8 @@ export type EngineAgent = {
   freeModels?: "offered" | "chosen";
   /** The program's version, when the look learned it. */
   version?: string;
+  /** What the program is too old for: any bot (`runs`), or one that asks before changes. */
+  programNeeds?: "runs" | "asks";
   signingIn: boolean;
   /** How the last sign-in the engine started ended. */
   lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;

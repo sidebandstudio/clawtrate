@@ -270,7 +270,7 @@ describe("a bot that asks before changes", () => {
     [
       "its program is too old for it",
       () => new CantAskEveryTimeError(),
-      `Update Claude Code on ${process.platform === "darwin" ? "this Mac" : "this computer"} to use Ask before changes.`,
+      "Update Claude Code on this computer to use Ask before changes.",
     ],
     [
       "a file in its folder can't be read",

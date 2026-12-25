@@ -3314,6 +3314,11 @@ export interface ShellAgent {
    */
   version?: string;
   /**
+   * What the program is too old for: any bot (`runs`), or one that asks before changes (`asks`).
+   * Not there for one that runs both, or whose version isn't known.
+   */
+  programNeeds?: "runs" | "asks";
+  /**
    * The models the program gave at the last look that listed them, kept in the record; empty
    * when it gave none, which `modelsListed` false says.
    */

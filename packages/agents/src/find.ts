@@ -32,6 +32,32 @@ export class CantAskEveryTimeError extends Error {
   override readonly name = "CantAskEveryTimeError";
 }
 
+/**
+ * What a session can't open for want of: a newer version of the agent's program, for any bot
+ * (`runs`) or for one that asks before changes (`asks`); or, for that one, its version, which
+ * didn't come in time (`version`).
+ */
+export const PROGRAM_NEEDS = ["runs", "asks", "version"] as const;
+export type ProgramNeeds = (typeof PROGRAM_NEEDS)[number];
+
+/** What the person reads then, of the agent's program `name`, on the computer `on` when it is known. */
+export function programNeedsLine(name: string, needs: ProgramNeeds, on?: string): string {
+  const there = on === undefined ? "" : ` on ${on}`;
+  if (needs === "version") return `Couldn't check ${name}'s version${there}. Try again.`;
+  return `Update ${name}${there} to use ${needs === "runs" ? "this bot" : "Ask before changes"}.`;
+}
+
+/** The agent's program, as it is on this computer now, can't open a session asked for: `needs`. */
+export class ProgramNeedsError extends Error {
+  override readonly name = "ProgramNeedsError";
+  readonly needs: ProgramNeeds;
+
+  constructor(line: string, needs: ProgramNeeds) {
+    super(line);
+    this.needs = needs;
+  }
+}
+
 /** The PATH of `env`, whatever the case of its name. */
 export const pathOf = (env: Readonly<Record<string, string>>): string =>
   Object.entries(env).find(([key]) => key.toUpperCase() === "PATH")?.[1] ?? "";

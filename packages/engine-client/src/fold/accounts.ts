@@ -95,6 +95,8 @@ function accountOf(
   const models = ownModels(subscription, shell);
   const own = held.accounts.find((each) => each.id === id);
   const found = shell.agents?.find((each) => each.agent === agent);
+  // A look under way says nothing of its version: what was known stays.
+  const needs = found?.state === "looking" ? own?.programNeeds : found?.programNeeds;
   // The plan is reported only while ready: a look under way keeps the title it had.
   const max =
     found?.state === "looking" ? own?.title === PLAN_TITLES[agent](true) : found?.plan === "max";
@@ -145,6 +147,7 @@ function accountOf(
     ...((found?.state === "looking" ? own?.freeModels : found?.freeModels) === "offered"
       ? { freeModels: "offered" as const }
       : {}),
+    ...(needs === undefined ? {} : { programNeeds: needs }),
     ...(subscription.out
       ? {
           out: {
