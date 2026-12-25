@@ -245,8 +245,30 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await codex.getByRole("button", { name: "Try again" }).click();
       await expect(codex).not.toContainText(refused);
       await letGo(page, "refreshAccounts");
+      await expect(codex).toContainText("Checking Codex…");
       await expect(codex).not.toContainText(refused);
-      await expect(codex.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    });
+
+    test("#2109: Try again that fails as before while Check again still looks says so", async ({
+      page,
+    }) => {
+      await welcome(page);
+      const failed = { result: "failed", reason: "installer-failed" };
+      await setUp(page, "codex", failed);
+      const codex = agentRow(page, "codex");
+      await expect(codex).toContainText("Codex didn't finish installing.");
+      await answers(page, { installAgent: failed, refreshAccounts: "hold" });
+      await codex.locator("summary").click();
+      await codex.getByRole("button", { name: "Check again" }).click();
+      await codex.getByRole("button", { name: "Try again" }).click();
+      await expect
+        .poll(async () =>
+          (await calls(page)).filter((each) => JSON.stringify(each).includes("installAgent")),
+        )
+        .toHaveLength(2);
+      await expect(codex).toContainText("Codex didn't finish installing.");
+      await letGo(page, "refreshAccounts");
+      await expect(codex).toContainText("Codex didn't finish installing.");
     });
 
     for (const [reason, why, says] of [

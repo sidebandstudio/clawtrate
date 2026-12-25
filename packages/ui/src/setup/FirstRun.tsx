@@ -1036,6 +1036,8 @@ export function FirstRun({
     setDone((was) => ({ ...was, [agent]: { ...was[agent], ...change } }));
   /** Each row's sign-in presses, counted: an answer to one before the last, or cancelled, does nothing. */
   const signIns = useRef<Partial<Record<EngineAgentKind, number>>>({});
+  /** Each row's install presses, counted: a look begun before the last says nothing of it. */
+  const installs = useRef<Partial<Record<EngineAgentKind, number>>>({});
   const find = (agent: EngineAgentKind) => agents.find((each) => each.agent === agent);
 
   // A sign-in the page started shows as waiting until the engine says it runs, then until it ends:
@@ -1068,6 +1070,7 @@ export function FirstRun({
     // open row says so.
     if (done[agent]?.install === "pending" || row?.installing) return;
     if (!row?.canInstall) return;
+    installs.current[agent] = (installs.current[agent] ?? 0) + 1;
     mark(agent, { install: "pending", pathChanged: undefined });
     bridge.invoke({ type: "installAgent", agent }).then(
       (end) =>
@@ -1129,18 +1132,18 @@ export function FirstRun({
     );
   };
   const checkAgain = (agent: EngineAgentKind) => {
+    // Such a refusal stands until the program is found: the maker's command stays in view.
     const ended = done[agent]?.install;
+    const kept = byCommandOnly(ended) ? ended : undefined;
+    const press = installs.current[agent];
     void bridge
       .invoke({ type: "refreshAccounts", fresh: true })
       .catch(() => {})
       .then(() =>
-        setDone((was) => {
-          const now = was[agent];
-          // A refusal by the PC stands until the program is found: the maker's command stays in
-          // view. An install pressed meanwhile keeps its own state too.
-          const install =
-            now?.install === ended && !byCommandOnly(ended) ? undefined : now?.install;
-          return { ...was, [agent]: { ...now, install, signIn: undefined } };
+        mark(agent, {
+          // An install pressed meanwhile keeps its own state.
+          ...(installs.current[agent] === press && { install: kept }),
+          signIn: undefined,
         }),
       );
   };
