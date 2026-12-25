@@ -1,6 +1,6 @@
-- dialog "Engine update":
-  - group "Engine update":
-    - status: Engine 0.0.9 is behind Clawtrate 0.1.0 This engine is too old to update from here.
+- dialog "Clawtrate update":
+  - group "Clawtrate update":
+    - status: Clawtrate 0.0.9 on Devbox is older than this app (0.1.0) Clawtrate on Devbox is too old to update from the app.
     - group:
       - text: Other ways Run this in Terminal on Devbox.
       - code: ~/.local/bin/clawtrate-engine update

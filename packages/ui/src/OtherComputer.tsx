@@ -49,7 +49,7 @@ import { useAnnouncer } from "./bots/parts.tsx";
 import { homeInside, otherInside } from "./computer-title.ts";
 import { CommandLine } from "./ConnectScreen.tsx";
 import { KEY_WORDS, keyWordsOf } from "./EngineKey.tsx";
-import { ENGINE_RESTARTING, restartingOn } from "./engine-update.ts";
+import { restartingOn, restartingSaid } from "./engine-update.ts";
 import { marksOnOf, PHONE_SHEET_WORDS, usePressOnAsk } from "./PhoneCodeSheet.tsx";
 import { clockTime, daysAgo, fullDate, hereOf, machineName } from "./format.ts";
 import { ChevronIcon, CloseIcon, MachineIcon } from "./icons.tsx";
@@ -1787,7 +1787,7 @@ export function footWords(
 ): string | null {
   if (!connection.engine || connection.status === "connected") return null;
   if (stage === "opening" || stage === "slow" || stage === "trying")
-    return restarting ? ENGINE_RESTARTING : waitLine(stage, machineName(connection));
+    return restarting ? restartingSaid(connection) : waitLine(stage, machineName(connection));
   return stage === "unreached" && connection.wait === undefined && connection.status !== "error"
     ? OTHER_WORDS.notResponding
     : null;
