@@ -281,7 +281,8 @@ export function AddMachine({
           data-b-focus
           onChange={(event) => onName(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") onAdd();
+            // The press that opened this form, still held, starts no setup (#5578).
+            if (event.key === "Enter" && !event.repeat) onAdd();
           }}
         />
       </div>
@@ -504,19 +505,21 @@ type View =
   /** `seen`: it was under way here, so how a run of that name ended is how this one did. */
   | { at: "run"; name: string; seen?: true };
 
+/** A setup left while it ran: Add a computer opens on it again, wherever it is opened from. */
+let left: string | null = null;
+
 /**
  * Panels 1, 2, 4 and 5, until a run is done. `run` is the connection's; `here` is this computer
  * as the app says it. Use this Mac goes on to the first run here; Skip for now closes it.
  * `adding`: Settings › Machines' Add a machine, which opens on the Add sheet and closes once the
- * run is done or the sheet is closed. It opens on the run instead while one runs, or on `left`'s
- * once it stopped: a setup left while it ran. `name`: what the Add sheet opens with.
+ * run is done or the sheet is closed. It opens on the run instead while one runs, or on the one
+ * `left` once it stopped. `name`: what the Add sheet opens with, for that computer alone.
  */
 export function WhereBotsLive({
   here,
   run: latest,
   adding = false,
   name: opensWith = "",
-  left = null,
   before,
   onThisMac = () => {},
   onClose,
@@ -525,7 +528,6 @@ export function WhereBotsLive({
   run: MachineRun | null;
   adding?: boolean;
   name?: string;
-  left?: string | null;
   /** Where the OpenClaw gateway this install connected to ran: its first launch on the engine. */
   before?: GatewayBefore | undefined;
   onThisMac?: () => void;
@@ -542,7 +544,8 @@ export function WhereBotsLive({
   const [found, setFound] = useState<readonly FoundMachine[] | null>(null);
   // A run under way when the page opens is shown as it goes.
   const [view, setShown] = useState<View>(
-    run?.status === "running" || (run?.status === "stopped" && run.name === left)
+    run?.status === "running" ||
+      (run?.status === "stopped" && run.name === left && ["", left].includes(opensWith))
       ? { at: "run", name: run.name, seen: true }
       : adding
         ? { at: "add", name: opensWith }
@@ -556,7 +559,11 @@ export function WhereBotsLive({
   // its name kept, whatever is added elsewhere since.
   if (view.at === "run" && view.seen && cancelled)
     setShown(adding ? { at: "add", name: view.name } : { at: "list" });
-  const setView = (next: View) => (adding && next.at === "list" ? onClose() : setShown(next));
+  const close = () => {
+    left = run?.status === "running" ? run.name : null;
+    onClose();
+  };
+  const setView = (next: View) => (adding && next.at === "list" ? close() : setShown(next));
   // Keep the welcome in place by reusing the list's offset inside the dialog. On Windows the
   // dialog itself starts below the title row.
   const [top, setTop] = useState<number | null>(null);
@@ -607,7 +614,9 @@ export function WhereBotsLive({
     : undefined;
   const done = unopened ? home?.connected === true : adding && mine?.status === "done";
   useEffect(() => {
-    if (done) onClose();
+    if (!done) return;
+    left = null;
+    onClose();
   }, [done, onClose]);
   const stop = mine?.status === "stopped" ? stoppedAt(mine) : null;
   const words =
@@ -688,7 +697,7 @@ export function WhereBotsLive({
                   }
                   onCancel={() => void bridge.invoke({ type: "otherComputerCancel" })}
                   onEnter={(link) =>
-                    enterLink("otherComputerCancel", link, undefined, adding ? onClose : undefined)
+                    enterLink("otherComputerCancel", link, undefined, adding ? close : undefined)
                   }
                 />
                 {!unopened && <p className="fr-line wbl-fine">{W.leave}</p>}
@@ -748,7 +757,7 @@ export function WhereBotsLive({
               if (refused.said === null) add(refused.name);
             }}
             // In Settings, a code that connects closes Add a machine too, as a finished setup does.
-            onSetupCode={() => openSetupCode("", adding ? onClose : undefined)}
+            onSetupCode={() => openSetupCode("", adding ? close : undefined)}
             onClose={() => setView({ at: "list" })}
           />
         </Dialog>

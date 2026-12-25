@@ -286,6 +286,35 @@ export function callFromStep(
   };
 }
 
+/** The tool steps of a task's runs that history's call blocks read (`callSteps`). */
+export type CallSteps = {
+  get(callId: string, runId: string | undefined): { step: Step; run: Run } | undefined;
+};
+
+/**
+ * Every tool step of a task's runs, by its call id and run: another run can reuse a call's id
+ * (#1322), so a block of a known run reads that run's step alone, and one whose run isn't known
+ * reads the one run's that made the call, none when several did.
+ */
+export function callSteps(transcript: Pick<Transcript, "runs" | "queueAliases">): CallSteps {
+  const byCall = new Map<string, Map<string, { step: Step; run: Run }>>();
+  for (const run of transcript.runs)
+    for (const step of run.steps)
+      if (step.kind === "tool" && step.toolCallId) {
+        const byRun = byCall.get(step.toolCallId) ?? new Map<string, { step: Step; run: Run }>();
+        byCall.set(step.toolCallId, byRun.set(run.id, { step, run }));
+      }
+  return {
+    get: (callId, runId) => {
+      const byRun = byCall.get(callId);
+      if (runId === undefined) return byRun?.size === 1 ? [...byRun.values()][0] : undefined;
+      // A queued turn's rows name the gateway's id of the run this client keeps under the send's.
+      const alias = transcript.queueAliases[runId];
+      return byRun?.get(runId) ?? (alias === undefined ? undefined : byRun?.get(alias));
+    },
+  };
+}
+
 /** A tool-call block of a history item, as the reading takes it; its step, when the engine has one, says more. */
 export function callFromBlock(
   block: Extract<TranscriptBlock, { kind: "tool-call" }>,

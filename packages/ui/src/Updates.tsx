@@ -12,7 +12,7 @@ import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { selectContents, type CopyResult } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
-import { programThere } from "./background-engine.ts";
+import { ENGINE_PROGRAM } from "./background-engine.ts";
 import { Confirm } from "./bots/Dialog.tsx";
 import { shallowEqual, useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
 import {
@@ -492,7 +492,7 @@ export function EngineUpdate({
             </summary>
             <div className="b-disclosure-body">
               <small>Run this in Terminal on {card.otherWays}.</small>
-              <Code line={`${programThere(state.connection, state.botHomes)} update`} />
+              <Code line={`${ENGINE_PROGRAM} update`} />
             </div>
           </details>
         )}

@@ -14,7 +14,7 @@
   - textbox "Setup code"
   - button "Paste"
   - status
-  - text: "Clawtrate is open on that computer On the other computer: Settings › Computers › This Mac or This PC › Connect a phone or computer, then Copy code. It runs there with no window In a terminal there, run"
-  - code: ~/.local/bin/clawtrate-engine pair
-  - text: and copy the link it prints.
+  - text: "Clawtrate is open on that computer On the other computer: Settings › Computers › This Mac or This PC › Connect a phone or computer, then Copy code. You can sign in to it over SSH No code needed. Clawtrate connects for you."
+  - button "Connect over SSH"
+  - group: Other ways
   - button "Connect" [disabled]

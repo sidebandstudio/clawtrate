@@ -13,6 +13,13 @@ import { RESTART_WAIT_MS } from "@clawtrate/engine-client";
  */
 export const STAYS_MS = 30_000;
 
+/**
+ * How long after one look whether an engine runs there the next one is (`stopped`). While they can't
+ * tell, as for a computer that is off, each wait is twice the one before, up to the longest.
+ */
+export const LOOK_AGAIN_MS = 60_000;
+export const LOOK_LONGEST_MS = 15 * 60_000;
+
 /** The engine isn't back yet. Nothing is offered: its update may still be under way. */
 const NOT_BACK: EngineUpdateState = {
   ...{ phase: "failed", reason: "not-running", asked: true },
@@ -49,8 +56,16 @@ export type UpdateOverSsh = {
   readonly down: string | null;
   /** The engine's connection may have changed. */
   look(): void;
+  /** Someone pressed for a try to reach it: the looks there go on, the next within a minute. */
+  pressed(): void;
   stop(): void;
 };
+
+/**
+ * The looks of one absence of the engine: how many in a row said that none runs, how long the next
+ * wait is, and the wait now running; null during a look, and once SSH asked for a sign-in.
+ */
+type Looks = { stopped: number; next: number; waits: number | null };
 
 export function updateOverSsh(options: {
   /** The version the engine ran. */
@@ -62,6 +77,12 @@ export function updateOverSsh(options: {
   /** The version of the engine this app is connected to now; null while it isn't. */
   running(): string | null;
   /**
+   * Looks over SSH whether its computer says that no engine runs there; false where it can't tell,
+   * and "asks" where SSH asked for a sign-in: no other look goes before a press.
+   * Asked only when the command was cut and the engine is away longer than a restart may take.
+   */
+  stopped(signal: AbortSignal): Promise<boolean | "asks">;
+  /**
    * Runs the command; `signal` ends only this end of it. `begins`: the update itself starts now,
    * and none of it can be under way any more after `limit`.
    */
@@ -70,7 +91,7 @@ export function updateOverSsh(options: {
   /** It has nothing more to say: the engine's own state counts again. */
   left(): void;
 }): UpdateOverSsh {
-  const { from, stopsBots, running, command, changed, left } = options;
+  const { from, stopsBots, running, stopped, command, changed, left } = options;
   const updating: EngineUpdateState = { phase: "updating", ...(stopsBots && { stopsBots }) };
   let state: EngineUpdateState = updating;
   let over = false;
@@ -89,6 +110,8 @@ export function updateOverSsh(options: {
   let limit: Timer;
   let away: Timer;
   let stays: Timer;
+  let looks: Timer;
+  let looking: Looks | null = null;
 
   const show = (next: EngineUpdateState) => {
     if (next === state || (next.phase === state.phase && next.phase !== "failed")) return;
@@ -98,7 +121,7 @@ export function updateOverSsh(options: {
   const stop = () => {
     over = true;
     ending.abort();
-    for (const timer of [limit, away, stays]) clearTimeout(timer);
+    for (const timer of [limit, away, stays, looks]) clearTimeout(timer);
   };
   /** Updated another way since: how this one ended is no longer so. A finished one is said once. */
   const past = () => {
@@ -112,6 +135,24 @@ export function updateOverSsh(options: {
     if (past()) left();
     else changed();
   };
+  /** Neither version is up once two looks in a row say so: one alone may fall into a restart. */
+  const lookThere = async (mine: Looks) => {
+    mine.waits = null;
+    const none = await stopped(ending.signal).catch(() => false);
+    if (over || looking !== mine) return;
+    mine.stopped = none === true ? mine.stopped + 1 : 0;
+    if (mine.stopped === 2) return ended("down");
+    if (none === "asks") return;
+    if (none) mine.next = LOOK_AGAIN_MS;
+    lookAfter(mine.next);
+    if (!none) mine.next = Math.min(mine.next * 2, LOOK_LONGEST_MS);
+  };
+  const lookAfter = (wait: number) => {
+    const mine = looking!;
+    clearTimeout(looks);
+    mine.waits = wait;
+    looks = setTimeout(() => void lookThere(mine), wait);
+  };
   const look = () => {
     const version = running();
     if (version !== null) down = false;
@@ -123,6 +164,8 @@ export function updateOverSsh(options: {
     if (version !== null) {
       clearTimeout(away);
       away = undefined;
+      clearTimeout(looks);
+      looking = null;
     }
     if (version === null || version === from) {
       clearTimeout(stays);
@@ -137,6 +180,8 @@ export function updateOverSsh(options: {
         gone = true;
         look();
       }, RESTART_WAIT_MS);
+      if (gone && said === "cut" && looking === null)
+        void lookThere((looking = { stopped: 0, next: LOOK_AGAIN_MS, waits: null }));
       return show(said === "down" ? DOWN : gone ? NOT_BACK : { phase: "restarting" });
     }
     gone = false;
@@ -187,6 +232,13 @@ export function updateOverSsh(options: {
       return down && (over || state === DOWN) ? from : null;
     },
     look,
+    pressed() {
+      if (over || said !== "cut" || looking === null) return;
+      // One due within a minute stays: pressing again and again never puts it off.
+      if (looking.waits !== null && looking.waits <= LOOK_AGAIN_MS) return;
+      looking = { ...looking, next: LOOK_AGAIN_MS };
+      lookAfter(LOOK_AGAIN_MS);
+    },
     stop,
   };
 }

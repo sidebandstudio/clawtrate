@@ -125,7 +125,9 @@ export function heldWaits(...lengths: number[]) {
   onTestFinished(() => spies.forEach((spy) => spy.mockRestore()));
   return {
     pass(length: number) {
-      for (const { ms, run } of [...held.values()]) if (ms === length) run();
+      for (const [timer, { ms, run }] of [...held])
+        // Once, as a timer does; one that another's run cleared doesn't go.
+        if (ms === length && held.delete(timer)) run();
     },
   };
 }

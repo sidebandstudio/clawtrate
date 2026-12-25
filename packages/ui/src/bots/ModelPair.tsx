@@ -234,6 +234,7 @@ export function ModelPair({
   placeholder,
   choiceOnly = false,
   modelLabelShown = true,
+  held,
   announce,
 }: {
   accounts: AccountsState;
@@ -253,6 +254,8 @@ export function ModelPair({
   choiceOnly?: boolean;
   /** False where a heading above already names Model: the select shows its value alone. */
   modelLabelShown?: boolean;
+  /** Why the bot can't have a model marked `noGoogle` (`Bot.google`); none for most. */
+  held?: string | undefined;
   /** The screen's polite announcer: what a Refresh found is said there once. */
   announce: (text: string) => void;
 }) {
@@ -264,6 +267,7 @@ export function ModelPair({
   const found = list.refresh;
   // A model goes by its name where it has one.
   const shownName = (each: CatalogModel) => each.name || each.id;
+  const isHeld = (each: CatalogModel) => held !== undefined && each.noGoogle === true;
   // What a Refresh found: one line under the row. Nothing before a press, so the menu at rest has
   // no paragraph.
   const said = found && found.status !== "looking" ? refreshLine(found) : null;
@@ -323,6 +327,7 @@ export function ModelPair({
     const listed = menu.picker.find((m) => m.id === result.id);
     if ((listed && !listed.available) || (choiceOnly && result.id === DEFAULT_MODEL))
       return setTypedError("Not available");
+    if (listed && isHeld(listed)) return setTypedError(held ?? "Not available");
     backToSelect();
     stopTyping();
     setTypedId(result.id);
@@ -367,16 +372,16 @@ export function ModelPair({
           choices={[
             ...(menu.pinned ? [{ value: menu.pinned, label: menu.pinned }] : []),
             ...menu.picker.map((each) => {
-              const note = modelNote(each);
+              const note = modelNote(each, held);
               return {
                 value: each.id,
                 label: shownName(each),
-                disabled: !each.available,
+                disabled: !each.available || isHeld(each),
                 ...(note === undefined ? {} : { note }),
               };
             }),
           ]}
-          roomy={menu.picker.some((each) => each.note !== undefined)}
+          roomy={menu.picker.some((each) => each.note !== undefined || isHeld(each))}
           rows={rows}
           onChoose={(next) => {
             stopTyping();
