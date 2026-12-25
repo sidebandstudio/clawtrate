@@ -5,7 +5,7 @@
 /** Where OpenCode says what happens to chats on each model ("Privacy"), and the day it was read. */
 export const FREE_MODEL_TERMS = {
   url: "https://opencode.ai/docs/console/models/",
-  read: "2026-12-24",
+  read: "2026-12-25",
 } as const;
 
 /** Its terms name no use of chats for it: not kept, or kept for a time and not used for training. */

@@ -197,11 +197,11 @@ function MacPicture() {
  * Whether macOS has given each permission, read when the page opens and again each time the window
  * comes back, as it does from System Settings. Null until a read answers, and where none is made.
  * An answer that comes after a newer read, or once the page is gone, is dropped, and none is kept
- * past the Mac it was read on. A read that fails says nothing of either.
+ * past the Mac it was read on. "failed": the last read did, so nothing is known of either.
  */
-export function useMacPermissions(reads: boolean): MacPermissions | null {
+export function useMacPermissions(reads: boolean): MacPermissions | "failed" | null {
   const permissions = useBridge().macPermissions;
-  const [read, setRead] = useState<MacPermissions | null>(null);
+  const [read, setRead] = useState<MacPermissions | "failed" | null>(null);
   useEffect(() => {
     if (!reads || !permissions) return;
     let newest = 0;
@@ -210,7 +210,7 @@ export function useMacPermissions(reads: boolean): MacPermissions | null {
       const asked = ++newest;
       permissions.read().then(
         (answer) => open && asked === newest && setRead(answer),
-        () => open && asked === newest && setRead({}),
+        () => open && asked === newest && setRead("failed"),
       );
     };
     look();
@@ -231,7 +231,8 @@ const PERMISSIONS: [MacPermission, string, string, typeof ScreenIcon][] = [
 
 /**
  * Each permission: a press opens its page in System Settings. They stand there from the start and say
- * On or Off once macOS answers, so nothing under them moves.
+ * On or Off once macOS answers, so nothing under them moves. One the app can't tell is said to be so
+ * to a screen reader.
  */
 function MacPermissionRows({ read }: { read: MacPermissions | null }) {
   const permissions = useBridge().macPermissions!;
@@ -268,7 +269,9 @@ function MacPermissionRows({ read }: { read: MacPermissions | null }) {
               title={title}
               line={line}
               value={
-                given === undefined ? undefined : (
+                given === undefined ? (
+                  read && <span className="visually-hidden">{W.unknown(title)}</span>
+                ) : (
                   <RowState tone={given ? "ok" : "off"}>{given ? W.on : W.off}</RowState>
                 )
               }
@@ -750,10 +753,14 @@ export function ComputerUsePage({
       : listed.some((bot) => availableScreen(connection, bot) !== undefined);
   // macOS's answers are this Mac's: only its owner, on its own engine, sees them.
   const reads = connection.scopes.includes("owner") && !added;
-  const read = useMacPermissions(reads);
+  const told = useMacPermissions(reads);
+  const failed = told === "failed";
+  const read = failed ? {} : told;
   const answered =
     read !== null && (read.recording !== undefined || read.accessibility !== undefined);
   const asking = reads && read === null && bridge.macPermissions !== undefined;
+  // One answer that says nothing is a Mac no bot can use: the rows go. A read that failed keeps them.
+  const rows = answered || asking || failed;
   const offer = answered ? macOffer(read) : null;
   // The setup card belongs to the computer it was opened on: it closes once another is in use.
   const [settingUp, setSettingUp] = useState<string | null>(null);
@@ -769,7 +776,7 @@ export function ComputerUsePage({
               <MacPicture />
               <div className="cu-hero-words">
                 <h4 id="cu-hero-head">{offer ? offer.title : W.head(shown)}</h4>
-                <p data-reads={answered || asking ? "" : undefined}>
+                <p data-reads={rows ? "" : undefined}>
                   {offer ? W.setUpLine : W.lead(shown, mac !== undefined)}
                 </p>
                 {/* The guide stays the same link in both, so the keyboard can land on it. */}
@@ -801,7 +808,7 @@ export function ComputerUsePage({
             </div>
           </section>
         </div>
-        {answered || asking ? (
+        {rows ? (
           <MacPermissionRows read={read} />
         ) : (
           <div className="sp-group">

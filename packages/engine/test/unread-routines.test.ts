@@ -309,6 +309,62 @@ it("#5463: Keep, turning it on again and a change of what or when it runs each t
   }
 });
 
+it("#5649: a chat opened before that time was kept counts from its last change, and nothing of it is left once the routine is gone for good", () => {
+  const e = engine();
+  const { id, chats } = daily(e);
+  const now = T0 + 20 * DAY;
+  e.time.now = now;
+  e.done("task.mark", { taskId: chats[2]!, unread: false });
+  const db = new DatabaseSync(e.path);
+  onTestFinished(() => db.close());
+  const kept = () =>
+    db.prepare("SELECT value FROM meta WHERE key = ?").get(`routine-opened-at:${id}`)?.value;
+  expect(kept()).toBe(String(now));
+  db.prepare("DELETE FROM meta WHERE key = ?").run(`routine-opened-at:${id}`);
+  expect(e.unread(now + 14 * DAY - 1)).toEqual({});
+  expect(e.unread(now + 14 * DAY)).toEqual({ [id]: 13 });
+  e.done("task.mark", { taskId: chats[3]!, unread: false });
+  expect(kept()).toBe(String(now));
+  e.done("checkin.remove", { checkInId: id });
+  e.time.now = now + 30 * DAY;
+  e.done("checkin.purge", { checkInId: id });
+  expect(kept()).toBeUndefined();
+  // Its chats stay, and opening one keeps nothing for a routine that is gone.
+  e.done("task.mark", { taskId: chats[4]!, unread: false });
+  expect(kept()).toBeUndefined();
+});
+
+it("#5649: an approval the person allowed for good, answered by itself in later runs, isn't them opening the chat", () => {
+  const e = engine();
+  const checkInId = e.routine();
+  const action = { kind: "command", command: "git status", exact: true };
+  const options = ["allow_once", "decline"].map((id) => ({ id, label: id }));
+  for (let n = 0; n < 16; n += 1) {
+    e.time.now = T0 + n * DAY;
+    const { events } = e.done("checkin.run", { checkInId });
+    const sent = events.find(({ kind }) => kind === "message.sent")!;
+    const taskId = sent.taskId!;
+    const turnId = e.record.view((state) =>
+      state.turnOfMessage(String(sent.payload.messageId)),
+    )!.id;
+    e.done("turn.begin", { turnId, subscriptionId: "codex", canSteer: false });
+    const requestId = randomUUID();
+    const card = { kind: "approval", prompt: "git status", options, action, status: "open" };
+    const { events: asked } = e.done("turn.request", { turnId, requestId, ...card });
+    const itself = asked.find(({ kind }) => kind === "request.answered")?.payload.answer;
+    if (n > 0) expect(itself).toEqual({ optionId: "allow_once", standing: true });
+    else {
+      const answer = { optionId: "allow_once", always: true };
+      e.done("request.answer", { turnId, requestId, answer });
+    }
+    e.says(turnId, taskId);
+    e.done("turn.end", { turnId, status: "finished" });
+  }
+  // The first was answered by hand. The days count from the second, whatever answered itself since.
+  expect(e.unread(T0 + 15 * DAY - 1)).toEqual({});
+  expect(e.unread(T0 + 15 * DAY)).toEqual({ [checkInId]: 15 });
+});
+
 it("#5463: Keep is refused for a routine that is gone, and nothing of it is left once the routine or its bot is gone for good", () => {
   const e = engine();
   const [one, two] = [e.routine(), e.routine()];

@@ -2263,6 +2263,39 @@ describe("#4082: connect any computer over SSH again from its own page", () => {
     expect(runtime.client.state.botHomeId).toBe(miniId);
   });
 
+  it("#5651: a first Add whose check ended is made again on that computer, by the name ssh knows, with the one in use left alone", async () => {
+    const { box, mini, fakes } = await twoBoxes();
+    const transport = routed({ box: fakes.box, "mini.local": fakes.mini });
+    const runtime = await app(await thisMac(), transport, keptFiles());
+    await addMachine(runtime, "box");
+    const ran = fakes.box.calls.length;
+    const link = "https://login.tailscale.com/a/made-up-mini";
+    fakes.mini.say.check = { link, answered: Promise.resolve("expired"), at: "true" };
+    runtime.add("mini.local");
+    expect((await ended(runtime, "mini.local")).status).toBe("stopped");
+    const check = runtime.client.state.connection.machine?.check;
+    expect(check).toMatchObject({ state: "ended", name: "mini", target: "mini.local" });
+    expect(check).not.toHaveProperty("id");
+
+    // While another change runs, it starts nothing.
+    const name = check!.target!;
+    const gone = Promise.withResolvers<void>();
+    void runtime.setup.run(undefined, () => gone.promise, true);
+    const before = fakes.mini.calls.length;
+    expect(await press(runtime, { type: "machineAdd", name })).toEqual({ state: "busy" });
+    expect(fakes.mini.calls.length).toBe(before);
+    gone.resolve();
+    await until(runtime.client.store, (state) => state.connection.machine?.setup === undefined);
+
+    delete fakes.mini.say.check;
+    expect(await press(runtime, { type: "machineAdd", name })).toEqual({ state: "started" });
+    await until(runtime.client.store, () => listed(runtime)["mini.local"]?.current);
+    expect(runtime.client.state.connection.machine?.check).toBeUndefined();
+    expect(await mini.devices()).toHaveLength(1);
+    expect(await box.devices()).toHaveLength(1);
+    expect(fakes.box.calls.length).toBe(ran);
+  });
+
   it("#4082: Retry on a computer not in use says it connects, with its own check, until that try ends", async () => {
     const local = await thisMac();
     const { fakes, transport } = await twoBoxes();

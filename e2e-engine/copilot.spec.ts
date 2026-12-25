@@ -73,7 +73,7 @@ async function makeBot(
   await expect(page.getByTestId("composer-input")).toBeVisible();
 }
 
-const LEAD = "Your bots run on an agent you already have, on your own plan.";
+const LEAD = "Your bots run on an agent on your computer, with your own plan or free models.";
 const NOT_YET = "Not on this Mac.";
 const SLASH = "Copilot bots don't take slash commands. Start your message with a word.";
 

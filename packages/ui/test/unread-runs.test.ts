@@ -19,10 +19,16 @@ type Instance = { props: Record<string, unknown>; findAllByType(type: string): I
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
-  create(element: unknown): { root: Instance; toJSON(): unknown; update(element: unknown): void };
+  create(
+    element: unknown,
+    options: { createNodeMock(element: { type: string }): unknown },
+  ): { root: Instance; toJSON(): unknown; update(element: unknown): void };
   act(work: () => Promise<void> | void): Promise<void>;
 };
-vi.stubGlobal("document", { activeElement: undefined });
+/** What has the focus, here a name: the line's own buttons are "in the line". */
+const page: { activeElement: unknown; body: unknown } = { activeElement: undefined, body: "body" };
+vi.stubGlobal("document", page);
+const node = { contains: (each: unknown) => each === "in the line" };
 
 const connection = {
   ...{ ...initialState.connection, status: "connected", engine: true, canOperate: true },
@@ -40,13 +46,15 @@ async function shown(
     admin?: boolean;
     named?: boolean;
     fails?: boolean;
+    setEnabled?: () => Promise<boolean>;
+    onLeft?: () => void;
   } = {},
   kept: RoutineKeep = { status: "kept" },
 ) {
   const on = given.on ?? connection;
   const sent: BridgeCommand[] = [];
   const told: RailNotice[] = [];
-  const setEnabled = vi.fn(async () => true);
+  const setEnabled = vi.fn(given.setEnabled ?? (async () => true));
   const onEdit = vi.fn();
   let runs = 1204;
   let unread!: UnreadRuns;
@@ -64,13 +72,17 @@ async function shown(
     unread = useUnreadRuns(on, given.admin !== false, 3, (notice) => void told.push(notice));
     const actions = { pending: {}, setEnabled };
     return createElement(UnreadRunsLine, {
-      ...{ routine, unread, actions, onEdit, named: given.named === true, onLeft: () => {} },
+      ...{ routine, unread, actions, onEdit, named: given.named === true },
+      onLeft: given.onLeft ?? (() => {}),
     });
   }
   const element = (routine: Routine) =>
     createElement(BridgeProvider, { bridge, children: createElement(View, { routine }) });
   let tree!: ReturnType<typeof create>;
-  await act(async () => void (tree = create(element(given.routine ?? TIDES))));
+  await act(
+    async () =>
+      void (tree = create(element(given.routine ?? TIDES), { createNodeMock: () => node })),
+  );
   const buttons = () => tree.root.findAllByType("button");
   return {
     ...{ sent, told, setEnabled, onEdit },
@@ -145,4 +157,25 @@ it("#5463: a Keep the engine didn't take says so, and the line is back", async (
   await view.press(2);
   expect(view.told).toEqual([{ tone: "danger", text: "Couldn't keep “Tide check”: Not now." }]);
   expect(view.text()).toContain(LINE);
+});
+
+it("#5649: a Pause the engine takes late hands the focus on only while it is in the line or went with it", async () => {
+  for (const [then, handsOn] of [
+    ["in the line", true],
+    ["body", true],
+    [null, true],
+    ["another field", false],
+  ] as const) {
+    let taken!: (saved: boolean) => void;
+    const onLeft = vi.fn();
+    const setEnabled = () => new Promise<boolean>((resolve) => (taken = resolve));
+    const view = await shown({ onLeft, setEnabled });
+    page.activeElement = "in the line";
+    await view.press(0);
+    expect(onLeft).not.toHaveBeenCalled();
+    page.activeElement = then;
+    await act(async () => taken(true));
+    expect(onLeft, String(then)).toHaveBeenCalledTimes(handsOn ? 1 : 0);
+  }
+  page.activeElement = undefined;
 });

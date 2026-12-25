@@ -3,6 +3,7 @@
 // a chat that is unread for them: no row means read. News in a chat makes it unread only for the
 // person whose chat it is, and what someone does there reads it only for them.
 import type { DatabaseSync } from "node:sqlite";
+import { openedByTheirs } from "../checkins/unread.ts";
 import type { Payload } from "../types.ts";
 
 /**
@@ -51,9 +52,18 @@ function set(
     db.prepare("DELETE FROM unread_chats WHERE person_id = ? AND task_id = ?").run(person, taskId);
 }
 
-/** The chat is read for who did something there (`speaker`), and for nobody the engine doesn't know. */
-export function markRead(db: DatabaseSync, taskId: string, speaker: unknown): void {
+/**
+ * The chat is read for who did something there (`speaker`), and for nobody the engine doesn't know.
+ * `at` is when, null where they weren't there themselves.
+ */
+export function markRead(
+  db: DatabaseSync,
+  taskId: string,
+  speaker: unknown,
+  at: number | null,
+): void {
   const person = marksOf(hasTeam(db), speaker);
+  if (at !== null && person === personOf(db, taskId)) openedByTheirs(db, taskId, at);
   if (person === null) db.prepare("UPDATE tasks SET unread = 0 WHERE id = ?").run(taskId);
   else if (person !== undefined) set(db, taskId, person, false, null);
 }
@@ -62,15 +72,19 @@ export function markRead(db: DatabaseSync, taskId: string, speaker: unknown): vo
 export const markNews = (db: DatabaseSync, taskId: string): void =>
   set(db, taskId, personOf(db, taskId), true, null);
 
-/** A `task.marked` event: the chat as its person marked it, or the engine did for them. */
+/** A `task.marked` event: the chat as its person marked it at `at`, or the engine did for them. */
 export function markAs(
   db: DatabaseSync,
   taskId: string,
-  { unread, speaker }: Payload,
-  markedAt: number | null,
+  { unread, byPerson, speaker }: Payload,
+  at: number,
 ): void {
   const person = marksOf(hasTeam(db), speaker);
-  if (person !== undefined) set(db, taskId, person, unread === true, markedAt);
+  if (person === undefined) return;
+  // The engine's own is for news nobody saw.
+  const news = unread === true && byPerson !== true;
+  set(db, taskId, person, unread === true, unread === true && !news ? at : null);
+  if (!news && person === personOf(db, taskId)) openedByTheirs(db, taskId, at);
 }
 
 /** Of someone removed: what is unread in their chats is so for the original owner, and no row stays. */
