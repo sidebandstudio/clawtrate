@@ -61,7 +61,7 @@ export const COPILOT: AcpAgent = {
     "full-access": { args: ["--allow-all"], env: {} },
   },
   // None of its own commands is run from a message yet; each one named here would be.
-  commandsInText: [],
+  ownCommands: { only: [] },
   // "Always allow" answers later asks too, past what the person answered: only the one-time
   // choices are offered.
   permissionKinds: ["allow_once", "reject_once"],

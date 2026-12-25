@@ -1,0 +1,136 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:35 PM
+    - group "You":
+      - paragraph: Make me a bot that plans my week
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - 'region "New bot: Maple"':
+      - 'heading "New bot: Maple" [level=3]'
+      - paragraph: Plans my week every Sunday evening and tells me what to move when a day is too full.
+      - button "Set it up"
+    - group "Otto":
+      - paragraph: Here is one to start from. Change what you like.
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- dialog "New bot":
+  - banner:
+    - heading "New bot" [level=2]
+    - button "Close"
+  - img "Maple's picture"
+  - text: Name
+  - textbox "Name": Maple
+  - text: What is it for?
+  - 'button "Choose a job: Write my own"': Write my own
+  - textbox "What is it for?":
+    - /placeholder: "For example: keeps my reading list and tells me what to read next"
+    - text: Plans my week every Sunday evening and tells me what to move when a day is too full.
+  - group:
+    - paragraph: Creature
+    - radiogroup "Creature":
+      - radio "Clawlings" [checked]
+      - radio "Shellfolk"
+      - radio "Lanterns"
+    - paragraph: Body
+    - radiogroup "Body":
+      - radio "Dome" [checked]
+      - radio "Tall"
+      - radio "Wide"
+      - radio "Round"
+    - paragraph: Eyes
+    - radiogroup "Eyes":
+      - radio "Two eyes" [checked]
+      - radio "Splayed eyes"
+      - radio "Short stalks"
+      - radio "One eye"
+    - paragraph: Claws
+    - radiogroup "Claws":
+      - radio "Even claws" [checked]
+      - radio "Fiddler claw"
+      - radio "Big claws"
+    - paragraph: Colour
+    - radiogroup "Colour":
+      - radio "Green"
+      - radio "Blue" [checked]
+      - radio "Orchid"
+      - radio "Violet"
+      - radio "Yellow"
+      - radio "Pink"
+      - radio "Sky"
+      - radio "Lime"
+      - radio "Black"
+      - radio "White"
+      - radio "Grey"
+      - radio "Teal"
+      - radio "Navy"
+      - radio "Magenta"
+    - button "Use your own picture"
+  - contentinfo:
+    - button "Next"
+  - status
+- status

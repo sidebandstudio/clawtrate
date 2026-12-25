@@ -60,6 +60,7 @@ export const KIRO: AcpAgent = {
   kind: "kiro",
   name: "Kiro",
   program: "kiro-cli",
+  ownCommands: "words",
   // Its V3 engine whatever the person's `acp.agentEngine` says; a Kiro older than 2.36, which has
   // no such flag, does not start.
   args: ["acp", "--agent-engine=v3"],

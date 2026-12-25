@@ -279,9 +279,9 @@ export type ConnectionState = {
   bundledEngine?: true;
   /**
    * On the engine, the computer its bots run on, as the app says it: "this Mac" or "this PC" to
-   * the engine's owner, the computer's name to a paired app, "this computer" when not told. The
-   * desktop app on this Mac's background engine is paired, and says "this Mac" too, or the
-   * person's own name for it.
+   * the engine's owner there, the computer's name to a paired app or to an owner's on another
+   * device (the iPhone), "this computer" when not told. The desktop app on this Mac's background
+   * engine is paired, and says "this Mac" too, or the person's own name for it.
    */
   computer?: string;
   /** The desktop app on its engine: the other computer it remembers, when there is one. */
@@ -1983,6 +1983,19 @@ export type EngineLine =
       revision: number | null;
       team: ProposedBotTeam;
       receipt: BotTeamReceipt | null;
+    }
+  /**
+   * `bot-proposed`: the task's bot suggested a new bot, its `name` and the whole of its `job`. No bot
+   * was made; a person makes it in New bot, opened from its card. `receipt`: the bot that Create
+   * made, kept by the engine in the same write; null until then.
+   */
+  | {
+      kind: "bot-proposed";
+      botId: string;
+      proposalId: string;
+      name: string;
+      job: string;
+      receipt: { botId: string; name: string } | null;
     }
   /**
    * `runs-on-changed`: the task's bot moved the bot `botId` (named `bot` then) from `from` to `to`

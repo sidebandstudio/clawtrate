@@ -1256,6 +1256,55 @@ export async function serveBehindEngine() {
   }
 }
 
+/**
+ * An engine of a check's own whose computer has Codex signed in and Claude Code signed out.
+ * `signOut` signs Codex out too, and has the engine look at both programs again.
+ */
+export async function serveSignedOutEngine() {
+  const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-signed-out-"));
+  const credential = randomBytes(32).toString("base64url");
+  let codexIn = true;
+  const codex = new LookedAgent({ turns: [] });
+  Object.assign(codex, {
+    look: async (): Promise<AgentLook> =>
+      codexIn
+        ? { found: true, signedIn: true, models: ENGINE_MODELS }
+        : { found: true, signedIn: false },
+  });
+  const claude = new ScriptedAgent({ turns: [] });
+  Object.assign(claude, {
+    look: async (): Promise<AgentLook> => ({ found: true, signedIn: false }),
+  });
+  try {
+    const engine = await startEngine({
+      home: join(home, "engine"),
+      ownerSecret: credential,
+      agents: new Map<string, AgentAdapter>([
+        ["codex", codex],
+        ["claude", claude],
+      ]),
+      env: {},
+      computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
+    });
+    const url = `ws://127.0.0.1:${engine.port}/ws`;
+    return {
+      url,
+      credential,
+      signOut: async () => {
+        codexIn = false;
+        await asOwner(url, credential, (client) => client.call("agents.look", { fresh: true }));
+      },
+      close: async () => {
+        await engine.close();
+        rmSync(home, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    rmSync(home, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 /** The page and code of Kiro's sign-in on `serveKiroEngine`, made up. */
 export const KIRO_SIGN_IN = { url: "https://device.example.test/kiro", code: "KIRO-2468" };
 
@@ -1264,13 +1313,14 @@ export const KIRO_SIGN_IN = { url: "https://device.example.test/kiro", code: "KI
  * signs in by a code alone, once the person has said which kind of account, as its adapter does;
  * nothing is run or fetched. `signIn` ends the sign-in under way as Kiro's program does once the
  * person is done on its page, and Kiro is signed in from then. `asked` holds the account each
- * sign-in was started with.
+ * sign-in was started with, and `stopped` each stopped one's.
  */
 export async function serveKiroEngine() {
   const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-kiro-"));
   const credential = randomBytes(32).toString("base64url");
   let signedIn = false;
   const asked: unknown[] = [];
+  const stopped: unknown[] = [];
   const underWay: (() => void)[] = [];
   const kiro: AgentAdapter = {
     kind: "kiro",
@@ -1291,7 +1341,10 @@ export async function serveKiroEngine() {
           ...KIRO_SIGN_IN,
           ended,
           exited: ended.then(() => {}),
-          stop: async () => resolve("failed"),
+          stop: async () => {
+            stopped.push(account);
+            resolve("failed");
+          },
         },
       };
     },
@@ -1320,6 +1373,7 @@ export async function serveKiroEngine() {
       url: `ws://127.0.0.1:${engine.port}/ws`,
       credential,
       asked,
+      stopped,
       signIn: () => {
         signedIn = true;
         for (const end of underWay.splice(0)) end();

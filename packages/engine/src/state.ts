@@ -14,7 +14,7 @@ import { RUN_SETTING_PROJECTORS } from "./bots/run-settings.ts";
 import { SETTING_CHANGE_PROJECTORS, settingChangeView } from "./setting-changes.ts";
 import { askedUpdateView } from "./asked-update.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
-import { BOT_PROJECTORS, botView } from "./bots/record.ts";
+import { BOT_PROJECTORS, botView, saidWithoutOf } from "./bots/record.ts";
 import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
 import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
 import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
@@ -402,6 +402,8 @@ const SQL_HELD_FILE = `SELECT files.* FROM files
              JOIN messages ON messages.id = files.message_id AND messages.task_id = files.task_id
            WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`;
 const SQL_SENT_BY_CLIENT = "SELECT by_client FROM messages WHERE id = ?";
+const SQL_BEGAN_WITH = `SELECT check_in_id FROM messages
+           WHERE task_id = ? AND role = 'person' ORDER BY ordinal LIMIT 1`;
 /** `unknownSince` of a message, but for one brought over, which reads as the owner's. */
 const UNKNOWN_WORDS = `(messages.source IS NULL
              AND ${unknownSince("messages.person_id", "messages.created_at")})`;
@@ -639,6 +641,14 @@ export function stateView(
     sentByClient(id) {
       return stmt(db, SQL_SENT_BY_CLIENT).get(id)?.by_client === 1;
     },
+    begunByPerson(taskId) {
+      const row = stmt(db, SQL_TASK_BY_ID).get(taskId);
+      if (row === undefined) return false;
+      const { isMain, startedBy } = toTask(row);
+      const routine = stmt(db, SQL_BEGAN_WITH).get(taskId)?.check_in_id != null;
+      return isMain || (startedBy === null && !routine);
+    },
+    saidWithout: (botId) => readMeta(db, saidWithoutOf(botId)),
     speakerOf(id) {
       return speakerFrom(stmt(db, SQL_SPEAKER).get(id));
     },

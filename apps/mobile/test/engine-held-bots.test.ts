@@ -446,6 +446,21 @@ describe("Home on the engine", () => {
     expect(scrollOffset).toHaveBeenLastCalledWith(expect.any(Function));
   });
 
+  it("#5746: the wave stops following a list Edit order took away, and follows the list that comes back", async () => {
+    const drawn = await home();
+    expect(scrollOffset).toHaveBeenLastCalledWith(expect.any(Function));
+    await act(async () => one(drawn, "home-sort").props.onPress({ nativeEvent: {} }));
+    const sheet = native.sheets.at(-1)!;
+    await act(async () => sheet.choose(sheet.options.options.indexOf("Edit order")));
+    expect(has(drawn, "home")).toBe(false);
+    // On a device, following the list that went asks it for its scroll view, and the app stops.
+    await act(async () => native.motion.forEach((change) => change(true)));
+    await act(async () => native.motion.forEach((change) => change(false)));
+    expect(scrollOffset).toHaveBeenLastCalledWith(null);
+    await act(async () => one(drawn, "order-done").props.onPress({ nativeEvent: {} }));
+    expect(scrollOffset).toHaveBeenLastCalledWith(expect.any(Function));
+  });
+
   it("F-553: the open task has a rounded selection with neither adjacent divider", async () => {
     const drawn = await home([], undefined, false, true);
     const selected = one(drawn, `recent-${drawn.chat.key}`);

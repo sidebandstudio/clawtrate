@@ -205,6 +205,32 @@ function refused(detail: string | null): TaskRecord {
   return { ...held, items: [item] };
 }
 
+const NOTE = "note://harbour/tides/2026/november/week-46/the-evening-tides-at-the-gate.md";
+
+/** Otto's turn with calls of connected services' tools: done, failed, and one a program names whole. */
+function services(): TaskRecord {
+  const held = record(true);
+  const call = (ordinal: number, title: string, service: WorkItem["service"], more = {}) => ({
+    ...held.items[0]!,
+    ...{ id: `call-${ordinal}`, kind: "tool_call", title, detail: null, ordinal, service },
+    ...more,
+  });
+  const items = [
+    call(1, "ListMcpResourcesTool", { name: "shelf" }),
+    call(2, "ReadMcpResourceTool", { name: "shelf", address: NOTE }),
+    call(3, "mcp__shelf__get_note", { name: "shelf", tool: "get_note" }),
+    call(
+      4,
+      "mcp__shelf__save_note",
+      { name: "shelf", tool: "save_note" },
+      { status: "failed", detail: "The shelf is read only." },
+    ),
+    call(5, "shelf_get_note", { tool: "shelf_get_note" }),
+  ] as WorkItem[];
+  const [asked, replied] = held.messages;
+  return { ...held, items, messages: [asked!, { ...replied!, callsBefore: 5, ordinal: 6 }] };
+}
+
 const transcript = (page: Page) => page.getByTestId("transcript");
 
 /** The command's card, opened in its run's block, on Readable. */
@@ -308,6 +334,30 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await picture(card, `approval-engine-details-${theme}-${size.name}.png`);
       });
     }
+
+    test("#5725: a connected service's calls say what the bot used, in plain words, and open to the tool's own name", async ({
+      page,
+    }) => {
+      await onTurn(page, services());
+      await openRunActions(page);
+      const rows = transcript(page).locator("details.card.action > summary");
+      await expect(rows).toHaveCount(5);
+      const says = await rows.evaluateAll((all) =>
+        all.map((row) => row.getAttribute("aria-label")),
+      );
+      expect(says).toEqual([
+        "Listed what shelf offers, done",
+        "Read from shelf: note://harbour/tid…es-at-the-gate.md, done",
+        "Used shelf: get note, done",
+        "Couldn't use shelf: save note, The shelf is read only., failed",
+        "Used shelf get note, done",
+      ]);
+      await picture(transcript(page), `service-rows-dark-${size.name}.png`);
+      await rows.first().click();
+      const card = transcript(page).locator("details.card.action").first();
+      await card.getByRole("tab", { name: "Raw" }).click();
+      await expect(card).toContainText("ListMcpResourcesTool");
+    });
 
     test("#3617: a command someone else has to allow offers no Allow and says who can", async ({
       page,

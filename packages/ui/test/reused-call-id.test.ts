@@ -1,5 +1,6 @@
 // Two runs whose calls share an id, as a provider that numbers its calls afresh in each run gives
-// them (#1322): each history row's card reads its own run's call. Every name is invented.
+// them (#1322): each history row's card reads its own run's call, and so does its opened Raw. Every
+// name is invented.
 
 import {
   emptyActivity,
@@ -24,10 +25,21 @@ vi.mock("../src/preferences.ts", async (original) => ({
   useShowThinking: () => [false, () => {}],
 }));
 
-// What a card keeps open lives in the device's store, which a markup render has none of: closed.
+// What a card keeps open lives in the device's store, which a markup render has none of: closed,
+// unless the test opens each card on its Raw view.
+const opened = vi.hoisted(() => ({ raw: false }));
 vi.mock("../src/actions/view-state.ts", async (original) => ({
   ...(await original<Record<string, unknown>>()),
-  useView: (_task: string, _key: string, initial: unknown) => [initial, () => {}],
+  useView: (_task: string, key: string, initial: unknown) => [
+    !opened.raw
+      ? initial
+      : key.startsWith("call:")
+        ? true
+        : key.startsWith("view:")
+          ? "raw"
+          : initial,
+    () => {},
+  ],
 }));
 
 vi.mock("../src/bridge.tsx", async (original) => ({
@@ -39,7 +51,7 @@ vi.mock("../src/bridge.tsx", async (original) => ({
 
 const KEY = "agent:otto:board";
 
-const step = (name: string, path: string): Step => ({
+const step = (name: string, path: string, runId: string): Step => ({
   id: "tool:call_1",
   kind: "tool",
   title: name,
@@ -59,7 +71,7 @@ const step = (name: string, path: string): Step => ({
   replaceable: false,
   correction: 0,
   continuation: null,
-  raw: null,
+  raw: { source: "history", runId, call: { arguments: { path: `${runId}-raw.md` } }, result: "ok" },
   rawSize: null,
 });
 
@@ -106,12 +118,12 @@ const transcript: Transcript = {
     {
       ...newRun("r1", { state: "completed", origin: "gateway", bound: true }, 1),
       anchorItemId: "u1",
-      steps: [step("run_checks", "checks.md")],
+      steps: [step("run_checks", "checks.md", "r1")],
     },
     {
       ...newRun("r2", { state: "completed", origin: "gateway", bound: true }, 3),
       anchorItemId: "u2",
-      steps: [step("show_board", "board.md")],
+      steps: [step("show_board", "board.md", "r2")],
     },
   ],
 };
@@ -142,4 +154,27 @@ function draw(itemId: string): string {
 it("#1322: two runs that reuse a call id each draw their own run's call", () => {
   expect(draw("a1")).toContain('title="Call to run checks · checks.md"');
   expect(draw("a2")).toContain('title="Call to show board · board.md"');
+});
+
+it("#1322: each card's Raw shows its own run's call, when two runs reuse a call id", () => {
+  opened.raw = true;
+  // Each card's Raw: its run's arguments as received, and its run's id.
+  const raw = (run: string) => [
+    `&quot;${run}-raw.md&quot;`,
+    `<dt>Run</dt><dd><span class="mono">${run}</span>`,
+  ];
+  try {
+    const older = draw("a1");
+    const newer = draw("a2");
+    for (const part of raw("r1")) {
+      expect(older).toContain(part);
+      expect(newer).not.toContain(part);
+    }
+    for (const part of raw("r2")) {
+      expect(newer).toContain(part);
+      expect(older).not.toContain(part);
+    }
+  } finally {
+    opened.raw = false;
+  }
 });

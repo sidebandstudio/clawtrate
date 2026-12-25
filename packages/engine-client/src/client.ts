@@ -950,7 +950,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           const { join: _waited, ...was } = state.connection;
           return {
             ...state,
-            connection: welcomed(was, frame, clock.now(), fileLimits, shown),
+            connection: welcomed(was, frame, clock.now(), fileLimits, shown, here === false),
             transcripts,
           };
         });
@@ -1770,7 +1770,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       shown = (name) => nameBeside(name, names);
       const was = store.get().connection.computer;
       if (said === null || !was) return;
-      const computer = computerOf(said, shown);
+      const computer = computerOf(said, shown, here === false);
       if (computer === was) return;
       update((state) => ({
         ...state,

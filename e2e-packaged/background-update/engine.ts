@@ -181,6 +181,8 @@ export async function makeChat(session: Session, ms = 120_000): Promise<Chat> {
     name: BOT_NAME,
     job: "Helps.",
     agent: "codex",
+    // The stand-in agent can't ask before changes.
+    permissions: "full",
   });
   await session.until("the bot to be ready", ms, () =>
     (session.shell()?.bots as Frame[] | undefined)?.some(

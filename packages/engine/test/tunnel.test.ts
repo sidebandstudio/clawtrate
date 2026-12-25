@@ -3,6 +3,7 @@
 import {
   existsSync,
   lstatSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   statSync,
@@ -25,6 +26,7 @@ import {
   TUNNEL_COMMAND_MS,
   TUNNEL_HOST_FRESH_MS,
   TUNNEL_LOOK_AGAIN_MS,
+  TUNNEL_OFF_LOOK_MS,
   TUNNEL_RECORD,
   type ShellTunnel,
   type TunnelRun,
@@ -179,7 +181,13 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 /** A record in the engine's home, as an earlier engine or something else left it. */
 const leave = (
   home: string,
-  ...added: { httpsPort: number; target: string; confirmed: boolean; writtenAt?: number }[]
+  ...added: {
+    httpsPort: number;
+    target: string;
+    confirmed: boolean;
+    writtenAt?: number;
+    off?: true;
+  }[]
 ) =>
   writeFileSync(
     join(home, TUNNEL_RECORD),
@@ -741,6 +749,359 @@ describe("only what is certainly the engine's own", () => {
     clock.advance(60_000);
     expect(await call("tunnel.on")).toEqual({ result: "on", host: NAME });
     expect(tunnel.shell()).toMatchObject({ on: true, ours: true });
+    expect(await call("tunnel.off")).toEqual({ result: "off", removed: true });
+  });
+});
+
+describe("#2112: Turn off while the add may still show", () => {
+  const AT_443 = ["serve", "--bg", "--https=443", TARGET];
+  const OFF_443 = ["serve", "--https=443", "--set-path=/", "off"];
+
+  /** A tunnel whose add was cut at its time, so Tailscale may still finish it. */
+  async function cutAdd(state: Stand, home?: string) {
+    state.answer = (args) => (args[1] === "--bg" ? new Promise<TunnelRun>(() => {}) : undefined);
+    const made = tunnelWith(state, home);
+    const pressed = made.call("tunnel.on");
+    await vi.waitFor(() => expect(state.changes()).toHaveLength(1));
+    made.clock.advance(TUNNEL_COMMAND_MS);
+    expect(await pressed).toEqual({ result: "failed", reason: "failed" });
+    state.answer = undefined;
+    return made;
+  }
+  /** Tailscale finishes the add. */
+  const shows = (state: Stand) => {
+    state.tcp["443"] = { HTTPS: true };
+    state.web[`${NAME}:443`] = { Handlers: { "/": { Proxy: TARGET } } };
+  };
+  /** The engine's own looks, `times` of them. */
+  const followed = async (clock: ReturnType<typeof manualClock>, times = 1) => {
+    for (let each = 0; each < times; each++) {
+      clock.advance(TUNNEL_OFF_LOOK_MS);
+      await settle();
+    }
+  };
+
+  it("#2112: is pending, never off, and the add is removed by the engine's own look once it shows", async () => {
+    const state = stand();
+    const { call, clock, tunnel, recorded } = await cutAdd(state);
+    expect(await call("tunnel.off")).toEqual({ result: "failed", reason: "pending" });
+    expect(tunnel.shell()).toMatchObject({ available: true, on: false, offPending: true });
+    expect(recorded()).toMatchObject([{ httpsPort: 443, confirmed: false, off: true }]);
+    expect(state.changes()).toEqual([AT_443]);
+    // Nothing yet: the engine keeps looking.
+    await followed(clock, 2);
+    expect(state.changes()).toEqual([AT_443]);
+    shows(state);
+    await followed(clock);
+    expect(state.changes()).toEqual([AT_443, OFF_443]);
+    expect(state.web).toEqual({});
+    expect(recorded()).toEqual([]);
+    expect(tunnel.shell()).toMatchObject({ available: true, on: false });
+    expect(tunnel.shell()).not.toHaveProperty("offPending");
+    expect(tunnel.host()).toBeUndefined();
+    // Nothing more is looked at once it is settled.
+    const calls = state.calls.length;
+    await followed(clock, 3);
+    expect(state.calls).toHaveLength(calls);
+  });
+
+  it("#2112: is pending until the add's wait is over, then off, with nothing changed", async () => {
+    const state = stand();
+    const { call, clock, tunnel, recorded } = await cutAdd(state);
+    expect(await call("tunnel.off")).toEqual({ result: "failed", reason: "pending" });
+    // Pressed again, it is the same.
+    expect(await call("tunnel.off")).toEqual({ result: "failed", reason: "pending" });
+    // The add was written at 0, and cut at its command's time.
+    await followed(clock, (TUNNEL_ADD_WAIT_MS - TUNNEL_COMMAND_MS) / TUNNEL_OFF_LOOK_MS - 1);
+    expect(tunnel.shell()).toMatchObject({ on: false, offPending: true });
+    const calls = state.calls.length;
+    const shown = vi.fn();
+    tunnel.subscribe(shown);
+    // Its wait is over: nothing more is looked at, and the shell is told it is no longer pending.
+    await followed(clock, 4);
+    expect(state.calls).toHaveLength(calls);
+    expect(shown).toHaveBeenCalledTimes(1);
+    expect(tunnel.shell()).not.toHaveProperty("offPending");
+    // The next look forgets the add.
+    await call("tunnel.look");
+    expect(recorded()).toEqual([]);
+    expect(state.changes()).toEqual([AT_443]);
+    expect(await call("tunnel.off")).toEqual({ result: "off", removed: false, entry: "none" });
+  });
+
+  it.each(["taken away", "pointed elsewhere"])(
+    "#2112: never calls its own entry someone else's while Turn off finds it %s by hand",
+    async (how) => {
+      const state = stand();
+      const { call, tunnel } = tunnelWith(state);
+      expect(await call("tunnel.on")).toMatchObject({ result: "on" });
+      const told: ShellTunnel[] = [];
+      tunnel.subscribe(() => told.push(tunnel.shell()));
+      delete state.web[`${NAME}:443`];
+      delete state.tcp["443"];
+      if (how === "pointed elsewhere") Object.assign(state, other(443));
+      expect(await call("tunnel.off")).toMatchObject({ result: "off", removed: false });
+      expect(told.at(-1)).toMatchObject({ on: false });
+      expect(told.filter((each) => "ours" in each && each.ours === false)).toEqual([]);
+    },
+  );
+
+  it("#2112: tells that it is no longer pending whichever moment of the last look its wait ends in", async () => {
+    // Every reading of the clock in that look takes a millisecond, and the wait ends at each in turn.
+    for (let left = 2; left <= 12; left++) {
+      const { call, clock, tunnel } = await cutAdd(stand());
+      expect(await call("tunnel.off")).toEqual({ result: "failed", reason: "pending" });
+      let told = tunnel.shell();
+      tunnel.subscribe(() => (told = tunnel.shell()));
+      expect(told).toMatchObject({ offPending: true });
+      const { now } = clock;
+      clock.jump(TUNNEL_ADD_WAIT_MS - left - now());
+      clock.now = () => {
+        clock.jump(1);
+        return now();
+      };
+      clock.advance(0);
+      await settle();
+      clock.now = now;
+      await followed(clock);
+      expect(told, `with ${left} ms left`).not.toHaveProperty("offPending");
+    }
+  });
+
+  it.each([
+    ["another target", { "/": { Proxy: "http://127.0.0.1:9" } }],
+    ["more than its root", { "/": { Proxy: TARGET }, "/api": { Proxy: TARGET } }],
+  ] as const)("#2112: leaves an entry at its port with %s alone", async (_what, handlers) => {
+    const state = stand();
+    const { call, clock, recorded } = await cutAdd(state);
+    expect(await call("tunnel.off")).toEqual({ result: "failed", reason: "pending" });
+    state.tcp["443"] = { HTTPS: true };
+    state.web[`${NAME}:443`] = { Handlers: { ...handlers } };
+    state.foreign.add(443);
+    await followed(clock, TUNNEL_ADD_WAIT_MS / TUNNEL_OFF_LOOK_MS);
+    await call("tunnel.look");
+    expect(state.changes()).toEqual([AT_443]);
+    expect(state.web[`${NAME}:443`]).toEqual({ Handlers: handlers });
+    expect(recorded()).toEqual([]);
+  });
+
+  it("#2112: Turn on after it wins: the add that shows then stays on", async () => {
+    const state = stand();
+    const { call, clock, tunnel, recorded } = await cutAdd(state);
+    expect(await call("tunnel.off")).toEqual({ result: "failed", reason: "pending" });
+    expect(await call("tunnel.on")).toEqual({ result: "failed", reason: "pending" });
+    expect(recorded()).toEqual([expect.not.objectContaining({ off: true })]);
+    expect(tunnel.shell()).not.toHaveProperty("offPending");
+    shows(state);
+    await followed(clock, 3);
+    expect(state.changes()).toEqual([AT_443]);
+    expect(await call("tunnel.on")).toEqual({ result: "on", host: NAME });
+    expect(tunnel.shell()).toMatchObject({ on: true, ours: true });
+  });
+
+  it("#2112: is kept across a close, and the engine started next removes the add once it shows", async () => {
+    const state = stand();
+    const home = tempDir("tunnel-");
+    const first = await cutAdd(state, home);
+    expect(await first.call("tunnel.off")).toEqual({ result: "failed", reason: "pending" });
+    first.tunnel.close();
+    shows(state);
+    const next = tunnelWith(state, home);
+    expect(next.recorded()).toMatchObject([{ off: true }]);
+    expect(next.tunnel.shell()).toMatchObject({ on: false, offPending: true });
+    await followed(next.clock);
+    expect(state.changes()).toEqual([AT_443, OFF_443]);
+    expect(next.recorded()).toEqual([]);
+  });
+
+  /** Turned off while its add may still show, then closed, and the engine started next on the same
+   * home `down` ms later, its clock going on from where the first one stopped. */
+  async function restarted(state: Stand, down: number, beforeClose = () => {}) {
+    const home = tempDir("tunnel-");
+    const first = await cutAdd(state, home);
+    expect(await first.call("tunnel.off")).toEqual({ result: "failed", reason: "pending" });
+    expect(first.tunnel.shell()).toMatchObject({ on: false, offPending: true });
+    beforeClose();
+    first.tunnel.close();
+    const next = tunnelWith(state, home);
+    next.clock.jump(first.clock.now() + down);
+    return next;
+  }
+
+  it("#2112: across a restart, an add that shows before it is removed by the engine started next", async () => {
+    const state = stand();
+    const next = await restarted(state, 20_000, () => shows(state));
+    expect(next.tunnel.shell()).toMatchObject({ on: false, offPending: true });
+    await followed(next.clock);
+    expect(state.changes()).toEqual([AT_443, OFF_443]);
+    expect(next.recorded()).toEqual([]);
+    expect(next.tunnel.shell()).toMatchObject({ available: true, on: false });
+    expect(next.tunnel.shell()).not.toHaveProperty("offPending");
+  });
+
+  it("#2112: across a restart, an add that shows after it, inside the add's wait, is removed then", async () => {
+    const state = stand();
+    const next = await restarted(state, 20_000);
+    expect(next.tunnel.shell()).toMatchObject({ on: false, offPending: true });
+    await followed(next.clock, 2);
+    expect(state.changes()).toEqual([AT_443]);
+    expect(next.tunnel.shell()).toMatchObject({ available: true, on: false, offPending: true });
+    shows(state);
+    await followed(next.clock);
+    expect(state.changes()).toEqual([AT_443, OFF_443]);
+    expect(next.recorded()).toEqual([]);
+    expect(next.tunnel.shell()).not.toHaveProperty("offPending");
+  });
+
+  it("#2112: across a restart, an add that shows after the add's wait is left on, for Turn off", async () => {
+    const state = stand();
+    const next = await restarted(state, 20_000);
+    // The add was written at 0: the engine looks until the wait is over, then stops.
+    const looks = (TUNNEL_ADD_WAIT_MS - next.clock.now()) / TUNNEL_OFF_LOOK_MS;
+    await followed(next.clock, looks - 1);
+    expect(next.tunnel.shell()).toMatchObject({ on: false, offPending: true });
+    const calls = state.calls.length;
+    await followed(next.clock, 3);
+    expect(state.calls).toHaveLength(calls);
+    expect(next.tunnel.shell()).not.toHaveProperty("offPending");
+    shows(state);
+    next.clock.advance(TUNNEL_LOOK_AGAIN_MS);
+    await next.call("tunnel.look");
+    expect(next.tunnel.shell()).toMatchObject({ available: true, on: true, ours: true });
+    expect(next.tunnel.shell()).not.toHaveProperty("offPending");
+    expect(state.changes()).toEqual([AT_443]);
+    expect(await next.call("tunnel.off")).toEqual({ result: "off", removed: true });
+  });
+
+  it.each([
+    ["past the add's wait", TUNNEL_ADD_WAIT_MS],
+    ["for a day", 24 * 60 * 60_000],
+  ])(
+    "#2112: an engine down %s looks at nothing by itself, and leaves the add on",
+    async (_how, down) => {
+      // The add showed while the engine was down: on, as the engine's own, and Turn off removes it.
+      const state = stand();
+      const next = await restarted(state, down, () => shows(state));
+      expect(next.tunnel.shell()).not.toHaveProperty("offPending");
+      const calls = state.calls.length;
+      await followed(next.clock, 3);
+      expect(state.calls).toHaveLength(calls);
+      await next.call("tunnel.look");
+      expect(state.changes()).toEqual([AT_443]);
+      expect(next.tunnel.shell()).toMatchObject({ available: true, on: true, ours: true });
+      expect(next.recorded()).toEqual([expect.objectContaining({ confirmed: true })]);
+      expect(next.recorded()[0]).not.toHaveProperty("off");
+      expect(await next.call("tunnel.off")).toEqual({ result: "off", removed: true });
+
+      // Not there at the first look: forgotten, and on, added outside Clawtrate, once it shows.
+      const later = stand();
+      const after = await restarted(later, down);
+      await after.call("tunnel.look");
+      expect(after.recorded()).toEqual([]);
+      shows(later);
+      after.clock.advance(TUNNEL_LOOK_AGAIN_MS);
+      await after.call("tunnel.look");
+      expect(after.tunnel.shell()).toMatchObject({ available: true, on: true, ours: false });
+      expect(later.changes()).toEqual([AT_443]);
+    },
+  );
+
+  it("#2112: removes nothing when the add's wait passes during the look that finds it", async () => {
+    const state = stand();
+    const { call, clock, tunnel, recorded } = await cutAdd(state);
+    expect(await call("tunnel.off")).toEqual({ result: "failed", reason: "pending" });
+    await followed(clock, 20);
+    const served = gateOf<TunnelRun>();
+    state.answer = (args) =>
+      args.join(" ") === "serve status --json" ? served.promise : undefined;
+    shows(state);
+    // The look starts inside the wait, 5 s before its end, and what is served is read after it.
+    clock.advance(TUNNEL_OFF_LOOK_MS);
+    await vi.waitFor(() => expect(state.calls.at(-1)).toEqual(["serve", "status", "--json"]));
+    clock.jump(TUNNEL_OFF_LOOK_MS + 1000);
+    state.answer = undefined;
+    served.resolve(
+      await state.starter.run(["serve", "status", "--json"], new AbortController().signal),
+    );
+    await settle();
+    expect(state.changes()).toEqual([AT_443]);
+    expect(tunnel.shell()).toMatchObject({ on: true, ours: true });
+    expect(tunnel.shell()).not.toHaveProperty("offPending");
+    expect(recorded()[0]).not.toHaveProperty("off");
+  });
+
+  it("#2112: a Turn off written ahead of the engine's clock counts for nothing", async () => {
+    const state = stand();
+    shows(state);
+    const home = tempDir("tunnel-");
+    leave(home, { httpsPort: 443, target: TARGET, confirmed: false, off: true, writtenAt: 60_000 });
+    const { tunnel, clock, call, recorded } = tunnelWith(state, home);
+    expect(tunnel.shell()).not.toHaveProperty("offPending");
+    await followed(clock, 3);
+    expect(state.calls).toEqual([]);
+    await call("tunnel.look");
+    expect(state.changes()).toEqual([]);
+    expect(tunnel.shell()).toMatchObject({ on: true, ours: true });
+    expect(recorded()[0]).not.toHaveProperty("off");
+  });
+
+  it("#2112: an older engine's record, with the add seen and the Turn off kept, is left on", async () => {
+    const state = stand();
+    shows(state);
+    const home = tempDir("tunnel-");
+    leave(home, { httpsPort: 443, target: TARGET, confirmed: true, off: true });
+    const { tunnel, clock, call, recorded } = tunnelWith(state, home);
+    clock.jump(TUNNEL_ADD_WAIT_MS);
+    await followed(clock, 3);
+    expect(state.calls).toEqual([]);
+    expect(tunnel.shell()).not.toHaveProperty("offPending");
+    await call("tunnel.look");
+    expect(state.changes()).toEqual([]);
+    expect(tunnel.shell()).toMatchObject({ on: true, ours: true });
+    expect(recorded()[0]).not.toHaveProperty("off");
+  });
+
+  it.each([
+    ["Tailscale stops", (state: Stand) => void (state.backend = "Stopped")],
+    ["Tailscale signs out", (state: Stand) => void (state.backend = "NeedsLogin")],
+    ["Tailscale is removed", (state: Stand) => void (state.found = false)],
+    [
+      "the record can't be written",
+      (_state: Stand, home: string) => mkdirSync(join(home, `${TUNNEL_RECORD}.new`)),
+    ],
+  ])("#2112: stops looking once the add's wait is over when %s", async (_how, then) => {
+    const state = stand();
+    const { call, clock, tunnel, home } = await cutAdd(state);
+    expect(await call("tunnel.off")).toEqual({ result: "failed", reason: "pending" });
+    then(state, home);
+    shows(state);
+    // The add was written at 0, and cut at its command's time.
+    await followed(clock, (TUNNEL_ADD_WAIT_MS - TUNNEL_COMMAND_MS) / TUNNEL_OFF_LOOK_MS - 1);
+    expect(tunnel.shell()).toMatchObject({ offPending: true });
+    const calls = state.calls.length;
+    await followed(clock, 4);
+    expect(state.calls).toHaveLength(calls);
+    expect(tunnel.shell()).not.toHaveProperty("offPending");
+    expect(state.changes()).toEqual([AT_443]);
+  });
+
+  it("#2112: shows it on, for Turn off again, when its remove fails", async () => {
+    const state = stand();
+    const { call, clock, tunnel, recorded } = await cutAdd(state);
+    expect(await call("tunnel.off")).toEqual({ result: "failed", reason: "pending" });
+    shows(state);
+    state.answer = (args) =>
+      args.at(-1) === "off" ? { found: true, code: 1, stdout: MARKER } : undefined;
+    await followed(clock);
+    expect(state.changes()).toEqual([AT_443, OFF_443]);
+    expect(recorded()).toEqual([expect.objectContaining({ confirmed: true })]);
+    expect(recorded()[0]).not.toHaveProperty("off");
+    expect(tunnel.shell()).toMatchObject({ on: true, ours: true });
+    expect(tunnel.shell()).not.toHaveProperty("offPending");
+    const calls = state.calls.length;
+    await followed(clock, 2);
+    expect(state.calls).toHaveLength(calls);
+    state.answer = undefined;
     expect(await call("tunnel.off")).toEqual({ result: "off", removed: true });
   });
 });

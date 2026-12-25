@@ -381,7 +381,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/machines.ts:withMachines>machines":
     "one per machine the person added and kept; a removal or Forget takes its entry out",
   "apps/desktop/src/host/machines.ts:withMachines>places":
-    "not capped yet (#3990): the reading place of each task a window kept one for on the computer in use, cleared when another comes into use",
+    "one per task a window kept a place for on the computer in use; a task gone from its engine's own list and shown in no window takes its entry out, and all go when another computer comes into use",
   "apps/desktop/src/host/machines.ts:withMachines>pairedMachines":
     "rebuilt from `machines` as the list comes and at each refresh, one id per kept machine",
   "apps/desktop/src/host/machines.ts:withMachines>sidebars":

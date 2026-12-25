@@ -32,7 +32,7 @@ import { programEndedWords, type ProgramExit } from "../transport.ts";
 import { majorOf, refuseUntried, UntriedVersionError } from "../tried.ts";
 import { elicitationAsk, OpenAsks, permissionAsk, type AcpAsk } from "./asks.ts";
 import { readSettings, settingRequest, type SessionSettings, type SettingName } from "./config.ts";
-import type { AcpAgent, FreeLimit } from "./launch.ts";
+import { commandsSent, readsWords, WORDS_LEAD, type AcpAgent, type FreeLimit } from "./launch.ts";
 import {
   ACP_ERRORS,
   ACP_VERSIONS,
@@ -58,6 +58,9 @@ export const CANCEL_WAIT_MS = 15_000;
  */
 export const LIMIT_ASK_MS = 5_000;
 
+/** How often a program that doesn't answer is asked by which rules it runs. */
+export const RULES_TRIES = 3;
+
 /** A program as one start of it gives it to a session. */
 export interface StartedProgram {
   readonly process: AgentProcess;
@@ -67,6 +70,11 @@ export interface StartedProgram {
   readonly reports?: (version: string) => void;
   /** Whether the agent's own free models are used up for the conversation `id`, as it says now. */
   readonly freeLimit?: (id: string) => Promise<FreeLimit | undefined>;
+  /**
+   * Whether it runs the conversation `id` by the rules it was started with, as it says now
+   * (`AcpAgent.rulesInForce`). "again": not until it is started once more, which then has them.
+   */
+  readonly rulesInForce?: (id: string) => Promise<boolean | "again" | undefined>;
 }
 
 /**
@@ -83,6 +91,14 @@ export class AcpRestartedError extends Error {
   override readonly name = "AcpRestartedError";
 }
 
+/** The mode whose rules the program was started with could not be set. */
+class ModeNotTakenError extends Error {
+  override readonly name = "ModeNotTakenError";
+}
+
+const isRulesNotTaken = (failure: TurnFailure | undefined): failure is TurnFailure =>
+  failure?.kind === "other" && failure.rulesNotTaken === true;
+
 /** An id as error text shows it: quoted, any control character or line break escaped, kept short. */
 export const shownId = (id: string): string =>
   JSON.stringify(id.length > 80 ? `${id.slice(0, 80)}…` : id);
@@ -94,7 +110,7 @@ export const NO_CONVERSATION = "00000000-0000-4000-8000-000000000000";
 
 /**
  * The command a turn's text would run in a program that reads its own commands from a prompt
- * (`commandsInText`): the word after a "/" it starts with, space before it allowed, in lower case.
+ * (`OwnCommands`): the word after a "/" it starts with, space before it allowed, in lower case.
  * A path, with a "/" of its own in that word, is not one.
  */
 export const ownCommandIn = (words: string): string | undefined =>
@@ -147,6 +163,7 @@ export class AcpSession implements AgentSession {
   readonly #restart: (() => Promise<() => StartedProgram>) | undefined;
   #reports: StartedProgram["reports"];
   #freeLimit: StartedProgram["freeLimit"];
+  #rulesInForce: StartedProgram["rulesInForce"];
   #version = "";
   /**
    * The model the program was started held to, as it was then: undefined for an agent that is
@@ -212,6 +229,7 @@ export class AcpSession implements AgentSession {
     this.#mode = input.mode;
     this.#reports = started.reports;
     this.#freeLimit = started.freeLimit;
+    this.#rulesInForce = started.rulesInForce;
     this.#secrets = this.#secretsWith(started.secret);
     this.#rpc = this.#connect(started.process);
   }
@@ -375,10 +393,11 @@ export class AcpSession implements AgentSession {
       }
       const start = await this.#restart();
       if (this.#isClosed()) throw new Error("the session was closed");
-      const { process, secret, reports, freeLimit } = start();
+      const { process, secret, reports, freeLimit, rulesInForce } = start();
       this.#process = process;
       this.#reports = reports;
       this.#freeLimit = freeLimit;
+      this.#rulesInForce = rulesInForce;
       this.#secrets = this.#secretsWith(secret);
       this.#rpc = this.#connect(this.#process);
       await this.#handshake();
@@ -566,7 +585,7 @@ export class AcpSession implements AgentSession {
     // A command of the program's own could change what it does without asking: only one it names
     // as harmless is sent.
     const words = turnText(forConversation(input, this.#resumed), input.files);
-    const allowed = this.#agent.commandsInText;
+    const allowed = commandsSent(this.#agent);
     const command = allowed === undefined ? undefined : ownCommandIn(words);
     if (command !== undefined && !allowed!.includes(command)) {
       const message = `${this.#agent.name} would run ${shownId(`/${command}`)} as one of its own commands, which a bot here doesn't run. Nothing was sent.`;
@@ -580,6 +599,8 @@ export class AcpSession implements AgentSession {
     // Stopped, or closed, while it was being set up.
     if (this.#turn !== turn) return;
     if (turn.stopWanted) return this.#end(turn, { outcome: "stopped" });
+    // The next turn starts it anew: it reads its settings only then.
+    if (isRulesNotTaken(failed)) return this.#close({ failure: failed });
     if (failed !== undefined) return this.#end(turn, { failure: failed });
     // Read after the settings it waited on.
     const may = refusalNow(this.#input);
@@ -592,6 +613,7 @@ export class AcpSession implements AgentSession {
     const mode = plan.wanted.find(([name]) => name === "mode")?.[1];
     if (refused !== undefined) {
       this.#modeHeard(mode, new Error(refused.message ?? "the mode could not be confirmed"));
+      if (isRulesNotTaken(refused)) return this.#close({ failure: refused });
       return this.#end(turn, { failure: refused });
     }
     // In force as the prompt goes out: a mode chosen while the last turn ran is confirmed.
@@ -608,6 +630,11 @@ export class AcpSession implements AgentSession {
     }
     // Every file is named by its path, for the agent to read with its own tools.
     prompt.push({ type: "text", text: words });
+    // Looked at as it goes out, whoever wrote it and whatever stands before their words.
+    const [first] = prompt;
+    const plain = /^[\p{L}\p{N}]/u.test(prompt.map(({ text }) => text).join(""));
+    if (readsWords(this.#agent) && !plain)
+      prompt[0] = { ...first!, text: `${WORDS_LEAD}${first!.text}` };
     turn.dispatched = true;
     this.#rpc.request<unknown>("session/prompt", { sessionId: this.#sessionId, prompt }).then(
       (answer) => this.#end(turn, this.#ending(answer)),
@@ -819,6 +846,36 @@ export class AcpSession implements AgentSession {
     };
   }
 
+  /**
+   * Whether the program says it runs by the rules it was started with, asked again when it doesn't
+   * answer, while the turn is the one. Once a turn it is started again for them.
+   */
+  async #byItsRules(wanted: Wanted, turn: Turn): Promise<boolean> {
+    if (this.#rulesInForce === undefined) return true;
+    let again = false;
+    for (let tries = 0; tries < RULES_TRIES; tries += 1) {
+      if (this.#turn !== turn || turn.stopWanted) return true;
+      const inForce = await this.#rulesInForce(this.#sessionId!);
+      if (inForce === "again") {
+        if (this.#turn !== turn || turn.stopWanted) return true;
+        if (again) return false;
+        again = true;
+        tries = -1;
+        this.#retire();
+        await this.#onCurrent();
+        await this.#setEach(wanted, turn);
+        continue;
+      }
+      if (inForce !== undefined) return inForce;
+    }
+    return false;
+  }
+
+  #rulesNotTaken(): TurnFailure {
+    const message = `${this.#agent.name} didn't take the rules for Ask before changes, so nothing was sent. Try again.`;
+    return { kind: "other", rulesNotTaken: true, message };
+  }
+
   /** Sets what the turn runs on where the agent says otherwise; the refusal when it cannot. */
   async #applyChoice(wanted: Wanted, turn: Turn): Promise<TurnFailure | undefined> {
     try {
@@ -835,10 +892,15 @@ export class AcpSession implements AgentSession {
         if (this.#restoring || this.#state.status === "closed") await this.#onCurrent();
         await this.#setEach(wanted, turn);
       }
+      if (!(await this.#byItsRules(wanted, turn))) return this.#rulesNotTaken();
+      const { asksWithout: parts } = this.#agent;
+      if (parts && this.#input.permissionMode === "ask")
+        this.#emit({ type: "notice", notice: { kind: "asks_without", parts } });
     } catch (error) {
       const { message } = this.#error(error);
       if (error instanceof AcpNoAnswerError)
         return { kind: "no_answer", step: error.step, message };
+      if (error instanceof ModeNotTakenError) return this.#rulesNotTaken();
       return { kind: "model_refused", message };
     }
     return undefined;
@@ -849,18 +911,32 @@ export class AcpSession implements AgentSession {
    * older agent's model list is never written: its model is checked before the prompt.
    */
   async #setEach(wanted: Wanted, turn: Turn): Promise<void> {
-    for (const [name, value] of wanted) {
+    for (const [name, chosen] of wanted) {
       if (this.#turn !== turn || turn.stopWanted) return;
+      const value = chosen ?? (name === "mode" ? this.#insteadOfGone() : undefined);
       if (name === "model" && this.#settings.model?.route === "model-list") continue;
       if (value === undefined || value === this.#settings[name]?.current) continue;
       try {
         await this.#set(name, value);
       } catch (error) {
         if (name === "mode") this.#modeHeard(value, error);
+        const unknown = error instanceof AcpNoAnswerError || error instanceof AcpRestartedError;
+        if (name === "mode" && this.#rulesInForce !== undefined && !unknown)
+          throw new ModeNotTakenError();
         throw error;
       }
       if (name === "mode") this.#modeHeard(value);
     }
+  }
+
+  /**
+   * The mode a conversation goes on in when the one it is in is gone, for a program that has a
+   * mode of its own for one permission mode and not for another: the first it offers.
+   */
+  #insteadOfGone(): string | undefined {
+    const { mode } = this.#settings;
+    if (this.#agent.sessionModes === undefined || mode?.current === undefined) return undefined;
+    return mode.values.includes(mode.current) ? undefined : mode.values[0];
   }
 
   /**
@@ -872,6 +948,9 @@ export class AcpSession implements AgentSession {
     for (const [name, value] of wanted) {
       if (value === undefined) continue;
       const setting = this.#settings[name];
+      const inForce = setting?.current === value && setting.values.includes(value);
+      if (name === "mode" && this.#rulesInForce !== undefined && !inForce)
+        return this.#rulesNotTaken();
       if (setting?.route === "model-list" && setting.current !== value)
         return {
           kind: "model_refused",
@@ -1015,10 +1094,23 @@ export class AcpSession implements AgentSession {
       this.#take(readSettings(update, this.#agent.settingIds));
       if (this.#settings.model !== undefined) this.#modelHeard?.();
     }
+    // It left its mode by itself: the next turn sets it again and confirms it before its prompt.
+    // One held to a mode's rules doesn't go on in another (below).
+    if (update.sessionUpdate === "current_mode_update") {
+      const { mode } = this.#settings;
+      const current = text(update.currentModeId);
+      this.#forget("mode");
+      if (mode && current !== undefined)
+        this.#settings = { ...this.#settings, mode: { ...mode, current } };
+    }
     const turn = this.#turn;
     // Nothing said outside a prompt belongs to a turn: a late update after one ended, and what the
     // agent replays while it loads a conversation (no turn exists until it is loaded), are dropped.
     if (!turn?.dispatched) return;
+    if (this.#rulesInForce !== undefined && this.#settings.mode?.current !== this.#input.mode) {
+      const message = `${this.#agent.name} stopped following the rules for Ask before changes, so this run ended. Send your message again.`;
+      return this.#close({ failure: { kind: "other", rulesLeft: true, message } });
+    }
     turn.heard += 1;
     for (const event of turn.updates.apply(update)) this.#emit(event);
     const ran = this.#agent.waitsForAnswer ? ranCall(update) : undefined;

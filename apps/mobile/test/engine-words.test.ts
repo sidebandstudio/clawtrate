@@ -88,7 +88,7 @@ describe("the phone's lines on the engine", () => {
       error(engine, on)?.short,
       safeUsageError(new Error(`wss://${tailnet}/ws refused`), null, (t) => t, on),
       botFileView(unreadable, { status: "idle" } as never, true, true).note,
-      newBotFoot(uncertain, false, false, true, on).note,
+      newBotFoot(uncertain, false, null, true, on).note,
       noAccountsOn(on, initialState.accounts),
     ]).toEqual([
       "Waiting for Garden Mac. Your words stay here.",
@@ -121,7 +121,7 @@ describe("the phone's lines on the engine", () => {
       error({})?.short,
       safeUsageError(new Error("wss://gateway.example refused"), null, (t) => t),
       botFileView(unreadable, { status: "idle" } as never, true).note,
-      newBotFoot(uncertain, false, false, true).note,
+      newBotFoot(uncertain, false, null, true).note,
     ]).toEqual([
       "Waiting for the gateway. Your words stay here.",
       "This chat is from another gateway. Go back and open the task again to send there.",

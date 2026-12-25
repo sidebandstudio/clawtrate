@@ -130,6 +130,9 @@ export const FIRST_RUN_WORDS = {
     `${subscription} is already signing in. Finish that first.`,
   waitingFor: (name: string) => `Waiting for ${name}`,
   signInDidnt: "Sign-in didn't finish.",
+  /** One the page itself starts: Try again opens the sign-in for `account`. */
+  signInDidntOpens: (account: string) =>
+    `Try again. Your browser opens a page where you sign in with your ${account}.`,
   signInDidntLine: (name: string) =>
     `Try again, or sign in inside ${name} itself, then press Check again.`,
   /** A named subscription's: signing in inside the program itself signs in the agent's own. */

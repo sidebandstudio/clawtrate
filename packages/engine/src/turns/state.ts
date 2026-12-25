@@ -34,6 +34,7 @@ import { keepRunUse } from "./use.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
   recoveryOf,
+  serviceOfCall,
   type ReferenceRead,
   type RequestAction,
   type TargetEnd,
@@ -229,6 +230,18 @@ const askedOfRow = (row: Row): Asked =>
         : ((JSON.parse(String(row.handoff)) as { files: TaskFile[] | null }).files ?? []),
   });
 
+/** What a row's call used of a connected service: the one rule the live event uses. */
+function serviceOfRow(row: Row): Pick<WorkItem, "service"> {
+  const service = serviceOfCall({
+    id: row.id,
+    kind: row.kind,
+    title: row.title,
+    engineTool: row.engine_tool,
+    input: () => keptInput(row.input_json),
+  });
+  return service === undefined ? {} : { service };
+}
+
 /**
  * items.engine_existed: 1 when the call found its item already there, this when it was refused. A
  * refused call has no title: its engine_title is its `refusedFiles` as JSON, when it has one.
@@ -255,6 +268,7 @@ export const toItem = (row: Row): WorkItem => ({
     ? {}
     : { changes: JSON.parse(String(row.changes_json)) as TaskChange[] }),
   ...(row.engine_tool == null ? {} : { engineTool: String(row.engine_tool) }),
+  ...serviceOfRow(row),
   ...(row.engine_tool == null || row.engine_title == null
     ? {}
     : row.engine_existed === REFUSED

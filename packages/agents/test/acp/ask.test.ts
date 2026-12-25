@@ -21,6 +21,7 @@ const HELD: AcpAgent = {
   program: "scripted",
   args: ["acp"],
   canResumeAfterRestart: false,
+  ownCommands: { asWritten: "it has none" },
   // A form to ask with, which a question's session never offers.
   questionForm: () => undefined,
   ask: { args: ["--no-tools"], env: { SCRIPTED_TOOLS: "none" } },

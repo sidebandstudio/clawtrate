@@ -2864,7 +2864,7 @@ describe("Providers in iPhone Settings on the engine", () => {
       { type: "signInAgent", agent: "kiro", away: true, account: "google" },
     ]);
     expect(textOf(block())).toBe(
-      `${DEVICE_LINE.kiro}KIRO-2468${FIRST_RUN_WORDS.openThePage}${FIRST_RUN_WORDS.waitingForEntry}`,
+      `${DEVICE_LINE.kiro}KIRO-2468${FIRST_RUN_WORDS.openThePage}${FIRST_RUN_WORDS.cancel}${FIRST_RUN_WORDS.waitingForEntry}`,
     );
     expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-code-kiro" }))).toBe(
       "KIRO-2468",
@@ -2895,6 +2895,87 @@ describe("Providers in iPhone Settings on the engine", () => {
     expect(
       old.renderer.root.findAll((node) => node.props.testID === "providers-sign-in-start-kiro"),
     ).toEqual([]);
+  });
+
+  it("#5615: on iPhone, Cancel beside Kiro's code in Subscriptions stops its sign-in, and Sign in comes back once the engine has stopped it", async () => {
+    const stopped = Promise.withResolvers<undefined>();
+    const send = vi.fn(async (command: BridgeCommand): Promise<unknown> =>
+      command.type === "signInAgent"
+        ? {
+            result: "started",
+            id: "s-k",
+            way: "device",
+            url: "https://device.example.invalid/kiro",
+            code: "KIRO-2468",
+            expiresAt: Date.now() + 600_000,
+          }
+        : command.type === "stopAgentSignIn"
+          ? stopped.promise
+          : undefined,
+    );
+    const sent = (type: BridgeCommand["type"]) =>
+      send.mock.calls.map(([command]) => command).filter((command) => command.type === type);
+    native.sheet.mockReset();
+    const { renderer } = settings(
+      send,
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      {
+        ...extra,
+        accounts: {
+          ...accounts,
+          accounts: [account("kiro:kiro", { status: "missing" })],
+          bindings: [],
+        },
+        engineAgents: [
+          {
+            agent: "kiro",
+            state: "not-signed-in",
+            canInstall: false,
+            canSignIn: false,
+            signsInBy: "code",
+            signInAccounts: ["google", "github", "builder-id"],
+            signInCommand: "kiro-cli login",
+          },
+        ] as EngineAgent[],
+      },
+    );
+    press(renderer, "providers-open");
+    const signInButton = () =>
+      renderer.root.find(
+        (node) =>
+          typeof node.type === "string" && node.props.testID === "providers-sign-in-start-kiro",
+      );
+    const code = () =>
+      renderer.root.findAll((node) => node.props.testID === "providers-sign-in-code-kiro");
+    press(renderer, "providers-sign-in-start-kiro");
+    const [asked, choose] = native.sheet.mock.calls[0]!;
+    await act(async () => choose(asked.options.indexOf("GitHub")));
+    expect(code()).not.toEqual([]);
+    expect(byRole(renderer, "button", FIRST_RUN_WORDS.cancel)).toHaveLength(1);
+
+    press(renderer, "providers-sign-in-cancel-kiro");
+    expect(sent("stopAgentSignIn")).toEqual([
+      { type: "stopAgentSignIn", agent: "kiro", away: true },
+    ]);
+    expect(code()).toEqual([]);
+    // Another starts only once that one is stopped.
+    expect(signInButton().props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+    await act(async () => stopped.resolve(undefined));
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-kiro" }))).toBe(
+      `${DEVICE_START.kiro}${FIRST_RUN_WORDS.signIn}`,
+    );
+    expect(signInButton().props.accessibilityState).toMatchObject({ disabled: false, busy: false });
+
+    press(renderer, "providers-sign-in-start-kiro");
+    expect(native.sheet).toHaveBeenCalledTimes(2);
+    // Stopped already: leaving stops nothing more.
+    act(() => renderer.unmount());
+    expect(sent("stopAgentSignIn")).toHaveLength(1);
   });
 
   it("#4924: at the largest text size, a Providers sign-in command sits whole above a Copy as wide as it", () => {

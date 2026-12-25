@@ -1571,6 +1571,10 @@ export function Chat({
       : lateCard
         ? rowKey(lateCard)
         : null;
+  // The card the latest run ended in, under only its run line, has choices too. At the largest
+  // text size it is taller than the chat, so a reader inside it is always beside one of them.
+  const lastRow = rows.findLast((row) => row.kind !== "run-line");
+  const choicesCard = shownCard ?? (lastRow?.kind === "turn-error" ? rowKey(lastRow) : null);
   // The reader's drags: one after the move to the card was queued cancels it.
   const drags = useRef(0);
   // While the reader's finger or its momentum moves the list.
@@ -2025,10 +2029,10 @@ export function Chat({
     setLineOnScreen(
       line !== undefined && rowsOnScreen([{ key: "running", ...line }], top, span).length > 0,
     );
-    const cardBox = shownCard !== null ? boxOf(shownCard) : undefined;
+    const cardBox = choicesCard !== null ? boxOf(choicesCard) : undefined;
     setCardOnScreen(
       cardBox !== undefined &&
-        rowsOnScreen([{ key: shownCard!, ...cardBox }], top, span).length > 0,
+        rowsOnScreen([{ key: choicesCard!, ...cardBox }], top, span).length > 0,
     );
     if (botFiles.size > 0 || visibleBotFiles.size > 0) {
       const botFileBoxes: RowBox[] = [];
@@ -2062,7 +2066,7 @@ export function Chat({
 
   useEffect(() => {
     if (!obscured) look();
-  }, [obscured, keyboardInset, shownCard]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [obscured, keyboardInset, choicesCard]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const keepRow = useRef((_key: string, _held: boolean) => {});
   keepRow.current = (key, held) => {
@@ -2295,7 +2299,7 @@ export function Chat({
     const view = made && messaged.view.same(key, made);
     const mainChat =
       row.kind === "action" && row.calls.length === 1
-        ? makeBotMainChat(cards?.stepOf(row.calls[0]!.id)?.step, task.key, state)
+        ? makeBotMainChat(cards?.stepOf(row.calls[0]!)?.step, task.key, state)
         : null;
     // 16 points when the sender changes or a card comes or ends, 4 within one sender.
     const changes =

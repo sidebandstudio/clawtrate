@@ -20,6 +20,7 @@ import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
 import { themePanel } from "./appearance/theme-panel.ts";
 import { keepShown, landOn, scrollToMessage } from "./reading-line.ts";
 import { canOperate, runsComputer } from "./access.ts";
+import { SetUpSuggested } from "./bots/BotProposal.tsx";
 import { OpenTaskContext } from "./cards/index.ts";
 import {
   useCallback,
@@ -140,10 +141,12 @@ import {
   madeBotOf,
   notMadeStill,
   openFrom,
+  openSuggested,
   requestWaits,
   type HeldAsk,
   type HeldDraft,
   type NotMade,
+  type SuggestedBot,
 } from "./bots/first-request.ts";
 import {
   askAnswered,
@@ -1038,6 +1041,11 @@ export function Shell({
     const waits = keptAttempt(firstGateway, true)?.told === true;
     setNewBot(waits || (!multipleHomes && (firstRunOn || finishingFirstBot)) ? "first" : "regular");
   }, [firstRunOn, finishingFirstBot, firstTarget, firstGateway, multipleHomes]);
+  // From a bot's suggestion, only where this person makes bots on its own engine.
+  const setUpSuggested = useCallback((suggested: SuggestedBot) => {
+    openSuggested(suggested);
+    setNewBot("regular");
+  }, []);
   // A Create that failed with New bot closed is said where a refused action is, once no dialog
   // covers it (#3931), and only on its engine: New bot opens with what was typed.
   const [notMade, setNotMade] = useState<readonly NotMade[]>([]);
@@ -2800,100 +2808,103 @@ export function Shell({
               {...(onePane ? { back: { label: "Back to tasks", onClick: backToList } } : {})}
             >
               <OpenTaskContext.Provider value={selection.selectTask}>
-                <BriefShellContext.Provider value={briefShell}>
-                  <ThreadLinksContext.Provider value={threadLinks}>
-                    <WorkLinksContext.Provider value={workLinks}>
-                      <Conversation
-                        onCalling={onCalling}
-                        aboveComposer={
-                          <>
-                            {joinedAbove && joined.notice}
-                            {aboveComposer && studioNotice}
-                            {aboveComposer && computerNotice}
-                          </>
-                        }
-                        confirmations={confirmations}
-                        machine={lastVerified}
-                        revealing={reveal !== null && reveal.key === taskKey}
-                        newer={newer}
-                        wayBack={wayBack}
-                        task={task}
-                        bot={bot}
-                        taskCount={selection.tasks.length}
-                        discovery={state.discovery}
-                        transcript={transcript}
-                        openError={taskKey ? (refusals.get(taskKey) ?? null) : null}
-                        panelOpen={panelOpen}
-                        onTogglePanel={togglePanel}
-                        onOpenPanel={() => setPanel(true)}
-                        onBack={backToList}
-                        onReload={reload}
-                        onDeleteBot={askDelete}
-                        onNewChat={newChat}
-                        strip={
-                          strip && (
-                            <StatusStrip
-                              strip={strip}
-                              retryAt={state.connection.retryAt}
-                              figure={<WaitFigure bot={bot ?? state.bots[0] ?? null} />}
-                              onRetry={
-                                strip.action === "tryAgain" || strip.action === "restart"
-                                  ? wait.tryNow
-                                  : () => void send({ type: "retry" })
-                              }
-                              onReload={reload}
-                              onOpenComputer={onOpenComputer}
-                              start={startHere}
-                            />
-                          )
-                        }
-                        refreshNote={refreshNoteShown(state, phase, transcript)}
-                        interactive={interactive}
-                        connection={state.connection}
-                        online={online}
-                        current={current}
-                        toggleRef={toggleRef}
-                        inert={drawerOpen || inert || wideShown || opening}
-                        updatingWords={updating ? updatingStripWords(updating).text : null}
-                        onFirstBot={
-                          !firstRunOn
-                            ? null
-                            : engineAgents.length > 0
-                              ? () => setAgentsPage({ open: null, first: true })
-                              : openNewBot
-                        }
-                        firstConversation={
-                          firstConversation?.botId === bot?.id &&
-                          firstConversation?.target === firstTarget
-                        }
-                        setupAsk={
-                          setupAsk && heldAsk && task && task.isMain === true
-                            ? {
-                                state: setupAsk.state,
-                                ask: () => askSetup(task.key, heldAsk),
-                                drop: () => setSetupAsks((held) => askBecame(held, setupAsk, null)),
-                                refused: setupAsk.refused,
-                                ...(setupAsk.week && {
-                                  week: setupAsk.week,
-                                  askPast: () => askSetup(task.key, heldAsk, true),
-                                  over: () =>
-                                    setSetupAsks((held) => {
-                                      const { refused: _why, week: _limit, ...ask } = setupAsk;
-                                      return askBecame(held, setupAsk, ask);
-                                    }),
-                                }),
-                                ...(state.connection.engine && setupAsk.job !== undefined
-                                  ? { job: setupAsk.job }
-                                  : {}),
-                                ...(setupAsk.request ? { request: setupAsk.text } : {}),
-                              }
-                            : null
-                        }
-                        unsentDraft={task?.isMain ? draftHere(heldDrafts, bot?.id, state) : null}
-                      />
-                    </WorkLinksContext.Provider>
-                  </ThreadLinksContext.Provider>
-                </BriefShellContext.Provider>
+                <SetUpSuggested.Provider value={interactive && makesHere ? setUpSuggested : null}>
+                  <BriefShellContext.Provider value={briefShell}>
+                    <ThreadLinksContext.Provider value={threadLinks}>
+                      <WorkLinksContext.Provider value={workLinks}>
+                        <Conversation
+                          onCalling={onCalling}
+                          aboveComposer={
+                            <>
+                              {joinedAbove && joined.notice}
+                              {aboveComposer && studioNotice}
+                              {aboveComposer && computerNotice}
+                            </>
+                          }
+                          confirmations={confirmations}
+                          machine={lastVerified}
+                          revealing={reveal !== null && reveal.key === taskKey}
+                          newer={newer}
+                          wayBack={wayBack}
+                          task={task}
+                          bot={bot}
+                          taskCount={selection.tasks.length}
+                          discovery={state.discovery}
+                          transcript={transcript}
+                          openError={taskKey ? (refusals.get(taskKey) ?? null) : null}
+                          panelOpen={panelOpen}
+                          onTogglePanel={togglePanel}
+                          onOpenPanel={() => setPanel(true)}
+                          onBack={backToList}
+                          onReload={reload}
+                          onDeleteBot={askDelete}
+                          onNewChat={newChat}
+                          strip={
+                            strip && (
+                              <StatusStrip
+                                strip={strip}
+                                retryAt={state.connection.retryAt}
+                                figure={<WaitFigure bot={bot ?? state.bots[0] ?? null} />}
+                                onRetry={
+                                  strip.action === "tryAgain" || strip.action === "restart"
+                                    ? wait.tryNow
+                                    : () => void send({ type: "retry" })
+                                }
+                                onReload={reload}
+                                onOpenComputer={onOpenComputer}
+                                start={startHere}
+                              />
+                            )
+                          }
+                          refreshNote={refreshNoteShown(state, phase, transcript)}
+                          interactive={interactive}
+                          connection={state.connection}
+                          online={online}
+                          current={current}
+                          toggleRef={toggleRef}
+                          inert={drawerOpen || inert || wideShown || opening}
+                          updatingWords={updating ? updatingStripWords(updating).text : null}
+                          onFirstBot={
+                            !firstRunOn
+                              ? null
+                              : engineAgents.length > 0
+                                ? () => setAgentsPage({ open: null, first: true })
+                                : openNewBot
+                          }
+                          firstConversation={
+                            firstConversation?.botId === bot?.id &&
+                            firstConversation?.target === firstTarget
+                          }
+                          setupAsk={
+                            setupAsk && heldAsk && task && task.isMain === true
+                              ? {
+                                  state: setupAsk.state,
+                                  ask: () => askSetup(task.key, heldAsk),
+                                  drop: () =>
+                                    setSetupAsks((held) => askBecame(held, setupAsk, null)),
+                                  refused: setupAsk.refused,
+                                  ...(setupAsk.week && {
+                                    week: setupAsk.week,
+                                    askPast: () => askSetup(task.key, heldAsk, true),
+                                    over: () =>
+                                      setSetupAsks((held) => {
+                                        const { refused: _why, week: _limit, ...ask } = setupAsk;
+                                        return askBecame(held, setupAsk, ask);
+                                      }),
+                                  }),
+                                  ...(state.connection.engine && setupAsk.job !== undefined
+                                    ? { job: setupAsk.job }
+                                    : {}),
+                                  ...(setupAsk.request ? { request: setupAsk.text } : {}),
+                                }
+                              : null
+                          }
+                          unsentDraft={task?.isMain ? draftHere(heldDrafts, bot?.id, state) : null}
+                        />
+                      </WorkLinksContext.Provider>
+                    </ThreadLinksContext.Provider>
+                  </BriefShellContext.Provider>
+                </SetUpSuggested.Provider>
               </OpenTaskContext.Provider>
             </PanelBoundary>
           )}
