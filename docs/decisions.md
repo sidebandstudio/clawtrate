@@ -926,6 +926,7 @@ On a Mac and on Linux the app reaches an engine over SSH through a forward that 
 - **It costs a sign-in for each connection.** With Tailscale SSH set to check, that can be a page to approve each time. A held connection shared by all would avoid it, but needs a program of ours on the other computer or an `ssh` that shares connections, which Windows' doesn't.
 - **The code comes last.** A sign-in may wait ten minutes for a check, and a code lasts five. So the app has a code made only when it needs one, and doesn't send one near its end.
 - **Its end is counted on this computer.** The two clocks may differ, so the five minutes count from when the code came, less a margin.
+- **Its pipes are the overlapped kind.** An earlier version of this ran that way with Windows' own OpenSSH 9.5p2 against an offline server, and ordinary pipes haven't been tried. Against it: that `ssh` reads and writes them as ordinary ones, which Microsoft's documentation warns about. A real PC decides it first, with a large file each way. If one stalls, it is the one `stdio` line in `spawned` (`apps/desktop/src/main/machines/transport.ts`).
 - **A lost connection goes back over SSH.** No forward is held that a new dial could use, so the app reconnects as it does after a forward drops, also while the engine restarts for an update.
 
 ## Paired computers in Windows secure storage

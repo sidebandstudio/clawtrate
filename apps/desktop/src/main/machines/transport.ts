@@ -290,7 +290,8 @@ function spawned(file: string, args: readonly string[], here: Here): ChildProces
       env,
       shell: false,
       windowsHide: true,
-      // The kind Windows' own `ssh` was tried with, as a connection that goes both ways at once.
+      // The kind Windows' own `ssh` was tried with (`docs/decisions.md`, "The way to another
+      // computer from Windows").
       stdio: windows && file === "ssh" ? "overlapped" : ["pipe", "pipe", "pipe"],
     });
   } catch {
