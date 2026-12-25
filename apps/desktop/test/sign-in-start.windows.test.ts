@@ -8,8 +8,12 @@ import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { APP_ID } from "../src/main/identity.ts";
-import { addedOnceFile } from "../src/main/login-item.ts";
-import { signInCommand, signInStart, windowsStartupList } from "../src/main/sign-in-start.ts";
+import {
+  signInCommand,
+  signInMark,
+  signInStart,
+  windowsStartupList,
+} from "../src/main/sign-in-start.ts";
 
 describe.runIf(process.platform === "win32")("#5665: the startup list on Windows' registry", () => {
   const root = `Software\\ClawtrateTest-${randomUUID()}`;
@@ -59,7 +63,11 @@ describe.runIf(process.platform === "win32")("#5665: the startup list on Windows
     // Another value came in meanwhile, or none is there: nothing is done.
     expect(await list.write(null, "x")).toMatchObject({ entry: { text: command }, did: false });
     expect(await list.write("y", "x")).toMatchObject({ entry: { text: command }, did: false });
-    expect(await list.remove("y")).toMatchObject({ entry: { text: command }, did: false });
+    // Told apart to the letter, also by one that doesn't show.
+    expect(await list.remove(`${command}\u00ad`)).toMatchObject({
+      entry: { text: command },
+      did: false,
+    });
     expect(await list.write(command, "x")).toMatchObject({ entry: { text: "x" }, did: true });
     expect(await list.remove("x")).toMatchObject({ entry: null, did: true });
     expect(await list.remove("x")).toMatchObject({ entry: null, did: false });
@@ -74,10 +82,10 @@ describe.runIf(process.platform === "win32")("#5665: the startup list on Windows
   it("#5665: reads the person's choice in Windows, and takes what it can't read as such", async () => {
     for (const [type, data, says] of [
       ["REG_BINARY", ON, "on"],
-      ["REG_BINARY", "060000000000000000000000", "on"],
+      ["REG_BINARY", "000000000000000000000000", "on"],
       ["REG_BINARY", OFF, "off"],
       ["REG_BINARY", "070000000000000000000000", "off"],
-      ["REG_BINARY", "000000000000000000000000", "unreadable"],
+      ["REG_BINARY", "03", "unreadable"],
       ["REG_BINARY", "", "unreadable"],
       ["REG_SZ", "02", "unreadable"],
       ["REG_DWORD", "2", "unreadable"],
@@ -96,7 +104,7 @@ describe.runIf(process.platform === "win32")("#5665: the startup list on Windows
       app: join(folder, "Clawtrate.exe"),
       keepsRunning: () => keeps,
       bots: () => true,
-      once: addedOnceFile(join(folder, "mark")),
+      mark: signInMark(join(folder, "mark")),
     });
     expect(await keeper.settle()).toBe("on");
     add(keys.approved, APP_ID, "REG_BINARY", OFF);

@@ -100,6 +100,7 @@ import {
   personsOwnWindowsApp,
   SIGN_IN_MARK,
   SIGN_IN_SWITCH,
+  signInMark,
   signInStart,
   windowsStartupList,
 } from "./sign-in-start.ts";
@@ -1443,9 +1444,9 @@ async function startInterface(): Promise<void> {
       atSignIn = signInStart({
         list: windowsStartupList(),
         app: process.execPath,
-        keepsRunning: closing.keepsRunning,
+        keepsRunning: closing.choice,
         bots: () => botsLiveHere(thisMac?.state ?? null),
-        once: addedOnceFile(join(app.getPath("userData"), SIGN_IN_MARK)),
+        mark: signInMark(join(app.getPath("userData"), SIGN_IN_MARK)),
       });
     ipcMain.handle("clawtrate:window-close:get", (event) =>
       fromAppPage(event) ? closing.keepsRunning() : null,

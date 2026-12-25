@@ -14,10 +14,10 @@
 // The installer and the uninstaller take the entry away too (packaging/installer.nsh).
 
 import type { ClawtrateState, SignInStart } from "@clawtrate/core";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { win32 } from "node:path";
 import { APP_ID, PRODUCT_NAME } from "./identity.ts";
-import { botsHere, type AddedOnce } from "./login-item.ts";
+import { botsHere } from "./login-item.ts";
 import { runUpdatePowerShell } from "./private-update-directory.ts";
 import { INSTALL_KEY, type RunScript } from "./windows-install.ts";
 
@@ -25,6 +25,16 @@ import { INSTALL_KEY, type RunScript } from "./windows-install.ts";
 export const SIGN_IN_SWITCH = "at-login";
 /** The file in the data folder that says Clawtrate added its entry. The installer deletes it. */
 export const SIGN_IN_MARK = "sign-in-start";
+/**
+ * What that file says: `adding` from before the entry is written, `added` once it is there. So an
+ * entry that is missing was deleted by the person after `added`, and never got written after
+ * `adding`: Clawtrate ended, or the PC went off, in between.
+ */
+export type SignInMark = {
+  read(): "adding" | "added" | null;
+  keep(word: "adding" | "added"): boolean;
+  clear(): void;
+};
 /** The longest command Windows runs from its startup list, in characters. */
 const LONGEST_COMMAND = 260;
 /** PowerShell's first start on a PC can take most of a minute while the person signs in. */
@@ -44,7 +54,7 @@ export function botsLiveHere(state: ClawtrateState | null): boolean | null {
 export type StartupLook = {
   /** The value under Clawtrate's name; `text` is null for one that is no plain string. */
   entry: { text: string | null } | null;
-  /** The person's choice in Windows. Off too when it is there and can't be read. */
+  /** The person's choice in Windows, or that it is there and can't be read. */
   windows: "on" | "off" | "unreadable";
   /** The folder the installer registered for this account alone, and the one for everyone. */
   forOne: string | null;
@@ -72,6 +82,9 @@ export const STARTUP_KEYS = {
 // Every key is opened to read, except Run for a write or a removal. A text is answered in base64, as
 // Windows PowerShell writes other letters of a folder's name in the console's own code page. No
 // cmdlet is used: one started from a newer PowerShell's window finds that one's modules, not its own.
+// Windows has no published form for the person's choice. It is 12 bytes, and as Firefox reads it, an
+// even first byte is on and an odd one off. An entry is on the disk before the answer says it is
+// there, so a power cut after that can't look like the person's deletion.
 const script = `
 $ErrorActionPreference='Stop'
 $name=$env:CLAWTRATE_SIGN_IN_NAME
@@ -86,7 +99,7 @@ function Read-Value($root,$path,$name) {
     if ($null -eq $value) { return $null }
     $kind=[string]$key.GetValueKind($name)
     if ($kind -eq 'String') { $text=[string]$value } else { $text=$null }
-    if ($kind -eq 'Binary' -and $value.Length -gt 0) { $first=[int]$value[0] } else { $first=$null }
+    if ($kind -eq 'Binary' -and $value.Length -eq 12) { $first=[int]$value[0] } else { $first=$null }
     return @{ text=$text; first=$first }
   } finally { $key.Dispose() }
 }
@@ -95,11 +108,14 @@ $did=$false
 $what=$env:CLAWTRATE_SIGN_IN_DO
 if ($what) {
   $before=$env:CLAWTRATE_SIGN_IN_BEFORE
-  if ($before) { $same=$null -ne $entry -and $entry.text -ceq $before } else { $same=$null -eq $entry }
+  if ($before) { $same=$null -ne $entry -and [string]::Equals($entry.text,$before,'Ordinal') } else { $same=$null -eq $entry }
   if ($same) {
     if ($what -eq 'write') {
       $key=$user.CreateSubKey($run)
-      try { $key.SetValue($name,$env:CLAWTRATE_SIGN_IN_COMMAND,'String') } finally { $key.Dispose() }
+      try {
+        $key.SetValue($name,$env:CLAWTRATE_SIGN_IN_COMMAND,'String')
+        $key.Flush()
+      } finally { $key.Dispose() }
     } else {
       $key=$user.OpenSubKey($run,$true)
       try { $key.DeleteValue($name) } finally { $key.Dispose() }
@@ -112,8 +128,9 @@ $windows='unreadable'
 try {
   $choice=Read-Value $user $env:CLAWTRATE_SIGN_IN_APPROVED $name
   if ($null -eq $choice) { $windows='on' }
-  elseif ($choice.first -eq 2 -or $choice.first -eq 6) { $windows='on' }
-  elseif ($null -ne $choice.first -and $choice.first % 2 -eq 1) { $windows='off' }
+  elseif ($null -ne $choice.first) {
+    if ($choice.first % 2 -eq 0) { $windows='on' } else { $windows='off' }
+  }
 } catch {}
 $one=Read-Value $user $env:CLAWTRATE_SIGN_IN_INSTALL 'InstallLocation'
 $all=Read-Value $machine $env:CLAWTRATE_SIGN_IN_INSTALL 'InstallLocation'
@@ -192,27 +209,58 @@ function sameFolder(one: string, other: string): boolean {
   }
 }
 
+/** The mark as a file at `path`, whole or not at all. One that says anything else is `added`. */
+export function signInMark(path: string): SignInMark {
+  return {
+    read() {
+      try {
+        return readFileSync(path, "utf8") === "adding" ? "adding" : "added";
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : "added";
+      }
+    },
+    keep(word) {
+      const writing = `${path}.writing`;
+      try {
+        writeFileSync(writing, word, { mode: 0o600, flush: true });
+        renameSync(writing, path);
+        return true;
+      } catch {
+        rmSync(writing, { force: true });
+        return false;
+      }
+    },
+    clear() {
+      try {
+        rmSync(path, { force: true });
+      } catch {
+        // Kept: an entry that is missing then stays missing.
+      }
+    },
+  };
+}
+
 /**
  * Keeps the entry as the setting, the bots and Windows have it, at each `settle`, and answers what
  * Settings says of it. A person who turned it off in Windows, or deleted it, has said no: neither
- * is ever undone. `once` is kept from before the entry is written until Clawtrate itself takes it
- * away, so an entry that is missing with it kept was deleted by the person.
+ * is ever undone. What can't be read, the setting or Windows' choice, changes nothing.
  */
 export function signInStart({
   list,
   app,
   keepsRunning,
   bots,
-  once,
+  mark,
   exists = existsSync,
   isSame = sameFolder,
 }: {
   list: StartupList;
   /** The running program. */
   app: string;
-  keepsRunning(): boolean;
+  /** The setting; null when it can't be read. */
+  keepsRunning(): boolean | null;
   bots(): boolean | null;
-  once: AddedOnce;
+  mark: SignInMark;
   exists?: (path: string) => boolean;
   isSame?: (one: string, other: string) => boolean;
 }): { settle(): Promise<SignInStart> } {
@@ -234,41 +282,42 @@ export function signInStart({
         : null;
     const keeps = keepsRunning();
     const live = bots();
-    if (everyone || !keeps || live === false) {
-      if (own !== null) await remove(own);
-      return everyone && keeps && (own !== null || !look.entry) ? "everyone" : "none";
+    if (everyone || keeps === false || live === false) {
+      const goes = own !== null && keeps !== null;
+      if (goes) await remove(own);
+      return everyone && keeps !== false && (goes || !look.entry) ? "everyone" : "none";
     }
-    const state = (now: StartupLook) => (now.windows === "on" ? "on" : "off-in-windows");
     const command = signInCommand(look.forOne!);
     if (own !== null && same(own, command)) {
-      if (!once.added()) once.mark();
-      return state(look);
+      if (mark.read() !== "added") mark.keep("added");
+      return said(look);
     }
-    if (live === null || command.length > LONGEST_COMMAND) return "none";
-    if (own !== null) {
-      // An older place of this install. One that Windows has off is left as it is.
-      if (look.windows !== "on") return "off-in-windows";
-      const after = await list.write(own, command);
-      return after.entry?.text === command ? state(after) : "none";
+    if (keeps === null || live === null || command.length > LONGEST_COMMAND) return "none";
+    // Under Clawtrate's name, but another copy's or changed by hand; or nobody knows if it is off.
+    if ((look.entry && own === null) || look.windows === "unreadable") return "none";
+    // An older place of this install. One that Windows has off is left as it is.
+    if (own !== null && look.windows === "off") return "off-in-windows";
+    if (own === null) {
+      if (mark.read() === "added") return "removed";
+      // With it off in Windows, it is added all the same, and listed there to be turned on.
+      if (!mark.keep("adding")) return "none";
     }
-    // Under Clawtrate's name, but another copy's or changed by hand.
-    if (look.entry) return "none";
-    if (once.added()) return "removed";
-    // Off, as far as anyone can tell. Added with it off, it is listed in Windows to be turned on.
-    if (look.windows === "unreadable") return "off-in-windows";
-    if (!once.mark()) return "none";
-    const after = await list.write(null, command).catch(() => null);
-    if (after?.entry?.text === command) return state(after);
-    once.unmark();
-    return "none";
+    const after = await list.write(own, command);
+    if (after.entry?.text !== command) return "none";
+    mark.keep("added");
+    return said(after);
   }
+
+  /** What Settings says of an entry that is there. */
+  const said = ({ windows }: StartupLook): SignInStart =>
+    windows === "on" ? "on" : windows === "off" ? "off-in-windows" : "none";
 
   // The mark goes first: an entry without one is taken as Clawtrate's own at the next look.
   async function remove(text: string): Promise<void> {
-    once.unmark();
+    mark.clear();
     const after = await list.remove(text).catch(() => null);
-    // Gone meanwhile by the person's hand, or still there.
-    if (!after?.did) once.mark();
+    // Gone meanwhile by another's hand. With no answer, nobody knows, and the next look says.
+    if (after && !after.did) mark.keep("added");
   }
 
   // One at a time, and one that waits its turn answers everyone who asks meanwhile.

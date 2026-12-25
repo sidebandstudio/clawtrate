@@ -124,6 +124,8 @@ describe("packaging configuration", () => {
     expect(remove).toContain(`\${if} $0 == '${command}'`);
     expect(remove.indexOf("${if} $0 ==")).toBeLessThan(remove.indexOf("DeleteRegValue"));
     expect(remove).toContain(`Delete "$APPDATA\\\${PRODUCT_NAME}\\${SIGN_IN_MARK}"`);
+    // The mark first: an entry left without one puts itself right.
+    expect(remove.indexOf('Delete "$APPDATA')).toBeLessThan(remove.indexOf("DeleteRegValue"));
     expect(code.match(/DeleteRegValue .*/g)).toEqual([`DeleteRegValue ${run}`]);
     expect(code).not.toContain("StartupApproved");
     // An uninstall that is part of an update leaves it.

@@ -30,23 +30,20 @@
 
 ; Clawtrate's entry in this account's startup list (#5665), which the app itself writes
 ; (apps/desktop/src/main/sign-in-start.ts), always to HKCU. The macro takes it away only when it
-; starts the app in DIR, and with it the app's own note that it added one, so a copy installed later
-; may add it again. An entry that isn't there leaves the note: the person deleted it, and it stays
-; deleted. Whether the person has it off in Windows is another value, under
+; starts the app in DIR, and before it the app's own note that it added one, so a copy installed
+; later may add it again. An entry that isn't there leaves the note: the person deleted it, and it
+; stays deleted. Whether the person has it off in Windows is another value, under
 ; Explorer\StartupApproved\Run. Nothing here reads, writes or deletes that one.
 !macro CLAWTRATE_REMOVE_SIGN_IN DIR
   Push $0
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
   ${if} $0 == '"${DIR}\${APP_EXECUTABLE_FILENAME}" --at-login'
-    ClearErrors
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
-    ${ifNot} ${Errors}
-      SetShellVarContext current
-      Delete "$APPDATA\${PRODUCT_NAME}\sign-in-start"
-      ${if} $installMode == "all"
-        SetShellVarContext all
-      ${endif}
+    SetShellVarContext current
+    Delete "$APPDATA\${PRODUCT_NAME}\sign-in-start"
+    ${if} $installMode == "all"
+      SetShellVarContext all
     ${endif}
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
     ClearErrors
   ${endif}
   Pop $0

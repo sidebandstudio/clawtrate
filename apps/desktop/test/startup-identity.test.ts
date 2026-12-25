@@ -3063,6 +3063,20 @@ describe("#5665: Windows starts Clawtrate as its person signs in", () => {
     expect(recorded.windows).toHaveLength(0);
   });
 
+  it("#5665: with a Keep running it can't read, no entry is added, one that is there stays, and a sign-in start goes on", async () => {
+    writeFileSync(join(dataDir, "window-close.json"), "\0".repeat(30));
+    await started(AT_SIGN_IN);
+    lists(["a"]);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(startup.did).toEqual([]);
+    startup.entry = `"${dirname(process.execPath)}\\Clawtrate.exe" --at-login`;
+    lists([]);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(startup.did).toEqual([]);
+    expect(recorded.quits).toBe(0);
+    expect(recorded.trayTip).toBe("Clawtrate");
+  });
+
   it("#5665: the entry comes with the first bot here, and goes with the last one and with Keep running", async () => {
     await started([], []);
     const settled = () => new Promise((resolve) => setTimeout(resolve, 40));

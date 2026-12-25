@@ -11,6 +11,8 @@ export const STILL_RUNNING =
 export type WindowClose = {
   /** Whether closing the window keeps Clawtrate running: on until the person turns it off. */
   keepsRunning(): boolean;
+  /** The same as far as it is known: null when the choice is there and can't be read. */
+  choice(): boolean | null;
   /** Keeps the choice. False when it couldn't be written: the choice is then as it was. */
   setKeepsRunning(on: boolean): boolean;
   /** Whether Clawtrate has said that it still runs after a close. */
@@ -19,16 +21,17 @@ export type WindowClose = {
   markTold(): void;
 };
 
-type Kept = { keepRunning: boolean; told: boolean };
+type Kept = { keepRunning: boolean | null; told: boolean };
 
 /** The two in the file at `path`. A file that is missing or can't be read keeps the defaults. */
 export function windowCloseFile(path: string): WindowClose {
   let kept: Kept = { keepRunning: true, told: false };
   try {
     const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
-    kept = { keepRunning: raw.keepRunning !== false, told: raw.told === true };
-  } catch {
-    // The defaults.
+    const keepRunning = typeof raw.keepRunning === "boolean" ? raw.keepRunning : null;
+    kept = { keepRunning, told: raw.told === true };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") kept = { ...kept, keepRunning: null };
   }
   // Whole or not at all: a crash while writing leaves the file before it.
   const write = (next: Kept) => {
@@ -43,7 +46,8 @@ export function windowCloseFile(path: string): WindowClose {
     }
   };
   return {
-    keepsRunning: () => kept.keepRunning,
+    keepsRunning: () => kept.keepRunning !== false,
+    choice: () => kept.keepRunning,
     setKeepsRunning(on) {
       if (!write({ ...kept, keepRunning: on })) return false;
       kept = { ...kept, keepRunning: on };
@@ -52,7 +56,8 @@ export function windowCloseFile(path: string): WindowClose {
     told: () => kept.told,
     markTold() {
       kept = { ...kept, told: true };
-      write(kept);
+      // A choice that can't be read is left there: it may be read at the next start.
+      if (kept.keepRunning !== null) write(kept);
     },
   };
 }

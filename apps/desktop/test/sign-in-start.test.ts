@@ -3,17 +3,19 @@
 // itself is in sign-in-start.windows.test.ts, and the installer's part in
 // e2e-updates/windows-links-install-modes.spec.ts.
 import type { ClawtrateState } from "@clawtrate/core";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { APP_ID } from "../src/main/identity.ts";
-import { addedOnceFile, type AddedOnce } from "../src/main/login-item.ts";
 import {
   botsLiveHere,
   personsOwnWindowsApp,
   signInCommand,
+  signInMark,
   signInStart,
   windowsStartupList,
+  type SignInMark,
   type StartupList,
   type StartupLook,
 } from "../src/main/sign-in-start.ts";
@@ -35,22 +37,31 @@ function pc(over: Partial<ReturnType<typeof start>> = {}) {
     look: async () => look(),
     async write(before, command) {
       it.calls.push(`write ${command}`);
+      it.seen = it.marked;
+      if (it.cut === "before") throw new Error("Clawtrate ended");
       if (it.entry !== before || it.refuses) return look();
       it.entry = command;
+      if (it.cut === "after") throw new Error("Clawtrate ended");
       return look(true);
     },
     async remove(before) {
       it.calls.push(`remove ${before}`);
+      it.seen = it.marked;
+      if (it.cut === "before") throw new Error("Clawtrate ended");
       it.beforeRemove?.();
       if (it.entry !== before || it.refuses) return look();
       it.entry = null;
+      if (it.cut === "after") throw new Error("Clawtrate ended");
       return look(true);
     },
   };
-  const once: AddedOnce = {
-    added: () => it.marked,
-    mark: () => it.keepsMark && (it.marked = true),
-    unmark: () => void (it.marked = false),
+  const mark: SignInMark = {
+    read: () => it.marked,
+    keep(word) {
+      if (it.keepsMark) it.marked = word;
+      return it.keepsMark;
+    },
+    clear: () => void (it.marked = null),
   };
   /** A start of Clawtrate from `folder`, and what Settings says once it has looked. */
   const settle = (folder = HOME) =>
@@ -59,11 +70,11 @@ function pc(over: Partial<ReturnType<typeof start>> = {}) {
       app: `${folder}\\Clawtrate.exe`,
       keepsRunning: () => it.keeps,
       bots: () => it.bots,
-      once,
+      mark,
       exists: (path) => it.apps.some((app) => app.toLowerCase() === path.toLowerCase()),
       isSame: (one, other) => one.toLowerCase() === other.toLowerCase(),
     }).settle();
-  return { it, settle, list, once };
+  return { it, settle, list, mark };
 }
 const start = () => ({
   entry: null as string | null,
@@ -71,10 +82,14 @@ const start = () => ({
   forOne: HOME as string | null,
   forEveryone: null as string | null,
   apps: [`${HOME}\\Clawtrate.exe`],
-  keeps: true,
+  keeps: true as boolean | null,
   bots: true as boolean | null,
-  marked: false,
+  marked: null as ReturnType<SignInMark["read"]>,
+  /** The mark as it was when the list was last asked for a change. */
+  seen: null as ReturnType<SignInMark["read"]>,
   keepsMark: true,
+  /** Clawtrate ends, or the PC goes off, as the list is changed: before the change, or after it. */
+  cut: null as "before" | "after" | null,
   /** The registry takes no change, as under a policy. */
   refuses: false,
   beforeRemove: null as (() => void) | null,
@@ -134,7 +149,7 @@ describe("#5665: Clawtrate opens as its person signs in to Windows", () => {
     expect(here.windows).toBe("off");
     // Uninstalled, with the entry and the mark, and installed again.
     here.entry = null;
-    here.marked = false;
+    here.marked = null;
     expect(await settle()).toBe("off-in-windows");
     expect(here.windows).toBe("off");
     // Installed elsewhere, with the old entry left: one that is off isn't touched.
@@ -150,17 +165,85 @@ describe("#5665: Clawtrate opens as its person signs in to Windows", () => {
     expect(here.entry).toBe('"D:\\Clawtrate\\Clawtrate.exe" --at-login');
   });
 
-  it("#5665: a choice in Windows that can't be read counts as off, and adds nothing", async () => {
+  it("#5665: a choice in Windows that can't be read adds nothing, repairs nothing and says nothing", async () => {
     const { it: here, settle } = pc({ windows: "unreadable" });
-    expect(await settle()).toBe("off-in-windows");
-    expect(here.calls).toEqual([]);
-    expect(here.marked).toBe(false);
-    here.entry = '"C:\\Gone\\Clawtrate.exe" --at-login';
-    expect(await settle()).toBe("off-in-windows");
-    here.entry = OURS;
-    expect(await settle()).toBe("off-in-windows");
+    expect(await settle()).toBe("none");
+    expect(here.marked).toBeNull();
+    for (const entry of ['"C:\\Gone\\Clawtrate.exe" --at-login', OURS]) {
+      here.entry = entry;
+      expect(await settle()).toBe("none");
+      expect(here.entry).toBe(entry);
+    }
+    here.entry = null;
+    expect(here.marked).toBe("added");
+    expect(await settle()).toBe("none");
     expect(here.calls).toEqual([]);
   });
+
+  it("#5665: a Keep running that can't be read adds no entry and takes none away", async () => {
+    const { it: here, settle } = pc({ keeps: null });
+    expect(await settle()).toBe("none");
+    expect([here.calls, here.marked]).toEqual([[], null]);
+    // With one there: no bots, or an install for everyone, take nothing away either.
+    here.entry = OURS;
+    expect(await settle()).toBe("on");
+    here.bots = false;
+    expect(await settle()).toBe("none");
+    here.forEveryone = HOME;
+    expect(await settle()).toBe("none");
+    here.forEveryone = null;
+    here.bots = true;
+    here.entry = '"C:\\Gone\\Clawtrate.exe" --at-login';
+    expect(await settle()).toBe("none");
+    expect(here.calls).toEqual([]);
+  });
+
+  it("#5665: cut off as it adds its entry, it adds it at the next start, and a deletion after that is the person's", async () => {
+    const { it: here, settle } = pc({ cut: "before" });
+    expect(await settle()).toBe("none");
+    expect([here.entry, here.marked, here.seen]).toEqual([null, "adding", "adding"]);
+    // With Windows having it off by then, it is listed and stays off.
+    here.windows = "off";
+    here.cut = null;
+    expect(await settle()).toBe("off-in-windows");
+    expect([here.entry, here.windows, here.marked]).toEqual([OURS, "off", "added"]);
+    here.entry = null;
+    here.windows = "on";
+    expect(await settle()).toBe("removed");
+    expect(here.entry).toBeNull();
+  });
+
+  it("#5665: cut off just after its entry was written, the next start takes it as its own", async () => {
+    const { it: here, settle } = pc({ cut: "after" });
+    await settle();
+    expect([here.entry, here.marked]).toEqual([OURS, "adding"]);
+    here.cut = null;
+    here.calls.length = 0;
+    expect(await settle()).toBe("on");
+    expect([here.calls, here.marked]).toEqual([[], "added"]);
+    here.entry = null;
+    expect(await settle()).toBe("removed");
+  });
+
+  it.each(["before", "after"] as const)(
+    "#5665: cut off %s its entry was taken away, it puts itself right, and the setting still brings it back",
+    async (cut) => {
+      const { it: here, settle } = pc();
+      await settle();
+      here.keeps = false;
+      here.cut = cut;
+      await settle();
+      // The mark went first.
+      expect([here.seen, here.marked]).toEqual([null, null]);
+      expect(here.entry).toBe(cut === "before" ? OURS : null);
+      here.cut = null;
+      expect(await settle()).toBe("none");
+      expect(here.entry).toBeNull();
+      here.keeps = true;
+      expect(await settle()).toBe("on");
+      expect(here.entry).toBe(OURS);
+    },
+  );
 
   it("#5665: an entry the person deleted is never added again, also after the setting went off and on", async () => {
     const { it: here, settle } = pc();
@@ -196,10 +279,10 @@ describe("#5665: Clawtrate opens as its person signs in to Windows", () => {
     expect(here.calls).toEqual([]);
   });
 
-  it("#5665: an entry Windows doesn't take leaves no mark, so a later look tries again", async () => {
+  it("#5665: an entry Windows doesn't take is tried again at a later look", async () => {
     const { it: here, settle } = pc({ refuses: true });
     expect(await settle()).toBe("none");
-    expect(here.marked).toBe(false);
+    expect(here.marked).toBe("adding");
     here.refuses = false;
     expect(await settle()).toBe("on");
     // One it can't take away keeps the mark.
@@ -207,12 +290,12 @@ describe("#5665: Clawtrate opens as its person signs in to Windows", () => {
     here.keeps = false;
     expect(await settle()).toBe("none");
     expect(here.entry).toBe(OURS);
-    expect(here.marked).toBe(true);
+    expect(here.marked).toBe("added");
   });
 
   it("#5665: an entry that starts an app that is gone is put right, or taken away when none is wanted", async () => {
     const old = '"C:\\Old\\Clawtrate.exe" --at-login';
-    const { it: here, settle } = pc({ entry: old, marked: true });
+    const { it: here, settle } = pc({ entry: old, marked: "added" });
     expect(await settle()).toBe("on");
     expect(here.entry).toBe(OURS);
     here.entry = old;
@@ -268,11 +351,19 @@ describe("#5665: Clawtrate opens as its person signs in to Windows", () => {
   });
 
   it("#5665: a copy no installer put there has no entry, and a path too long for Windows adds none", async () => {
-    const { it: here, settle } = pc({ entry: OURS, marked: true });
+    const { it: here, settle } = pc({ entry: OURS, marked: "added" });
     expect(await settle("C:\\Downloads\\win-unpacked")).toBe("none");
     here.keeps = false;
     expect(await settle("C:\\Downloads\\win-unpacked")).toBe("none");
     expect(here.entry).toBe(OURS);
+    // Nor does one that was only unpacked add its own.
+    here.entry = null;
+    here.marked = null;
+    here.keeps = true;
+    expect(await settle("C:\\Downloads\\win-unpacked")).toBe("none");
+    here.forOne = null;
+    expect(await settle("C:\\Downloads\\win-unpacked")).toBe("none");
+    expect(here.marked).toBeNull();
     const long = `C:\\${"a".repeat(250)}`;
     const far = pc({ forOne: long });
     expect(await far.settle(long)).toBe("none");
@@ -280,7 +371,7 @@ describe("#5665: Clawtrate opens as its person signs in to Windows", () => {
   });
 
   it("#5665: looks run one at a time, and a look that fails changes nothing and says nothing", async () => {
-    const { it: here, list, once } = pc();
+    const { it: here, list, mark } = pc();
     let going = 0;
     const look = vi.fn(async () => {
       expect(++going).toBe(1);
@@ -294,7 +385,7 @@ describe("#5665: Clawtrate opens as its person signs in to Windows", () => {
       app: `${HOME}\\Clawtrate.exe`,
       keepsRunning: () => here.keeps,
       bots: () => here.bots,
-      once,
+      mark,
       exists: () => true,
     });
     const first = keeper.settle();
@@ -330,13 +421,25 @@ describe("#5665: Clawtrate opens as its person signs in to Windows", () => {
     expect(botsLiveHere(null)).toBeNull();
   });
 
-  it("#5665: the mark is a file in the data folder", () => {
-    const once = addedOnceFile(join(tempDir("sign-in-"), "sign-in-start"));
-    expect(once.added()).toBe(false);
-    expect(once.mark()).toBe(true);
-    expect(once.added()).toBe(true);
-    once.unmark();
-    expect(once.added()).toBe(false);
+  it("#5665: the mark is a file in the data folder, whole or not at all, and one it can't read says added", () => {
+    const dir = tempDir("sign-in-");
+    const path = join(dir, "sign-in-start");
+    const mark = signInMark(path);
+    expect(mark.read()).toBeNull();
+    for (const word of ["adding", "added"] as const) {
+      expect(mark.keep(word)).toBe(true);
+      expect(readFileSync(path, "utf8")).toBe(word);
+      expect(signInMark(path).read()).toBe(word);
+    }
+    expect(readdirSync(dir)).toEqual(["sign-in-start"]);
+    writeFileSync(path, "\0\0\0\0\0\0");
+    expect(mark.read()).toBe("added");
+    mark.clear();
+    expect(mark.read()).toBeNull();
+    mark.clear();
+    // A folder in its place can't be read, and nothing can be kept where there is no folder.
+    expect(signInMark(dir).read()).toBe("added");
+    expect(signInMark(join(dir, "gone", "mark")).keep("adding")).toBe(false);
   });
 });
 

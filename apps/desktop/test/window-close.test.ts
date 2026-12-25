@@ -49,6 +49,23 @@ it("#5498: a file it can't read keeps Clawtrate running, and a change it can't w
   expect(lost.told()).toBe(true);
 });
 
+it("#5665: a choice that is there and can't be read isn't known, and is left as it is until the person sets it", () => {
+  const path = join(dir, "window-close.json");
+  // None kept yet is the default, and known.
+  expect(windowCloseFile(path).choice()).toBe(true);
+  for (const bad of ["\0".repeat(40), "", "null", "{}", '{"keepRunning":"no","told":true}']) {
+    writeFileSync(path, bad);
+    const odd = windowCloseFile(path);
+    expect([odd.choice(), odd.keepsRunning()], JSON.stringify(bad)).toEqual([null, true]);
+    odd.markTold();
+    expect(readFileSync(path, "utf8")).toBe(bad);
+  }
+  const set = windowCloseFile(path);
+  expect(set.setKeepsRunning(false)).toBe(true);
+  expect(set.choice()).toBe(false);
+  expect(windowCloseFile(path).choice()).toBe(false);
+});
+
 it("#5498: a write cut short leaves the choice and the line as they were", async () => {
   const real = await vi.importActual<typeof fs>("node:fs");
   const path = join(dir, "window-close.json");
