@@ -10,7 +10,7 @@ import {
   noModelMayUseGoogle,
   type KeptModel,
 } from "../agents/models.ts";
-import { AGENTS, type BotAgent } from "../bots/bot.ts";
+import { AGENTS } from "../bots/bot.ts";
 import type { BotRow } from "../bots/record.ts";
 import { readMeta, writeMeta } from "../schema.ts";
 import type { StateView, Turn } from "../types.ts";
@@ -133,8 +133,6 @@ export function googleChoiceRefused(
   return heldToGoogleModels(state, row, closedToGoogle(to.agent) ? to.agent : undefined);
 }
 
-const CLOSED: readonly BotAgent[] = AGENTS.filter(closedToGoogle);
-
 /** What the shell says of it for a bot, `accounts` for a viewer that sees the accounts (`ShellBot`). */
 export function shownGoogle(
   state: StateView,
@@ -145,7 +143,7 @@ export function shownGoogle(
   const access = accounts && !mayUseGoogleOn(state, bot) ? cantUseGoogle(bot) : undefined;
   if (choice === undefined && access === undefined) return undefined;
   const agents = Object.fromEntries(
-    CLOSED.map((agent) => [agent, heldToGoogleModels(state, bot, agent)!]),
+    AGENTS.filter(closedToGoogle).map((agent) => [agent, heldToGoogleModels(state, bot, agent)!]),
   );
   return {
     ...(choice !== undefined && { choice, agents }),

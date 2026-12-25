@@ -627,7 +627,8 @@ describe("a call of the Google tools", () => {
     s.ok("message.send", { taskId, text: "Hello" });
     const turnId = s.record.snapshot(taskId).turns[0]!.id;
     s.ok("turn.begin", { turnId, subscriptionId, model: on });
-    return { ...s, call: (name: string, input?: Frame) => s.call(name, input, taskId, turnId) };
+    const call = (name: string, input?: Frame) => s.call(name, input, taskId, turnId);
+    return { ...s, call, outside: s.call };
   }
 
   it("#5570: is refused by the running turn's model, whatever the bot is set to, and names no account", async () => {
@@ -666,7 +667,7 @@ describe("a call of the Google tools", () => {
     expect(s.fake.api).toEqual([]);
     expect(s.reads()).toEqual([]);
     // Nothing is read for a draft.
-    expect(await s.call("save_gmail_draft", DRAFT)).toMatchObject({ refused: false });
+    expect(await s.outside("save_gmail_draft", DRAFT)).toMatchObject({ refused: false });
     s.ok("turn.end", { turnId, status: "finished" });
     expect(await s.call("read_calendar")).toMatchObject({ refused: false });
     expect(s.reads()).toEqual(["calendar"]);
@@ -712,7 +713,7 @@ describe("what the app is told", () => {
     expect(before.of("codex")).not.toHaveProperty("noGoogle");
     expect(before.of("kiro").noGoogle).toBe(true);
     hasRead(s);
-    const agents = { kiro: heldFrom("Kiro"), copilot: heldFrom("GitHub Copilot") };
+    const agents = { kiro: heldFrom("Kiro") };
     expect((await shown(s)).otto.google).toEqual({ choice: HELD, agents });
     s.stands({ model: FREE });
     expect((await shown(s)).otto.google).toEqual({ choice: HELD, agents, access: CANT });
