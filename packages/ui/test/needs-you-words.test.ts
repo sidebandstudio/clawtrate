@@ -157,6 +157,14 @@ describe("#3783: a row of what needs you", () => {
   const web = (prompt: string, tool = "WebFetch") =>
     row(asking("a", "approval", prompt, { action: { kind: "tool", tool } }));
 
+  it("#5080: a read from a connected service, or a list of what it offers, leads with what it is", () => {
+    for (const asked of ["Read from shelf: note://one", "List what shelf offers"])
+      expect(needsYouWords(web(asked, "mcp__shelf"))).toMatchObject({
+        decision: asked,
+        change: "Allowing lets Fern use shelf.",
+      });
+  });
+
   it("#4904: a request to open a web page leads with its address and names its site", () => {
     expect(needsYouWords(web("WebFetch: https://example.com@example.org/beds"))).toEqual({
       kind: "Approval",
