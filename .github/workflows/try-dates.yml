@@ -1,0 +1,51 @@
+name: Tests at other dates
+
+# A one-time look: the unit tests and the engine's end-to-end tests with the runner's clock at the
+# turn of the year and at a change to summer time.
+on:
+  push:
+    branches: ["ci-try/dates-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        when:
+          - { name: eve, at: "2026-12-31T23:57:00Z", tz: UTC }
+          - { name: new-year, at: "2027-01-01T12:00:00Z", tz: UTC }
+          - { name: summer-time, at: "2027-03-14T06:58:00Z", tz: America/New_York }
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    env: { ELECTRON_SKIP_BINARY_DOWNLOAD: "1" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 26, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: node .github/scripts/warm-preview.ts unit ${{ matrix.shard }}/8
+      - run: bash .github/at-date.sh "${{ matrix.when.at }}" pnpm test --shard=${{ matrix.shard }}/8
+        env: { TZ: "${{ matrix.when.tz }}" }
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: { shard: [1, 2, 3, 4, 5, 6] }
+    env: { ELECTRON_SKIP_BINARY_DOWNLOAD: "1" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 26, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: bash .github/scripts/install-browser.sh ""
+      - run: node .github/scripts/warm-preview.ts engine
+        env: { CLAWTRATE_PLAYWRIGHT_SHARD: "${{ matrix.shard }}/6" }
+      - run: bash .github/at-date.sh "2027-01-01T12:00:00Z" pnpm e2e:engine
+        env: { CLAWTRATE_PLAYWRIGHT_SHARD: "${{ matrix.shard }}/6" }
