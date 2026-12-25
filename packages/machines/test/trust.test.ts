@@ -108,6 +108,62 @@ describe("a new computer's key", () => {
     }
   });
 
+  // Its own backslashes and slashes, as Windows' `ssh -G` prints them, and its line ends.
+  const onWindows = (files: string) =>
+    `user sam\r\nhostname box.example\r\nport 22\r\nuserknownhostsfile ${files}\r\nglobalknownhostsfile __PROGRAMDATA__\\ssh/ssh_known_hosts __PROGRAMDATA__\\ssh/ssh_known_hosts2\r\n`;
+  const OWN = "/.ssh/known_hosts";
+  const twoIn = (home: string) => `${home}${OWN} ${home}${OWN}2`;
+
+  it("#2195: is shown and kept on Windows, by the paths and line ends its ssh prints", async () => {
+    for (const home of [
+      "~",
+      "C:\\Users\\sam",
+      // An account's name may hold a space, which `ssh -G` prints as it is.
+      "C:\\Users\\Sam Doe",
+      "D:/profiles/sam",
+    ]) {
+      const table = showing("box.example", onWindows(twoIn(home)));
+      const line = `${lineFor("box.example")}\r\n`;
+      const newKey = { line, print: said.replace("\n", "\r\n") };
+      const { result, keys } = await reached({ ...table, newKey });
+      expect(result, home).toEqual({ state: "host-unknown", key: SHOWN });
+      expect(keys[0]?.file, home).toBe(`${home}${OWN}`);
+      const found = { stdout: `# Host box.example found: line 1 \r\n${line}` };
+      const transport = fakeTransport({
+        ...table,
+        keepKey: true,
+        known: (asked) => (asked === 0 ? { code: 1 } : found),
+      });
+      expect(await keepKey(transport, "box", keys[0]!), home).toBe("kept");
+      expect(transport.calls.find(({ method }) => method === "keepKey")?.args).toEqual([
+        `${home}${OWN}`,
+        lineFor("box.example"),
+      ]);
+    }
+  });
+
+  it("#2195: isn't read on Windows where a file's path can't be told whole", async () => {
+    for (const files of ["C:\\Users\\Sam Doe\\keys", "C:\\Users\\%u\\keys", "keys\\known"]) {
+      const { result, methods } = await reached(showing("box.example", onWindows(files)));
+      expect(result, files).toEqual({ state: "host-unknown", why: "settings" });
+      expect(methods, files).not.toContain("newKey");
+    }
+  });
+
+  it("#2195: comes with the line that forgets a changed one on Windows, with no path in it", async () => {
+    const run = refused(
+      "Host key for box.example has changed and you have requested strict checking.",
+    );
+    const forget = async (files: string) => {
+      const table = { ...showing("", onWindows(files)), known: {}, run };
+      return ((await reached(table)).result as { forget?: string }).forget;
+    };
+    for (const home of ["~", "C:\\Users\\sam", "C:\\Users\\Sam Doe"])
+      expect(await forget(twoIn(home)), home).toBe("ssh-keygen -R box.example");
+    // Another file of theirs, whose path would have to be quoted.
+    expect(await forget("C:\\keys\\known")).toBeUndefined();
+  });
+
   it("#5442: comes with the line that forgets it when a known computer shows another, for its name alone", async () => {
     const forget = async (settings: string, known: Table["known"] = {}, why = "has changed") => {
       const host = /port 22$/m.test(settings) ? "box.example" : "[box.example]:2222";

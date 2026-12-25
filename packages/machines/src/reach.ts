@@ -54,6 +54,9 @@ export const SSH_PHRASES: readonly {
   { phrase: "Host is down", state: "unreachable" },
   // "connect to host … port …: Network is unreachable": this computer has no network to it.
   { phrase: "Network is unreachable", state: "unreachable" },
+  // The same two, in the words of Windows' own `ssh`.
+  { phrase: "Host is unreachable", state: "unreachable" },
+  { phrase: "Network unreachable", state: "unreachable" },
   // "Could not resolve hostname …": the name has no address.
   { phrase: SSH_RESOLVE_FAILED, state: "unreachable" },
 ];
@@ -176,7 +179,8 @@ export function keyName(settings: Resolved): string {
 }
 
 /** `ssh`'s own two files, as `ssh -G` prints them: `ssh-keygen` works on the first when told none. */
-const OWN_KEY_FILES = /^(\S+\/\.ssh\/known_hosts) \1(?:2 |2$)/;
+const isOwnKeyFiles = ([first = "", second]: readonly string[]) =>
+  first.endsWith("/.ssh/known_hosts") && second === `${first}2`;
 const BARE_WORD = /^[A-Za-z0-9._~/-]+$/;
 
 /**
@@ -189,12 +193,14 @@ async function forgetLine(
   signal: StopSignal | undefined,
 ): Promise<string | null> {
   const file = settings.userKnownHostsFile;
-  if (file === null || !settings.plainKeys || !BARE_WORD.test(file)) return null;
+  if (file === null || !settings.plainKeys) return null;
+  const own = isOwnKeyFiles(settings.knownHostsFiles);
+  // Of its own file on Windows, `C:\Users\me/.ssh/known_hosts`, nothing is typed.
+  if (!BARE_WORD.test(file) && !(own && DRIVE.test(file))) return null;
   const { host, port } = lookedUpAs(settings);
   const held = await box.known(host, port, [file], callOptions(KNOWN_TIMEOUT_MS, signal));
   if (!isWhole(held) || held.code !== 0) return null;
   const name = keyName(settings);
-  const own = OWN_KEY_FILES.test(settings.knownHostsFiles.join(" "));
   const typed = BARE_WORD.test(name) ? name : `'${name}'`;
   return `ssh-keygen -R ${typed}${own ? "" : ` -f ${file}`}`;
 }
@@ -281,8 +287,24 @@ export interface Resolved {
   readonly plainKeys: boolean;
 }
 
-/** A path under the home or from the root, with nothing in it that `ssh` fills in or unquotes. */
-const PLAIN_PATH = /^(?:~\/|\/)[^%$"'\\]*$/;
+/** The start of a path on Windows. */
+const DRIVE = /^[A-Za-z]:[\\/]/;
+/**
+ * A path under the home or from the root, with nothing in it that `ssh` fills in or unquotes; or one
+ * on Windows, where a `\` parts folders and `__PROGRAMDATA__` is the folder of every account's
+ * programs.
+ */
+const PLAIN_PATH = /^(?:(?:~\/|\/)[^%$"'\\]*|(?:[A-Za-z]:|__PROGRAMDATA__)[\\/][^%$"']*)$/;
+
+/**
+ * The paths of a files line, which `ssh` parts at a space and prints unquoted. Its own two files on
+ * Windows are told even where the account's name has a space.
+ */
+function pathsIn(value: string): string[] {
+  const own = /^(.+\/\.ssh\/known_hosts) \1(2)$/.exec(value)?.[1];
+  if (own !== undefined && DRIVE.test(own)) return [own, `${own}2`];
+  return value.split(" ").filter((path) => path !== "");
+}
 
 /**
  * `hostname`, `user`, `port`, `hostkeyalias`, `userknownhostsfile`, `globalknownhostsfile` and
@@ -309,18 +331,15 @@ export function readResolved(text: string): Resolved | null {
   const hostKeyAlias = alias === undefined || alias === "none" ? null : alias;
   if (hostKeyAlias !== null && !HOST_NAME_PATTERN.test(hostKeyAlias)) return null;
   const paths = (key: string) =>
-    (values.get(key) ?? "")
-      .split(" ")
-      .filter(
-        (path) =>
-          path !== "" &&
-          path.length <= KNOWN_HOSTS_PATH_LIMIT &&
-          [...path].every((character) => character >= " " && character !== "\u007f"),
-      );
+    pathsIn(values.get(key) ?? "").filter(
+      (path) =>
+        path.length <= KNOWN_HOSTS_PATH_LIMIT &&
+        [...path].every((character) => character >= " " && character !== "\u007f"),
+    );
   const userFiles = paths("userknownhostsfile");
-  const named = ["userknownhostsfile", "globalknownhostsfile"]
-    .flatMap((key) => (values.get(key) ?? "").split(" "))
-    .filter((path) => path !== "");
+  const named = ["userknownhostsfile", "globalknownhostsfile"].flatMap((key) =>
+    pathsIn(values.get(key) ?? ""),
+  );
   const knownHostsFiles = [...userFiles, ...paths("globalknownhostsfile")].slice(
     0,
     KNOWN_HOSTS_FILES_LIMIT,
