@@ -40,6 +40,7 @@
     "test/bot-pictures.test.ts",
     "test/sent-picture-order.test.ts",
     "test/file-links.test.ts",
+    "test/file-thumbnails.test.ts",
     "test/sideways-scroll.test.ts",
     "test/streaming-caret.test.ts",
     "test/run-endings.test.ts",

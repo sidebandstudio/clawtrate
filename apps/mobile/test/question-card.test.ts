@@ -1284,7 +1284,7 @@ describe("a task's files on iPhone, on the engine", () => {
     expect(preview).toContain("lease.pdf");
     expect(preview).toContain(`${pdf.length} B`);
     // Why it isn't shown, and no Share or Save for what can't be given whole.
-    expect(preview).toContain("application/pdf");
+    expect(preview).toContain("PDF");
     expect(preview).toContain("lease.pdf isn't text or a picture, so it can't be shown here.");
     expect(buttons(drawn, "Share")).toHaveLength(0);
     expect(buttons(drawn, "Save to Files")).toHaveLength(0);

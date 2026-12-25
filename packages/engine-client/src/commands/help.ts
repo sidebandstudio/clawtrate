@@ -447,7 +447,8 @@ export function worksOnTwo(
   const on = bots.find((bot) => bot.id === botId)?.worksOn;
   const machine = workMachines?.find((each) => each.id === on);
   if (machine?.twoConnected !== true || named === undefined) return false;
-  return shownComputer(machine.name) === shownComputer(named);
+  // As it is shown, or whole where another computer would read the same.
+  return named === machine.name || named === shownComputer(machine.name);
 }
 
 /**

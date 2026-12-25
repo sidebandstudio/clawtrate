@@ -675,12 +675,10 @@ test.describe("the status strip", () => {
       [r.x + r.width / 2, r.y + r.height / 2],
     );
     expect(hit).toBe("Retry now");
-    // The strip, the footer and the composer agree.
+    // The strip, the footer and the composer agree, and nothing is asked of the person: no amber.
     await expect(page.locator(".rail-footer")).toContainText("Reconnecting…");
-    await expect(page.locator(".rail-footer .status-dot")).toHaveAttribute(
-      "data-status",
-      "reconnecting",
-    );
+    await expect(page.locator(".rail-footer .status-dot")).toHaveAttribute("data-status", "busy");
+    await expect(page.getByTestId("status-strip")).toHaveAttribute("data-tone", "busy");
   });
 
   test("hides transcript text at its height", async ({ page }) => {
@@ -712,6 +710,8 @@ test.describe("the status strip", () => {
     const strip = page.getByTestId("status-strip");
     // Bots and tasks are back; the open task's history has not reloaded.
     await expect(strip).toContainText("catching up");
+    // It asks nothing of the person: no amber at the foot either (#5515).
+    await expect(page.locator(".rail-footer .status-dot")).toHaveAttribute("data-status", "busy");
     await page.waitForTimeout(500);
     await expect(strip).toContainText("catching up");
     await expect(strip).not.toContainText("Synced");

@@ -109,12 +109,13 @@ export interface AcpAgent {
     /**
      * How a look learns which of them are the agent's own free ones, for an agent that has some:
      * one more short run, only when the list has a model `of` takes, and whether each model it
-     * names is free. A run that fails says nothing of any.
+     * names is free, undefined where it doesn't say. It is the newer list: a model `of` takes that
+     * it doesn't name is gone. A run that fails, or names none, says nothing of any.
      */
     readonly free?: {
       readonly of: (id: string) => boolean;
       readonly args: readonly string[];
-      readonly read: (stdout: string) => ReadonlyMap<string, boolean>;
+      readonly read: (stdout: string) => ReadonlyMap<string, boolean | undefined>;
     };
   };
   /**

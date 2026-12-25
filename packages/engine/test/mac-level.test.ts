@@ -40,6 +40,8 @@ const PICTURE: ComputerResult = { status: "picture", width: 160, height: 90, png
 const LONG = "The garden opens at nine, and the gate stays open until six. ".repeat(4);
 const LOOK = { action: "screenshot" };
 const CLICK = { action: "click", x: 120, y: 40 };
+/** Room for the engine to ask the Mac again, which it does about once a second, on any machine. */
+const MAC_ASKED_AGAIN = 20_000;
 /** One call of every action the tool takes. An action added later fails to compile here. */
 const CALLS: Record<(typeof input.action.options)[number], Frame> = {
   screenshot: {},
@@ -562,16 +564,16 @@ describe("#4657: the engine's rules for View only", () => {
     const first = await e.card(taskId);
     expect(first).toMatchObject({ action: { computer: "accessibility" } });
     state = "recording";
-    const second = await vi.waitFor(() => e.card(taskId, first), 5000);
+    const second = await vi.waitFor(() => e.card(taskId, first), MAC_ASKED_AGAIN);
     expect(second).toMatchObject({ action: { computer: "recording" } });
     // The level goes up as the bot waits: once the Mac is ready, its yes for looking isn't enough.
     await e.level("control");
     state = "ready";
-    const third = await vi.waitFor(() => e.card(taskId, second), 5000);
+    const third = await vi.waitFor(() => e.card(taskId, second), MAC_ASKED_AGAIN);
     expect(third.prompt).toBe("Ada wants to use this Mac");
     await e.answer(third, "allow_once");
     expect(await calling).toMatchObject({ error: false });
-  });
+  }, 60_000);
 
   it("#4657: the person's own hands stay on the Mac through both changes, and the bot's waiting click is not sent", async () => {
     const mine = vi.fn<ComputerHost["perform"]>(async ({ action }) =>
@@ -621,13 +623,13 @@ describe("#4657: the engine's rules for View only", () => {
     const { use } = await e.working();
     await use(LOOK);
     const waiting = use(CLICK);
-    await vi.waitFor(() => expect(performed(host)).toContain("quiet"), 5000);
+    await vi.waitFor(() => expect(performed(host)).toContain("quiet"), MAC_ASKED_AGAIN);
     await e.level("view");
     expect(await waiting).toEqual({ said: viewOnly, error: true });
     const before = performed(host).length;
     expect(await use(LOOK)).toMatchObject({ error: false });
     expect(performed(host).slice(before)).toEqual(["screenshot"]);
-  });
+  }, 60_000);
 
   it("#4657: a run the person stopped stays stopped when the level changes", async () => {
     const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();

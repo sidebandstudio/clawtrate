@@ -8,7 +8,8 @@ import { askControlWithin } from "@clawtrate/engine/control";
 import type { EngineSocket } from "@clawtrate/engine-client";
 import { lstatSync } from "node:fs";
 import { WebSocket } from "ws";
-import { keyedSocket, keyUrl } from "./key-way.ts";
+import { isHeldBack } from "./held-back.ts";
+import { keyedSocket, keyUrl, pinnedSocket } from "./key-way.ts";
 import type { Dial } from "./other-computer.ts";
 
 /** How long the control socket has for its answer, which an engine makes at once. */
@@ -151,17 +152,36 @@ const openSocket = (url: string, host?: string): EngineSocket =>
  * Dials engines for `withOtherComputer`. `home`: the folder of this computer's own background
  * engine. A computer saved without its engine's id is that engine by its port; so is a setup code's.
  * An engine at any other address first shows its key, the code's or else the one kept, where there
- * is one. This computer's own is known by its control socket.
+ * is one. One paired on the local network (`lan`) shows it by the connection itself, to `openPinned`,
+ * and only there is the certificate left to that check. This computer's own is known by its control
+ * socket.
  */
 export function dialSameComputer(options: {
   home: string;
   open?: (url: string, host?: string) => EngineSocket;
+  openPinned?: typeof pinnedSocket;
+  heldBack?: (failed: { address: string; code: string | undefined; afterMs: number }) => boolean;
   platform?: NodeJS.Platform;
   lookMs?: number;
 }): Dial {
   const { home, open = openSocket, platform = process.platform, lookMs = LOOK_MS } = options;
+  const { openPinned = pinnedSocket } = options;
+  const { heldBack = (failed) => isHeldBack(failed, platform) } = options;
   return (url, kept, key, found) => {
     if (!reachesThisComputer(url)) {
+      if (kept?.lan !== undefined) {
+        const since = performance.now();
+        const { hostname } = new URL(url);
+        return openPinned(
+          url,
+          kept.lan.pin,
+          () => found?.("other"),
+          (code) => {
+            const afterMs = performance.now() - since;
+            if (heldBack({ address: hostname, code, afterMs })) found?.("held-back");
+          },
+        );
+      }
       const its = key ?? kept?.key;
       return its === undefined ? open(url) : keyedSocket(open(keyUrl(url)), its, found);
     }

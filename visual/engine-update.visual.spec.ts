@@ -51,11 +51,11 @@ async function openPanel(page: Page) {
 /** The command waits under Other ways with its Copy, closed until it is pressed. */
 async function otherWays(row: Locator) {
   const copy = row.getByRole("button", { name: "Copy" });
-  await expect(row.getByText("clawtrate-engine update")).toBeHidden();
+  await expect(row.getByText("~/.local/bin/clawtrate-engine update")).toBeHidden();
   await expect(copy).toHaveCount(0);
   await row.getByText("Other ways", { exact: true }).click();
   await expect(row.getByText("Run this in Terminal on Devbox.")).toBeVisible();
-  await expect(row.getByText("clawtrate-engine update")).toBeVisible();
+  await expect(row.getByText("~/.local/bin/clawtrate-engine update")).toBeVisible();
   await expect(copy).toBeVisible();
 }
 

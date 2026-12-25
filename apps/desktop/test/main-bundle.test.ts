@@ -108,6 +108,7 @@ describe("the desktop main bundle", () => {
     const engine = [...importsOf(resolve(DESKTOP, "src/host/same-computer.ts")).packages.keys()];
     expect(engine.filter((name) => name.startsWith("@clawtrate/engine"))).toEqual([
       "@clawtrate/engine/control",
+      "@clawtrate/engine/lan-addresses",
       "@clawtrate/engine/key-check",
     ]);
     // The check of an engine's key loads the key's own file and its words, and no more.

@@ -1,5 +1,6 @@
-// What a wait in the Simulator checks says when it runs out (#1218), how screen reads
-// parse, retry and keep failure artifacts (#2015), and when a flow is run again (#1709).
+// What a wait in the Simulator checks says when it runs out (#1218), that a wait for something to
+// go looks once more after it runs out (#5286), how screen reads parse, retry and keep failure
+// artifacts (#2015), and when a flow is run again (#1709).
 
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,9 +14,11 @@ import {
   steps,
   until,
   waitForLayout,
+  waitGone,
   whereAre,
   type MaestroChild,
   type MaestroRun,
+  type Step,
 } from "../simulator/harness.ts";
 
 const box = (y1: number, y2: number) => [{ x1: 24, y1, x2: 300, y2, text: "" }];
@@ -52,6 +55,46 @@ describe("until", () => {
 
   it("gives what the check gave", async () => {
     await expect(until("the rows", async () => 7, -1)).resolves.toBe(7);
+  });
+});
+
+describe("waitGone", () => {
+  /**
+   * Run `step` as Maestro does on a slow runner, where each read of the screen takes 25 s and
+   * shows it as it was when the read began, against Stop that goes at `goneAt`. A wait reads until
+   * its time is up and stands on its last read, even one that began before Stop went (#5286).
+   */
+  function run(step: Step, goneAt: number) {
+    let now = 0;
+    let reads = 0;
+    const shown = () => {
+      reads += 1;
+      const was = now < goneAt;
+      now += 25_000;
+      return was;
+    };
+    const passes = (command: Step): boolean => {
+      if (typeof command === "string") throw new Error(`Unexpected command ${command}`);
+      const [name, args] = Object.entries(command)[0] as [string, Record<string, unknown>];
+      if (name === "runFlow") return (args.commands as Step[]).every(passes);
+      if (name !== "extendedWaitUntil") throw new Error(`Unexpected command ${name}`);
+      expect(args.notVisible).toEqual({ id: "stop" });
+      const end = now + (args.timeout as number);
+      let gone: boolean;
+      do {
+        gone = !shown();
+      } while (!gone && now < end);
+      return gone || args.optional === true;
+    };
+    return { passed: passes(step), reads };
+  }
+
+  it("#5286: passes when Stop goes as the wait runs out, by one look after the wait's last read", () => {
+    expect(run(waitGone({ id: "stop" }, 60_000), 60_000)).toEqual({ passed: true, reads: 4 });
+  });
+
+  it("#5286: still fails when Stop is there at that last look", () => {
+    expect(run(waitGone({ id: "stop" }, 60_000), Infinity)).toEqual({ passed: false, reads: 4 });
   });
 });
 

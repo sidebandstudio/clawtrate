@@ -38,6 +38,7 @@ import {
   formatSize,
   taskFileKey,
 } from "../../../../packages/ui/src/work/files-format.ts";
+import { typeWords } from "../../../../packages/ui/src/work/file-kind.ts";
 import { BotDocument, BotFiles } from "../components/BotFiles.tsx";
 import { ChevronIcon, FileIcon, FolderIcon } from "../components/icons.tsx";
 import { useReduceMotion } from "../components/motion.ts";
@@ -644,7 +645,7 @@ function Reader({
       )}
       {size !== null && <Txt color="text-muted">{formatSize(size)}</Txt>}
       {time !== null && <Txt color="text-muted">{time}</Txt>}
-      {mimeType && <Txt color="text-muted">{redact(mimeType)}</Txt>}
+      {mimeType && <Txt color="text-muted">{typeWords(name, mimeType)}</Txt>}
       {value?.status === "content" && (
         <View style={styles.controls}>
           {document !== null && (

@@ -1,0 +1,19 @@
+- status
+- region "Add a computer":
+  - button "Back to Computers"
+  - heading "Add a computer" [level=3]
+  - text: Run your bots on another computer Your bots stay on this Mac. Make a code here, then use it on the other computer.
+  - button "Make a code"
+  - button "Set up over SSH Or connect one with a setup code. Its bots live there."
+  - status
+- status
+- dialog "Connect to another computer":
+  - heading "Connect to another computer" [level=2]
+  - button "Close"
+  - paragraph: Paste the setup code or link from the computer your bots run on.
+  - textbox "Setup code": clawtrate://pair?host=studio.local%3A4791&code=PICTURESONLYABCDEFGH&pin=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+  - paragraph: It leads to studio on your Wi-Fi.
+  - paragraph: If this Mac asks to find devices on local networks, choose Allow.
+  - status
+  - button "Where do I get one?"
+  - button "Connect"

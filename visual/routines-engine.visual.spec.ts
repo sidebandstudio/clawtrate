@@ -52,6 +52,7 @@ async function onEngine(page: Page, scene?: RunScene) {
                   blocks: [{ kind: "text", text: "Here are **yesterday's notes**." }],
                 },
               ],
+          ...(!waiting && { readsChat: true }),
           omitted: 0,
         };
       }
@@ -356,5 +357,56 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await picture(page, `routines-run-${scene}-dark-${size.name}.png`);
       });
     }
+
+    test("#5470: a run shown in full reads its chat once; one that waits for you doesn't", async ({
+      page,
+    }) => {
+      const reads = () =>
+        page.evaluate(() =>
+          (
+            window as unknown as {
+              clawtrateFixture: { sent: Array<{ type: string; key?: string; opened?: boolean }> };
+            }
+          ).clawtrateFixture.sent.flatMap((each) =>
+            each.type === "markTask" && each.opened && each.key?.includes(":cron:")
+              ? [each.key]
+              : [],
+          ),
+        );
+      for (const scene of ["waiting", "file"] as const) {
+        await routines(page, phone, scene);
+        await view(page)
+          .getByRole("button", { name: /^Morning digest,/ })
+          .click();
+        await page
+          .getByTestId("routine-editor")
+          .getByRole("button", { name: "Runs and details" })
+          .click();
+        await view(page).getByTestId("run-row").first().click();
+        await expect(view(page).getByTestId("scheduled-message")).toBeVisible();
+        if (scene === "waiting") expect(await reads()).toEqual([]);
+        else await expect.poll(async () => (await reads()).length).toBe(1);
+      }
+      // Shown while the app's window is hidden, it waits until the window is back.
+      const hide = (hidden: boolean) =>
+        page.evaluate((hidden) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { info: { kind: string } };
+          };
+          clawtrateFixture.info.kind = "desktop";
+          const value = hidden ? "hidden" : "visible";
+          Object.defineProperty(document, "visibilityState", { configurable: true, value });
+          document.dispatchEvent(new Event("visibilitychange"));
+        }, hidden);
+      await view(page)
+        .getByRole("button", { name: /^Back to Morning digest/ })
+        .click();
+      await hide(true);
+      await view(page).getByTestId("run-row").nth(1).click();
+      await expect(view(page).getByTestId("scheduled-message")).toBeVisible();
+      expect(await reads()).toHaveLength(1);
+      await hide(false);
+      await expect.poll(async () => (await reads()).length).toBe(2);
+    });
   });
 }
