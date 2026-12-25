@@ -149,6 +149,8 @@ interface Turn {
   readonly messages: SDKUserMessage[];
   /** Uuids of this turn's messages that no result has answered yet, in the order sent. */
   outstanding: string[];
+  /** Claude Code reported a prompt of this turn as queued and has not started it yet. */
+  queued: boolean;
   /** Claude Code has taken this turn's prompt, so a stop now reaches the turn. */
   begun: boolean;
   stopping: boolean;
@@ -284,6 +286,11 @@ export class ClaudeSession implements AgentSession {
    * started with none: nothing they ask or do is taken, on a later turn either.
    */
   readonly #pastHelpers = new Set<string>();
+  /**
+   * Task notices seen outside a begun turn and not yet paired with an untagged empty zero-turn
+   * result or cleared when a turn starts.
+   */
+  #taskNotices = 0;
 
   constructor(input: OpenSessionInput, deps: SessionDeps) {
     this.#input = input;
@@ -351,6 +358,7 @@ export class ClaudeSession implements AgentSession {
       id: input.turnId,
       messages: [],
       outstanding: [],
+      queued: false,
       begun: false,
       stopping: false,
       choosing: false,
@@ -516,6 +524,7 @@ export class ClaudeSession implements AgentSession {
       return this.#finish();
     }
     // What was steered in meanwhile.
+    turn.queued = false;
     turn.outstanding = [];
     for (const message of turn.messages.splice(0)) this.#push(turn, message);
   }
@@ -798,6 +807,7 @@ export class ClaudeSession implements AgentSession {
     // What a program runs ends with it; a new one says what it runs from its start.
     this.#tasks.clear();
     this.#theirs.clear();
+    this.#taskNotices = 0;
     const waits = input.beforeActing !== undefined || input.answersOnly === true;
     const prompt = waits ? this.#deliver(this.#prompts) : this.#prompts;
     const query = this.#deps.run({ prompt, options });
@@ -883,11 +893,14 @@ export class ClaudeSession implements AgentSession {
     const stamp = stampOf(message);
     if (stamp.length > 0) this.#answering = this.#owner(stamp);
     const turn = this.#turn;
+    if (turn && !turn.begun && this.#queued(turn, message)) turn.queued = true;
     if (turn && !turn.begun && this.#took(turn, message)) {
       turn.begun = true;
+      turn.queued = false;
+      this.#taskNotices = 0;
       if (turn.stopping) this.#interrupt();
     }
-    if (this.#withholds(message)) return;
+    if (this.#withholds(message, stamp)) return;
     this.#theirs.took(message);
     if (!this.#checked(message)) return this.#stopRun(this.#turn, NOT_CHECKED);
     if (message.type === "system" && message.subtype === "init") {
@@ -932,7 +945,7 @@ export class ClaudeSession implements AgentSession {
     }
     if (message.type === "result") return this.#result(message, stamp);
     if (message.type === "assistant") this.#answeredBy(message);
-    if (turn && this.#answering !== "ended") {
+    if (turn && this.#answering !== "ended" && !turn.queued) {
       for (const event of this.#translator.events(message, turn.id)) this.#emit(event);
     }
   }
@@ -965,7 +978,7 @@ export class ClaudeSession implements AgentSession {
    * the bot's folder when that frame, of a later turn too, says it has a tool that isn't on its list
    * nor the engine's own; one that fits goes on to the engine.
    */
-  #withholds(message: SDKMessage): boolean {
+  #withholds(message: SDKMessage, stamp: readonly string[]): boolean {
     const limited = this.#input.answersOnly === true;
     if (!limited && this.#input.ownFolderOnly !== true) return false;
     if (message.type === "system" && message.subtype === "init") {
@@ -974,10 +987,12 @@ export class ClaudeSession implements AgentSession {
         : startedKept(message, engineServer(this.#input)?.name);
       if (this.#fits) return limited;
     } else {
+      const ignored =
+        message.type === "result" && this.#unrelatedResult(this.#turn, message, stamp) !== false;
       const answers =
         message.type === "assistant" ||
         message.type === "stream_event" ||
-        (message.type === "result" && !message.is_error);
+        (message.type === "result" && !message.is_error && !ignored);
       if (this.#fits || !answers) return false;
     }
     if (this.#turn) {
@@ -1135,6 +1150,12 @@ export class ClaudeSession implements AgentSession {
     return "ended";
   }
 
+  /** Whether Claude Code reports one of `turn`'s messages as queued before starting it. */
+  #queued(turn: Turn, message: SDKMessage): boolean {
+    const queued = queuedUuidOf(message);
+    return queued !== undefined && turn.outstanding.includes(queued);
+  }
+
   /**
    * Whether this frame shows Claude Code has taken the turn's prompt: a frame stamped with one of
    * its uuids, or, from a Claude Code that stamps nothing, the first reply from the model. A hook's
@@ -1142,8 +1163,36 @@ export class ClaudeSession implements AgentSession {
    */
   #took(turn: Turn, message: SDKMessage): boolean {
     if (this.#answering === turn) return true;
-    if (this.#answering !== null) return false;
+    if (this.#answering !== null || turn.queued) return false;
     return message.type === "assistant" || message.type === "stream_event";
+  }
+
+  /**
+   * Whether an unstamped result is not for `turn`: an empty zero-turn result from an earlier task
+   * notice before `turn` began, a non-human origin result that folded no user message in, a success
+   * result while `turn`'s prompt is still queued, or a success result before `turn` began while
+   * user work is still queued (`queued_turn_count > 0`).
+   */
+  #unrelatedResult(
+    turn: Turn | null,
+    result: SDKResultMessage,
+    stamp: readonly string[],
+  ): "task_notice" | "other" | false {
+    if (stamp.length > 0 || this.#answering === "ended") return false;
+    if ((!turn || !turn.begun) && this.#taskNotices > 0 && isEmptyZeroTurnSuccess(result)) {
+      return "task_notice";
+    }
+    if (
+      result.origin !== undefined &&
+      result.origin.kind !== "human" &&
+      result.origin.kind !== "unclassified"
+    ) {
+      return "other";
+    }
+    if (!turn || result.subtype !== "success" || result.is_error) return false;
+    if (!turn.begun && turn.queued) return "other";
+    if (!turn.begun && hasQueuedTurns(result)) return "other";
+    return false;
   }
 
   /**
@@ -1152,9 +1201,9 @@ export class ClaudeSession implements AgentSession {
    * consumed, a steer folded in between tool rounds included), but leaves them out on a zeroed or
    * failed-delivery result and from older Claude Codes. Such a result, with several messages
    * outstanding, is counted for one only when it is `error_during_execution`, the result of a
-   * turn cut short, after which the next message runs as a turn of its own with its own result.
-   * Any other kind ends the turn: a steer folded into a turn gets no result of its own, and
-   * waiting for one would wait for ever.
+   * turn cut short, after which the next message runs as a turn of its own with its own result,
+   * or when `queued_turn_count` says another user turn still waits. Any other kind ends the turn:
+   * a steer folded into a turn gets no result of its own, and waiting for one would wait for ever.
    */
   #result(result: SDKResultMessage, stamp: readonly string[]) {
     if (this.#resuming && isNotFound(result)) {
@@ -1163,8 +1212,13 @@ export class ClaudeSession implements AgentSession {
       return;
     }
     const answering = this.#answering;
-    this.#answering = null;
     const turn = this.#turn;
+    const unrelated = this.#unrelatedResult(turn, result, stamp);
+    if (unrelated !== false) {
+      if (unrelated === "task_notice") this.#taskNotices -= 1;
+      return;
+    }
+    this.#answering = null;
     if (!turn) return;
     // The result of a message of an ended turn, such as a steer that ran after a stop.
     if (stamp.length > 0 ? answering !== turn : answering === "ended") return;
@@ -1175,10 +1229,16 @@ export class ClaudeSession implements AgentSession {
       turn.answered = true;
       return this.#settle(turn);
     }
+    const moreQueued = result.subtype === "success" && !result.is_error && hasQueuedTurns(result);
     if (stamp.length > 0) {
       turn.outstanding = turn.outstanding.filter((uuid) => !stamp.includes(uuid));
-    } else if (result.subtype === "error_during_execution" && turn.outstanding.length > 1) {
+    } else if (
+      (result.subtype === "error_during_execution" || moreQueued) &&
+      turn.outstanding.length > 1
+    ) {
       turn.outstanding.shift();
+    } else if (moreQueued) {
+      return;
     } else {
       turn.outstanding = [];
     }
@@ -1249,6 +1309,7 @@ export class ClaudeSession implements AgentSession {
     }
     if (turn) {
       turn.begun = false;
+      turn.queued = false;
       turn.outstanding = [];
       // The turn's own message, now with the conversation so far, which the new one holds none
       // of; still under its uuid, as it was never answered.
@@ -1374,6 +1435,7 @@ export class ClaudeSession implements AgentSession {
         return true;
       }
       case "task_notification":
+        if (turn === null || !turn.begun) this.#taskNotices += 1;
         this.#taskEnded(message.task_id);
         return true;
       case "background_tasks_changed": {
@@ -1461,6 +1523,7 @@ export class ClaudeSession implements AgentSession {
   #endTurn(turn: Turn, ending: Ending) {
     if (this.#turn !== turn) return;
     this.#turn = null;
+    this.#taskNotices = 0;
     this.#endHelpers();
     this.#foregroundEnded();
     for (const message of turn.messages) this.#endedUuids.add(message.uuid!);
@@ -1533,4 +1596,27 @@ function isNotFound(result: SDKResultMessage): boolean {
     result.startup_failure_reason === "resume_target_not_found" ||
     result.errors.some((error) => error.startsWith(NOT_FOUND))
   );
+}
+
+function queuedUuidOf(message: SDKMessage): string | undefined {
+  const frame = message as unknown as Record<string, unknown>;
+  return frame.type === "command_lifecycle" &&
+    frame.state === "queued" &&
+    typeof frame.command_uuid === "string"
+    ? frame.command_uuid
+    : undefined;
+}
+
+function isEmptyZeroTurnSuccess(result: SDKResultMessage): boolean {
+  return (
+    result.subtype === "success" &&
+    !result.is_error &&
+    result.num_turns === 0 &&
+    result.result === "" &&
+    result.local_command === undefined
+  );
+}
+
+function hasQueuedTurns(result: SDKResultMessage): boolean {
+  return typeof result.queued_turn_count === "number" && result.queued_turn_count > 0;
 }
