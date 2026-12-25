@@ -65,6 +65,8 @@ import {
 } from "../src/move.ts";
 import type { DiskNames } from "../src/bots/index.ts";
 import { botEffectHandlers } from "../src/bots/work.ts";
+import { othersFiles } from "../src/chat/tables.ts";
+import { googleReads, markGoogleRead } from "../src/connections/google-models.ts";
 import { createMachineHub, MOVE_ALLOW_MAX_MS, MOVE_ALLOW_MS } from "../src/remote.ts";
 import { EngineRecord } from "../src/record.ts";
 import { arrivingAwayLine, noSubscriptionLine, STILL_ARRIVING } from "../src/turns/commands.ts";
@@ -90,7 +92,7 @@ import {
   startWork,
   WORK_HELD,
 } from "../src/work.ts";
-import { BEFORE_ARRIVAL_JOINS, testRecord } from "./helpers.ts";
+import { addPerson, BEFORE_ARRIVAL_JOINS, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 /** A folder whose disk this file says is another, as `statSync` answers for it. */
@@ -490,15 +492,31 @@ const LIMITED: Record<
   },
   // Only a card or the owner's own app sets it.
   macViewOnly: { shown: true, bad: "yes" },
+  googleRead: { shown: ["calendar"], bad: ["another account's"] },
+  othersFiles: { shown: true, bad: "yes" },
+};
+/** Those no command of a person's sets, in the record of the computer the bot is on. */
+const IN_RECORD: Partial<
+  Record<(typeof MOVED_LIMITS)[number], (db: DatabaseSync, id: string) => void>
+> = {
+  macViewOnly: (db, id) =>
+    void db.prepare("UPDATE bots SET mac_view_only = 1 WHERE id = ?").run(id),
+  googleRead: (db, id) => markGoogleRead(db, id, ["calendar"]),
+  // Someone else used that engine.
+  othersFiles: (db) => {
+    if (!othersFiles(db)) addPerson(db);
+  },
 };
 const ALL_LIMITS = Object.fromEntries(MOVED_LIMITS.map((limit) => [limit, LIMITED[limit].shown]));
 
 /** Limits Wren here so, and in no other way. */
 async function limitWren(at: At, limits: readonly (typeof MOVED_LIMITS)[number][]) {
-  if (limits.includes("macViewOnly"))
-    await at.restartMac((db) =>
-      db.prepare("UPDATE bots SET mac_view_only = 1 WHERE id = ?").run(at.wren),
-    );
+  const kept = limits.flatMap((limit) => IN_RECORD[limit] ?? []);
+  if (kept.length > 0) await at.restartMac((db) => kept.forEach((set) => set(db, at.wren)));
+  if (limits.includes("othersFiles")) {
+    const rota = { name: "rota.txt", text: "Noor rows on Monday." };
+    await ask(at.mac.me, "call", "bot.reference.add", { botId: at.wren, ...rota });
+  }
   const set = limits.map((limit) => LIMITED[limit].set?.(at));
   const payload = Object.assign({ botId: at.wren, permissions: "full" }, ...set) as Payload;
   expect(await command(at.mac.me, "bot.update", payload)).toMatchObject({ ok: true });
@@ -515,8 +533,9 @@ const stoppedOnceMade = (own: OwnBots): OwnBots => ({
 });
 
 /**
- * Wren at home, with whether it may only look at a Mac, which the shell doesn't say of a bot that
- * lands. The engine there holds its record alone, so this reads a copy.
+ * Wren at home, with what the shell doesn't say of a bot that lands: whether it may only look at a
+ * Mac, what it has read of a Google account and whether its files may be someone else's. The engine
+ * there holds its record alone, so this reads a copy.
  */
 async function limitsAtHome(at: At): Promise<Frame & { id: string }> {
   const bot = (await wrenAtHome(at)).find(({ status }) => status !== "removed");
@@ -527,7 +546,10 @@ async function limitsAtHome(at: At): Promise<Frame & { id: string }> {
   const db = new DatabaseSync(join(copy, "record.sqlite"));
   try {
     const row = db.prepare("SELECT mac_view_only FROM bots WHERE id = ?").get(bot!.id);
-    return { ...bot!, macViewOnly: row!.mac_view_only === 1 };
+    return {
+      ...{ ...bot!, macViewOnly: row!.mac_view_only === 1 },
+      ...{ googleRead: googleReads(db, bot!.id), othersFiles: othersFiles(db) },
+    };
   } finally {
     db.close();
   }
@@ -815,6 +837,24 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(await part(sent)).toMatchObject({ ok: true });
     expect(await landed()).toMatchObject({ id: "wren" });
     expect(await landed()).not.toHaveProperty("askFirst");
+  });
+
+  it("#5510: what comes of a bot on a second try adds what it has read and whose files it may have, and takes neither off", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const part = await machineParts(at);
+    const settings = { label: null, picture: null, model: null, effort: null, fast: false };
+    const limits = { permissions: "full", usesProfile: true, rules: null };
+    const bot = { name: "Wren", agent: "codex", ...settings, ...limits };
+    const sends = async (more: Payload) => {
+      await at.allowed();
+      const sent = { from: "wren", born: 1, part: "bot", tasks: [], bot: { ...bot, ...more } };
+      expect(await part(sent)).toMatchObject({ ok: true });
+      return limitsAtHome(at);
+    };
+    const marked = { googleRead: ["calendar"], othersFiles: true };
+    expect(await sends({})).toMatchObject({ googleRead: [], othersFiles: false });
+    expect(await sends(marked)).toMatchObject(marked);
+    expect(await sends({})).toMatchObject(marked);
   });
 
   it("#4320: a bot that moves arrives with its permissions, its rules and all else that limits it, also when a first try stopped or a person at home removed what it left", async () => {
