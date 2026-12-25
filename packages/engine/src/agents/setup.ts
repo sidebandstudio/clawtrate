@@ -1613,6 +1613,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   // An install waits for it, so that it never finds the lock taken by this.
   const takenUp = takeUp().catch(() => {});
 
+  /** The look once `agent`'s installer has ended: never the answer of one that began before that. */
+  const lookAfter = async (agent: BotAgent): Promise<LookResult> => {
+    await looks.get(lookKey(defaultTarget(agent)));
+    return look(defaultTarget(agent));
+  };
+
   /**
    * The install of `agent`, as the desktop app's Set up does it: the lock usable; a look that
    * finds no program (one installed by hand since clears the start records and answers `already`);
@@ -1731,11 +1737,6 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     void child.exited.then(() => installersAlive.delete(agent));
     began();
     changed();
-    // Never the answer of a look that began before the installer's end.
-    const lookAfter = async (): Promise<LookResult> => {
-      await looks.get(lookKey(defaultTarget(agent)));
-      return look(defaultTarget(agent));
-    };
     try {
       // The engine waits for its end, its time limit or the engine's close, whichever is first.
       // Neither the limit nor the close ends the installer: ended partway, it could leave a
@@ -1749,7 +1750,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       if (ended === "closed") return failed("cannot-start");
       if (ended === "late") {
         installersRunning.delete(agent);
-        await lookAfter();
+        await lookAfter(agent);
         return failed("timed-out");
       }
       installersRunning.delete(agent);
@@ -1761,14 +1762,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       if (ended.signal !== null || ended.code === null || installLock.unsure.includes(ended.code)) {
         // An end the engine can't tell from the lock tool's own, or not normal: its writer may
         // still run.
-        await lookAfter();
+        await lookAfter(agent);
         return failed(ended.code === LOCK_BUSY ? "busy" : "installer-failed");
       }
       removeFolder();
       release();
       // The lock tool started nothing.
       if (installLock.neverStarted.includes(ended.code)) return failed("cannot-start");
-      const after = await lookAfter();
+      const after = await lookAfter(agent);
       if (ended.code !== 0) return failed("installer-failed");
       return after.state === "not-found" ? failed("still-not-found") : { result: "installed" };
     } finally {
@@ -1901,7 +1902,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         removeFolder();
         if (ended === "closed") return failed("cannot-start");
         installersRunning.delete(agent);
-        await look(defaultTarget(agent));
+        await lookAfter(agent);
         return failed("too-long", await settle());
       }
       const pathChanged = await settle();
@@ -1915,7 +1916,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       if (ended.code === LOCK_BUSY) return failedSo("busy");
       if (ended.code === POLICY_REFUSED) return failedSo("blocked-by-policy");
       if (ended.code === PATH_REFUSED) return failedSo("path-refused");
-      const after = await look(defaultTarget(agent));
+      const after = await lookAfter(agent);
       if (ended.code !== 0) return failedSo("installer-failed");
       return after.state === "not-found"
         ? failedSo("still-not-found")

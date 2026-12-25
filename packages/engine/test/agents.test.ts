@@ -3388,6 +3388,8 @@ const WINDOWS_FIXED = {
  */
 function windowsInstallWork(options: Parameters<typeof setUpWork>[0] = {}) {
   const there = new Set<"claude" | "codex">();
+  /** Each look answers what was there as it began, once `gate` settles. */
+  const looks = { gate: undefined as Promise<void> | undefined, begun: 0 };
   const windows: WindowsPrograms = {
     find: async (agent, env) =>
       there.has(agent as "claude" | "codex")
@@ -3397,7 +3399,12 @@ function windowsInstallWork(options: Parameters<typeof setUpWork>[0] = {}) {
   };
   const agent = (kind: "claude" | "codex"): AgentAdapter => ({
     ...windowsAgent(kind, windows),
-    look: async () => (there.has(kind) ? { found: true, signedIn: false } : { found: false }),
+    look: async () => {
+      const found = there.has(kind);
+      looks.begun += 1;
+      await looks.gate;
+      return found ? { found, signedIn: false } : { found };
+    },
   });
   const agents = new Map([
     ["claude", agent("claude")],
@@ -3406,7 +3413,7 @@ function windowsInstallWork(options: Parameters<typeof setUpWork>[0] = {}) {
   const set = setUpWork({ platform: "win32", env: WINDOWS_ENV, windows, agents, ...options });
   /** The installer's stand-in puts the program in place. */
   const install = (kind: "claude" | "codex") => there.add(kind);
-  return { ...set, install };
+  return { ...set, install, looks };
 }
 
 describe("an install on Windows", () => {
@@ -3823,6 +3830,34 @@ describe("an install on Windows", () => {
     expect(stand.children[0]!.ends).toBe(1);
     expect(entry("claude")).toMatchObject({ installing: false, state: "not-found" });
     expect(attempts()).toEqual([]);
+  });
+
+  it("#2109: a look that began before the Windows installer's end never answers for the time after it", async () => {
+    // Its end, and none in time.
+    for (const [late, value] of [
+      [false, { result: "installed" }],
+      [true, { result: "failed", reason: "too-long" }],
+    ] as const) {
+      const { looks, stand, clock, call, entry, install } = windowsInstallWork();
+      const installing = call("agent.install", { agent: "claude" });
+      await until(() => expect(stand.children).toHaveLength(1));
+      if (late) clock.advance(INSTALL_LIMIT_MS - 1);
+      // Someone presses Check again while the installer runs: that look finds nothing yet.
+      const gate = Promise.withResolvers<void>();
+      looks.gate = gate.promise;
+      const before = call("agents.look", { subscription: "claude", fresh: true });
+      await until(() => expect(looks.begun).toBe(3));
+      looks.gate = undefined;
+      install("claude");
+      if (late) clock.advance(1);
+      else stand.children[0]!.exit(0);
+      await until(() => expect(entry("claude").installing).toBe(false));
+      gate.resolve();
+      expect(await before).toMatchObject({ value: { state: "not-found" } });
+      expect(await installing).toEqual({ value });
+      expect(looks.begun).toBe(4);
+      expect(entry("claude").state).toBe("not-signed-in");
+    }
   });
 
   it("#2109: ends its installer as the engine closes", async () => {
