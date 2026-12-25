@@ -15,6 +15,10 @@ export const openServiceWaits = ({
 }: Pick<Task, "serviceWaits">): TaskServiceWait[] =>
   (waits ?? []).filter(({ stands }) => waitsForAnswer(stands));
 
+/** Whether its last run failed, also while its message waits to go again at a plan's reset. */
+export const lastRunFailed = (task: Pick<Task, "status" | "waitsForReset">): boolean =>
+  task.status === "failed" || task.waitsForReset === true;
+
 /** Whether the task waits for the person: on a request of its run, or with one of these. */
 export const waitsForPerson = (task: Pick<Task, "status" | "serviceWaits">): boolean =>
   task.status === "waiting" || openServiceWaits(task).length > 0;

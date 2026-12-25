@@ -1,7 +1,7 @@
 // Settings › Providers on the engine, drawn from the shell as the engine's client folds it: each
 // subscription with its agent's logo, its plan, Default where its agent's new bots start and the
 // faces of its bots; each bot with what it runs on, a press away from the sheet its own settings
-// open, its job read once per opening and connection; Add account at the title; View all
+// open, and its label; Add account at the title; View all
 // usage; and every link to a subscription landing on its own page.
 import {
   initialState,
@@ -20,9 +20,7 @@ import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { requestProvidersPage, setProvidersPageHandler } from "../src/bots/providers-page.ts";
 import { useProvidersSection } from "../src/bots/ProvidersSection.tsx";
-import { noteJobSaved } from "../src/bots/setup-ask.ts";
-import { offerScope } from "../src/bots/setup-offers.ts";
-import { jobLine, jobShown, ProviderRow } from "../src/settings/ProvidersPage.tsx";
+import { ProviderRow } from "../src/settings/ProvidersPage.tsx";
 import { Settings } from "../src/Settings.tsx";
 
 const NOW = Date.parse("2026-12-10T12:00:00Z");
@@ -325,17 +323,13 @@ describe("Settings › Providers' bots", () => {
     expect(rows.fern).toMatch(/class="sp-value"[^>]*><span>Choose…<\/span>/);
   });
 
-  it("#4656: a bot's job shows its first line, and a full personality its first paragraph, never its markdown", () => {
-    expect(jobLine("\n  Plans my week.\nAnd more.")).toBe("Plans my week.");
-    expect(jobLine(null)).toBeNull();
-    expect(jobLine(" \n ")).toBeNull();
-    const personality =
-      "# Pip\n\nPlans my **week**, and says what's coming up.\n\n## Tone\n\nWarm.\n";
-    expect(jobShown(personality, true)).not.toMatch(/#|\*/);
-    expect(jobShown(personality, true)).toContain("Plans my week");
-    expect(jobShown("Plans my week.", true)).toBe("Plans my week.");
-    expect(jobShown("Plans my week.\nAnd more.", false)).toBe("Plans my week.");
-    expect(jobShown(null, true)).toBeNull();
+  it("#5506: a bot's row has its label as its line, and none without one", () => {
+    const labelled = BOTS.map((each) =>
+      each.id === "otto" ? { ...each, theme: "Planning" } : each,
+    );
+    const rows = botRows(providers(folded(), labelled));
+    expect(rows.otto).toMatch(/class="sp-line"[^>]*>Planning</);
+    expect(rows.fern).not.toContain("sp-line");
   });
 });
 
@@ -410,53 +404,32 @@ const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as { create(element: unknown): Renderer; act(work: () => Promise<void> | void): Promise<void> };
 
-/** Lets answers, and a failed read's next try, arrive. */
-const settle = (ms = 50) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-
-/**
- * Settings at Providers, mounted, over a bridge that counts each bot's job reads. `fails` has its
- * first read fail.
- */
-function mounted(fails: string) {
-  const reads: Record<string, number> = {};
-  let state = folded();
+/** Settings at Providers, over a bridge that never answers. */
+function page(bots: Bot[]) {
+  const state = folded();
   const bridge = {
     info,
     getState: () => state,
     subscribe: () => () => {},
     send: () => new Promise(() => {}),
-    invoke: (command: { type: string; botId?: string }) => {
-      if (command.type !== "readBotJob") return new Promise(() => {});
-      const id = command.botId!;
-      reads[id] = (reads[id] ?? 0) + 1;
-      if (id === fails && reads[id] === 1) return Promise.reject(new Error("away"));
-      return Promise.resolve({ job: `${id}'s job`, stamp: { gatewayId: "gw", target: 1 } });
-    },
+    invoke: () => new Promise(() => {}),
   } as unknown as ClawtrateBridge;
-  const page = (bots: Bot[], at: ConnectionState) =>
-    createElement(BridgeProvider, {
-      bridge,
-      children: createElement(Settings, {
-        connection: at,
-        info,
-        accounts: state.accounts,
-        bots,
-        waitingMessages: "",
-        initialSection: "accounts",
-        updateReading: {} as never,
-        onClose: () => {},
-      }),
-    });
-  return {
-    reads,
-    page,
-    set: (next: ClawtrateState) => {
-      state = next;
-    },
-  };
+  return createElement(BridgeProvider, {
+    bridge,
+    children: createElement(Settings, {
+      connection,
+      info,
+      accounts: state.accounts,
+      bots,
+      waitingMessages: "",
+      initialSection: "accounts",
+      updateReading: {} as never,
+      onClose: () => {},
+    }),
+  });
 }
 
-describe("Settings › Providers' job lines", () => {
+describe("Settings › Providers, mounted", () => {
   const hadDocument = "document" in globalThis;
   const was = (globalThis as { document?: unknown }).document;
   beforeAll(() => {
@@ -473,41 +446,10 @@ describe("Settings › Providers' job lines", () => {
     else delete (globalThis as { document?: unknown }).document;
   });
 
-  it("#4656: each bot's job is read once per opening and connection, an added or saved one alone, a failed one again", async () => {
-    const three = BOTS.slice(0, 3);
-    const { reads, page } = mounted("fern");
-    let tree: Renderer | null = null;
-    await act(() => {
-      tree = create(page(three, connection));
-    });
-    // Fern's failed read is asked again after half a second.
-    await settle(700);
-    expect(reads).toEqual({ otto: 1, fern: 2, juniper: 1 });
-
-    await act(() => noteJobSaved(offerScope(connection), "otto", "Plans my week."));
-    await settle();
-    expect(reads).toEqual({ otto: 2, fern: 2, juniper: 1 });
-
-    const four = [...three, bot("Wren")];
-    await act(() => tree!.update(page(four, connection)));
-    await settle();
-    expect(reads).toEqual({ otto: 2, fern: 2, juniper: 1, wren: 1 });
-
-    const again = { ...connection, connectedAt: 10 };
-    await act(() => tree!.update(page(four, again)));
-    await settle();
-    expect(reads).toEqual({ otto: 3, fern: 3, juniper: 2, wren: 2 });
-
-    await act(() => tree!.unmount());
-    await settle();
-    expect(reads).toEqual({ otto: 3, fern: 3, juniper: 2, wren: 2 });
-  });
-
   it("#4656: the Runs on sheet shows the bot as it is now, and closes once the bot is gone", async () => {
-    const { page } = mounted("");
     let tree: Renderer | null = null;
     await act(() => {
-      tree = create(page(BOTS, connection));
+      tree = create(page(BOTS));
     });
     const sheets = () =>
       tree!.root.findAll(
@@ -520,11 +462,11 @@ describe("Settings › Providers' job lines", () => {
     expect(sheets()).toHaveLength(1);
 
     const renamed = BOTS.map((each) => (each.id === "otto" ? { ...each, name: "Otto II" } : each));
-    await act(() => tree!.update(page(renamed, connection)));
+    await act(() => tree!.update(page(renamed)));
     const named = tree!.root.findAll((node) => typeof node.props["botName"] === "string");
     expect(named.map((node) => node.props["botName"])).toEqual(["Otto II"]);
 
-    await act(() => tree!.update(page(BOTS.slice(1), connection)));
+    await act(() => tree!.update(page(BOTS.slice(1))));
     expect(sheets()).toHaveLength(0);
     await act(() => tree!.unmount());
   });

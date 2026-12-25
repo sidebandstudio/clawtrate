@@ -41,6 +41,7 @@
   - group "Get started":
     - heading "Get started" [level=4]
     - button "Set up a task": Set up a task Choose a job and review the access it needs.
+    - button "Looking for another app?": Looking for another app? Find a way to work with an app you haven't connected.
     - paragraph: Access to an account is separate for every bot. A new bot starts with none.
   - dialog "Set up a task":
     - heading "Set up a task" [level=2]

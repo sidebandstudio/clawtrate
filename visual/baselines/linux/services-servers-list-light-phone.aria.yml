@@ -17,6 +17,9 @@
     - button "Discord, Direct messages and 2 more Otto and Pip have access":
       - text: Discord, Direct messages and 2 more Direct messages and 2 more
       - img "Otto and Pip have access"
+  - group "Get started":
+    - heading "Get started" [level=4]
+    - button "Looking for another app?": Looking for another app? Find a way to work with an app you haven't connected.
     - paragraph: Access to an account is separate for every bot. A new bot starts with none.
   - status
 - status

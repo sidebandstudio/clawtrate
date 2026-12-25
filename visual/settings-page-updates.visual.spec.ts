@@ -69,7 +69,7 @@ for (const [size, theme] of [
         "No newer version yet",
       );
       // Nothing to update: the computer's row alone, no card under it.
-      await expect(updates.getByRole("group", { name: "Engine update" })).toHaveCount(0);
+      await expect(updates.getByRole("group", { name: "Clawtrate update" })).toHaveCount(0);
       await picture(page, `settings-page-updates-${theme}-${size.name}.png`);
     });
   });
@@ -103,12 +103,14 @@ test.describe("settings page updates states", () => {
       ["installed", "Ready at next restart"],
       ["rolled-back", "Couldn't update"],
       ["no-feed", "Couldn't update"],
+      // A check that failed is no failed update: the card says why.
+      ["check-no-feed", "Older than this app"],
     ] as const) {
       await openFixture(page, at(scene), "dark");
       const updates = await openUpdates(page);
       await expect(updates.getByTestId("updates-computer-state")).toHaveText(words);
       // Something to do or wait for: today's card under the row.
-      await expect(updates.getByRole("group", { name: "Engine update" })).toBeVisible();
+      await expect(updates.getByRole("group", { name: "Clawtrate update" })).toBeVisible();
     }
   });
 

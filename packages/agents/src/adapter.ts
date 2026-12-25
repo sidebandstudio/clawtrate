@@ -404,9 +404,12 @@ export type AgentLook =
    * out: `unreachable` when this session cannot reach where the program keeps its sign-in.
    * `signedIn` is left out when nothing the program gave says whether it is signed in.
    * `onlyFree`, only then: it has no sign-in, and every model it can run is one of its own free ones.
+   * `needs` is what a newer version of the program is needed for: any bot (`runs`), or one that
+   * asks before changes (`asks`).
    */
   | {
       readonly found: true;
+      readonly needs?: "runs" | "asks";
       readonly signedIn?: boolean;
       readonly signedOutBecause?: "unreachable";
       readonly onlyFree?: true;

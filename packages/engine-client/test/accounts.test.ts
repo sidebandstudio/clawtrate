@@ -7,7 +7,12 @@ import type { Shell, ShellAgent, ShellBot, ShellSubscription } from "@clawtrate/
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
-import { ENGINE_AGENT_NAMES, engineState, firstBotModel } from "../../ui/src/bots/words.ts";
+import {
+  cantAskLine,
+  ENGINE_AGENT_NAMES,
+  engineState,
+  firstBotModel,
+} from "../../ui/src/bots/words.ts";
 import { foldAccounts } from "../src/fold/accounts.ts";
 import { welcomed } from "../src/fold/connection.ts";
 import { accountIdOf, AGENT_NAMES, DEFAULT_MODEL, defaultModelName } from "../src/index.ts";
@@ -182,6 +187,34 @@ describe("accounts' words on the engine", () => {
       expect(waits(now)).toEqual([undefined, null]);
       expect(firstBotModel(now.accounts, null)?.account.id).toBe("opencode:opencode");
     }
+  });
+
+  it("#5467: an OpenCode too old for any bot waits for an update in New bot, also while a look runs", () => {
+    const seen = (row: Parameters<typeof agentRow>[1], from = welcomedOn(MAC)) =>
+      foldAccounts(
+        from,
+        shellOf([subscription("opencode")], [agentRow("opencode", row)]),
+        READ,
+        10,
+      );
+    const says = (state: ClawtrateState) => {
+      const [account] = state.accounts.accounts;
+      return [
+        engineState(account!, "this Mac"),
+        cantAskLine(account!, "this Mac"),
+        firstBotModel(state.accounts, null) !== null,
+      ];
+    };
+    const old = seen({ state: "ready", programNeeds: "runs" });
+    expect(says(old)).toEqual(["Needs an update", null, false]);
+    expect(says(seen({ state: "looking" }, old))).toEqual(["Needs an update", null, false]);
+    expect(says(seen({ state: "not-found" }, old))[0]).toBe("Not on this Mac");
+    expect(says(seen({ state: "ready", programNeeds: "asks" }, old))).toEqual([
+      null,
+      "Update OpenCode on this Mac to use Ask before changes.",
+      true,
+    ]);
+    expect(says(seen({ state: "ready" }, old))).toEqual([null, null, true]);
   });
 
   it("places a program on the computer only once a look has found it there", () => {

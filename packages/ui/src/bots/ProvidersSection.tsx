@@ -22,7 +22,7 @@ import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import { BACKGROUND_WORDS, notYetOf } from "../background-engine.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { CheckIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
+import { CheckIcon, ChevronIcon, PlusIcon, TrendIcon } from "../icons.tsx";
 import { requestAgentsPage } from "../setup/agents-page.ts";
 import { SubscriptionSignIn } from "../setup/FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
@@ -84,8 +84,8 @@ export function useProvidersSection({
   onAskedBack?: () => void;
   /** Closes Settings, for first run's page. */
   onClose: () => void;
-  /** Opens Usage, from the list's View all usage. */
-  onUsage?: () => void;
+  /** Opens Usage: all of it from the list, one subscription's from its page. */
+  onUsage?: (account?: string) => void;
 }): SectionView {
   const bridge = useBridge();
   const now = useUsedUpClock(accounts.accounts);
@@ -353,7 +353,7 @@ export function useProvidersSection({
           beside={(each) =>
             each.homeChanged ? confirmButton(each) : signInButton(each, each.id === firstSignIn)
           }
-          onUsage={onUsage}
+          onUsage={onUsage && (() => onUsage())}
         />
       ) : // None at all: each agent with its Set up, which opens first run's page at that agent.
       admin ? (
@@ -548,6 +548,7 @@ export function useProvidersSection({
 
   function subscriptionPage(account: GatewayAccount): SectionView {
     const named = !isAgentsOwn(account);
+    const removable = named && admin;
     // The machine its folder is on: the one the bots run on.
     const where = connection.computer ?? "this computer";
     const plan = planWord(account);
@@ -787,23 +788,35 @@ export function useProvidersSection({
             <dd className="b-wrap-value">{botNames(on)}</dd>
           </div>
         </dl>
-        {/* Never an agent's own. With bots on it, the row names where they move. */}
-        {named &&
-          admin &&
-          (to === undefined ? (
-            <div className="b-actions b-subscription-remove">{removeButton()}</div>
-          ) : (
-            <div className="facts settings-card">
-              <div className="settings-card-row">
-                <span className="settings-card-text">
-                  <small id="b-subscription-moves" className="b-subscription-moves">
-                    {W.movesTo(on, providerName(to, accounts.accounts))}
-                  </small>
-                </span>
-                {removeButton("b-subscription-moves")}
-              </div>
+        {/* Remove is never an agent's own. With bots on it, its row names where they move. */}
+        {(onUsage || (removable && to === undefined)) && (
+          <div className="b-actions providers-actions">
+            {onUsage && (
+              <button
+                type="button"
+                className="button"
+                data-bs="see-usage"
+                onClick={() => onUsage(account.id)}
+              >
+                <TrendIcon />
+                {W.seeUsage}
+              </button>
+            )}
+            {removable && to === undefined && removeButton()}
+          </div>
+        )}
+        {removable && to !== undefined && (
+          <div className="facts settings-card">
+            <div className="settings-card-row">
+              <span className="settings-card-text">
+                <small id="b-subscription-moves" className="b-subscription-moves">
+                  {W.movesTo(on, providerName(to, accounts.accounts))}
+                </small>
+              </span>
+              {removeButton("b-subscription-moves")}
             </div>
-          ))}
+          </div>
+        )}
         {asking && (
           <Confirm
             title={W.removeTitle(providerName(account, accounts.accounts))}

@@ -6,7 +6,7 @@
 // gateway: the bot's name, the task's name and one of four fixed sentences. During quiet hours,
 // by the wall clock, none is shown. A task's own setting takes precedence over its bot's switch.
 
-import { openServiceWaits, serviceWaitId } from "./service-waits.ts";
+import { lastRunFailed, openServiceWaits, serviceWaitId } from "./service-waits.ts";
 import type { ClockStyle, OffFor, OffForAWhile, OffWhat } from "./off-for-a-while.ts";
 import type { ClawtrateState, ReadStamp, Task } from "./types.ts";
 
@@ -274,10 +274,9 @@ export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
   if (after.cantWrite) return null;
   // The run it waited on was over before: only its request closed.
   const over = before.status === "waiting" && !before.asking?.live;
-  if (after.status === "failed")
-    return before.status === "failed" || (over && before.lastRun?.status === "failed")
-      ? null
-      : "failed";
+  // Told as it failed: neither the wait for a plan's reset nor its end is news of the run.
+  if (lastRunFailed(after))
+    return lastRunFailed(before) || (over && before.lastRun?.status === "failed") ? null : "failed";
   const told = before.lastRun && !before.lastRun.asks;
   if (over && (told || before.asking?.kind === "question")) return null;
   if (after.status === "done")

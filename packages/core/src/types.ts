@@ -815,6 +815,11 @@ export type Task = {
    */
   cutOff?: true;
   /**
+   * On the engine, its last run stopped on a plan's limit and its message waits to go again at the
+   * reset: `status` is `idle` meanwhile, and `failed` again when it won't go.
+   */
+  waitsForReset?: true;
+  /**
    * On the engine, while a request of it is open: how its last run ended, by that run's id, which
    * `status` can't say while an earlier run's request keeps it waiting. `asks`: a request of its own is open.
    */
@@ -1490,6 +1495,8 @@ export type EngineAgent = {
   freeModels?: "offered" | "chosen";
   /** The program's version, when the look learned it. */
   version?: string;
+  /** What the program is too old for: any bot (`runs`), or one that asks before changes. */
+  programNeeds?: "runs" | "asks";
   signingIn: boolean;
   /** How the last sign-in the engine started ended. */
   lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;

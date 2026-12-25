@@ -289,6 +289,22 @@ describe("where a bot works", () => {
     });
   });
 
+  it("#5612: a failed task is at rest while its message waits for the reset, and failed before and after", () => {
+    const said = (more: Record<string, unknown>) => {
+      const given = shell();
+      given.tasks = [{ ...given.tasks[0]!, cutOff: undefined, ...more }] as never;
+      return foldShell(initialState, given, read).tasksByBot.pip![0]!;
+    };
+    expect(said({ waitsForReset: true })).toMatchObject({ status: "idle", waitsForReset: true });
+    // Without the word, as from an engine before it.
+    expect(said({})).toMatchObject({ status: "failed" });
+    expect(said({})).not.toHaveProperty("waitsForReset");
+    // Only a failed run's message waits so.
+    const running = said({ status: "running", waitsForReset: true });
+    expect(running).toMatchObject({ status: "running" });
+    expect(running).not.toHaveProperty("waitsForReset");
+  });
+
   it("#4626: a task whose bot waits while someone uses its Mac says so only as long as the shell does", () => {
     const waits = shell();
     const task = { ...waits.tasks[0]!, status: "running", cutOff: undefined };

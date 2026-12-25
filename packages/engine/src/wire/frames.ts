@@ -3314,6 +3314,11 @@ export interface ShellAgent {
    */
   version?: string;
   /**
+   * What the program is too old for: any bot (`runs`), or one that asks before changes (`asks`).
+   * Not there for one that runs both, or whose version isn't known.
+   */
+  programNeeds?: "runs" | "asks";
+  /**
    * The models the program gave at the last look that listed them, kept in the record; empty
    * when it gave none, which `modelsListed` false says.
    */
@@ -3442,6 +3447,11 @@ export interface ShellTask extends Task {
    * end was known (`machine-away`): a notification says only that.
    */
   cutOff?: true;
+  /**
+   * While it is `failed` on a plan's limit and that run's message waits to go again at the reset
+   * (the turn's `retry` is `scheduled`). An app from before it shows the task as failed.
+   */
+  waitsForReset?: true;
   /**
    * With `openRequests` in it: how its last run ended, which its `status` can't say while an earlier
    * run's request keeps it waiting. Absent for a stopped run. `asks`: a request of its own is open.

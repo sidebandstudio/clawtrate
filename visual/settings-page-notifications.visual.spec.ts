@@ -89,6 +89,14 @@ test.describe("Settings › Notifications", () => {
     await expect(iphone.getByRole("button")).toHaveCount(0);
   });
 
+  test("#5506: each bot's row says its label under its name", async ({ page }) => {
+    const shown = await notificationsPage(page, "quiet");
+    const row = (name: string) =>
+      shown.getByTestId("notify-bots").locator(".sp-row", { hasText: name });
+    await expect(row("Pip").locator(".sp-line")).toHaveText("planning");
+    await expect(row("Otto").locator(".sp-line")).toHaveText("home server operations");
+  });
+
   test("#5276: with an iPhone paired, quiet hours say that they leave it out", async ({ page }) => {
     const shown = await notificationsPage(page, "quiet");
     const line = shown.locator("#quiet-hours-line");
@@ -123,7 +131,9 @@ test.describe("Settings › Notifications", () => {
     const otto = shown.getByRole("switch", { name: "Otto" });
     await expect(otto).toBeDisabled();
     await expect(otto).toHaveAttribute("aria-checked", "false");
-    await expect(otto).toHaveAccessibleDescription("Notifications are off on this Mac.");
+    await expect(otto).toHaveAccessibleDescription(
+      "home server operations Notifications are off on this Mac.",
+    );
     await expect(shown.getByText("Notifications are off on this Mac.")).toHaveCount(1);
   });
 

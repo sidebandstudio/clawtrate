@@ -1259,6 +1259,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           },
         },
         ...(machines && { machines, machineName: names.machine }),
+        computerName: names.own,
       });
       const turns = runner;
       worker = record.startWorker({

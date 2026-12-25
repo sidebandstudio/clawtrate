@@ -356,7 +356,7 @@ export function NotificationsPage({
                           icon={<Avatar bot={bot} />}
                           title={bot.name}
                           testId="notify-bot-switch"
-                          line={until !== null && OFF_FOR_A_WHILE.off(until, now, clock)}
+                          line={until === null ? bot.theme : OFF_FOR_A_WHILE.off(until, now, clock)}
                           beside={
                             enabled &&
                             off && (

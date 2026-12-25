@@ -258,8 +258,9 @@ function viewRequest<
 export function viewEvent(given: StoredEvent, view: View, owners = false): StoredEvent {
   // Who said it or named it and whose words a brief's list holds (`turns/speaker.ts`), the first
   // message it came from (`turns/first-message.ts`), which instructions a conversation has
-  // (`turns/made-on.ts`) and which messages a bot is given of an open chat (`turns/chat-note.ts`)
-  // are the engine's own record: no client is sent them.
+  // (`turns/made-on.ts`), which messages a bot is given of an open chat (`turns/chat-note.ts`) and
+  // the chats a Google account was read in that it is from (`connections/google-models.ts`) are the
+  // engine's own record: no client is sent them.
   const {
     speaker: _speaker,
     titledBy: _titled,
@@ -268,6 +269,7 @@ export function viewEvent(given: StoredEvent, view: View, owners = false): Store
     readService: _read,
     readUnproven: _unproven,
     chatNote: _note,
+    googleFrom: _google,
     ...payload
   } = given.payload;
   const own = [
@@ -278,6 +280,7 @@ export function viewEvent(given: StoredEvent, view: View, owners = false): Store
     "readService",
     "readUnproven",
     "chatNote",
+    "googleFrom",
   ].some((key) => key in given.payload);
   const event = own ? { ...given, payload } : given;
   const kept = withoutUsed(event);
