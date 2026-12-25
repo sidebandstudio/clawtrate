@@ -985,6 +985,70 @@ describe("an install", () => {
     expect(records("claude").names()).toEqual([]);
   });
 
+  /** An install whose looks answer what `looks.now` says, each once `looks.gate` settles. */
+  const steered = () => {
+    const looks = {
+      now: { found: false } as AgentLook,
+      gate: undefined as Promise<void> | undefined,
+      begun: 0,
+    };
+    const adapter = {
+      kind: "claude",
+      async look() {
+        const { now, gate } = looks;
+        looks.begun += 1;
+        await gate;
+        return now;
+      },
+    } as unknown as AgentAdapter;
+    return { ...setUpWork({ agents: new Map([["claude", adapter]]) }), looks };
+  };
+
+  it("#5785: a look that began before the installer's end never answers for the time after it", async () => {
+    // Its end, one that can't be told from the lock tool's own, and none in time.
+    for (const [code, value] of [
+      [0, { result: "installed" }],
+      [LOCK_BUSY, { result: "failed", reason: "busy" }],
+      [undefined, { result: "failed", reason: "timed-out" }],
+    ] as const) {
+      const { looks, stand, clock, call, entry } = steered();
+      const installing = call("agent.install", { agent: "claude" });
+      await until(() => expect(stand.children).toHaveLength(1));
+      // Someone presses Check again while the installer runs: that look finds nothing yet.
+      const gate = Promise.withResolvers<void>();
+      looks.gate = gate.promise;
+      const before = call("agents.look", { subscription: "claude", fresh: true });
+      await until(() => expect(looks.begun).toBe(3));
+      looks.now = { found: true, signedIn: true };
+      looks.gate = undefined;
+      if (code === undefined) clock.advance(INSTALL_LIMIT_MS);
+      else stand.children[0]!.exit(code);
+      await until(() => expect(entry("claude").installing).toBe(false));
+      gate.resolve();
+      expect(await before).toMatchObject({ value: { state: "not-found" } });
+      expect(await installing).toEqual({ value });
+      expect(looks.begun).toBe(4);
+      expect(entry("claude").state).toBe("ready");
+    }
+  });
+
+  it("#5785: a program that is there but can't be looked at yet is installed, not missing", async () => {
+    const { looks, stand, call, entry, work } = steered();
+    const installing = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    looks.now = COULD_NOT_LOOK;
+    stand.children[0]!.exit(0);
+    expect(await installing).toEqual({ value: { result: "installed" } });
+    expect(entry("claude")).toMatchObject({
+      state: "unchecked",
+      checkFailed: "could-not-look",
+      canInstall: false,
+    });
+    looks.now = { found: true, signedIn: true };
+    await work.lookAll();
+    expect(entry("claude").state).toBe("ready");
+  });
+
   it("gives Codex's installer its own address, lock and one variable", async () => {
     const { home, stand, fetcher, call, lockFile } = setUpWork();
     void call("agent.install", { agent: "codex" });
