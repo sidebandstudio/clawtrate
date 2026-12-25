@@ -1,8 +1,18 @@
-Apple, GitHub, Instagram, X, Discord and Slack marks come from Simple Icons (CC0 1.0).
-The Claude and OpenAI marks use Clawtrate's existing provider artwork.
-See https://github.com/sidebandstudio/clawtrate/blob/main/THIRD_PARTY_NOTICES.md
-for the provider icon credits. Each brand belongs to its owner.
+Each brand belongs to its owner. Its mark stands beside its name, only to say what Clawtrate works with or links to.
+
+The owners' own files, unchanged (assets/logos), never recolored:
+Claude Code — the Claude spark, from Anthropic's press kit, https://www.anthropic.com/press-kit
+Codex — the OpenAI blossom, black and white, https://openai.com/brand/
+Discord — the symbol, blurple and white, https://discord.com/branding
 Gemini — Google, https://www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png
+GitHub and GitHub Copilot — the Invertocat, black and white, https://brand.github.com/foundations/logo
+Gmail and Google Calendar — Google, https://www.gstatic.com/images/branding/productlogos/gmail_2026/v2/web/192px.svg
+and https://www.gstatic.com/images/branding/productlogos/calendar_2026/v2/web/192px.svg
+Kiro — https://kiro.dev/icon.svg
+OpenCode — for a light and a dark background, https://opencode.ai/brand
+Slack — the icon in full color, https://slack.com/media-kit
+
+Apple, Instagram and X marks come from Simple Icons (CC0 1.0).
 
 Interface icons from Lucide
 ISC License
