@@ -101,6 +101,7 @@ const OPEN: Record<string, () => Promise<Linked>> = {
   "it came late and asks to start": async () => {
     const f = await linked([say("The light is on.")]);
     const { clock } = f.engine;
+    f.service.ahead += 20 * 60_000;
     clock.advance(20 * 60_000);
     await soon(() => expect(f.service.signedIn).toHaveLength(2));
     await soon(() => expect(f.engine.links()?.reachable).toBe(true));
