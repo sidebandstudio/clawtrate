@@ -37,6 +37,21 @@ function streamOf({ stdin, stdout }: ChildProcess): Duplex {
 }
 
 /**
+ * Ends `stream` once nothing more came for `END_GRACE_MS`, after its program's own clean end: another
+ * that one started may hold its output for longer. A slow reader still gets all there is.
+ */
+function endOnceQuiet(stream: Duplex, stdout: NonNullable<ChildProcess["stdout"]>) {
+  const timer = setTimeout(() => {
+    if (stdout.isPaused()) return void timer.refresh();
+    stdout.destroy();
+    stream.push(null);
+  }, END_GRACE_MS);
+  const later = () => void timer.refresh();
+  stdout.on("data", later).on("resume", later);
+  stdout.once("close", () => clearTimeout(timer));
+}
+
+/**
  * `ssh`: starts one, or gives null when it can't be. `end`: ends one, with every program it started.
  * Until the engine answers in a dial it has a call's limits: `timeoutMs`, and from the first page
  * Tailscale's check names, `checkWaitMs`.
@@ -115,6 +130,7 @@ export function streamForward(options: {
           stderr!.destroy();
           // After its own clean end, what it wrote last may still have to be read.
           if (code !== 0) stream.destroy();
+          else if (!stdout!.closed) endOnceQuiet(stream, stdout!);
           resolve();
         };
         child.once("exit", gone);

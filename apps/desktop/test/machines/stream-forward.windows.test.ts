@@ -4,7 +4,7 @@
 // this process.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { copyFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +19,7 @@ import { endProgram, machineTransport } from "../../src/main/machines/transport.
 import { added } from "./stream-pc.ts";
 
 const here = { env: process.env, home: homedir(), windows: process.platform === "win32" };
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const runs = (pid: number) => {
   try {
     return process.kill(pid, 0);
@@ -59,7 +60,7 @@ const byProgram = (port: number, gone = "") =>
     checkWaitMs: 20_000,
   });
 
-// These two run on every system, so that Windows shows what the others do.
+// These run on every system, so that Windows shows what the others do.
 it.each([0, 255])(
   "#2195: a program that ends first, with %i, ends its connection, whatever is still written to it",
   async (code) => {
@@ -86,6 +87,52 @@ it.each([0, 255])(
     await closed;
   },
 );
+
+it("#2195: a program that ended cleanly ends its connection though one it started still holds its output, and a slow reader gets all of it", async () => {
+  const folder = tempDir("holds-");
+  const [whole, pid] = [join(folder, "whole"), join(folder, "pid")];
+  writeFileSync(whole, Array.from({ length: 200_000 }, (_, n) => n).join());
+  const child = spawn(
+    process.execPath,
+    [
+      "-e",
+      `const { readFileSync, writeFileSync } = require("node:fs");
+       const [whole, pid] = process.argv.slice(1);
+       const holds = ["-e", "setInterval(() => {}, 1000)"];
+       const holder = require("node:child_process").spawn(process.execPath, holds,
+         { stdio: ["ignore", "inherit", "ignore"], windowsHide: true });
+       holder.once("spawn", () => {
+         writeFileSync(pid, String(holder.pid));
+         process.stdout.write(readFileSync(whole), () => process.exit(0));
+       });`,
+      whole,
+      pid,
+    ],
+    { stdio: "overlapped", windowsHide: true },
+  );
+  const holder = () => Number(readFileSync(pid, "utf8"));
+  onTestFinished(() => void (runs(holder()) && process.kill(holder())));
+  let exited = false;
+  const exit = once(child, "exit").then(() => (exited = true));
+  const forward = streamForward({
+    ssh: () => child,
+    end: () => {},
+    timeoutMs: 20_000,
+    checkWaitMs: 20_000,
+  });
+  onTestFinished(() => forward.close());
+  const read: Buffer[] = [];
+  let stalled = false;
+  for await (const chunk of (forward as { dial(): Duplex }).dial()) {
+    read.push(chunk as Buffer);
+    await Promise.race([exit, wait(20)]);
+    // Once the program is gone, for longer than an output that says nothing is waited for.
+    if (exited && !stalled) await wait(2_500);
+    stalled = exited;
+  }
+  expect(Buffer.concat(read).equals(readFileSync(whole))).toBe(true);
+  expect(runs(holder())).toBe(true);
+});
 
 it("#2195: when `ssh` ends first, the app notices, says it is connecting again, and does, with no new code", async () => {
   const gone = join(tempDir("gone-"), "gone");
