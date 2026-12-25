@@ -1,5 +1,6 @@
 import type { UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
+import type { KeptModel } from "./agents/models.ts";
 import type { ChangesView } from "./bots/changes.ts";
 import type { DeletedView } from "./bots/deleted.ts";
 import type { MakeView } from "./bots/make.ts";
@@ -36,7 +37,6 @@ import type {
   Payload,
   RefusalKind,
   ShellAsking,
-  ShellModel,
   StoredEvent,
   TargetEnd,
   Task,
@@ -166,7 +166,7 @@ export interface MacYes {
 }
 
 /** The models `agent`'s program lists on another computer, as it last said; undefined until then. */
-export type ModelsThere = (machineId: string, agent: string) => readonly ShellModel[] | undefined;
+export type ModelsThere = (machineId: string, agent: string) => readonly KeptModel[] | undefined;
 
 export interface StateView
   extends

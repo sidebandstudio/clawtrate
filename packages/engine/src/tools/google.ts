@@ -10,6 +10,7 @@
 import { z } from "zod";
 import { KeychainUnavailable, type GoogleUse } from "../connections/accounts.ts";
 import { googleDay, MAX_CALENDAR_READS } from "../connections/log.ts";
+import { CANT_USE_GOOGLE } from "../connections/google-models.ts";
 import type { GrantUse } from "../connections/record.ts";
 import {
   draftMessage,
@@ -31,6 +32,7 @@ import {
   elsewhere,
   hasAccess,
   heldFor,
+  modelMay,
   notTheirs,
   openFor,
   readRefused,
@@ -84,6 +86,7 @@ const DAY_MS = 86_400_000;
 
 type Why =
   | Exclude<GrantUse, "allow">
+  | "model"
   | "changed"
   | "changed-after-draft"
   | "asks"
@@ -112,6 +115,8 @@ const nextGoogleDay = (): string =>
 function refusal(why: Exclude<Why, "off">, ability: Ability, address: string): string {
   const what = ABILITY[ability];
   switch (why) {
+    case "model":
+      return CANT_USE_GOOGLE;
     case "ask":
       return `The owner set ${address} to ask before you ${what}. Clawtrate can't ask yet, so this was refused.`;
     case "stale":
@@ -179,6 +184,7 @@ function blockedNow(
   connectionId: string,
   began = false,
 ): Why | undefined {
+  if (!modelMay(context)) return "model";
   if (!began && (context.noAccess || !hasAccess(context, connectionId, ability))) return "off";
   // The words before the grant.
   if (!wordsMay(context, connectionId)) return "someone-else";
@@ -288,8 +294,10 @@ async function using(
       throw error instanceof KeychainUnavailable ? error : new GoogleRefused(-1);
     });
     check();
-    if (ability === "calendar-read" && !record.countCalendarRead(connectionId))
+    // The bot is marked before anything is asked of Google, whatever comes back.
+    if (ability === "calendar-read" && !record.countCalendarRead(connectionId, botId))
       throw new ReadsUsedUp();
+    if (ability === "read") record.markGmailRead(botId);
     sent = token;
     return token;
   };
@@ -326,7 +334,8 @@ async function using(
     if (error instanceof Blocked && began && (error.why === "off" || error.why === "ask"))
       error = new Blocked("changed");
     // Once a draft request may have reached Gmail, any hold says a draft may be saved there.
-    if (error instanceof Blocked && ability === "draft" && sent !== undefined)
+    const drafted = ability === "draft" && sent !== undefined;
+    if (error instanceof Blocked && error.why !== "model" && drafted)
       error = new Blocked(
         error.why === "someone-else" ? "someone-else-after-draft" : "changed-after-draft",
       );
@@ -337,7 +346,10 @@ async function using(
         : { outcome: blocked ? "blocked" : "failed", count: 0, itemIds: [] },
     );
     if (error instanceof Blocked) {
-      const maybe = error.why === "changed-after-draft" || error.why === "someone-else-after-draft";
+      const maybe =
+        error.why === "changed-after-draft" ||
+        error.why === "someone-else-after-draft" ||
+        (error.why === "model" && drafted);
       throw new ToolRefusal(
         told(context, error.why, ability, named, began),
         maybe ? { title: to } : {},
@@ -685,7 +697,8 @@ export const usedFor = (tool: string): Ability | "send" | undefined =>
  * bot for this that its words may use, it is for that one, settled here before any card and never
  * another later. With several the bot is asked to name one, and with none it is told so. Where none
  * is open or its words may use none, a single one the bot has access to is still the one meant: the
- * tool then says why not, and never which.
+ * tool then says why not, and never which. On a model that may use no account, that is said first,
+ * before any is looked for or named.
  */
 export function withAccount(
   tool: string,
@@ -693,6 +706,10 @@ export function withAccount(
   context: ToolContext,
 ): Record<string, unknown> {
   const capability = usedFor(tool);
+  if (capability !== undefined && !modelMay(context)) {
+    refusedAccess(context.record, context.botId, tool, input);
+    return refuse(CANT_USE_GOOGLE);
+  }
   if (capability === undefined || input.account !== undefined) return input;
   const { held, theirs, usable: open } = within(context, capability);
   const meant = [open, theirs, held].find((accounts) => accounts.length > 0) ?? [];

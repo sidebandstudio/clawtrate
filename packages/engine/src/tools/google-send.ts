@@ -24,6 +24,7 @@ import {
   mailMessageWithFiles,
   MAX_ADDRESSES,
 } from "../connections/google-api.ts";
+import { CANT_USE_GOOGLE, turnsMayUseGoogle } from "../connections/google-models.ts";
 import type { GrantUse } from "../connections/record.ts";
 import type { AccessReport } from "../connections/log.ts";
 import { DECLINE, MAIL_SEND } from "../turns/commands.ts";
@@ -65,10 +66,12 @@ const leading = (address: string): string => (address === THE_ACCOUNT ? "The acc
 
 /** Why the bot may not ask to send from an account now. */
 function refusal(
-  why: Exclude<GrantUse, "ask" | "allow" | "off"> | "changed",
+  why: Exclude<GrantUse, "ask" | "allow" | "off"> | "changed" | "model",
   address: string,
 ): string {
   switch (why) {
+    case "model":
+      return CANT_USE_GOOGLE;
     case "stale":
       return `Your permission to send Gmail from ${address} was given before your agent changed or you were set up again, so it no longer applies. Only the owner can set it again.`;
     case "unconfirmed":
@@ -93,6 +96,13 @@ export function wordsMay(context: ToolContext, connectionId: string): boolean {
     return [...turns].every((turnId) => wordsMayUse(state, turnId, connector));
   });
 }
+
+/**
+ * Whether the task's running turn, and the call's own when that is another, run on models that may
+ * use a Google account (`connections/google-models.ts`).
+ */
+export const modelMay = ({ record, botId, taskId, turnId }: ToolContext): boolean =>
+  record.view((state) => turnsMayUseGoogle(state, botId, [state.runningTurn(taskId)?.id, turnId]));
 
 /** Whether the bot has access to the account for this, whatever became of that access since. */
 export const hasAccess = (
@@ -487,7 +497,10 @@ export function sendGmail(use: GoogleUse) {
           }),
         );
       };
-      const grantNow = (since?: number | null): Exclude<GrantUse, "allow"> | "changed" => {
+      const grantNow = (
+        since?: number | null,
+      ): Exclude<GrantUse, "allow"> | "changed" | "model" => {
+        if (!modelMay(context)) return "model";
         // `since`: the grant this call began under. One with none hears nothing of the account.
         const began = since !== undefined;
         if (!began && (context.noAccess || !hasAccess(context, connectionId, "send"))) return "off";
@@ -741,7 +754,8 @@ export function sendGmail(use: GoogleUse) {
         if (last !== "ask") {
           mark("refused");
           if (last === "off") return refuse(turnedOff());
-          return refuse(last === "disconnected" ? gone() : refusal("changed", named()));
+          if (last === "disconnected") return refuse(gone());
+          return refuse(refusal(last === "model" ? last : "changed", named()));
         }
         if (renamed()) {
           mark("voided");

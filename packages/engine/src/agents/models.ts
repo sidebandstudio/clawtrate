@@ -33,10 +33,28 @@ function nameOf(value: unknown, fallback: string): string {
  * its program takes for that mode, which a turn sends and the shell does not show. What its program
  * said of its price is kept, and the shell shows the line made of it then (`note`).
  */
-export type KeptModel = Omit<ShellModel, "note" | "pickNote"> & {
+export type KeptModel = Omit<ShellModel, "note" | "pickNote" | "noGoogle"> & {
   fastTier?: string;
   free?: boolean;
 };
+
+/**
+ * Whether a bot on `agent` and `model` may use a Google account, `models` being the list it runs by.
+ * It names who may: an agent added later may not until it is named here. OpenCode's own provider
+ * may only with a model the list says costs something.
+ */
+export function mayUseGoogle(
+  agent: string,
+  model: string | null | undefined,
+  models: readonly KeptModel[] | null | undefined,
+): boolean {
+  if (agent === "claude" || agent === "codex") return true;
+  return (
+    agent === "opencode" &&
+    model?.startsWith("opencode/") === true &&
+    models?.find((each) => each.id === model)?.free === false
+  );
+}
 
 /** The program's list as the record keeps it; null when the program gave none. */
 export function shellModels(given: readonly AgentModel[] | undefined): KeptModel[] | null {
@@ -91,9 +109,22 @@ export function effortOn(
   return efforts[Math.floor((efforts.length - 1) / 2)]!;
 }
 
-/** The list as the shell shows it: without what only a turn sends, and with each one's `note`. */
-export const shownModels = (models: readonly KeptModel[]): ShellModel[] =>
-  models.map(({ fastTier: _fastTier, free, ...shown }) => {
+/**
+ * Whether none of the agent's models may be used with a Google account, `models` being its list.
+ * One that may on every model may with none listed.
+ */
+export const noModelMayUseGoogle = (agent: string, models: readonly KeptModel[] | null): boolean =>
+  !mayUseGoogle(agent, null, null) &&
+  models?.some(({ id }) => mayUseGoogle(agent, id, models)) !== true;
+
+/**
+ * The list as the shell shows it: without what only a turn sends, and with each one's `note`. Of
+ * `agent`, those a bot that may use a Google account can't run on say so.
+ */
+export const shownModels = (models: readonly KeptModel[], agent?: string): ShellModel[] =>
+  models.map(({ fastTier: _fastTier, free, ...kept }) => {
+    const held = agent !== undefined && !mayUseGoogle(agent, kept.id, models);
+    const shown: ShellModel = held ? { ...kept, noGoogle: true } : kept;
     const model = { id: shown.id, ...(free === undefined ? {} : { free }) };
     const note = freeModelLine(model);
     return note === undefined ? shown : { ...shown, note, pickNote: freePickLine(model)! };
@@ -103,10 +134,14 @@ export const shownModels = (models: readonly KeptModel[]): ShellModel[] =>
  * A subscription's kept list, as JSON, and when it was read, as a row shows them: no time while it
  * has no list. A named subscription's list a bot on it runs on is then its agent's.
  */
-export function shownList(models: string | null | undefined, at: number | null | undefined) {
+export function shownList(
+  models: string | null | undefined,
+  at: number | null | undefined,
+  agent?: string,
+) {
   const listed = models == null ? null : (JSON.parse(models) as KeptModel[]);
   return {
-    models: shownModels(listed ?? []),
+    models: shownModels(listed ?? [], agent),
     modelsListed: listed !== null,
     modelsAt: listed === null ? null : (at ?? null),
   };
