@@ -323,7 +323,7 @@ describe("#55: how a run ended, in the chat's rows", () => {
     expect(stopNotices(t, "Otto", new Map([["run-s", notice.id]]), null)).toEqual([]);
   });
 
-  it("#1313: a dismissed refusal is that one only: the next, in the same words, is said again", () => {
+  it("#5625: a dismissed refusal is that one only: the next, in the same words, is said again", () => {
     const at = (stopErrorAt: number) =>
       blank({ runs: [ended("running", { stopError: REFUSED, stopErrorAt })] });
     const [first] = stopNotices(at(1_000), "Otto", new Map(), null);
@@ -334,7 +334,7 @@ describe("#55: how a run ended, in the chat's rows", () => {
     ]);
   });
 
-  it("#1313: a Stop no answer came to says Otto may still be working, in the Mac's words, and is dismissed like any other", () => {
+  it("#5625: a Stop no answer came to says Otto may still be working, in the Mac's words, and is dismissed like any other", () => {
     const unconfirmed = ended("running", {
       ...{ stopError: "The engine didn't confirm it.", stopErrorAt: 1_000 },
       stopUnconfirmed: true,
@@ -923,8 +923,8 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
   });
 });
 
-describe("#1313: a Stop the engine refused, on iPhone", () => {
-  it("#1313: is a notice in the engine's words whose Try again stops that run, and it goes once the run ends by itself", async () => {
+describe("#5625: a Stop the engine refused, on iPhone", () => {
+  it("#5625: is a notice in the engine's words whose Try again stops that run, and it goes once the run ends by itself", async () => {
     const pace = paced();
     const made = await onEngine(
       [[PAUSE, { type: "say", pieces: ["Both disks have room."] }]],
