@@ -191,7 +191,7 @@ test("F-033: one query searches bots, tasks, messages, files, links, routines an
   expect(await options(page, "tasks").count()).toBeGreaterThan(6);
   // Messages and routines go to the gateway once typing pauses; files with two characters.
   expect(await sent(page, "searchMessages")).toEqual([
-    { type: "searchMessages", query: "e", botId: null, readsOn: true },
+    { type: "searchMessages", query: "e", botId: null, readsOn: true, settled: true },
   ]);
   expect(await sent(page, "searchRoutines")).toEqual([
     { type: "searchRoutines", query: "e", offset: 0 },

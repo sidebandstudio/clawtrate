@@ -1590,11 +1590,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * event, to each connection. A request itself never goes by it.
    */
   let chatsFrom: ReadonlyMap<string, string> | undefined;
+  const whoStarted = (state: StateView) => (chatsFrom ??= state.chatsFrom());
   /** Chats as `viewer` is sent them: with a team, with what they can't do in each. */
   const chatsFor = <T extends Task>(tasks: T[], viewer: Viewer): T[] =>
     record.view((state) => {
       if (!state.team()) return tasks;
-      const from = (chatsFrom ??= state.chatsFrom());
+      const from = whoStarted(state);
       const marked = marksFor(state, viewer);
       return tasks.map((task) => chatFor(state, task, viewer, from, marked));
     });
@@ -1649,7 +1650,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ? all.messages
       : all.messages.filter(({ line }) => !isOwnersLine(line));
     const sees = seesMachines(to);
-    const held = { ...all, messages: lines.map((message) => movedLineFor(message, sees)) };
+    // With a team, each person's message says whose it is below.
+    const labels = sees
+      ? undefined
+      : record.view((state) => {
+          const said = lines.filter(({ role }) => role === "person").map(({ id }) => id);
+          return whoseMessages(state, said, viewer);
+        });
+    const held = {
+      ...all,
+      messages: lines.map((message) => ({
+        ...movedLineFor(message, sees),
+        ...labels?.get(message.id),
+      })),
+    };
     if (!record.view((state) => state.team())) {
       if (!given.requests?.some(opensTheirs)) return held;
       const requests = record.view((state) =>
@@ -1683,9 +1697,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return { ...held, messages, requests: named };
   };
   /** What a search of the messages found, with who sent each. */
-  const foundFor = <T extends { hits: { messageId: string }[] }>(found: T, to: Connection): T => {
+  const foundFor = <T extends { hits: Parameters<typeof hitsFor>[1] }>(
+    found: T,
+    to: Connection,
+  ) => {
     const viewer = viewerOf(to);
-    return record.view((state) => ({ ...found, hits: hitsFor(state, found.hits, viewer) }));
+    return record.view((state) => {
+      const hits = hitsFor(state, found.hits, viewer, () => whoStarted(state));
+      return { ...found, hits };
+    });
   };
   /** What a bot team's chat reads of its bots' tasks, their requests and runs as `heldFor` has them. */
   type TeamChat = Partial<BotTeamEntries & BotTeamAskedList>;
@@ -3613,7 +3633,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               : frame.kind === "task.item" && accountsClosed(connection)
                 ? record.view((state) => closedItem(answer.value as { item: WorkItem }, state))
                 : frame.kind === "messages.search"
-                  ? foundFor(answer.value as { hits: { messageId: string }[] }, connection)
+                  ? foundFor(answer.value as Parameters<typeof foundFor>[0], connection)
                   : connection.dailyNotRun
                     ? answer.value
                     : viewCheckIns(frame.kind, answer.value);

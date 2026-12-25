@@ -6,6 +6,7 @@ import { isProgram, programOnPath } from "../find.ts";
 import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "../codex/launch.ts";
 import type { QuestionForm } from "./asks.ts";
 import type { SettingName } from "./config.ts";
+import type { LocalAccess } from "./local-access.ts";
 
 /** One agent that speaks ACP: its program and what it does differently. */
 export interface AcpAgent {
@@ -143,6 +144,20 @@ export interface AcpAgent {
    * are left out, never answered. Not given: every option it gives.
    */
   readonly permissionKinds?: readonly string[];
+  /**
+   * What each start of the program gets of its own: the arguments after `args`, and the variables
+   * over the session's. Not given: every start is the same.
+   */
+  readonly ownStart?: (access: LocalAccess) => {
+    readonly args: readonly string[];
+    readonly env: Readonly<Record<string, string>>;
+  };
+  /**
+   * The first version that runs here, and the first that runs a session that asks before changes
+   * and takes all of `ownStart`. The program's version is read before each start. Not given: none
+   * is read.
+   */
+  readonly from?: { readonly runs: string; readonly asks: string };
   /**
    * How the program is started for one question (`askOnce`) so it has no tools at all: no files,
    * commands, network, tool servers, plugins or hooks, whatever the person's own settings say. Set

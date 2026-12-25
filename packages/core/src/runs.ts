@@ -645,6 +645,10 @@ export type Run = {
   finishedBeforeStop: boolean;
   /** Set when the stop request itself failed and the run kept going. */
   stopError: string | null;
+  /** With `stopError`: when it came. A person dismisses that one, never the next in the same words. */
+  stopErrorAt?: number;
+  /** With `stopError`: no answer came to that Stop, so the run may be stopped all the same. */
+  stopUnconfirmed?: true;
   /** Highest per-run `agent` event seq seen, for gap detection. */
   lastSeq: number | null;
   /** The terminal lifecycle or chat event's structured fields, when it carried any. */

@@ -99,3 +99,67 @@ it("#5362: with an engine from before the index the search says only that there 
   expect(first.truncated).toBe(true);
   expect(first).not.toHaveProperty("searchedTo");
 });
+
+it("#5364: a search that asks for settled chats has their messages marked, and those with the words in their name, first part only", async () => {
+  const me = await filled([1, 2, PART + 1]);
+  const search = (query: string, more: object = {}) =>
+    me.apply({
+      type: "searchMessages",
+      query,
+      botId: null,
+      readsOn: true,
+      settled: true,
+      ...more,
+    });
+  const first = await search("plum");
+  expect(first.hits.map(({ messageId, settled }) => [messageId, settled])).toEqual([
+    ["m-1", true],
+    ["m-2", undefined],
+  ]);
+  expect(first).toMatchObject({
+    archivedExcluded: 0,
+    settled: [],
+    titles: { "put-away": "put-away" },
+  });
+  const second = await search("plum", { after: first.searchedTo });
+  expect(second.hits).toMatchObject([{ messageId: `m-${PART + 1}`, settled: true }]);
+  expect(second).not.toHaveProperty("settled");
+  expect((await search("away")).settled).toMatchObject([
+    { key: "put-away", botId: "bot-1", title: "put-away", archivedAt: 5 },
+  ]);
+  // Not asked for, as from the iPhone: left out and counted.
+  const without = await part(me);
+  expect(found(without)).toEqual(["m-2"]);
+  expect(without).toMatchObject({ archivedExcluded: 1 });
+  expect(without).not.toHaveProperty("settled");
+});
+
+it("#5364: a message in a settled chat the person can't reopen isn't offered", async () => {
+  const me = await filled([1, 2], (frame) => {
+    const value = frame.value as { hits?: Record<string, unknown>[] } | undefined;
+    for (const hit of value?.hits ?? []) if (hit.archived) hit.cantChange = true;
+  });
+  const command = { type: "searchMessages", query: "plum", botId: null, settled: true } as const;
+  const reply = await me.apply(command);
+  expect(found(reply)).toEqual(["m-2"]);
+  expect(reply.archivedExcluded).toBe(0);
+});
+
+it("#5364: an engine that can't look for settled chats answers the rest of the search", async () => {
+  const me = await filled([1, 2], (frame) => {
+    const value = frame.value as { hits?: Record<string, unknown>[]; tasks?: unknown } | undefined;
+    for (const hit of value?.hits ?? []) delete hit.archived;
+    if (frame.t === "answer" && value?.tasks) {
+      delete frame.value;
+      Object.assign(frame, { ok: false, reason: "Bad read." });
+    }
+  });
+  const reply = await me.apply({
+    type: "searchMessages",
+    query: "plum",
+    botId: null,
+    settled: true,
+  });
+  expect(found(reply)).toEqual(["m-2"]);
+  expect(reply).toMatchObject({ settled: [], archivedExcluded: 1 });
+});

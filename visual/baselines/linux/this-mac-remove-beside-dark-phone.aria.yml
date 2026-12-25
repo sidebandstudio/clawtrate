@@ -1,6 +1,6 @@
 - status
 - region "This Mac":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "This Mac" [level=3]
   - text: Bots here keep working after you quit Clawtrate. Connected
   - button "Switch to this Mac": Switch

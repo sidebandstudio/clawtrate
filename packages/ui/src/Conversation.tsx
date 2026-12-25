@@ -3054,17 +3054,23 @@ export function Conversation({
   );
   const stopNotices: Notice[] =
     transcript && bot
-      ? transcript.runs.flatMap((run) =>
-          run.stopError && !dismissedStops.has(`${run.id}:${run.stopError}`)
+      ? transcript.runs.flatMap((run) => {
+          // Each refusal by when it came: the next one is said, also in the words of one dismissed.
+          const id = `${run.id}:${run.stopErrorAt ?? ""}:${run.stopError}`;
+          return run.stopError && !dismissedStops.has(id)
             ? [
                 {
-                  id: `${run.id}:${run.stopError}`,
-                  title: `Couldn't stop ${bot.name}.`,
-                  reason: run.stopError,
+                  id,
+                  ...(run.stopUnconfirmed
+                    ? {
+                        title: `${bot.name} may still be working.`,
+                        reason: "Clawtrate couldn't confirm that it stopped.",
+                      }
+                    : { title: `Couldn't stop ${bot.name}.`, reason: run.stopError }),
                 },
               ]
-            : [],
-        )
+            : [];
+        })
       : [];
 
   const hasLive =
@@ -3550,7 +3556,8 @@ export function Conversation({
                     const run = transcript?.runs.find((each) =>
                       notice.id.startsWith(`${each.id}:`),
                     );
-                    if (run && task) void send({ type: "stopRun", key: task.key, runId: run.id });
+                    if (run && task)
+                      void send({ type: "stopRun", key: task.key, runId: run.id }).catch(() => {});
                   },
                 })),
                 ...notices.filter((notice) => notice.task === task.key),

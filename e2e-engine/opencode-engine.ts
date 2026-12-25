@@ -5,8 +5,9 @@
 // signed in; the agent under check is as the check sets it (not on the computer, there and signed
 // out, or there and signed in), with two models, one its own default; the other ACP agents are not
 // on the computer.
-// Its programs are files on the engine's PATH that nothing runs, and nothing is installed or
-// signed in here. The app's host serves the built renderer on it, as the desktop app on this
+// Its programs are files on the engine's PATH that nothing runs, and nothing is fetched, installed
+// or signed in here: Set up's installer is a stand-in, after which the agent is there, signed out.
+// The app's host serves the built renderer on it, as the desktop app on this
 // computer.
 
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -139,8 +140,22 @@ export async function startAcpEngine(agent: AcpKind, state: OpenCodeState) {
       env: { PATH: path },
       computer: { host: COMPUTER, os: "macOS 26.1", arch: "arm64" },
       setUp: {
+        // Never fetched from an agent's maker, and never run: the program is put there instead.
+        fetch: async () => ({
+          status: 200,
+          location: null,
+          body: (async function* () {
+            yield new TextEncoder().encode("#!/bin/sh\nexit 3\n");
+          })(),
+          close: () => {},
+        }),
         start: () => {
-          throw new Error("nothing is installed or signed in here");
+          opencode.state = "signed-out";
+          place(program);
+          return {
+            exited: Promise.resolve({ code: 0, signal: null, started: true }),
+            end: async () => {},
+          };
         },
         platform: "darwin",
         home: join(dir, "person"),

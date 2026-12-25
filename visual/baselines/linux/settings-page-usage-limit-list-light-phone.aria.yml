@@ -1,6 +1,6 @@
 - status
 - region "Usage":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Usage" [level=3]
   - button "All providers"
   - radiogroup "Usage range":

@@ -27,7 +27,7 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "studio":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "studio" [level=3]
   - text: studio shows a new key Clawtrate checks a computer's key before it signs in, and this isn't the one it knows. If a new key was made on studio, make a setup code there and paste it here. If not, another computer may be answering at its address, so don't connect. Key changed
   - button "Paste a setup code"

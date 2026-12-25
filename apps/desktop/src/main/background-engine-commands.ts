@@ -1,8 +1,8 @@
 // This Mac's background engine's buttons, on the desktop host. Connect can turn that engine's
-// sharing on and make a device's session there, Start and Update run its program, and each of the
-// others restarts the app, so they are answered here and not by a window's session: only for the
-// app's own page while it is still there (`caller`), only by a launch that looks for that engine at
-// all, and always as a value.
+// sharing on and make a device's session there, Start and Update run its program, Let devices in
+// opens it to phones, and each of the others restarts the app, so they are answered here and not by
+// a window's session: only for the app's own page while it is still there (`caller`), only by a
+// launch that looks for that engine at all, and always as a value.
 
 import { BACKGROUND_ENGINE_SAYS, type BridgeCommand, type BridgeResultFor } from "@clawtrate/core";
 import type { ThisMac } from "../host/this-mac.ts";
@@ -19,7 +19,9 @@ export type BackgroundEngineCommand = Extract<
       | "backgroundEngineRemove"
       | "backgroundEngineStart"
       | "backgroundEngineUpdate"
-      | "backgroundEngineLoginItems";
+      | "backgroundEngineLoginItems"
+      | "backgroundEngineLetIn"
+      | "backgroundEngineNewKey";
   }
 >;
 
@@ -70,6 +72,10 @@ export async function answerBackgroundEngineCommand<C extends BackgroundEngineCo
         return (await here.press.start(command.drawn)) as Answer;
       case "backgroundEngineUpdate":
         return (await here.press.update(command.drawn)) as Answer;
+      case "backgroundEngineLetIn":
+        return (await here.press.letIn(command.drawn, command.way)) as Answer;
+      case "backgroundEngineNewKey":
+        return (await here.press.newKey(command.drawn)) as Answer;
       default:
         return (await here.press.remove(command.drawn)) as Answer;
     }

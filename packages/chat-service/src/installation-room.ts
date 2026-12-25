@@ -50,6 +50,8 @@ export interface Hold {
   senderId: string;
   workspaceId: string;
   until: number;
+  /** When they signed in at Discord for it. */
+  at?: number;
   /** Their own link that proved who they are, when they didn't sign in again. */
   through?: string;
   /** It keeps the sign-in while Read channel is turned on, and chooses no place. */

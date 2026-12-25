@@ -3830,6 +3830,13 @@ button.thread-link:hover {
   padding: 14px 18px;
 }
 
+/* Why something didn't go through is a box of its own in a card, not one of its rows. */
+.facts.settings-card > div.form-error {
+  display: block;
+  padding: 10px 14px;
+  border-top: 0;
+}
+
 .settings-card > div:first-child button.b-open {
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 }

@@ -47,7 +47,8 @@ import {
   ThisMacSharing,
   useJoinedPhone,
 } from "../ThisMacPhone.tsx";
-import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
+import { ChevronIcon, CloseIcon } from "../icons.tsx";
+import { BackTo } from "../settings/parts.tsx";
 import { homeInside, otherInside } from "../computer-title.ts";
 import { BringOverRow } from "../import/BringParts.tsx";
 import { atStart, hereOf } from "../format.ts";
@@ -84,6 +85,7 @@ import { unmarkedListWords } from "../others-chat-words.ts";
 import { CommandLine } from "../ConnectScreen.tsx";
 import { KEY_WORDS, keyWordsOf, type KeyWords } from "../EngineKey.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
+import { LetPhonesIn } from "./LetPhonesIn.tsx";
 import { OwnMark } from "./OwnMark.tsx";
 import { cannotMark } from "./own-mark-words.ts";
 import { PairedDevices } from "./PairedDevices.tsx";
@@ -600,22 +602,11 @@ function NotYetRow() {
 }
 
 /** What only a command in Terminal does on this Mac's background engine, and that command. */
-function TerminalCard({
-  title,
-  line,
-  run,
-  under,
-}: {
-  title?: string;
-  line: string;
-  run: string;
-  under?: string;
-}) {
+function TerminalCard({ line, run, under }: { line: string; run: string; under?: string }) {
   return (
     <div className="facts settings-card" data-testid="in-terminal">
       <div className="settings-card-row">
         <span className="settings-card-text">
-          {title && <span className="settings-card-title">{title}</span>}
           <small>{line}</small>
         </span>
       </div>
@@ -707,7 +698,7 @@ export function MachinePhoneRow({
     <div className="facts settings-card" data-testid="machine-phone">
       <div className="settings-card-row">
         <span className="settings-card-text">
-          <span className="settings-card-title">{OTHER_WORDS.phone}</span>
+          <span className="settings-card-title other-wrap">{OTHER_WORDS.phone}</span>
           {stop === null ? (
             <small>{settingUp ? W.phoneSettingUp(name) : OTHER_WORDS.phoneLine(name)}</small>
           ) : (
@@ -769,6 +760,8 @@ function MachinePhone({
   const { connection, botHomes } = useClawtrateState();
   const [code, setCode] = useState<MadeCode | null>(null);
   const [asking, setAsking] = useState(false);
+  /** Opened from Settings › Your iPhone, where only a phone is meant. */
+  const [forPhone, setForPhone] = useState(false);
   const [refused, setRefused] = useState<Refused | "failed" | null>(null);
   // Only the newest ask's answer is taken; a closed sheet takes none.
   const asked = useRef(0);
@@ -811,13 +804,22 @@ function MachinePhone({
   };
   const press = () => {
     if (busy) return;
+    setForPhone(false);
     if (stop?.button !== "install") return make(stop?.button === "retry");
     if (busyLine !== null) return onTurnedAway();
     setRefused(null);
     void bridge.send({ type: "machineAdd", name: target, by: THIS_WINDOW });
   };
   // Your iPhone only makes a code: Try again and Install again wait for a press of their own.
-  usePressOnAsk(ask, !busy && stop === null, () => make(false), onAsked);
+  usePressOnAsk(
+    ask,
+    !busy && stop === null,
+    () => {
+      setForPhone(true);
+      make(false);
+    },
+    onAsked,
+  );
   const close = () => {
     asked.current++;
     setAsking(false);
@@ -844,6 +846,7 @@ function MachinePhone({
             code={{ ...machineCode(code, target), marksOn: marksOnOf(code, connection) }}
             machine={name}
             joined={joined}
+            forPhone={forPhone}
             making={asking}
             // The code stays on screen while the new one is made.
             onNewCode={() => make(false)}
@@ -923,14 +926,14 @@ export function MachinePage({
     machine.current &&
     (machine.state === "connected" || (machine.kind === "here" && !machine.homeId));
   const asked = { ask: phoneAsk, onAsked: onPhoneAsked };
-  // On this Mac's background bots: a command for what only the engine's own computer can do.
-  const { sharingOff, letIn } = notYetOf(connection, botHomes);
+  // On this Mac's background bots: what only the engine's own computer can do.
+  const { phones, sharingOff, letIn } = notYetOf(connection, botHomes);
   const phoneTo =
     machine.kind === "code"
       ? other && otherInside(other, connection.computer)
-      : sharingOff === null
-        ? null
-        : { name: here };
+      : phones
+        ? { name: here }
+        : null;
   const codes = machine.kind === "code" || connection.phoneCodes === true;
   const runs = runsComputer(connection);
   // Who may let no phone in is offered none here.
@@ -977,6 +980,16 @@ export function MachinePage({
             ? OTHER_WORDS.stillConnecting(homeInside(machine))
             : (stateOf(machine, null)?.word ?? null),
     rests: !waits && !again.connecting && !machine.connecting && machine.state !== "trying",
+    place: () => document.querySelector<HTMLElement>("#b-section-title"),
+    announce,
+  });
+  // Let devices in goes once one can: the keyboard then has this page's title.
+  const letInHeld = useHeldPress({
+    said:
+      phones && (connection.tunnel?.on === true || connection.lan?.listening === true)
+        ? BACKGROUND_WORDS.phonesIn.done
+        : null,
+    rests: true,
     place: () => document.querySelector<HTMLElement>("#b-section-title"),
     announce,
   });
@@ -1101,8 +1114,13 @@ export function MachinePage({
       {live && lets && (
         <>
           <h4 className="b-group">{OTHER_WORDS.phones}</h4>
-          {letIn !== null ? (
-            <TerminalCard title={OTHER_WORDS.phone} line={BACKGROUND_WORDS.noWayIn} run={letIn} />
+          {letIn !== null && connection.backgroundEngine ? (
+            <LetPhonesIn
+              engine={connection.backgroundEngine}
+              way={letIn}
+              wifiOff={connection.lan?.on === false}
+              onClickCapture={letInHeld}
+            />
           ) : phoneRow === "code" && phoneTo ? (
             <OtherPhone
               other={phoneTo}
@@ -1805,15 +1823,7 @@ export function useEngineMachines({
   );
   const other = connection.otherComputer ?? null;
   const back = (to: At | (() => void), label: string) => (
-    <button
-      type="button"
-      className="icon-button b-back"
-      data-variant="quiet"
-      aria-label={`Back to ${label}`}
-      onClick={typeof to === "function" ? to : () => setAt(to)}
-    >
-      <BackIcon />
-    </button>
+    <BackTo name={label} onClick={typeof to === "function" ? to : () => setAt(to)} />
   );
   /** Pressed on the page of a computer the list no longer has. */
   const onGone = () => {

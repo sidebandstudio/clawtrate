@@ -22,7 +22,6 @@ import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
-  BackIcon,
   BlocksIcon,
   DownloadIcon,
   EyeIcon,
@@ -36,6 +35,7 @@ import {
   WarnIcon,
 } from "../icons.tsx";
 import {
+  BackTo,
   SettingsCard,
   SettingsGroup,
   SettingsOpenRow,
@@ -57,7 +57,6 @@ import {
 } from "./ServiceDialogs.tsx";
 import { ServiceMark } from "./service-marks.tsx";
 import {
-  apart,
   askUseMeans,
   endedNote,
   filesWords,
@@ -66,8 +65,8 @@ import {
   noBotsLine,
   onlySaysOver,
   placeName,
-  placeTitle,
-  placeWords,
+  placeTitleBeside,
+  placeWordsBeside,
   SERVICE_NAMES,
   SERVICE_WORDS,
   troubleLine,
@@ -132,8 +131,8 @@ const switchAt = (which: "use" | "read", linkId: string) => {
 };
 
 /**
- * Where the links are, in the order the engine lists them: by workspace in Slack. Discord gives no
- * server's name to tell two apart by, so all of it is one.
+ * Where the links are, in the order the engine lists them: by workspace in Slack. A server's name in
+ * Discord isn't always known, so all of it is one.
  */
 export function serviceGroups(state: ServiceLinksState | undefined) {
   const groups = new Map<
@@ -180,13 +179,12 @@ const offers = (link: ServiceLink, what: ServiceLinkOffer) => link.offers?.inclu
 /** Another channel is chosen from the list that reading the linked one gives. */
 const choosesChannel = (link: ServiceLink) => offers(link, "read") && offers(link, "place");
 
-/** The person's own conversation in Slack, from which a channel there is linked. */
-const ownChat = (link: ServiceLink) =>
-  link.service === "slack" && link.direct && link.by === null && link.trouble === null;
+/** The person's own conversation at the service, from which a channel there is linked. */
+const ownChat = (link: ServiceLink) => link.direct && link.by === null && link.trouble === null;
 
 /**
- * What stops a link, as it stands now. Once Slack answers in the person's own conversation there,
- * the sign-in is back, and any other place has only to be linked again.
+ * What stops a link, as it stands now. Once the service answers in the person's own conversation
+ * there, the sign-in is back, and any other place has only to be linked again.
  */
 const stoppedBy = ({ trouble }: ServiceLink, links: readonly ServiceLink[]) =>
   (trouble === "app-removed" || trouble === "sign-in-ended") && links.some(ownChat)
@@ -239,7 +237,7 @@ export function useServiceLinks({
   const [busy, setBusy] = useState(false);
   // The person's own conversation a channel is being linked from, kept to start that again.
   const [channelFrom, setChannelFrom] = useState<string | null>(null);
-  // Until the engine has asked Slack: it says no step before that.
+  // Until the engine has asked the service: it says no step before that.
   const [asking, setAsking] = useState(false);
   const [answer, setAnswer] = useState<string | null>(
     opened?.service === null ? SERVICE_WORDS.lateReturn : null,
@@ -622,18 +620,7 @@ export function useServiceLinks({
     </button>
   );
 
-  const crumb = (
-    <button
-      type="button"
-      className="icon-button b-back"
-      data-variant="quiet"
-      aria-label={`Back to ${ACCESS_WORDS.section}`}
-      onClick={() => go(null)}
-    >
-      <BackIcon />
-      {ACCESS_WORDS.section}
-    </button>
-  );
+  const crumb = <BackTo name={ACCESS_WORDS.section} onClick={() => go(null)} />;
 
   const addRow = (
     <SettingsRow
@@ -687,7 +674,6 @@ export function useServiceLinks({
         title: SERVICE_NAMES[service],
         mark: <ServiceMark service={service} size={20} tile />,
         back: crumb,
-        backTo: ACCESS_WORDS.section,
         body: (
           <SettingsPage>
             <SettingsGroup foot={transit}>
@@ -721,7 +707,7 @@ export function useServiceLinks({
       disabled={busy || waiting || linkable.length === 0}
       onClick={() => linkChannel(chat.id)}
     >
-      {asking ? SERVICE_WORDS.linkChannelAsking : SERVICE_WORDS.linkChannel}
+      {asking ? SERVICE_WORDS.linkChannelAsking(service) : SERVICE_WORDS.linkChannel}
     </button>
   );
   const asked = (id: string) => group.links.find((each) => each.id === id);
@@ -829,7 +815,7 @@ export function useServiceLinks({
     // Over already: it is only listed still, so taking it off asks nothing.
     const past = trouble === "moved" || trouble === "ended" || trouble === "unrevoked";
     const away = past ? SERVICE_WORDS.takeOff : SERVICE_WORDS.unlink;
-    const title = `${placeTitle(link)}${apart(link, group.links)}`;
+    const title = placeTitleBeside(link, group.links);
     const row = (
       <SettingsRow
         icon={face ? <Avatar bot={face} className="cx-link-face" /> : undefined}
@@ -983,7 +969,7 @@ export function useServiceLinks({
     const to = over.to;
     void run(
       () => bridge.invoke({ type: "changeServiceLinkBot", linkId, botId: to, reviewed, stamp }),
-      movedWords(moving, botName(fromId), botName(to)),
+      movedWords(moving, group.links, botName(fromId), botName(to)),
     ).then(answered);
   };
   /** Unlinks it, or takes one that is over already (`past`) off the list. */
@@ -995,10 +981,7 @@ export function useServiceLinks({
       () => bridge.invoke({ type: "unlinkService", linkId, reviewed, stamp }),
       past
         ? SERVICE_WORDS.takenOff
-        : SERVICE_WORDS.unlinkDone(
-            botName(link.botId),
-            `${placeWords(link, true)}${apart(link, group.links)}`,
-          ),
+        : SERVICE_WORDS.unlinkDone(botName(link.botId), placeWordsBeside(link, group.links, true)),
     ).then((done) => {
       answered();
       // The button pressed went with its row.
@@ -1023,7 +1006,6 @@ export function useServiceLinks({
       title: SERVICE_NAMES[service],
       mark: <ServiceMark service={service} size={20} tile />,
       back: crumb,
-      backTo: ACCESS_WORDS.section,
       actions: (
         <button
           ref={moreButton}
@@ -1129,13 +1111,21 @@ export function useServiceLinks({
               busy={busy}
               disabled={linkable.length === 0 || waiting}
               onAdd={() => start(service)}
+              onChannel={
+                service === "discord" && chat
+                  ? () => {
+                      setOver(null);
+                      linkChannel(chat.id);
+                    }
+                  : undefined
+              }
               onClose={() => setOver(null)}
             />
           )}
           {picking && (
             <PickBot
               link={picking}
-              where={`${placeWords(picking)}${apart(picking, group.links)}`}
+              where={placeWordsBeside(picking, group.links)}
               bots={bots}
               state={links}
               onPick={(to) =>
@@ -1148,7 +1138,7 @@ export function useServiceLinks({
             <MoveConfirm
               link={moving}
               title={SERVICE_WORDS.moveTitle(
-                `${placeWords(moving)}${apart(moving, group.links)}`,
+                placeWordsBeside(moving, group.links),
                 botName(moving.botId),
                 botName(over.to),
               )}
@@ -1206,7 +1196,7 @@ export function useServiceLinks({
             <Confirm
               title={SERVICE_WORDS.unlinkTitle(
                 botName(unlinking.botId),
-                `${placeWords(unlinking, true)}${apart(unlinking, group.links)}`,
+                placeWordsBeside(unlinking, group.links, true),
               )}
               text={
                 <>

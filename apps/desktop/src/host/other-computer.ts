@@ -53,7 +53,7 @@ import {
   type StartRecovery,
 } from "@clawtrate/engine-client";
 import { shownComputer } from "@clawtrate/engine/computer-name";
-import { isDeviceName } from "@clawtrate/engine/wire";
+import { isDeviceName, NO_PHONE_HOST } from "@clawtrate/engine/wire";
 import { createHash } from "node:crypto";
 import { readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
@@ -2164,6 +2164,9 @@ export async function withOtherComputer(
       } catch (error) {
         const port = takenPort(error);
         if (port !== undefined) return { kind: "port-taken", port };
+        const listens = remote.state.connection.lan?.listening === true;
+        if (listens && error instanceof EngineRefusal && error.reason === NO_PHONE_HOST)
+          return { kind: "no-network" };
         return keyMissing(error) ?? markMissing(error) ?? { kind: "failed" };
       }
     },

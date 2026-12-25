@@ -57,7 +57,7 @@ import { AboutYouPage, useAboutYou } from "./settings/AboutYouPage.tsx";
 import { AdvancedPage } from "./settings/AdvancedPage.tsx";
 import { GeneralPage } from "./settings/GeneralPage.tsx";
 import { BotTeamsSection, type OpenTask } from "./settings/BotTeams.tsx";
-import { PageActionSlot, TitleRow } from "./settings/parts.tsx";
+import { BackTo, PageActionSlot, TitleRow } from "./settings/parts.tsx";
 import { PeoplePage } from "./settings/PeoplePage.tsx";
 import { PEOPLE_NAME } from "./settings/people-words.ts";
 import { skillsGone, skillsShown, useSkillsSection } from "./settings/SkillsPage.tsx";
@@ -515,19 +515,15 @@ export function Settings({
 
   const dot = connectionDot(connection, useWait(connection).stage);
   const toNav = (
-    <button
-      type="button"
-      className="icon-button b-back"
-      data-variant="quiet"
+    <BackTo
+      name="Settings"
+      label="Back to settings"
       data-b="to-nav"
-      aria-label="Back to settings"
       onClick={() => {
         setPane("nav");
         requestAnimationFrame(toList);
       }}
-    >
-      <ArrowBackIcon />
-    </button>
+    />
   );
   const backToChats = (
     <button
@@ -614,16 +610,14 @@ export function Settings({
   // Escape presses the Back on screen, so it waits too.
   const [aboutYouBusy, setAboutYouBusy] = useState(false);
   const pageBack = (
-    <button
-      type="button"
-      className="icon-button b-back"
-      data-variant="quiet"
-      aria-label={`Back to ${sectionName(section, SETTINGS_SECTIONS.find(([id]) => id === section)?.[1] ?? ACCESS_WORDS.section)}`}
+    <BackTo
+      name={sectionName(
+        section,
+        SETTINGS_SECTIONS.find(([id]) => id === section)?.[1] ?? ACCESS_WORDS.section,
+      )}
       onClick={closePage}
       disabled={aboutYouBusy}
-    >
-      <ArrowBackIcon />
-    </button>
+    />
   );
   // On the engine this section is Machines: where the bots live, the other machines, and phones.
   const enginePane = useEngineMachines({
@@ -668,7 +662,6 @@ export function Settings({
         return {
           title,
           back: pageBack,
-          backTo: sectionName("general", "General"),
           body: (
             // Another engine's list is another person's, or none.
             <AboutYouPage
@@ -808,7 +801,6 @@ export function Settings({
         <>
           <TitleRow
             back={view.back}
-            backTo={view.backTo}
             mark={view.mark}
             title={view.title}
             actions={view.actions}
