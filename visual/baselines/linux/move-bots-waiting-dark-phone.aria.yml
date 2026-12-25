@@ -20,7 +20,7 @@
         - paragraph: Pip
         - text: Waiting
     - paragraph: You can close this. The move goes on.
-  - heading "Phones and other apps" [level=4]
+  - heading "Phones and other computers" [level=4]
   - text: Connecting a phone isn't available yet.
   - region "Paired devices":
     - heading "Paired devices" [level=4]

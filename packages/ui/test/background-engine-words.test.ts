@@ -556,7 +556,7 @@ describe("what the app can't do yet on this Mac's background bots", () => {
     expect(notYetOf({ ...on, googleAccounts: true }).google).toBe(false);
   });
 
-  it("#4124: a command only while the engine runs and this Mac has its program, and Let phones in without it too", () => {
+  it("#4124: a command only while the engine runs and this Mac has its program, and Let devices in without it too", () => {
     const { sharingOff, letIn } = notYetOf({
       ...on,
       backgroundEngine: { state: "open", app: "on" },
@@ -608,7 +608,7 @@ describe("what the app can't do yet on this Mac's background bots", () => {
       "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.",
     );
     expect(wifi({ kind: "no-key", why: "gone" })).toBe(
-      "This Mac lost the key your devices check. To let phones in, make a new key.",
+      "This Mac lost the key your devices check. To let devices in, make a new key.",
     );
     expect(wifi({ kind: "no-key", why: "unreadable" })).toBe(
       "Clawtrate can't read the key your devices check. Restart this Mac, then press Try again.",

@@ -137,24 +137,24 @@ export const BACKGROUND_WORDS = {
     "This also disconnects this app. To connect it again, you then need the administrator's command on this Mac.",
   sharingOffCommand: `${ENGINE_PROGRAM} sharing off`,
   phonesIn: {
-    press: "Let phones in",
-    running: "Letting phones in…",
+    press: "Let devices in",
+    running: "Letting devices in…",
     /** What the press does, by the way it turns on. */
     line: {
-      tailscale: "Once you let phones in, they can connect from anywhere with Tailscale.",
-      wifi: "Once you let phones in, they can connect on the same Wi-Fi as this Mac.",
+      tailscale: "Once you let devices in, they can connect from anywhere with Tailscale.",
+      wifi: "Once you let devices in, they can connect on the same Wi-Fi as this Mac.",
     },
     info: {
       tailscale:
         "This adds one secure address for this Mac to Tailscale. Only devices on your Tailscale network can reach it, and each still needs a setup code.",
-      wifi: "Only phones on the same network can then reach this Mac, and each still needs a setup code. Away from this Wi-Fi they can't connect.",
+      wifi: "Only devices on the same network can then reach this Mac, and each still needs a setup code. Away from this Wi-Fi they can't connect.",
     },
     /** After Tailscale didn't work, where the Wi-Fi can still be turned on. */
     useWifi: "Use Wi-Fi instead",
     /** Read out once one can, in place of the button. */
-    done: "Phones can connect now.",
+    done: "Devices can connect now.",
     /** Over Make a new key, after which phones are let in. */
-    keyGone: "This Mac lost the key your devices check. To let phones in, make a new key.",
+    keyGone: "This Mac lost the key your devices check. To let devices in, make a new key.",
     keyUnreadable:
       "Clawtrate can't read the key your devices check. Restart this Mac, then press Try again.",
   },
@@ -424,7 +424,7 @@ export type NotYet = {
   phones: boolean;
   /** The command that turns sharing off. */
   sharingOff: string | null;
-  /** What Let phones in turns on, while no phone can get in. */
+  /** What Let devices in turns on, while no phone can get in. */
   letIn: LetInWay | null;
 };
 

@@ -467,8 +467,8 @@ export const MACHINES_WORDS = {
   phoneLater: "Connecting a phone",
   // A phone's code from a machine added over SSH, when its engine made none.
   noPhone: (name: string) =>
-    `Your phone can't reach ${name} yet. Check that Tailscale is on and signed in on ${name}, then press Try again.`,
-  phoneFailed: "Couldn't make a code for your phone. Press Try again.",
+    `Your other devices can't reach ${name} yet. Check that Tailscale is on and signed in on ${name}, then press Try again.`,
+  phoneFailed: "Couldn't make a code. Press Try again.",
   details: "Details",
   /** What another computer is called here, with Rename; and its own name under one of the person's. */
   nameRow: "Name",

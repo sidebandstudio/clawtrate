@@ -13,7 +13,7 @@
 // `phones-out`: on its bots as one of its devices, while no phone can reach it, with Tailscale there to
 // let them in; `phones-out-wifi` with the Wi-Fi alone.
 // `answer` (`?backgroundanswer=`) is what every press ends in: `done` unless named. `port-in-use`,
-// `not-started` and `login-items` are Start's; `tailscale-…` and `wifi-…`, with why, are Let phones in's, by that way.
+// `not-started` and `login-items` are Start's; `tailscale-…` and `wifi-…`, with why, are Let devices in's, by that way.
 
 import {
   BACKGROUND_ENGINE_SAYS,
@@ -70,7 +70,7 @@ const WIFI: Record<string, WifiProblem> = {
   "wifi-failed": { kind: "failed" },
 };
 
-/** Why Let phones in didn't by `way`, for `answer`; undefined for any other, which lets them in. */
+/** Why Let devices in didn't by `way`, for `answer`; undefined for any other, which lets them in. */
 function notLetIn(way: LetInWay, answer: string | null): BackgroundEngineAnswer | undefined {
   const tailscale = TAILSCALE.find((why) => `tailscale-${why}` === answer);
   if (tailscale && way === "tailscale") return { kind: "not-let-in", tailscale };

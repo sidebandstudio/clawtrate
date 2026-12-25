@@ -28,6 +28,7 @@ import { isTailscaleHost } from "./OtherComputer.tsx";
 import {
   marksOnOf,
   PhoneCodeSheet,
+  PHONE_SHEET_WORDS,
   PhoneSheetHead,
   usePressOnAsk,
   type JoinedPhone,
@@ -37,14 +38,14 @@ import {
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 export const WIFI_WORDS = {
-  phone: "Connect a phone",
-  phoneLine: "Makes a setup code to scan.",
+  phone: "Connect a phone or computer",
+  phoneLine: "Makes a setup code to scan or copy.",
   makeCode: "Make a code",
-  lede: (here: string) => `A phone needs a way to reach ${here}.`,
+  lede: (here: string) => `It needs a way to reach ${here}.`,
   row: "On the same Wi-Fi",
-  rowLine: (here: string) => `Your phone connects when it's on the same Wi-Fi as ${here}.`,
+  rowLine: (here: string) => `Connects when it's on the same Wi-Fi as ${here}.`,
   rowInfo: (here: string) =>
-    `Away from this Wi-Fi your phone can't reach ${here}. With Tailscale it can, from anywhere.`,
+    `Away from this Wi-Fi it can't reach ${here}. With Tailscale it can, from anywhere.`,
   turnOn: "Turn on",
   turningOn: "Turning on…",
   tryAgain: "Try again",
@@ -59,7 +60,7 @@ export const WIFI_WORDS = {
   sharing: "Sharing",
   reachable: "Reachable on your Wi-Fi",
   notReachable: "Not reachable on your Wi-Fi right now.",
-  reachableLine: (here: string) => `Phones on the same Wi-Fi as ${here}.`,
+  reachableLine: (here: string) => `Devices on the same Wi-Fi as ${here}.`,
   turnOff: "Turn off sharing…",
   turnOffTitle: PAIRED_LINES.sharingOffTitle,
   turnOffLine: PAIRED_LINES.sharingOffLine,
@@ -68,14 +69,14 @@ export const WIFI_WORDS = {
   addressFold: "Have a secure address?",
   addressField: (here: string) => `A secure address for ${here}, if you have one`,
   addressRule: (here: string) => `It must start with https:// and lead to ${here}.`,
-  addressFailed: "Couldn't make a code for your phone. Press Try again.",
+  addressFailed: "Couldn't make a code. Press Try again.",
   cancel: "Cancel",
 } as const;
 
 export const TAILSCALE_WORDS = {
   row: "With Tailscale",
-  rowLine: "Your phone connects from anywhere when it uses Tailscale too.",
-  rowOn: "It's on, so your phone can connect from anywhere with Tailscale.",
+  rowLine: "Connects from anywhere when it uses Tailscale too.",
+  rowOn: "It's on, so your devices can connect from anywhere with Tailscale.",
   rowInfo: (here: string) =>
     `Turn on adds one secure address for ${here} to Tailscale. Only devices on your Tailscale network can reach it, and each still needs a setup code.`,
   turnOn: "Turn on",
@@ -104,12 +105,12 @@ export const TAILSCALE_WORDS = {
     failed: () => "Clawtrate couldn't reach Tailscale. Press Try again.",
   } satisfies Record<TailscaleProblem, (here: string) => string>,
   reachable: "Reachable with Tailscale",
-  reachableLine: "Phones on your Tailscale network.",
+  reachableLine: "Devices on your Tailscale network.",
   notOurs: "Added outside Clawtrate, so Clawtrate leaves it on.",
   turnOff: "Turn off Tailscale…",
   turnOffTitle: "Turn off Tailscale?",
   turnOffLine: (here: string) =>
-    `Phones that connect with Tailscale can't reach ${here} until you turn it on again. They aren't removed.`,
+    `Devices that connect with Tailscale can't reach ${here} until you turn it on again. They aren't removed.`,
   turnOffChoice: "Turn off",
   turnOffFailed: "Couldn't turn off Tailscale. It may still be on. Press Try again.",
   left: {
@@ -326,6 +327,8 @@ export function ThisMacPhoneCards({
   const makeCode = useWifiCode();
   const [making, setMaking] = useState(false);
   const [opened, setOpened] = useState<WifiScreen | null>(null);
+  /** Opened from Settings › Your iPhone, where only a phone is meant. */
+  const [forPhone, setForPhone] = useState(false);
   const stillOwned = useMachineChange(owner, () => {
     setMaking(false);
     setOpened(null);
@@ -344,13 +347,18 @@ export function ThisMacPhoneCards({
       setOpened(screen);
     });
   };
-  usePressOnAsk(ask, !making, press, onAsked);
+  const pressFor = (phone: boolean) => {
+    if (!making) setForPhone(phone);
+    press();
+  };
+  usePressOnAsk(ask, !making, () => pressFor(true), onAsked);
   return (
-    <PhoneRow making={making} onPress={press}>
+    <PhoneRow making={making} onPress={() => pressFor(false)}>
       {opened && (
         <ThisMacPhoneSheet
           connection={connection}
           initial={opened}
+          forPhone={forPhone}
           onClose={() => setOpened(null)}
         />
       )}
@@ -372,7 +380,7 @@ export function PhoneRow({
     <div className="facts settings-card" data-testid="this-mac-phone">
       <div className="settings-card-row">
         <span className="settings-card-text">
-          <span className="settings-card-title" id="this-mac-phone-title">
+          <span className="settings-card-title other-wrap" id="this-mac-phone-title">
             {WIFI_WORDS.phone}
           </span>
           <small>{WIFI_WORDS.phoneLine}</small>
@@ -508,10 +516,13 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
 export function ThisMacPhoneSheet({
   connection,
   initial,
+  forPhone = false,
   onClose,
 }: {
   connection: ConnectionState;
   initial: WifiScreen;
+  /** Opened where only a phone is meant (`PhoneCodeSheet`). */
+  forPhone?: boolean;
   onClose: () => void;
 }) {
   const bridge = useBridge();
@@ -622,6 +633,7 @@ export function ThisMacPhoneSheet({
           machine={machineName(connection)}
           joined={joined}
           tailscale={connection.tunnel !== undefined}
+          forPhone={forPhone}
           making={making}
           // The code stays on screen while the new one is made.
           onNewCode={() => {
@@ -648,6 +660,7 @@ export function ThisMacPhoneSheet({
       ) : (
         <WifiOffer
           screen={screen}
+          forPhone={forPhone}
           here={here}
           address={address}
           wifi={connection.lan !== undefined}
@@ -681,6 +694,7 @@ export function WifiOffer({
   wifi = true,
   wifiOn = false,
   busy = false,
+  forPhone = false,
   tailscale,
   onTurnOn,
   onAddress = () => {},
@@ -695,6 +709,8 @@ export function WifiOffer({
   wifiOn?: boolean;
   /** An ask of the sheet is under way: no button asks another. */
   busy?: boolean;
+  /** Opened where only a phone is meant. */
+  forPhone?: boolean;
   /** With Tailscale, where the engine has a tunnel: its step, as the engine shows it, and the press. */
   tailscale?: { step: TailscaleStep; tunnel: TunnelState; onPress: () => void } | undefined;
   onTurnOn: () => void;
@@ -722,7 +738,10 @@ export function WifiOffer({
           : WIFI_WORDS.turnOn;
   return (
     <div className="b-confirm other-sheet phone-sheet" data-screen={screen.kind}>
-      <PhoneSheetHead onClose={onClose} />
+      <PhoneSheetHead
+        {...(forPhone && { title: PHONE_SHEET_WORDS.titlePhone })}
+        onClose={onClose}
+      />
       <p>{WIFI_WORDS.lede(here)}</p>
       {/* The ways, each a row of one card. */}
       <div className="facts settings-card">

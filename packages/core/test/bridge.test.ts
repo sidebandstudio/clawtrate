@@ -78,7 +78,7 @@ describe("parseBridgeCommand", () => {
         parseBridgeCommand({ ...command, ...more, drawn: { ...command.drawn, ...more } }),
       ).toEqual(command);
     }
-    // Let phones in names one of two ways, and nothing of either.
+    // Let devices in names one of two ways, and nothing of either.
     const letIn = { type: "backgroundEngineLetIn", drawn: { state: "open", app: "on" } };
     for (const way of ["tailscale", "wifi"])
       expect(parseBridgeCommand({ ...letIn, way, port: 1, host: "other.example" })).toEqual({
