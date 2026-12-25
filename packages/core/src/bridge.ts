@@ -235,6 +235,7 @@ import {
   MAX_SEARCH_QUERY_CHARS,
   type FileSearch,
   type MessageSearch,
+  type SearchedTo,
   type RoutineSearch,
 } from "./search.ts";
 import { MAX_MENU_QUERY_CHARS, type MenuRow } from "./composer-menus.ts";
@@ -1874,9 +1875,18 @@ export type BridgeCommand =
   // Search (search.md). Read now, never kept; the query is never logged.
   /**
    * `sessions.search` across bots, or one bot's with `botId`. On the engine, `stamp` is the
-   * connection the palette asked on: refused on any other, and each page goes once.
+   * connection the palette asked on: refused on any other, and each page goes once. With
+   * `readsOn`, from an app that reads on, the reply says how far it read (`searchedTo`), and
+   * `after` reads on from there.
    */
-  | { type: "searchMessages"; query: string; botId: string | null; stamp?: HelloStamp }
+  | {
+      type: "searchMessages";
+      query: string;
+      botId: string | null;
+      readsOn?: true;
+      after?: SearchedTo;
+      stamp?: HelloStamp;
+    }
   /** One page of `cron.list` matching the query. */
   | { type: "searchRoutines"; query: string; offset: number }
   /** One bot's file names, through its newest listed task. */
@@ -3653,6 +3663,11 @@ function searchQuery(value: unknown): string {
   )
     throw new Error("invalid search");
   return value;
+}
+
+function searchedTo(value: unknown): SearchedTo {
+  const { at, id: message } = record(value, "search");
+  return { at: count(at, Number.MAX_SAFE_INTEGER, "search"), id: id(message, "search") };
 }
 
 /** Refused, never dropped: a command that names anything else is not the one it says it is. */
@@ -6149,6 +6164,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "searchMessages",
         query: searchQuery(command.query),
         botId: command.botId === null ? null : botId(command.botId),
+        ...(command.readsOn === true && { readsOn: true }),
+        ...(command.after === undefined ? {} : { after: searchedTo(command.after) }),
         ...(command.stamp === undefined ? {} : { stamp: phoneStampOf(command.stamp) }),
       };
     case "searchRoutines":

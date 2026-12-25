@@ -17,6 +17,7 @@ import {
   type HelloStamp,
   type MessageHit,
   type MessageSearch,
+  type SearchedTo,
   type RoutineHit,
   type RoutineSearch,
   type Task,
@@ -92,7 +93,11 @@ import {
   unheldLine,
   withDeadline,
   type EachBot,
+  olderGroup as olderGroupOf,
+  SEARCH_PARTS,
   type MessagesState,
+  type SearchedOlder,
+  wholeReply,
   searchPlace,
 } from "./rules.ts";
 import "./search.css";
@@ -186,6 +191,8 @@ type Row = {
   exact?: true;
   /** A bot or task named by the query itself: first of all. */
   named?: true;
+  /** An action still under way, or with nothing left to do: it stays where it is, and does nothing. */
+  idle?: true;
   open: () => void;
 };
 type Section = { line: string | null; tone?: "danger"; rows: Row[] };
@@ -198,7 +205,11 @@ type Group = {
   tone?: "danger";
   sections: Section[];
   actions: Row[];
+  /** Under the actions, every row of it: what the person asked for below its own action. */
+  below?: Section;
   searching: boolean;
+  /** It is reading on, which its own action says. */
+  reading?: boolean;
 };
 
 /** A name with the characters the device found drawn in medium weight. */
@@ -594,6 +605,59 @@ export function SearchPalette({
     [],
   );
 
+  /**
+   * Reads on for older messages after `from`, a part at a time, until all are read or enough: by
+   * itself at first, then as the person asks (`pressed`).
+   */
+  const searchOlder = useCallback(
+    async (gen: number, q: string, from: SearchedTo, pressed: boolean) => {
+      const set = (change: (older: SearchedOlder) => SearchedOlder) =>
+        setMessages((now) =>
+          now.status === "done"
+            ? { ...now, older: change(now.older ?? { replies: [], reading: true }) }
+            : now,
+        );
+      set((older) => ({
+        ...older,
+        reading: true,
+        ...(pressed && { asked: older.asked ?? older.replies.length }),
+      }));
+      let after: SearchedTo | undefined = from;
+      // The first search is one of the parts read by itself.
+      for (let part = pressed ? 0 : 1; after && part < SEARCH_PARTS; part += 1) {
+        const stamped = stampFor(gen);
+        if (stamped === null) return;
+        const asked: Promise<MessageSearch> = withDeadline(
+          bridge.invoke({
+            type: "searchMessages",
+            query: q,
+            botId: null,
+            readsOn: true,
+            after,
+            ...stamped,
+          }),
+          where,
+        );
+        lanes.current.messages = asked.then(
+          () => {},
+          () => {},
+        );
+        // One that fails stops here: how far it got is said, with the way to go on.
+        const reply: MessageSearch | null = await asked.catch(() => null);
+        if (gen !== generation.current) return;
+        if (reply === null) break;
+        after = reply.searchedTo;
+        set((older) => ({
+          ...older,
+          replies: [...older.replies, reply],
+          reading: after !== undefined,
+        }));
+      }
+      set((older) => ({ ...older, reading: false }));
+    },
+    [bridge, stampFor, where],
+  );
+
   const searchMessages = useCallback(
     async (gen: number, q: string) => {
       setMessages({ status: "searching" });
@@ -602,7 +666,13 @@ export function SearchPalette({
       const stamped = stampFor(gen);
       if (stamped === null) return;
       const asked = withDeadline(
-        bridge.invoke({ type: "searchMessages", query: q, botId: null, ...stamped }),
+        bridge.invoke({
+          type: "searchMessages",
+          query: q,
+          botId: null,
+          readsOn: true,
+          ...stamped,
+        }),
         where,
       );
       lanes.current.messages = asked.then(
@@ -618,11 +688,12 @@ export function SearchPalette({
           ),
         );
         setMessages({ status: "done", reply, listed: keys, each: null });
+        if (reply.searchedTo) void searchOlder(gen, q, reply.searchedTo, false);
       } catch (error) {
         if (gen === generation.current) setMessages({ status: "failed", error: reason(error) });
       }
     },
-    [bridge, stampFor, where],
+    [bridge, searchOlder, stampFor, where],
   );
 
   const routinePage = useCallback(
@@ -1335,8 +1406,9 @@ export function SearchPalette({
       searching: false,
     });
     // A group holding a bot or task named by the query first, then one holding its words, each
-    // group otherwise where it was (`rankGroups`).
-    return rankGroups(out);
+    // group otherwise where it was (`rankGroups`). Older messages come last whatever they hold:
+    // they are read on for while the person looks at the rest.
+    return [...rankGroups(out), ...olderGroup()];
 
     // Neither is drawn: the palette's one status line says the search is offline or still going.
     function notDrawn(group: Pick<Group, "id" | "name">): Group {
@@ -1413,6 +1485,46 @@ export function SearchPalette({
         ),
         searching: group.searching,
       };
+    }
+
+    function olderGroup(): Group[] {
+      const group = olderGroupOf(messages);
+      if (!group || messages.status !== "done") return [];
+      const { listed } = messages;
+      const { below, count, name, reading, searching } = group;
+      const sections = group.sections.map(({ hits, reply }) => ({
+        line: null,
+        rows: messageRows(hits, reply, listed),
+      }));
+      // Its line is the group's own while nothing stands above it, from the first time on.
+      const alone = sections.every(({ rows }) => rows.length === 0);
+      const row = (label: string, after: SearchedTo | null): Row => ({
+        ...action("messages:older", label, () => {
+          if (after) void searchOlder(gen, query, after, true);
+        }),
+        ...(after ? {} : { idle: true as const }),
+      });
+      return [
+        {
+          id: "older",
+          name,
+          count,
+          lines: below && alone ? [below.line] : [],
+          sections,
+          actions: [],
+          ...(below && {
+            below: {
+              line: alone ? null : below.line,
+              rows: [
+                row(below.action.label, below.action.after),
+                ...below.sections.flatMap(({ hits, reply }) => messageRows(hits, reply, listed)),
+              ],
+            },
+          }),
+          searching,
+          reading,
+        },
+      ];
     }
 
     function filesGroup(): Group {
@@ -1630,6 +1742,7 @@ export function SearchPalette({
     onOpen,
     openMessage,
     searchMessages,
+    searchOlder,
     searchEach,
     retryEachBot,
     searchFileBots,
@@ -1640,7 +1753,12 @@ export function SearchPalette({
   // request (`isDrawn`).
   const drawn = groups.filter(isDrawn);
   const pending = groups.some((group) => group.searching);
+  const reading = groups.some((group) => group.reading);
   const found = groups.reduce((sum, group) => sum + group.count, 0);
+  const older = messages.status === "done" ? messages.older : undefined;
+  const below = groups.find((group) => group.below)?.below;
+  // Whether the search's own lines come first: what the person asked for below doesn't move them.
+  const noneAbove = found - (below ? below.rows.length - 1 : 0) === 0;
   // The quiet lines of the search itself (`searchStatus`). After "Search each bot for more" each
   // bot's own line says what its reply left out, under Messages.
   const status = choosing
@@ -1651,7 +1769,15 @@ export function SearchPalette({
         query,
         pending,
         groups,
-        firstReply: messages.status === "done" && messages.each === null ? messages.reply : null,
+        firstReply:
+          messages.status === "done" && messages.each === null
+            ? wholeReply(
+                messages.reply,
+                older && { ...older, replies: older.replies.slice(0, older.asked) },
+              )
+            : null,
+        readsOn: older !== undefined,
+        saysHowFar: below !== undefined,
         discoveryFailed: state.discovery.status === "error",
         connected,
         notSearched: "Messages, files and routines",
@@ -1666,10 +1792,8 @@ export function SearchPalette({
       const total = group.sections.reduce((sum, section) => sum + section.rows.length, 0);
       const full = group.id === "themes" || shown.has(group.id) || total <= FIRST_ROWS;
       let left = FIRST_ROWS;
-      const sections = group.sections.map((section) => {
-        const rows = full ? section.rows : section.rows.slice(0, Math.max(0, left));
-        left -= rows.length;
-        const withOpening = rows.flatMap((row): Row[] => {
+      const drawnRows = (rows: Row[]) =>
+        rows.flatMap((row): Row[] => {
           if (opening?.rowKey !== row.key) return [row];
           const note =
             opening.status === "loading"
@@ -1726,6 +1850,10 @@ export function SearchPalette({
                 : [];
           return [marked, ...follow];
         });
+      const sections = group.sections.map((section) => {
+        const rows = full ? section.rows : section.rows.slice(0, Math.max(0, left));
+        left -= rows.length;
+        const withOpening = drawnRows(rows);
         options.push(...withOpening);
         return { ...section, rows: withOpening };
       });
@@ -1743,7 +1871,9 @@ export function SearchPalette({
           ];
       const actions = [...showAll, ...group.actions];
       options.push(...actions);
-      return { group, sections, actions };
+      const under = group.below && { ...group.below, rows: drawnRows(group.below.rows) };
+      if (under) options.push(...under.rows);
+      return { group, sections, actions, below: under };
     });
     return { groups: out, options };
   }, [drawn, shown, opening, goneLine, onOpen, load]);
@@ -1766,14 +1896,22 @@ export function SearchPalette({
 
   // The live region says only what the screen says, once nothing in view is pending.
   useEffect(() => {
-    if (!query || pending) {
+    if (!query || pending || reading) {
       setSaid("");
       return;
     }
-    const timer = setTimeout(() => setSaid(announcement(drawn, status)), SAY_AFTER_MS);
+    const timer = setTimeout(() => {
+      const facts = drawn.map((group) => ({
+        ...group,
+        // With all read, the action's row says so.
+        lines: [...group.lines, ...(group.below?.rows[0]?.idle ? [group.below.rows[0].name] : [])],
+        sections: [...group.sections, ...(group.below ? [group.below] : [])],
+      }));
+      setSaid(announcement(facts, status));
+    }, SAY_AFTER_MS);
     return () => clearTimeout(timer);
     // `drawn` follows from `groups`, and `status` from them, the query and the connection.
-  }, [query, pending, groups, status.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [query, pending, reading, groups, status.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -1794,7 +1932,10 @@ export function SearchPalette({
     if (next) pick(next.key);
   };
   const groupStarts = view.groups
-    .map(({ sections, actions }) => sections.flatMap((section) => section.rows)[0] ?? actions[0])
+    .map(
+      ({ sections, actions, below }) =>
+        sections.flatMap((section) => section.rows)[0] ?? actions[0] ?? below?.rows[0],
+    )
     .filter((row): row is Row => row !== undefined)
     .map((row) => options.indexOf(row));
   const index = active ? options.indexOf(active) : -1;
@@ -1849,7 +1990,9 @@ export function SearchPalette({
       if (previous !== undefined) move(previous);
     } else if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      active?.open();
+      if (!active) return;
+      pick(active.key);
+      active.open();
     } else if (event.key === "Enter") {
       // Shift+Enter hands a link to the browser only once the link confirmation exists (#71).
       event.preventDefault();
@@ -2014,9 +2157,9 @@ export function SearchPalette({
         {(choosing || query !== "") && (
           <div className="s-body" ref={listRef}>
             {/* With nothing found the lines come first, above an action that searches further. */}
-            {found === 0 && statusLines}
+            {noneAbove && statusLines}
             <div id="s-results" role="listbox" aria-label="Results">
-              {view.groups.map(({ group, sections, actions }) => (
+              {view.groups.map(({ group, sections, actions, below: under }) => (
                 <div
                   key={group.id}
                   className="s-group"
@@ -2036,7 +2179,7 @@ export function SearchPalette({
                       <div className="s-group-lines" id={`s-l-${group.id}`}>
                         {group.lines.map((line) => (
                           <span className="s-line" key={line}>
-                            {line}
+                            {line || "\u00a0"}
                           </span>
                         ))}
                       </div>
@@ -2063,10 +2206,19 @@ export function SearchPalette({
                   {actions.map((row) => (
                     <Option key={row.key} row={row} active={row === active} onPick={pick} />
                   ))}
+                  {/* It keeps its place with nothing left to say, so that no row moves. */}
+                  {typeof under?.line === "string" && (
+                    <div className="s-sub" role="presentation">
+                      <span className="s-sub-line">{under.line || "\u00a0"}</span>
+                    </div>
+                  )}
+                  {under?.rows.map((row) => (
+                    <Option key={row.key} row={row} active={row === active} onPick={pick} />
+                  ))}
                 </div>
               ))}
             </div>
-            {found > 0 && statusLines}
+            {!noneAbove && statusLines}
           </div>
         )}
         <p className="s-foot">
@@ -2124,6 +2276,7 @@ function Option({
       className={row.kind === "action" ? "s-row s-action" : "s-row"}
       role="option"
       aria-selected={active}
+      aria-disabled={row.idle}
       aria-label={row.note ? `${row.name} ${row.note.text}` : row.name}
       data-kind={row.kind}
       data-testid="search-option"
