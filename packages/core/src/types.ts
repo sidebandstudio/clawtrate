@@ -279,9 +279,9 @@ export type ConnectionState = {
   bundledEngine?: true;
   /**
    * On the engine, the computer its bots run on, as the app says it: "this Mac" or "this PC" to
-   * the engine's owner, the computer's name to a paired app, "this computer" when not told. The
-   * desktop app on this Mac's background engine is paired, and says "this Mac" too, or the
-   * person's own name for it.
+   * the engine's owner there, the computer's name to a paired app or to an owner's on another
+   * device (the iPhone), "this computer" when not told. The desktop app on this Mac's background
+   * engine is paired, and says "this Mac" too, or the person's own name for it.
    */
   computer?: string;
   /** The desktop app on its engine: the other computer it remembers, when there is one. */
