@@ -558,6 +558,25 @@ describe("parseBridgeCommand for routines", () => {
       parseBridgeCommand({ type: "readRoutineHistory", botId: "", offset: 0 }),
     ).toThrow();
   });
+
+  it("#5365: a routine's old runs are read by its id, and settled and reopened by a list no longer than an engine takes", () => {
+    const read = { type: "readOldRuns", id: "daily" };
+    expect(parseBridgeCommand({ ...read, extra: 1 })).toEqual(read);
+    expect(() => parseBridgeCommand({ ...read, id: "" })).toThrow();
+    const stamp = { gatewayId: "gw-1", target: 1 };
+    const settle = { type: "archiveTasks", keys: ["one", "two"], stamp };
+    const undo = { type: "restoreTasks", archived: [{ keys: ["one"], at: 5 }], stamp };
+    for (const command of [settle, undo])
+      expect(parseBridgeCommand({ ...command, stop: true })).toEqual(command);
+    for (const keys of [undefined, "one", ["one", 2], Array(5001).fill("one")]) {
+      expect(() => parseBridgeCommand({ ...settle, keys })).toThrow();
+      expect(() => parseBridgeCommand({ ...undo, archived: [{ keys, at: 5 }] })).toThrow();
+    }
+    for (const archived of [undefined, "one", [null], [{ keys: ["one"] }]])
+      expect(() => parseBridgeCommand({ ...undo, archived })).toThrow();
+    for (const command of [settle, undo])
+      expect(() => parseBridgeCommand({ ...command, stamp: undefined })).toThrow();
+  });
 });
 
 describe("parseBridgeCommand for a reaction", () => {

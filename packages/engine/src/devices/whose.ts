@@ -53,6 +53,11 @@ const CHAT_KINDS: Readonly<Record<string, (payload: Payload) => string>> = {
   "task.pin": ({ pinned }) => `${pinned === false ? "unpin" : "pin"} this chat`,
   "task.model.set": () => "change this chat's model",
 };
+/** What does one of those to many chats. */
+const MANY_CHATS: Readonly<Record<string, string>> = {
+  "tasks.archive": "task.archive",
+  "tasks.restore": "task.restore",
+};
 /** What a Member may do only with a message of their own. */
 const MESSAGE_KINDS: ReadonlySet<string> = new Set([
   "queued.cancel",
@@ -193,6 +198,14 @@ export function notTheirs(
     return all.every((each) => each.sender === undefined || each.person === person)
       ? undefined
       : MESSAGE_REFUSED;
+  }
+  if (Object.hasOwn(MANY_CHATS, kind)) {
+    const { taskIds } = payload;
+    for (const taskId of Array.isArray(taskIds) ? taskIds : []) {
+      const reason = notTheirs(state, person, MANY_CHATS[kind]!, { taskId });
+      if (reason !== undefined) return reason;
+    }
+    return undefined;
   }
   if (!Object.hasOwn(CHAT_KINDS, kind)) return undefined;
   const taskId = String(payload.taskId);
@@ -377,6 +390,16 @@ export function chatFor<T extends Task>(
     ...((member || nobodys) && { cantDelete: true as const }),
   };
 }
+
+/** Of these chats, those the viewer may archive. */
+export const archivable = (state: StateView, taskIds: string[], viewer: Viewer): string[] =>
+  !state.team() || (viewer.standing !== "member" && !isNobodys(viewer))
+    ? taskIds
+    : taskIds.filter(
+        (taskId) =>
+          !isNobodys(viewer) &&
+          notTheirs(state, viewer.person, "task.archive", { taskId }) === undefined,
+      );
 
 /** A page of a moved chat as the viewer is told it: who sent each person's message. */
 export function movedFor(state: StateView, payload: Payload, viewer: Viewer): Payload {

@@ -30,6 +30,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "task.mark": "operate",
   "task.archive": "operate",
   "task.restore": "operate",
+  "tasks.archive": "operate",
+  "tasks.restore": "operate",
   "task.delete": "operate",
   "task.model.set": "operate",
   "task.main.new": "operate",
@@ -145,6 +147,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.created": "manage",
   "checkin.removed": "read",
   "checkin.runs": "read",
+  "checkin.runs.old": "read",
   "checkins.runs": "read",
   // How many runs started since a time, by bot, routine and source: counts, never a share.
   "work.counts": "read",

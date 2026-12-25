@@ -58,6 +58,7 @@ import {
 } from "./devices/people.ts";
 import {
   chatFor,
+  archivable,
   hitsFor,
   movedFor,
   isToldApart,
@@ -918,6 +919,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // Today is the engine's clock's, as it is where a run is stopped.
     "bot.runs": (payload: Payload) => recordReads["bot.runs"]!({ ...payload, now: clock.now() }),
     "bot.week": (payload: Payload) => recordReads["bot.week"]!({ ...payload, now: clock.now() }),
+    // So are the 30 days after which a run is old.
+    "checkin.runs.old": (payload: Payload) =>
+      recordReads["checkin.runs.old"]!({ ...payload, now: clock.now() }),
     ...readers,
   };
   const startId = randomUUID();
@@ -1706,6 +1710,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const hits = hitsFor(state, found.hits, viewer, () => whoStarted(state));
       return { ...found, hits };
     });
+  };
+  /** The chats a read offers to archive many at once: those this person may. */
+  const oldRunsFor = ({ taskIds }: { taskIds: string[] }, to: Connection) => {
+    const viewer = viewerOf(to);
+    return { taskIds: record.view((state) => archivable(state, taskIds, viewer)) };
   };
   /** What a bot team's chat reads of its bots' tasks, their requests and runs as `heldFor` has them. */
   type TeamChat = Partial<BotTeamEntries & BotTeamAskedList>;
@@ -3634,9 +3643,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                 ? record.view((state) => closedItem(answer.value as { item: WorkItem }, state))
                 : frame.kind === "messages.search"
                   ? foundFor(answer.value as Parameters<typeof foundFor>[0], connection)
-                  : connection.dailyNotRun
-                    ? answer.value
-                    : viewCheckIns(frame.kind, answer.value);
+                  : frame.kind === "checkin.runs.old"
+                    ? oldRunsFor(answer.value as { taskIds: string[] }, connection)
+                    : connection.dailyNotRun
+                      ? answer.value
+                      : viewCheckIns(frame.kind, answer.value);
           return {
             ...answer,
             value: listed

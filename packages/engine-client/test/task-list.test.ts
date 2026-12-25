@@ -4,12 +4,13 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ActiveRunError, MAX_HISTORY_ITEMS, tasksUnderBot, type Task } from "@clawtrate/core";
 import { SEARCH_SCAN_ROWS } from "@clawtrate/engine";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { EngineClient } from "../src/client.ts";
 import { TASK_LIST_COMMANDS } from "../src/commands/task-list.ts";
+import { OutcomeUnknownError } from "../src/errors.ts";
 import { NO_SUCH_TASK } from "../src/fold/transcript.ts";
 import { EngineRefusal } from "../src/requests.ts";
-import { bot, engine, peer, SECRET, stamp, until, type Peer } from "./engine.ts";
+import { bot, connected, engine, peer, SECRET, stamp, until, type Peer } from "./engine.ts";
 
 const row = (me: Peer, botId: string, key: string): Task | undefined =>
   me.client.state.tasksByBot[botId]?.find((task) => task.key === key);
@@ -367,4 +368,66 @@ it("#3612: editing the end of a task title keeps credential-shaped words byte fo
     tasks: { title: string }[];
   };
   expect(Buffer.from(stored.tasks[0]!.title).equals(Buffer.from(expected))).toBe(true);
+});
+
+it("#5365: very many chats are settled and reopened in steps, all of them for one Undo, and those settled before a step fails too", async () => {
+  const { address } = await engine([]);
+  const me = await peer(address);
+  await connected(me.client);
+  let fails = 0;
+  const sent: { kind: string; count: number; archivedAt?: unknown }[] = [];
+  vi.spyOn(me.client, "commandOnce").mockImplementation(async (kind, payload) => {
+    const { taskIds, ...rest } = payload as { taskIds: string[] };
+    sent.push({ kind, count: taskIds.length, ...rest });
+    if (sent.length === fails) throw new Error("Not connected.");
+    // The first of each step got something new.
+    return { sequence: 1, made: taskIds.slice(1), at: sent.length };
+  });
+  const keys = Array.from({ length: 2500 }, (_, n) => `chat-${n}`);
+  const on = { stamp: stamp(me.client) };
+  const settle = async (count = 2500) => {
+    sent.length = 0;
+    return me.apply({ type: "archiveTasks", keys: keys.slice(0, count), ...on });
+  };
+  const kind = "tasks.archive";
+  const none = { failed: false, left: false };
+  const at = [{ keys: keys.slice(1, 2000), at: 1 }];
+  expect(await settle(2000)).toEqual({ archived: at, ...none });
+  expect(sent).toEqual([{ kind, count: 2000 }]);
+  const { archived, ...rest } = await settle();
+  expect(rest).toEqual(none);
+  expect(sent).toEqual([1000, 1000, 500].map((count) => ({ kind, count })));
+  expect(archived).toEqual([
+    { keys: keys.slice(1, 1000), at: 1 },
+    { keys: keys.slice(1001, 2000), at: 2 },
+    { keys: keys.slice(2001), at: 3 },
+  ]);
+  sent.length = 0;
+  const undone = await me.apply({ type: "restoreTasks", archived, ...on });
+  expect(undone).toHaveLength(2494);
+  expect(sent).toEqual(
+    [999, 999, 499].map((count, n) => ({ kind: "tasks.restore", count, archivedAt: n + 1 })),
+  );
+  fails = 3;
+  expect(await settle()).toEqual({ ...none, archived: archived.slice(0, 2), failed: true });
+  sent.length = 0;
+  await expect(me.apply({ type: "restoreTasks", archived, ...on })).rejects.toThrow(
+    "Not connected.",
+  );
+  fails = 1;
+  await expect(settle()).rejects.toThrow("Not connected.");
+});
+
+it("#5365: with its answer lost and the engine left since, settling ends as not known and is never asked of another", async () => {
+  const { address } = await engine([]);
+  const me = await peer(address);
+  await connected(me.client);
+  const asked = vi.spyOn(me.client, "commandOnce").mockImplementation(async () => {
+    me.client.disconnect();
+    throw new OutcomeUnknownError();
+  });
+  const on = { stamp: stamp(me.client) };
+  const settling = me.apply({ type: "archiveTasks", keys: ["one"], ...on });
+  await expect(settling).rejects.toThrow(OutcomeUnknownError);
+  expect(asked).toHaveBeenCalledTimes(1);
 });
