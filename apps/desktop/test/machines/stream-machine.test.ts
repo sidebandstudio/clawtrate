@@ -1,6 +1,6 @@
 // A machine reached from a Windows PC, where each dial is an `ssh` of its own: a real engine in this
 // process, dialled by a stream each time, over a made-up transport. No `ssh` runs.
-import { createEngineClient, type EngineSocket } from "@clawtrate/engine-client";
+import { createEngineClient, engineLink, type EngineSocket } from "@clawtrate/engine-client";
 import { once } from "node:events";
 import { rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -241,6 +241,21 @@ it("#2195: an engine that doesn't show the key said over SSH, or the one kept, i
   delete fake.say.leadsTo;
   await connected();
   expect(await box.devices()).toHaveLength(1);
+});
+
+it("#2195: a link opens the computer connected only for its own engine's key, not for one its name leads to since", async () => {
+  const { box, fake, runtime } = await added();
+  const other = await engineWithKey();
+  const linkFor = (key: string) =>
+    engineLink(`127.0.0.1:${box.engine.port}`, "ABCDEFGHJKLMNPQRSTUV", undefined, key);
+  fake.say.leadsTo = other.port;
+  const dialled = fake.dials.length;
+  expect(await runtime.connect(linkFor(other.key), "window-one")).toEqual({ kind: "not-reached" });
+  expect(await runtime.connect(linkFor(box.owner.engineKey!), "window-one")).toEqual({
+    kind: "connected",
+  });
+  // Each would sign in on its own, by a check nobody is shown.
+  expect(fake.dials).toHaveLength(dialled);
 });
 
 it("#2195: Connect again signs in anew, over streams too, on an engine whose key said over SSH is a new one", async () => {

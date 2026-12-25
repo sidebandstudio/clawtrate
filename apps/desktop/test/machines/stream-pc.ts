@@ -9,6 +9,7 @@ import { expect, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 
 import { tempDir } from "../../../../test/temp-dir.ts";
+import { keyedSocket } from "../../src/host/key-way.ts";
 import { sealedMachineStore, withMachines } from "../../src/host/machines.ts";
 import { withOtherComputer } from "../../src/host/other-computer.ts";
 import { startHostRuntime } from "../../src/host/runtime.ts";
@@ -40,7 +41,9 @@ export async function pc(
     computers: await withOtherComputer({
       local,
       store: { load: async () => null, save: async () => true },
-      open: (url) => new WebSocket(url) as unknown as EngineSocket,
+      // The computer isn't this one: nothing answers here at the port its engine has there.
+      open: (_url, _asks, key) =>
+        keyedSocket(new WebSocket("ws://127.0.0.1:1/key") as unknown as EngineSocket, key ?? ""),
       deviceName: "Study PC",
     }),
     transport: { ...fake.transport, ...(more.forward && { forward: more.forward }) },

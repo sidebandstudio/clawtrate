@@ -2602,8 +2602,14 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (page === null && homeId !== undefined) return NOT_REACHED;
     for (const each of page ? [page] : [...machines]) {
       if (each.client?.state.connection.status !== "connected") continue;
-      const socket = each.forward?.dial(link);
-      if (!socket || !(await showsKey(socket))) continue;
+      // Over streams the key kept says it: what is connected opened only at the engine that shows
+      // it. A stream for this would sign in anew, and go where the name leads by now.
+      if (each.forward?.dropped) {
+        if (each.kept?.key !== link.key) continue;
+      } else {
+        const socket = each.forward?.dial(link);
+        if (!socket || !(await showsKey(socket))) continue;
+      }
       return (await openAdded(each.id))
         ? { kind: "connected" }
         : { kind: "added", name: shownName(each), homeId: each.id };
