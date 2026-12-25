@@ -9,7 +9,7 @@
   - button "Make a code"
   - heading "Sharing" [level=4]
   - text: With Tailscale
-  - status: Clawtrate couldn't check whether Tailscale is on.
+  - status: Clawtrate couldn't reach Tailscale.
   - region "Paired devices":
     - heading "Paired devices" [level=4]
     - paragraph: Remove any you don't know.
