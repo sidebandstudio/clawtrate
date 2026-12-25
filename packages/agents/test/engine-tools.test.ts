@@ -11,7 +11,7 @@ import type {
   RequestEvent,
 } from "../src/index.ts";
 import { Asks } from "../src/claude/asks.ts";
-import { codexLaunch } from "../src/codex/launch.ts";
+import { codexLaunch, THIS_CODEX_HOST } from "../src/codex/launch.ts";
 import {
   CARD_NAME_MAX_CHARS,
   CARD_TEXT_MAX_CHARS,
@@ -1132,7 +1132,7 @@ describe("in ask, the Codex adapter", () => {
   it("is started so every approval of a tool call names its server, only when asking", () => {
     const plain = { cwd: "/w", instructions: "", env: {} };
     const input = { ...plain, toolServer: TOOL_SERVER };
-    const mac = { platform: "darwin" as const, exists: () => false };
+    const mac = { ...THIS_CODEX_HOST, platform: "darwin" as const };
     const flag = "features.tool_call_mcp_elicitation=true";
     expect(codexLaunch({ ...input, permissionMode: "ask" }, undefined, mac).args).toContain(flag);
     expect(

@@ -116,13 +116,23 @@ export const THESE_FILES: WindowsFiles = {
  * A Windows path that names its drive or share. Any other, such as `.`, `bin`, `\tools` or
  * `C:tools`, resolves against a current folder or drive, which may be a bot's.
  */
-const isQualified = (path: string): boolean => /^(?:[A-Za-z]:[\\/]|[\\/]{2})/u.test(path);
+export const isQualified = (path: string): boolean => /^(?:[A-Za-z]:[\\/]|[\\/]{2})/u.test(path);
+
+/**
+ * The folders of the PATH a look on Windows goes through, in order: each that names its drive or
+ * share (`isQualified`), one written in quotes taken without them.
+ */
+export const windowsPathFolders = (env: Readonly<Record<string, string>>): string[] =>
+  pathOf(env)
+    .split(";")
+    .map((entry) => entry.replace(/^"(.*)"$/u, "$1"))
+    .filter(isQualified);
 
 /** A launcher is never read past this. */
 export const LAUNCHER_MAX_BYTES = 64 * 1024;
 
-/** The lines of npm's launcher for a package's program, as cmd-shim 8 (npm 11) writes it. */
-const NPM_LAUNCHER = [
+/** The start of npm's launchers, as cmd-shim 8 (npm 11) writes them. */
+const NPM_START = [
   "@ECHO off",
   "GOTO start",
   ":find_dp0",
@@ -131,30 +141,65 @@ const NPM_LAUNCHER = [
   ":start",
   "SETLOCAL",
   "CALL :find_dp0",
-  '"%dp0%\\{target}"   %*',
 ];
-/** pnpm's (@zkochan/cmd-shim), with no `NODE_PATH` (pnpm 11's global one) and with one. */
-const PNPM_LAUNCHER = ["@SETLOCAL", '@"%~dp0\\{target}"   %*'];
-const PNPM_NODE_PATH_LAUNCHER = [
-  "@SETLOCAL",
+/** pnpm's lines that set `NODE_PATH` (@zkochan/cmd-shim); pnpm 11's global launcher has none. */
+const PNPM_NODE_PATH = [
   "@IF NOT DEFINED NODE_PATH (",
   '  @SET "NODE_PATH={value}"',
   ") ELSE (",
   '  @SET "NODE_PATH={value};%NODE_PATH%"',
   ")",
-  '@"%~dp0\\{target}"   %*',
+];
+/** pnpm's lines that start a package's Node script with the node.exe beside it, or Node from the PATH. */
+const PNPM_SCRIPT = [
+  '@IF EXIST "%~dp0\\node.exe" (',
+  '  "%~dp0\\node.exe"  "%~dp0\\{target}" %*',
+  ") ELSE (",
+  "  @SET PATHEXT=%PATHEXT:;.JS;=;%",
+  '  node  "%~dp0\\{target}" %*',
+  ")",
 ];
 
+/** What a launcher starts: a package's program itself, or its Node script. */
+export type LauncherKind = "program" | "script";
+
 /**
- * Each launcher as a pattern for each of its lines. `{target}` is the path it starts, below its own
- * folder: no quote, `%`, colon or forward slash, so cmd.exe would read it as written.
+ * The launchers npm and pnpm write for a package's program or Node script, each a pattern for each
+ * of its lines. `{target}` is the path it starts, below its own folder: no quote, `%`, colon or
+ * forward slash, so cmd.exe would read it as written.
  */
-const LAUNCHERS: readonly (readonly RegExp[])[] = [
-  NPM_LAUNCHER,
-  PNPM_LAUNCHER,
-  PNPM_NODE_PATH_LAUNCHER,
-].map((lines) =>
-  lines.map(
+const LAUNCHERS: readonly {
+  readonly by: "npm" | "pnpm";
+  readonly kind: LauncherKind;
+  readonly lines: readonly RegExp[];
+}[] = (
+  [
+    ["npm", "program", [...NPM_START, '"%dp0%\\{target}"   %*']],
+    [
+      "npm",
+      "script",
+      [
+        ...NPM_START,
+        "",
+        'IF EXIST "%dp0%\\node.exe" (',
+        '  SET "_prog=%dp0%\\node.exe"',
+        ") ELSE (",
+        '  SET "_prog=node"',
+        "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+        ")",
+        "",
+        'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\{target}" %*',
+      ],
+    ],
+    ["pnpm", "program", ["@SETLOCAL", '@"%~dp0\\{target}"   %*']],
+    ["pnpm", "program", ["@SETLOCAL", ...PNPM_NODE_PATH, '@"%~dp0\\{target}"   %*']],
+    ["pnpm", "script", ["@SETLOCAL", ...PNPM_SCRIPT]],
+    ["pnpm", "script", ["@SETLOCAL", ...PNPM_NODE_PATH, ...PNPM_SCRIPT]],
+  ] as const
+).map(([by, kind, lines]) => ({
+  by,
+  kind,
+  lines: lines.map(
     (line) =>
       new RegExp(
         `^${line
@@ -164,30 +209,35 @@ const LAUNCHERS: readonly (readonly RegExp[])[] = [
         "u",
       ),
   ),
-);
+}));
 
 /**
- * The path a launcher starts, when its text is one of `LAUNCHERS` line for line and nothing else;
- * otherwise none, so a launcher with another command in it is never taken.
+ * The path a launcher of `kind` starts, and who wrote it, when its text is one of `LAUNCHERS` line
+ * for line and nothing else, naming one path wherever it names one; otherwise none, so a launcher
+ * with another command in it is never taken.
  */
-function launcherTarget(text: string): string | undefined {
+function launcherTarget(
+  text: string,
+  kind: LauncherKind,
+): { readonly target: string; readonly by: "npm" | "pnpm" } | undefined {
   const lines = text.split(/\r?\n/u);
   if (lines.at(-1) === "") lines.pop();
   for (const shape of LAUNCHERS) {
-    if (shape.length !== lines.length) continue;
-    const matches = shape.map((line, at) => line.exec(lines[at]!));
+    if (shape.kind !== kind || shape.lines.length !== lines.length) continue;
+    const matches = shape.lines.map((line, at) => line.exec(lines[at]!));
     if (matches.some((match) => match === null)) continue;
-    return matches.find((match) => match![1] !== undefined)![1];
+    const targets = new Set(matches.flatMap((match) => match![1] ?? []));
+    if (targets.size === 1) return { target: [...targets][0]!, by: shape.by };
   }
   return undefined;
 }
 
 /** `path`'s names end with `names`, in any case, as Windows compares names. */
-const endsWith = (path: string, names: readonly string[]): boolean =>
+export const endsWith = (path: string, names: readonly string[]): boolean =>
   `\\${path}`.toLowerCase().endsWith(`\\${names.join("\\")}`.toLowerCase());
 
 /** `path` is inside `folder`, in any case, as Windows compares names. */
-const isInside = (folder: string, path: string): boolean =>
+export const isInside = (folder: string, path: string): boolean =>
   path.toLowerCase().startsWith(`${folder.replace(/\\$/u, "")}\\`.toLowerCase());
 
 /** A Windows program's headers: `MZ`, and where the DOS header says, `PE\0\0`. */
@@ -201,7 +251,7 @@ const PE_HEADER_FURTHEST = 64 * 1024;
  * read, and nothing is run. A package whose install script didn't put its program in place holds
  * text there instead.
  */
-function isProgramImage(path: string, files: WindowsFiles): boolean {
+export function isProgramImage(path: string, files: WindowsFiles): boolean {
   const bytes = files.head(path, PE_HEADER_FURTHEST + PE_START_BYTES);
   if (bytes === undefined || bytes.length < DOS_HEADER_BYTES) return false;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
@@ -212,40 +262,61 @@ function isProgramImage(path: string, files: WindowsFiles): boolean {
   return view.getUint32(at, true) === 0x4550 && (magic === 0x10b || magic === 0x20b);
 }
 
+/** The file an npm or pnpm launcher starts, and where it may lead (`launchedFile`). */
+export interface LaunchedFile {
+  /** The file, as the file system resolves it: inside `fence`. */
+  readonly real: string;
+  /** The folder the launcher may not lead out of, as the file system resolves it. */
+  readonly fence: string;
+  /** Who wrote the launcher. */
+  readonly by: "npm" | "pnpm";
+}
+
 /**
- * The program an npm or pnpm `launcher` starts, when it is `program`'s, the names of a package's
- * program below `node_modules` (`["@anthropic-ai", "claude-code", "bin", "claude.exe"]`).
- * The launcher starts that program by a path below its own folder, or, for pnpm 11's global
- * launcher in its home's `bin`, by `..\global\…` in that home. Where the file system resolves it,
- * through any link or junction, the program is still inside that folder, still at `program` below
- * a `node_modules`, and starts as a Windows program does (`isProgramImage`). Undefined otherwise.
+ * The file an npm or pnpm `launcher` of `kind` starts. The launcher starts it by a path below its
+ * own folder, or, for pnpm 11's global launcher in its home's `bin`, by `..\global\…` in that home.
+ * Where the file system resolves it, through any link or junction, the file is still inside that
+ * folder. Undefined otherwise, or when nothing is there.
+ */
+export function launchedFile(
+  launcher: string,
+  kind: LauncherKind,
+  files: WindowsFiles,
+): LaunchedFile | undefined {
+  const text = files.head(launcher, LAUNCHER_MAX_BYTES + 1);
+  if (text === undefined || text.length > LAUNCHER_MAX_BYTES) return undefined;
+  const found = launcherTarget(Buffer.from(text).toString("utf8"), kind);
+  if (found === undefined) return undefined;
+  const folder = win32.dirname(launcher);
+  const pnpmGlobal =
+    /^\.\.\\global\\/iu.test(found.target) && win32.basename(folder).toLowerCase() === "bin";
+  const fence = files.real(pnpmGlobal ? win32.dirname(folder) : folder);
+  const real = files.real(win32.join(folder, found.target));
+  if (fence === undefined || real === undefined || !isInside(fence, real)) return undefined;
+  return files.isFile(real) ? { real, fence, by: found.by } : undefined;
+}
+
+/**
+ * The program an npm or pnpm `launcher` starts (`launchedFile`), when it is `program`'s, the names
+ * of a package's program below `node_modules` (`["@anthropic-ai", "claude-code", "bin",
+ * "claude.exe"]`), and starts as a Windows program does (`isProgramImage`). Undefined otherwise.
  */
 function launchedProgram(
   launcher: string,
   program: readonly string[],
   files: WindowsFiles,
 ): string | undefined {
-  const text = files.head(launcher, LAUNCHER_MAX_BYTES + 1);
-  if (text === undefined || text.length > LAUNCHER_MAX_BYTES) return undefined;
-  const target = launcherTarget(Buffer.from(text).toString("utf8"));
-  if (target === undefined) return undefined;
-  const folder = win32.dirname(launcher);
-  const pnpmGlobal =
-    /^\.\.\\global\\/iu.test(target) && win32.basename(folder).toLowerCase() === "bin";
-  const fence = files.real(pnpmGlobal ? win32.dirname(folder) : folder);
-  const real = files.real(win32.join(folder, target));
-  if (fence === undefined || real === undefined || !isInside(fence, real)) return undefined;
-  const own = ["node_modules", ...program];
-  if (!endsWith(real, own) || !files.isFile(real)) return undefined;
-  return isProgramImage(real, files) ? real : undefined;
+  const found = launchedFile(launcher, "program", files);
+  if (found === undefined || !endsWith(found.real, ["node_modules", ...program])) return undefined;
+  return isProgramImage(found.real, files) ? found.real : undefined;
 }
 
 /**
  * The program Windows would start for `name`, looked for with no shell: on each folder of the PATH
- * that names its drive or share, in order, `<name>.exe` as it is, then `<name>.cmd` when it is an
- * npm or pnpm launcher of `program`, the program it starts (`launchedProgram`). A launcher that
- * leads nowhere it should is passed over for the next. A folder written in quotes is taken without
- * them. Never a folder relative to the current one, so never a bot's folder.
+ * that names its drive or share (`windowsPathFolders`), in order, `<name>.exe` as it is, then
+ * `<name>.cmd` when it is an npm or pnpm launcher of `program`, the program it starts
+ * (`launchedProgram`). A launcher that leads nowhere it should is passed over for the next. Never a
+ * folder relative to the current one, so never a bot's folder.
  */
 export function windowsProgramOnPath(
   name: string,
@@ -253,9 +324,7 @@ export function windowsProgramOnPath(
   env: Readonly<Record<string, string>>,
   files: WindowsFiles,
 ): string | undefined {
-  for (const entry of pathOf(env).split(";")) {
-    const folder = entry.replace(/^"(.*)"$/u, "$1");
-    if (!isQualified(folder)) continue;
+  for (const folder of windowsPathFolders(env)) {
     const direct = win32.join(folder, `${name}.exe`);
     if (files.isFile(direct)) return direct;
     const launcher = win32.join(folder, `${name}.cmd`);

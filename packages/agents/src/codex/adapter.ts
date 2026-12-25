@@ -37,6 +37,7 @@ import {
   codexNameCall,
   codexToolServerList,
   codexToolServerSettings,
+  CODEX_NOT_INSTALLED,
   CODEX_PLANS,
   CODEX_SIGN_IN,
   CODEX_TOOL_SERVER_LIST_MS,
@@ -44,9 +45,9 @@ import {
   disabledTools,
   enabledToolServers,
   findCodex,
+  findCodexProgram,
   isToolServerList,
   refuseNul,
-  THIS_HOST,
   type CodexLaunch,
 } from "./launch.ts";
 import { codexLimits } from "./failure.ts";
@@ -147,7 +148,7 @@ export class CodexAdapter implements AgentAdapter {
     if (cannot.length > 0) throw new RulesNotHeldError(notHeldLine("Codex", cannot));
     // A recording's transport stands in for the program, which is then not looked for.
     if (this.#options.start === undefined && !(await findCodex(input.env, this.#options.codexPath)))
-      throw new ProgramNotFoundError("Codex is not installed: there is no `codex` on the PATH");
+      throw new ProgramNotFoundError(CODEX_NOT_INSTALLED);
     input.beforeActing?.();
     const held = await this.#held(input, rules);
     const named = new Set<string>();
@@ -185,7 +186,7 @@ export class CodexAdapter implements AgentAdapter {
         [...new Set([...(held?.theirs.get(name) ?? []), ...tools.values()])],
       ]),
     );
-    const launch = codexLaunch(input, this.#options.codexPath, THIS_HOST, held?.own, toolsOff);
+    const launch = codexLaunch(input, this.#options.codexPath, undefined, held?.own, toolsOff);
     refuseNul(launch);
     const start = this.#options.start ?? spawnCodex;
     input.beforeActing?.();
@@ -210,7 +211,7 @@ export class CodexAdapter implements AgentAdapter {
    * at every look and `readModels` is not asked. Its limits are asked for when `readLimits` says so.
    */
   async look(input: LookInput): Promise<AgentLook> {
-    const codex = await findCodex(input.env, this.#options.codexPath);
+    const codex = await findCodexProgram(input.env, this.#options.codexPath);
     if (codex === undefined) return { found: false };
     if (input.signal.aborted) return COULD_NOT_LOOK;
     const start = this.#options.start ?? spawnCodex;
@@ -257,7 +258,7 @@ export class CodexAdapter implements AgentAdapter {
 
   /** `codex login` of the `codex` a session would start. */
   async signInLaunch(input: LookInput): Promise<ProgramLaunch | undefined> {
-    const codex = await findCodex(input.env, this.#options.codexPath);
+    const codex = await findCodexProgram(input.env, this.#options.codexPath);
     return codex === undefined ? undefined : codexProgramLaunch(codex, CODEX_SIGN_IN, input);
   }
 
@@ -266,7 +267,7 @@ export class CodexAdapter implements AgentAdapter {
    * short code and the page to hand over; the program runs until the login ends or is stopped.
    */
   async deviceSignIn(input: LookInput): Promise<DeviceSignInStart> {
-    const codex = await findCodex(input.env, this.#options.codexPath);
+    const codex = await findCodexProgram(input.env, this.#options.codexPath);
     if (codex === undefined) return { failed: "not-found" };
     if (input.signal.aborted) return { failed: "could-not-start" };
     const start = this.#options.start ?? spawnCodex;
@@ -462,7 +463,7 @@ export class CodexAdapter implements AgentAdapter {
     every = false,
   ): Promise<string[]> {
     try {
-      const call = codexToolServerList(input, this.#options.codexPath, THIS_HOST, every);
+      const call = codexToolServerList(input, this.#options.codexPath, undefined, every);
       const listed = await this.#read(call, signal);
       if (required && !isToolServerList(listed)) throw new Error("Could not check tool servers");
       return enabledToolServers(listed);
