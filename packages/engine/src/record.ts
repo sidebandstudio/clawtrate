@@ -250,6 +250,11 @@ export class EngineRecord {
     return transaction(this.#db, () => log.givenMessage(this.#db, taskId, id), "DEFERRED");
   }
 
+  /** What was brought over into the task from the message `id` on (`log.broughtSince`). */
+  broughtSince(taskId: string, id: string, limit: number): Message[] {
+    return transaction(this.#db, () => log.broughtSince(this.#db, taskId, id, limit), "DEFERRED");
+  }
+
   /**
    * What a bot reads of a task: the newest `limit` messages its agent's program was given, before
    * the message `before` when named, and whether there are earlier ones. Undefined when `before`

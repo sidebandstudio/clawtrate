@@ -96,6 +96,23 @@ export function givenMessage(db: DatabaseSync, taskId: string, id: string): Mess
   return row === undefined ? undefined : toMessages(db, [row])[0];
 }
 
+/** What was brought over into the task from the message `id` on, at most `limit`, oldest first. */
+export function broughtSince(
+  db: DatabaseSync,
+  taskId: string,
+  id: string,
+  limit: number,
+): Message[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM messages WHERE task_id = ?1 AND role <> 'system' ${GIVEN} ${PARTS.brought}
+         AND ordinal >= (SELECT ordinal FROM messages WHERE task_id = ?1 AND id = ?2)
+       ORDER BY ordinal LIMIT ?3`,
+    )
+    .all(taskId, id, limit);
+  return toMessages(db, rows);
+}
+
 /**
  * The newest `limit` messages of the task before the message at ordinal `before` (or the newest of
  * all), oldest first, with the turns they belong to and those turns' items and requests. With

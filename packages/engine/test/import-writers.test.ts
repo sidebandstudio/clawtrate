@@ -19,7 +19,9 @@ import {
 import { movedFor, whoseMessages } from "../src/devices/whose.ts";
 import { readTask } from "../src/tools/read-task.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
-import { taskHandoff } from "../src/turns/handoff.ts";
+import { NOT_GIVEN_TEXT, notGivenLine } from "../src/turns/brought.ts";
+import { broughtIntro, taskHandoff } from "../src/turns/handoff.ts";
+import { FRESH_START_TEXT } from "../src/import/record.ts";
 import type { ImportFrom } from "../src/import/work.ts";
 import { WRITERS_LEFT_LINE } from "../src/import/writers.ts";
 import { localPerson } from "../src/connections/record.ts";
@@ -194,6 +196,64 @@ it("a chat brought over from OpenClaw says who wrote each message, and the owner
   // Not known whose, and with no label.
   const { owner: _, ...old } = kept("old");
   expect(old).toEqual({ person: null, allowed: null, people: [], all: false });
+});
+
+/** What its bot is handed of the chat that holds `text`, and what it reads there itself. */
+function givenOf(record: EngineRecord, text: string) {
+  const taskId = chatOf(record, text);
+  const { botId } = record.view((state) => state.task(taskId))!;
+  const context = { botId, taskId, record } as ToolContext;
+  const reads = async (input: Record<string, unknown> = {}) => {
+    const { text: answer } = (await readTask.run(input, context)) as { text: string };
+    return JSON.parse(answer) as { messages: { text: string; from?: string }[]; earlier: string };
+  };
+  const idOf = (said: string) =>
+    record.snapshot(taskId).messages.find((each) => each.text === said)!.id;
+  const input = { taskId, before: "none", timeZone: "UTC", readTask: true };
+  return { handed: taskHandoff(record, input)!, reads, idOf };
+}
+
+it("#5717: a message never answered in a chat brought over is given when the person wrote it, marked as that", async () => {
+  const { record } = await broughtOver([TYPED, {}, sender("Robin"), TYPED]);
+  const { handed, reads, idOf } = givenOf(record, "main 0");
+  for (const text of ["main 0", "main 3"])
+    expect(handed).toMatch(
+      new RegExp(`\\[The person, brought over, never answered, [-:\\d ]+\\]\\n${text}`, "u"),
+    );
+  for (const text of ["main 1", "main 2", "Robin"]) expect(handed).not.toContain(text);
+  expect(handed.split(notGivenLine(2))).toHaveLength(2);
+  // The same where the bot reads the chat itself, whole or one message of it.
+  const texts = async (input?: Record<string, unknown>) =>
+    (await reads(input)).messages
+      .map(({ text }) => text)
+      .filter((text) => text !== FRESH_START_TEXT);
+  expect(await texts()).toEqual(["main 0", NOT_GIVEN_TEXT, NOT_GIVEN_TEXT, "main 3"]);
+  expect(await texts({ message_id: idOf("main 1") })).toEqual([NOT_GIVEN_TEXT]);
+  expect(await texts({ message_id: idOf("main 3") })).toEqual(["main 3"]);
+  expect(await texts({ before: idOf("main 2") })).toEqual(["main 0", NOT_GIVEN_TEXT]);
+});
+
+it("#5717: a message answered in a chat brought over is given, whoever wrote it, wherever its answer is read", async () => {
+  const { record } = await broughtOver();
+  const { handed, reads, idOf } = givenOf(record, "mixed 3");
+  for (const text of ["mixed", "mixed 2", "mixed 3", "mixed 5"])
+    expect(handed).toContain(`]\n${text}\n`);
+  expect(handed).not.toContain("never answered,");
+  expect(handed).not.toContain("given to you, as");
+  // Its answer comes after the page.
+  const page = await reads({ before: record.snapshot(chatOf(record, "mixed 3")).messages[5]!.id });
+  expect(page.messages.at(-1)).toMatchObject({ text: "mixed 3", from: "Kim, in OpenClaw" });
+  expect((await reads({ message_id: idOf("mixed 3") })).messages).toMatchObject([
+    { text: "mixed 3" },
+  ]);
+});
+
+it("#5717: a bot that is given nothing of a chat brought over is told so", async () => {
+  const { record } = await broughtOver([{}]);
+  const { handed } = givenOf(record, "main 0");
+  expect(handed).toContain(broughtIntro("openclaw", false));
+  expect(handed).toContain(notGivenLine(1));
+  expect(handed).not.toContain("main 0");
 });
 
 it("the person finds a chat brought over from OpenClaw in search, with who wrote each message", async () => {

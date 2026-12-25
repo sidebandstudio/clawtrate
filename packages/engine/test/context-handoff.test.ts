@@ -27,6 +27,7 @@ import {
   tooLongLine,
   TURN_LIMIT_CHECK_MS,
 } from "../src/index.ts";
+import { unanswered } from "../src/turns/brought.ts";
 import {
   broughtIntro,
   buildHandoff,
@@ -861,7 +862,7 @@ describe("a handoff's budget", () => {
     const handed = longTask(HANDOFF_READ_MESSAGES / 2 - 1, (commit, taskId) => {
       const brought = commit("import.messages", {
         taskId,
-        entries: [{ type: "message", source: "s1", role: "person", text: "Old chat", at: 1000 }],
+        entries: [{ type: "message", source: "s1", role: "bot", text: "Old chat", at: 1000 }],
         line: { importId: "i1", product: "openclaw" },
       });
       expect(brought.receipt.status).toBe("accepted");
@@ -885,6 +886,27 @@ describe("a chat brought over", () => {
       ...{ moreFiles: false, timeZone: "UTC", readTask: true, ...(max && { max }) },
     })!;
 
+  it("#5717: a message there was never answered when someone else wrote next, or nobody did", () => {
+    const says = (who: string, text: string) => ({ ...entry(text, 0), who });
+    const chat = [
+      says("The person", "one"),
+      says("The person", "two"),
+      says("You", "three"),
+      says("Mia, in OpenClaw", "four"),
+      says("The person", "five"),
+      says("You", "six"),
+      says("You", "seven"),
+      says("Mia, in OpenClaw", "eight"),
+      says("Mia, in OpenClaw", "nine"),
+    ];
+    expect(chat.filter((each) => unanswered(chat).has(each)).map(({ text }) => text)).toEqual([
+      "four",
+      "eight",
+      "nine",
+    ]);
+    expect(unanswered([])).toEqual(new Set());
+  });
+
   it("#5717: is left out before anything said here, wherever it stands, and what is left keeps its order", () => {
     const old = [entry("old-1", 150), entry("old-2", 150)];
     const later = entry("later-1", 150);
@@ -893,14 +915,16 @@ describe("a chat brought over", () => {
     const inOrder = (text: string) =>
       all.map(({ id }) => id).filter((id) => text.includes(`\n${id} word`));
     expect(inOrder(given(all))).toEqual(["old-1", "old-2", "here-1", "later-1", "here-2"]);
-    const text = given(all, 3_900);
+    const intro = broughtIntro("openclaw", true).length;
+    const max = intro + 3_690;
+    const text = given(all, max);
     expect(inOrder(text)).toEqual(["here-1", "later-1", "here-2"]);
     expect(text).toContain("2 earlier messages, from ");
     expect(text).toContain('before "here-1"');
-    expect(text.length).toBeLessThanOrEqual(3_900);
-    expect(inOrder(given(all, 2_700))).toEqual(["here-1", "here-2"]);
+    expect(text.length).toBeLessThanOrEqual(max);
+    expect(inOrder(given(all, intro + 2_490))).toEqual(["here-1", "here-2"]);
     // Not even the newest of it, once something said here had no room.
-    expect(inOrder(given(all, 2_300))).toEqual(["here-2"]);
+    expect(inOrder(given(all, intro + 2_090))).toEqual(["here-2"]);
   });
 });
 
