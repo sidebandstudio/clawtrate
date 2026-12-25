@@ -250,8 +250,17 @@ export function noticeName(text: string, max = MAX_NOTICE_LINE_CHARS): string | 
 /**
  * The event a task's move from `before` to `after` is, or null: one per move, none while it stays.
  * In another person's chat only what waits for this one is (`waitingFor`), never how a run ended.
+ * A run that ends while an earlier one's request still waits is told by its id (`lastRun`), and not
+ * again as that request closes: a question that closes after its own run was over ends no run.
  */
 export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
+  const ended = after.lastRun;
+  const atWork = ["waiting", "running", "queued"].includes(before.status);
+  if (after.status === "waiting" && !after.asking?.live && !after.cantWrite)
+    if (ended && atWork && ended.id !== before.lastRun?.id) {
+      if (ended.status === "failed") return "failed";
+      if (!ended.asks) return "finished";
+    }
   if (after.status === "waiting") {
     if (!after.waitingFor) return null;
     if (before.status !== "waiting") return after.waitingFor;
@@ -263,7 +272,14 @@ export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
     return same ? null : after.waitingFor;
   }
   if (after.cantWrite) return null;
-  if (after.status === "failed") return before.status === "failed" ? null : "failed";
+  // The run it waited on was over before: only its request closed.
+  const over = before.status === "waiting" && !before.asking?.live;
+  if (after.status === "failed")
+    return before.status === "failed" || (over && before.lastRun?.status === "failed")
+      ? null
+      : "failed";
+  const told = before.lastRun && !before.lastRun.asks;
+  if (over && (told || before.asking?.kind === "question")) return null;
   if (after.status === "done")
     return before.status === "running" || before.status === "waiting" ? "finished" : null;
   return null;
@@ -613,7 +629,9 @@ export function createNotifier(options: NotifierOptions) {
       const readNow = state.discovery.tasksRead;
       for (const [key, { notice, timer, read }] of [...held]) {
         const now = state.tasksByBot[notice.botId]?.find((each) => each.key === key);
-        if (now?.status !== "done" || now.sessionId !== notice.sessionId) release(key);
+        // Beside an earlier run's request that still waits, its last run is the one that finished.
+        const done = now?.status === "waiting" && !now.asking?.live ? now.lastRun : now;
+        if (done?.status !== "done" || now?.sessionId !== notice.sessionId) release(key);
         else if (timer === null) {
           const sameRead =
             readNow?.gatewayId === read?.gatewayId &&

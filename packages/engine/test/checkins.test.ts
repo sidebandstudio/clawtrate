@@ -615,6 +615,51 @@ describe("check-ins", () => {
     expect(history[2]).not.toHaveProperty("turn.waiting");
   });
 
+  it.each([
+    { asked: ["question"], status: "sent" },
+    { asked: ["question", "approval"], status: "skipped-busy" },
+    { asked: ["approval"], status: "skipped-busy" },
+    { asked: [], status: "skipped-busy" },
+  ])("#5349: a last run that waits for $asked has the next one $status", ({ asked, status }) => {
+    const e = engine();
+    const checkInId = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
+    e.command("checkin.run", { checkInId });
+    const turnId = runs(e.record, checkInId)[0]!.turnId;
+    e.command("turn.begin", { turnId, canSteer: false });
+    for (const kind of asked)
+      e.command("turn.request", {
+        ...{ turnId, requestId: kind, kind, prompt: "Which notes?", options: [], status: "open" },
+      });
+    e.clock.set(T0 + HOUR);
+    e.command("checkin.fire", { checkInId, slot: T0 + HOUR, ends: turnId });
+    expect(runs(e.record, checkInId).map((run) => run.status)).toEqual([status, "sent"]);
+  });
+
+  it("#5349: a run queued in one chat behind one that waits for an approval says that it waits", () => {
+    const e = engine();
+    const schedule = { kind: "every", ms: HOUR, anchor: T0 + HOUR };
+    const checkInId = create(e, schedule, { target: "one-task" });
+    e.command("checkin.run", { checkInId });
+    const turnId = runs(e.record, checkInId)[0]!.turnId;
+    e.command("turn.begin", { turnId, canSteer: false });
+    const ask = (kind: string) =>
+      e.command("turn.request", {
+        ...{ turnId, requestId: kind, kind, prompt: "Go on?", options: [], status: "open" },
+      });
+    ask("question");
+    e.clock.set(T0 + HOUR);
+    e.command("checkin.fire", { checkInId, slot: T0 + HOUR, ends: turnId });
+    // It gave way, and asks for an approval before it ends.
+    ask("approval");
+    e.clock.set(T0 + 2 * HOUR);
+    e.scheduler.tick();
+    expect(runs(e.record, checkInId)).toMatchObject([
+      { status: "skipped-busy", reason: "the last run is waiting for you." },
+      { status: "sent", turn: { state: "running" } },
+      { status: "sent", turn: { state: "running", waiting: true } },
+    ]);
+  });
+
   it("new-task makes a task each run", async () => {
     const e = engine();
     const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });

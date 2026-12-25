@@ -486,6 +486,16 @@ describe("one notification per event (section 2)", () => {
     ]);
   });
 
+  it("#5349: a question that closes after its run was over tells of no finished run", () => {
+    const asking = { requestId: "q1", kind: "question" as const, prompt: "Which?", createdAt: 1 };
+    const waits = { status: "waiting" as const, waitingFor: "question" as const };
+    const done = task(A, { status: "done" });
+    expect(between(task(A, { ...waits, asking }), done)).toEqual([]);
+    // Its run still under way: that one finished.
+    const live = task(A, { ...waits, asking: { ...asking, live: true } });
+    expect(between(live, done).map((each) => each.event)).toEqual(["finished"]);
+  });
+
   it("#3783: [q1, a2, q1] on one task tells of q1 and a2, once each", () => {
     const { shown, notifier } = harness();
     const waits = (requestId: string, kind: "question" | "approval") =>

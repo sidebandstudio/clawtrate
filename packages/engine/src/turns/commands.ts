@@ -2332,7 +2332,15 @@ const RUNNER: Record<string, Decider> = {
     };
     const changed: NewEvent = { kind: "request.changed", taskId: turn.taskId, payload };
     if (standing === undefined) {
-      return { events: [...resumedBy(state, turn, command.at), ...kept, changed], effects: [] };
+      // A routine has one question open at most: asking anew closes what an earlier run asked.
+      const older = kind === "question" && status === "open" ? state.routineQuestions(turn.id) : [];
+      const closed = older.map((each): NewEvent => ({
+        kind: "request.closed",
+        taskId: each.taskId,
+        payload: { turnId: each.turnId, requestId: each.id },
+      }));
+      const events = [...resumedBy(state, turn, command.at), ...kept, ...closed, changed];
+      return { events, effects: [] };
     }
     const answer = { ...standing, standing: true };
     const ids = { taskId: turn.taskId, turnId: turn.id, id: String(requestId) };

@@ -797,9 +797,14 @@ export type Task = {
   noMessages?: true;
   /**
    * On the engine, its latest run's machine disconnected before that run's end was known
-   * (`machine-away`): present and true only while it is `failed` so.
+   * (`machine-away`): present and true only while it, or its `lastRun`, is `failed` so.
    */
   cutOff?: true;
+  /**
+   * On the engine, while a request of it is open: how its last run ended, by that run's id, which
+   * `status` can't say while an earlier run's request keeps it waiting. `asks`: a request of its own is open.
+   */
+  lastRun?: { id: string; status: "done" | "failed"; asks?: true };
   /** On the engine, the machine its next queued run is bound to (`WorkMachine.id`): it waits there. */
   waitsFor?: string;
   /**

@@ -191,6 +191,8 @@ export interface ToolContext {
   ownWords?(turnId: string): OwnWords | undefined;
   /** The bot asks first, and this call had no card as `Tool.allowed` said it needs none. */
   readonly unasked?: true;
+  /** Whether the run waited for an answer when its routine's next run began: it asks nothing more. */
+  gaveWay?(turnId: string): boolean;
   /** Whether the run still asks before changes after a card turned that off for the next one. */
   stillAsks?(turnId: string | undefined): boolean;
   /**

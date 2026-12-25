@@ -97,7 +97,9 @@ export function pushBody(address: string, moment: PushMoment, key: PushKey | nul
  * approval card, and a turn's end is `finished` or `failed`. A stopped turn sends nothing. A
  * routine's own run that finished is `routine` when it left a reply, and nothing when it did not,
  * nor for a brief routine whose delivery leaves out the phone, nor for a brief's run whose routine
- * is no longer a brief. Nor does the answer to a message from Slack or Discord.
+ * is no longer a brief. Nor does one that ended with a question of its own unanswered, which was
+ * told as it was asked, but for a brief, which is there to read all the same. Nor does the answer to
+ * a message from Slack or Discord.
  */
 export function pushKindOf(event: StoredEvent, state: StateView): PushKind | undefined {
   const { kind, payload } = event;
@@ -119,10 +121,15 @@ export function pushKindOf(event: StoredEvent, state: StateView): PushKind | und
   if (turn === undefined || message?.checkInId == null) return "finished";
   // Only a list handed to the turn by its routine uses that routine's phone setting.
   // A plain run can call start_brief itself and still gets its ordinary notification.
-  if (state.briefHandoff(turn.id)?.checkInId === message.checkInId) {
+  const brief = state.briefHandoff(turn.id)?.checkInId === message.checkInId;
+  if (brief) {
     const checkIn = state.checkIn(message.checkInId);
     if (checkIn?.purpose !== "brief" || checkIn.deliver?.phone !== true) return undefined;
   }
+  const unanswered = state
+    .requestsOf(turn.id)
+    .some(({ kind, status }) => kind === "question" && (status === "open" || status === "closed"));
+  if (unanswered && !brief) return undefined;
   // A handed file's message names no turn; one turn of a task runs at a time, so a file handed
   // since this one started is its own.
   const replied = state
