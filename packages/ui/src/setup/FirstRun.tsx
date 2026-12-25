@@ -1129,13 +1129,20 @@ export function FirstRun({
     );
   };
   const checkAgain = (agent: EngineAgentKind) => {
-    // Such a refusal stands until the program is found: the maker's command stays in view.
     const ended = done[agent]?.install;
-    const kept = byCommandOnly(ended) ? ended : undefined;
     void bridge
       .invoke({ type: "refreshAccounts", fresh: true })
       .catch(() => {})
-      .then(() => mark(agent, { install: kept, signIn: undefined }));
+      .then(() =>
+        setDone((was) => {
+          const now = was[agent];
+          // A refusal by the PC stands until the program is found: the maker's command stays in
+          // view. An install pressed meanwhile keeps its own state too.
+          const install =
+            now?.install === ended && !byCommandOnly(ended) ? undefined : now?.install;
+          return { ...was, [agent]: { ...now, install, signIn: undefined } };
+        }),
+      );
   };
   // The rows listed, and those folded under More agents.
   const listed = agents.filter((each) => !folded.includes(each.agent));

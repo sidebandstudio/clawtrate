@@ -48,30 +48,43 @@ async function agents(page: Page, rows: EngineAgent[]) {
 }
 
 /**
- * The engine's answer to each call of the page by its type: a value, `hold` (none comes) or
- * `drop` (the connection lost it). The calls made are kept in `window.agentCalls`.
+ * The engine's answer to each call of the page by its type: a value, `hold` (none comes until
+ * `letGo`) or `drop` (the connection lost it). The calls made are kept in `window.agentCalls`.
  */
 async function answers(page: Page, given: Record<string, unknown>) {
   await page.evaluate((given) => {
     const host = window as unknown as {
       clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
       agentCalls: unknown[];
+      agentHeld: Record<string, (answer?: unknown) => void>;
       agentInvoke?: (command: { type: string }) => Promise<unknown>;
     };
     host.agentInvoke ??= host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
     const invoke = host.agentInvoke;
     host.agentCalls ??= [];
+    host.agentHeld ??= {};
     host.clawtrateFixture.invoke = (command) => {
       if (!(command.type in given)) return invoke(command);
       host.agentCalls.push(command);
       const answer = given[command.type];
-      if (answer === "hold") return new Promise(() => {});
+      if (answer === "hold")
+        return new Promise((resolve) => {
+          host.agentHeld[command.type] = resolve;
+        });
       if (answer === "drop")
         return Promise.reject(new Error("The connection to the engine closed."));
       return Promise.resolve(answer);
     };
   }, given);
 }
+
+/** Answers the last held call of `type` with nothing, and waits until the page has drawn it. */
+const letGo = (page: Page, type: string) =>
+  page.evaluate(async (type) => {
+    (window as unknown as { agentHeld: Record<string, () => void> }).agentHeld[type]!();
+    for (let frame = 0; frame < 3; frame += 1)
+      await new Promise((drawn) => requestAnimationFrame(drawn));
+  }, type);
 
 const calls = (page: Page) =>
   page.evaluate(() => (window as unknown as { agentCalls: unknown[] }).agentCalls);
@@ -217,6 +230,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .toHaveLength(2);
       await agents(page, [row("claude", "not-found"), row("codex", "not-signed-in")]);
       await expect(codex.getByRole("button", { name: "Sign in" })).toBeVisible();
+    });
+
+    test("#2109: Try again pressed while Check again still looks keeps its own state", async ({
+      page,
+    }) => {
+      await welcome(page);
+      await setUp(page, "codex", { result: "failed", reason: "blocked-by-policy" });
+      const codex = agentRow(page, "codex");
+      const refused = "A security setting on this PC stopped the installer.";
+      await expect(codex).toContainText(refused);
+      await answers(page, { installAgent: "hold", refreshAccounts: "hold" });
+      await codex.getByRole("button", { name: "Check again" }).click();
+      await codex.getByRole("button", { name: "Try again" }).click();
+      await expect(codex).not.toContainText(refused);
+      await letGo(page, "refreshAccounts");
+      await expect(codex).not.toContainText(refused);
+      await expect(codex.getByRole("button", { name: "Try again" })).toHaveCount(0);
     });
 
     for (const [reason, why, says] of [
