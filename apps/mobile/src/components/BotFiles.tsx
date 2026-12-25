@@ -34,10 +34,9 @@ import { readFailedTitle } from "../../../../packages/ui/src/bots/knowledge-word
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
-import { splitBotFiles, type BotAttachment } from "../transcript.ts";
+import type { BotAttachment } from "../transcript.ts";
 import { BotPicture } from "./BotPicture.tsx";
 import { FileIcon } from "./icons.tsx";
-import { LookedAtPictures } from "./LookedAtPictures.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 const InteractivePage = lazy(() => import("./InteractivePage.tsx"));
@@ -507,7 +506,6 @@ export function BotFiles({
   fill?: boolean;
   onOpen?: ((file: Attachment) => void) | undefined;
 }) {
-  const { shown, lookedAt } = fill ? { shown: files, lookedAt: [] } : splitBotFiles(files);
   const pictureKey = JSON.stringify([
     taskKey,
     drawnOn.target,
@@ -520,7 +518,7 @@ export function BotFiles({
       testID="bot-files"
       style={{ alignSelf: "stretch", alignItems: fill ? "stretch" : "flex-start", gap: 6 }}
     >
-      {shown.map((file, index) =>
+      {files.map((file, index) =>
         !fill && file.picture ? (
           <BotPicture
             key={`${pictureKey}:${file.artifactId}`}
@@ -542,16 +540,6 @@ export function BotFiles({
             onOpen={onOpen}
           />
         ),
-      )}
-      {lookedAt.length > 0 && (
-        <LookedAtPictures
-          key={pictureKey}
-          taskKey={taskKey}
-          pictures={lookedAt}
-          drawnOn={drawnOn}
-          canLoad={canLoad}
-          onScreen={onScreen}
-        />
       )}
     </View>
   );

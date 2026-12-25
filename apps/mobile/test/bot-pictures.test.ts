@@ -8,7 +8,7 @@ import { BotFiles } from "../src/components/BotFiles.tsx";
 import { SHARE_WORDS, type ShareFile } from "../src/host/share.ts";
 import { createInlinePictures } from "../src/inline-pictures.ts";
 import { DARK } from "../src/theme/tokens.ts";
-import { handedOverFiles, splitBotFiles } from "../src/transcript.ts";
+import { handedOverFiles } from "../src/transcript.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
 import { said } from "./fixtures/run-model.ts";
 
@@ -60,29 +60,6 @@ const turn = said("assistant", "carrier:0", [], {
   pictures: [{ ...image, messageId: "carrier" }],
 });
 const files = handedOverFiles(turn);
-
-it("F-683: splits the pictures the bot only looked at from the rest and keeps the order of each group", () => {
-  const looked = (id: string | number): ChatPicture => ({
-    ...image,
-    artifactId: `looked-${id}`,
-    alt: `codex-tool-output-image-${id}.png`,
-    lookedAt: true,
-  });
-  const sent = { ...image, artifactId: "sent-picture" };
-  const made = { ...image, artifactId: "made-picture", alt: "codex-image-generation-1.png" };
-  const reply = said("assistant", "row-0:0", [], { pictures: [looked(1), made, looked(2), sent] });
-  const mixed = handedOverFiles(reply);
-  const document = { artifactId: "doc", name: "Notes.txt", mimeType: null, sizeBytes: null };
-  const { shown, lookedAt } = splitBotFiles([document, ...mixed]);
-  expect(shown.map(({ artifactId }) => artifactId)).toEqual([
-    "doc",
-    "made-picture",
-    "sent-picture",
-  ]);
-  expect(lookedAt.map(({ artifactId }) => artifactId)).toEqual(["looked-1", "looked-2"]);
-  expect(splitBotFiles(files)).toEqual({ shown: files, lookedAt: [] });
-  expect(splitBotFiles([])).toEqual({ shown: [], lookedAt: [] });
-});
 
 let tree: ReactTestRenderer | undefined;
 afterEach(async () => {
