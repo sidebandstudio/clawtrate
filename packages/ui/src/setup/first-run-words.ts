@@ -61,7 +61,7 @@ export const INSTALL_ENDS: Partial<Record<Failure, (name: string, where: string)
 export const FIRST_RUN_WORDS = {
   welcome: "Welcome to Clawtrate",
   lead: "Your bots run on an agent you already have, on your own plan.",
-  /** While none of the programs is on the computer. */
+  /** While none of the programs is on the computer, and until the first one set up is ready. */
   leadNone: "Your bots run on your own Claude or ChatGPT plan. Set up the one you have.",
   part: "What your bots run on",
   /** The row the agents that aren't on the computer fold under. */
