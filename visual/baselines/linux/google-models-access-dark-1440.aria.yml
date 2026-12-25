@@ -1,0 +1,50 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Otto":
+  - button "Back to Connections": Connections
+  - heading "Otto" [level=3]
+  - paragraph: Otto can't use your Google account on this model. Its maker may use chats to improve its AI.
+  - group "Google desk@example.com":
+    - text: Google desk@example.com Read Gmail Reads messages without asking each time.
+    - switch "Read Gmail" [disabled]
+    - text: Save drafts
+    - button "About Save drafts"
+    - text: Write drafts in Gmail without sending them.
+    - switch "Save drafts" [disabled]
+    - text: Read calendar Reads events without asking each time.
+    - switch "Read calendar" [checked]
+    - text: Send email Not available yet. Off
+    - button "Remove Otto's access"
+  - group "Google club@example.com":
+    - text: Google club@example.com Read calendar Reads events without asking each time.
+    - switch "Read calendar" [disabled]
+  - button "Remove all of Otto's access": Remove all of Otto's access Keep this account connected for other bots.
+  - status
+- status

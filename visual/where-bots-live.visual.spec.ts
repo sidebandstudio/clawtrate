@@ -997,6 +997,26 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
       expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
     });
 
+    test("#5578: one long Enter on a host not found opens Add a machine with it and sets up nothing, and a new Enter does", async ({
+      page,
+    }) => {
+      await open(page, FOUND, "dark", { at: "host", host: "bots.tailnet.example" });
+      await mainButtons(page).focus();
+      await page.keyboard.down("Enter");
+      const field = page.getByTestId("add-machine").getByRole("textbox");
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue("bots.tailnet.example");
+      for (let repeat = 0; repeat < 3; repeat++) await page.keyboard.down("Enter");
+      await page.keyboard.up("Enter");
+      await settle(page);
+      const added = async () =>
+        ((await calls(page)) as { type: string }[]).filter(({ type }) => type === "machineAdd");
+      expect(await added()).toEqual([]);
+      await expect(field).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect.poll(added).toHaveLength(1);
+    });
+
     test('the welcome\'s "i" open: the way back, and Download ‹version›', async ({ page }) => {
       const shown = await open(page, FOUND, "dark", { at: "here" });
       await shown
@@ -1073,6 +1093,36 @@ test.describe("Where your bots live, with Settings opened over it, dark, at 1440
     await expect(code).toHaveCount(0);
     await expect(sheet.getByRole("textbox")).toHaveValue("homelab");
     await expect(sheet.getByRole("button", { name: /^Have a setup code/ })).toBeFocused();
+  });
+
+  test("#5452: Connect over SSH in a link's sheet over Settings opens Add a computer, not the first run's own behind it", async ({
+    page,
+  }) => {
+    await open(page);
+    await addSheet(page, "homelab");
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settingsPage(page).first()).toBeVisible();
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { openLink(link: string): void };
+      };
+      clawtrateFixture.openLink(
+        "clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH",
+      );
+    });
+    const code = page.getByTestId("other-computer");
+    await code.getByRole("button", { name: "Where do I get one?" }).click();
+    await code.getByRole("button", { name: "Connect over SSH" }).click();
+    await expect(code).toHaveCount(0);
+    const add = page.locator('dialog[open][data-testid="add-machine"]');
+    await expect(add.getByRole("textbox")).toBeFocused();
+    await expect(add.getByRole("textbox")).toHaveValue("");
+    // Settings closed, too: the first run's own is as it was.
+    await page.keyboard.press("Escape");
+    await expect(add).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(settingsPage(page)).toHaveCount(0);
+    await expect(add.getByRole("textbox")).toHaveValue("homelab");
   });
 
   test("F-033: Cmd/Ctrl+K opens search over Settings while the first run waits behind it", async ({

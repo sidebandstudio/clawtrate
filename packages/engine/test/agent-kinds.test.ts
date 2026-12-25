@@ -25,7 +25,7 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { installedBy, installLine, signInCommand } from "../src/agents/installers.ts";
+import { installLine, signInCommand } from "../src/agents/installers.ts";
 import { seenOf } from "../src/agents/models.ts";
 import { createAgentWork, LOOK_DEADLINE_MS, SIGN_INS } from "../src/agents/setup.ts";
 import { SETTINGS_CHANGED_LINE, type BotSetup } from "../src/turns/runner.ts";
@@ -92,19 +92,21 @@ describe("the agents an engine knows and the ones it offers", () => {
         }
       }
     }
-    // OpenCode's: its own sign-in, and a line the person runs, never Codex's.
+    // OpenCode's: its own sign-in, and its maker's own line, never Codex's.
     expect(signInCommand("opencode")).toBe("opencode auth login");
     expect(SIGN_INS.opencode).toEqual({
       program: "opencode",
       args: ["auth", "login"],
       homeVariable: null,
     });
-    // One line the person copies, the same on every system, pinned to the major its adapter is for.
-    for (const platform of ["darwin", "linux", "win32"] as const) {
-      expect(installLine("opencode", platform)).toBe("npm install -g opencode-ai@1");
+    // For a version of the major its adapter is for, on every system.
+    for (const platform of ["darwin", "linux"] as const) {
+      expect(installLine("opencode", platform)).toBe(
+        "curl -fsSL https://opencode.ai/install | bash -s -- --version 1.19.6",
+      );
     }
+    expect(installLine("opencode", "win32")).toBe("npm install -g opencode-ai@1");
     expect(installLine("opencode", "aix")).toBeUndefined();
-    expect(installedBy("opencode")).toBe("person");
     // Kiro's: its own sign-in, and its maker's own line for each system.
     expect(signInCommand("kiro")).toBe("kiro-cli login");
     expect(SIGN_INS.kiro).toEqual({ program: "kiro-cli", args: ["login"], homeVariable: null });
@@ -115,8 +117,6 @@ describe("the agents an engine knows and the ones it offers", () => {
     }
     expect(installLine("kiro", "win32")).toBe("irm 'https://cli.kiro.dev/install.ps1' | iex");
     expect(installLine("kiro", "aix")).toBeUndefined();
-    for (const agent of ["claude", "codex", "kiro", "copilot"] as const)
-      expect(installedBy(agent)).toBe("engine");
   });
 
   it("says which kinds need a chosen model: OpenCode, Kiro and GitHub Copilot", () => {

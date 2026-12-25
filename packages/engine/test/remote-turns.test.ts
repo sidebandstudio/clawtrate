@@ -30,8 +30,12 @@ import {
   ENGINE_TICKET_ARGUMENT,
   notHeldLine,
   OPENCODE,
+  ProgramNeedsError,
+  programNeedsLine,
   RulesNotHeldError,
   ScriptedAgent,
+  untriedLine,
+  UntriedVersionError,
   type AgentAdapter,
   type AgentEvent,
   type OpenSessionInput,
@@ -2470,6 +2474,79 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     );
   });
 
+  it.each([
+    ["asks", "Update Codex on Spare laptop to use Ask before changes."],
+    ["runs", "Update Codex on Spare laptop to use this bot."],
+    ["version", "Couldn't check Codex's version on Spare laptop. Try again."],
+  ] as const)(
+    "#5467: a program there that can't run a bot as it is (%s) is told home, and the chat names the computer",
+    async (needs, line) => {
+      const agent: AgentAdapter = {
+        kind: "scripted",
+        capabilities: () => scripted().capabilities(),
+        openSession: async () => {
+          throw new ProgramNeedsError(programNeedsLine("Codex", needs), needs);
+        },
+      };
+      const at = await machineAndHome(agent);
+      await at.send("Plan the launch.");
+      await settle(async () =>
+        expect(await at.turns()).toMatchObject([{ status: "failed", failureMessage: line }]),
+      );
+    },
+  );
+
+  it("#5467: a program there that wasn't tried yet is told home, and the chat says which and for what bot", async () => {
+    const untried = { major: 1, asks: true };
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: async () => {
+        throw new UntriedVersionError(untriedLine("Codex", untried, "this bot"), untried);
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    const line =
+      "Ask before changes doesn't work with Codex 1 yet. Turn it off for Pip, or let Pip run on something else.";
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([{ status: "failed", failureMessage: line }]),
+    );
+  });
+
+  it("#5467: a computer says which version wasn't tried beside a reason of its own", async () => {
+    const untried = { major: 2, asks: false };
+    const reason = untriedLine("OpenCode", untried, "this bot");
+    const opencode: AgentAdapter = {
+      kind: "opencode",
+      capabilities: () => scripted().capabilities(),
+      openSession: async () => {
+        throw new UntriedVersionError(reason, untried);
+      },
+    };
+    const at = await machineAndFakeHome(scripted(), { opencode });
+    expect(await at.open("s1", ACP_THERE)()).toMatchObject({
+      ...{ ok: false, reason, programUntried: untried },
+    });
+  });
+
+  it("#5467: a computer says what its program needs beside a reason of its own", async () => {
+    const line = programNeedsLine("OpenCode", "asks");
+    const opencode: AgentAdapter = {
+      kind: "opencode",
+      capabilities: () => scripted().capabilities(),
+      openSession: async () => {
+        throw new ProgramNeedsError(line, "asks");
+      },
+    };
+    const at = await machineAndFakeHome(scripted(), { opencode });
+    expect(await at.open("s1", ACP_THERE)()).toMatchObject({
+      ok: false,
+      reason: "Update OpenCode to use Ask before changes.",
+      programNeeds: "asks",
+    });
+  });
+
   it("#4320: a turn a rule stopped on another machine says what one stopped here says", async () => {
     const line = notHeldLine("Codex", ["using docs"]);
     const agent: AgentAdapter = {
@@ -3678,6 +3755,25 @@ describe("the home's remote adapter", () => {
     expect(mark()).toBeUndefined();
   });
 
+  it("#5570: prices missing from that computer's next list are as it last said them", () => {
+    const { hub, link } = linked();
+    const says = (models: object[]) =>
+      link.receive({
+        ...{ kind: "agents", agents: { opencode: CODEX_THERE }, signIns: { opencode: "ready" } },
+        models: { opencode: models },
+      });
+    const prices = () =>
+      hub.models("machine-1", "opencode")?.map(({ id, free }) => [id, free] as const);
+    says([{ id: "opencode/paid", free: false }]);
+    says([{ id: "opencode/paid" }, { id: "opencode/new" }]);
+    expect(prices()).toEqual([
+      ["opencode/paid", false],
+      ["opencode/new", undefined],
+    ]);
+    says([{ id: "opencode/paid", free: true }]);
+    expect(prices()).toEqual([["opencode/paid", true]]);
+  });
+
   /** A session opened there, with each event it heard kept, and its turns and tool requests. */
   const opened = async (more: Partial<OpenSessionInput> = {}, hub?: MachineHub) => {
     const at = linked(hub);
@@ -3866,11 +3962,17 @@ describe("the home's remote adapter", () => {
     const known = [
       { kind: "folder_asks_each" },
       { kind: "folder_settings_off", helpers: true, mark: "a1" },
+      { kind: "folder_settings_off", helpers: false, mark: "a", missing: ["commands", "tools"] },
+      { kind: "folder_settings_off", helpers: false, mark: "s", missing: [], skills: "some" },
     ];
     for (const notice of [
       ...known,
       { kind: "folder_settings_off", helpers: "yes", mark: "a1" },
       { kind: "folder_settings_off", helpers: true, mark: "n".repeat(NAME_CHARS + 1) },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: "tools" },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: ["tools", "a word"] },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: Array(5).fill("tools") },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: [], skills: "a word" },
     ])
       link.receive({ kind: "event", sid: open.sid, event: { type: "notice", notice } });
     expect(seen.flatMap((each) => (each.type === "notice" ? [each.notice] : []))).toEqual(known);
@@ -4069,6 +4171,48 @@ describe("the home's remote adapter", () => {
     },
     { type: "session", status: "closed" },
   ];
+
+  it("#5080: reading what tool servers offer on another computer can't be allowed for good", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const said = (id: string, action: object) => {
+      const options = [{ id: "allow_once", label: "Allow" }];
+      const about = { kind: "approval", status: "open", prompt: "Read", options, action };
+      at.event({ type: "request", turnId: "t1", id, ...about });
+      return at.seen.find((each) => each.type === "request" && each.id === id);
+    };
+    const tools = [
+      "ListMcpResourcesTool",
+      "McpEvents",
+      "ReadMcpResourceDirTool",
+      "ReadMcpResourceTool",
+    ];
+    for (const tool of tools)
+      expect(said(tool, { kind: "tool", tool, exact: true })).toHaveProperty("action", {
+        kind: "tool",
+        tool,
+      });
+    const search = { kind: "tool", tool: "WebSearch", exact: true };
+    expect(said("search", search)).toHaveProperty("action", search);
+  });
+
+  it("#5080: what a bot on another computer wants to read from a connected service is said as that computer says it", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const action = { kind: "tool", tool: "mcp__shelf" };
+    // The last as Clawtrate from before these words says it.
+    for (const prompt of [
+      "Read from shelf: note://one",
+      "List what shelf offers",
+      "ReadMcpResourceTool",
+    ]) {
+      const options = [{ id: "allow_once", label: "Allow" }];
+      const about = { kind: "approval", status: "open", prompt, options, action };
+      at.event({ type: "request", turnId: "t1", id: prompt, ...about });
+      const heard = at.seen.find((each) => each.type === "request" && each.id === prompt);
+      expect(heard).toMatchObject({ prompt, action });
+    }
+  });
 
   it("#2531: a call a rule stopped there is said in the home's words, and only for a rule of that bot's own", async () => {
     const at = await opened({ rules: { deny: ["shell"], writeOnly: ["habits.md"] } });

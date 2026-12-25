@@ -8,6 +8,7 @@ import type {
   ClawtrateState,
   ConnectionState,
   CreatedBot,
+  EngineAgentKind,
   HostInfo,
   ReadStamp,
 } from "@clawtrate/core";
@@ -112,6 +113,7 @@ import { FirstRequestField } from "./FirstRequestField.tsx";
 import {
   ASK_FIRST_CHOICES,
   ASK_FIRST_LABEL,
+  cantAskLine,
   effortFor,
   engineCreateLine,
   engineState,
@@ -729,6 +731,16 @@ export function NewBot({
     showAccounts &&
     accounts.status === "ready" &&
     accounts.accounts.some((a) => a.id === draft.account && engineState(a, computer) === null);
+  /** Why this bot can't ask before changes, while it is to: Create waits for it. */
+  const cantAsk =
+    canAskFirst && (draft.permissions ?? "ask") === "ask"
+      ? cantAskLine(
+          first
+            ? (firstChoice?.account ?? null)
+            : (accounts.accounts.find((each) => each.id === draft.account) ?? null),
+          computer,
+        )
+      : null;
   /** The first bot as Create sends it: the account and model first setup chose. */
   const firstSent = (): Draft => ({
     ...draft,
@@ -762,7 +774,7 @@ export function NewBot({
         : null;
     const choices = heldChoices ?? pressed;
     if (!choices) return;
-    if (heldChoices ? !heldUsable : !(first || listedChoice)) return;
+    if (heldChoices ? !heldUsable : !(first || listedChoice) || cantAsk !== null) return;
     if (!first && !heldChoices && !jobGiven(sent.job)) return;
     // One Create at a time, for this opening of the dialog and the connection it was opened on.
     if (pending.current || !canSubmitHere || !admin) return;
@@ -1115,6 +1127,8 @@ export function NewBot({
       onKeyDown={(event) => {
         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
           event.preventDefault();
+          // A held key makes no bot (#5578).
+          if (event.repeat) return;
           if (optional) void create();
           else toAccount();
         }
@@ -1126,6 +1140,12 @@ export function NewBot({
       <BackIcon />
     </button>
   );
+  // An agent whose own step is still open is set up there, and the page comes back here.
+  const onSetUp = canSetUp
+    ? (agent: EngineAgentKind) => {
+        if (requestAgentsPage(agent, "new-bot")) onClose();
+      }
+    : undefined;
   // Where no agent is ready, the way to the welcome's list of agents to set up: the one thing the
   // dialog asks for then, filled, while Create stays off.
   const setUpAgents = canSetUp && (
@@ -1209,7 +1229,11 @@ export function NewBot({
     const plainCreate = createLabel(startersShown ? ticked.length : 0);
     const making = startersShown ? ticked.length + 1 : 1;
     const asking = requestGiven(draft.request ?? "");
-    const createOff = preparing || !canSubmitHere || !admin || (held ? !heldUsable : !firstChoice);
+    const createOff =
+      preparing ||
+      !canSubmitHere ||
+      !admin ||
+      (held ? !heldUsable : !firstChoice || cantAsk !== null);
     head = (
       <header className="b-head">
         <h2 id="create-title" tabIndex={-1}>
@@ -1256,7 +1280,7 @@ export function NewBot({
               disabled={preparing || (held && !stuck)}
               gatewayLine=""
               now={now}
-              engine={{ computer }}
+              engine={{ computer, onSetUp }}
             />
             {accounts.accounts.length > 0 && (
               <FirstRequestField
@@ -1299,11 +1323,11 @@ export function NewBot({
     // under it says why.
     const offered = ready && canSubmitHere && admin;
     const line = offered
-      ? engineCreateLine(
+      ? (engineCreateLine(
           firstChoice?.account ?? accounts.accounts.find((each) => each.id === firstPick) ?? null,
           candidates.length > 0,
           computer,
-        )
+        ) ?? cantAsk)
       : null;
     foot = (
       <>
@@ -1551,7 +1575,7 @@ export function NewBot({
           disabled={!admin || (holding && !stuck)}
           gatewayLine=""
           now={now}
-          engine={{ computer }}
+          engine={{ computer, onSetUp }}
         />
         {provider && !listed && (
           // The one model an account has, in words: nothing to open.
@@ -1605,6 +1629,11 @@ export function NewBot({
               onChoose={(permissions) => setDraft((was) => ({ ...was, permissions }))}
               disabled={holding}
             />
+            {cantAsk !== null && (
+              <p className="b-hint" role="status">
+                {cantAsk}
+              </p>
+            )}
           </>
         )}
         {admin && !loading && accounts.accounts.length > 0 && (
@@ -1689,7 +1718,11 @@ export function NewBot({
       !canSubmitHere ||
       (held
         ? !heldUsable
-        : !draft.account || !listedChoice || !draft.model || !jobGiven(draft.job));
+        : !draft.account ||
+          !listedChoice ||
+          !draft.model ||
+          !jobGiven(draft.job) ||
+          cantAsk !== null);
     foot = !showAccounts ? (
       waitingForHome()
     ) : !admin ? (

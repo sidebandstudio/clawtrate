@@ -10,6 +10,7 @@
 import { z } from "zod";
 import { KeychainUnavailable, type GoogleUse } from "../connections/accounts.ts";
 import { googleDay, MAX_CALENDAR_READS } from "../connections/log.ts";
+import { RUNS_ELSEWHERE, runsMayUseGoogle } from "../connections/google-models.ts";
 import type { GrantUse } from "../connections/record.ts";
 import {
   draftMessage,
@@ -31,6 +32,8 @@ import {
   elsewhere,
   hasAccess,
   heldFor,
+  modelRefused,
+  modelRefuses,
   notTheirs,
   openFor,
   readRefused,
@@ -84,6 +87,8 @@ const DAY_MS = 86_400_000;
 
 type Why =
   | Exclude<GrantUse, "allow">
+  | "model"
+  | "runs-elsewhere"
   | "changed"
   | "changed-after-draft"
   | "asks"
@@ -109,9 +114,11 @@ const nextGoogleDay = (): string =>
     .toLocaleTimeString("en-US", { timeZone: ownZone(), hour: "numeric", minute: "2-digit" })
     .replace(/\s/gu, " ");
 
-function refusal(why: Exclude<Why, "off">, ability: Ability, address: string): string {
+function refusal(why: Exclude<Why, "off" | "model">, ability: Ability, address: string): string {
   const what = ABILITY[ability];
   switch (why) {
+    case "runs-elsewhere":
+      return RUNS_ELSEWHERE;
     case "ask":
       return `The owner set ${address} to ask before you ${what}. Clawtrate can't ask yet, so this was refused.`;
     case "stale":
@@ -162,10 +169,12 @@ const told = (
   ability: Ability,
   named: string,
   began = false,
-): string =>
-  why === "off" || (why === "someone-else" && !began)
+): string => {
+  if (why === "model") return modelRefused(context);
+  return why === "off" || (why === "someone-else" && !began)
     ? usable(context, ability)
     : refusal(why, ability, named);
+};
 
 /**
  * Why the bot may not use the account now, for every word in the call's turn and in the running one,
@@ -179,13 +188,18 @@ function blockedNow(
   connectionId: string,
   began = false,
 ): Why | undefined {
+  if (modelRefuses(context) !== undefined) return "model";
   if (!began && (context.noAccess || !hasAccess(context, connectionId, ability))) return "off";
   // The words before the grant.
   if (!wordsMay(context, connectionId)) return "someone-else";
   // A confirmed disconnect under way stops the account here, as its record does.
   if (use.stopping(connectionId)) return "disconnected";
   const why = context.record.view((s) => s.grantUse(connectionId, context.botId, ability, began));
-  return why === "allow" ? undefined : why;
+  if (why !== "allow") return why;
+  const reads = ability !== "draft";
+  return reads && !context.record.view((state) => runsMayUseGoogle(state, context.botId))
+    ? "runs-elsewhere"
+    : undefined;
 }
 
 /**
@@ -288,8 +302,13 @@ async function using(
       throw error instanceof KeychainUnavailable ? error : new GoogleRefused(-1);
     });
     check();
-    if (ability === "calendar-read" && !record.countCalendarRead(connectionId))
+    // The bot and this chat are marked before anything is asked of Google, whatever comes back.
+    if (
+      ability === "calendar-read" &&
+      !record.countCalendarRead(connectionId, botId, context.taskId)
+    )
       throw new ReadsUsedUp();
+    if (ability === "read") record.markGmailRead(botId, context.taskId);
     sent = token;
     return token;
   };
@@ -326,7 +345,8 @@ async function using(
     if (error instanceof Blocked && began && (error.why === "off" || error.why === "ask"))
       error = new Blocked("changed");
     // Once a draft request may have reached Gmail, any hold says a draft may be saved there.
-    if (error instanceof Blocked && ability === "draft" && sent !== undefined)
+    const drafted = ability === "draft" && sent !== undefined;
+    if (error instanceof Blocked && error.why !== "model" && drafted)
       error = new Blocked(
         error.why === "someone-else" ? "someone-else-after-draft" : "changed-after-draft",
       );
@@ -337,7 +357,10 @@ async function using(
         : { outcome: blocked ? "blocked" : "failed", count: 0, itemIds: [] },
     );
     if (error instanceof Blocked) {
-      const maybe = error.why === "changed-after-draft" || error.why === "someone-else-after-draft";
+      const maybe =
+        error.why === "changed-after-draft" ||
+        error.why === "someone-else-after-draft" ||
+        (error.why === "model" && drafted);
       throw new ToolRefusal(
         told(context, error.why, ability, named, began),
         maybe ? { title: to } : {},
@@ -685,7 +708,8 @@ export const usedFor = (tool: string): Ability | "send" | undefined =>
  * bot for this that its words may use, it is for that one, settled here before any card and never
  * another later. With several the bot is asked to name one, and with none it is told so. Where none
  * is open or its words may use none, a single one the bot has access to is still the one meant: the
- * tool then says why not, and never which.
+ * tool then says why not, and never which. On a model that may use no account, that is said first,
+ * before any is looked for or named.
  */
 export function withAccount(
   tool: string,
@@ -693,6 +717,11 @@ export function withAccount(
   context: ToolContext,
 ): Record<string, unknown> {
   const capability = usedFor(tool);
+  const closed = capability === undefined ? undefined : modelRefuses(context);
+  if (closed !== undefined) {
+    refusedAccess(context.record, context.botId, tool, input);
+    return refuse(closed);
+  }
   if (capability === undefined || input.account !== undefined) return input;
   const { held, theirs, usable: open } = within(context, capability);
   const meant = [open, theirs, held].find((accounts) => accounts.length > 0) ?? [];

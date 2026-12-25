@@ -2389,11 +2389,11 @@ it("#5392: a day of calendar reads goes from midnight to midnight Pacific time, 
   ] as const) {
     clockAt(from);
     expect(hours(from)).toEqual([from, to]);
-    for (let n = 0; n < 100; n++) expect(s.record.countCalendarRead("one")).toBe(true);
+    for (let n = 0; n < 100; n++) expect(s.record.countCalendarRead("one", "bot-1")).toBe(true);
     clockAt(new Date(Date.parse(to) - 1).toISOString());
-    expect(s.record.countCalendarRead("one")).toBe(false);
+    expect(s.record.countCalendarRead("one", "bot-1")).toBe(false);
     clockAt(to);
-    expect(s.record.countCalendarRead("one")).toBe(true);
+    expect(s.record.countCalendarRead("one", "bot-1")).toBe(true);
   }
 });
 

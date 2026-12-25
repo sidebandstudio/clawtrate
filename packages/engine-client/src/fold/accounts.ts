@@ -95,6 +95,9 @@ function accountOf(
   const models = ownModels(subscription, shell);
   const own = held.accounts.find((each) => each.id === id);
   const found = shell.agents?.find((each) => each.agent === agent);
+  // A look under way says nothing of its version: what was known stays.
+  const { programNeeds: needs, programUntried: untried } =
+    (found?.state === "looking" ? own : found) ?? {};
   // The plan is reported only while ready: a look under way keeps the title it had.
   const max =
     found?.state === "looking" ? own?.title === PLAN_TITLES[agent](true) : found?.plan === "max";
@@ -141,6 +144,12 @@ function accountOf(
     ...(subscription.isDefault ? {} : { nameMax: SUBSCRIPTION_NAME_MAX_CHARS }),
     ...(subscription.startsHere ? { startsHere: true as const } : {}),
     ...(subscription.homeChanged ? { homeChanged: true as const } : {}),
+    // A look under way says nothing of them: what was known stays.
+    ...((found?.state === "looking" ? own?.freeModels : found?.freeModels) === "offered"
+      ? { freeModels: "offered" as const }
+      : {}),
+    ...(needs === undefined ? {} : { programNeeds: needs }),
+    ...(untried === undefined ? {} : { programUntried: untried }),
     ...(subscription.out
       ? {
           out: {
@@ -165,6 +174,7 @@ function accountOf(
       : {}),
     subscription: subscription.id,
     ...(models === null ? {} : { models }),
+    ...(subscription.noGoogle === true && { noGoogle: true as const }),
   };
 }
 
@@ -184,6 +194,7 @@ const catalogOf = (agent: BotAgent, model: ShellModel): CatalogModel => ({
   defaultLevel: model.defaultEffort,
   supportsFast: model.fast,
   ...(model.note === undefined ? {} : { note: model.note }),
+  ...(model.noGoogle === true && { noGoogle: true as const }),
 });
 
 /**
@@ -235,6 +246,7 @@ function listModels(agent: BotAgent, listed: readonly ShellModel[]): CatalogMode
         defaultEffort: own?.defaultEffort ?? null,
         fast: own?.fast === true,
         ...(starts?.pickNote === undefined ? {} : { note: starts.pickNote }),
+        ...(starts?.noGoogle === true && { noGoogle: true as const }),
       }),
       ...(own ? { today: own.name } : {}),
     },

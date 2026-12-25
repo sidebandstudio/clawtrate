@@ -4,8 +4,10 @@
 // creature moves, only while the line is on screen, the app is in front, the connection is live
 // and Reduce Motion is off; otherwise both hold still. VoiceOver reads the line as one element by
 // the desktop's name (`statusLineName`). The run's disclosure can use the same line. At large text sizes
-// the phrase wraps. The run's lifecycle is announced as the desktop announces it, in the line's
-// words; a run that ends in the failed turn's card is heard once, in the card's words.
+// the phrase wraps. A run that has sent nothing for a while says how long after its phrase, in the
+// desktop's words, seen and heard (F-642). The run's lifecycle is announced as the desktop announces
+// it, in the line's words; a run that ends in the failed turn's card is heard once, in the card's
+// words.
 
 import {
   actionWords,
@@ -40,6 +42,10 @@ import { Txt } from "./ui.tsx";
 const AVATAR = 28;
 /** One pass of the light across the phrase (`--loop-shimmer`). */
 const SHIMMER_MS = 2000;
+
+/** The line's words, with how long the run has sent nothing after its phrase (F-642). */
+export const lineSaid = (line: Pick<RunningLine, "text" | "nothingNew">) =>
+  line.nothingNew ? `${line.text} · ${line.nothingNew}` : line.text;
 
 /** Whether the line moves: on screen, the app in front, the connection live and Reduce Motion off. */
 export function useLineMoves(line: Pick<RunningLine, "tone">, onScreen: boolean): boolean {
@@ -150,7 +156,7 @@ export function StatusLine({
     const { width, height } = event.nativeEvent.layout;
     setBox((was) => (was.width === width && was.height === height ? was : { width, height }));
   };
-  const view = { ...line, phrase: line.text };
+  const view = { ...line, phrase: lineSaid(line) };
   // The name as the line says it, scrubbed with its words (`redactRow`).
   const named = { name: line.name };
   const parts = (
@@ -175,6 +181,12 @@ export function StatusLine({
       <View style={{ flexShrink: 1 }} onLayout={measured}>
         <Txt testID="running-text" size={S["text-base"]} color={line.warn ? "warn" : "text-muted"}>
           {line.text}
+          {line.nothingNew && (
+            // As the desktop draws it: its own words after the phrase, a size down, plain.
+            <Txt size={S["text-md"]} color="text-muted">
+              {` · ${line.nothingNew}`}
+            </Txt>
+          )}
         </Txt>
         {moves && line.shimmer && box.width > 0 && (
           <Light text={line.text} width={box.width} height={box.height} />

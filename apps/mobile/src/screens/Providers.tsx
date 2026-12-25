@@ -1,12 +1,14 @@
 // Settings › Subscriptions on the engine, from the iPhone: each agent's subscriptions with the words the
 // desktop's rows say, and under each the bots that run on it, a tap opening that bot. A named
 // subscription is renamed as on the desktop. Signing in needs the machine itself, so the page says
-// where in one grey line, or for an agent that signs in only in its own terminal, shows the command
-// to run there, and offers nothing that would only look like a sign-in.
+// where in one grey line; an agent the engine signs in by a code has Sign in (`agent-sign-in.ts`),
+// and one that signs in only in its own terminal shows the command to run there. It offers nothing
+// that would only look like a sign-in.
 
 import type { ClawtrateState, GatewayAccount, GatewayStamp } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import {
+  Linking,
   Modal,
   RefreshControl,
   ScrollView,
@@ -29,7 +31,12 @@ import {
 import { ENGINE_AGENT_NAMES } from "../../../../packages/ui/src/bots/words.ts";
 import { runsComputer } from "../../../../packages/ui/src/access.ts";
 import { copiedWords } from "../../../../packages/ui/src/cards/raw-format.ts";
-import { FIRST_RUN_WORDS } from "../../../../packages/ui/src/setup/first-run-words.ts";
+import {
+  DEVICE_LINE,
+  DEVICE_START,
+  FIRST_RUN_WORDS,
+} from "../../../../packages/ui/src/setup/first-run-words.ts";
+import { useAgentSignIn } from "../agent-sign-in.ts";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { SheetHeader } from "../components/SheetHeader.tsx";
 import { SettingsDivider, SettingsGroup, SettingsRow } from "../components/SettingsRows.tsx";
@@ -98,14 +105,28 @@ export function Providers({
   const shownRename = rename && accounts.accounts.find((each) => each.id === rename.id);
   const nameOf = (id: string) => redact(bots.find((bot) => bot.id === id)?.name ?? id);
   const signedOutNow = accounts.accounts.filter(needsSignIn);
-  // The engine gives a command only for an agent it starts no sign-in for. The command signs in the
+  const signIn = useAgentSignIn(
+    state,
+    () => void send({ type: "refreshAccounts", named: true }).catch(() => {}),
+  );
+  // The engine gives a command only for an agent it starts no sign-in for here, and `signsInBy` too
+  // where it starts one from the phone: then Sign in takes the command's place. Either signs in the
   // agent's own folder, so beside a named subscription it might not reach the one signed out.
-  const byHand = (engineAgents ?? []).flatMap(({ agent, signInCommand: command }) => {
+  const byHand = (engineAgents ?? []).flatMap(({ agent, signInCommand: command, signsInBy }) => {
     const own = accounts.accounts.filter((account) => account.provider === agent);
     return command !== undefined && own.length === 1 && needsSignIn(own[0]!)
-      ? [{ agent, command }]
+      ? [{ agent, command, key: own[0]!.id, byCode: signsInBy !== undefined }]
       : [];
   });
+  const box: ViewStyle = {
+    flexDirection: stack ? "column" : "row",
+    alignItems: stack ? "stretch" : "center",
+    gap: S["space-2"],
+    padding: stack ? S["space-3"] : S["space-2"],
+    paddingLeft: S["space-3"],
+    borderRadius: S["radius-sm"],
+    backgroundColor: c["bg-inset"],
+  };
   return (
     <>
       <ScrollView
@@ -189,40 +210,81 @@ export function Providers({
             {SIGN_IN_ON_COMPUTER}
           </Txt>
         )}
-        {byHand.map(({ agent, command }) => (
-          <View key={agent} testID={`providers-sign-in-${agent}`} style={{ gap: S["space-2"] }}>
-            <Txt size={S["text-sm"]} color="text-muted">
-              {signInWith(ENGINE_AGENT_NAMES[agent] ?? agent, computer)}
-            </Txt>
-            <View
-              style={{
-                flexDirection: stack ? "column" : "row",
-                alignItems: stack ? "stretch" : "center",
-                gap: S["space-2"],
-                padding: stack ? S["space-3"] : S["space-2"],
-                paddingLeft: S["space-3"],
-                borderRadius: S["radius-sm"],
-                backgroundColor: c["bg-inset"],
-              }}
-            >
-              <Txt
-                size={S["text-sm"]}
-                selectable
-                style={[{ fontFamily: FONTS.mono }, !stack && { flex: 1 }]}
-              >
-                {command}
+        {byHand.map(({ agent, command, key, byCode }) => {
+          if (byCode) {
+            const held = signIn.doing?.key === key ? signIn.doing : null;
+            const said = held?.step === "said" ? held.words : null;
+            return (
+              <View key={agent} testID={`providers-sign-in-${agent}`} style={{ gap: S["space-2"] }}>
+                {held?.step === "device" ? (
+                  <>
+                    <Txt size={S["text-sm"]} color="text-muted">
+                      {DEVICE_LINE[agent] ?? FIRST_RUN_WORDS.deviceLine}
+                    </Txt>
+                    <View style={box}>
+                      <Txt
+                        testID={`providers-sign-in-code-${agent}`}
+                        size={S["text-lg"]}
+                        selectable
+                        style={[{ fontFamily: FONTS.mono }, !stack && { flex: 1 }]}
+                      >
+                        {held.code}
+                      </Txt>
+                      <Button
+                        label={FIRST_RUN_WORDS.openThePage}
+                        small
+                        large={stack}
+                        testID={`providers-sign-in-open-${agent}`}
+                        onPress={() => void Linking.openURL(held.url).catch(() => {})}
+                      />
+                    </View>
+                    <Txt size={S["text-sm"]} color="text-muted">
+                      {FIRST_RUN_WORDS.waitingForEntry}
+                    </Txt>
+                  </>
+                ) : (
+                  <>
+                    <Txt size={S["text-sm"]} color={said === null ? "text-muted" : "danger"}>
+                      {said ?? DEVICE_START[agent] ?? FIRST_RUN_WORDS.signInOn(computer)}
+                    </Txt>
+                    <Button
+                      label={FIRST_RUN_WORDS.signIn}
+                      large={stack}
+                      disabled={!connected || held?.step === "busy"}
+                      busy={held?.step === "busy"}
+                      testID={`providers-sign-in-start-${agent}`}
+                      onPress={() => signIn.start(key)}
+                    />
+                  </>
+                )}
+              </View>
+            );
+          }
+          return (
+            <View key={agent} testID={`providers-sign-in-${agent}`} style={{ gap: S["space-2"] }}>
+              <Txt size={S["text-sm"]} color="text-muted">
+                {signInWith(ENGINE_AGENT_NAMES[agent] ?? agent, computer)}
               </Txt>
-              <Button
-                label={FIRST_RUN_WORDS.copy}
-                spoken={`${FIRST_RUN_WORDS.copy} ${command}`}
-                small
-                large={stack}
-                testID={`providers-copy-${agent}`}
-                onPress={() => void copyAndSay(command, copiedWords("command"))}
-              />
+              <View style={box}>
+                <Txt
+                  size={S["text-sm"]}
+                  selectable
+                  style={[{ fontFamily: FONTS.mono }, !stack && { flex: 1 }]}
+                >
+                  {command}
+                </Txt>
+                <Button
+                  label={FIRST_RUN_WORDS.copy}
+                  spoken={`${FIRST_RUN_WORDS.copy} ${command}`}
+                  small
+                  large={stack}
+                  testID={`providers-copy-${agent}`}
+                  onPress={() => void copyAndSay(command, copiedWords("command"))}
+                />
+              </View>
             </View>
-          </View>
-        ))}
+          );
+        })}
       </ScrollView>
       {/* Beside the list, not in it: a list that doesn't keep taps would take Done's first tap to
           put the keyboard away. */}

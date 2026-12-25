@@ -671,6 +671,7 @@ const runError = object<RunError>()({
   quiet: FLAG,
   reason: ENUM,
   resetsAt: NUMBER,
+  free: FLAG,
   subscription: ID,
   worksOn: ID,
   choice: ID,
@@ -1105,7 +1106,8 @@ const engineLine = union<EngineLine, "kind">("kind")({
   "folder-asks-each": object<Extract<EngineLine, { kind: "folder-asks-each" }>>()({ kind: ENUM }),
   "folder-settings-off": object<Extract<EngineLine, { kind: "folder-settings-off" }>>()({
     kind: ENUM,
-    helpers: FLAG,
+    missing: list(4, ENUM),
+    skills: ENUM,
   }),
   // The engine cuts what was blocked and the rule to 200 characters each.
   blocked: object<Extract<EngineLine, { kind: "blocked" }>>()({
@@ -1668,7 +1670,13 @@ const connection = object<ConnectionState>()({
         trying: FLAG,
         failed: json(MAX_MACHINE_RESULTS_CHARS),
         unfinished: FLAG,
-        check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID }),
+        check: object<MachineCheck>()({
+          state: ENUM,
+          name: NAME,
+          key: NUMBER,
+          id: ID,
+          target: NAME,
+        }),
       }),
     ),
     run: object<MachineRun>()({
@@ -1680,7 +1688,7 @@ const connection = object<ConnectionState>()({
       again: FLAG,
       by: ID,
     }),
-    check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID }),
+    check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID, target: NAME }),
     setup: object<NonNullable<MachineState["setup"]>>()({ by: ID, removal: FLAG, join: joinWait }),
   }),
   sendLimits: object<SendLimits>()({
@@ -1765,6 +1773,7 @@ const bot = flagged<Bot>()({
   // At most 64 names, as its rules.
   askFirst: json(MAX_BOT_RULES_CHARS),
   canAsk: json(2_048),
+  google: json(2_048),
   allowed: json(MAX_BOT_ALLOWED_CHARS),
   // A time or null for each of the 64 actions the engine keeps at most (`ALLOWED_MAX`).
   allowedAt: json(1_024),
@@ -1954,6 +1963,7 @@ const task = flagged<Task>()({
   filesRev: NUMBER,
   noMessages: FLAG,
   cutOff: FLAG,
+  waitsForReset: FLAG,
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
   activityAt: NUMBER,
@@ -2088,6 +2098,7 @@ const catalogModel = object<CatalogModel>()({
   supportsFast: FLAG,
   today: NAME,
   note: NAME,
+  noGoogle: FLAG,
 });
 const account = object<GatewayAccount>()({
   id: ID,
@@ -2111,11 +2122,15 @@ const account = object<GatewayAccount>()({
   ownSignIn: ENUM,
   ownSignedOutBecause: ENUM,
   neverSignedIn: FLAG,
+  freeModels: ENUM,
+  programNeeds: ENUM,
+  programUntried: NUMBER,
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
   subscription: ID,
   models: list(MAX_ACCOUNT_MODELS, catalogModel),
+  noGoogle: FLAG,
 });
 const signInMethod = object<SignInMethod>()({
   id: ID,
@@ -2466,6 +2481,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       canInstall: FLAG,
       canSignIn: FLAG,
       signsInBy: ENUM,
+      freeModels: ENUM,
       signInAccounts: list(4, ENUM),
       installCommand: text(512),
       signInCommand: text(512),
@@ -2473,6 +2489,8 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       installUnfinished: FLAG,
       signedOutBecause: ENUM,
       version: text(100),
+      programNeeds: ENUM,
+      programUntried: NUMBER,
       signingIn: FLAG,
       lastSignIn: ENUM,
       lastSignInId: ID,

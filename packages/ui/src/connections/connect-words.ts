@@ -106,6 +106,15 @@ export const heldGroups = (account: GoogleAccount): GoogleGroup[] =>
     [...account.offered, ...(account.held ?? [])].some((ability) => GROUP_OF[ability] === group),
   );
 
+/** The groups an account's page has rows for: each this build offers, and each the account holds. */
+export const shownGroups = (
+  account: GoogleAccount,
+  offer: GoogleOffer | undefined,
+): GoogleGroup[] =>
+  (["mail", "calendar"] as const).filter(
+    (group) => offer?.groups.includes(group) || heldGroups(account).includes(group),
+  );
+
 /** Signing in again is offered: the account's owner is confirmed and this build offers a sign-in. */
 export const canSignIn = (account: GoogleAccount, offer: GoogleOffer | undefined): boolean =>
   account.grantsKnown && account.confirmed && (offer?.groups.length ?? 0) > 0;
@@ -278,7 +287,7 @@ export function removalQuestion(account: GoogleAccount): {
       }
     : {
         title: `Disconnect ${account.address}?`,
-        text: "All bots will lose access to this account, on any other computer where it's connected too. Emails already sent and drafts in Gmail stay there.",
+        text: `All bots will lose access to this account, on any other computer where it's connected too.${heldGroups(account).includes("mail") ? " Emails already sent and drafts in Gmail stay there." : ""}`,
         action: CONNECT_WORDS.disconnectAction,
         busy: CONNECT_WORDS.disconnecting,
       };

@@ -733,6 +733,13 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     return { events: [changed(checkIn, fields)], effects: [] };
   },
 
+  /** Its person wants it on as it is: its unread runs are counted anew (`unread.ts`). */
+  "checkin.keep"(state, command) {
+    const checkIn = checkInOf(state, command);
+    if (checkIn === undefined) return GONE;
+    return { events: [{ kind: "checkin.kept", payload: { checkInId: checkIn.id } }], effects: [] };
+  },
+
   /** Kept for an hour to be put back. The id this delete makes is the receipt's `made`. */
   "checkin.remove"(state, command, newId) {
     const checkIn = checkInOf(state, command);

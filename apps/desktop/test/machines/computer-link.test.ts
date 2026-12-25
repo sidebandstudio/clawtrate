@@ -453,6 +453,26 @@ it("#4124: with no computer over SSH and no engine here that shows its key, a li
   expect(await isUnused(box, code)).toBe("yes");
 });
 
+it("#5651: after a check that held a pasted link ended, the Add made again has a code of its own, and the link's stays unused", async () => {
+  const at = await waiting();
+  const { box, runtime, fake } = at;
+  const { link, code } = await linkOf(box);
+  await cancel(at);
+  const page = "https://login.tailscale.com/a/made-up-box";
+  fake.say.check = { link: page, answered: Promise.resolve("expired") };
+  expect(await runtime.connect(link())).toEqual(NOT_REACHED);
+  const { check } = runtime.client.state.connection.machine!;
+  expect(check).toMatchObject({ state: "ended", name: "box", target: "box" });
+  expect(JSON.stringify(runtime.client.state)).not.toContain(code);
+
+  delete fake.say.check;
+  const made = fake.codes.length;
+  runtime.add(check!.target!, "window-one");
+  await vi.waitFor(() => expect(runtime.setup.join).not.toBeNull());
+  expect(fake.codes).toHaveLength(made + 1);
+  expect(await isUnused(box, code)).toBe("yes");
+});
+
 it("#4124: a link this Mac's own engine made is used here, not over SSH", async () => {
   const mine = await engineBox({ control: { platform: process.platform } });
   const box = await engineBox();

@@ -16,6 +16,7 @@ import {
   SETTING_FILES,
   type OwnSetting,
 } from "../bots/own-settings.ts";
+import { NOT_IN_JOB } from "../connections/google-models.ts";
 import { STOP_ASKING_WORDS, stopAskingRequest, turnsOff } from "../bots/stop-asking.ts";
 import { isOffered } from "../wire/frames.ts";
 import { defineTool, refuse, type ToolContext } from "./tool.ts";
@@ -135,6 +136,9 @@ export const setJob = defineTool({
       );
     }
     if (current === job) return `Your job is already: ${job}`;
+    // Every other bot is told it, whatever it runs on.
+    if (context.record.view((state) => state.googleReadIn(context.taskId)).length > 0)
+      return refuse(NOT_IN_JOB);
     writeSetting(context, "job", read, `${job}\n`, jobSaid, job);
     const back = readBack(context, SETTING_FILES.job);
     return back === undefined ? JOB_NOT_READ_BACK : jobSaid(back);

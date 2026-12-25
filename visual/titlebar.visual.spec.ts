@@ -729,11 +729,11 @@ for (const size of [DESKTOP, PHONE])
         const surface =
           updates === "failcheck" ? page.getByTestId("updates-computers") : panel(page);
         await expect(surface).toBeVisible();
-        await expect(surface).toContainText("Engine 0.0.9 is behind Clawtrate 0.1.0");
+        await expect(surface).toContainText("Clawtrate 0.1.0 is available for Devbox");
         await expect(surface.getByRole("button", { name: "Update now" })).toBeVisible();
         // Otto is at work, so the engine updates once he finishes (F-790).
         if (updates === "nothing-newer") {
-          await expect(button).toHaveAccessibleName("Engine update");
+          await expect(button).toHaveAccessibleName("Update Devbox");
           await expect(surface.getByRole("button")).toHaveText([
             "Update when it finishes",
             "Update now",

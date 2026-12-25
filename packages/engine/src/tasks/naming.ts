@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentAdapter } from "@clawtrate/agents";
 import type { KeptModel } from "../agents/models.ts";
+import { googleRunRefused } from "../connections/google-models.ts";
 import type { EngineRecord } from "../record.ts";
 import { checkHome } from "../subscriptions/record.ts";
 import type { BotSetup } from "../turns/runner.ts";
@@ -176,6 +177,11 @@ export function createNamer(options: NamerOptions): Namer {
           null;
         return stored === null ? undefined : (JSON.parse(stored) as KeptModel[]);
       });
+      // The task's words go to that model, as a run's do.
+      const held = record.view((state) =>
+        googleRunRefused(state, task.botId, bot.agent, bot.model, models ?? null),
+      );
+      if (held !== undefined) return NO_MODEL;
       const report = (payload: Payload) =>
         record.commit({
           id: `${REPORT_ID_PREFIX}home:${randomUUID()}`,

@@ -29,10 +29,12 @@ import { withOtherComputer, sealedComputerStore } from "../../src/host/other-com
 import { startHostRuntime } from "../../src/host/runtime.ts";
 import { runsBeside, type RunsHere } from "../../src/host/same-computer.ts";
 import { answerMachineCommand } from "../../src/main/machine-commands.ts";
-import { STAYS_MS } from "../../src/host/update-over-ssh.ts";
+import { LOOK_AGAIN_MS, STAYS_MS } from "../../src/host/update-over-ssh.ts";
 import { pairedDevicesHost } from "../../src/host/paired-devices.ts";
 import { answerOtherComputerCommand } from "../../src/main/other-computer-commands.ts";
 import {
+  botsAtWork,
+  chatsReadNow,
   createEngineClient,
   createEngineSession,
   createStartRecovery,
@@ -2597,15 +2599,20 @@ describe("#5412: the machine's engine updated over SSH", () => {
   /** In use on a box whose engine is on `OLD`, and whose update ends as the test says. */
   async function tooOld(from = OLD) {
     const engine = { version: from };
+    /** What each new connection's list of chats waits for. */
+    let list = Promise.resolve();
     const store = sealedMachineStore(join(tempDir("kept-"), "machine"), fakeBox());
     const asks = { type: "ask", id: "q", kind: "question", prompt: "Which bed?" } as const;
     const made = await onBoxWith(
       store,
-      { version: () => engine.version },
+      { version: () => engine.version, list: () => list },
       new Map([["codex", new ScriptedAgent({ turns: [[asks]] })]]),
     );
     const { runtime, fake, box } = made;
-    await until(runtime.client.store, (state) => state.connection.serverVersion === from);
+    await until(
+      runtime.client.store,
+      (state) => state.connection.serverVersion === from && chatsReadNow(state),
+    );
     fake.calls.length = 0;
     const homeId = runtime.client.state.botHomeId!;
     const said = Promise.withResolvers<object | "cut">();
@@ -2640,6 +2647,15 @@ describe("#5412: the machine's engine updated over SSH", () => {
         await until(runtime.client.store, ({ tasksByBot }) =>
           tasksByBot[ada]?.some(({ status }) => status === "waiting"),
         );
+      },
+      /** Its connection goes, and it is connected again, its list of chats held until `read`. */
+      async again(read = Promise.resolve()) {
+        list = read;
+        const { store } = runtime.client;
+        const went = until(store, ({ connection }) => connection.status !== "connected");
+        await fake.drop();
+        await went;
+        await onMachine(runtime);
       },
       /** The update there restarts the engine, on `version`. */
       async restart(version: string) {
@@ -2715,6 +2731,7 @@ describe("#5412: the machine's engine updated over SSH", () => {
     runtime.add("box");
     expect((await ended(runtime)).status).toBe("done");
     await onMachine(runtime);
+    await until(runtime.client.store, chatsReadNow);
     expect((await store.load())?.key).toBe(key);
     const press = () => runtime.updateEngine(runtime.client.state.botHomeId!, false);
     const over = async () =>
@@ -2789,19 +2806,53 @@ describe("#5412: the machine's engine updated over SSH", () => {
     expect(update()).toEqual({ phase: "updating", stopsBots: true });
   });
 
-  it("says that bots starting now are stopped only of an engine that can't wait for them", async () => {
-    for (const [from, stops, stopsBots] of [
-      ["0.2.192", undefined, true],
-      ["0.2.193", undefined, false],
-      ["0.2.193", true, true],
-    ] as const) {
+  it("#5589: runs nothing before the chats were read on this connection, and names the bot at work once they are", async () => {
+    const { press, update, shows, runs, works, again, runtime } = await tooOld();
+    await works();
+    const read = Promise.withResolvers<void>();
+    await again(read.promise);
+    await press();
+    await shows((each) => each?.phase !== "updating");
+    expect(update()).toBeUndefined();
+    await runs(0);
+    read.resolve();
+    await until(runtime.client.store, chatsReadNow);
+    expect(botsAtWork(runtime.client.state)).toBe(true);
+    await press(undefined, true);
+    await runs(1);
+  });
+
+  it("#5589: runs nothing when it was connected again since the press, and does on the next one", async () => {
+    const { fake, press, update, shows, runs, again, runtime } = await tooOld();
+    const looking = Promise.withResolvers<void>();
+    fake.say.hold = looking.promise;
+    await press();
+    await vi.waitFor(() => expect(fake.calls).toContain("forward"));
+    delete fake.say.hold;
+    await again();
+    await until(runtime.client.store, chatsReadNow);
+    looking.resolve();
+    await shows((each) => each?.phase !== "updating");
+    expect(update()).toBeUndefined();
+    await runs(0);
+    await press();
+    await runs(1);
+  });
+
+  it.each([
+    ["on 0.2.192, that can't wait", "0.2.192", undefined, true],
+    ["on 0.2.193, that waits", "0.2.193", undefined, false],
+    ["on 0.2.193, asked to stop them", "0.2.193", true, true],
+  ] as const)(
+    "says that bots starting now are stopped only of an engine that can't wait for them: %s",
+    async (_, from, stops, stopsBots) => {
       const { press, update, runs, fake } = await tooOld(from);
       await press(undefined, stops);
       await runs(1);
       expect(update()).toEqual({ phase: "updating", ...(stopsBots && { stopsBots }) });
       expect(fake.calls.at(-1)).toBe(stops ? "update" : "update-waits");
-    }
-  });
+    },
+  );
 
   it("puts away how it ended once the engine was updated another way", async () => {
     const { press, update, shows, restart, said, runtime } = await tooOld();
@@ -2925,36 +2976,121 @@ describe("#5412: the machine's engine updated over SSH", () => {
     await runs(0);
   });
 
-  it("says why its update refused, and that it went back, as the update from the app does", async () => {
-    for (const [answer, state] of [
-      [
-        { refused: "no-room", missing: 5 },
-        {
-          phase: "failed",
-          reason: "failed",
-          asked: true,
-          detail: "no-room",
-          missing: 5,
-          ssh: "ran",
-        },
-      ],
-      [{ refused: "rolled-back" }, { phase: "rolled-back", version: OLD, ssh: "ran" }],
-      [
-        { refused: "not-running" },
-        { phase: "failed", reason: "not-running", detail: "unfinished", asked: true, ssh: "ran" },
-      ],
-      [
-        { updated: false, current: OLD },
-        { phase: "current", current: OLD, asked: true },
-      ],
-    ] as const) {
+  it("#5484: cut off with neither version up, says so once status does twice, and looks no more once SSH asked who the person is until they press; a press over an update that still runs is refused there", async () => {
+    const { box, fake, press, runs, runtime, said, session, shows, update } = await tooOld();
+    const waits = heldWaits(RESTART_WAIT_MS, LOOK_AGAIN_MS);
+    await press();
+    await runs(1);
+    const away = Promise.withResolvers<void>();
+    const restarted = box.restart(away.promise);
+    onTestFinished(async () => {
+      away.resolve();
+      await restarted;
+    });
+    await shows((each) => each?.phase === "restarting");
+    said.resolve("cut");
+    fake.say.stopped = true;
+    // Tailscale's check: nobody pressed, so its page isn't shown, and the look says nothing.
+    const link = "https://login.tailscale.com/a/made-up";
+    const answered = Promise.withResolvers<"approved">();
+    fake.say.check = { link, answered: answered.promise };
+    fake.calls.length = 0;
+    await vi.waitFor(() => {
+      waits.pass(RESTART_WAIT_MS);
+      expect(update()).toMatchObject({ phase: "failed", ssh: "ran" });
+    });
+    await vi.waitFor(() => expect(fake.calls).toEqual(["status"]));
+    for (let turns = 0; turns < 50; turns += 1) {
+      waits.pass(LOOK_AGAIN_MS);
+      await new Promise(setImmediate);
+    }
+    expect(fake.calls).toEqual(["status"]);
+    expect(runtime.checkLink()).toBeNull();
+    // Try now: the page is the person's to answer, and no look asks beside it.
+    await session.apply({ type: "retry" });
+    await vi.waitFor(() => expect(runtime.checkLink()).toBe(link));
+    for (let turns = 0; turns < 50; turns += 1) {
+      waits.pass(LOOK_AGAIN_MS);
+      await new Promise(setImmediate);
+    }
+    expect(fake.calls).toEqual(["status", "status"]);
+    delete fake.say.check;
+    answered.resolve("approved");
+    await vi.waitFor(() => {
+      waits.pass(LOOK_AGAIN_MS);
+      expect(update()).toEqual(DOWN);
+    });
+    // It does run still, and holds the engine's lock.
+    fake.say.update = Promise.resolve({ refused: "busy" });
+    await press();
+    await shows((each) => each?.phase === "failed" && each.reason === "busy");
+    expect(fake.calls.filter((call) => call.startsWith("update"))).toEqual(["update-waits"]);
+  });
+
+  it("#5484: Connect again is a press too: the looks go on after one was asked for a sign-in", async () => {
+    const { box, fake, homeId, press, runs, runtime, said, shows, update } = await tooOld();
+    const waits = heldWaits(RESTART_WAIT_MS, LOOK_AGAIN_MS);
+    await press();
+    await runs(1);
+    const away = Promise.withResolvers<void>();
+    const restarted = box.restart(away.promise);
+    onTestFinished(async () => {
+      away.resolve();
+      await restarted;
+    });
+    await shows((each) => each?.phase === "restarting");
+    said.resolve("cut");
+    fake.say.stopped = true;
+    const link = "https://login.tailscale.com/a/made-up";
+    fake.say.check = { link, answered: new Promise(() => {}) };
+    fake.calls.length = 0;
+    await vi.waitFor(() => {
+      waits.pass(RESTART_WAIT_MS);
+      expect(fake.calls).toEqual(["status"]);
+    });
+    delete fake.say.check;
+    expect(runtime.connectAgain(homeId)).toEqual({ state: "started" });
+    expect((await ended(runtime)).status).toBe("stopped");
+    await vi.waitFor(() => {
+      waits.pass(LOOK_AGAIN_MS);
+      expect(update()).toEqual(DOWN);
+    });
+  });
+
+  it.each([
+    [
+      "no room",
+      { refused: "no-room", missing: 5 },
+      {
+        phase: "failed",
+        reason: "failed",
+        asked: true,
+        detail: "no-room",
+        missing: 5,
+        ssh: "ran",
+      },
+    ],
+    ["went back", { refused: "rolled-back" }, { phase: "rolled-back", version: OLD, ssh: "ran" }],
+    [
+      "neither runs",
+      { refused: "not-running" },
+      { phase: "failed", reason: "not-running", detail: "unfinished", asked: true, ssh: "ran" },
+    ],
+    [
+      "nothing newer",
+      { updated: false, current: OLD },
+      { phase: "current", current: OLD, asked: true },
+    ],
+  ] as const)(
+    "says why its update refused, and that it went back, as the update from the app does: %s",
+    async (_, answer, state) => {
       const { press, update, shows, said } = await tooOld();
       said.resolve(answer);
       await press();
       await shows((each) => each?.phase !== "updating");
       expect(update()).toEqual(state);
-    }
-  });
+    },
+  );
 
   it("starts nothing on a machine it doesn't know, and lets go of the command once the machine is forgotten", async () => {
     const { fake, runtime, press, runs, homeId } = await tooOld();

@@ -155,6 +155,14 @@ export const allowedOn = (connection: {
   return computer === undefined || computer === "this computer" ? BOTS_COMPUTER : computer;
 };
 
+/**
+ * The bots live on another computer than this one: one added here, also by its owner, or the one
+ * this device joined.
+ */
+export const botsElsewhere = (
+  connection: Pick<ConnectionState, "scopes" | "otherComputer">,
+): boolean => connection.otherComputer?.current === true || !connection.scopes.includes("owner");
+
 /** This Mac to its owner. A paired manager needs the engine to offer its own screen. */
 export function availableMac(connection: ConnectionState): string | undefined {
   if (connection.scopes.includes("owner")) return "this Mac";
@@ -183,6 +191,9 @@ export function gatewayLabel(url: string | null): string {
     return url;
   }
 }
+
+/** A connection that is offline between its tries, as Settings on the Mac and the iPhone says it. */
+export const OFFLINE_TRYING_AGAIN = "Offline, trying again";
 
 /** The gateway as this device names it: the name given here, or else its address. */
 export function gatewayTitle(connection: {

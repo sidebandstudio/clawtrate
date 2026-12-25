@@ -203,6 +203,7 @@ it("#5566: the privacy page says what happens with calendar data, and links to t
   const words = section.replace(/<[^>]*>/g, "").replace(/\s+/g, " ");
   for (const detail of [
     "Every bot starts with no access",
+    "Clawtrate reads only the main one.",
     "No Clawtrate server gets it.",
     "Anthropic",
     "OpenAI",

@@ -24,10 +24,13 @@ export const SWITCHES = {
   "older-clients": "older",
   "e2e-engine": "e2e-engine",
   macos: "macos",
+  "macos-pr": "macos",
   "macos-package": "macos-package",
+  "macos-package-pr": "macos-package",
   "visual-linux": "visual",
   "engine-package": "engine",
   windows: "windows",
+  "windows-probe": "windows",
   "windows-package": "windows-package",
   keychain: "keychain",
 } as const;
@@ -240,10 +243,12 @@ export const WINDOWS_PATHS = [
   "test/windows.test.ts",
   "test/packaged-overlay-diagnostics.test.ts",
   "packages/agents/test/windows-attachments.test.ts",
+  "packages/agents/test/windows-installs.ts",
   "packages/engine/test/windows-attachments.test.ts",
   "packages/engine/test/tunnel-windows.test.ts",
   "packages/engine/test/tailscale-stand-in.ts",
   "packages/engine-client/test/engine.ts",
+  "test/says-where.ts",
   "packages/engine/test/files.test.ts",
   "packages/engine/test/held-start.test.ts",
   "packages/engine/test/held-start-kill.ts",
@@ -251,6 +256,8 @@ export const WINDOWS_PATHS = [
   "packages/engine/test/helpers.ts",
   "packages/engine/test/ports.ts",
   "packages/engine/test/socket.ts",
+  // The older records' check reads it by path.
+  "packages/engine/test/fixtures/waited-handoff-74.json",
 ];
 
 // The engine-package job runs on a pull request only when it changes one of ENGINE_PATHS: the
@@ -547,7 +554,9 @@ const jobInputs = (globs: readonly string[]) => {
 
 const inMacos = jobInputs(MACOS_PATHS);
 const inMacPackage = jobInputs(MACOS_PACKAGE_PATHS);
-const inWindows = jobInputs(WINDOWS_PATHS);
+const windowsInput = jobInputs(WINDOWS_PATHS);
+/** The windows job runs every test file with this name, whole. Adding one changes no list. */
+const inWindows = (path: string) => path.endsWith(".windows.test.ts") || windowsInput(path);
 const inWindowsPackage = jobInputs(WINDOWS_PACKAGE_PATHS);
 const inEngine = jobInputs(ENGINE_PATHS);
 const inOlderClients = jobInputs(OLDER_CLIENT_PATHS);
@@ -629,7 +638,9 @@ const CLIENT_TESTS = [
   "packages/engine/test/google.test.ts",
   "packages/engine/test/google-asks.test.ts",
   "packages/engine/test/google-tools.test.ts",
+  "packages/engine/test/google-models.test.ts",
   "packages/engine/test/google-send.test.ts",
+  "packages/engine/test/google-passed-on.test.ts",
   "packages/engine/test/retry-and-an-email.test.ts",
   "packages/engine/test/mail-restart.test.ts",
   "packages/engine/test/restart-review.test.ts",
@@ -929,10 +940,21 @@ export function plan(run: Run): Decision {
 
 type Needs = Record<string, { result: string; outputs?: Record<string, string> }>;
 
+/** The Mac jobs come in pairs with the same steps, and a run has one of each: a pull request's own
+ * (`-pr`) starts only after the quick jobs and waits in line for a Mac. */
+const TWINS: Record<string, string> = {
+  macos: "macos-pr",
+  "macos-pr": "macos",
+  "macos-package": "macos-package-pr",
+  "macos-package-pr": "macos-package",
+};
+const QUICK_JOBS = ["lint", "typecheck", "test"];
+
 /**
  * Whether a run passed: the plan finished, and every job either succeeded or was skipped because
  * the plan said it was not needed. A failed or cancelled job fails it, and so does one skipped
- * that the plan wanted, one the plan does not know and one missing from `needs`.
+ * that the plan wanted, one the plan does not know and one missing from `needs`. A Mac job may also
+ * be skipped because the other job of its pair is this run's; that one's own line then decides.
  */
 export function verdict(needs: Needs): { passed: boolean; lines: string[] } {
   const lines: string[] = [];
@@ -944,6 +966,9 @@ export function verdict(needs: Needs): { passed: boolean; lines: string[] } {
   const changes = needs.changes;
   if (changes?.result !== "success") fail(`changes: ${changes?.result ?? "missing"}`);
   else lines.push("ok   changes: success");
+  const stopped = QUICK_JOBS.map((job) => [job, needs[job]?.result ?? "missing"])
+    .filter(([, result]) => result !== "success" && result !== "skipped")
+    .map(([job, result]) => `${job}: ${result}`);
   for (const job of Object.keys(SWITCHES))
     if (!(job in needs)) fail(`${job}: not among the jobs check needs`);
   for (const [job, { result }] of Object.entries(needs)) {
@@ -953,6 +978,7 @@ export function verdict(needs: Needs): { passed: boolean; lines: string[] } {
       fail(`${job}: ${result}, a job the plan does not know`);
       continue;
     }
+    const twin = TWINS[job];
     const decision = changes?.outputs?.[output];
     if (decision !== "true" && decision !== "false") {
       fail(`${job}: missing or invalid ${output} decision`);
@@ -961,7 +987,13 @@ export function verdict(needs: Needs): { passed: boolean; lines: string[] } {
     if (result === "success") lines.push(`ok   ${job}: success`);
     else if (result === "skipped" && changes?.result === "success" && decision === "false")
       lines.push(`ok   ${job}: skipped, not needed`);
-    else fail(`${job}: ${result}${result === "skipped" ? ", though the plan needed it" : ""}`);
+    else if (result !== "skipped") fail(`${job}: ${result}`);
+    else if (twin === undefined) fail(`${job}: skipped, though the plan needed it`);
+    else if ((needs[twin]?.result ?? "skipped") !== "skipped")
+      lines.push(`ok   ${job}: skipped, this run has ${twin}`);
+    else if (job.endsWith("-pr") && stopped.length)
+      fail(`${job}: did not start, because of ${stopped.join(", ")}`);
+    else fail(`${job}: skipped, and so was ${twin}`);
   }
   return { passed, lines };
 }

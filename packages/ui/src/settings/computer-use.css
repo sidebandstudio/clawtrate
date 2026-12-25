@@ -73,6 +73,33 @@
   margin: 0;
 }
 
+.cu-hero-actions > .button[data-variant="primary"] {
+  height: 36px;
+  padding: 0 15px;
+}
+
+/* The guide's link, at the end of "How it works". */
+.cu-read-guide {
+  margin: 14px 2px 0;
+  font-size: var(--text-md);
+}
+
+.cu-read-guide a {
+  color: var(--text);
+}
+
+/* Beside its heading, which keeps its height. */
+.cu-help.icon-button {
+  width: 34px;
+  height: 34px;
+  margin-block: -7px;
+}
+
+.cu-help .icon {
+  width: 18px;
+  height: 18px;
+}
+
 /* The Mac: a small picture, its colours its own in every theme, as a photo's are. */
 .cu-mac {
   position: relative;
@@ -155,7 +182,7 @@
   background: #ffffff30;
 }
 
-.cu-mac-pointer {
+.cu-mac > .cu-mac-pointer {
   position: absolute;
   right: 10%;
   bottom: 17%;
@@ -238,12 +265,25 @@
     font-size: 14px;
   }
 
-  .cu-guide {
-    margin-left: 0;
+  /* As tall for either sentence, and the row below as tall with Get started in it as without: what
+     is under the card stays in place when macOS answers. */
+  .cu-hero-words p[data-reads] {
+    min-height: 3lh;
   }
 
-  .cu-hero-actions {
+  .cu-hero-actions,
+  .cu-hero-actions[data-offer] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     justify-content: center;
+    gap: 4px;
+    min-height: 36px;
+    margin-top: 17px;
+  }
+
+  .cu-hero-actions .cu-guide {
+    margin: 0;
   }
 }
 

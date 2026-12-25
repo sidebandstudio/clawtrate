@@ -60,6 +60,7 @@ import { Note, StateDot } from "./parts.tsx";
 import {
   accountInSentence,
   accountName,
+  cantAskLine,
   EFFORT_LABEL,
   EFFORT_SAVED,
   effortFor,
@@ -844,6 +845,8 @@ export function BotSettings({
               name={name}
               permissions={bot.permissions}
               admin={admin}
+              // What is known of its program is of the one on this computer.
+              cant={bot.worksOn == null ? cantAskLine(account, computer) : null}
               changed={changes.by("asking")}
               save={async (permissions) => {
                 await bridge.invoke({
@@ -958,6 +961,7 @@ export function BotSettings({
                   effort={effortFor(row, binding.effort)}
                   disabled={!admin}
                   modelLabelShown={false}
+                  held={bot.google?.choice}
                   onModel={(next, row) => {
                     const levels = row?.levels ?? [];
                     const was = binding.effort;

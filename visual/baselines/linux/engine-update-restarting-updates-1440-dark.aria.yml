@@ -14,5 +14,5 @@
 - group "Your computers":
   - heading "Your computers" [level=4]
   - button "Devbox Restarting"
-  - group "Engine update":
-    - status: Restarting the engine…
+  - group "Clawtrate update":
+    - status: Restarting Clawtrate on Devbox…

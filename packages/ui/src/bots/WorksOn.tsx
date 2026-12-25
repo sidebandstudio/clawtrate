@@ -3,7 +3,13 @@
 // lists what is signed in there, as that machine said, and only Move moves the bot, from its next
 // task. A sign-in there is its own, whatever its name: nothing is chosen by a matching one.
 
-import type { AccountsState, Bot, ConnectionState, WorkMachine } from "@clawtrate/core";
+import {
+  modelsThere,
+  type AccountsState,
+  type Bot,
+  type ConnectionState,
+  type WorkMachine,
+} from "@clawtrate/core";
 import { useState, type ReactNode, type RefObject } from "react";
 import { runsComputer } from "../access.ts";
 import { AgentLogo } from "../AgentLogo.tsx";
@@ -22,6 +28,7 @@ import {
   machineNote,
   machineRunsOnLine,
   moveSheet,
+  type MoveChoice,
   WORKS_ON_WORDS as W,
 } from "./works-on-words.ts";
 
@@ -207,7 +214,20 @@ function MoveSheet({
     picked,
     nameOf: providerName,
   });
-  const canMove = sheet.canMove && !busy;
+  // Why the bot can't have it: only bots on some models can use a Google account.
+  const whyNot = ({ account, agent }: MoveChoice) => {
+    if (account === sheet.current) return undefined;
+    // An agent none of whose models it can have, also where that computer hasn't said its models.
+    const whole = bot.google?.agents?.[agent];
+    if (whole !== undefined) return whole;
+    const none =
+      to === null
+        ? accounts.accounts.find((each) => each.id === account)?.noGoogle
+        : modelsThere(machines, to, agent)?.every((each) => each.noGoogle);
+    return none ? bot.google?.choice : undefined;
+  };
+  const taken = choices.some((each) => each.account === chosen && whyNot(each) === undefined);
+  const canMove = sheet.canMove && taken && !busy;
   const state = useClawtrateState();
   const agent = choices.find((each) => each.account === chosen)?.agent;
   // Said above the button: pressing it is the yes.
@@ -263,15 +283,20 @@ function MoveSheet({
             <ul className="b-choices" role="radiogroup" aria-label={RUNS_ON_WORDS.row}>
               {choices.map((each) => {
                 const logo = engineAgentLogo(each.agent);
+                const why = whyNot(each);
                 return (
                   <li key={each.account}>
                     <button
                       type="button"
                       className="b-choice"
                       role="radio"
-                      aria-checked={each.account === chosen}
+                      aria-checked={each.account === chosen && why === undefined}
+                      aria-disabled={why !== undefined || undefined}
+                      data-held={why === undefined ? undefined : ""}
                       data-account={each.account}
-                      onClick={() => setPicked(each.account)}
+                      onClick={() => {
+                        if (why === undefined) setPicked(each.account);
+                      }}
                     >
                       {logo && <AgentLogo logo={logo} className="b-agent-logo" />}
                       <span className="b-choice-text">
@@ -279,6 +304,7 @@ function MoveSheet({
                           <span className="b-choice-name">{each.name}</span>
                         </span>
                         <span className="b-choice-sub">{W.signedInOn(name)}</span>
+                        {why && <span className="b-choice-sub b-wrap">{why}</span>}
                       </span>
                       <CheckIcon className="b-tick" />
                     </button>

@@ -95,6 +95,15 @@ export type GatewayAccount = {
   startsHere?: true;
   /** On the engine, on one whose folder has moved or changed until the person confirms it. */
   homeChanged?: true;
+  /**
+   * On the engine, on one whose program has only its own free models, which nobody chose yet
+   * (`EngineAgent.freeModels`): a new bot waits for that. Bots already on it run as they did.
+   */
+  freeModels?: "offered";
+  /** On the engine, what its program is too old for (`EngineAgent.programNeeds`). */
+  programNeeds?: "runs" | "asks";
+  /** On the engine, its program's version when no bot runs on it yet (`EngineAgent.programUntried`). */
+  programUntried?: number;
   /** On the engine, while a turn on it last stopped on its usage limit: when that resets, if said. */
   out?: {
     until: number | null;
@@ -126,6 +135,8 @@ export type GatewayAccount = {
    * a bot on it chooses from (`withModelsOf`), the agent's default first.
    */
   models?: CatalogModel[];
+  /** On the engine, none of the models a bot on it can run on may be used with a Google account. */
+  noGoogle?: true;
 };
 
 /**
@@ -250,6 +261,8 @@ export type CatalogModel = {
   today?: string;
   /** On the engine, a line to read before choosing it, shown under its name. */
   note?: string;
+  /** On the engine, a bot on it can't use a Google account: not for one held to that (`Bot.google`). */
+  noGoogle?: true;
 };
 
 /**

@@ -223,6 +223,8 @@ import {
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
 import { useQuickSteps } from "../../../../packages/ui/src/actions/quick-steps.ts";
+import { currentRun } from "../../../../packages/ui/src/live.ts";
+import { useNothingNew } from "../../../../packages/ui/src/nothing-new.ts";
 import { allowedOn, engineMachine } from "../../../../packages/ui/src/format.ts";
 import { replyCount } from "../presentation/reply-thread.ts";
 import {
@@ -1247,6 +1249,12 @@ export function Chat({
   const current = liveFlags(state, phase, task.key).current;
   // A step that ends at once keeps its running words for a moment, in its card and the live line.
   const quick = useQuickSteps(transcript?.runs ?? [], current);
+  // How long the open run has sent nothing (F-642): one count, for this task on this gateway.
+  const nothingNewFor = useNothingNew(
+    JSON.stringify([state.connection.gatewayId, state.connection.target, task.key]),
+    currentRun(transcript),
+    transcript,
+  );
   const cards = useActionCards(
     task.key,
     transcript,
@@ -1394,6 +1402,7 @@ export function Chat({
       canApprove: boolean;
       current: boolean;
       quick: ReadonlySet<string>;
+      nothingNewFor: number | null;
     }>(),
   );
   const fresh = lastFresh(
@@ -1404,6 +1413,7 @@ export function Chat({
       state.connection.canApprove,
       current,
       quick,
+      nothingNewFor,
     ],
     () => ({
       connected: online,
@@ -1411,6 +1421,7 @@ export function Chat({
       canApprove: state.connection.engine === true && state.connection.canApprove,
       current,
       quick,
+      nothingNewFor,
     }),
   );
   const tryAgain = (testID: string) => (

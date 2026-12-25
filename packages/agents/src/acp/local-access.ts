@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export const LOCAL_HOST = "127.0.0.1";
+export const LOCAL_USER = "opencode";
 const PORTS = { from: 20_000, to: 30_000 } as const;
 const PORT_TRIES = 20;
 

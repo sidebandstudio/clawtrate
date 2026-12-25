@@ -1,8 +1,14 @@
 import type { DatabaseSync } from "node:sqlite";
 import { hashText } from "../bots/files.ts";
+import {
+  forgetGoogleReadIn,
+  passGoogleRead,
+  passNamedReads,
+} from "../connections/google-models.ts";
 import type { Payload, Projector, StoredEvent } from "../types.ts";
 import type { BotCheckIns, PersonShown } from "../wire/frames.ts";
 import { nextRun, type Schedule } from "./schedule.ts";
+import { countFrom, forgetCount } from "./unread.ts";
 import { chainFrom, chainText } from "../tasks/chain.ts";
 import {
   allowedNow,
@@ -441,6 +447,10 @@ export function botChanged(
       ).run(next === null ? 0 : 1, next, checkIn.id);
     }
   } else {
+    for (const { id } of db.prepare("SELECT id FROM check_ins WHERE bot_id = ?").all(botId)) {
+      forgetCount(db, String(id));
+      forgetGoogleReadIn(db, String(id));
+    }
     db.prepare(
       "DELETE FROM check_in_runs WHERE check_in_id IN (SELECT id FROM check_ins WHERE bot_id = ?)",
     ).run(botId);
@@ -539,9 +549,15 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       made.askedFor === false ? 0 : 1,
       keptFor(event.payload.speaker),
     );
+    passGoogleRead(db, made.startedByTask, made.id);
   },
   "checkin.changed"(db, event) {
-    setFields(db, idOf(event), event.payload.fields as Payload);
+    const fields = event.payload.fields as Payload;
+    setFields(db, idOf(event), fields);
+    // Turned on again, or with something else to do or another time, it is to be judged anew.
+    if (fields.enabled === true || "text" in fields || "schedule" in fields)
+      countFrom(db, idOf(event), event.occurredAt);
+    passNamedReads(db, event, idOf(event));
     // Only a change of its words says who they are from now (`SENDER` in `turns/speaker.ts`).
     if (event.payload.speaker !== undefined) {
       const { rest, named } = event.payload.speaker as Payload;
@@ -557,6 +573,10 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
         keptFor(event.payload.speaker),
       );
     }
+  },
+  /** Its person wants it on although nobody opened its last runs. */
+  "checkin.kept"(db, event) {
+    countFrom(db, idOf(event), event.occurredAt);
   },
   /** Its bot's own change, undone from the line in its task (`checkin.line.undo`). */
   "checkin.line.undone"(db, event) {
@@ -607,6 +627,8 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     const id = idOf(event);
     db.prepare("DELETE FROM check_in_runs WHERE check_in_id = ?").run(id);
     db.prepare("DELETE FROM check_ins WHERE id = ? AND removed_at IS NOT NULL").run(id);
+    forgetCount(db, id);
+    forgetGoogleReadIn(db, id);
   },
   "checkin.ran"(db, event) {
     const run = event.payload.run as Omit<CheckInRun, "firedAt">;

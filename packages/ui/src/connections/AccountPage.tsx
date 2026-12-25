@@ -39,7 +39,7 @@ import {
   SettingsSwitchRow,
 } from "../settings/parts.tsx";
 import { AddPermissionRow, SaidLine, StepButton, type Said } from "./connect-parts.tsx";
-import { CONNECT_WORDS, groupToAdd, nextStep } from "./connect-words.ts";
+import { CONNECT_WORDS, GROUP_OF, groupToAdd, nextStep, shownGroups } from "./connect-words.ts";
 import { CalendarMark, GmailMark, GoogleMark } from "./parts.tsx";
 import { SendRow, SendUnavailable } from "./SendRow.tsx";
 import {
@@ -184,6 +184,7 @@ export function AccountPage({
               {whoElse}
             </p>
           )}
+          <ModelLine bot={bot} />
           <div className="cx-permissions">
             <SettingsCard testId="access-abilities">
               <AbilityRows
@@ -252,6 +253,16 @@ export function AccountPage({
   );
 }
 
+const MODEL_LINE = "cx-model-line";
+
+/** Why none of a bot's access can be turned on: once on a page, over its switches, which name it. */
+export const ModelLine = ({ bot }: { bot: Bot }) =>
+  bot.google?.access === undefined ? null : (
+    <p className="cx-line cx-changers" id={MODEL_LINE} data-testid="access-model">
+      {bot.google.access}
+    </p>
+  );
+
 /** A bot's abilities on an account, one row each: the same on the account's page and the bot's. */
 export function AbilityRows({
   account,
@@ -276,13 +287,19 @@ export function AbilityRows({
   // Allowed before the bot's setup changed: shown off, with a line, until it's turned on again.
   const renew = renewFor(account, bot.id);
   // Then nothing can be turned on, and what is on can still go off.
-  const off = googleOff(account, offer);
+  // The same on a model that may not use an account, which the page says once (`ModelLine`).
+  const onModel = bot.google?.access === undefined;
+  const off = googleOff(account, offer) || !onModel;
+  const shown = shownGroups(account, offer);
+  const asks = sendOf(account, bot.id) === "ask";
   return (
     <>
       {ABILITY_ORDER.map((ability) => {
         const words = ABILITY_WORDS[ability];
         const offered = account.offered.includes(ability);
         const on = allowed.includes(ability);
+        // What is on can always go off.
+        if (!on && !shown.includes(GROUP_OF[ability])) return null;
         const why = ability === "draft" && `${id}-why`;
         const info = why && <InfoTip id={why} about={words.name} describes={false} />;
         const add = onAdd && groupToAdd(account, ability, offer);
@@ -315,6 +332,7 @@ export function AbilityRows({
                 testId={`access-${ability}`}
                 on={on}
                 disabled={!on && (!offered || off)}
+                describedBy={onModel ? undefined : MODEL_LINE}
                 busy={busy}
                 onToggle={() => onToggle(ability, on)}
               />
@@ -323,10 +341,16 @@ export function AbilityRows({
           </div>
         );
       })}
-      {send ? (
-        <SendRow account={account} bot={bot} busy={busy} {...send} />
+      {!asks && !shown.includes("mail") ? null : send ? (
+        <SendRow
+          account={account}
+          bot={bot}
+          busy={busy}
+          {...send}
+          whyNot={onModel ? undefined : MODEL_LINE}
+        />
       ) : (
-        <SendUnavailable asks={sendOf(account, bot.id) === "ask"} />
+        <SendUnavailable asks={asks} />
       )}
     </>
   );
@@ -363,9 +387,13 @@ export function AccessEnd({
           />
         </div>
       ) : (
-        !googleOff(account, offer) && <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
+        !googleOff(account, offer) &&
+        bot.google?.access === undefined && (
+          <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
+        )
       )}
-      {((send && mayAsk(account, send.canAsk)) || sendOf(account, bot.id) === "ask") && (
+      {((send && bot.google?.access === undefined && mayAsk(account, send.canAsk)) ||
+        sendOf(account, bot.id) === "ask") && (
         <p className="cx-line cx-lock">
           <LockIcon />
           {ACCESS_WORDS.approveLine}

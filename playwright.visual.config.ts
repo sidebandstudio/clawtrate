@@ -8,10 +8,12 @@ import { defineConfig, devices } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { fixturePort } from "./tools/fixture-port.ts";
 import { shardConfig } from "./tools/playwright-shard.ts";
 
-// 5341 unless CLAWTRATE_FIXTURE_PORT names another; the fixture's own config reads the same variable.
-const PORT = Number(process.env.CLAWTRATE_FIXTURE_PORT ?? 5341);
+// The checkout's own port. The fixture's server and the workers read it from the environment.
+const PORT = fixturePort(import.meta.dirname);
+process.env.CLAWTRATE_FIXTURE_PORT = String(PORT);
 
 /**
  * Pictures. Unset: none is taken. `capture`: each is saved under

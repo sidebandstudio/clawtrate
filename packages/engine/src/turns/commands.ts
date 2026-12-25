@@ -8,6 +8,7 @@ import {
   CARD_TEXT_MAX_CHARS,
   cleanText,
   COPILOT,
+  FOLDER_PARTS,
   ownCommandIn,
   ruledOut,
   sameAllowed,
@@ -20,6 +21,7 @@ import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
 import { ENGINE_CARD, letInByYes } from "../chat/tables.ts";
 import { hasAccountsToClose, ONLY_THEIRS } from "../chat/work.ts";
+import { cantPassOnTo, keptFromBot } from "../connections/google-models.ts";
 import { mailChanged } from "../connections/record.ts";
 import { messageQuotes } from "./quotes.ts";
 import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
@@ -85,6 +87,7 @@ import {
   REACTION_NOT_ONE,
   REACTION_TOO_MANY,
   REPLY_PREVIEW_CHARS,
+  FREE_MODELS_CHOICE,
   RULES_CHOICE,
   type RequestAction,
   isReaction,
@@ -196,8 +199,15 @@ function noticeLine(payload: Payload): NoticeLine | undefined {
   if (payload.folderToolsOff === true) return { kind: "folder-tools-off" };
   if (payload.folderAsksEach === true) return { kind: "folder-asks-each" };
   if (typeof payload.folderSettingsOff === "object" && payload.folderSettingsOff !== null) {
-    const { helpers } = payload.folderSettingsOff as { helpers?: unknown };
-    return { kind: "folder-settings-off", helpers: helpers === true };
+    const { helpers, missing, skills } = payload.folderSettingsOff as Payload;
+    return {
+      kind: "folder-settings-off",
+      helpers: helpers === true,
+      ...(Array.isArray(missing) && {
+        missing: FOLDER_PARTS.filter((part) => missing.includes(part)),
+      }),
+      ...((skills === "some" || skills === "all") && { skills }),
+    };
   }
   // Only the two programs that say their servers' state: another server has the engine's name.
   if (toolsShadowed === "claude" || toolsShadowed === "codex") {
@@ -243,7 +253,7 @@ export function noticeLineText(line: NoticeLine, bot: string): string {
     case "folder-asks-each":
       return folderAsksEachText(bot);
     case "folder-settings-off":
-      return folderSettingsOffText(bot, line.helpers);
+      return folderSettingsOffText(bot, line);
     case "blocked":
       return blockedText(line.what, line.rule);
   }
@@ -1166,6 +1176,17 @@ function unfinishedLine(state: StateView, turn: Turn, failureKind: unknown): str
 const UNFINISHED = { unfinished: { kind: "run-unfinished" } } as const;
 
 /**
+ * What the task that asked is told in place of an answer its bot can't be given
+ * (`connections/google-models.ts`), sent as the engine's own word too; undefined when it can.
+ */
+function keptAnswer(state: StateView, source: Task, turn: Turn): string | undefined {
+  const from = state.task(turn.taskId);
+  if (!from || !keptFromBot(state, from.id, source.botId, { taskId: source.id })) return undefined;
+  const [name, to] = [from.botId, source.botId].map((id) => state.bot(id)?.name);
+  return cantPassOnTo(name ?? "That bot", to ?? "this bot", state.team());
+}
+
+/**
  * The reply of `turn`, its handoff's first, come back late to the task that started it: a message
  * there from the bot it went to, keeping the task it came from, with no turn of its own. The next
  * turn there gives it to the agent's program. Nothing for a turn with no words, or a task that is
@@ -1182,9 +1203,12 @@ export function lateReply(
 ): NewEvent[] {
   const source = state.task(handoff.sourceTaskId);
   if (source === undefined || source.archivedAt !== null) return [];
-  const words =
-    unfinished ??
-    cutAtWord(replyWords(state.messageBotReply(source.id, turn.taskId)), MAX_REPLY_CHARS);
+  const reply = cutAtWord(
+    replyWords(state.messageBotReply(source.id, turn.taskId)),
+    MAX_REPLY_CHARS,
+  );
+  const instead = unfinished ?? (reply === "" ? undefined : keptAnswer(state, source, turn));
+  const words = instead ?? reply;
   if (words === "") return [];
   const payload = {
     messageId: newId(),
@@ -1193,7 +1217,7 @@ export function lateReply(
     ordinal: nextOrdinal(state, source.id),
     fromBot: handoff.botId,
     fromTask: turn.taskId,
-    ...(unfinished !== undefined && UNFINISHED),
+    ...(instead !== undefined && UNFINISHED),
     ...carried(state, turn.id),
   };
   return [{ kind: "message.sent", taskId: source.id, payload }];
@@ -1306,9 +1330,12 @@ export function replyRun(
   // A retry waits there: a turn of the reply's own would cancel it. The retry is given it instead.
   if (state.pendingRetries({ taskId: source.id }).length > 0) return late();
   if (whyNotRunnable(state, source) !== undefined) return handoff.gaveUp ? late() : none;
-  const reply =
-    unfinished ??
-    cutAtWord(replyWords(state.messageBotReply(source.id, turn.taskId)), MAX_REPLY_CHARS);
+  const answer = cutAtWord(
+    replyWords(state.messageBotReply(source.id, turn.taskId)),
+    MAX_REPLY_CHARS,
+  );
+  const instead = unfinished ?? (answer === "" ? undefined : keptAnswer(state, source, turn));
+  const reply = instead ?? answer;
   if (reply === "") return none;
   if (whyCommandRefused(state, source.botId, reply) !== undefined) {
     return handoff.gaveUp ? late() : none;
@@ -1316,7 +1343,7 @@ export function replyRun(
   return sendToTask(state, source.id, reply, newId, {
     fromBot: handoff.botId,
     fromTask: turn.taskId,
-    ...(unfinished !== undefined && UNFINISHED),
+    ...(instead !== undefined && UNFINISHED),
     ...carried(state, turn.id),
     // The task's own: what the person sent into that turn is asked there, not here.
     firstMessageId: state.firstMessage(turn, []),
@@ -2073,12 +2100,14 @@ const RUNNER: Record<string, Decider> = {
         ? { failureDetail }
         : {};
     // The choice an authentication was asked for, or the model refused, on those failures alone;
-    // the bot's rules, on a failure their agent couldn't be held to.
+    // the bot's rules, on a failure their agent couldn't be held to; the agent's free models, on
+    // their own limit.
     const choice =
       ((failureKind === "auth-required" || failureKind === "model-refused") &&
         typeof failureChoice === "string" &&
         failureChoice !== "") ||
-      (failureKind === "other" && failureChoice === RULES_CHOICE)
+      (failureKind === "other" && failureChoice === RULES_CHOICE) ||
+      (failureKind === "usage-limit" && failureChoice === FREE_MODELS_CHOICE)
         ? { failureChoice }
         : {};
     const failure =
@@ -2199,6 +2228,7 @@ const RUNNER: Record<string, Decider> = {
     // title it gave, cut to the limit.
     const { engineTool, engineTitle, engineExisted, engineRefused, refusedFiles, filesRead } =
       command.payload;
+    const onlyReads = command.payload.onlyReads === true;
     const engine =
       typeof engineTool === "string" && ENGINE_TOOL_NAME.test(engineTool)
         ? {
@@ -2252,6 +2282,7 @@ const RUNNER: Record<string, Decider> = {
       ...asked,
       ...engine,
       ...(filesRead === undefined ? {} : { filesRead }),
+      ...(onlyReads && { onlyReads }),
     };
     const item: NewEvent = { kind: "item.changed", taskId: turn.taskId, payload };
     // The rest of a completed item's changes go to its task's list in events of the same size.

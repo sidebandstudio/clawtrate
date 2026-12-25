@@ -1,6 +1,7 @@
 // An agent that speaks ACP, driven through its own program. The engine has one for OpenCode, one
 // for Kiro and one for GitHub Copilot, and starts each only for a bot on an agent it offers.
 
+import { realpath, stat } from "node:fs/promises";
 import {
   COULD_NOT_LOOK,
   type AgentAdapter,
@@ -22,11 +23,18 @@ import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
 import { Secrets } from "../codex/scrub.ts";
 import { spawnCodex as spawnStdio, type CodexProcess } from "../codex/transport.ts";
-import { ProgramNotFoundError, SignInNeededError } from "../find.ts";
+import {
+  ProgramNeedsError,
+  programNeedsLine,
+  ProgramNotFoundError,
+  SignInNeededError,
+  type ProgramNeeds,
+} from "../find.ts";
 import type { ProgramLaunch } from "../adapter.ts";
 import { THIS_HOST, type LaunchHost } from "../codex/launch.ts";
 import { ASK_DEADLINE_MS, askPrompt } from "../ask.ts";
 import { runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
+import { majorOf, refuseUntried, untriedMajor } from "../tried.ts";
 import {
   ASKS_HELD,
   notAsked,
@@ -39,6 +47,7 @@ import { startPrintedSignIn } from "./device-sign-in.ts";
 import { lacksKeyStore } from "./key-store.ts";
 import { acpLaunch, findAcpProgram, type AcpAgent } from "./launch.ts";
 import { newLocalAccess, putFile, type LocalAccess } from "./local-access.ts";
+import { askLocal } from "./local-status.ts";
 import { ACP_ERRORS, isFrom } from "./protocol.ts";
 import { AcpRpcError } from "./rpc.ts";
 import { AcpSession, exitOf, RETIRED_EXIT_MS, shownId, type StartedProgram } from "./session.ts";
@@ -84,27 +93,55 @@ const launchWith =
     );
   };
 
+/** What a program of `version` can't open a session for (`AcpAgent.from`); none when it runs any. */
+function needsOf(version: string | null, { from }: AcpAgent): ProgramNeeds | undefined {
+  if (from === undefined) return undefined;
+  if (version === null) return "version";
+  if (isFrom(version, from.asks)) return undefined;
+  return isFrom(version, from.runs) === false ? "runs" : "asks";
+}
+
 /**
  * How much of `ownStart` a program of `version` takes (`AcpAgent.from`): all of it, only what is
- * local, or none when the version can't be read. Refused when it doesn't run here, or not for a
- * session that asks before changes.
+ * local, or none when the version can't be read or, null, didn't come in time. Refused when it
+ * doesn't run here, too old or not tried yet, or not for a session that asks before changes.
  */
 function takesOf(
-  version: string,
+  version: string | null,
   { permissionMode }: Pick<OpenSessionInput, "permissionMode">,
-  { name, from }: AcpAgent,
+  agent: AcpAgent,
 ): "all" | "local" | "none" {
-  if (from === undefined || isFrom(version, from.asks)) return "all";
-  const runs = isFrom(version, from.runs);
-  if (runs === false) throw new Error(`Update ${name} to use this bot.`);
-  if (permissionMode === "ask") throw new Error(`Update ${name} to use Ask before changes.`);
-  return runs ? "local" : "none";
+  if (version !== null && agent.majors) refuseUntried(agent.name, version, agent.majors, false);
+  const needs = needsOf(version, agent);
+  if (needs === undefined) return "all";
+  if (needs === "runs" || permissionMode === "ask")
+    throw new ProgramNeedsError(programNeedsLine(agent.name, needs), needs);
+  return version !== null && isFrom(version, agent.from!.runs) ? "local" : "none";
+}
+
+/** A version the program said, and of which file (`fileOf`); none when that could not be read. */
+interface SaidVersion {
+  readonly version: string;
+  readonly file: string | undefined;
+}
+
+/** The file `launch` starts, as it is now, told apart from what an update puts there. */
+async function fileOf({ command, args }: ProgramLaunch): Promise<string | undefined> {
+  try {
+    const path = await realpath(command);
+    const { ino, size, mtimeMs, ctimeMs } = await stat(path);
+    return JSON.stringify([path, ino, size, mtimeMs, ctimeMs, args]);
+  } catch {
+    return undefined;
+  }
 }
 
 /** How long a start waits to hear the program's version. */
 const VERSION_DEADLINE_MS = 30_000;
 /** How long a look waits to hear which of the agent's own models are free. */
 const PRICES_DEADLINE_MS = 5_000;
+/** How long a look that has to ask for the program's version itself waits to hear it. */
+export const LOOK_VERSION_DEADLINE_MS = 5_000;
 /** What is kept of that answer: a hundred models with all that is known of each is about 90,000. */
 const PRICES_KEEP_CHARS = 2_000_000;
 
@@ -114,6 +151,8 @@ export class AcpAdapter implements AgentAdapter {
   readonly #options: AcpAdapterOptions;
   /** The last start of the program under way: a session opening, or a look's run. */
   #starting: Promise<void> = Promise.resolve();
+  /** The last version the program said, before a start or in a look, and of which file it was. */
+  #said: SaidVersion | undefined;
   /**
    * One question, for an agent whose program can be held to no tools at all (`AcpAgent.ask`);
    * none for any other, which is then never asked.
@@ -253,12 +292,14 @@ export class AcpAdapter implements AgentAdapter {
       const version = known ?? (await this.#versionOf(launch, agent, signal));
       const takes = version === undefined ? "all" : takesOf(version, input, agent);
       const { password: secret, ...local } = await newLocalAccess();
+      const access: LocalAccess = takes === "all" ? { ...local, password: secret } : local;
+      const { freeLimit: limit } = agent;
+      const asks = takes !== "none" && typeof heldTo === "string" && limit?.of(heldTo) === true;
       const run = (): StartedProgram => {
         const own = takes === "all" ? agent.ownFile?.(input, host) : undefined;
         const file = own && putFile(own);
         let process: CodexProcess;
         try {
-          const access = takes === "all" ? { ...local, password: secret } : local;
           process = start(takes === "none" ? launch() : launch({ access, file: file?.path }));
         } catch (error) {
           file?.drop();
@@ -275,6 +316,10 @@ export class AcpAdapter implements AgentAdapter {
           process,
           ...(takes === "all" ? { secret } : {}),
           ...(version === undefined ? {} : { reports }),
+          ...(asks && {
+            freeLimit: async (id: string) =>
+              limit!.read(await askLocal(access, limit!.path(input.cwd)), id, Date.now()),
+          }),
         };
       };
       return takes === "all" ? { secret, run } : { run };
@@ -326,21 +371,26 @@ export class AcpAdapter implements AgentAdapter {
 
   /**
    * The version of the program that would start now, as one short run of it says: "" when that says
-   * nothing, undefined for an agent that needs none read and a scripted program, which has none.
+   * nothing, null when it didn't end in time, undefined for an agent that needs none read and a
+   * scripted program, which has none. One that came is kept for the next look.
    */
   async #versionOf(
     launch: LaunchWith,
     { name, from }: AcpAgent,
     signal: AbortSignal | undefined,
-  ): Promise<string | undefined> {
+    deadlineMs = VERSION_DEADLINE_MS,
+  ): Promise<string | null | undefined> {
     const { start, startProgram = start === undefined ? spawnProgram : undefined } = this.#options;
     if (from === undefined || startProgram === undefined) return undefined;
-    const limits = { deadlineMs: VERSION_DEADLINE_MS, signal };
+    const limits = { deadlineMs, signal };
     return withDeadline(name, limits, async (within) => {
       const call = { ...launch(undefined, ["--version"]), stdin: "" };
+      const file = await fileOf(call);
       const { code, stdout } = await runProgram(startProgram, call, name, within);
-      return code === 0 ? stdout : "";
-    }).catch(() => "");
+      const version = code === 0 ? stdout : "";
+      this.#said = { version, file };
+      return version;
+    }).catch(() => null);
   }
 
   /**
@@ -437,7 +487,8 @@ export class AcpAdapter implements AgentAdapter {
    * Whether the program a session would start is there; whether it is signed in, from one short
    * run of it (`signInList`); and, when `readModels` says so, the models it lists (`modelList`),
    * with its own default as a session it opens with no model names it. Nothing it gives is read
-   * but what those say. A program that is there and could not list its models, or a look stopped
+   * but what those say. Its version comes first (`#lookVersion`): on one not tried here, nothing
+   * else of it runs. A program that is there and could not list its models, or a look stopped
    * first, could not be looked at; one whose sign-in can't be read says nothing of it.
    */
   async look(input: LookInput): Promise<AgentLook> {
@@ -468,6 +519,13 @@ export class AcpAdapter implements AgentAdapter {
     };
     const run = async (): Promise<AgentLook> => {
       try {
+        // Before anything else of it runs: on a version not tried here, nothing else does.
+        const { version, asked } = await this.#lookVersion(program, input, host);
+        const early = version === undefined ? undefined : this.#cannot(version);
+        if (early?.untried !== undefined) return { found: true, ...early };
+        const before = this.#said;
+        /** What its version keeps from it: as a start in this look read it since, if one did. */
+        const needed = () => (this.#said === before ? early : this.#cannot(this.#said!.version));
         const said = agent.signInList && (await runOf(agent.signInList.args));
         let signedIn = agent.signInByLoad
           ? await this.#signedInByLoad(program, input, host)
@@ -484,31 +542,37 @@ export class AcpAdapter implements AgentAdapter {
           return listed === undefined ? undefined : listing!.read(listed);
         };
         // No sign-in listed, and models it can run all the same: usable, not signed out.
+        let free: { onlyFree?: true } = {};
         if (signedIn === false && listing !== undefined) {
           models = await listModels();
-          if (models !== undefined && models.length > 0) signedIn = undefined;
+          if (models !== undefined && models.length > 0) {
+            signedIn = undefined;
+            if (models.every(({ id }) => listing.free?.of(id) === true)) free = { onlyFree: true };
+          }
         }
         const known = signedIn === undefined ? {} : { signedIn };
         if (listing === undefined || input.readModels?.(known) === false)
-          return { found: true, ...known };
+          return { found: true, ...known, ...needed(), ...free };
         models ??= await listModels();
         if (models === undefined) return COULD_NOT_LOOK;
-        const { free } = listing;
+        const prices = listing.free;
         // The list stands without the prices: they never use up the look's own time.
         const limits = { deadlineMs: PRICES_DEADLINE_MS, signal: input.signal };
-        const priced = models.some((model) => free?.of(model.id))
-          ? await withDeadline(agent.name, limits, (signal) => pricesOf(free!.args, signal)).catch(
-              () => undefined,
-            )
+        const priced = models.some((model) => prices?.of(model.id))
+          ? await withDeadline(agent.name, limits, (signal) =>
+              pricesOf(prices!.args, signal),
+            ).catch(() => undefined)
           : undefined;
-        const isFree = priced === undefined ? undefined : free!.read(priced);
+        const isFree = priced === undefined ? undefined : prices!.read(priced);
         // A new install's first list is the one it came with, and the next run's the current one.
         if (isFree !== undefined && isFree.size > 0)
-          models = models.filter((model) => !free!.of(model.id) || isFree.has(model.id));
-        const own = await this.#ownModel(program, input, host, runOf).catch(() => undefined);
+          models = models.filter((model) => !prices!.of(model.id) || isFree.has(model.id));
+        const own = await this.#ownModel(program, input, host, runOf, asked).catch(() => undefined);
         return {
           found: true,
           ...known,
+          ...needed(),
+          ...free,
           models: models.map((model) => {
             const said = isFree?.get(model.id);
             return {
@@ -527,6 +591,41 @@ export class AcpAdapter implements AgentAdapter {
       input.signal.addEventListener("abort", () => resolve(COULD_NOT_LOOK), { once: true }),
     );
     return Promise.race([this.#oneAtATime(run), stopped]);
+  }
+
+  /**
+   * The version a look goes by, before it runs anything else of the program: the one kept, when the
+   * file is as it was and that version runs every bot; else what the program says now, `asked` too
+   * when it can be read. One that can't run every bot is asked again each time, as an update can
+   * leave the file that was found as it was. When no answer comes in time, what was kept of the
+   * same file stands.
+   */
+  async #lookVersion(
+    program: string,
+    { cwd, env, signal }: LookInput,
+    host: LaunchHost,
+  ): Promise<{ version?: string; asked?: string }> {
+    const { agent } = this.#options;
+    if (agent.from === undefined) return {};
+    const launch = launchWith(agent, program, { cwd, env, instructions: "" }, host);
+    const file = await fileOf(launch(undefined, ["--version"]));
+    const said = this.#said;
+    const kept = file === undefined || said?.file !== file ? undefined : said.version;
+    if (kept !== undefined && Object.keys(this.#cannot(kept)).length === 0)
+      return { version: kept };
+    const asked = await this.#versionOf(launch, agent, signal, LOOK_VERSION_DEADLINE_MS);
+    if (typeof asked === "string")
+      return { version: asked, ...(majorOf(asked) !== undefined && { asked }) };
+    return kept === undefined ? {} : { version: kept };
+  }
+
+  /** What a program of `version` can't do here, as a look says it (`AgentLook`). */
+  #cannot(version: string): { untried?: number; needs?: "runs" | "asks" } {
+    const { agent } = this.#options;
+    const untried = agent.majors && untriedMajor(version, agent.majors);
+    if (untried !== undefined) return { untried };
+    const needs = needsOf(version, agent);
+    return needs === "runs" || needs === "asks" ? { needs } : {};
   }
 
   /**
@@ -620,11 +719,15 @@ export class AcpAdapter implements AgentAdapter {
     input: LookInput,
     host: LaunchHost,
     runOf: (args: readonly string[]) => Promise<string | undefined>,
+    version: string | undefined,
   ): Promise<string | undefined> {
     if (input.signal.aborted) return undefined;
     const { agent } = this.#options;
     const asked: OpenSessionInput = { cwd: input.cwd, instructions: "", env: { ...input.env } };
-    const session = await this.#open(launchWith(agent, program, asked, host), asked, host, null);
+    const launch = launchWith(agent, program, asked, host);
+    // The version this look just asked for isn't asked again.
+    const opening = this.#open(launch, asked, host, null, agent, undefined, undefined, version);
+    const session = await opening;
     const conversation = session.conversationId;
     try {
       return session.settings.model?.current;

@@ -37,6 +37,7 @@
     - switch "New bots start here"
   - term: Bots on it
   - definition: Marlow
+  - button "See usage"
   - text: Marlow moves to Claude Code.
   - button "Remove…"
   - alertdialog "Remove Claude Code · Work?":

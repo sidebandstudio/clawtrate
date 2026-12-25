@@ -7,6 +7,7 @@ import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/comman
 import { BOT_MIN_EVERY_MS, nextRun, parseSchedule, type Schedule } from "../checkins/schedule.ts";
 import { soonAfterRun } from "../checkins/bot-changes.ts";
 import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
+import { keptFromBot, notSentTo, passGoogleRead } from "../connections/google-models.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
 import { chainFrom, chainOf, chainText, tidy } from "../tasks/chain.ts";
@@ -533,7 +534,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     }
     if (first?.status !== "finished" || cameBack(state, handoff) !== undefined) return NONE;
     if (back) return replyRun(state, { ...handoff, gaveUp: true }, first, newId);
-    return { events: lateReply(state, handoff, first, newId), effects: [] };
+    return { events: [late, ...lateReply(state, handoff, first, newId)], effects: [] };
   },
   /**
    * A `message_bot` call that waited was given the reply: the item of the call that asked says so
@@ -632,6 +633,9 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     // Only a new task is refused: one started before, and its reply, go on.
     if (fromBot !== undefined && isClosedTo(target.closedTo, fromBot)) {
       return { refused: `You can't message ${target.name}.` };
+    }
+    if (fromBot !== undefined && keptFromBot(state, parent.id, target.id)) {
+      return { refused: notSentTo(target.name) };
     }
     // The turn keeps its computer even if the person moves the bot while it runs.
     const machine = source === undefined ? state.bot(parent.botId)?.worksOn : source.worksOn;
@@ -1085,6 +1089,7 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
         event.taskId,
       );
     if (changed.changes !== 1) throw new Error(`${event.kind} names no task`);
+    passGoogleRead(db, event.payload.checkInId ?? from, event.taskId);
     const { turnId, tool, to, firstTurnId, replyBack } = event.payload;
     if (typeof turnId !== "string") return;
     db.prepare(
@@ -1142,6 +1147,7 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       typeof event.payload.fromTask === "string" ? event.payload.fromTask : null,
       ...speakerColumns(db, event.payload.speaker),
     );
+    passGoogleRead(db, event.payload.fromTask, event.taskId);
     if (event.payload.copies) {
       copyFiles(db, event);
     } else {

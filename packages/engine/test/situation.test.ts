@@ -494,7 +494,7 @@ function codexRefusing(refused: number) {
             method: string;
             params: Record<string, unknown>;
           };
-          if (method === "initialize") reply({ id, result: {} });
+          if (method === "initialize") reply({ id, result: { userAgent: "stand-in/0.171.0" } });
           if (method === "thread/start") {
             opened.push(String(params.developerInstructions));
             reply({ id, result: { thread: { id: threadId } } });
