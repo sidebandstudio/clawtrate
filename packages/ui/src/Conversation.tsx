@@ -235,7 +235,7 @@ import { keptApart, MessageBoundary, MessageWords } from "./MessageBoundary.tsx"
 import { ChatDocuments, ChatDocumentsContext } from "./BotFiles.tsx";
 import { FilesSaved, MessageFilesProvider } from "./MessageFiles.tsx";
 import { messageFiles, type MessageFiles } from "./message-files.ts";
-import { WorkLinksContext } from "./work/links.tsx";
+import { WorkLinksContext, type CallRef } from "./work/links.tsx";
 import { OldDrafts } from "./OldDrafts.tsx";
 import { FollowingContext } from "./brief/Repeat.tsx";
 import { drawnBrief } from "./brief/words.ts";
@@ -1933,7 +1933,7 @@ type LiveOptions = {
   /** What waits for the person here from Slack and Discord (`openWaits`). */
   services?: ReturnType<typeof openWaits>;
   /** Bring the running action's card into view; false when there is none. */
-  onShowAction: (callId: string) => boolean;
+  onShowAction: (call: CallRef) => boolean;
   onReview: () => void;
   leaving: { key: string; run: Run } | null;
 };
@@ -2166,7 +2166,7 @@ export function buildLive(
   const sending = active ? null : sendingLineFor(transcript, options.connected);
   if (active) {
     status = statusLineFor(active, transcript, options);
-    const running = status.callId;
+    const running = status.callId && { id: status.callId, runId: active.id };
     // A wait this tier can't answer. The gateway doesn't send it the request; the engine does.
     if (
       active.state === "waiting" &&
@@ -2822,7 +2822,7 @@ export function Conversation({
   });
   // The status line brings the running action's card into view and focuses its line (7.8).
   const onShowAction = useCallback(
-    (callId: string) => showAction(callId, sectionRef.current ?? document),
+    (call: CallRef) => showAction(call, sectionRef.current ?? document),
     [],
   );
 
