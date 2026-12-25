@@ -315,6 +315,7 @@ it.each(["ask", "full"] as const)(
         { value: themeFor("dark") },
         createElement(ProfileRules, {
           agent: "claude",
+          decides: undefined,
           name: "Pip",
           bot: { ...client.state.bots[0]!, permissions, allowed: [action] },
           shown: { ...(await open()), connectedAt: client.state.connection.connectedAt },
@@ -339,6 +340,73 @@ it.each(["ask", "full"] as const)(
     expect(AccessibilityInfo.announceForAccessibility).toHaveBeenLastCalledWith(
       permissions === "full" ? `Removed. ${off}` : "Pip asks again next time",
     );
+  },
+);
+
+it.each([
+  ["kiro", "Kiro decides by itself when it asks, whatever is on this list.", "Removed"],
+  [
+    "claude",
+    "Pip never asks: Ask before changes is off.",
+    "Removed. Pip never asks: Ask before changes is off.",
+  ],
+] as const)(
+  "#5801: a bot's Rules on %s says what is allowed without asking in the Mac's words",
+  async (agent, lead, removed) => {
+    const { client, open } = fixture(true);
+    const action = { kind: "command", command: "git status" } as const;
+    client.store.update((state) => ({
+      ...state,
+      bots: [{ ...state.bots[0]!, permissions: "full", allowed: [action] }],
+      accounts: {
+        ...state.accounts,
+        bindings: [{ botId, provider: agent, model: null } as BotBinding],
+      },
+      engineAgents: [
+        { agent: "kiro", canAskFirst: false },
+        { agent: "claude", canAskFirst: true },
+      ] as NonNullable<ClawtrateState["engineAgents"]>,
+    }));
+    const send = vi.fn(async (command: BridgeCommand) =>
+      command.type === "listWorkspace"
+        ? { entries: [] }
+        : command.type === "removeAllowedAction"
+          ? undefined
+          : refuse(command),
+    );
+    runtime.mockReturnValue({ client, send, redact: String, redactExcerpt: String });
+    const stamp = await open();
+    const view = await mount(
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(BotProfile, {
+          bot: client.state.bots[0]!,
+          state: client.state,
+          stamp,
+          opensOn: "rules",
+          left: 0,
+          reader: createProfileReader(),
+          visible: true,
+          onBack: vi.fn(),
+          onRoutines: vi.fn(),
+          onUsage: vi.fn(),
+          onFiles: vi.fn(),
+          onDelete: vi.fn(),
+        }),
+      ),
+    );
+    expect(JSON.stringify(view.toJSON())).toContain(`You answered Always allow for these. ${lead}`);
+    await act(async () =>
+      view.root.findByProps({ label: "Remove" }).props.onPress({ nativeEvent: {} }),
+    );
+    expect(send).toHaveBeenLastCalledWith({
+      type: "removeAllowedAction",
+      action,
+      botId,
+      stamp,
+    });
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenLastCalledWith(removed);
   },
 );
 

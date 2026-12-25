@@ -102,6 +102,7 @@ const hintColor = (tone: RuleTone): Tone => (tone === "bad" ? "danger" : "warn")
 export function ProfileRules({
   bot,
   agent,
+  decides,
   name,
   shown,
   offer,
@@ -110,6 +111,8 @@ export function ProfileRules({
   bot: Bot;
   /** The bot's agent program (`claude`, `codex`), for its statuses' words. */
   agent: string | null;
+  /** That one, where it decides by itself when it asks. */
+  decides: string | undefined;
   name: string;
   shown: ShownStamp | null;
   /** What the bot can be made to ask about first; undefined on an engine that can't, for the page without it. */
@@ -350,7 +353,9 @@ export function ProfileRules({
             title={ALLOWED_LABEL}
             footer={
               <Words color="text-muted" sub>
-                {[allowedLead(name, asks), allowedAskedLine(bot, name)].filter(Boolean).join(" ")}
+                {[allowedLead(name, asks, decides), allowedAskedLine(bot, name)]
+                  .filter(Boolean)
+                  .join(" ")}
               </Words>
             }
             modifiers={[surface]}
@@ -381,7 +386,10 @@ export function ProfileRules({
                       systemImage="trash"
                       role="destructive"
                       onPress={() =>
-                        change({ type: "removeAllowedAction", action }, allowedRemoved(name, asks))
+                        change(
+                          { type: "removeAllowedAction", action },
+                          allowedRemoved(name, asks, decides),
+                        )
                       }
                     />
                   </SwipeActions.Actions>
