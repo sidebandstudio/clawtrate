@@ -33,8 +33,10 @@ import {
   someonesTask,
   spokenSeconds,
   theGoalStatus,
+  whatOffers,
   type VerbForms,
 } from "./action-words.ts";
+import { cutMiddle } from "./web-address.ts";
 import { firstWaits, insideWords } from "./who-answers.ts";
 
 type Rec = Record<string, unknown>;
@@ -125,6 +127,8 @@ export type ActionCall = {
   existed?: true;
   /** With `engineTool`: a failed draft that may be saved all the same (`Step.mayBeSaved`). */
   mayBeSaved?: true;
+  /** On the engine, what it used of a connected service, as its record says (`Step.service`). */
+  service?: { name?: string; tool?: string; address?: string };
   /** On the engine, what it sent to T3 Code, as its record says (`Step.t3`): the call has a card. */
   t3?: string;
 };
@@ -545,6 +549,12 @@ export function kindOf(call: ActionCall, ctx: ReadingContext = {}): KindInfo {
     leaves: LEAVES[kind] === true,
   });
   if (call.t3 !== undefined) return info("t3", null);
+  if (call.service !== undefined) {
+    const { name = "", tool, address } = call.service;
+    const what = tool === undefined ? `offers:${address ?? ""}` : `tool:${tool}`;
+    // The engine hears how it ended, so it runs and stops as any other call does.
+    return { ...info("server", `service:${name}:${what}`), leaves: false };
+  }
   const server = toolServerOf(call, ctx);
   if (server) {
     // Folds only when the gateway's map named it at its start (7.4), by the server and tool it
@@ -1376,6 +1386,8 @@ export function outcomeOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): O
   // The gateway's own sentences for a call it blocked before launch, kept in history as text.
   if (GATEWAY_BLOCKED.test(str(call.text).trim())) return { outcome: "blocked", word: "policy" };
   if (call.isError) return errorOutcome(call, kind);
+  // The engine's record says that a service's call ended well, whatever its result holds.
+  if (call.service !== undefined) return { outcome: "done" };
   const read = settledOutcome(call, kind);
   // A result whose text is cut is read only for what its readable part and its kept details
   // establish: Done never rests on text that is not all there.
@@ -1867,6 +1879,7 @@ function wordsOf(call: ActionCall, kind: ActionKind, ctx: ReadingContext): Words
       };
     }
     case "server": {
+      if (call.service !== undefined) return serviceWords(call.service);
       const id = toolServerOf(call, ctx)!;
       return {
         ...three(VERBS.use, id.server, nameWords(id.tool)),
@@ -1898,6 +1911,23 @@ function wordsOf(call: ActionCall, kind: ActionKind, ctx: ReadingContext): Words
       };
     }
   }
+}
+
+/** A service's tool by its own name, with only its underscores and hyphens as spaces. */
+const serviceTool = (tool: string): string => tool.replace(/[_-]+/g, " ").trim() || tool;
+
+/** What a line on a phone holds: a longer address is cut in the middle, so its end stays readable. */
+const LINE_ADDRESS_CHARS = 36;
+
+/** What a call used of a connected service, in words. */
+function serviceWords({ name, tool, address }: NonNullable<ActionCall["service"]>): Words {
+  if (tool !== undefined) {
+    const what = name === undefined ? serviceTool(tool) : `${name}: ${serviceTool(tool)}`;
+    return { ...three(VERBS.use, what), refused: [FORMS.didntUse, what] };
+  }
+  return address === undefined
+    ? three(VERBS.listOffers, name === undefined ? OBJECTS.whatServicesOffer : whatOffers(name))
+    : three(VERBS.readFrom, `${name}: ${cutMiddle(address, LINE_ADDRESS_CHARS)}`);
 }
 
 /** The bare verb of a phone action, for "Didn't tap on the phone". */
@@ -2395,6 +2425,7 @@ function neutralOf(kind: ActionKind, calls: ActionCall[], ctx: ReadingContext): 
     case "message":
       return upper(nameWords(first.name));
     case "server":
+      if (first.service !== undefined) return upper(lineOf(first, ctx).object);
       return NEUTRAL.toolServer(toolServerOf(first, ctx)?.server ?? "");
     default:
       return (NEUTRAL as unknown as Record<string, string>)[kind] ?? upper(nameWords(first.name));
@@ -3049,9 +3080,11 @@ export function readableOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): 
       add(LABELS.text, a.message);
       break;
     case "server": {
-      const id = toolServerOf(call, ctx)!;
-      add(LABELS.server, id.server);
-      add(LABELS.tool, nameWords(id.tool));
+      const { server, tool } = toolServerOf(call, ctx) ?? { server: "", tool: "" };
+      add(LABELS.server, call.service?.name ?? server);
+      if (tool) add(LABELS.tool, nameWords(tool));
+      if (call.service?.tool) add(LABELS.tool, serviceTool(call.service.tool));
+      add(LABELS.address, call.service?.address);
       for (const [k, value] of Object.entries(a)) add(k, value, typeof value !== "string");
       break;
     }

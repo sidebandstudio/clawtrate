@@ -1610,6 +1610,10 @@ One message of the person's, or one run of a routine, leads to at most `MAX_TASK
 - A message from before migration 95 has no first message kept, so work under way at that update starts from zero once.
 - No app is sent any of it: `firstMessageId` is taken out of every event (`older-view.ts`). A copied, exported or brought-over bot carries none either.
 
+### A connected service's tools in the chat
+
+A call of a connected service's tool says what it used (`service` on its item): the service and the tool, or what the service offers, one thing by its address or the list. One rule gives it (`serviceOfCall` in `wire/service-call.ts`), from the title each program gives the call and the input the call kept, on the live event and from `ITEMS`'s rows; none is stored of its own. OpenCode joins the service's name and the tool's with an underscore and doesn't say where the first ends, so such a call has the whole name alone. The engine's own tools have none. The app words it from this alone: "Used shelf: get note", "Read from shelf: note://one", "Listed what shelf offers". A tool's name stays as it is, with only its underscores and hyphens as spaces, and the raw call keeps it whole.
+
 ### Bots messaging each other
 
 A bot is told the other bots it may ask and their jobs, and to ask the one whose job a question is in with `message_bot` and wait for its answer. It starts a task of another with `message_bot` (`start_task` starts one of its own), within `MAX_TASKS_PER_TURN` (5) a turn, `MAX_TASK_CHAIN` (3) deep and [30 for one message](#how-many-tasks-one-message-can-start). By default any bot may message any other. The call's item names the task it started (`startedTaskId`) and, when the record bound it, that task's first turn (`startedTurnId`), so the app can open the message the call sent. For `message_bot`, the handoff keeps the recipient (`messagedBotId`) even if the task disappears. The item reports whether the task is open, archived or gone (`targetState`). A `handoff.target` event tells the sender when the task is archived, restored or deleted.

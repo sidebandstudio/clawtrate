@@ -133,6 +133,7 @@ import {
   SLASH_COMMAND_LINES,
   NOT_OFFERED_LINE,
   RECOVERY_REASONS,
+  serviceOfCall,
   type RecoveryReason,
   type StopReason,
 } from "../wire/frames.ts";
@@ -2259,6 +2260,10 @@ const RUNNER: Record<string, Decider> = {
           : state.itemStartedTask(turn.id, String(itemId)),
       input: givenInput,
     });
+    const service = serviceOfCall({
+      ...{ id: itemId, kind, title, input: givenInput },
+      engineTool: "engineTool" in engine ? engine.engineTool : undefined,
+    });
     const changes = checkedChanges(command.payload.changes);
     const total = Number(command.payload.changesTotal ?? changes?.length ?? 0);
     const carried =
@@ -2281,6 +2286,7 @@ const RUNNER: Record<string, Decider> = {
       ...started,
       ...asked,
       ...engine,
+      ...(service === undefined ? {} : { service }),
       ...(filesRead === undefined ? {} : { filesRead }),
       ...(onlyReads && { onlyReads }),
     };

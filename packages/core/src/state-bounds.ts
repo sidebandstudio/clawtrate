@@ -654,6 +654,13 @@ export const STEP: Bound = flagged<Step>()({
   engineTitle: text(128),
   existed: FLAG,
   mayBeSaved: FLAG,
+  // The engine cuts them (`MAX_SERVICE_NAME_CHARS`, `MAX_SERVICE_ADDRESS_CHARS`): 128 characters
+  // and 240, whose JSON is at most 258 and 482.
+  service: object<NonNullable<Step["service"]>>()({
+    name: text(258),
+    tool: text(258),
+    address: text(482),
+  }),
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });
 const closedCard = object<ClosedCard>()({

@@ -221,8 +221,9 @@ function closedStep<T extends Step>(step: T, state: StateView): T {
     input: _input,
     inputCut: _cut,
     engineTitle: _title,
+    service: _service,
     ...rest
-  } = step as T & Record<"input" | "inputCut" | "engineTitle", unknown>;
+  } = step as T & Record<"input" | "inputCut" | "engineTitle" | "service", unknown>;
   const title = tool === undefined ? "Tool call" : `mcp__${TOOL_SERVER_NAME}__${tool}`;
   const mayBeSaved =
     tool === "save_gmail_draft" &&

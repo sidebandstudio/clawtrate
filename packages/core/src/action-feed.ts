@@ -280,6 +280,7 @@ export function callFromStep(
     ...(step.gatewayTitle ? { gatewayTitle: step.gatewayTitle } : {}),
     ...(step.engineTool === undefined ? {} : { engineTool: step.engineTool }),
     ...(step.engineTitle === undefined ? {} : { engineTitle: step.engineTitle }),
+    ...(step.service === undefined ? {} : { service: step.service }),
     ...(step.existed === true ? { existed: true as const } : {}),
     ...(step.mayBeSaved === true ? { mayBeSaved: true as const } : {}),
     ...(step.t3 === undefined ? {} : { t3: step.t3.sent }),
