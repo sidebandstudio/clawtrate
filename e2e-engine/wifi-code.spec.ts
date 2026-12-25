@@ -22,7 +22,7 @@ import { createEngineClient, type EngineSocket } from "../packages/engine-client
 import { startEngine } from "../packages/engine/src/index.ts";
 import { pinnedSocket } from "../packages/engine/src/key-check.ts";
 import { lookingAgents, madeUpBox, PKG } from "./machine-box.ts";
-import { settingsPage } from "./settings-page.ts";
+import { openSetupCode, settingsPage } from "./settings-page.ts";
 
 const SECRET = "owner-secret-e2e-wifi-code-made-up-93d1";
 const ADDRESS = [192, 168, 77, 20].join(".");
@@ -136,12 +136,7 @@ test("#5423: a code for the same Wi-Fi, pasted in Add a computer, connects that 
       .getByRole("button", { name: /^Computers/ })
       .first()
       .click();
-    await settings.getByRole("button", { name: /^Add computer/ }).click();
-    await page
-      .getByTestId("add-machine")
-      .getByRole("button", { name: /^Have a setup code/ })
-      .click();
-    const sheet = page.getByTestId("other-computer");
+    const sheet = await openSetupCode(page);
     await sheet.getByRole("textbox", { name: "Setup code" }).fill(code.link);
     await expect(sheet.getByTestId("other-leads")).toContainText(
       "It leads to a computer on your Wi-Fi.",

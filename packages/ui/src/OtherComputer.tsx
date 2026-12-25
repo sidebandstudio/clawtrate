@@ -66,7 +66,7 @@ import {
 } from "./setup/machine-words.ts";
 import { cannotMark, OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
 import { problemLine, WIFI_WORDS } from "./ThisMacPhone.tsx";
-import { WhereCode } from "./WhereCode.tsx";
+import { CodeFirst, WhereCode } from "./WhereCode.tsx";
 
 /** The device session that engine ended: revoked there, or unused for 30 days. */
 const SESSION_ENDED = "DEVICE_SESSION_ENDED";
@@ -1100,10 +1100,17 @@ export type ConnectAgain = {
 /**
  * Opens the sheet from anywhere in the window, filled in with a link when one came. `onConnected`:
  * called with the answer once its code connects, before the sheet closes, for a sheet under it to
- * close too. `again`: the computer its code connects again.
+ * close too. `again`: the computer its code connects again. `addsOverSsh`: the sheet is Add a
+ * computer itself, where nothing names another one: it says where to get a code from the start, and
+ * this goes on over SSH instead.
  */
 const SheetOpener = createContext<
-  (link?: string, onConnected?: (answer: Connected) => void, again?: ConnectAgain) => void
+  (
+    link?: string,
+    onConnected?: (answer: Connected) => void,
+    again?: ConnectAgain,
+    addsOverSsh?: () => void,
+  ) => void
 >(() => {});
 export const useOpenOtherComputer = () => useContext(SheetOpener);
 
@@ -1186,6 +1193,7 @@ export function OtherComputerSheetProvider({
     at: number;
     onConnected?: ((answer: Connected) => void) | undefined;
     again?: ConnectAgain | undefined;
+    addsOverSsh?: (() => void) | undefined;
   } | null>(null);
   const [chatLink, setChatLink] = useState<Exclude<ChatLinkDelivery, { status: "pair" }> | null>(
     null,
@@ -1300,10 +1308,11 @@ export function OtherComputerSheetProvider({
     if (!open?.again && !open?.link) setMissed(null);
     setOpen(null);
   };
+  const overSsh = open?.addsOverSsh ?? onSsh;
   return (
     <SheetOpener.Provider
-      value={(link = "", onConnected, again) =>
-        setOpen({ link, at: ++opened.current, onConnected, again })
+      value={(link = "", onConnected, again, addsOverSsh) =>
+        setOpen({ link, at: ++opened.current, onConnected, again, addsOverSsh })
       }
     >
       <CodeAddUnderWay.Provider value={adding}>
@@ -1327,12 +1336,13 @@ export function OtherComputerSheetProvider({
               onConnected={open.onConnected}
               again={open.again}
               missed={open.again || open.link ? null : missed}
+              adds={open.addsOverSsh !== undefined}
               onSsh={
-                onSsh &&
+                overSsh &&
                 (() => {
                   // Closed first: the keyboard is back where it was before the next sheet takes it.
                   flushSync(close);
-                  onSsh();
+                  overSsh();
                 })
               }
               onClose={close}
@@ -1368,6 +1378,7 @@ export function ConnectOtherSheet({
   onConnected,
   again,
   missed = null,
+  adds = false,
   onSsh,
   onClose,
 }: {
@@ -1380,6 +1391,8 @@ export function ConnectOtherSheet({
   again?: ConnectAgain | undefined;
   /** What it opens saying. */
   missed?: SheetProblem | null;
+  /** It is Add a computer itself (`SheetOpener`). */
+  adds?: boolean;
   onSsh?: (() => void) | undefined;
   onClose: () => void;
 }) {
@@ -1492,6 +1505,7 @@ export function ConnectOtherSheet({
         busy={busy}
         wait={join && { join, computer: again?.name ?? mine!.name }}
         where={where}
+        adds={adds}
         fieldId={fieldId}
         onCancel={() => void bridge.invoke({ type: "otherComputerCancel" })}
         onEnter={(link) => {
@@ -1512,11 +1526,11 @@ export function ConnectOtherSheet({
   );
 }
 
-function SheetHead({ onClose }: { onClose: () => void }) {
+function SheetHead({ adds, onClose }: { adds: boolean; onClose: () => void }) {
   return (
     <div className="other-sheet-head">
       <h2 id="other-title" tabIndex={-1}>
-        {OTHER_WORDS.title}
+        {adds ? MACHINE_WORDS.addTitle : OTHER_WORDS.title}
       </h2>
       <button
         type="button"
@@ -1541,6 +1555,7 @@ export function ConnectOtherBody({
   busy,
   wait,
   where,
+  adds = false,
   fieldId,
   onCancel = () => {},
   onEnter = () => {},
@@ -1561,6 +1576,8 @@ export function ConnectOtherBody({
   /** Its wait for a yes there: in place of the code's field, with Cancel. */
   wait?: { join: JoinWait; computer: string } | undefined;
   where: boolean;
+  /** It is Add a computer itself: where to get a code shows from the start, before SSH. */
+  adds?: boolean;
   fieldId: string;
   onCancel?: () => void;
   onEnter?: (link?: string) => void;
@@ -1586,7 +1603,7 @@ export function ConnectOtherBody({
   if (wait)
     return (
       <div className="b-confirm other-sheet">
-        <SheetHead onClose={onClose} />
+        <SheetHead adds={adds} onClose={onClose} />
         <JoinWaiting {...wait} title={title} />
         <div className="b-actions other-sheet-foot">
           {/* The code's field comes back either way, for the link. */}
@@ -1596,7 +1613,7 @@ export function ConnectOtherBody({
     );
   return (
     <div className="b-confirm other-sheet">
-      <SheetHead onClose={onClose} />
+      <SheetHead adds={adds} onClose={onClose} />
       <p>{OTHER_WORDS.lede}</p>
       <div className="other-field">
         <input
@@ -1655,9 +1672,9 @@ export function ConnectOtherBody({
           {shown.settings && <LocalNetworkButton />}
         </div>
       )}
-      {where && <WhereCode onSsh={onSsh} />}
+      {adds ? <CodeFirst onSsh={onSsh} /> : where && <WhereCode onSsh={onSsh} />}
       <div className="b-actions other-sheet-foot">
-        {!where && (
+        {!where && !adds && (
           <button
             type="button"
             className="other-where-toggle"

@@ -21,7 +21,7 @@ import { engineLink, type EngineSocket } from "../packages/engine-client/src/ind
 import { askControlWithin } from "../packages/engine/src/control-client.ts";
 import { startEngine } from "../packages/engine/src/index.ts";
 import { lookingAgents, madeUpBox, PKG } from "./machine-box.ts";
-import { settingsPage } from "./settings-page.ts";
+import { openSetupCode, settingsPage } from "./settings-page.ts";
 
 const QUESTION = "Let a new device in?";
 
@@ -103,12 +103,7 @@ async function codeSheet(page: Page) {
     .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
-  await settings.getByRole("button", { name: /^Add computer/ }).click();
-  await page
-    .getByTestId("add-machine")
-    .getByRole("button", { name: /^Have a setup code/ })
-    .click();
-  const sheet = page.getByTestId("other-computer");
+  const sheet = await openSetupCode(page);
   return {
     settings,
     sheet,

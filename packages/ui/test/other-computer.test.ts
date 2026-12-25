@@ -8,6 +8,7 @@ import {
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
+  type FoundMachine,
   type HostInfo,
   type OtherComputerRead,
   type WaitGaveUp,
@@ -39,6 +40,7 @@ import {
   WayInRow,
 } from "../src/OtherComputer.tsx";
 import { Settings } from "../src/Settings.tsx";
+import { namesNone } from "../src/setup/WhereBotsLive.tsx";
 import { StatusStrip, stripFor } from "../src/StatusStrip.tsx";
 
 type Drawn = {
@@ -132,7 +134,13 @@ function computerSection(
   );
 }
 
-function sheet(read: OtherComputerRead | null, where = false, text = "", onSsh?: () => void) {
+function sheet(
+  read: OtherComputerRead | null,
+  where = false,
+  text = "",
+  onSsh?: () => void,
+  adds = false,
+) {
   return unescape(
     renderToStaticMarkup(
       createElement(ConnectOtherBody, {
@@ -142,6 +150,7 @@ function sheet(read: OtherComputerRead | null, where = false, text = "", onSsh?:
         problem: null,
         busy: false,
         where,
+        adds,
         fieldId: "field",
         onText: () => {},
         onPaste: () => {},
@@ -237,6 +246,37 @@ describe("Connect to another computer", () => {
     expect(open.slice(ways)).toContain(
       "In a terminal there, run <code>~/.local/bin/clawtrate-engine pair</code> and copy the link it prints.",
     );
+  });
+
+  it("#5715: Add a computer where nothing names another one says where to get the code, then SSH under Other ways, and no command", () => {
+    const add = sheet(null, false, "", () => {}, true);
+    const parts = [
+      "Add a computer</h2>",
+      "Where to get the code",
+      "On the other computer, open Clawtrate and go to Settings › Computers › This Mac or This PC › Connect a phone or computer. Press Make a code, then Copy code.",
+      "No Clawtrate there yet? Get it at clawtrate.dev.",
+      "Other ways</summary>",
+      "Over SSH",
+      "For a server, or a computer you already use with ssh.",
+    ].map((words) => add.indexOf(words));
+    expect(parts).not.toContain(-1);
+    expect(parts).toEqual(parts.toSorted((a, b) => a - b));
+    expect(add).not.toContain("Where do I get one?");
+    expect(add).not.toContain("clawtrate-engine");
+  });
+
+  it("#5715: only a computer bots can run on counts as one this computer knows, and only once the look is over", () => {
+    const found = (windows: boolean): FoundMachine => ({
+      name: "attic",
+      names: ["attic"],
+      from: ["tailscale"],
+      online: true,
+      windows,
+    });
+    expect(namesNone(null)).toBe(false);
+    expect(namesNone([])).toBe(true);
+    expect(namesNone([found(true)])).toBe(true);
+    expect(namesNone([found(true), found(false)])).toBe(false);
   });
 
   it("#5452: offers no SSH beside a code that connects a computer again", () => {

@@ -96,7 +96,7 @@ import { LaptopIcon, ServerIcon } from "./machine-icons.tsx";
 import { AllowMovesRow, MoveBotsRow } from "./MoveBots.tsx";
 import { RemoveAllDevices } from "./RemoveAllDevices.tsx";
 import { KEY_FOUND, MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
-import { tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
+import { namesNone, opensOnRun, tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
 import { engineToForget, forgetComputer } from "../bots/forget-typed.ts";
 import { AddPage, WorkPage, WorkRemoveSheet } from "./WorkMachines.tsx";
 import { AddComputer, botsNamed, botsOf, ComputersList } from "../settings/ComputersPage.tsx";
@@ -1673,16 +1673,18 @@ export function useEngineMachines({
   // A setup code's add under way here: Add a computer opens it again, as it does a run over SSH.
   const codeAdding = useCodeAddUnderWay();
   const openSetupCode = useOpenOtherComputer();
-  const [found, setFound] = useState<readonly FoundMachine[]>([]);
+  /** Null until the look is over. */
+  const [found, setFound] = useState<readonly FoundMachine[] | null>(null);
   const kept = keptMachines(connection);
   const keptNames = kept.map((each) => each.target).join("\n");
-  // How an SSH machine connects comes from where it was found: listed only, nothing dialled.
+  // How an SSH machine connects comes from where it was found, and how Add a computer starts from
+  // whether any was: listed only, nothing dialled.
   useEffect(() => {
-    if (!active || keptNames === "") return;
+    if (!active) return;
     let current = true;
     bridge.invoke({ type: "machinesFound" }).then(
       (machines) => current && setFound(machines),
-      () => {},
+      () => current && setFound([]),
     );
     return () => {
       current = false;
@@ -1692,7 +1694,7 @@ export function useEngineMachines({
   // The computers that run the bots of the one where they live now, from its engine's shell.
   const { botHomes, workMachines: work = [], botsElsewhere } = useClawtrateState();
   const here = hereIn(connection, platform, botHomes);
-  const machines = machinesOf(connection, found, platform, botHomes);
+  const machines = machinesOf(connection, found ?? [], platform, botHomes);
   // A work code is offered only by an engine that runs its bots on the computer that joins with it,
   // and that can be managed from here.
   const canWork =
@@ -1861,15 +1863,20 @@ export function useEngineMachines({
       )}
     </>
   );
+  const codeFirst = kept.length === 0 && namesNone(found);
+  const openCode = () =>
+    openSetupCode("", undefined, undefined, codeFirst ? () => setAdding("") : undefined);
   const openSetup = () => {
     setRemoved(null);
     clear();
     const run = connection.machine?.run;
     const connecting = run?.again === true && run.status === "running";
     // This window's own setup opens again; anything else that runs is only said.
-    if (codeAdding && !codeAdding.again) openSetupCode();
+    if (codeAdding && !codeAdding.again) openCode();
     else if (codeAdding || elsewhere || connecting || connection.machine?.setup?.removal)
       turnAway();
+    // Nothing names another computer: its code comes first.
+    else if (codeFirst && !opensOnRun(run)) openCode();
     else setAdding("");
   };
   const list: SectionView = {
