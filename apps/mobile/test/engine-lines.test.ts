@@ -16,11 +16,15 @@ import { botMovedLine } from "../../../packages/engine/src/bots/ask-words.ts";
 import { dayOf } from "../../../packages/ui/src/engine-lines.ts";
 import { EngineLine } from "../src/components/EngineLine.tsx";
 import { shownEngineLine, type ShownEngineLine } from "../src/presentation/engine-lines.ts";
-import { FONTS } from "../src/theme/index.ts";
+import { FONTS, themeFor } from "../src/theme/index.ts";
 import type * as ThemeModule from "../src/theme/index.ts";
 import { chatRows } from "../src/transcript.ts";
 
-vi.mock("react-native", () => ({ Text: "Text", View: "View" }));
+vi.mock("react-native", () => ({
+  Text: "Text",
+  View: "View",
+  StyleSheet: { hairlineWidth: 0.5 },
+}));
 vi.mock("../src/theme/index.ts", async (load) => {
   const theme = await load<typeof ThemeModule>();
   return { ...theme, useTheme: () => theme.themeFor("dark") };
@@ -377,5 +381,26 @@ describe("the engine's lines on iPhone", () => {
     expect(heading!.props.style).toContainEqual(
       expect.objectContaining({ fontFamily: FONTS.strong }),
     );
+  });
+
+  it("#5796: a rule in the border colour, with 16 points above and below it, shows where a chat brought over ends, and no other line has one", async () => {
+    const styleOf = async (words: ShownEngineLine) => {
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(createElement(EngineLine, { words }));
+      });
+      return renderer.root.findAll((node) => String(node.type) === "Text")[0]!.props.style;
+    };
+    const ended = shownEngineLine({ kind: "fresh-start", product: "openclaw", at: 0 }, "Ada")!;
+    expect(await styleOf(ended)).toContainEqual(
+      expect.objectContaining({
+        marginTop: 16,
+        paddingTop: 16,
+        borderTopWidth: 0.5,
+        borderTopColor: themeFor("dark").c.border,
+      }),
+    );
+    const plain = JSON.stringify(await styleOf(shownEngineLine(IN_THE_WAY, "Ada")!));
+    expect(plain).not.toMatch(/border|marginTop/);
   });
 });
