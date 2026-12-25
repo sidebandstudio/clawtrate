@@ -310,6 +310,7 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
             workspaceId: "880000000000000011",
             placeId: "880000000000000012",
             botId: "otto",
+            linkedAt: LINKED_AT + 68 * 60_000,
           },
         ],
       };
