@@ -25,7 +25,7 @@ import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
-import { broughtIn, HEARD_SERVICE, type Outside } from "./chat/tables.ts";
+import { broughtIn, HEARD_SERVICE, othersFiles, type Outside } from "./chat/tables.ts";
 import { ownerName, PEOPLE_PROJECTORS } from "./devices/people.ts";
 import type { Role } from "./devices/roles.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
@@ -709,6 +709,7 @@ export function stateView(
       return row !== undefined && row.title_source !== "person" && words;
     },
     heardService: () => stmt(db, SQL_HEARD_SERVICE).get() !== undefined,
+    othersFiles: () => othersFiles(db),
     chatService(taskId) {
       const via = stmt(db, SQL_VIA).get(taskId)?.via;
       return via == null ? undefined : (via as ChatService);

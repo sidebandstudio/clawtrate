@@ -24,7 +24,7 @@ import {
   sameAllowed,
   TOOLS_MAX,
 } from "@clawtrate/agents";
-import { forgetBotChat } from "../chat/tables.ts";
+import { forgetBotChat, keepOthersFiles } from "../chat/tables.ts";
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
@@ -2083,6 +2083,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   /** What a bot moved here had read of a Google account before. */
   "bot.google-read": (db, { payload }) =>
     markGoogleRead(db, String(payload.botId), payload.read as string[]),
+  /** A bot moved here from an engine others used too, with files they may have given it. */
+  "bot.others-files": (db) => keepOthersFiles(db),
   /**
    * With `modelSubscription`, a copy's: its model's choice is its source's as kept. With `rules`,
    * `askFirst`, `runsADay` or `macViewOnly`, a copy's or a made bot's: its source's or its maker's. With

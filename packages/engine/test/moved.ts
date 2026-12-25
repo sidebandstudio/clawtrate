@@ -54,7 +54,7 @@ export async function otherComputer() {
  * sent, before it lands. Its chats there, by title.
  */
 export async function moveTo(
-  home: { record: EngineRecord; botsRoot: string; working?: true },
+  home: { record: EngineRecord; botsRoot: string; working?: true; now?: () => number },
   from: Awaited<ReturnType<typeof otherComputer>>,
   computer: string | null = "MacBook",
   change: (body: Payload) => void | Promise<void> = () => {},
