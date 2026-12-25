@@ -407,6 +407,9 @@ export const MACHINES_WORDS = {
   endedLine: "It was removed there, or went unused for 30 days.",
   /** The same, once the app saw that another engine answers there. */
   replacedLine: "Another Clawtrate answers there now.",
+  /** Said once, after a press connected to a computer whose engine is another one now. */
+  newEngine: (here: string, name: string) =>
+    `Clawtrate on ${name} isn't the one ${here} knew, so its bots and chats may be different.`,
   connectAgain: "Connect again",
   /** Tailscale holds the connection for a check in the browser; the check ended unanswered. */
   checkTitle: (name: string) => `Verify access to ${name}`,
