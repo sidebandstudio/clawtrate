@@ -282,6 +282,7 @@ describe("#5138: Sharing and the phone's sheet look at Tailscale as they open", 
       expect(lookLine()).toBe(TAILSCALE_LOOK_WORDS.slow);
       await show(screen, pc(on));
       expect(lookLine()).toBeNull();
+      expect(all()).not.toContain("answer in time");
     },
   );
 
@@ -320,9 +321,41 @@ describe("#5138: Sharing and the phone's sheet look at Tailscale as they open", 
         expect(all()).not.toContain(TAILSCALE_WORDS.reachable);
         expect(all()).toContain(`${TAILSCALE_WORDS.row}${TAILSCALE_LOOK_WORDS.slowOn}`);
         expect(all()).toContain("Turn off Tailscale…");
+      } else {
+        expect(all()).not.toContain(TAILSCALE_WORDS.rowOn);
+        expect(all()).toContain(OFF_LINE);
       }
     },
   );
+
+  it.each(SCREENS)(
+    "#5138: a quick look that finds the same reason leaves the %s screen's line where it is throughout",
+    async (screen) => {
+      const answer = held();
+      await show(screen, pc(unread));
+      const before = all();
+      expect(failedLine(screen)).toBe(
+        screen === "sharing" ? TAILSCALE_LOOK_WORDS.failed : SHEET_FAILED,
+      );
+      await show(screen, pc(looking(unread)));
+      expect(all()).toBe(before);
+      await passes(TAILSCALE_LOOK_QUIET_MS - 1);
+      expect(all()).toBe(before);
+      await show(screen, pc(unread));
+      await answer({ kind: "failed", reason: "failed" });
+      expect(all()).toBe(before);
+      if (screen === "sheet") expect(before).toContain("Try again");
+    },
+  );
+
+  it("#5138: Sharing says a look couldn't read Tailscale when another screen's look recorded it", async () => {
+    await show("sharing", pc(on));
+    expect(lookLine()).toBeNull();
+    // The sheet's own look, or one after a reconnect: only the state comes here.
+    await show("sharing", pc(looking(on)));
+    await show("sharing", pc(unread));
+    expect(lookLine()).toBe(TAILSCALE_LOOK_WORDS.failed);
+  });
 
   it("#5138: the sheet opened on an old reason shows its own look while it runs, then what the look found", async () => {
     const notRunning: TunnelState = { ...off, available: false, reason: "not-running" };
