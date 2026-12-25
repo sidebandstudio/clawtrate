@@ -448,6 +448,19 @@ describe("a question whose computer can't be reached", () => {
     expect(await asks("link-4", "U3", rest + 1)).toEqual([...Array(rest).fill("held"), "away"]);
   });
 
+  it("#5841: doesn't wait when that is one more in its chat than the engine takes, with what runs there", async () => {
+    const { connects, room } = createRoom();
+    const { cut } = await connects();
+    expect(await room.deliver(question("runs"))).toBe("running");
+    cut();
+    const said: Delivered[] = [];
+    for (let i = 1; i <= MAX_HELD.person; i += 1)
+      said.push(await room.deliver(question(`e${i}`, { threadId: `${i}` })));
+    expect(said).toEqual([...Array(MAX_HELD.person - 1).fill("held"), "away"]);
+    // Nothing runs in this one.
+    expect(await room.deliver(question("e9", { linkId: "link-2" }))).toBe("held");
+  });
+
   it("#5721: keeps its room awake for its two minutes and no longer, one timer for all that wait", async () => {
     const { passes, room } = createRoom();
     await room.deliver(question("e1"));

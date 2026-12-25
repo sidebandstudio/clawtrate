@@ -149,6 +149,8 @@ export interface ChatMessage extends ChatPlace {
   sentAt?: number;
   /** With no exact time, the earliest the provider proves. With neither, it is refused. */
   sentAfter?: number;
+  /** How far the clock of these times is ahead of this computer's, which may be wrong. */
+  ahead?: number;
   /** When the reply's authority ends. A Discord command always has one, a plain message none. */
   replyUntil?: number;
   /** Its answer goes back by an address the service gave with it, which that person alone sees. */
@@ -793,8 +795,9 @@ export class Chat {
     this.prune();
     const db = this.#db;
     const now = this.#options.clock.now();
-    const { sentAt } = message;
-    const provedAt = sentAt ?? message.sentAfter;
+    const { ahead = 0, sentAt } = message;
+    const given = sentAt ?? message.sentAfter;
+    const provedAt = given === undefined ? undefined : given - ahead;
     const row = db.prepare("SELECT * FROM chat_links WHERE id = ?").get(message.linkId);
     if (row === undefined) return { result: "gone" };
     const link = toLink(row);
@@ -845,7 +848,7 @@ export class Chat {
       this.hourFull(link.id)
     )
       return { result: "full" };
-    const waits = sentAt === undefined || now - sentAt > LATE_MS;
+    const waits = sentAt === undefined || now - provedAt > LATE_MS;
     const files = message.files ?? [];
     const { botId, personId: person, service: via } = link;
     const thread = chatIn(link, message.threadId);

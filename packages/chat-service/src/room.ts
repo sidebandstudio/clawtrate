@@ -115,6 +115,8 @@ export interface Run {
   alone?: true;
   /** Its person has read that the computer can't be reached. */
   told?: true;
+  /** Its answer is there (`ChatSend.last`), and the engine hasn't said yet that it's over. */
+  whole?: true;
 }
 
 /** One that waits for its computer, with the address it is answered at, which is in memory alone. */
