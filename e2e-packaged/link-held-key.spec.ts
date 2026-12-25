@@ -2,9 +2,9 @@
 //
 // A chat link puts its words in the message field and sends nothing. A key held since before the
 // window came forward must not send them either. Chromium marks a held key's keydowns as repeats,
-// which the message field ignores (#103), but on Windows it may mark the first keydown that reaches
-// the window as a new press. A synthetic page or DevTools key event can't show which, because that
-// flag is what it would choose itself. So this check uses Windows' own input.
+// which the message field ignores (#103), and this checks that on Windows that holds for the first
+// keydown that reaches the window too. A synthetic page or DevTools key event can't show it, because
+// that flag is what it would choose itself. So this check uses Windows' own input.
 //
 // A helper PowerShell of the test's own shows a window, clicks it with SendInput so it comes forward
 // as a person's click brings an app forward, and presses Enter there with SendInput, without letting
