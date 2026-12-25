@@ -919,6 +919,15 @@ The host side of "Another computer" (`docs/design/setup.md` sections 5, 8 and 19
   - A LOOK where one profile's status can't be read and the other reports a healthy service is "can't tell", as the closing review asked; whether to offer the readable one while saying the other couldn't be read is for the setup screens, which show the person the choice.
   - Preparing a route again for another endpoint retires the old preparation before both new files are written, so a failed write leaves the route unprepared; it says so, and nothing connects on a half-written configuration. Staging both files first can follow.
 
+## The way to another computer from Windows
+
+On a Mac and on Linux the app reaches an engine over SSH through a forward that ends at a Unix socket in a closed folder. Windows' `ssh` can't make one, and a local TCP port is open to every account on the PC, which could take it or connect to it and use the pairing code first. So on Windows nothing listens. Each connection to the engine is an `ssh -W` of its own, over pipes that only the app holds.
+
+- **It costs a sign-in for each connection.** With Tailscale SSH set to check, that can be a page to approve each time. A held connection shared by all would avoid it, but needs a program of ours on the other computer or an `ssh` that shares connections, which Windows' doesn't.
+- **The code comes last.** A sign-in may wait ten minutes for a check, and a code lasts five. So the app has a code made only when it needs one, and doesn't send one near its end.
+- **Its end is counted on this computer.** The two clocks may differ, so the five minutes count from when the code came, less a margin.
+- **A lost connection goes back over SSH.** No forward is held that a new dial could use, so the app reconnects as it does after a forward drops, also while the engine restarts for an update.
+
 ## Paired computers in Windows secure storage
 
 A person's own Windows launch seals the computers paired by code, the machines reached over SSH and each one's saved view with Electron's safeStorage, as macOS does (`usesSecureStorage` in [`secret-box.ts`](../apps/desktop/src/main/secret-box.ts)). A development build and every automated or sandboxed launch keep them only while the app runs. The gateway's own credentials and full access are separate.
