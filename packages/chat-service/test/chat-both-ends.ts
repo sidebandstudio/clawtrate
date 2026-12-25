@@ -818,13 +818,11 @@ export function talks(way: Way): void {
           const { ends, person, sees } = await begins();
           ends.answer = () => ASKS;
           await ends.link(person, "own");
-          if (what === "Start") {
-            ends.engine.clock.advance(11 * MINUTE);
-            await ends.engine.waiting();
-            await soon(() => expect(ends.engine.links()?.reachable).toBe(true));
-          }
+          const late = what === "Start" ? 11 * MINUTE : 0;
+          await ends.passes(late);
+          await soon(() => expect(ends.engine.links()?.reachable).toBe(true));
           ends.sticks("out");
-          await person.types("Is the light on?");
+          await person.types("Is the light on?", "own", { late });
           await soon(async () =>
             what === "Start"
               ? expect(await ends.engine.waiting()).toMatchObject([{ stands: "start" }])
@@ -1023,7 +1021,7 @@ export function talks(way: Way): void {
       const asks = async (
         where: "own" | "channel",
         said: Said,
-        { ahead = 0, text = "Is the light on?" } = {},
+        { ahead = 0, late = 0, text = "Is the light on?" } = {},
       ) => {
         const begun = await begins();
         const { ends, looks, person, sees } = begun;
@@ -1033,22 +1031,20 @@ export function talks(way: Way): void {
           await ends.engine.call("use", { linkId, on: true });
           await soon(() => expect(ends.engine.links()?.links[0]?.use).toBe("on"));
         }
-        if (ahead > 0) {
-          ends.engine.clock.advance(ahead);
-          await ends.engine.waiting();
-          await soon(() => expect(ends.engine.links()?.reachable).toBe(true));
-        }
+        await ends.passes(late);
+        ends.engine.clock.advance(ahead);
+        await ends.engine.waiting();
+        await soon(() => expect(ends.engine.links()?.reachable).toBe(true));
         const before = person.sees(where);
         const arrives = ends.sticks("out");
-        const thread = await person.types(text, where);
-        if (text !== "new chat" && ahead < 10 * MINUTE)
-          await soon(() => expect(ends.given).toHaveLength(1));
+        const thread = await person.types(text, where, { late });
+        if (text !== "new chat" && late === 0) await soon(() => expect(ends.given).toHaveLength(1));
         const lines = [...before, wont[where]];
         /** It waited for its computer for two minutes. */
         const reads = async () => {
           await ends.waits(1);
-          // With its clock ahead already, the engine keeps its connection.
-          await (ahead > 0 ? ends.alone : ends.passes)(2 * MINUTE + CHAT_GOT_MS);
+          // Time that passes for the service alone leaves the engine its connection.
+          await (ahead + late > 0 ? ends.alone : ends.passes)(2 * MINUTE + CHAT_GOT_MS);
           await sees(lines, where);
           await ends.world.host.settled();
         };
@@ -1158,7 +1154,7 @@ export function talks(way: Way): void {
 
       it("#5338: reads no answer to a late one they started in Clawtrate, where it goes on", async () => {
         const { arrives, ends, only, reads, release } = await asks("own", ANSWER, {
-          ahead: 11 * MINUTE,
+          late: 11 * MINUTE,
         });
         const seq = await soon(async () => {
           const [one] = await ends.engine.waiting();

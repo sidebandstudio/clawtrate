@@ -840,7 +840,7 @@ export class Chat {
       .prepare(
         `SELECT count(*) AS persons, count(*) FILTER (WHERE l.id = ?) AS links
          FROM chat_events e JOIN chat_links l ON l.id = e.link_id
-         WHERE e.state <> 'settled' AND l.person_id = ?`,
+         WHERE ${OPEN} AND l.person_id = ?`,
       )
       .get(link.id, link.personId)!;
     if (
