@@ -193,6 +193,7 @@ import {
   ENGINE_LINKED,
   ENGINE_LINKER,
   ENGINE_LINK_UPDATE,
+  ENGINE_LIMITED,
   ENGINE_NOTER,
   ENGINE_PONDERER,
   ENGINE_READER,
@@ -11117,6 +11118,58 @@ describe("the iOS app", () => {
         tap({ id: "turn-error-line" }),
         waitFor({ id: "turn-error" }, 10_000),
       ]);
+    },
+  );
+
+  it(
+    "#5258: on the engine: on iPhone, a run its subscription's usage limit stopped says which one is used up and until when, and Move puts the bot on another of its agent's",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Rampion"]));
+      // Rampion runs on a subscription of this check's own, where its agent stops at the limit.
+      const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-allotment-"));
+      onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+      const {
+        made: [allotment],
+      } = await engineSubscription(url, credential, "Allotment", home);
+      onTestFinished(
+        async () => void (await engineRemoveSubscription(url, credential, allotment!)),
+      );
+      const [rampion] = await engineBots(url, credential, ["Rampion"], ENGINE_LIMITED);
+      await engineCommand(url, credential, "bot.update", {
+        botId: rampion,
+        subscription: allotment,
+      });
+      const key = await engineTask(url, credential, rampion!, "Plan the beds", "Limit check");
+      launch({ fresh: true, engine: true });
+      await steps("engine-used-up-card", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${rampion}` }),
+        ...openBotTasks(rampion!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        scrollTo({ id: "turn-error-move" }, "DOWN", 120_000),
+        still,
+        see({ id: "turn-error-title", text: "Your ChatGPT plan.+Allotment is used up until .+" }),
+        notSee({ id: "turn-error-reason" }),
+        notSee({ id: "turn-error-reset" }),
+        notSee({ id: "turn-error-retry" }),
+        see({ id: "turn-error-move", text: "Move to your ChatGPT plan.*" }),
+      ]);
+      await shootPostures("engine-used-up");
+      await steps("engine-used-up-move", [
+        tap({ id: "turn-error-move" }),
+        waitFor(
+          { id: "turn-error-title", text: "Rampion now runs on your ChatGPT plan.*" },
+          30_000,
+        ),
+        see({ id: "turn-error-retry" }),
+        notSee({ id: "turn-error-move" }),
+      ]);
+      await shoot("engine-used-up-moved");
     },
   );
 
