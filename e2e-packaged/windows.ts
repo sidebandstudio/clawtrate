@@ -354,10 +354,14 @@ public static class Desk {
     }, IntPtr.Zero);
     return found;
   }
+  // The pointer over x, y, with nothing pressed.
+  public static void Point(int x, int y) {
+    if (!SetCursorPos(x, y)) throw new System.ComponentModel.Win32Exception();
+  }
   // A press of the mouse at x, y on the screen, as a person's: the button down and let go there,
   // through SendInput (link-held-key.spec.ts sends a person's click the same way).
   public static void Press(int x, int y, bool right) {
-    if (!SetCursorPos(x, y)) throw new System.ComponentModel.Win32Exception();
+    Point(x, y);
     System.Threading.Thread.Sleep(150);
     INPUT[] two = new INPUT[2];
     two[0].type = 0;
@@ -463,7 +467,7 @@ export type TrayMenu = {
   items: string[];
   /** Whether Exit was there and pressed. */
   pressed: boolean;
-  /** The open menu alone, as a PNG. */
+  /** The open menu alone, as a PNG; where the icon is, when the script failed. */
   png: Buffer;
 };
 
@@ -480,12 +484,12 @@ export function exitFromTray(pid: number): TrayMenu {
   try {
     return trayMenuFrom(powershell(script, env, 150_000));
   } catch (error) {
-    const { said } = trayMenuFrom(String((error as { stdout?: unknown }).stdout ?? ""));
+    const { stdout, status, signal } = error as Record<string, unknown>;
+    const { said, png } = trayMenuFrom(String(stdout ?? ""));
+    if (png.length > 0) console.log(pictureLines("#5498 where the icon is", png).join("\n"));
     throw new Error(
-      `the icon's menu could not be used:\n${said.join("\n") || "nothing was said"}`,
-      {
-        cause: error,
-      },
+      `the icon's menu could not be used:\n${said.join("\n") || "nothing was said"}\nPowerShell ended with ${signal ?? status}`,
+      { cause: error },
     );
   }
 }
@@ -500,7 +504,22 @@ $under = [Windows.Automation.TreeScope]::Descendants
 [void]$desk::SetProcessDPIAware()
 $id = ${Number(pid)}
 function Note($line) { [Console]::Out.WriteLine($line) }
-trap { Note "failed $($_.Exception.Message)"; break }
+# A picture of a part of the screen, for the log.
+function Picture($r) {
+  $picture = New-Object Drawing.Bitmap ($r[2] - $r[0]), ($r[3] - $r[1])
+  $drawing = [Drawing.Graphics]::FromImage($picture)
+  $drawing.CopyFromScreen($r[0], $r[1], 0, 0, $picture.Size)
+  $bytes = New-Object IO.MemoryStream
+  $picture.Save($bytes, [Drawing.Imaging.ImageFormat]::Png)
+  Note "png $([Convert]::ToBase64String($bytes.ToArray()))"
+}
+$bar = [IntPtr]::Zero
+trap {
+  Note "failed $($_.Exception.Message)"
+  # The corner with the hidden icons and what opens over them, as a person would see it.
+  try { $r = $desk::RectOf($bar); Picture @([Math]::Max($r[0], $r[2] - 480), ($r[3] - 300), $r[2], $r[3]) } catch { Note "no picture: $($_.Exception.Message)" }
+  break
+}
 $bar = $desk::Taskbar()
 if ($bar -eq [IntPtr]::Zero) { throw 'there is no taskbar' }
 $shell = $desk::Owner($bar)
@@ -508,8 +527,16 @@ Note "app $id, taskbar $shell"
 # A window's process and kind, never its title.
 function Whose($window) {
   $owner = $desk::Owner($window)
-  "$((Get-Process -Id $owner -ErrorAction SilentlyContinue).ProcessName) $owner $($desk::ClassOf($window))"
+  "$((Get-Process -Id $owner -ErrorAction SilentlyContinue).ProcessName) $owner $($desk::ClassOf($window)) at $($desk::RectOf($window) -join ',')"
 }
+# An element's name; empty for one that went meanwhile.
+function NameOf($part) { try { $part.Current.Name } catch { '' } }
+# A name with what isn't a letter around it dropped: Windows Server 2025 names the hidden icon
+# " Clawtrate", with a character in front that needn't be a space.
+function Plain($name) { $name -replace '^\\P{L}+|\\P{L}+$', '' }
+function IsClawtrate($part) { (Plain (NameOf $part)) -like 'Clawtrate*' }
+# A name for the log, where a first character that isn't a letter, and any the log can't show, is its code.
+function Coded($name) { [regex]::Replace($name, '^\\P{L}|[^\\x20-\\x7E]', { param($found) '<U+{0:X4}>' -f [int][char]$found.Value }) }
 # Windows' result and the place it gave: S_OK for an icon it shows, S_FALSE for one behind the hidden
 # icons, an error for one it doesn't have.
 function Say($at) {
@@ -543,7 +570,7 @@ function OnIcon($at) {
     # The icon's picture can be a nameless part of what has its name.
     $part = $ae::FromPoint((New-Object Windows.Point $x, $y))
     for ($up = 0; $up -lt 4 -and $null -ne $part; $up++) {
-      if ($part.Current.Name -like 'Clawtrate*') { return $true }
+      if (IsClawtrate $part) { return $true }
       $part = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($part)
     }
   } catch {}
@@ -554,13 +581,14 @@ function Place {
   $script:at = $desk::Icon($id)
   if (OnIcon $script:at) { Say $script:at } else { '' }
 }
-# The middles of the hidden icons named Clawtrate, each once though its parts have its name too.
+# The middles of the hidden icons named Clawtrate, each once though its parts have its name too, and
+# last the ones Windows says are another process's.
 function Named {
   $flyout = Flyout
   if ($null -eq $flyout) { return '' }
   $boxes = @()
   foreach ($part in $ae::FromHandle($flyout).FindAll($under, [Windows.Automation.Condition]::TrueCondition)) {
-    if ($part.Current.Name -notlike 'Clawtrate*') { continue }
+    if (-not (IsClawtrate $part)) { continue }
     $box = $part.Current.BoundingRectangle
     if ($box.Width -le 0 -or $box.Height -le 0) { continue }
     $x = [int]($box.X + $box.Width / 2); $y = [int]($box.Y + $box.Height / 2)
@@ -568,7 +596,9 @@ function Named {
       $boxes += , @($box.X, $box.Y, ($box.X + $box.Width), ($box.Y + $box.Height), "$x,$y")
     }
   }
-  ($boxes | ForEach-Object { $_[4] }) -join ' '
+  $spots = @($boxes | ForEach-Object { $_[4] })
+  $others = @($spots | Where-Object { $x, $y = [int[]]($_ -split ','); $desk::AnothersIconAt($id, $x, $y) })
+  (@($spots | Where-Object { $others -notcontains $_ }) + $others) -join ' '
 }
 # What a read gives twice in a row, so nothing still sliding is pressed; empty when it never does.
 function Settled($read, $tries) {
@@ -583,12 +613,22 @@ function Settled($read, $tries) {
 }
 # The names in a window, for the log.
 function Names($window) {
-  @($ae::FromHandle($window).FindAll($under, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -First 30) -join '|'
+  @($ae::FromHandle($window).FindAll($under, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { NameOf $_ } | Where-Object { $_ } | Select-Object -First 30 | ForEach-Object { Coded $_ }) -join '|'
+}
+# What is under the middle of the place Windows gave: its window, then the names there, inside out.
+function Under($at) {
+  $x = [int](($at[1] + $at[3]) / 2); $y = [int](($at[2] + $at[4]) / 2)
+  $names = @()
+  try {
+    $part = $ae::FromPoint((New-Object Windows.Point $x, $y))
+    for ($up = 0; $up -lt 4 -and $null -ne $part; $up++) { $names += Coded (NameOf $part); $part = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($part) }
+  } catch {}
+  "under it $(Whose ($desk::RootAt($x, $y))), named $($names -join '|')"
 }
 # Ends the script, with what is on the taskbar and which windows of its process are on the screen.
 function Lost($why) {
   Note "taskbar holds $(Names $bar)"
-  foreach ($window in $desk::OnScreen()) { if ($desk::Owner($window) -eq $shell) { Note "on the screen $(Whose $window) at $($desk::RectOf($window) -join ',')" } }
+  foreach ($window in $desk::OnScreen()) { if ($desk::Owner($window) -eq $shell) { Note "on the screen $(Whose $window)" } }
   throw $why
 }
 function ShowHidden {
@@ -604,26 +644,44 @@ function ShowHidden {
   Note "chevron $($button.Current.Name) at $x,$y"
   if (-not (InTray $x $y)) { throw "over Show hidden icons is $(Whose ($desk::RootAt($x, $y)))" }
   $script:before = @($desk::OnScreen())
-  $desk::Press($x, $y, $false)
-  for ($i = 0; $i -lt 20 -and $null -eq (Flyout); $i++) { Start-Sleep -Milliseconds 250 }
+  # Twice at most: a menu still open can take the first press, only to close.
+  for ($press = 0; $press -lt 2 -and $null -eq (Flyout) -and (InTray $x $y); $press++) {
+    $desk::Press($x, $y, $false)
+    for ($i = 0; $i -lt 16 -and $null -eq (Flyout); $i++) { Start-Sleep -Milliseconds 250 }
+  }
   $flyout = Flyout
   if ($null -eq $flyout) { Lost 'the hidden icons did not open' }
-  Note "flyout $(Whose $flyout) at $($desk::RectOf($flyout) -join ','), holds $(Names $flyout)"
+  Note "flyout $(Whose $flyout), holds $(Names $flyout)"
 }
-# Right-presses at x, y and gives the menu it opened, only when that is the app's own.
+# A window's menu items that have a place on the screen.
+function Items($window) {
+  try {
+    foreach ($part in $ae::FromHandle($window).FindAll($under, (New-Object Windows.Automation.PropertyCondition($ae::ControlTypeProperty, [Windows.Automation.ControlType]::MenuItem)))) {
+      if ($part.Current.BoundingRectangle.Width -gt 0) { $part }
+    }
+  } catch {}
+}
+# Right-presses at x, y and gives the menu it opened, only when that is the app's own. The app can
+# have more than one window there, as a menu's shadow is one, and Electron opens its menu anew when
+# Windows tells it of the press twice. So the menu is the one with items, once it is there two reads
+# in a row.
 function MenuFrom($x, $y) {
   Note "right-press at $x,$y"
   $was = @($desk::OnScreen())
   $desk::Press($x, $y, $true)
-  $new = @()
-  for ($i = 0; $i -lt 20; $i++) {
+  $new = @(); $own = @(); $last = $null
+  for ($i = 0; $i -lt 24; $i++) {
     Start-Sleep -Milliseconds 250
     $new = @($desk::OnScreen() | Where-Object { $was -notcontains $_ })
-    $own = $new | Where-Object { $desk::Owner($_) -eq $id } | Select-Object -First 1
-    if ($null -ne $own) { Note "opened $(Whose $own)"; return $own }
+    $own = @($new | Where-Object { $desk::Owner($_) -eq $id })
+    $now = $own | Where-Object { @(Items $_).Count -gt 0 } | Select-Object -First 1
+    if ($null -ne $now -and $now -eq $last) { Note "opened $(Whose $now), holds $(Names $now)"; return $now }
+    $last = $now
   }
   if ($new.Count -eq 0) { Note 'opened nothing' }
-  foreach ($window in $new) { Note "opened another's $(Whose $window)" }
+  foreach ($window in $new) {
+    if ($own -contains $window) { Note "opened $(Whose $window), with no menu items, holds $(Names $window)" } else { Note "opened another's $(Whose $window)" }
+  }
 }
 $menu = $null
 $placed = Settled \${function:Place} 4
@@ -632,7 +690,7 @@ if ($null -eq $at) { throw 'the app has no icon' }
 if (-not $placed) {
   ShowHidden
   $placed = Settled \${function:Place} 20
-  Note "shown $(Say $at)"
+  Note "shown $(Say $at), $(Under $at)"
 }
 if ($placed) { $menu = MenuFrom ([int](($at[1] + $at[3]) / 2)) ([int](($at[2] + $at[4]) / 2)) }
 for ($n = 0; $n -lt 4 -and $null -eq $menu; $n++) {
@@ -647,24 +705,19 @@ for ($n = 0; $n -lt 4 -and $null -eq $menu; $n++) {
   if (InTray $x $y) { $menu = MenuFrom $x $y } else { Note "over $x,$y is $(Whose ($desk::RootAt($x, $y)))" }
 }
 if ($null -eq $menu) { throw 'no menu of the app itself opened' }
-# A menu that has just opened may not say its items yet, so it is asked again while it has none.
-$items = @()
-for ($i = 0; $i -lt 10 -and $items.Count -eq 0; $i++) {
-  Start-Sleep -Milliseconds 500
-  $items = @($ae::FromHandle($menu).FindAll($under, (New-Object Windows.Automation.PropertyCondition($ae::ControlTypeProperty, [Windows.Automation.ControlType]::MenuItem))))
-}
-Note "items $(($items | ForEach-Object { $_.Current.Name }) -join '|')"
-$exit = $items | Where-Object { $_.Current.Name -eq 'Exit' } | Select-Object -First 1
-if ($exit) { $box = $exit.Current.BoundingRectangle }
-$r = $desk::RectOf($menu)
-$picture = New-Object Drawing.Bitmap ($r[2] - $r[0]), ($r[3] - $r[1])
-$drawing = [Drawing.Graphics]::FromImage($picture)
-$drawing.CopyFromScreen($r[0], $r[1], 0, 0, $picture.Size)
-$bytes = New-Object IO.MemoryStream
-$picture.Save($bytes, [Drawing.Imaging.ImageFormat]::Png)
-Note "png $([Convert]::ToBase64String($bytes.ToArray()))"
+$items = @(Items $menu)
+Note "items $(($items | ForEach-Object { Plain (NameOf $_) }) -join '|')"
+$exit = $items | Where-Object { (Plain (NameOf $_)) -eq 'Exit' } | Select-Object -First 1
 if ($exit) {
+  $box = $exit.Current.BoundingRectangle
   $x = [int]($box.X + $box.Width / 2); $y = [int]($box.Y + $box.Height / 2)
+  Note "exit at $x,$y"
+  # The icon's own tooltip can lie over the menu, and goes once the pointer has left the icon.
+  $desk::Point($x, $y)
+  for ($i = 0; $i -lt 16 -and $desk::RootAt($x, $y) -ne $menu; $i++) { Start-Sleep -Milliseconds 250 }
+}
+Picture ($desk::RectOf($menu))
+if ($exit) {
   $root = $desk::RootAt($x, $y)
   if ($root -ne $menu) { throw "over Exit at $x,$y is $(Whose $root)" }
   $desk::Press($x, $y, $false)

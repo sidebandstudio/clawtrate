@@ -13,7 +13,8 @@ const shell = vi.hoisted(() => ({
 vi.mock("node:child_process", () => ({
   execFileSync: (file: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {
     shell.calls.push({ args: [file, ...args], env: options.env });
-    if (shell.failed) throw Object.assign(new Error("it exited with 1"), { stdout: shell.failed });
+    if (shell.failed)
+      throw Object.assign(new Error("the whole script"), { status: 1, stdout: shell.failed });
     return shell.answer;
   },
 }));
@@ -78,8 +79,8 @@ it("#5498: Exit is pressed by the script that opened the icon's menu, after its 
   });
   expect(shell.calls).toHaveLength(1);
   const script = shell.calls[0]!.args.at(-1)!;
-  const picture = script.indexOf('"png $(');
-  expect(script.indexOf("CopyFromScreen")).toBeLessThan(picture);
+  const picture = script.indexOf("Picture ($desk::RectOf($menu))");
+  expect(picture).toBeGreaterThan(0);
   // Exit is pressed only where the app's own menu is under it.
   const own = script.indexOf("if ($root -ne $menu) { throw", picture);
   expect(own).toBeGreaterThan(picture);
@@ -94,11 +95,34 @@ it("#5498: Exit is pressed by the script that opened the icon's menu, after its 
   });
 });
 
-it("#5498: a script that fails says every line it had come to, but not the picture", () => {
+it("#5498: an icon and a menu item are known by their letters, whatever Windows puts in front of the name", () => {
+  shell.answer = "";
+  exitFromTray(4242);
+  const script = shell.calls[0]!.args.at(-1)!;
+  const [, around] = /function Plain\(\$name\) \{ \$name -replace '([^']+)', '' \}/.exec(script)!;
+  const plain = (name: string) => name.replace(new RegExp(around!, "gu"), "");
+  // As Windows Server 2025 named it, in the log of the first run there: the character may be any.
+  for (const name of [" Clawtrate", "\u00a0Clawtrate", "\u200bClawtrate", "Clawtrate"])
+    expect(plain(name), JSON.stringify(name)).toBe("Clawtrate");
+  expect(plain("\u200eOpen Clawtrate")).toBe("Open Clawtrate");
+  // The one place the name is compared, which the place Windows gives and the search by name both use.
+  expect(script.split("-like 'Clawtrate*'")).toHaveLength(2);
+  expect(script).not.toContain("-notlike 'Clawtrate*'");
+  expect(script.split("(IsClawtrate $part)")).toHaveLength(3);
+});
+
+it("#5498: a script that fails says every line it had come to, and logs its picture apart", () => {
   shell.failed = "icon S_FALSE 0,0,0,0\r\npng AAAA\r\nfailed the hidden icons did not open\r\n";
-  expect(() => exitFromTray(4242)).toThrow(
-    "the icon's menu could not be used:\nicon S_FALSE 0,0,0,0\nfailed the hidden icons did not open",
-  );
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    expect(() => exitFromTray(4242)).toThrow(
+      "the icon's menu could not be used:\nicon S_FALSE 0,0,0,0\nfailed the hidden icons did not open\nPowerShell ended with 1",
+    );
+    // The picture of where the icon is goes to the log, apart from the lines.
+    expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("AAAA"));
+  } finally {
+    log.mockRestore();
+  }
 });
 
 it("#5498: the menu's picture comes out of the job's log whole, in short lines between two markers", () => {
