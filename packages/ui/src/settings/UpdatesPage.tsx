@@ -175,7 +175,7 @@ export function UpdatesPage({
   const { stage } = useWait(connection);
   // The version of the engine this window is connected to now, never one of an earlier session.
   const version =
-    engineResult ?? (connection.status === "connected" ? connection.serverVersion : undefined);
+    engineResult?.to ?? (connection.status === "connected" ? connection.serverVersion : undefined);
   const machines = machinesOf(connection, [], platform, state.botHomes);
   const living = machines.find((each) => each.current)!;
   const shown = engineState(state, !!reading.engine, stage === "unreached");
