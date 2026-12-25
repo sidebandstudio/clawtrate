@@ -6782,6 +6782,14 @@ describe("the iOS app", () => {
         { role: "person", draft: false, reactions: [] },
         { role: "bot", draft: true, reactions: [DRAFT_DISCARD_EMOJI] },
       ]);
+      // Opened again, the chat shows the draft as the engine keeps it: discarded.
+      await steps("engine-draft-reopen", [
+        navBack(),
+        waitFor({ id: `bot-tasks-${quill}` }),
+        tap({ id: `task-${key}` }),
+        waitFor(folded, 120_000),
+        notSee({ id: "draft-card" }),
+      ]);
       // On CI a tap here once left the folded line closed (#2237): tap again only while the card
       // hasn't opened, since a tap on the opened card's heading folds it again.
       const openFolded = tapUntilShown(folded, { id: "draft-card" }, "Open the discarded draft");
@@ -6799,6 +6807,12 @@ describe("the iOS app", () => {
         "the reaction gone from the engine",
         async () => (await emoji()).length === 0 || null,
       );
+      setPasteboard("engine-draft-copy-restored", "Before copying the restored draft");
+      await steps("engine-draft-copy-restored", [
+        scrollTo(copy, "DOWN", TRANSCRIPT_SCROLL_MS),
+        tap(copy),
+      ]);
+      expect(pasteboard()).toBe(body);
 
       await steps("engine-draft-user-stays-text", [
         navBack(),
