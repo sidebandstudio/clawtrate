@@ -49,7 +49,8 @@ type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
  * record (`lastSignIn`).
  */
 interface Done {
-  install?: "pending" | Failure | undefined;
+  /** `no-answer`: the press was not answered, as when the engine started again meanwhile. */
+  install?: "pending" | "no-answer" | Failure | undefined;
   /** The engine showed this install's installer running while it was pending. */
   installerRan?: true | undefined;
   signIn?: "pending" | "started" | "running" | "failed" | "no-key-store" | undefined;
@@ -864,12 +865,27 @@ export function foldedAgents(
 /** A Set up the page pressed, as `Done` keeps it. */
 type SetUpPress = Pick<Done, "installerRan" | "command"> & { install?: string | undefined };
 
-/** A pending press, once the engine's row shows its installer running, keeps that it ran. */
+/**
+ * A press as the engine's row has it since: a pending one, once its installer runs, keeps that it
+ * ran. One that found another install running, or was never answered, says no more once the row
+ * shows that install: the row then has the last word on how it ends.
+ */
 export function followSetUp<T extends SetUpPress>(row: EngineAgent, press: T): T {
-  return press.install === "pending" && row.installing && !press.installerRan
+  if (!row.installing) return press;
+  if (press.install === "busy" || press.install === "no-answer")
+    return { ...press, install: undefined };
+  return press.install === "pending" && !press.installerRan
     ? { ...press, installerRan: true }
     : press;
 }
+
+/** How a press of Set up, or an install before it, came to nothing; undefined when none did. */
+export const installEnd = (row: EngineAgent, install: Done["install"]): Failure | undefined => {
+  const noted = row.installUnfinished ? "unfinished" : undefined;
+  if (install === "no-answer") return noted ?? "cannot-start";
+  // What this page's own press came to says more than the engine's note of an earlier one.
+  return install === "pending" ? undefined : (install ?? noted);
+};
 
 /**
  * What a Set up under way shows, from the engine's record: the install words, with the installer's
@@ -1002,8 +1018,8 @@ export function FirstRun({
     else if (was === "running" && !each.signingIn && each.lastSignInId === undefined)
       mark(each.agent, { signIn: undefined });
     const press = done[each.agent];
-    if (press !== undefined && followSetUp(each, press) !== press)
-      mark(each.agent, { installerRan: true });
+    const followed = press && followSetUp(each, press);
+    if (followed !== undefined && followed !== press) mark(each.agent, followed);
   }
   // An open row that is Ready closes; after Set up both, the next one opens at its step.
   if (open !== null && find(open)?.state === "ready") {
@@ -1025,7 +1041,7 @@ export function FirstRun({
           install: end.result === "failed" ? end.reason : undefined,
           installerRan: undefined,
         }),
-      () => mark(agent, { install: "cannot-start", installerRan: undefined }),
+      () => mark(agent, { install: "no-answer", installerRan: undefined }),
     );
   };
   /** Its sign-in goes by code: on another computer, where this one can't reach it, or always. */
@@ -1179,8 +1195,7 @@ export function FirstRun({
       const underWay = setUpUnderWay(row, mine);
       const installing = underWay !== null;
       const byHand = !row.canInstall || mine.install === "not-supported";
-      // What this page's own press came to says more than the engine's note of an earlier one.
-      const how = mine.install ?? (row.installUnfinished ? "unfinished" : undefined);
+      const how = installEnd(row, mine.install);
       /** The maker's command, behind Other ways, with `more` under it. */
       const byCommand = (more?: ReactNode) =>
         row.installCommand && (
