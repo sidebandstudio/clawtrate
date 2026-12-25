@@ -1221,7 +1221,12 @@ export class ClaudeSession implements AgentSession {
     this.#answering = null;
     if (!turn) return;
     // The result of a message of an ended turn, such as a steer that ran after a stop.
-    if (stamp.length > 0 ? answering !== turn : answering === "ended") return;
+    if (stamp.length > 0 ? answering !== turn : answering === "ended") {
+      if (stamp.length === 0 && this.#taskNotices > 0 && isEmptyZeroTurnSuccess(result)) {
+        this.#taskNotices -= 1;
+      }
+      return;
+    }
     this.#used(turn, result);
     if (turn.stopping) {
       // First what ends with the turn: past the wait, one of those still counted would end the program.

@@ -107,7 +107,7 @@ async function open(
     resumeSessionId?: string | undefined;
   } = {},
 ) {
-  const { resumeSessionId = SESSION, ...rest } = more;
+  const { resumeSessionId, ...rest } = { resumeSessionId: SESSION, ...more };
   const session = await p.adapter.openSession({
     cwd: "/tmp",
     instructions: "",
@@ -444,6 +444,7 @@ describe("resumed Claude Code sessions with unfinished background tasks (#5817)"
     // 1. Older client omitting all IDs, genuine empty completion after a model turn (num_turns: 1).
     const p1 = program();
     const r1 = await open(p1, { resumeSessionId: undefined });
+    expect(p1.query().options.resume).toBeUndefined();
     await r1.session.startTurn({ turnId: "t1", text: "Do nothing", files: [] });
     await flush();
     p1.query().say(initFrame());
@@ -457,6 +458,7 @@ describe("resumed Claude Code sessions with unfinished background tasks (#5817)"
     // 2. Older client omitting all IDs, genuine empty zero-turn completion with no task notice.
     const p2 = program();
     const r2 = await open(p2, { resumeSessionId: undefined });
+    expect(p2.query().options.resume).toBeUndefined();
     await r2.session.startTurn({ turnId: "t1", text: "Empty", files: [] });
     await flush();
     p2.query().say(initFrame());
