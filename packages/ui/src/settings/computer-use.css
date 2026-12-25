@@ -155,7 +155,7 @@
   background: #ffffff30;
 }
 
-.cu-mac-pointer {
+.cu-mac > .cu-mac-pointer {
   position: absolute;
   right: 10%;
   bottom: 17%;
