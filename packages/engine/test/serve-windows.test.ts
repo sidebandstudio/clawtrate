@@ -22,7 +22,7 @@ import { ScriptedAgent, type AgentAdapter } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { AgentSetUp } from "../src/agents/setup.ts";
-import { CONTROL_SOCKET } from "../src/control.ts";
+import { CONTROL_DEADLINE_MS, CONTROL_SOCKET, CONTROL_WAIT_MS } from "../src/control.ts";
 import {
   CONTROL_FILE,
   CONTROL_FILE_NEW,
@@ -292,6 +292,8 @@ describe("serve on Windows", () => {
       // One that says nothing at all.
       silent: createTcpServer(() => {}),
     };
+    // Setup: the bound below is shorter than a status request's own wait, which pair asks first.
+    expect(CONTROL_WAIT_MS.status).toBeGreaterThanOrEqual(CONTROL_DEADLINE_MS + 3000);
     for (const [name, taker] of Object.entries(takers)) {
       taker.on("connection", (socket: Socket) =>
         socket.on("data", (chunk: Buffer) => heard.push(chunk)),
@@ -305,9 +307,13 @@ describe("serve on Windows", () => {
       expect(said, name).toBe(
         `refused: No engine is running in ${home}; start one with: clawtrate-engine serve --home ${home}`,
       );
+      const asked = Date.now();
       expect(await command(runPair, personHome, ["--home", home, "--host", HOST], check)).toMatch(
         /^refused: No engine is running in /,
       );
+      // One that never answers is given up on at the handshake's deadline, before the request's
+      // own wait (twice as long for a status) is over.
+      expect(Date.now() - asked, name).toBeLessThan(CONTROL_DEADLINE_MS + 3000);
     }
     // Nothing any of them heard holds a request, the key or anything readable as JSON.
     const all = Buffer.concat(heard);
