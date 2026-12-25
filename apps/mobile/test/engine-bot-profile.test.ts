@@ -17,6 +17,7 @@ import {
 import { act, createElement, Fragment, useState, useSyncExternalStore } from "react";
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
 import { mount, waitForScreen as waitFor } from "./fixtures/render.ts";
+import { sleep } from "./fixtures/waits.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { engine, peer, SECRET, until } from "../../../packages/engine-client/test/engine.ts";
@@ -309,6 +310,56 @@ describe("a bot's profile on the engine", () => {
     await pressButton(view, "bot-job-save");
     await waitFor(() => ids(view).includes("bot-job-change"));
     expect((await session.apply({ type: "readBotJob", botId })).job).toBe(draft);
+  });
+
+  it("#1522: pull to refresh on a bot's profile reads its job again", async () => {
+    const chosen = await pip();
+    const { botId, session, stamp } = chosen;
+    const view = await profile(chosen);
+    const job = () =>
+      view.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "bot-job-value",
+      )[0]?.props.children;
+    await waitFor(() => job() === JOB);
+    // Changed behind the page, which follows only a change the bot makes from its chat.
+    const changed = "Tends the orchard.";
+    await act(() => session.apply({ type: "setBotJob", botId, stamp, job: changed }));
+    const refreshable = () =>
+      modifierOf(
+        view.root.find(
+          (node) => node.type === ("Form" as never) && !!modifierOf(node.props, "refreshable"),
+        ).props,
+        "refreshable",
+      ) as () => Promise<void>;
+    // A pull does nothing while the page's first reads are still out.
+    for (let left = 40; job() !== changed; left -= 1) {
+      if (left === 0) throw new Error("A pull to refresh didn't read the job again.");
+      await act(async () => refreshable()());
+      await act(() => sleep(25));
+    }
+  });
+
+  it("#1522: saving a bot's job on its profile reads its personality again", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    await waitFor(
+      () => ids(view).includes("bot-job-change") && ids(view).includes("profile-SOUL.md"),
+    );
+    await pressButton(view, "bot-job-change");
+    const saved = "Tends the orchard.";
+    await act(async () =>
+      view.root.findByProps({ testID: "bot-job-field" }).props.onChangeText(saved),
+    );
+    await pressButton(view, "bot-job-save");
+    await waitFor(
+      () => ids(view).includes("bot-job-change") && ids(view).includes("profile-SOUL.md"),
+    );
+    await pressButton(view, "profile-SOUL.md");
+    await waitFor(() => ids(view).includes("profile-document"));
+    expect(
+      view.root.findByProps({ testID: "profile-document" }).findByType("Markdown" as never).props
+        .text,
+    ).toBe(`${saved}\n`);
   });
 
   it("F-005: Ask before changes starts on and saves both choices to the bot", async () => {
