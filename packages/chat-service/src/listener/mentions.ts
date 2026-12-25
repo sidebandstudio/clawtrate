@@ -73,10 +73,10 @@ interface Card extends Posted {
   /** Its line says that there is no answer. One that is posted from Clawtrate still takes it away. */
   over?: boolean;
 }
-/** The last of a line: it goes, or says that the computer can't be reached, or that no answer comes. */
+/** The last of a line: it goes, or says why the computer didn't answer, or that no answer comes. */
 interface Last {
   remove?: true;
-  away?: true;
+  away?: true | "outdated";
 }
 /** A line that still has to have its last. */
 interface Untold extends Posted, Last {
@@ -283,11 +283,11 @@ export class Mentions {
     if (result === "waiting") return this.#newLine(link, thread, "waiting");
     const key = lineKey(linkId, thread);
     const line = this.#kept.get<Line>(key);
-    if ((result !== "away" && result !== "silent") || !line)
+    if ((result !== "away" && result !== "silent" && result !== "outdated") || !line)
       return this.#say(linkId, thread, this.#no(link, result));
     // In its place, and until it gets there: the listener may be away too.
     this.#kept.delete(key);
-    await this.#lastly(line, { away: true });
+    await this.#lastly(line, { away: result === "outdated" ? result : true });
   }
   /** In a server, "see why in Clawtrate" is only for what the engine surely answered itself. */
   #no({ audience, face, senderId }: Link, result: keyof typeof SAID): string {
@@ -478,7 +478,7 @@ export class Mentions {
     const before = this.#kept.get<Untold>(key);
     const at = { channel: thread, message };
     const link = away && this.#room.links().find((link) => link.linkId === linkId);
-    const content = link ? this.#no(link, "away") : LINES.noAnswer();
+    const content = link ? this.#no(link, away === true ? "away" : away!) : LINES.noAnswer();
     const answer = await this.#call(
       remove ? { call: "remove", ...at } : { call: "edit", ...at, content },
     );

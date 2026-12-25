@@ -1,5 +1,5 @@
 import type { ChatBegun, ChatStarted } from "@clawtrate/core";
-import { CHAT_FRAME_MAX_BYTES } from "@clawtrate/core";
+import { CHAT_FRAME_MAX_BYTES, CHAT_PROTOCOL } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CALLS_A_MINUTE, CLOSED, FRAMES_A_MINUTE, STARTS_A_DAY } from "../src/engine-room.ts";
 import { LINES, PAGES } from "../src/words.ts";
@@ -36,10 +36,14 @@ describe("an engine's socket", () => {
   });
 
   it("#4187: an engine of another version of what the two say to each other doesn't get in", async () => {
-    const refused = `closed ${CLOSED.refused}`;
-    await expect(connectEngine(world.host.port, engineKey(), { protocol: 1 })).rejects.toThrow(
-      refused,
-    );
+    const { port } = world.host;
+    for (const [protocol, code] of [
+      [CHAT_PROTOCOL - 1, CLOSED.outdated],
+      [CHAT_PROTOCOL + 1, CLOSED.refused],
+    ] as const)
+      await expect(connectEngine(port, engineKey(), { protocol })).rejects.toThrow(
+        `closed ${code}`,
+      );
   });
 
   it("#4187: a newer socket of the same engine takes over", async () => {

@@ -412,6 +412,22 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     },
   );
 
+  it("#5859: says that the engine is too old for the channel service, until that takes it again", async () => {
+    const { ada, confirm, links, me, service, start } = await linking();
+    const { finish } = await start();
+    await finish("good");
+    await confirm(DIRECT.placeId, ada);
+    expect(links()).not.toHaveProperty("outdated");
+    service.protocol += 1;
+    service.cut();
+    await until(me.client, () => links().outdated === true);
+    expect(links().reachable).toBe(false);
+    service.protocol -= 1;
+    await me.apply({ type: "retryServiceLinks", stamp: stampOf(me) });
+    await until(me.client, () => links().reachable);
+    expect(links()).not.toHaveProperty("outdated");
+  });
+
   it("#4726: Delete bot… says a link ends for the bot that has it, and not for another", async () => {
     const { ada, bea, confirm, me, start } = await linking();
     const { finish } = await start();

@@ -4,6 +4,7 @@
 import {
   CHAT_FRAME_MAX_BYTES,
   CHAT_GOT_MS,
+  CHAT_OUTDATED,
   CHAT_PRESS_MS,
   CHAT_PROTOCOL,
   CHAT_SEND_MAX_AGE_MS,
@@ -138,7 +139,15 @@ export const CLOSED = {
   replaced: 4409,
   busy: 4429,
   frame: 4400,
+  outdated: CHAT_OUTDATED,
 } as const;
+
+/**
+ * What becomes of an engine of this version, which it has signed for. A service that goes on
+ * speaking an older one takes it here.
+ */
+const takes = (protocol: number, own: number): "in" | "outdated" | "refused" =>
+  protocol === own ? "in" : protocol < own ? "outdated" : "refused";
 
 interface Link {
   installationId: string;
@@ -364,7 +373,7 @@ export class EngineRoom implements EnginePort {
     socket.state = { id: randomToken(12), nonce, signed: false, at: now };
     this.#frame(socket, {
       t: "hello",
-      protocol: CHAT_PROTOCOL,
+      protocol: this.#protocol,
       origin: this.#parts.settings.origin,
       nonce,
     });
@@ -429,21 +438,30 @@ export class EngineRoom implements EnginePort {
     // One try for each nonce, whatever comes of it.
     if (!state?.nonce) return socket.close(CLOSED.refused, "sign-in");
     socket.state = { ...state, nonce: "" };
-    const { key, signature } = frame;
+    const { key, protocol, signature } = frame;
     const known =
       frame.t === "engine" &&
-      frame.protocol === CHAT_PROTOCOL &&
+      typeof protocol === "number" &&
       typeof key === "string" &&
       typeof signature === "string" &&
       chatEngineId(key) === this.#id &&
       (await engineSigned(
         key,
         signature,
-        chatSignInText({ origin: this.#parts.settings.origin, nonce: state.nonce }),
+        chatSignInText({ origin: this.#parts.settings.origin, nonce: state.nonce }, protocol),
       ));
-    if (!known) return socket.close(CLOSED.refused, "sign-in");
+    const now = known ? takes(protocol, this.#protocol) : "refused";
+    if (now === "refused") return socket.close(CLOSED.refused, "sign-in");
+    // Left alone it would keep the room awake for the rest of its time, after each connection.
+    this.#late.get(state.id)?.();
+    this.#late.delete(state.id);
+    if (now === "outdated") {
+      this.#tooOld();
+      return socket.close(CLOSED.outdated, "outdated");
+    }
     if (this.#idled()) return socket.close(CLOSED.busy, "busy");
     const { kept } = this.#host;
+    if (this.#isOutdated()) kept.delete("outdated");
     const away = kept.get<Away>("away");
     if (away) kept.delete("away");
     const runs = away?.runs ?? [];
@@ -458,9 +476,6 @@ export class EngineRoom implements EnginePort {
     const stops = stopped.length > 0 && { stops: true as const };
     socket.state = { id: state.id, nonce: "", signed: true, at: this.#parts.now(), ...stops };
     if (runs.length > 0) this.#change(() => runs);
-    // Left alone it would keep the room awake for the rest of its time, after each connection.
-    this.#late.get(state.id)?.();
-    this.#late.delete(state.id);
     this.#tidy();
     const ended = kept.list<{ why: ChatEnded }>("ended:");
     // It may have begun them, with its word lost on the connection before.
@@ -502,6 +517,25 @@ export class EngineRoom implements EnginePort {
       else if (open?.press) open.press.again();
       else this.#pass(name);
     }
+  }
+
+  get #protocol(): number {
+    return this.#parts.protocol ?? CHAT_PROTOCOL;
+  }
+  /** The engine is there, and can't be let in before it is updated. So nothing waits for it. */
+  #tooOld(): void {
+    const { kept } = this.#host;
+    // Anyone can make an engine's key, so nothing is written for one that nobody has linked. Nor is
+    // it again each time it comes back.
+    if (!this.#isOutdated() && kept.list("link:").length > 0) kept.put("outdated", true);
+    // The one that was there before it was updated downward.
+    for (const one of this.#host.sockets())
+      if (one.state?.signed) this.#shut(one, CLOSED.replaced, "replaced");
+    this.#giveUp(this.#waiting(), "outdated");
+    for (const open of [...this.#open.values()]) open.settle(open.over ?? "silent");
+  }
+  #isOutdated(): boolean {
+    return this.#host.kept.get("outdated") !== undefined;
   }
 
   // --- What runs -------------------------------------------------------------------------------
@@ -737,12 +771,12 @@ export class EngineRoom implements EnginePort {
     );
   }
   /** Each person reads that it won't run. */
-  #giveUp(runs: Run[]): void {
+  #giveUp(runs: Run[], why: "away" | "outdated" = "away"): void {
     if (runs.length === 0) return;
     this.#keepWaiting(
       this.#waiting().filter((one) => !runs.some((run) => named(run) === named(one))),
     );
-    for (const run of runs) void this.#tell(this.#forget(run), "away");
+    for (const run of runs) void this.#tell(this.#forget(run), why);
   }
   /** Says what is due of them. False when nothing is. */
   #lookHeld(): boolean {
@@ -863,8 +897,9 @@ export class EngineRoom implements EnginePort {
     const { kind, linkId, threadId } = delivery;
     if (kind === "stop" || asksNew(delivery)) this.#endHeld(delivery);
     const result = await this.#hand(delivery);
-    if ((result === "away" || result === "silent") && this.#hold(delivery, at, result === "silent"))
-      return "held";
+    const gone = result === "away" || result === "silent";
+    const outdated = gone && this.#isOutdated();
+    if (gone && !outdated && this.#hold(delivery, at, result === "silent")) return "held";
     // It may run there all the same, so its answer has to be known from any other.
     if (UNHEARD.has(result) && result !== "away" && (begins(delivery) || settles(delivery)))
       this.#tooLate(delivery);
@@ -880,7 +915,7 @@ export class EngineRoom implements EnginePort {
     }
     // The engine alone knows all that runs there, so it hears of the Stop first once it is back. One
     // that is there and said nothing has to come back too: until then nothing of it is taken.
-    if (kind === "stop" && (result === "away" || result === "silent")) {
+    if (kind === "stop" && gone) {
       const at = this.#parts.now();
       const stopped: Stopped = { at, linkId, threadId };
       this.#host.kept.put(`stop:${linkId}:${threadId}`, stopped);
@@ -890,8 +925,9 @@ export class EngineRoom implements EnginePort {
       );
       const socket = this.#socket();
       if (socket) this.#shut(socket, CLOSED.silent, "silent");
+      return result;
     }
-    return result;
+    return outdated ? "outdated" : result;
   }
   /** Stop, or a new chat: what waits in that chat won't run. */
   #endHeld(delivery: ChatDelivery): void {
@@ -928,7 +964,7 @@ export class EngineRoom implements EnginePort {
       if (no && open.press.posts) open.press.giveUp();
       else if (same) return "running";
     }
-    if (!this.#socket() && card === undefined) return "away";
+    if (!this.#socket() && (card === undefined || this.#isOutdated())) return "away";
     if (!before && this.#open.size >= MAX_OPEN_DELIVERIES) return "full";
     // Its answer might not be posted any more. A stop and a press still go through.
     if (!before && "text" in delivery && this.#today().calls >= CALLS_A_DAY - CALLS_KEPT)
@@ -1069,6 +1105,7 @@ export class EngineRoom implements EnginePort {
     const { linkId, why } = removed;
     if (!kept.get(`link:${linkId}`)) return [];
     kept.delete(`link:${linkId}`);
+    if (this.#isOutdated() && kept.list("link:").length === 0) kept.delete("outdated");
     const held = this.#letGo((one) => one.linkId === linkId, "ended");
     this.#change((runs) => runs.filter((run) => run.linkId !== linkId));
     // Until the engine says it has it: `ready` tells one that is away now.

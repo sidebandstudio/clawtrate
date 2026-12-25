@@ -4,7 +4,7 @@
 // Each way to talk to the app has a test file of its own, `chat-both-ends-*.test.ts`, so they run
 // side by side.
 import { describe, expect, it } from "vitest";
-import { CHAT_GOT_MS } from "@clawtrate/core";
+import { CHAT_GOT_MS, CHAT_PROTOCOL } from "@clawtrate/core";
 import type { ScriptStep } from "../../agents/src/index.ts";
 import { soon, type Said } from "../../engine/test/chat-service-stand-in.ts";
 import { countAwake } from "./awake.ts";
@@ -21,6 +21,8 @@ const HELD =
   "Maple's computer can't be reached right now. If it's back within two minutes, the answer comes here.";
 const WONT =
   "Maple's computer can't be reached right now, so this won't run. Try again when it's awake.";
+const OUTDATED =
+  "Maple's computer needs an update of Clawtrate before it can answer here. Update it there, then ask again.";
 const AWAY =
   "Maple's computer can't be reached right now. If it's back within a day, the answer comes here or in Clawtrate.";
 const CHANGED = "This stopped because the bot's settings here changed in Clawtrate. Ask again.";
@@ -363,6 +365,37 @@ export function talks(way: Way): void {
       expect(await ends.chats()).toEqual([["person: Is the light on now?", `bot: ${ANSWER}`]]);
     });
 
+    /** What stands there, in the place of what it comes to when its computer isn't back in time. */
+    const tooOld = (where: "own" | "channel") => wont[where].replace(WONT, OUTDATED);
+
+    it.each(["own", "channel"] as const)(
+      "#5859: an engine too old for the service is said there at once to need an update, and answers after it (%s)",
+      async (where) => {
+        const { ends, person, sees, looks } = await begins();
+        await ends.link(person, where);
+        const before = person.sees(where);
+        ends.world.protocol = CHAT_PROTOCOL + 1;
+        await ends.offline();
+        await ends.online();
+        await soon(() =>
+          expect(ends.engine.links()).toMatchObject({ reachable: false, outdated: true }),
+        );
+        const thread = await person.types("Is the light on?", where);
+        await sees([...before, tooOld(where)], where);
+        await ends.world.host.settled();
+        expect(ends.world.waiting()).toEqual([]);
+        expect(ends.given).toEqual([]);
+        ends.world.protocol = undefined;
+        await ends.online();
+        await ends.quiet();
+        expect(ends.engine.links()).not.toHaveProperty("outdated");
+        await person.types("Is the light on now?", where, where === "own" ? { thread } : {});
+        if (where === "own") await sees([tooOld(where), own(ANSWER)]);
+        else await looks([...before, tooOld(where), ...card(ANSWER)]);
+        expect(ends.given).toHaveLength(1);
+      },
+    );
+
     it("#4187: the service starts again while the bot works, and the answer still comes, once", async () => {
       const { ends, person, sees } = await begins();
       const release = ends.holds(ANSWER);
@@ -638,6 +671,26 @@ export function talks(way: Way): void {
         expect(person.sees()).toEqual([own(ANSWER)]);
         expect(ends.given).toHaveLength(1);
       });
+
+      it.each(["own", "channel"] as const)(
+        "#5859: is said to need an update there once that comes back too old, and never runs (%s)",
+        async (where) => {
+          const { before, ends, person, sees, shows } = await asks(where);
+          await ends.passes(30_000);
+          shows(...held[where]);
+          ends.world.protocol = CHAT_PROTOCOL + 1;
+          await ends.online();
+          await ends.waits(0);
+          const over = [...heldStays[where], tooOld(where)];
+          await sees([...before, ...over], where);
+          await ends.passes(5 * MINUTE);
+          expect(person.sees(where).toSorted()).toEqual([...before, ...over].toSorted());
+          ends.world.protocol = undefined;
+          await ends.online();
+          await ends.quiet();
+          expect(ends.given).toEqual([]);
+        },
+      );
 
       it("#5721: is answered once when that goes again right after it was back", async () => {
         const { ends, only } = await asks("own");
