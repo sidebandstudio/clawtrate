@@ -690,7 +690,9 @@ describe("Delete and Stop and archive act on the task as the engine lists it now
     );
     expect(chat.sent("task.delete")).toEqual([]);
     expect(notice(renderer)).toBe(W.taskChanged);
-    expect(chat.task().status).toBe("running");
+    // The answer came as the run was queued: the engine says that it began in a word of its own.
+    await settle(() => chat.task().status === "running");
+    expect(chat.sent("task.delete")).toEqual([]);
   });
 
   it("a Stop and archive answered as the run ends sends nothing and says the task changed", async () => {

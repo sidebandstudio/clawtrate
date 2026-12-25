@@ -237,12 +237,28 @@ export function excerptWithoutOwn(text: string, own: string | null): string {
   return shown.slice(0, lead) + body + rest.slice(rest.length - trail);
 }
 
-/** `value` with `hide` over its JSON text; the same value when nothing was hidden. */
+/** `value` with `hide` over its strings; the same value when nothing was hidden. */
 export function hiddenIn<T>(value: T, hide: (text: string) => string): T {
-  if (value === undefined) return value;
-  const json = JSON.stringify(value);
-  const shown = hide(json);
-  return shown === json ? value : (JSON.parse(shown) as T);
+  if (typeof value === "string") return hide(value) as T;
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    let changed = false;
+    const mapped = value.map((each) => {
+      const next = hiddenIn(each, hide);
+      if (next !== each) changed = true;
+      return next;
+    });
+    return (changed ? mapped : value) as T;
+  }
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    const nextKey = hide(key);
+    const nextEntry = hiddenIn(entry, hide);
+    if (nextKey !== key || nextEntry !== entry) changed = true;
+    out[nextKey] = nextEntry;
+  }
+  return (changed ? out : value) as T;
 }
 
 export function shownQuotes<Q extends ReplyQuote>(

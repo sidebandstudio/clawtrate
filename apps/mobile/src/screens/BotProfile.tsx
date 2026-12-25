@@ -121,6 +121,8 @@ import { Usage } from "./Usage.tsx";
 import { barBack } from "../presentation/vertical-bar.ts";
 
 const IDLE_EFFORT: EffortSave = { busy: false, problem: null };
+/** A queued read whose profile was hidden or left: it steps out, so the reads behind it go on. */
+const HIDDEN = new Error("The bot profile isn't shown.");
 
 type Readers = ReturnType<typeof createProfileReader>;
 type Detail =
@@ -518,9 +520,34 @@ export function BotProfile({
     setShownModel(bot.model);
     if (fastRefused?.model === shownModel) setFastRefused(null);
   }
+  // The native stack keeps the profile mounted under a page pushed over it: it asks the gateway
+  // nothing there, nor once left, and a read waits until the profile is shown again (#1378).
+  const shown = useRef(visible);
+  const waiting = useRef(new Set<() => void>());
+  useEffect(() => {
+    shown.current = visible;
+    if (visible) {
+      for (const resume of waiting.current) resume();
+      waiting.current.clear();
+    }
+    return () => {
+      shown.current = false;
+    };
+  }, [visible]);
   const current = () => at !== null && profileConnection(client.store.get(), stamp, bot.id) === at;
-  const ask = <T,>(slot: string, load: () => Promise<T>, key = scope!) =>
-    reader(slot, key, current, load);
+  const ask = async <T,>(slot: string, load: () => Promise<T>, key = scope!): Promise<T> => {
+    for (;;) {
+      while (!shown.current) await new Promise<void>((resume) => waiting.current.add(resume));
+      try {
+        return await reader(slot, key, current, () =>
+          shown.current ? load() : Promise.reject(HIDDEN),
+        );
+      } catch (error) {
+        // Also a read this profile joined, from another profile that was hidden or left.
+        if (error !== HIDDEN) throw error;
+      }
+    }
+  };
   const [identity, retryIdentity] = useKeyedRead(scope, () =>
     ask("identity", () => client.refreshProfileBot(bot.id, stamp)),
   );

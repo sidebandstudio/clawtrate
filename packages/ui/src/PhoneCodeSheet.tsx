@@ -83,7 +83,9 @@ export const clock = (ms: number) =>
     .replace(/\s/g, "\u00a0");
 
 export const PHONE_SHEET_WORDS = {
-  title: "Connect a phone",
+  title: "Connect a phone or computer",
+  /** Where only a phone is meant. */
+  titlePhone: "Connect a phone",
   scan: "Scan this with Clawtrate on your iPhone",
   leads: (leads: PhoneCodeLeads, expiresAtMs: number) =>
     `${
@@ -94,6 +96,7 @@ export const PHONE_SHEET_WORDS = {
           : `It leads to ${leads.host}, a Tailscale name.`
     } Expires at ${clock(expiresAtMs)}.`,
   copy: "Copy code",
+  elsewhere: "For another computer, press Copy code and paste it in Clawtrate there.",
   copied: "Copied.",
   newCode: "Make a new code",
   making: "Making a code…",
@@ -111,7 +114,7 @@ export const PHONE_SHEET_WORDS = {
   showCode: "Show setup code",
   /** Not "Show QR code": the setup code beside it is one too. */
   showApp: "Show TestFlight code",
-  notYours: "If that wasn't your phone, remove it.",
+  notYours: "If that wasn't yours, remove it.",
   remove: "Remove",
   done: "Done",
   removeTitle: (name: string) => `Remove ${name}?`,
@@ -189,6 +192,7 @@ export function PhoneCodeSheet({
   machine,
   joined,
   tailscale = false,
+  forPhone = false,
   making = false,
   onNewCode,
   onRemove,
@@ -200,6 +204,8 @@ export function PhoneCodeSheet({
   joined: JoinedPhone | null;
   /** Whether Tailscale is offered for it, which a phone that joined over Wi-Fi is told. */
   tailscale?: boolean;
+  /** Opened from Settings › Your iPhone, where only a phone is meant: nothing of a computer. */
+  forPhone?: boolean;
   making?: boolean;
   onNewCode: () => void;
   onRemove: (phone: JoinedPhone) => Promise<"removed" | "failed">;
@@ -239,7 +245,7 @@ export function PhoneCodeSheet({
   }, [content]);
   return (
     <div className="b-confirm other-sheet phone-sheet" data-screen={screen} ref={titleRef}>
-      <PhoneSheetHead onClose={onClose} />
+      <PhoneSheetHead {...(forPhone && { title: W.titlePhone })} onClose={onClose} />
       {screen === "code" && (
         <>
           <PhoneQr text={code.qr} />
@@ -250,6 +256,11 @@ export function PhoneCodeSheet({
           {code.marksOn !== undefined && (
             <p className="phone-sheet-line" data-testid="phone-marks">
               {OWN_MARK_WORDS.onceJoined(code.marksOn)}
+            </p>
+          )}
+          {!forPhone && (
+            <p className="phone-sheet-line" data-testid="phone-elsewhere">
+              {W.elsewhere}
             </p>
           )}
           <div className="b-actions phone-sheet-foot">

@@ -2,6 +2,7 @@
 // its answer becomes the restart's outcome. The helper's install guard runs on Windows in
 // windows-install-guard.test.ts, and the whole update in the upgrade trial.
 
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, win32 } from "node:path";
@@ -53,6 +54,18 @@ it("#4005: the Windows installer starts the verified file with the update argume
   expect(script).toContain("CreateFileW(path, 0x80000000, 1,");
   expect(script).toContain("SHA512.Create()");
   expect(script.indexOf("ComputeHash")).toBeLessThan(script.indexOf("Process.Start"));
+});
+
+it("#308: the update helper checks an installer's bytes and reads no publisher signature", async () => {
+  const run = runner("started");
+  const installer = windowsInstaller(run);
+  expect(await installer.inspect(file)).toBeNull();
+  expect(await installer.launch(file, new AbortController().signal, () => {})).toBeNull();
+  const [script] = run.mock.calls[0]!;
+  // The size and SHA-512 the signed feed named decide, so a signature the installer carries is
+  // neither needed nor refused.
+  expect(script).toContain("SHA512.Create()");
+  expect(script).not.toMatch(/Authenticode|WinVerifyTrust|wintrust|X509|signtool/i);
 });
 
 it.each([
@@ -109,26 +122,74 @@ it("#309: the pinned installer picks its destination from its own key, elevating
   expect(config.nsis).toMatchObject({ oneClick: false, perMachine: false });
   expect(config.nsis).not.toHaveProperty("guid");
   expect(config.win?.target).toEqual([{ target: "nsis", arch: ["x64"] }]);
-  // The key comes from the app id alone: no Windows app id of its own and no key in the include.
+  // The key comes from the app id alone: no Windows app id of its own, and the include defines no key.
   expect(config.win).not.toHaveProperty("appId");
   expect(config.nsis).toMatchObject({ include: "packaging/installer.nsh" });
   expect(
     readFileSync(join(import.meta.dirname, "../../packaging/installer.nsh"), "utf8"),
-  ).not.toMatch(/INSTALL_REGISTRY_KEY|APP_GUID/);
+  ).not.toMatch(/!define\b[^\n]*\b(?:INSTALL_REGISTRY_KEY|APP_GUID)\b/);
 });
 
-it("#309: the pinned installer finds the app to close by a prefix of its folder, in single quotes", () => {
-  // What the guard's spelling and quote checks stand on, in app-builder-lib 26.18.1. The guard's
-  // Windows test runs the same check against two stand-ins started by each spelling.
-  const nsh = nsis("include/allowOnlyOneInstallerInstance.nsh");
-  const filter = "? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR', 'CurrentCultureIgnoreCase')}";
-  expect(nsh).toContain(
-    'StrCpy $PowerShellPath "$SYSDIR\\WindowsPowerShell\\v1.0\\powershell.exe"',
+const include = () =>
+  readFileSync(join(import.meta.dirname, "../../packaging/installer.nsh"), "utf8");
+/** The body of an NSIS macro. */
+const macro = (text: string, name: string) =>
+  new RegExp(`^!macro ${name}\\b[^\\n]*\\n([\\s\\S]*?)^!macroend`, "m").exec(text)?.[1];
+
+it("#4998: the installer's check for a running app is electron-builder's own with only its PowerShell steps replaced", () => {
+  const template = nsis("include/allowOnlyOneInstallerInstance.nsh");
+  // installer.nsh copies from app-builder-lib 26.18.1's template. When it changes, copy again.
+  expect(createHash("sha256").update(template).digest("hex")).toBe(
+    "23af250b7a6d29890b1b51432f8c718d5c2e1bdfce412cfaf97f5c1a72f7f74b",
   );
-  expect(nsh).toContain(
-    `nsExec::Exec \`"$PowerShellPath" -NoProfile -NonInteractive -C "if ((Get-CimInstance -ClassName Win32_Process | ${filter}).Count -gt 0) { exit 0 } else { exit 1 }"\``,
+  expect(macro(template, "CHECK_APP_RUNNING")).toMatch(
+    /StrCpy \$PowerShellPath "\$SYSDIR\\WindowsPowerShell\\v1\.0\\powershell\.exe"\s+!ifmacrodef customCheckAppRunning\s+!insertmacro customCheckAppRunning\s+!else\s+!insertmacro IS_POWERSHELL_AVAILABLE\s+!insertmacro _CHECK_APP_RUNNING\s+!endif/,
   );
-  expect(nsh).toContain(`Get-CimInstance -ClassName Win32_Process | ${filter} | % { Stop-Process`);
+  // The same messages, silent answers, closing, ending and retries, with two steps renamed.
+  const copied = macro(template, "_CHECK_APP_RUNNING")!
+    .replaceAll("!insertmacro FIND_PROCESS ", "!insertmacro CLAWTRATE_FIND_PROCESS ")
+    .replaceAll("!insertmacro KILL_PROCESS ", "!insertmacro CLAWTRATE_KILL_PROCESS ");
+  expect(macro(include(), "customCheckAppRunning")).toBe(
+    "  !insertmacro IS_POWERSHELL_AVAILABLE\n" + copied,
+  );
+  // Without PowerShell, or once its search fails, the template's own steps run.
+  expect(macro(include(), "CLAWTRATE_FIND_PROCESS")).toMatch(
+    /\$\{if\} \$\{_RETURN\} == 3\s+StrCpy \$\{_RETURN\} 1\s+\$\{elseif\} \$\{_RETURN\} != 0\s+StrCpy \$IsPowerShellAvailable 1\s+\$\{endIf\}\s+\$\{endIf\}\s+\$\{if\} \$IsPowerShellAvailable != 0\s+!insertmacro FIND_PROCESS "\$\{_FILE\}" \$\{_RETURN\}/,
+  );
+  expect(macro(include(), "CLAWTRATE_KILL_PROCESS")).toContain(
+    '!insertmacro KILL_PROCESS "${_FILE}" ${_FORCE}',
+  );
+});
+
+it("#4970 #4998: the installer hands PowerShell its folder in a variable, so no name can change the command", () => {
+  const nsh = include();
+  const running = /^!define CLAWTRATE_RUNNING "(.*)"$/m.exec(nsh)![1]!;
+  const shell = macro(nsh, "CLAWTRATE_POWERSHELL")!;
+  // The folder goes from a register into the environment: the System plugin never parses it.
+  expect(shell).toMatch(
+    /StrCpy \$0 \$INSTDIR\s+System::Call 'kernel32::SetEnvironmentVariable\(t "CLAWTRATE_INSTALL_DIR", t r0\)'\s+Pop \$0\s+nsExec::Exec `"\$PowerShellPath" -NoProfile -NonInteractive -C "try \{ \$\{CLAWTRATE_RUNNING\}; \$\{COMMAND\} \} catch \{ exit 2 \}"`\s+System::Call 'kernel32::SetEnvironmentVariable\(t "CLAWTRATE_INSTALL_DIR", p 0\)'/,
+  );
+  const commands = [...nsh.matchAll(/!insertmacro CLAWTRATE_POWERSHELL "(.*)"/g)].map((m) => m[1]!);
+  expect(commands).toEqual([
+    "if ($$found.Count -gt 0) { exit 0 } else { exit 3 }",
+    "$$found | % { Stop-Process -Id $$_.ProcessId $0 }",
+  ]);
+  // Apart from PowerShell's own path and the kill's -Force, no NSIS value reaches the command.
+  const text = [running, ...commands].join(" ").replaceAll("$$", "");
+  expect(new Set(text.match(/\$\w+/g))).toEqual(new Set(["$0"]));
+  expect(macro(nsh, "CLAWTRATE_KILL_PROCESS")).toMatch(
+    /StrCpy \$0 "-Force"\s+\$\{else\}\s+StrCpy \$0 ""/,
+  );
+  // A program counts from inside the folder, not one whose name begins the same, and one alone
+  // counts too. A failing search exits 2, never "none".
+  expect(running).toBe(
+    "$$d = $$env:CLAWTRATE_INSTALL_DIR.TrimEnd('\\') + '\\'; " +
+      "$$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; " +
+      "$$found = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? { " +
+      "$$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$d, 'CurrentCultureIgnoreCase') -and " +
+      "(-not ($$o = Invoke-CimMethod -InputObject $$_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue) " +
+      "-or $$o.ReturnValue -ne 0 -or $$o.Sid -eq $$me) })",
+  );
 });
 
 it("#309: the helper reads the key the pinned installer registers, for the folder the app runs from", async () => {

@@ -71,9 +71,9 @@ async function makeBot(
 }
 
 const LEAD = "Your bots run on an agent you already have, on your own plan.";
-const NOT_YET = "Not on this Mac yet. Install it with this command, then press Check again.";
+const NOT_YET = "Not on this Mac.";
 
-test("F-757: not on the computer, Kiro is folded under More agents on the welcome, and opens with its install line", async ({
+test("F-757: not on the computer, Kiro is folded under More agents on the welcome, and opens with Set up", async ({
   page,
 }) => {
   const engine = await startAcpEngine("kiro", "not-found");
@@ -95,7 +95,8 @@ test("F-757: not on the computer, Kiro is folded under More agents on the welcom
     await expect(rows.nth(3)).toHaveAttribute("data-agent", "kiro");
     const row = first.locator('[data-agent="kiro"]');
     await expect(row.getByText(NOT_YET)).toBeVisible();
-    await expect(row.locator("code")).toHaveText("curl -fsSL https://cli.kiro.dev/install | bash");
+    await expect(row.getByRole("button", { name: "Set up" })).toBeVisible();
+    await expect(row.locator("code")).toHaveCount(0);
     await picture(page, "more-agents-open");
     await more.click();
     await expect(first.locator('[data-agent="kiro"]')).toHaveCount(0);
@@ -130,7 +131,7 @@ test("F-757: signed out, Kiro's row shows its own sign-in to run, and Check agai
   }
 });
 
-test("F-757: not on the computer, Kiro's row in What your bots run on is under More agents, shows its install line, and moves up once Check again finds it", async ({
+test("F-757: not on the computer, Kiro's row in What your bots run on is under More agents, and moves up once Set up has installed it, with its sign-in to run", async ({
   page,
 }) => {
   const engine = await startAcpEngine("kiro", "not-found");
@@ -150,13 +151,15 @@ test("F-757: not on the computer, Kiro's row in What your bots run on is under M
     await expect(row).toHaveAttribute("data-fold", "in");
     await expect(row).toHaveAttribute("data-state", "not-found");
     await expect(row.getByText(NOT_YET)).toBeVisible();
-    await expect(row.locator("code")).toHaveText("curl -fsSL https://cli.kiro.dev/install | bash");
-    // The engine never runs it: there is no Set up.
-    await expect(row.getByRole("button", { name: "Set up" })).toHaveCount(0);
+    await expect(row.locator("code")).toHaveCount(0);
     await picture(page, "agents-not-installed");
+    await row.getByRole("button", { name: "Set up" }).click();
+    // Installed: it moves up into the list, before More agents, which keeps OpenCode.
+    await expect(row).toHaveAttribute("data-state", "not-signed-in");
+    await expect(row.locator("code")).toHaveText("kiro-cli login");
+    await picture(page, "agents-installed");
     engine.set("ready");
     await row.getByRole("button", { name: "Check again" }).click();
-    // Found: it moves up into the list, before More agents, which keeps OpenCode.
     await expect(row).toHaveAttribute("data-state", "ready");
     await expect(row).not.toHaveAttribute("data-fold");
     const rows = agentsPage.locator("[data-agent]");

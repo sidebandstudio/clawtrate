@@ -1,6 +1,6 @@
 - status
 - region "People":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "People" [level=3]
   - status:
     - text: Mia joined as a Member, on Mia's iPad.

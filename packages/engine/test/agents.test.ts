@@ -20,7 +20,9 @@ import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { PassThrough } from "node:stream";
 import {
+  AcpAdapter,
   ClaudeAdapter,
+  COPILOT,
   type AgentAdapter,
   type AgentLook,
   type ClaudeAdapterOptions,
@@ -34,11 +36,13 @@ import {
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  fetchInstaller,
   INSTALL_LOCKS,
   INSTALLER_FETCH_MS,
   INSTALLER_MAX_BYTES,
   INSTALLERS,
   installCheck,
+  installLaunch,
   installLockFile,
   LOCK_BUSY,
   startRecord,
@@ -71,7 +75,7 @@ import {
   subscriptionDeciders,
   type ShellAgent,
 } from "../src/index.ts";
-import { MODEL_DESCRIPTION_MAX_CHARS } from "../src/wire/frames.ts";
+import { MODEL_DESCRIPTION_MAX_CHARS, offerUnreleased } from "../src/wire/frames.ts";
 import { callScope } from "../src/wire/scopes.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
@@ -999,6 +1003,76 @@ describe("an install", () => {
     expect(attempts()).toEqual([]);
   });
 
+  it("#5467: takes GitHub Copilot's installer only from GitHub's own repository for it, and starts nothing after any other address", async () => {
+    offerUnreleased(true);
+    onTestFinished(() => offerUnreleased(false));
+    const { stand, fetcher, call, attempts } = setUpWork({
+      agents: new Map<string, AgentAdapter>([
+        ["copilot", new AcpAdapter({ agent: COPILOT, version: "0.0.0" })],
+      ]),
+    });
+    const raw = "https://raw.githubusercontent.com";
+    const own = `${raw}/github/copilot-cli/refs/heads/main/install.sh`;
+    for (const to of [
+      `${raw}/someone/copilot-cli/refs/heads/main/install.sh`,
+      `${raw}/github/another/refs/heads/main/install.sh`,
+      `${raw}/github/copilot-cli-other/refs/heads/main/install.sh`,
+      `${raw}/github/copilot-cli`,
+      `${raw}/GitHub/copilot-cli/refs/heads/main/install.sh`,
+      `${raw}/github/Copilot-CLI/refs/heads/main/install.sh`,
+      `${raw}/github/copilot-cli/refs/pull/1/head/install.sh`,
+      `${raw}/github/copilot-cli/0123456789abcdef0123456789abcdef01234567/install.sh`,
+      `${raw}/github/copilot-cli/refs/heads/../../../../someone/copilot-cli/install.sh`,
+      `${raw}/github/copilot-cli/refs/heads/%2e%2e/%2E%2E/pull/1/head/install.sh`,
+      `${raw}/github/copilot-cli/refs/heads/..%2f..%2fpull/1/head/install.sh`,
+      `${raw}/github/copilot-cli/refs/heads/..%5c..%5cpull/1/head/install.sh`,
+      `${raw}/github/copilot-cli/refs/heads/..\\..\\pull\\1\\head\\install.sh`,
+      `${raw}//github/copilot-cli/refs/heads/main/install.sh`,
+      "https://gist.githubusercontent.com/github/copilot-cli/refs/heads/main/install.sh",
+    ]) {
+      // From the short address, and from the script's own.
+      for (const from of ["https://gh.io/copilot-install", own]) {
+        fetcher.asked.length = 0;
+        fetcher.answer = (url) => {
+          if (url.href === from) return answer(302, [], to);
+          return url.hostname === "gh.io" ? answer(301, [], own) : answer(200, [SCRIPT]);
+        };
+        expect([to, await call("agent.install", { agent: "copilot" })]).toEqual([
+          to,
+          { value: { result: "failed", reason: "download-failed" } },
+        ]);
+        expect(fetcher.asked.at(-1)).toBe(from);
+      }
+    }
+    expect(stand.launches).toEqual([]);
+    expect(attempts()).toEqual([]);
+
+    fetcher.asked.length = 0;
+    fetcher.answer = (url) =>
+      url.hostname === "gh.io" ? answer(301, [], own) : answer(200, [SCRIPT]);
+    const installing = call("agent.install", { agent: "copilot" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    expect(fetcher.asked).toEqual(["https://gh.io/copilot-install", own]);
+    stand.children[0]!.exit(1);
+    await installing;
+  });
+
+  it("#5467: holds an installer's first address to its path too", async () => {
+    const at = (path: string) =>
+      fetchInstaller(
+        {
+          ...INSTALLERS.copilot!,
+          url: `https://host.example${path}`,
+          hosts: ["host.example/own/"],
+        },
+        () => () => {},
+        async () => answer(200, [SCRIPT]),
+      );
+    await expect(at("/own/install.sh")).resolves.toEqual(new Uint8Array(SCRIPT));
+    for (const path of ["/other/install.sh", "/own", "/own/%2f/install.sh"])
+      await expect(at(path)).rejects.toThrow("refusing to fetch");
+  });
+
   it("refuses a home that can't go on an installer's PATH, before anything is fetched", async () => {
     for (const home of ["/people/some:one", "people/someone"]) {
       const { stand, fetcher, call } = setUpWork({ home });
@@ -1488,6 +1562,34 @@ describe("an install", () => {
       { ...onLinux, args: [...onLinux.args, "-x"] },
     ])
       expect(() => linux(changed)).toThrow(/refusing/u);
+  });
+
+  it("#5467: starts Kiro's and GitHub Copilot's installers for one fixed version, and with nothing more", () => {
+    const root = "/engine/installs";
+    const script = `${root}/attempt-kiro-AbC123/install.sh`;
+    const home = "/people/someone";
+    const version = ["--version", "3.14.0", "--no-modify-path"];
+    for (const [agent, args, env] of [
+      ["kiro", version, {}],
+      ["copilot", [], { VERSION: "v1.0.129" }],
+    ] as const) {
+      const spec = INSTALLERS[agent]!;
+      for (const lock of [INSTALL_LOCKS.darwin!, INSTALL_LOCKS.linux!]) {
+        const file = installLockFile(lock, home, spec);
+        const launch = installLaunch(lock, spec, file, script, home, "en_US.UTF-8");
+        expect(launch.args.slice(lock.flags.length)).toEqual([file, "/bin/bash", script, ...args]);
+        expect(launch.env).toEqual({ ...fixed(home), ...env });
+        const check = installCheck(lock, spec, file, root, home);
+        expect(() => check(launch)).not.toThrow();
+        expect(() => check({ ...launch, args: [...launch.args, "--force"] })).toThrow(/refusing/u);
+        if (args.length > 0)
+          expect(() => check({ ...launch, args: launch.args.slice(0, -1) })).toThrow(/refusing/u);
+      }
+    }
+    // Each has a lock and start records of its own.
+    const all = Object.values(INSTALLERS);
+    expect(new Set(all.map((each) => each.lock)).size).toBe(all.length);
+    expect(new Set(all.map((each) => each.starts)).size).toBe(all.length);
   });
 
   it("is refused by an engine not started to set agents up", async () => {

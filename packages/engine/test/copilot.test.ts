@@ -19,7 +19,7 @@ import {
 } from "@clawtrate/agents";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { COPILOT_LINE } from "../src/agents/installers.ts";
+import { COPILOT_LINES } from "../src/agents/installers.ts";
 import { startEngine, type EngineRecord, type Payload, type ShellAgent } from "../src/index.ts";
 import { ASKS_FIRST_TEXT } from "../src/situation.ts";
 import {
@@ -88,8 +88,9 @@ async function engineWith(adapter: AgentAdapter) {
       home: tempDir("person-"),
       fetch: async (url) => {
         fetched.push(String(url));
-        throw new Error("never fetched");
+        throw new Error("nothing is fetched here");
       },
+      canRun: () => true,
     },
   });
   onTestFinished(() => engine.close());
@@ -163,23 +164,30 @@ describe("GitHub Copilot, offered", () => {
   beforeEach(() => offerUnreleased(true));
   afterEach(() => offerUnreleased(false));
 
-  it("not on this computer: its own install line to copy, which the engine never runs", async () => {
+  it("#5467: not on this computer: the engine offers to install it, from its maker's own address", async () => {
     const { adapter } = copilot({ found: false }, []);
     const { peer, setUp, fetched } = await engineWith(adapter);
     const row = rowOf(await shellWith(peer, settled))!;
     expect(row).toMatchObject({
       state: "not-found",
-      installCommand: "npm install -g @github/copilot@1",
-      canInstall: false,
+      installCommand: COPILOT_LINES.posix,
+      canInstall: true,
       signInCommand: "copilot login",
       canSignIn: false,
       installing: false,
     });
-    expect(COPILOT_LINE).toBe("npm install -g @github/copilot@1");
-    const asked = await send(peer, "call", "agent.install", { agent: "copilot" });
-    expect(asked).toMatchObject({ ok: true, value: { result: "failed", reason: "not-supported" } });
-    expect(setUp.started).toEqual([]);
+    expect(COPILOT_LINES).toEqual({
+      posix: "curl -fsSL https://gh.io/copilot-install | VERSION=v1.0.129 bash",
+      windows: "npm install -g @github/copilot@1",
+    });
     expect(fetched).toEqual([]);
+    const asked = await send(peer, "call", "agent.install", { agent: "copilot" });
+    expect(asked).toMatchObject({
+      ok: true,
+      value: { result: "failed", reason: "download-failed" },
+    });
+    expect(fetched).toEqual(["https://gh.io/copilot-install"]);
+    expect(setUp.started).toEqual([]);
   });
 
   it("there: signed in, signed out or not known, as its look says, and its sign-in left to its own command", async () => {

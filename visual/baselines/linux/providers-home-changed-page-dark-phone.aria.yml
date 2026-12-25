@@ -1,6 +1,6 @@
 - status
 - region "Claude Code · Work":
-  - button "Back to Providers"
+  - button "Back to Providers": Providers
   - heading "Claude Code · Work" [level=3]
   - text: Its folder has moved or changed.
   - button "Confirm"

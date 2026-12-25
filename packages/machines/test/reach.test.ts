@@ -34,6 +34,9 @@ const failing = (
   known,
   run: { [TRUE_COMMAND]: { code: 255, stderr } },
 });
+/** ssh's own words for a host that none of the known hosts name. */
+const UNKNOWN =
+  "No ED25519 host key is known for box and you have requested strict checking.\r\nHost key verification failed.\r\n";
 const withRun = (run: Partial<Answer>): Table => ({ ...ALL_GOOD, run: { [TRUE_COMMAND]: run } });
 const methods = (transport: ReturnType<typeof fakeTransport>) =>
   transport.calls.map((call) => call.method);
@@ -77,12 +80,9 @@ describe("reach", () => {
     expect(methods(transport)).toEqual(["resolve"]);
   });
 
-  it("looks the host up only when ssh fails: unknown gives the line to run once", async () => {
-    const transport = fakeTransport(failing("Host key verification failed.", { code: 1 }));
-    expect(await reach(transport, "sam@studio")).toEqual({
-      state: "host-unknown",
-      runOnce: "ssh sam@studio",
-    });
+  it("#5442: looks the host up only when ssh fails: a host that is not known", async () => {
+    const transport = fakeTransport(failing(UNKNOWN, { code: 1 }));
+    expect(await reach(transport, "sam@studio")).toEqual({ state: "host-unknown" });
     expect(methods(transport)).toEqual(["resolve", "run", "known"]);
     expect(transport.calls[2]?.args.slice(0, 3)).toEqual(["studio.example.com", 22, KNOWN_FILES]);
   });
@@ -118,23 +118,19 @@ describe("reach", () => {
       "userknownhostsfile /dev/null ~/.ssh/known_hosts\n",
     ]) {
       const transport = fakeTransport(
-        failing(
-          "Host key verification failed.",
-          { code: 1 },
-          `user sam\nhostname box\nport 22\n${files}`,
-        ),
+        failing(UNKNOWN, { code: 1 }, `user sam\nhostname box\nport 22\n${files}`),
       );
       expect(await reach(transport, "box"), files).toEqual({ state: "key-not-kept" });
     }
-    // A first file that keeps keys: running ssh once adds it there.
+    // A first file that keeps keys: one can be added there.
     const kept = fakeTransport(
       failing(
-        "Host key verification failed.",
+        UNKNOWN,
         { code: 1 },
         "user sam\nhostname box\nport 22\nuserknownhostsfile ~/.ssh/known_hosts /dev/null\n",
       ),
     );
-    expect(await reach(kept, "box")).toEqual({ state: "host-unknown", runOnce: "ssh box" });
+    expect(await reach(kept, "box")).toEqual({ state: "host-unknown" });
   });
 
   it("says key-not-kept for a loopback host whose own settings skip its key check", async () => {
@@ -144,7 +140,7 @@ describe("reach", () => {
     for (const hostName of loopback) {
       // The person's own value, as `resolve` (run with no forced option) gives it.
       const skips = fakeTransport(
-        failing("", { code: 1 }, settings(hostName, "nohostauthenticationforlocalhost yes\n")),
+        failing(UNKNOWN, { code: 1 }, settings(hostName, "nohostauthenticationforlocalhost yes\n")),
       );
       expect(await reach(skips, "vm"), hostName).toEqual({ state: "key-not-kept" });
       for (const more of [
@@ -152,31 +148,26 @@ describe("reach", () => {
         "",
         "nohostauthenticationforlocalhost yes\nhostkeyalias vm-key\n",
       ]) {
-        const checks = fakeTransport(failing("", { code: 1 }, settings(hostName, more)));
-        expect(await reach(checks, "vm"), `${hostName} ${more}`).toEqual({
-          state: "host-unknown",
-          runOnce: "ssh vm",
-        });
+        const checks = fakeTransport(failing(UNKNOWN, { code: 1 }, settings(hostName, more)));
+        expect(await reach(checks, "vm"), `${hostName} ${more}`).toEqual({ state: "host-unknown" });
       }
     }
     // Reached through a jump host or a proxy command, ssh checks the key after all.
     for (const proxy of ["proxyjump jump.example.com\n", "proxycommand nc %h %p\n"]) {
       const proxied = fakeTransport(
         failing(
-          "",
+          // About this computer, not the one on the way.
+          UNKNOWN.replace("for box", "for [localhost]:2222"),
           { code: 1 },
           settings("localhost", `nohostauthenticationforlocalhost yes\n${proxy}`),
         ),
       );
-      expect(await reach(proxied, "vm"), proxy).toEqual({
-        state: "host-unknown",
-        runOnce: "ssh vm",
-      });
+      expect(await reach(proxied, "vm"), proxy).toEqual({ state: "host-unknown" });
     }
     // `none` is no proxy.
     const direct = fakeTransport(
       failing(
-        "",
+        UNKNOWN,
         { code: 1 },
         settings(
           "localhost",
@@ -188,12 +179,12 @@ describe("reach", () => {
     // Not a loopback host: the setting does not apply to it.
     const remote = fakeTransport(
       failing(
-        "",
+        UNKNOWN,
         { code: 1 },
         settings("studio.example.com", "nohostauthenticationforlocalhost yes\n"),
       ),
     );
-    expect(await reach(remote, "studio")).toEqual({ state: "host-unknown", runOnce: "ssh studio" });
+    expect(await reach(remote, "studio")).toEqual({ state: "host-unknown" });
   });
 
   it("tells each of ssh's listed phrases apart for a known host", async () => {
@@ -219,12 +210,13 @@ describe("reach", () => {
     expect(await reach(fakeTransport(failing(denied)), "box")).toEqual({ state: "sign-in-failed" });
   });
 
-  it("#3873: says a known host's key was refused, as when it changed, and names no command", async () => {
+  it("#3873: says a known host's key was refused, as when it changed, with the line that forgets it", async () => {
     // The host is among the known ones (`ssh-keygen -F` finds it): its key now isn't the one kept.
     const changed = "Host key for box has changed.\nHost key verification failed.\n";
     expect(await reach(fakeTransport(failing(changed)), "box")).toEqual({
       state: "ssh-failed",
       hostKey: true,
+      forget: "ssh-keygen -R studio.example.com",
     });
   });
 
@@ -293,7 +285,30 @@ describe("readResolved", () => {
       noHostAuthenticationForLocalhost: false,
       proxyJump: false,
       proxyCommand: false,
+      via: null,
+      plainKeys: true,
     });
+  });
+
+  it("#5442: tells known hosts the lookup reads as ssh does from those it can't be sure of", () => {
+    const plain = (more: string) =>
+      readResolved(`user sam\nhostname h\nport 22\n${more}`)?.plainKeys;
+    for (const more of [
+      FILES,
+      "",
+      "userknownhostsfile /dev/null ~/.ssh/known_hosts\n",
+      `${FILES}knownhostscommand none\n`,
+    ])
+      expect(plain(more), more).toBe(true);
+    for (const more of [
+      `${FILES}knownhostscommand /usr/local/bin/keys %H\n`,
+      "userknownhostsfile ~/.ssh/known_hosts.d/%h\n",
+      "userknownhostsfile ${HOME}/keys\n",
+      // One path with a space in it, as `ssh -G` prints it: which files these are can't be told.
+      "userknownhostsfile /made up/keys\n",
+      `userknownhostsfile ${Array.from({ length: KNOWN_HOSTS_FILES_LIMIT + 1 }, (_, at) => `/k/${at}`).join(" ")}\n`,
+    ])
+      expect(plain(more), more).toBe(false);
   });
 
   it("keeps at most its bound of files, none with a control character or too long", () => {

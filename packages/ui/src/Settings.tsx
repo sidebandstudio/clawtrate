@@ -27,7 +27,8 @@ import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
-import { notYetOf } from "./background-engine.ts";
+import { backgroundFoot, notYetOf } from "./background-engine.ts";
+import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { useUsagePage } from "./settings/UsagePage.tsx";
 import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
 import type { AskedService } from "./connections/ServiceLinks.tsx";
@@ -41,6 +42,7 @@ import { NotificationsPage } from "./settings/NotificationsPage.tsx";
 import { VoicePage } from "./settings/VoicePage.tsx";
 import { useLanguages } from "./speech-languages.ts";
 import { useSpokenReplies } from "./call-offered.ts";
+import { connectionDot } from "./connection-dot.ts";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { useLastVerified, useMachineChange } from "./machine-change.ts";
@@ -55,7 +57,7 @@ import { AboutYouPage, useAboutYou } from "./settings/AboutYouPage.tsx";
 import { AdvancedPage } from "./settings/AdvancedPage.tsx";
 import { GeneralPage } from "./settings/GeneralPage.tsx";
 import { BotTeamsSection, type OpenTask } from "./settings/BotTeams.tsx";
-import { PageActionSlot, TitleRow } from "./settings/parts.tsx";
+import { BackTo, PageActionSlot, TitleRow } from "./settings/parts.tsx";
 import { PeoplePage } from "./settings/PeoplePage.tsx";
 import { PEOPLE_NAME } from "./settings/people-words.ts";
 import { skillsGone, skillsShown, useSkillsSection } from "./settings/SkillsPage.tsx";
@@ -373,7 +375,6 @@ export function Settings({
     flushSync(() => setPageState(null));
     (find(`[data-page="${was}"]`) ?? find("#b-section-title"))?.focus();
   };
-  const state = gatewayState(connection);
   /** Settings › Updates' OpenClaw section, brought into view with focus on its heading. */
   const toOpenClaw = () => {
     const heading = find(`#${OPENCLAW_UPDATES_HEADING}`);
@@ -512,29 +513,17 @@ export function Settings({
     return () => globalThis.removeEventListener?.("keydown", onKey);
   }, []);
 
-  const dot =
-    state === "Connected"
-      ? "connected"
-      : state === "Connecting" || state === "Pairing pending"
-        ? "connecting"
-        : state === "Offline"
-          ? "error"
-          : "disconnected";
-
+  const dot = connectionDot(connection, useWait(connection).stage);
   const toNav = (
-    <button
-      type="button"
-      className="icon-button b-back"
-      data-variant="quiet"
+    <BackTo
+      name="Settings"
+      label="Back to settings"
       data-b="to-nav"
-      aria-label="Back to settings"
       onClick={() => {
         setPane("nav");
         requestAnimationFrame(toList);
       }}
-    >
-      <ArrowBackIcon />
-    </button>
+    />
   );
   const backToChats = (
     <button
@@ -621,16 +610,14 @@ export function Settings({
   // Escape presses the Back on screen, so it waits too.
   const [aboutYouBusy, setAboutYouBusy] = useState(false);
   const pageBack = (
-    <button
-      type="button"
-      className="icon-button b-back"
-      data-variant="quiet"
-      aria-label={`Back to ${sectionName(section, SETTINGS_SECTIONS.find(([id]) => id === section)?.[1] ?? ACCESS_WORDS.section)}`}
+    <BackTo
+      name={sectionName(
+        section,
+        SETTINGS_SECTIONS.find(([id]) => id === section)?.[1] ?? ACCESS_WORDS.section,
+      )}
       onClick={closePage}
       disabled={aboutYouBusy}
-    >
-      <ArrowBackIcon />
-    </button>
+    />
   );
   // On the engine this section is Machines: where the bots live, the other machines, and phones.
   const enginePane = useEngineMachines({
@@ -639,7 +626,12 @@ export function Settings({
     hereState: (
       <span className="settings-state" data-testid="gateway-state">
         <span className="status-dot" data-status={dot} aria-hidden="true" />
-        {connection.status === "connected" ? "Running" : gatewayWords(connection)}
+        {connection.status === "connected"
+          ? "Running"
+          : (backgroundFoot(connection) ??
+            (dot === "error" && connection.status !== "error"
+              ? OTHER_WORDS.notResponding
+              : gatewayWords(connection)))}
       </span>
     ),
     toNav,
@@ -670,7 +662,6 @@ export function Settings({
         return {
           title,
           back: pageBack,
-          backTo: sectionName("general", "General"),
           body: (
             // Another engine's list is another person's, or none.
             <AboutYouPage
@@ -810,7 +801,6 @@ export function Settings({
         <>
           <TitleRow
             back={view.back}
-            backTo={view.backTo}
             mark={view.mark}
             title={view.title}
             actions={view.actions}

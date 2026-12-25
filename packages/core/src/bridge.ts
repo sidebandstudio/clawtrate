@@ -87,11 +87,17 @@ import {
   type BackgroundEngine,
   type BackgroundEngineAnswer,
   type BackgroundEngineDrawn,
+  type LetInWay,
   type OtherComputerAnswer,
   type OtherComputerPhoneCode,
   type OtherComputerRead,
 } from "./other-computer.ts";
-import { MAX_SSH_NAME_CHARS, type FoundMachine, type MachineResult } from "./ssh-machines.ts";
+import {
+  MAX_KEY_PRINT_CHARS,
+  MAX_SSH_NAME_CHARS,
+  type FoundMachine,
+  type MachineResult,
+} from "./ssh-machines.ts";
 import {
   MAX_PHONE_ADDRESS_CHARS,
   type EngineKeyRenewal,
@@ -235,6 +241,7 @@ import {
   MAX_SEARCH_QUERY_CHARS,
   type FileSearch,
   type MessageSearch,
+  type SearchedTo,
   type RoutineSearch,
 } from "./search.ts";
 import { MAX_MENU_QUERY_CHARS, type MenuRow } from "./composer-menus.ts";
@@ -339,6 +346,8 @@ export type BridgeCommand =
   | { type: "useBotHome"; homeId: string }
   | { type: "retryBotHome"; homeId: string }
   | { type: "otherComputerPhoneCode"; retry?: boolean }
+  /** On a Mac: opens System Settings where the person lets this app use the local network. */
+  | { type: "otherComputerLocalNetwork" }
   /**
    * The engine that runs in the background on this Mac (`connection.backgroundEngine`), answered by
    * the desktop host alone, each for the person's press: look at it now; connect to it again
@@ -360,6 +369,8 @@ export type BridgeCommand =
   | { type: "backgroundEngineStart"; drawn: BackgroundEngineDrawn }
   | { type: "backgroundEngineUpdate"; drawn: BackgroundEngineDrawn }
   | { type: "backgroundEngineLoginItems" }
+  | { type: "backgroundEngineLetIn"; drawn: BackgroundEngineDrawn; way: LetInWay }
+  | { type: "backgroundEngineNewKey"; drawn: BackgroundEngineDrawn }
   /**
    * A phone on the same Wi-Fi (`phone-wifi.ts`), answered by the desktop host for this computer's
    * own engine: turn its listener on the local network on and make a code for it, remove the phone
@@ -392,10 +403,11 @@ export type BridgeCommand =
    */
   | { type: "machinesFound" }
   // `by`: the window that pressed a setup, so another window can say one runs.
-  | { type: "machineAdd"; name: string; by?: string }
+  // `trust`: the key a new computer showed (`shownKeyOf`), once the person said yes to it.
+  | { type: "machineAdd"; name: string; by?: string; trust?: string }
   // `homeId`: the machine's own, among several; without it, the one in use.
   // `cancel`: ends the one under way for it instead, such as one that waits on Tailscale's check.
-  | { type: "machineConnectAgain"; by?: string; homeId?: string; cancel?: true }
+  | { type: "machineConnectAgain"; by?: string; homeId?: string; cancel?: true; trust?: string }
   | { type: "machineRemove"; homeId?: string }
   | { type: "machineForget"; homeId?: string }
   | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
@@ -1761,9 +1773,9 @@ export type BridgeCommand =
    */
   | { type: "startServiceLink"; service: ChatServiceName; stamp: HelloStamp }
   /**
-   * Starts linking a channel in Slack, for the person's own conversation there (`linkId`): the
-   * engine waits for them to mention the app in it. Where the channel service can't do that yet,
-   * Slack opens in the browser, as `startServiceLink` opens it.
+   * Starts linking a channel, for the person's own conversation in Slack or Discord (`linkId`): the
+   * engine waits for them to mention the app in it, or to use its command there. Where the channel
+   * service can't do that yet, the service opens in the browser, as `startServiceLink` opens it.
    */
   | { type: "linkServiceChannel"; linkId: string; stamp: HelloStamp }
   /** Ends the linking under way, wherever it is. Nothing is linked and nothing else changes. */
@@ -1872,9 +1884,20 @@ export type BridgeCommand =
   // Search (search.md). Read now, never kept; the query is never logged.
   /**
    * `sessions.search` across bots, or one bot's with `botId`. On the engine, `stamp` is the
-   * connection the palette asked on: refused on any other, and each page goes once.
+   * connection the palette asked on: refused on any other, and each page goes once. With
+   * `readsOn`, from an app that reads on, the reply says how far it read (`searchedTo`), and
+   * `after` reads on from there. With `settled`, the engine's settled chats are searched too
+   * (#5364): their messages, and in the first part their names.
    */
-  | { type: "searchMessages"; query: string; botId: string | null; stamp?: HelloStamp }
+  | {
+      type: "searchMessages";
+      query: string;
+      botId: string | null;
+      readsOn?: true;
+      settled?: true;
+      after?: SearchedTo;
+      stamp?: HelloStamp;
+    }
   /** One page of `cron.list` matching the query. */
   | { type: "searchRoutines"; query: string; offset: number }
   /** One bot's file names, through its newest listed task. */
@@ -1975,6 +1998,7 @@ export type BridgeResultByType = {
   useBotHome: boolean;
   retryBotHome: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
+  otherComputerLocalNetwork: void;
   backgroundEngineCheck: void;
   backgroundEngineCancel: boolean;
   backgroundEngineLook: BackgroundEngineAnswer;
@@ -1984,6 +2008,8 @@ export type BridgeResultByType = {
   backgroundEngineStart: BackgroundEngineAnswer;
   backgroundEngineUpdate: BackgroundEngineAnswer;
   backgroundEngineLoginItems: void;
+  backgroundEngineLetIn: BackgroundEngineAnswer;
+  backgroundEngineNewKey: BackgroundEngineAnswer;
   phoneWifiCode: PhoneWifiCode;
   phoneWifiOn: WifiOn;
   phoneAddressCode: PhoneAddressCode;
@@ -3652,6 +3678,11 @@ function searchQuery(value: unknown): string {
   return value;
 }
 
+function searchedTo(value: unknown): SearchedTo {
+  const { at, id: message } = record(value, "search");
+  return { at: count(at, Number.MAX_SAFE_INTEGER, "search"), id: id(message, "search") };
+}
+
 /** Refused, never dropped: a command that names anything else is not the one it says it is. */
 function only(command: Record<string, unknown>, fields: readonly string[]): void {
   if (!Object.keys(command).every((field) => fields.includes(field)))
@@ -3901,6 +3932,10 @@ function shortText(value: unknown, max: number, what: string): string {
   if (typeof value !== "string" || value.length > max) throw new Error(`invalid ${what}`);
   return value;
 }
+
+/** The key a person said yes to: its fingerprint alone, as the host gave it. */
+const trustOf = (trust: unknown) =>
+  trust === undefined ? {} : { trust: shortText(trust, MAX_KEY_PRINT_CHARS, "key") };
 
 /** The window a setup's press came from, when it said: `{ by }`, or nothing. */
 function byOf(value: unknown): { by?: string } {
@@ -4192,13 +4227,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "findAccounts":
     case "recheckSignIn":
       return { type: command.type };
-    case "installAgent":
+    case "installAgent": {
+      const { agent } = command;
+      if (agent !== "claude" && agent !== "codex" && agent !== "kiro" && agent !== "copilot")
+        throw new Error("invalid agent");
+      return { type: command.type, agent };
+    }
     case "signInAgent":
     case "stopAgentSignIn":
     case "sendAgentSignInCode": {
       if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
       const { agent } = command;
-      if (command.type === "installAgent") return { type: command.type, agent };
       // A named subscription of that agent only.
       const account = command.profileId === undefined ? undefined : profileId(command.profileId);
       if (account !== undefined && !account.startsWith(`${agent}:`))
@@ -5010,6 +5049,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "sharingOff":
     case "engineKeyRenew":
     case "otherComputerCancel":
+    case "otherComputerLocalNetwork":
       return { type: command.type };
     case "backgroundEngineCheck":
     case "backgroundEngineCancel":
@@ -5023,7 +5063,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "backgroundEngineRemove":
     case "backgroundEngineStart":
     case "backgroundEngineUpdate":
+    case "backgroundEngineNewKey":
       return { type: command.type, drawn: drawnOf(command.drawn) };
+    case "backgroundEngineLetIn":
+      return {
+        type: command.type,
+        drawn: drawnOf(command.drawn),
+        way: oneOf(command.way, ["tailscale", "wifi"] as const, "way"),
+      };
     case "otherComputerPhoneCode":
       if (command.retry === undefined) return { type: command.type };
       if (typeof command.retry !== "boolean") throw new Error("Invalid retry.");
@@ -5044,7 +5091,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "machineAdd":
       if (typeof command.name !== "string" || command.name.length > MAX_SSH_NAME_CHARS)
         throw new Error("That isn't a machine's name.");
-      return { type: "machineAdd", name: command.name, ...byOf(command.by) };
+      return {
+        type: "machineAdd",
+        name: command.name,
+        ...byOf(command.by),
+        ...trustOf(command.trust),
+      };
     case "machineUse":
       return {
         type: "machineUse",
@@ -5169,6 +5221,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: command.type,
         ...byOf(command.by),
+        ...trustOf(command.trust),
         ...(command.cancel === true ? { cancel: true as const } : {}),
         ...(command.homeId === undefined
           ? {}
@@ -6145,6 +6198,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "searchMessages",
         query: searchQuery(command.query),
         botId: command.botId === null ? null : botId(command.botId),
+        ...(command.readsOn === true && { readsOn: true }),
+        ...(command.settled === true && { settled: true }),
+        ...(command.after === undefined ? {} : { after: searchedTo(command.after) }),
         ...(command.stamp === undefined ? {} : { stamp: phoneStampOf(command.stamp) }),
       };
     case "searchRoutines":

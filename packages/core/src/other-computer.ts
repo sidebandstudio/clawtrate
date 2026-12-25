@@ -3,8 +3,8 @@
 // holds the paired session and answers these; a window only says what was pressed.
 
 import type { JoinWait } from "./joining.ts";
-import type { KeyMissing, MarkMissing } from "./phone-wifi.ts";
-import type { ConnectionState, KeyFound } from "./types.ts";
+import type { KeyMissing, MarkMissing, TailscaleProblem, WifiProblem } from "./phone-wifi.ts";
+import type { ConnectionState, KeyFound, HeldBack } from "./types.ts";
 
 /**
  * The end of the name of the app's own engine while this Mac's background engine is listed beside it
@@ -22,6 +22,8 @@ export type OtherComputer = {
   current: boolean;
   /** This computer, as the app says it on its own engine: "this Mac", "this PC". */
   here: string;
+  /** Reached on the local network, by a code for the same Wi-Fi. */
+  lan?: true;
 };
 
 /**
@@ -165,6 +167,11 @@ export type BackgroundEngineAnswer =
    * macOS lists it as Clawtrate in Login Items, where switched off it doesn't start.
    */
   | { kind: "not-started"; why: BackgroundStartWhy; port?: number; loginItems?: true }
+  /** Let devices in: that way isn't on, and why, as a kind of its own. */
+  | { kind: "not-let-in"; tailscale: TailscaleProblem }
+  | { kind: "not-let-in"; wifi: WifiProblem }
+  /** Make a new key: the engine isn't allowed to move the old one, so none was made. */
+  | { kind: "old-key" }
   /** Nothing was done, and pressing again won't change that: `message` says what to do instead. */
   | { kind: "refused"; message: string };
 
@@ -178,6 +185,30 @@ export type BackgroundStartWhy =
   /** It was started, and answers nothing yet. */
   | "no-answer"
   | "failed";
+
+/** What an engine says of its two ways in for a phone. */
+type PhoneWays = {
+  tunnel?: { on: boolean; available: boolean } | null;
+  lan?: { on: boolean; listening: boolean } | null;
+};
+
+/** Whether an engine that could let devices in says none can reach it, by either way. */
+export const phonesOut = ({ tunnel, lan }: PhoneWays): boolean =>
+  tunnel?.on === false && lan?.listening !== true;
+
+/** The one way Let devices in turns on. */
+export type LetInWay = "tailscale" | "wifi";
+
+/**
+ * That way, for what the engine says: Tailscale where it can be, else the Wi-Fi where it is off.
+ * Null once a phone can get in, and where neither would help: turning on a Wi-Fi that is on and
+ * doesn't listen changes nothing.
+ */
+export function letInWay(ways: PhoneWays): LetInWay | null {
+  if (!phonesOut(ways)) return null;
+  if (ways.tunnel?.available === true) return "tailscale";
+  return ways.lan?.on === false ? "wifi" : null;
+}
 
 /** What a press that did nothing says (`BackgroundEngineAnswer`'s `message`). */
 export const BACKGROUND_ENGINE_SAYS = {
@@ -197,9 +228,10 @@ export const BACKGROUND_ENGINE_SAYS = {
 export type OtherComputerRead =
   /**
    * Where it leads; `here` when that is this computer's own address, `there` when it is the address
-   * of the computer that made it on that computer itself.
+   * of the computer that made it on that computer itself; `lan` for a code for the same Wi-Fi,
+   * `asks` where macOS may first ask whether this app may use the local network.
    */
-  | { kind: "read"; host: string; here: boolean; there?: true }
+  | { kind: "read"; host: string; here: boolean; there?: true; lan?: true; asks?: true }
   /** A link only a newer Clawtrate reads. */
   | { kind: "newer" }
   | { kind: "invalid" };
@@ -219,8 +251,8 @@ export type OtherComputerAnswer =
   | { kind: "not-let-in"; ended: NonNullable<JoinWait["ended"]> }
   /** Its wait for a yes was cancelled here, or the app quit. The code is used up. */
   | { kind: "cancelled" }
-  /** Nothing answered at its address. */
-  | { kind: "unreachable"; name: string }
+  /** Nothing answered at its address; `lan`: one on the local network. */
+  | ({ kind: "unreachable"; name: string; lan?: true } & HeldBack)
   /** What answered there didn't show the key the code came with (`found`): the code wasn't sent. */
   | { kind: "key"; name: string; found: KeyFound }
   /**
@@ -261,7 +293,7 @@ export type OtherComputerAnswer =
   | { kind: "gone" };
 
 /**
- * "Connect a phone" there: a link to that computer, made by its engine. On a machine reached over
+ * "Connect a phone or computer" there: a link to that computer, made by its engine. On a machine reached over
  * SSH, `made` also carries the Tailscale name the link leads to and the code's id (never the code)
  * once its engine gives one, and a code its engine didn't make is `refused`, with the machines
  * package's `state` (and `at`). For an app on that engine's own computer, `port-taken` names the
@@ -279,6 +311,8 @@ export type OtherComputerPhoneCode =
     }
   | KeyMissing
   | { kind: "port-taken"; port: number }
+  /** The engine listens on the local network, and its computer has no address there. */
+  | { kind: "no-network" }
   | MarkMissing
   | { kind: "failed" }
   | { kind: "refused"; state: "no-phone" | "not-installed" | "not-running" | "bad-name" }

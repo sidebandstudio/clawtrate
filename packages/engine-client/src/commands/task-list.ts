@@ -10,6 +10,7 @@ import {
   type ChatServiceName,
   type MessageHit,
   type MessageSearch,
+  type SearchedTo,
   type PersonShown,
   type TaskNameOutcome,
 } from "@clawtrate/core";
@@ -42,6 +43,10 @@ type Hit = {
   taskId: string;
   botId: string;
   title: string;
+  /** In a settled chat; an older engine doesn't say. */
+  archived?: true;
+  /** In one this person can't reopen. */
+  cantChange?: true;
   messageId: string;
   role: string;
   checkInId?: string;
@@ -146,10 +151,10 @@ export const TASK_LIST_COMMANDS = {
   async searchMessages(command, { client }) {
     const { stamp } = command;
     if (stamp !== undefined) heldToHello(client, stamp);
-    const read = (payload: Record<string, unknown>) => {
-      if (stamp === undefined) return client.read("messages.search", payload);
+    const read = (payload: Record<string, unknown>, kind = "messages.search") => {
+      if (stamp === undefined) return client.read(kind, payload);
       heldToHello(client, stamp);
-      const once = client.readNow("messages.search", payload);
+      const once = client.readNow(kind, payload);
       if (once === null) throw new Error(NOT_CONNECTED);
       return once.then((answer) => {
         heldToHello(client, stamp);
@@ -164,23 +169,42 @@ export const TASK_LIST_COMMANDS = {
       archivedExcluded: 0,
     };
     if (command.query.trim() === "") return found;
-    // The list holds every task that is not archived: a hit in any other is left out and counted.
+    const bots = new Set(client.state.bots.map((bot) => bot.id));
+    if (command.settled && command.botId === null && command.after === undefined) {
+      const named = await read(
+        { text: command.query, limit: MAX_ARCHIVED_LISTED },
+        "tasks.archived",
+      ).catch((error: unknown) => {
+        // An older engine looks for none by name.
+        if (error instanceof EngineRefusal) return { tasks: [] };
+        throw error;
+      });
+      found.settled = (named as { tasks: Task[] }).tasks
+        .filter((task) => bots.has(task.botId))
+        .map(archived);
+    }
+    // The list holds every task that is not archived: a hit in any other is left out and counted,
+    // but for one the engine says is archived when those are asked for too.
     const shown = new Set(
       Object.values(client.state.tasksByBot).flatMap((tasks) => tasks.map((task) => task.key)),
     );
     const excluded = new Set<string>();
-    let after: unknown = null;
+    let after: SearchedTo | null = command.after ?? null;
     for (let pages = 1; ; pages += 1) {
-      const { hits, next } = (await read({
+      const { hits, next, quick } = (await read({
         text: command.query,
         ...(command.botId === null ? {} : { botId: command.botId }),
         limit: MESSAGE_SEARCH_LIMIT - found.hits.length,
         ...(after === null ? {} : { after }),
-      })) as { hits: Hit[]; next: unknown };
+      })) as { hits: Hit[]; next: SearchedTo | null; quick?: true };
       for (const hit of hits) {
         const role = ROLES[hit.role];
         if (role === undefined) continue;
-        if (!shown.has(hit.taskId)) {
+        // Offered in no search, as such a chat isn't by its name.
+        if (command.settled && hit.archived && hit.cantChange) continue;
+        const settled =
+          !shown.has(hit.taskId) && command.settled && hit.archived && bots.has(hit.botId);
+        if (!shown.has(hit.taskId) && !settled) {
           excluded.add(hit.taskId);
           continue;
         }
@@ -198,6 +222,7 @@ export const TASK_LIST_COMMANDS = {
           timestamp: hit.createdAt,
           snippet: client.hideOwnExcerpt(hit.excerpt),
           ...(hit.excerptPlain ? { plain: true as const } : {}),
+          ...(settled && { settled: true as const }),
         });
         found.titles[hit.taskId] = titleOf(hit.title);
       }
@@ -205,11 +230,14 @@ export const TASK_LIST_COMMANDS = {
       // Each read scans a bounded run of messages: read on, up to `SEARCH_PAGES` of them.
       if (found.hits.length >= MESSAGE_SEARCH_LIMIT || pages >= SEARCH_PAGES) {
         found.truncated = true;
+        // An engine from before stops its bots for long pages: it isn't asked for all of them.
+        if (command.readsOn && quick) found.searchedTo = next;
         break;
       }
       after = next;
     }
     found.archivedExcluded = excluded.size;
+    if (command.readsOn && excluded.size > 0) found.excluded = [...excluded];
     return found;
   },
 

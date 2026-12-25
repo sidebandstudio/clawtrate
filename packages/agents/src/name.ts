@@ -16,6 +16,8 @@ export interface ProgramCall {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
   readonly stdin: string;
+  /** How much of its output is kept, for a run whose answer is long; `MAX_OUTPUT_CHARS` if not given. */
+  readonly keepChars?: number;
   /** For a streamed question, pass chunks on instead of collecting stdout. */
   readonly onStdout?: (chunk: string) => void;
   /** The arguments are already quoted for `cmd.exe`. */
@@ -76,7 +78,7 @@ export const programStarter =
     child.stdout.on("data", (chunk: string) => {
       if (stopped) return;
       if (call.onStdout) return call.onStdout(chunk);
-      if (stdout.length < MAX_OUTPUT_CHARS) stdout += chunk;
+      if (stdout.length < (call.keepChars ?? MAX_OUTPUT_CHARS)) stdout += chunk;
       else stdoutCut = true;
     });
     child.stderr.setEncoding("utf8");
