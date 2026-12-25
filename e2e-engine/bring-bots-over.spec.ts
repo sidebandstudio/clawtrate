@@ -124,9 +124,7 @@ async function bringsBoth(
     await expect(transcript.getByText("Standup at ten.")).toBeVisible();
     const line = transcript.getByTestId("fresh-start");
     await expect(line).toContainText("Brought over from OpenClaw on");
-    await expect(line).toContainText(
-      "Pebble goes on from here, with its memory and the last messages above.",
-    );
+    await expect(line).toContainText("Pebble can read these messages when you ask.");
   } finally {
     for (const stop of stops) await stop().catch(() => {});
     rmSync(dir, { recursive: true, force: true });

@@ -83,6 +83,7 @@ import {
   retireGatewayGuides,
   type ImportFrom,
 } from "./import/work.ts";
+import { ANEW_LEFT_LINE } from "./import/anew.ts";
 import { WRITERS_LEFT_LINE } from "./import/writers.ts";
 import { engineKey } from "./lan/key.ts";
 import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
@@ -1266,6 +1267,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         computerName: names.own,
       });
       const turns = runner;
+      // Nothing it meets stops a start: what it left, the next one tries again.
+      try {
+        record.beginAnew();
+      } catch {
+        log?.(ANEW_LEFT_LINE);
+      }
       worker = record.startWorker({
         wakes: runner.wakes,
         handlers: {

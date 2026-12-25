@@ -1172,8 +1172,8 @@ export interface DeletedBots {
 
 /**
  * `fresh-start`: what is above it in the task was brought over by an import from `product`. `at` is
- * when the import wrote it. `goesOn`: the bot goes on from it, given the last of it; else something
- * was said in the task here before, and it can read what came over.
+ * when the import wrote it. `goesOn`: the bot goes on from it, given the last of what the person is
+ * known to have written there, with its answers; else it can read what came over.
  */
 export type TaskLine =
   | {

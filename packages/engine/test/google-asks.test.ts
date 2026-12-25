@@ -713,7 +713,7 @@ it("#4249: a chat with words from Slack is not the owner's alone, and an account
   expect(cards()).toEqual([]);
 });
 
-it("#5717: a read asks in a chat that goes on from one brought over, whose old messages nobody is known to have written", async () => {
+it("#5717: a read asks in a chat brought over whose old messages nobody is known to have written", async () => {
   const s = await setup();
   s.grant("calendar-read");
   expect(await (await s.chat()).asksToRead()).toBe(false);
@@ -725,9 +725,9 @@ it("#5717: a read asks in a chat that goes on from one brought over, whose old m
   const line = JSON.stringify({ kind: "fresh-start", product: "openclaw", at: 0, goesOn: true });
   bring.run("line", taskId, "system", "Brought over", -1, "import-line:openclaw:i1", line);
   const messageId = s.send(taskId);
-  // The bot is given the old words with the first message.
+  // The bot isn't given the old words with the first message, but can read them.
   const given = { taskId, before: messageId, timeZone: "UTC", readTask: true };
-  expect(taskHandoff(s.record, given)).toContain("What's on today?");
+  expect(taskHandoff(s.record, given)).toBeUndefined();
   const first = await s.started(messageId);
   expect(await first.asksToRead()).toBe(true);
   expect(await (await s.next(first)).asksToRead()).toBe(true);
