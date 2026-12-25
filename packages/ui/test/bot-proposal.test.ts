@@ -129,7 +129,7 @@ describe("the card of a new bot a bot suggested", () => {
 
   it("#5686: with a newer suggestion in the chat, the earlier one says what it was and has no button", () => {
     const { text, buttons } = card(SUGGESTED, { after: [{ ...SUGGESTED, proposalId: "p2" }] });
-    expect(text).toBe("Ada suggested the bot Maple.");
+    expect(text).toBe("Ada suggested a bot called Maple.");
     expect(buttons).toEqual([]);
   });
 

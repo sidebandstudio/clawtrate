@@ -21,7 +21,7 @@ export const BOT_PROPOSAL_WORDS = {
   title: (name: string) => `New bot: ${name}`,
   setUp: "Set it up",
   ready: (name: string) => `${name} is ready`,
-  earlier: (bot: string, name: string) => `${bot} suggested the bot ${name}.`,
+  earlier: (bot: string, name: string) => `${bot} suggested a bot called ${name}.`,
   notYours: "Only an Owner or a Manager can make a bot.",
 } as const;
 const W = BOT_PROPOSAL_WORDS;

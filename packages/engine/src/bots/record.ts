@@ -111,7 +111,7 @@ import {
   markGoogleRead,
 } from "../connections/google-models.ts";
 import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
-import { botProposalReceipt, botProposalUnfit } from "./bot-proposal.ts";
+import { botProposalReceipt, botProposalReopened, botProposalUnfit } from "./bot-proposal.ts";
 import { madeLine, nameInLine } from "./make.ts";
 import type { GivenReference } from "./references.ts";
 import type { FolderGone } from "./trash.ts";
@@ -1013,7 +1013,11 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
         }
       : { botId, status: "failed", failure: failed };
     return {
-      events: [{ kind: "bot.settled", payload }, ...madeLine(state, botId, ok, newId)],
+      events: [
+        { kind: "bot.settled", payload },
+        ...madeLine(state, botId, ok, newId),
+        ...(ok ? [] : botProposalReopened(state, botId)),
+      ],
       effects: [],
     };
   }
@@ -1932,6 +1936,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
           payload: { botId: row.id, done: row.pending, ...patch },
         });
       }
+      if (patch.failure === "interrupted") events.push(...botProposalReopened(state, row.id));
       // A failed make whose folder is found whole is made after all: its line says so now.
       if (row.status === "creating" || patch.status === "ready") {
         events.push(...madeLine(state, row.id, patch.status === "ready", newId, events));

@@ -2,18 +2,13 @@
 // chat that the app draws as a card. Only a person's `bot.create` makes the bot, in New bot, where
 // they change what they like. It names the card it was opened from, and its receipt goes on the
 // card's line in the same write, so one suggestion makes one bot.
+import { BOT_PROPOSAL_ANSWERED, BOT_PROPOSAL_EARLIER, BOT_PROPOSAL_GONE } from "@clawtrate/core";
 import type { Bot } from "./bot.ts";
 import type { NewEvent, Payload, StateView, Task, Turn } from "../types.ts";
 import type { TaskLine } from "../wire/frames.ts";
 import { isNewest, proposalIn } from "./team-proposal.ts";
 
 type Proposed = Extract<TaskLine, { kind: "bot-proposed" }>;
-
-/** The `proposal` of a `bot.create` names no card in the record, as when its chat was deleted. */
-export const BOT_PROPOSAL_GONE = "That suggestion is no longer there.";
-export const BOT_PROPOSAL_ANSWERED = "That suggestion was used already.";
-/** A later suggestion in the chat took its place. */
-export const BOT_PROPOSAL_EARLIER = "There is a newer suggestion in that chat. Use that one.";
 
 /** The suggestion's line, after the task's last message. */
 export function botProposed(
@@ -32,12 +27,20 @@ export function botProposed(
   return { kind: "message.sent", taskId: task.id, payload };
 }
 
-/** Whether a bot was suggested in the task since the message the turn answers. */
+/** Whether a bot was suggested in the turn, or in one it tries again. */
 export function suggestedIn(state: StateView, turn: Turn): boolean {
-  const from = state.message(turn.messageId)?.ordinal ?? 0;
+  const before = turn.retryOf === undefined ? undefined : state.turn(turn.retryOf);
+  if (before !== undefined && suggestedIn(state, before)) return true;
+  const { startedAt, endedAt } = turn;
   return state
     .messages(turn.taskId)
-    .some((each) => each.line?.kind === "bot-proposed" && each.ordinal > from);
+    .some(
+      ({ line, createdAt }) =>
+        line?.kind === "bot-proposed" &&
+        startedAt !== null &&
+        createdAt >= startedAt &&
+        (endedAt === null || createdAt <= endedAt),
+    );
 }
 
 /** Why a `bot.create` can't answer the suggestion it names; undefined when it can, or names none. */
@@ -61,4 +64,12 @@ export function botProposalReceipt(state: StateView, payload: Payload, bot: Bot)
       payload: { messageId: found.message.id, proposalId: found.line.proposalId, receipt },
     },
   ];
+}
+
+/** The bot a person made from a suggestion has no folder after all: its card can be used again. */
+export function botProposalReopened(state: StateView, botId: string): NewEvent[] {
+  const card = state.suggestionOf(botId);
+  if (card === undefined) return [];
+  const { taskId, ...named } = card;
+  return [{ kind: "bot.proposal.receipt", taskId, payload: { ...named, receipt: null } }];
 }

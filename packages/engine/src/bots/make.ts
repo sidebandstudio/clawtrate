@@ -3,7 +3,7 @@
 // client's. Whether the person asked is read from the record, never from what the message says.
 import type { DatabaseSync } from "node:sqlite";
 import { cleanText } from "@clawtrate/agents";
-import { MAX_BOT_JOB_CHARS } from "@clawtrate/core";
+import { MAX_BOT_JOB_CHARS, type BotTeamPress } from "@clawtrate/core";
 import type {
   Command,
   Decider,
@@ -67,6 +67,8 @@ export interface MakeView {
   unsaidMake(botId: string): (BotMake & { said: MadeLine }) | undefined;
   /** Whether a bot was made in the turn, with `make_bot`: a copy isn't one. */
   madeInTurn(turnId: string): boolean;
+  /** The card of the suggestion a person made the bot from (`bot-proposal.ts`). */
+  suggestionOf(botId: string): (BotTeamPress & { taskId: string }) | undefined;
   /** How far down a chain of bots made by bots the bot is: 0 for one no bot made. */
   madeDepth(botId: string): number;
   /** The bots `makerId` made that are not removed and that no person has used. */
@@ -109,6 +111,18 @@ export function makeView(db: DatabaseSync): MakeView {
            WHERE turn_id = ? AND json_extract(line_json, '$.line.copyOf') IS NULL`,
         )
         .get(turnId) !== undefined,
+    suggestionOf(botId) {
+      const row = db
+        .prepare(
+          `SELECT id, task_id, json_extract(line_json, '$.proposalId') AS proposal_id FROM messages
+           WHERE json_extract(line_json, '$.kind') = 'bot-proposed'
+             AND json_extract(line_json, '$.receipt.botId') = ?`,
+        )
+        .get(botId);
+      if (row === undefined) return undefined;
+      const [messageId, proposalId] = [String(row.id), String(row.proposal_id)];
+      return { messageId, proposalId, taskId: String(row.task_id) };
+    },
     madeDepth: (botId) =>
       Number(db.prepare("SELECT depth FROM bot_makes WHERE bot_id = ?").get(botId)?.depth ?? 0),
     unusedMade(makerId) {
@@ -173,8 +187,8 @@ const NOT_ASKED =
   '"Ask me again in a new message."';
 const SETTLING = "Your own settings are being changed; try again in a moment.";
 const ONE_A_TURN = "You have already made a bot in this turn; one turn makes at most one.";
-const ONE_SUGGESTED =
-  "You have already suggested a bot in this turn; one turn suggests at most one.";
+export const ONE_SUGGESTED =
+  "You have already suggested a bot in this turn; one turn suggests at most one. Its card is in this chat.";
 const CHAIN_FULL =
   `You were made by a bot, down a chain of ${MAX_MADE_CHAIN} bots each made by the one ` +
   "before, the most there may be: you cannot make another.";
