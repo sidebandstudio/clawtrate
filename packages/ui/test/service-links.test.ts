@@ -272,7 +272,7 @@ describe("#4187: Slack and Discord in Connections", () => {
       ["slack", 1],
     ]);
     expect(placeWords(direct, true)).toBe("your Discord messages");
-    expect(movedWords(direct, "Otto", "Pip")).toBe(
+    expect(movedWords(direct, [direct, rota, other], "Otto", "Pip")).toBe(
       "Your Discord messages now go to Pip, not Otto.",
     );
   });
