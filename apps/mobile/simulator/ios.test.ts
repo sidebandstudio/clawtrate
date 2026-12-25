@@ -173,6 +173,8 @@ import { cutOffLine } from "../../../packages/engine/src/remote.ts";
 import { programNameOf } from "../../../packages/engine/src/wire/subscription-name.ts";
 import { RUNS_ON_WORDS } from "../../../packages/ui/src/bots/runs-on-words.ts";
 import { WORKS_ON_WORDS } from "../../../packages/ui/src/bots/works-on-words.ts";
+import { DECIDES_WORDS } from "../../../packages/ui/src/bots/decides-itself.ts";
+import { ASK_FIRST_LABEL } from "../../../packages/ui/src/bots/words.ts";
 import {
   DEVICE_LINE,
   DEVICE_START,
@@ -193,6 +195,7 @@ import {
   ENGINE_MACHINE,
   MACHINE_SAYS,
   engineWorksOn,
+  engineBotAgent,
   ENGINE_DRAFTER,
   ENGINE_DRAFT_REPLY,
   ENGINE_FILED,
@@ -4847,6 +4850,60 @@ describe("the iOS app", () => {
       } finally {
         await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
+    },
+  );
+
+  it(
+    "on the engine: #5616: on iPhone, a bot that asks before changes moves to Kiro only after its question, and its profile then says Kiro decides this itself in the switch's place",
+    { tags: ["engine"] },
+    async () => {
+      const shared = env.engine;
+      if (!shared) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      // An engine of this check's own with Kiro here, and a machine joined so Runs on shows.
+      const at = await serveMachineEngine({ kiro: true });
+      onTestFinished(() => at.close());
+      const [pip] = (await engineBots(at.url, at.credential, ["Pip"])) as [string];
+      const kept = () => engineBotAgent(at.url, at.credential, pip);
+      expect(await kept()).toEqual({ agent: "codex", permissions: "ask" });
+      const question = lit(DECIDES_WORDS.title("Pip", "Kiro"));
+      process.env.CLAWTRATE_IOS_ENGINE = at.url;
+      process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL = at.credential;
+      try {
+        launch({ fresh: true, engine: true });
+      } finally {
+        process.env.CLAWTRATE_IOS_ENGINE = shared.url;
+        process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL = shared.credential;
+      }
+      await picturedSteps("engine-decides-itself-question", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${pip}` }),
+        ...openBotTasks(pip),
+        tap({ id: "bot-name", text: "Pip" }),
+        waitFor({ id: "bot-profile" }, 20_000),
+        scrollTo({ id: "bot-ask-first" }, "DOWN", SETTINGS_SCROLL_MS),
+        scrollTo({ id: "profile-runs-on" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "profile-runs-on" }),
+        waitFor({ id: "move-bot-title", text: lit(RUNS_ON_WORDS.sheetTitle("Pip")) }, 20_000),
+        tap({ id: "move-bot-choice-kiro" }),
+        tap({ id: "move-bot-confirm", enabled: true }),
+        waitFor(question, 10_000),
+        see(lit(DECIDES_WORDS.text("Kiro"))),
+        still,
+        capture("engine-decides-itself-question", "light"),
+      ]);
+      // Asked, and not yet answered: nothing changed.
+      expect(await kept()).toEqual({ agent: "codex", permissions: "ask" });
+      await picturedSteps("engine-decides-itself-row", [
+        tap(lit(DECIDES_WORDS.change("Kiro"))),
+        waitGone({ id: "move-bot" }, 30_000),
+        scrollTo({ id: "bot-decides-itself", text: lit(DECIDES_WORDS.row("Kiro")) }, "UP"),
+        see(lit(ASK_FIRST_LABEL)),
+        notSee({ id: "bot-ask-first" }),
+        still,
+        capture("engine-decides-itself-row", "light"),
+      ]);
+      // The setting stays, to count again on an agent held to it.
+      expect(await kept()).toEqual({ agent: "kiro", permissions: "ask" });
     },
   );
 

@@ -1343,9 +1343,11 @@ export const MACHINE_SAYS = "Watering the beds on the spare laptop";
  * (`remoteTurns` is off by default), with `ENGINE_MACHINE` joined to it as a person joins one with
  * a work code. There Claude Code is signed in and Codex isn't; here only Codex is. A run there says
  * `MACHINE_SAYS`, then holds until its machine goes. `drop` ends the machine's link, as a lost
- * network would, and `remove` takes the machine away, as its owner does from Settings.
+ * network would, and `remove` takes the machine away, as its owner does from Settings. With `kiro`,
+ * Kiro is signed in here too: it decides by itself when it asks, as no agent of the shared engine
+ * does.
  */
-export async function serveMachineEngine() {
+export async function serveMachineEngine({ kiro = false } = {}) {
   const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-machine-"));
   const credential = randomBytes(32).toString("base64url");
   const work = join(home, "work");
@@ -1372,12 +1374,15 @@ export async function serveMachineEngine() {
         ],
       }).openSession(input),
   });
+  const agents = new Map([["codex", new LookedAgent({ turns: [] })]]);
+  if (kiro)
+    agents.set("kiro", new LookedAgent({ turns: [], capabilities: { ownPermissions: true } }));
   try {
     const engine = await startEngine({
       home: join(home, "engine"),
       remoteTurns: true,
       ownerSecret: credential,
-      agents: new Map([["codex", new LookedAgent({ turns: [] })]]),
+      agents,
       env: {},
       computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
     });
@@ -2161,6 +2166,15 @@ export function engineBotName(url: string, credential: string, botId: string) {
   return asOwner(url, credential, async (client) => {
     await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
     return client.state.bots.find((bot) => bot.id === botId)?.name ?? null;
+  });
+}
+
+/** The agent the bot runs on as the engine keeps it, and whether it is set to ask before changes. */
+export function engineBotAgent(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
+    const bot = client.bot(botId);
+    return { agent: bot?.agent, permissions: bot?.permissions };
   });
 }
 
