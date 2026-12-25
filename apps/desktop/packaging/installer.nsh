@@ -50,8 +50,9 @@
 ; part of the command. A program counts when it runs from inside that folder, not from one whose
 ; name only begins the same, unless Windows says it belongs to another account. If the search
 ; itself fails, the installer uses the template's own steps for when PowerShell can't be used:
-; they find and end every Clawtrate.exe of this user, which can close another copy but never
-; replaces a file in use. test/update/windows-install.test.ts fails if the template changes.
+; they find and end every Clawtrate.exe of this user, which can close another copy, but the
+; installer never goes on as if nothing ran. test/update/windows-install.test.ts fails if the
+; template changes.
 
 ; The template declares these only without the hook.
 !include "getProcessInfo.nsh"
