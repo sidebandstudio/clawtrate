@@ -15,15 +15,8 @@
     - text: Send email Not available yet. Off
     - button "Remove Otto's access"
   - group "Google club@example.com":
-    - text: Google club@example.com Read Gmail This account doesn't give this permission.
-    - switch "Read Gmail" [disabled]
-    - text: Save drafts
-    - button "About Save drafts"
-    - text: This account doesn't give this permission.
-    - switch "Save drafts" [disabled]
-    - text: Read calendar Reads events without asking each time.
+    - text: Google club@example.com Read calendar Reads events without asking each time.
     - switch "Read calendar" [disabled]
-    - text: Send email Not available yet. Off
   - button "Remove all of Otto's access": Remove all of Otto's access Keep this account connected for other bots.
   - status
 - status
