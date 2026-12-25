@@ -7,8 +7,10 @@ import type { WorkCode, WorkMachine } from "@clawtrate/core";
 import { useState } from "react";
 import { runsComputer } from "../access.ts";
 import { ENGINE_PROGRAM } from "../background-engine.ts";
+import { decidesItself } from "../bots/decides-itself.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
+import { agentWord } from "../bots/works-on-words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CommandLine } from "../ConnectScreen.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
@@ -96,7 +98,11 @@ export function WorkPage({
   onClose: () => void;
 }) {
   const bots = useBotsOn(machine);
-  const { botsElsewhere, connection } = useClawtrateState();
+  const { botsElsewhere, connection, engineAgents, accounts } = useClawtrateState();
+  const decides = (botId: string) => {
+    const agent = accounts.bindings.find((each) => each.botId === botId)?.provider;
+    return agent && decidesItself(engineAgents, agent) ? agentWord(agent) : undefined;
+  };
   return (
     <div className="settings-cards mh-cards" data-testid="work-machine-page">
       <div className="facts settings-card">
@@ -128,7 +134,7 @@ export function WorkPage({
               </div>
             ) : (
               bots.map((bot) => {
-                const line = W.botLine(bot.permissions, bot.routinesOn);
+                const line = W.botLine(bot.permissions, bot.routinesOn, decides(bot.id));
                 return (
                   <div key={bot.id} className="settings-card-row mh-row">
                     <button

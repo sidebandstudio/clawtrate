@@ -145,29 +145,42 @@ export const ANOTHER_COMPUTER = "another computer";
 
 /**
  * What the main chat of the bot `name` says once it has moved here from the computer `from`, where
- * that has a name: whether it asks before changes, whether it has rules, and how many of its
- * routines are on.
+ * that has a name: whether it asks before changes, or that its program (`decides`) decides that;
+ * whether it has rules, and how many of its routines are on.
  */
 export function botMovedLine(
   name: string,
   {
     from,
     permissions,
+    decides,
     rules,
     routines,
-  }: { from?: string; permissions: "full" | "ask"; rules?: true; routines: number },
+  }: {
+    from?: string;
+    permissions: "full" | "ask";
+    decides?: string;
+    rules?: true;
+    routines: number;
+  },
 ): string {
   const moved = from === undefined ? "." : ` from ${from}, and keeps working there.`;
-  const asks = permissions === "ask" ? "It asks before changes" : "It works without asking";
   const on =
     routines === 0
       ? null
       : routines === 1
-        ? "and one of its routines is on"
-        : `and ${routines} of its routines are on`;
+        ? "one of its routines is on"
+        : `${routines} of its routines are on`;
   const has = rules ? "has rules of its own" : null;
+  if (decides !== undefined) {
+    const more = [has && `${name} ${has}`, on?.replace("its", `${name}'s`)].filter(Boolean);
+    const said = more.join(", and ");
+    const rest = said === "" ? "" : ` ${said.charAt(0).toUpperCase()}${said.slice(1)}.`;
+    return `${name} moved here${moved} ${decides} decides by itself when it asks.${rest}`;
+  }
+  const asks = permissions === "ask" ? "It asks before changes" : "It works without asking";
   const rest =
-    on === null ? (has === null ? "" : ` and ${has}`) : `, ${has ? `${has}, ` : ""}${on}`;
+    on === null ? (has === null ? "" : ` and ${has}`) : `, ${has ? `${has}, ` : ""}and ${on}`;
   return `${name} moved here${moved} ${asks}${rest}.`;
 }
 
