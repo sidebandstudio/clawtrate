@@ -116,7 +116,7 @@ export const TAILSCALE_WORDS = {
   turnOffFailed: "Couldn't turn off Tailscale. It may still be on. Press Try again.",
   offPending: "Turning off Tailscale…",
   offPendingLine:
-    "Tailscale may still add the address, and Clawtrate removes it if it does within two minutes.",
+    "Tailscale may still add the address. If it does within two minutes of you turning it on, Clawtrate removes it.",
   left: {
     changed: (here: string) =>
       `The address for ${here} was changed outside Clawtrate, so Clawtrate left it as it is.`,
