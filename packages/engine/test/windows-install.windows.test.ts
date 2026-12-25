@@ -479,7 +479,10 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", TOGET
       const bytes = readFileSync(module);
       const extra = { PSExecutionPolicyPreference: "RemoteSigned" };
       const signature = join(place.home, "signature.txt");
-      // What Windows says of the saved script, and whether the PC trusts who signed it.
+      const reason = join(place.home, "reason.txt");
+      // What Windows says of the saved script, and whether the PC trusts who signed it. Then why
+      // PowerShell itself refuses it: Windows also finds a signature in its catalogs, where
+      // PowerShell's policy doesn't look.
       const before = `
 $signature=Get-AuthenticodeSignature -LiteralPath $env:CLAWTRATE_INSTALLER
 $trusted=@(foreach ($at in 'CurrentUser','LocalMachine') {
@@ -488,7 +491,12 @@ $trusted=@(foreach ($at in 'CurrentUser','LocalMachine') {
   foreach ($each in $store.Certificates) {$each.Thumbprint}
   $store.Close()
 }) -contains $signature.SignerCertificate.Thumbprint
-[IO.File]::WriteAllText(${ps(signature)},"$($signature.Status), trusted: $trusted")`;
+[IO.File]::WriteAllText(${ps(signature)},"$($signature.Status), trusted: $trusted")
+$why=try {$null=& $env:CLAWTRATE_INSTALLER; 'ran'} catch {
+  $inner=$_.Exception.InnerException
+  "$($_.Exception.GetType().Name), $(if ($inner) {$inner.GetType().Name} else {'nothing'}): $($_.Exception.Message)"
+}
+[IO.File]::WriteAllText(${ps(reason)},$why)`;
       const [refused, control] = await Promise.all([
         holder(place, "claude", bytes, { extra, before }),
         // The control: the same bytes without the mark pass everything else the holder asks.
@@ -499,6 +507,11 @@ $trusted=@(foreach ($at in 'CurrentUser','LocalMachine') {
         readFileSync(signature, "utf8"),
         `${module} is no script with a good signature of a publisher this PC doesn't trust, so this case can't tell`,
       ).toBe("Valid, trusted: False");
+      // For a script it takes as not signed, that is UnauthorizedAccessException. For a publisher
+      // it doesn't trust it asks the person, which this session can't.
+      expect(readFileSync(reason, "utf8")).toMatch(
+        /^PSSecurityException, (?!UnauthorizedAccessException|nothing)\w+: /u,
+      );
       expect(end.code).toBe(POLICY_REFUSED);
       expect([0, INSTALLER_FAILED]).toContain(ran.code);
     },
