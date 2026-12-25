@@ -86,8 +86,9 @@ async function engineWith(adapter: AgentAdapter, others: [string, AgentAdapter][
       home: tempDir("person-"),
       fetch: async (url) => {
         fetched.push(String(url));
-        throw new Error("never fetched");
+        throw new Error("nothing is fetched here");
       },
+      canRun: () => true,
     },
   });
   onTestFinished(() => engine.close());
@@ -141,26 +142,30 @@ describe("Kiro, released", () => {
 });
 
 describe("Kiro, offered", () => {
-  it("not on this computer: its own install line to copy, which the engine never runs", async () => {
+  it("#5467: not on this computer: the engine offers to install it, from its maker's own address", async () => {
     const { adapter } = kiro({ found: false }, []);
     const { peer, setUp, fetched } = await engineWith(adapter);
     const row = rowOf(await shellWith(peer, settled))!;
     expect(row).toMatchObject({
       state: "not-found",
       installCommand: KIRO_LINES.posix,
-      canInstall: false,
+      canInstall: true,
       signInCommand: "kiro-cli login",
       canSignIn: false,
       installing: false,
     });
     expect(KIRO_LINES).toEqual({
-      posix: "curl -fsSL https://cli.kiro.dev/install | bash",
+      posix: "curl -fsSL https://cli.kiro.dev/install | bash -s -- --version 3.14.0",
       windows: "irm 'https://cli.kiro.dev/install.ps1' | iex",
     });
-    const asked = await send(peer, "call", "agent.install", { agent: "kiro" });
-    expect(asked).toMatchObject({ ok: true, value: { result: "failed", reason: "not-supported" } });
-    expect(setUp.started).toEqual([]);
     expect(fetched).toEqual([]);
+    const asked = await send(peer, "call", "agent.install", { agent: "kiro" });
+    expect(asked).toMatchObject({
+      ok: true,
+      value: { result: "failed", reason: "download-failed" },
+    });
+    expect(fetched).toEqual(["https://cli.kiro.dev/install"]);
+    expect(setUp.started).toEqual([]);
   });
 
   it("there: signed in, signed out or not known, as its look says, and its sign-in left to its own command", async () => {

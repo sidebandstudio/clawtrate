@@ -4195,13 +4195,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "findAccounts":
     case "recheckSignIn":
       return { type: command.type };
-    case "installAgent":
+    case "installAgent": {
+      const { agent } = command;
+      if (agent !== "claude" && agent !== "codex" && agent !== "kiro" && agent !== "copilot")
+        throw new Error("invalid agent");
+      return { type: command.type, agent };
+    }
     case "signInAgent":
     case "stopAgentSignIn":
     case "sendAgentSignInCode": {
       if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
       const { agent } = command;
-      if (command.type === "installAgent") return { type: command.type, agent };
       // A named subscription of that agent only.
       const account = command.profileId === undefined ? undefined : profileId(command.profileId);
       if (account !== undefined && !account.startsWith(`${agent}:`))
