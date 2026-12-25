@@ -55,9 +55,9 @@ import {
   EFFORT_SAVED,
   effortFor,
   levelWord,
+  modelNote,
   modelsOf,
   providerName,
-  todayNote,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
@@ -538,19 +538,22 @@ function ModelChoices({
                 ),
               })}
           >
-            {models.map((model) => (
-              <ChoiceRow
-                key={model.id}
-                label={redact(engine ? (model.name ?? model.id) : model.id)}
-                // The agent's default says what it runs today.
-                detail={engine && model.today ? todayNote(redact(model.today)) : undefined}
-                selected={model === current}
-                disabled={busy || !model.available}
-                unavailable={!model.available}
-                testID="task-model-choice"
-                onPress={() => onChoose(model)}
-              />
-            ))}
+            {models.map((model) => {
+              // What the agent's default runs today, and what to read before choosing it (#5406).
+              const note = engine ? modelNote(model) : undefined;
+              return (
+                <ChoiceRow
+                  key={model.id}
+                  label={redact(engine ? (model.name ?? model.id) : model.id)}
+                  detail={note && redact(note)}
+                  selected={model === current}
+                  disabled={busy || !model.available}
+                  unavailable={!model.available}
+                  testID="task-model-choice"
+                  onPress={() => onChoose(model)}
+                />
+              );
+            })}
           </Section>
         ))}
         {children}
