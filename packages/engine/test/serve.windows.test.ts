@@ -23,7 +23,12 @@ import { ScriptedAgent, type AgentAdapter } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { AgentSetUp } from "../src/agents/setup.ts";
-import { CONTROL_DEADLINE_MS, CONTROL_SOCKET, CONTROL_WAIT_MS } from "../src/control.ts";
+import {
+  askControl,
+  CONTROL_DEADLINE_MS,
+  CONTROL_SOCKET,
+  CONTROL_WAIT_MS,
+} from "../src/control.ts";
 import {
   CONTROL_FILE,
   CONTROL_FILE_NEW,
@@ -286,6 +291,10 @@ describe("serve on Windows", () => {
     expect(await status(personHome, home, homeCheck({ refuse: line }).check)).toBe(
       `refused: ${line}`,
     );
+    // So is a request made with no command around it, as the service's look at an engine is.
+    await expect(
+      askControl(home, { request: "status" }, "win32", homeCheck({ refuse: line }).check),
+    ).rejects.toThrow(line);
     expect(connections).toBe(0);
   });
 
