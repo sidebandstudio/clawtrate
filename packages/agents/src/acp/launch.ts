@@ -20,6 +20,11 @@ export interface AcpAgent {
   /** What starts the program as an ACP agent on its standard input and output. */
   readonly args: readonly string[];
   /**
+   * npm's own settings for every start of the program, a look's runs too: each variable, unless
+   * the environment sets it, in any case, as npm reads its variables.
+   */
+  readonly npmSettings?: Readonly<Record<string, string>>;
+  /**
    * The variable the program reads its settings and sign-in folder from; none when it has no one
    * such folder, and then a session cannot be given a `home`.
    */
@@ -203,6 +208,10 @@ export interface AcpAgent {
   };
 }
 
+/** Whether `env` sets npm's variable `name`, which npm reads in any case. */
+export const setsForNpm = (env: Readonly<Record<string, string>>, name: string): boolean =>
+  Object.keys(env).some((key) => key.toLowerCase() === name);
+
 /** The agent's program: `programPath`, or the first on the session's PATH; undefined when none. */
 export async function findAcpProgram(
   agent: AcpAgent,
@@ -230,6 +239,8 @@ export function acpLaunch(
   host: LaunchHost = THIS_HOST,
 ): ProgramLaunch {
   const env: Record<string, string> = { ...input.env };
+  for (const [name, value] of Object.entries(agent.npmSettings ?? {}))
+    if (!setsForNpm(input.env, name)) env[name] = value;
   if (input.home !== undefined) {
     if (agent.homeVariable === undefined)
       throw new Error(`${agent.name} has no setting for a folder of its own`);

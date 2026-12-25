@@ -13,7 +13,7 @@ import { OWN_TOOLS, TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { pathOf } from "../find.ts";
 import { cleanText, NOT_ONE_LINE } from "../text.ts";
 import { ASK_LABEL_MAX_CHARS, type FormQuestion, type QuestionForm } from "./asks.ts";
-import type { AcpAgent } from "./launch.ts";
+import { setsForNpm, type AcpAgent } from "./launch.ts";
 import { LOCAL_HOST } from "./local-access.ts";
 import { isRecord, text } from "./protocol.ts";
 
@@ -340,6 +340,9 @@ function commandShell(env: Readonly<Record<string, string>>, host: LaunchHost): 
   return folders.map((each) => posix.join(each, "bash")).find(host.exists) ?? "/bin/sh";
 }
 
+/** npm's variable for the check of what it installs. */
+const NPM_AUDIT = "npm_config_audit";
+
 /**
  * The shell of a bot whose commands can ask first: `commandShell`, without what only OpenCode's
  * start is given.
@@ -348,9 +351,10 @@ function commandShell(env: Readonly<Record<string, string>>, host: LaunchHost): 
 const openCodeShell: NonNullable<AcpAgent["ownFile"]> = ({ env, permissionMode }, host) => {
   if (permissionMode === "full-access" || host.platform === "win32") return undefined;
   const shell = commandShell(env, host);
+  const audit = setsForNpm(env, NPM_AUDIT) ? "" : ` ${NPM_AUDIT}`;
   const words = [
     "#!/bin/sh",
-    "unset OPENCODE_SERVER_USERNAME OPENCODE_SERVER_PASSWORD",
+    `unset OPENCODE_SERVER_USERNAME OPENCODE_SERVER_PASSWORD${audit}`,
     `exec '${shell.replaceAll("'", "'\\''")}' "$@"`,
   ];
   return { name: posix.basename(shell), words: `${words.join("\n")}\n` };
@@ -410,6 +414,9 @@ export const OPENCODE: AcpAgent = {
   name: "OpenCode",
   program: "opencode",
   args: ["acp"],
+  // On its first start OpenCode installs a package of its own, and npm's check of it can keep
+  // OpenCode from answering for minutes.
+  npmSettings: { [NPM_AUDIT]: "false" },
   canResumeAfterRestart: true,
   // The binding and everything else here were proven on OpenCode 1.x; 2.x shares its name.
   majors: [1],
