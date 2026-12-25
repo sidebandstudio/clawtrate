@@ -31,6 +31,8 @@ export const RUNS_ON_WORDS = {
   name: "Name",
   plan: "Plan",
   limitsRead: "Limits read",
+  /** On a subscription's page: opens Usage with that one alone. */
+  seeUsage: "See usage",
   botsOn: "Bots on it",
   remove: "Remove",
   removeAsk: "Remove…",

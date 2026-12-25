@@ -356,6 +356,8 @@ export function Settings({
   const [phoneAsk, setPhoneAsk] = useState(0);
   // The subscription whose page Usage opened in Providers: its way back is to Usage.
   const [fromUsage, setFromUsage] = useState<{ account: string } | null>(null);
+  // Providers' way to Usage: the subscription to count alone, or null for all of them.
+  const [usageAsk, setUsageAsk] = useState<{ account: string | null } | null>(null);
   // Updates' rows of computers: each opens Computers at that computer's page.
   const [machineAsk, setMachineAsk] = useState<Pick<Machine, "kind" | "homeId"> | null>(null);
   const setSection = (
@@ -569,7 +571,12 @@ export function Settings({
       find(`[data-plan="${row}"], [data-page="usage-${row}"]`)?.focus();
     },
     onClose,
-    ...(shown.runsBots && { onUsage: () => setSection("usage") }),
+    ...(shown.runsBots && {
+      onUsage: (account?: string) => {
+        setUsageAsk({ account: account ?? null });
+        setSection("usage");
+      },
+    }),
   });
   const usageSection = useUsageSection({
     bots,
@@ -584,6 +591,7 @@ export function Settings({
     active: engine && section === "usage",
     shown: sectionShown,
     away: fromUsage !== null,
+    asked: usageAsk,
     toNav,
     announce,
     onOpenAccount: (account) => setSection("accounts", false, account),
