@@ -205,6 +205,14 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 namespace ClawtrateCheck {
+[StructLayout(LayoutKind.Sequential)]
+public struct MOUSEINPUT { public int dx; public int dy; public int mouseData; public int dwFlags; public int time; public IntPtr dwExtraInfo; }
+[StructLayout(LayoutKind.Sequential)]
+public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public int dwFlags; public int time; public IntPtr dwExtraInfo; }
+[StructLayout(LayoutKind.Explicit)]
+public struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+[StructLayout(LayoutKind.Sequential)]
+public struct INPUT { public int type; public InputUnion u; }
 public static class Desk {
   delegate bool EnumProc(IntPtr hwnd, IntPtr data);
   [StructLayout(LayoutKind.Sequential)]
@@ -218,7 +226,7 @@ public static class Desk {
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, [Out] int[] rect);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
-  [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+  [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, INPUT[] inputs, int size);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref IconId icon, [Out] int[] rect);
   static List<IntPtr> TopLevel(int pid) {
@@ -287,12 +295,17 @@ public static class Desk {
     }
     return null;
   }
-  // A press of the mouse at x, y on the screen, as a person's.
+  // A press of the mouse at x, y on the screen, as a person's: the button down and let go there,
+  // through SendInput (link-held-key.spec.ts sends a person's click the same way).
   public static void Press(int x, int y, bool right) {
-    SetCursorPos(x, y);
+    if (!SetCursorPos(x, y)) throw new System.ComponentModel.Win32Exception();
     System.Threading.Thread.Sleep(150);
-    mouse_event(right ? 0x8u : 0x2u, 0, 0, 0, UIntPtr.Zero);
-    mouse_event(right ? 0x10u : 0x4u, 0, 0, 0, UIntPtr.Zero);
+    INPUT[] two = new INPUT[2];
+    two[0].type = 0;
+    two[0].u.mi.dwFlags = right ? 0x0008 : 0x0002;
+    two[1].type = 0;
+    two[1].u.mi.dwFlags = right ? 0x0010 : 0x0004;
+    if (SendInput(2, two, Marshal.SizeOf(typeof(INPUT))) != 2) throw new System.ComponentModel.Win32Exception();
   }
 }
 }

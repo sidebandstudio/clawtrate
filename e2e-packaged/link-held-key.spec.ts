@@ -411,7 +411,8 @@ test("#5022: Enter held in another app as a chat link brings the window forward 
       }
       await view?.close().catch(() => {});
       if (copy.exitCode !== null) return;
-      // Windows refuses the close message until the window is shown.
+      // Asked once its window has shown, as Windows asks at sign-out (askToClose): closing the
+      // window no longer quits it (#5498).
       const shown = await expect
         .poll(() => mainWindowTitle(copy.pid!), { timeout: 20_000 })
         .toBe("Clawtrate")
@@ -429,7 +430,7 @@ test("#5022: Enter held in another app as a chat link brings the window forward 
           15_000,
         ));
       if (!quit) forceEnd(copy.pid!);
-      expect(refused, "asking the copy to close").toBeNull();
+      expect(refused, "asking the copy to quit").toBeNull();
       expect(quit, "the copy quit within 15 seconds").toBe(true);
     },
   );

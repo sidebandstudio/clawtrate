@@ -474,7 +474,7 @@ test("#312: started from a console, the app keeps running with its engine after 
   // Nothing of the app held the console, so a person's prompt closes it with `exit` too.
   expect(held, "the processes on the console as it closed").toEqual([first.console.launcher]);
 
-  // And it closes when asked, leaving nothing of it running.
+  // And it quits when Windows asks as at sign-out, leaving nothing of it running.
   await browser!.close();
   browser = undefined;
   expect(askToClose(main.pid), "asking the app to close").toBeNull();
