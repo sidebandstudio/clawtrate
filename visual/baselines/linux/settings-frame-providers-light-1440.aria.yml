@@ -32,29 +32,26 @@
 - separator "Sidebar width"
 - region "Providers":
   - heading "Providers" [level=3]
+  - button "Add account"
   - group "Subscriptions":
     - heading "Subscriptions" [level=4]
     - list:
       - listitem:
-        - button "openai · Work, 2 bots. Open.": openai · Work
+        - button "Claude Code, Claude Max · 3 bots · New bots start here, Signed in. Open.": Claude Code Default Claude Max Signed in
       - listitem:
-        - button "openai · Home, 1 bot. Open.": openai · Home
+        - button "Claude Code · Work, Claude Team · 1 bot, Signed in. Open.": Claude Code · Work Claude Team Signed in
       - listitem:
-        - button "xai · Personal, No bots yet. Open.": xai · Personal
+        - button "Codex, ChatGPT Plus · 1 bot, Signed in. Open.": Codex ChatGPT Plus Signed in
       - listitem:
-        - button "github-copilot, No bots yet. Open.": github-copilot
-      - listitem:
-        - button "anthropic · Lab key, No bots yet. Open.": anthropic · Lab key
-      - listitem:
-        - button "anthropic · Pip's key, No bots yet. Open.": anthropic · Pip's key
+        - button "Codex · Side project, No bots yet, Signed in. Open.": Codex · Side project Signed in
+    - paragraph: The default applies to new bots. Each bot uses its own selected account.
   - group "Bots":
     - heading "Bots" [level=4]
-    - button "main"
-    - button "Juniper": Juniper research
-    - button "Marlow openai · Work": Marlow editing openai · Work
-    - button "Otto openai · Work": Otto home server operations openai · Work
-    - button "Pip openai · Home": Pip planning openai · Home
-    - button "Quartermaster of the Family Calendar and Errands": Quartermaster of the Family Calendar and Errands household logistics
+    - button "Juniper Claude Code": Juniper research Claude Code
+    - button "Marlow Claude Code · Work": Marlow editing Claude Code · Work
+    - button "Otto Claude Code": Otto home server operations Claude Code
+    - button "Pip Codex": Pip planning Codex
+    - button "Quartermaster of the Family Calendar and Errands Claude Code": Quartermaster of the Family Calendar and Errands household logistics Claude Code
   - button "View all usage"
   - status
 - status
