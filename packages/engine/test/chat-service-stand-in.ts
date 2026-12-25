@@ -74,6 +74,8 @@ export const DISCORD_DIRECT: ChatServicePlace = {
   senderId: "100000000000000001",
   audience: "private",
 };
+/** The app's own id at Discord, as a sign-in there gives it. */
+export const DISCORD_APP = "400000000000000004";
 export const DISCORD_CHANNEL: ChatServicePlace = {
   ...DISCORD_DIRECT,
   workspaceId: "200000000000000002",
@@ -166,7 +168,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
     /** Every connection tried, and the engine ids that signed in, in order. */
     tried: 0,
     signedIn: [] as string[],
-    /** The app's id at Slack, as a sign-in there gives it; undefined from a service that doesn't. */
+    /** The same at Slack; undefined from a service that doesn't say it. */
     appId: "A0CLAWTRATE" as string | undefined,
     /** What the place a person uses the app in is called there. */
     placeName: "",
@@ -411,7 +413,10 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
                 ...(s.appId !== undefined && { appId: s.appId }),
                 places: [{ place: DIRECT, name: "" }],
               }
-            : { workspace: "", person: "Ana", places: [{ place: DISCORD_DIRECT, name: "" }] },
+            : {
+                ...{ workspace: "", person: "Ana", appId: DISCORD_APP },
+                places: [{ place: DISCORD_DIRECT, name: "" }],
+              },
         );
       }
       case "link": {

@@ -12,6 +12,8 @@ import {
   chatService,
   DIRECT,
   discord,
+  DISCORD_APP,
+  DISCORD_CHANNEL,
   DISCORD_DIRECT,
   soon,
 } from "./chat-service-stand-in.ts";
@@ -79,6 +81,45 @@ it("#4187: once direct messages in Slack are linked, the card has the app's id w
     const linkId = await its.link();
     await soon(() => expect(its.links()?.linking).toEqual({ ...card, linkId }));
   }
+});
+
+it("#5450: once direct messages in Discord are linked, the card has the app's id", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service, {
+    config: { origin: service.origin, discordKey: discord().key },
+  });
+  const linkId = await engine.link(DISCORD_DIRECT.placeId);
+  await soon(() =>
+    expect(engine.links()?.linking).toEqual({
+      ...{ step: "linked", service: "discord" },
+      ...{ linkId, appId: DISCORD_APP },
+    }),
+  );
+});
+
+it("#5450: a channel in Discord goes by its name, on one line, for whoever links it and for no other Owner", async () => {
+  const service = await chatService();
+  service.placeName = "#ro\u2028ta";
+  const config = { origin: service.origin, discordKey: discord().key };
+  const first = await chatEngine(service, { config });
+  const { request } = await first.call<{ request: string }>("start", { service: "discord" });
+  await first.call("finish", { request, code: "good" });
+  service.mention(request, DISCORD_CHANNEL);
+  const { placeId } = DISCORD_CHANNEL;
+  const place = "#ro ta";
+  await soon(() =>
+    expect(first.links()?.linking).toMatchObject({ step: "confirm", placeId, place }),
+  );
+  await first.call("confirm", { request, placeId, botId: "maple", replaces: null });
+  await soon(() => expect(first.links()?.links).toMatchObject([{ by: null, placeId, place }]));
+  await first.close();
+  const db = new DatabaseSync(join(first.home, "record.sqlite"));
+  addPerson(db, "sam", "owner");
+  db.exec("UPDATE chat_links SET person_id = 'sam'");
+  db.exec("UPDATE chat_service_links SET person_id = 'sam'");
+  db.close();
+  const engine = await chatEngine(service, { home: first.home, config });
+  await soon(() => expect(engine.links()?.links).toMatchObject([{ by: "sam", place: null }]));
 });
 
 it("#4187: the engine says of each link what can be changed there beside its bot: real work, in a private conversation alone", async () => {
