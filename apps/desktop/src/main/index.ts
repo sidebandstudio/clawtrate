@@ -103,6 +103,7 @@ import {
   watchArrival,
   type MoveHost,
 } from "./move-to-applications.ts";
+import { movingOptions, showMoving } from "./moving-window.ts";
 import { updateSettings } from "./update/update-settings.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
@@ -311,6 +312,8 @@ const pairedDevices = pairedDevicesHost(devicesInUse, (id) =>
 let ownMark = ownMarkHost(devicesInUse);
 
 let window: BrowserWindow | null = null;
+/** While a start asks about the move to Applications, or moves: Clawtrate's own window comes after. */
+let askingToMove = false;
 /** Set once the IPC handlers are in place, so a window can be opened for a link. */
 let started = false;
 /** The person opened Clawtrate, or a link, before it had started: a launch at login opens its window then. */
@@ -1294,13 +1297,23 @@ const moveHost = (): MoveHost => {
       return response === 0;
     },
     ending: () => quitting || endingSession,
-    mayGo() {
+    mayGo(asks) {
       if (quitting || endingSession) return false;
       const working = thisMac ? workingBotIds(thisMac.state) : [];
       if (working.every((id) => agreed.includes(id))) return true;
+      asks?.();
       const choice = confirmQuit(true);
       agreed = working;
       return choice !== "keep" && choice !== "cancel";
+    },
+    moving() {
+      // In Settings the button says it.
+      if (window) return;
+      return showMoving(
+        new BrowserWindow(movingOptions(nativeTheme.shouldUseDarkColors)),
+        join(RESOURCES, "icon.png"),
+        () => quitting || endingSession,
+      );
     },
     leave(moved) {
       // macOS keeps the login item for the copy that added it: the one in Applications adds itself.
@@ -1404,18 +1417,12 @@ async function startInterface(): Promise<void> {
   // A move cut short may have left Applications without the Clawtrate it had.
   if (realMac) await applications?.clear();
   const place = applications && (await applications.look());
-  if (
-    realMac &&
-    place &&
-    !app.getLoginItemSettings().wasOpenedAtLogin &&
-    (await askAtStart(
-      place,
-      applications,
-      moveHost(),
-      addedOnceFile(join(app.getPath("userData"), "move-asked")),
-    ))
-  )
-    return;
+  if (realMac && place && !app.getLoginItemSettings().wasOpenedAtLogin) {
+    askingToMove = true;
+    const asked = addedOnceFile(join(app.getPath("userData"), "move-asked"));
+    if (await askAtStart(place, applications, moveHost(), asked)) return;
+    askingToMove = false;
+  }
   if (quitting) return;
 
   // Parse the interface while the engine starts. Neither the first snapshot nor
@@ -2228,6 +2235,8 @@ function promote() {
 // On a Mac closing the window never quits, wherever the bots are: the Dock icon stays and opens one
 // again. Only a start that isn't through goes with its window.
 app.on("window-all-closed", () => {
+  // The move's small window has gone: why it couldn't move comes next.
+  if (askingToMove) return;
   const stays = process.platform === "darwin" && (started || menuItem.active);
   if (!stays || process.env.CLAWTRATE_SCREENSHOT) app.quit();
 });

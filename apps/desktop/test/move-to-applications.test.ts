@@ -15,13 +15,14 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { initialState, type Bot } from "@clawtrate/core";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   applicationsMover,
   askAtStart,
   keepMoved,
   LOOK_AGAIN_MS,
   movedLine,
+  MOVING_AFTER_MS,
   moveWhenAsked,
   QUESTIONS,
   takeMoved,
@@ -367,7 +368,8 @@ describe("what is asked", () => {
         return answer;
       }),
       ending: vi.fn(() => false),
-      mayGo: vi.fn(() => true),
+      mayGo: vi.fn((_asks?: () => void) => true),
+      moving: vi.fn((): (() => void) | undefined => undefined),
       leave: vi.fn(),
     } satisfies MoveHost;
     return { said, move, mover, host };
@@ -503,6 +505,24 @@ describe("what is asked", () => {
     expect(host.leave).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["newer", "A newer Clawtrate is already in Applications."],
+    ["same", "Clawtrate is already in Applications."],
+  ] as const)(
+    "#5730: a %s one that came to Applications meanwhile is offered, never replaced by hand",
+    async (place, words) => {
+      for (const opens of [true, false]) {
+        const { said, mover, host } = asking("offer", opens, "failed");
+        const looks = vi.spyOn(mover, "look").mockResolvedValue(place);
+        host.say.mockImplementationOnce(async ({ message }) => said.push(message) > 0);
+        expect(await askAtStart("offer", mover, host, once())).toBe(opens);
+        expect(looks).toHaveBeenCalledOnce();
+        expect(said).toEqual(["Move Clawtrate to Applications?", words]);
+        expect(host.leave).toHaveBeenCalledTimes(opens ? 1 : 0);
+      }
+    },
+  );
+
   it("#5730: pressed while a bot works, it asks before anything is copied", async () => {
     const { move, mover, host } = asking("offer", true);
     host.mayGo.mockReturnValue(false);
@@ -515,6 +535,122 @@ describe("what is asked", () => {
     newer.host.mayGo.mockReturnValue(false);
     await moveWhenAsked(newer.mover, newer.host);
     expect(newer.host.leave).not.toHaveBeenCalled();
+  });
+});
+
+describe("the small window while it moves", () => {
+  /** A move held until `ends`, and what the screen showed, in order. The clock stands still. */
+  function moving() {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const shown: string[] = [];
+    const held = Promise.withResolvers<"moved" | "stayed" | "failed">();
+    let working = false;
+    const mover: Mover = {
+      look: async () => "offer",
+      arrived: async () => false,
+      async move(mayGo) {
+        const result = await held.promise;
+        return result === "moved" && !mayGo() ? "stayed" : result;
+      },
+      moved: () => false,
+      clear: async () => {},
+    };
+    const host = {
+      async say({ message }) {
+        shown.push(message);
+        return true;
+      },
+      ending: vi.fn(() => false),
+      mayGo(asks) {
+        if (!working) return true;
+        asks?.();
+        shown.push("a bot at work?");
+        return false;
+      },
+      moving: vi.fn((): (() => void) | undefined => {
+        shown.push("moving");
+        return () => shown.push("gone");
+      }),
+      leave: () => shown.push("quits"),
+    } satisfies MoveHost;
+    const asked = { added: () => false, mark: vi.fn(() => true) };
+    return {
+      shown,
+      host,
+      start: () => askAtStart("offer", mover, host, asked),
+      press: () => moveWhenAsked(mover, host),
+      ends: held.resolve,
+      works: () => (working = true),
+      wait: (ms: number) => vi.advanceTimersByTimeAsync(ms),
+    };
+  }
+  const QUESTION = "Move Clawtrate to Applications?";
+  const FAILED = "Couldn't move it. Quit Clawtrate and drag it to Applications in Finder.";
+
+  it("#5730: a move quicker than half a second shows none, however it ends", async () => {
+    expect(MOVING_AFTER_MS).toBe(500);
+    for (const [end, last] of [
+      ["moved", "quits"],
+      ["failed", FAILED],
+    ] as const) {
+      const { shown, start, ends, wait } = moving();
+      const left = start();
+      await wait(MOVING_AFTER_MS - 1);
+      ends(end);
+      expect(await left).toBe(end === "moved");
+      await wait(MOVING_AFTER_MS * 10);
+      expect(shown).toEqual([QUESTION, last]);
+    }
+  });
+
+  it("#5730: a slower one shows one, which stays until Clawtrate quits", async () => {
+    const { shown, start, ends, wait } = moving();
+    const left = start();
+    await wait(MOVING_AFTER_MS);
+    expect(shown).toEqual([QUESTION, "moving"]);
+    await wait(60_000);
+    ends("moved");
+    expect(await left).toBe(true);
+    expect(shown).toEqual([QUESTION, "moving", "quits"]);
+  });
+
+  it("#5730: it is gone before Clawtrate says that it couldn't move", async () => {
+    const { shown, start, ends, wait } = moving();
+    const left = start();
+    await wait(6_000);
+    ends("failed");
+    expect(await left).toBe(false);
+    expect(shown).toEqual([QUESTION, "moving", "gone", FAILED]);
+  });
+
+  it("#5730: it is gone before the question about a bot that began to work, and doesn't come after it", async () => {
+    for (const ms of [6_000, 100]) {
+      const { shown, start, ends, works, wait } = moving();
+      const left = start();
+      await wait(ms);
+      works();
+      ends("moved");
+      expect(await left).toBe(false);
+      await wait(MOVING_AFTER_MS * 10);
+      const window = ms > MOVING_AFTER_MS ? ["moving", "gone"] : [];
+      expect(shown).toEqual([QUESTION, ...window, "a bot at work?"]);
+    }
+  });
+
+  it("#5730: none comes while Clawtrate quits, nor where its own window says so", async () => {
+    const quits = moving();
+    void quits.start();
+    quits.host.ending.mockReturnValue(true);
+    await quits.wait(MOVING_AFTER_MS * 10);
+    expect(quits.shown).not.toContain("moving");
+    const settings = moving();
+    settings.host.moving.mockReturnValue(undefined);
+    const pressed = settings.press();
+    await settings.wait(MOVING_AFTER_MS * 10);
+    settings.ends("failed");
+    await pressed;
+    expect(settings.shown).toEqual([FAILED]);
   });
 });
 
