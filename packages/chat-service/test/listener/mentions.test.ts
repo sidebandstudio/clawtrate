@@ -867,6 +867,92 @@ describe("A mention in a server", () => {
   });
 });
 
+describe("The name of a linked channel's server", () => {
+  const NAME = "canary-server";
+  const looked = () =>
+    server.gateway.asked.filter(({ call }) => call === `GET /guilds/${SERVER}`).length;
+  const listens = async () => {
+    await server.ready(server.listen());
+    server.gateway.names.set(SERVER, NAME);
+  };
+  /** The engine's next message there is the one just asked, so the link stands. */
+  const answers = async (engine: Awaited<ReturnType<typeof server.engine>>) => {
+    server.gateway.happen("MESSAGE_CREATE", server.message());
+    await soon(() => expect(engine.deliveries).toHaveLength(1));
+  };
+
+  it("#5485: is asked once as the channel is linked, goes to that engine and is kept nowhere", async () => {
+    await listens();
+    const engine = await server.engine();
+    const direct = await engine.call(await server.linking(engine, "direct"));
+    expect(direct).toMatchObject({ ok: true, value: null });
+    expect(looked()).toBe(0);
+    const channel = await server.linking(engine, "channel", "link-2");
+    expect(looked()).toBe(0);
+    expect(await engine.call(channel)).toMatchObject({ ok: true, value: { server: NAME } });
+    await answers(engine);
+    expect(looked()).toBe(1);
+    const { host, lines } = server.world;
+    expect(host.everything() + lines.join()).not.toContain(NAME);
+    expect(JSON.stringify(engine.deliveries)).not.toContain(NAME);
+  });
+
+  it("#5485: a channel is linked all the same where the name can't be had", async () => {
+    await listens();
+    const headers = { "retry-after": "1" };
+    const cases = [
+      [undefined, null],
+      ["", null],
+      [{ text: NAME }, null],
+      [new Response("{}", { status: 429, headers }), null],
+      ["x".repeat(300), { server: "x".repeat(100) }],
+    ] as const;
+    for (const [at, [said, value]] of cases.entries()) {
+      server.gateway.names.set(SERVER, said);
+      if (said === undefined) server.gateway.names.delete(SERVER);
+      const engine = await server.engine();
+      const given = await server.linking(engine, "channel", `link-${at}`);
+      expect(await engine.call(given)).toMatchObject({ ok: true, value });
+      await answers(engine);
+      server.world.pass(MINUTE);
+    }
+  });
+
+  it("#5485: a listener that is away, or a Discord that doesn't answer, holds up no link for long", async () => {
+    const first = await server.engine();
+    expect(await first.call(await server.linking(first, "channel"))).toMatchObject({
+      ok: true,
+      value: null,
+    });
+    await listens();
+    const { promise, resolve } = Promise.withResolvers<string>();
+    server.gateway.names.set(SERVER, promise);
+    const engine = await server.engine();
+    const given = await server.linking(engine, "channel", "link-2");
+    const from = performance.now();
+    expect(await engine.call(given)).toMatchObject({ ok: true, value: null });
+    expect(performance.now() - from).toBeLessThan(4_000);
+    resolve(NAME);
+    await answers(engine);
+  });
+
+  it("#5485: what is given up while Discord is asked isn't linked after it", async () => {
+    await listens();
+    const { promise, resolve } = Promise.withResolvers<string>();
+    server.gateway.names.set(SERVER, promise);
+    const engine = await server.engine();
+    const given = await server.linking(engine, "channel");
+    const linked = engine.call(given);
+    await soon(() => expect(looked()).toBe(1));
+    expect(await engine.call({ kind: "cancel", request: given.request })).toMatchObject({
+      ok: true,
+    });
+    resolve(NAME);
+    expect(await linked).toMatchObject({ ok: false, why: "expired" });
+    expect(server.world.host.everything()).not.toContain(given.linkId);
+  });
+});
+
 describe("The role Discord made for the app", () => {
   const OWN = "700000000000000001";
   const OTHER = "700000000000000002";

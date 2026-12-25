@@ -678,18 +678,11 @@ export class EngineRoom implements EnginePort {
       case "finish":
         return this.#finish(frame.request, frame.code);
       case "link": {
-        const { linkId, placeId } = frame;
-        const shown = face(frame.face);
-        const request = this.#request(frame.request);
-        if (!token(linkId) || typeof placeId !== "string" || !shown) throw new Refused("refused");
-        if (request.through && !kept.get(`link:${request.through.linkId}`))
-          throw new Refused("expired");
-        const place = [request.private, request.shared?.place].find(
-          (one) => one?.placeId === placeId,
-        );
-        if (request.stage !== "finished" || !place) throw new Refused("refused");
-        if (kept.get(`link:${linkId}`)) throw new Refused("used");
+        const asked = this.#toLink(frame);
         if (!this.#count("calls")) throw new Refused("full");
+        // Asked before anything is linked: from then on a message can come, and the answer first.
+        const server = await this.#serverName(asked.place);
+        const { linkId, place, shown } = this.#toLink(frame);
         // Here first: from the moment the installation has it, a message can come.
         kept.put(`link:${linkId}`, { installationId: place.installationId } satisfies Link);
         const linked: boolean | null = await this.#parts
@@ -698,7 +691,7 @@ export class EngineRoom implements EnginePort {
             linkId,
             engineId: this.#id,
             request: frame.request as string,
-            placeId,
+            placeId: place.placeId,
             face: shown,
           })
           .catch(() => null);
@@ -715,7 +708,7 @@ export class EngineRoom implements EnginePort {
         // That was of the sign-in before this one.
         const old = `left:${place.workspaceId}`;
         if (kept.get<Left>(old)?.now === "unrevoked") kept.delete(old);
-        return null;
+        return server ? { server } : null;
       }
       case "face": {
         const shown = face(frame.face);
@@ -768,6 +761,28 @@ export class EngineRoom implements EnginePort {
       default:
         throw new Refused("refused");
     }
+  }
+
+  /** What a `link` names, while it can still be linked. */
+  #toLink({ face: given, linkId, placeId, request: name }: Record<string, unknown>) {
+    const { kept } = this.#host;
+    const shown = face(given);
+    const request = this.#request(name);
+    if (!token(linkId) || !shown) throw new Refused("refused");
+    if (request.through && !kept.get(`link:${request.through.linkId}`))
+      throw new Refused("expired");
+    const place = [request.private, request.shared?.place].find((one) => one?.placeId === placeId);
+    if (request.stage !== "finished" || !place) throw new Refused("refused");
+    if (kept.get(`link:${linkId}`)) throw new Refused("used");
+    return { linkId, place, shown };
+  }
+  /** What a Discord server is called, where the app was added to it. Passed on and kept nowhere here. */
+  async #serverName({ audience, service, workspaceId: server }: ChatServicePlace): Promise<string> {
+    if (service !== "discord" || audience !== "shared") return "";
+    const { listener } = this.#parts;
+    const answer = await listener.call({ call: "server", server }).catch(() => null);
+    const name = answer?.ok ? answer.value.name : "";
+    return typeof name === "string" ? name.slice(0, 100) : "";
   }
 
   /** Tells the installation that a link is over, and keeps that in mind until it has it. */

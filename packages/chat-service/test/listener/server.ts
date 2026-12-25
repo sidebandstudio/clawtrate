@@ -100,8 +100,13 @@ export async function createServer({
       expect(await engine.call({ kind: "finish", request, code: own })).toMatchObject({ ok: true });
       return request;
     },
-    /** Links the person's direct conversation, or a channel of the server. */
-    async link(engine: StandInEngine, where: "direct" | "channel", linkId = "link-1", user = BEA) {
+    /** A sign-in and, for a channel of the server, its command: what is left is to say yes. */
+    async linking(
+      engine: StandInEngine,
+      where: "direct" | "channel",
+      linkId = "link-1",
+      user = BEA,
+    ) {
       const request = await server.signIn(engine, user);
       if (where === "channel") {
         const data = { type: 1, name: "clawtrate", options: [{ type: 1, name: "link" }] };
@@ -109,7 +114,11 @@ export async function createServer({
         await engine.seen("place");
       }
       const placeId = where === "channel" ? CHANNEL : user;
-      const given = { kind: "link", linkId, request, placeId, face: FACE };
+      return { kind: "link", linkId, request, placeId, face: FACE } as const;
+    },
+    /** Links the person's direct conversation, or a channel of the server. */
+    async link(engine: StandInEngine, where: "direct" | "channel", linkId = "link-1", user = BEA) {
+      const given = await server.linking(engine, where, linkId, user);
       expect(await engine.call(given)).toMatchObject({ ok: true });
     },
     engine: (got?: (delivery: ChatDelivery) => ChatGot["result"] | null) =>

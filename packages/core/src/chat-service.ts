@@ -257,7 +257,10 @@ export type ChatCall =
    * places they may link. Another engine's code, or a second use, is refused.
    */
   | { t: "call"; id: string; kind: "finish"; request: string; code: string }
-  /** The person confirmed one bot for one place. From now on it is delivered. */
+  /**
+   * The person confirmed one bot for one place. From now on it is delivered. Answered with
+   * `ChatLinked` where a server's name is known, else with null.
+   */
   | {
       t: "call";
       id: string;
@@ -364,6 +367,13 @@ export interface ChatFinished {
    * app there. A name is empty where the service gives none.
    */
   places: { place: ChatServicePlace; name: string }[];
+}
+/**
+ * What the Discord server of the channel just linked is called: only where the app was added to that
+ * server, and Discord said it in time. The service keeps it nowhere and never sends it again.
+ */
+export interface ChatLinked {
+  server: string;
 }
 /**
  * The shared place of a link being made: where the person first mentioned the app, and when. It
@@ -598,6 +608,7 @@ export type ChatAnswer =
         | ChatStarted
         | ChatBegun
         | ChatFinished
+        | ChatLinked
         | ChatSendOutcome
         | ChatRevoking
         | ChatReadsOn
