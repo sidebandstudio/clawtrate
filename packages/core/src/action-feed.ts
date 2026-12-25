@@ -235,7 +235,7 @@ function cutOff(run: Pick<Run, "state" | "error" | "ending">): boolean {
 /** A tool step as the reading takes it. */
 export function callFromStep(
   step: Step,
-  run: Pick<Run, "state" | "error" | "ending" | "origin">,
+  run: Pick<Run, "state" | "error" | "ending" | "origin"> & Partial<Pick<Run, "id">>,
 ): ActionCall {
   const open = step.status === "running" || step.status === "waiting";
   // A step whose run ended before its result arrived here (`unknown`): no result is known, so it
@@ -283,12 +283,15 @@ export function callFromStep(
     ...(step.existed === true ? { existed: true as const } : {}),
     ...(step.mayBeSaved === true ? { mayBeSaved: true as const } : {}),
     ...(step.t3 === undefined ? {} : { t3: step.t3.sent }),
+    ...(run.id === undefined ? {} : { runId: run.id }),
   };
 }
 
 /** The tool steps of a task's runs that history's call blocks read (`callSteps`). */
 export type CallSteps = {
   get(callId: string, runId: string | undefined): { step: Step; run: Run } | undefined;
+  /** The step a call was read from (`callFromStep`), again; none for one read from history alone. */
+  of(call: Pick<ActionCall, "id" | "runId">): { step: Step; run: Run } | undefined;
 };
 
 /**
@@ -304,15 +307,14 @@ export function callSteps(transcript: Pick<Transcript, "runs" | "queueAliases">)
         const byRun = byCall.get(step.toolCallId) ?? new Map<string, { step: Step; run: Run }>();
         byCall.set(step.toolCallId, byRun.set(run.id, { step, run }));
       }
-  return {
-    get: (callId, runId) => {
-      const byRun = byCall.get(callId);
-      if (runId === undefined) return byRun?.size === 1 ? [...byRun.values()][0] : undefined;
-      // A queued turn's rows name the gateway's id of the run this client keeps under the send's.
-      const alias = transcript.queueAliases[runId];
-      return byRun?.get(runId) ?? (alias === undefined ? undefined : byRun?.get(alias));
-    },
+  const get: CallSteps["get"] = (callId, runId) => {
+    const byRun = byCall.get(callId);
+    if (runId === undefined) return byRun?.size === 1 ? [...byRun.values()][0] : undefined;
+    // A queued turn's rows name the gateway's id of the run this client keeps under the send's.
+    const alias = transcript.queueAliases[runId];
+    return byRun?.get(runId) ?? (alias === undefined ? undefined : byRun?.get(alias));
   };
+  return { get, of: (call) => (call.runId === undefined ? undefined : get(call.id, call.runId)) };
 }
 
 /** A tool-call block of a history item, as the reading takes it; its step, when the engine has one, says more. */

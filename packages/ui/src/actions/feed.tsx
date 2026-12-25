@@ -172,18 +172,6 @@ function useFeeds(): Feeds {
 }
 
 /**
- * Every call of the task's runs, by tool call id, with its run: for an action, which names its call
- * alone, so of an id two runs made, the later run's.
- */
-function stepIndex(runs: Run[]): Map<string, { step: Step; run: Run }> {
-  const index = new Map<string, { step: Step; run: Run }>();
-  for (const run of runs)
-    for (const step of run.steps)
-      if (step.kind === "tool" && step.toolCallId) index.set(step.toolCallId, { step, run });
-  return index;
-}
-
-/**
  * The run an assistant history item belongs to: by its calls, else by the run it names, else by
  * the user message before it, which after a steer is the steer, never the run's own message.
  */
@@ -1100,20 +1088,20 @@ export function ActionScope({
 
   const on = useEngineMachine();
   const env: ActionEnv = useMemo(() => {
-    const index = stepIndex(transcript.runs);
+    const index = callSteps({ runs: transcript.runs, queueAliases: transcript.queueAliases });
     return {
       taskKey,
       sessionKey: transcript.sessionKey,
       ctx,
-      stepOf: (callId) => {
-        const found = index.get(callId);
+      stepOf: (call) => {
+        const found = index.of(call);
         return found ? { step: found.step, runId: found.run.id } : undefined;
       },
       rawState,
       lost,
       readOnly,
-      waits: (callId) => {
-        const id = index.get(callId)?.step.approvalId ?? null;
+      waits: (call) => {
+        const id = index.of(call)?.step.approvalId ?? null;
         const card = id && [...approvals, ...questions].find((each) => each.id === id);
         return card ? waitsForWords(card) : undefined;
       },
@@ -1130,6 +1118,7 @@ export function ActionScope({
     quick,
     taskKey,
     transcript.runs,
+    transcript.queueAliases,
     transcript.sessionKey,
     approvals,
     questions,
@@ -1141,7 +1130,13 @@ export function ActionScope({
     runEfforts,
   ]);
 
-  useKeepFocus(env.stepOf);
+  // Focus follows the call's element, known by its id alone: of an id two runs made, the later run's.
+  useKeepFocus(
+    (callId) =>
+      transcript.runs.findLast((run) =>
+        run.steps.some((step) => step.kind === "tool" && step.toolCallId === callId),
+      )?.id,
+  );
   // Cards drawn with the feed's first drawing are not arrivals; later ones are, once.
   const drawn = useRef(false);
   const arrived = useRef(new Set<string>());
@@ -1167,7 +1162,7 @@ export function ActionScope({
  * holds it, or, without one, to the transcript. A working line gives it to the
  * line its run ends with.
  */
-function useKeepFocus(stepOf: ActionEnv["stepOf"]) {
+function useKeepFocus(runOf: (callId: string) => string | undefined) {
   const last = useRef<{ element: HTMLElement; call: string; control: string } | null>(null);
   const working = useRef<{ element: HTMLElement; run: string } | null>(null);
   useEffect(() => {
@@ -1213,7 +1208,7 @@ function useKeepFocus(stepOf: ActionEnv["stepOf"]) {
     }
     const closedLine = holder?.closest<HTMLElement>("details.run-line:not([open])");
     if (!holder || closedLine) {
-      const runId = stepOf(held.call)?.runId;
+      const runId = runOf(held.call);
       const line =
         closedLine ??
         (runId

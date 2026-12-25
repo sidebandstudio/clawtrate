@@ -53,7 +53,6 @@ import {
   useRawDisclosure,
 } from "../cards/parts.tsx";
 import { copyWhat, RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
-import type { StepRawState } from "../cards/useCards.ts";
 import { OpenTaskContext, useStepHandover } from "../cards/context.tsx";
 import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
 import { GetHelpButton } from "../help-context.tsx";
@@ -71,7 +70,7 @@ import { OwnLine } from "../OwnLine.tsx";
 import { useNow } from "../StatusLine.tsx";
 import { ClawtrateMark } from "./ClawtrateMark.tsx";
 import { KindIcon } from "./icons.tsx";
-import { rawContentOf, thoughtRaw } from "./raw-content.ts";
+import { rawContentOf, thoughtRaw, type RawEnv } from "./raw-content.ts";
 import { readView, useView, viewKeys, writeView } from "./view-state.ts";
 import "./actions.css";
 
@@ -82,16 +81,16 @@ export type ActionEnv = {
   taskKey: string;
   sessionKey: string;
   ctx: ReadingContext;
-  /** The engine's step for a call, and its run's id, when it has one. */
-  stepOf: (callId: string) => { step: Step; runId: string } | undefined;
-  /** A step's raw payload, read whole when needed. */
-  rawState: (stepId: string) => StepRawState;
+  /** The engine's step a call was read from, and its run's id (`CallSteps.of`). */
+  stepOf: RawEnv["stepOf"];
+  /** A step's raw payload, of its run when named, read whole when needed. */
+  rawState: RawEnv["rawState"];
   /** The connection is down: what was running is last seen. */
   lost: boolean;
   /** Approvals are not sent on this connection. */
   readOnly: boolean;
   /** Whom the card a call waits on waits for (`waitsForWords`), where the engine says. */
-  waits?: (callId: string) => string | undefined;
+  waits?: (call: ActionCall) => string | undefined;
   /** The reasoning effort the task asks for, when its row records one. */
   effort: string | null;
   /** The effort each run asked for, as recorded when it was first seen under way (F-044). */
@@ -136,7 +135,7 @@ export const actionDomId = (callId: string) => `action-${callId.replace(/[^\w-]/
 
 /** The call as this connection sees it: last seen while the connection is lost, the read tier's waiting words. */
 function seen(call: ActionCall, env: ActionEnv): ActionCall {
-  const waits = env.waits?.(call.id);
+  const waits = env.waits?.(call);
   return {
     ...call,
     lastSeen: env.lost,
@@ -351,7 +350,7 @@ function LineSummary({
 function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const view = readableOf(call, env.ctx);
   const links = useContext(WorkLinksContext);
-  const truncated = env.stepOf(call.id)?.step.truncated ? "text" : undefined;
+  const truncated = env.stepOf(call)?.step.truncated ? "text" : undefined;
   // The line says the gateway can't control a screen (#1780); Help checks what it has that could.
   const refused = screenControlRefusal(call);
   const botId = refused ? botIdFromSessionKey(env.sessionKey) : null;
@@ -438,7 +437,7 @@ function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
 function MainChatButton({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const openTask = useContext(OpenTaskContext);
   const state = useBridgeIfAny()?.getState?.();
-  const mainChat = state ? makeBotMainChat(env.stepOf(call.id)?.step, env.taskKey, state) : null;
+  const mainChat = state ? makeBotMainChat(env.stepOf(call)?.step, env.taskKey, state) : null;
   if (!mainChat || !openTask) return null;
   return (
     <p className="action-help">
@@ -459,7 +458,7 @@ function MainChatButton({ call, env }: { call: ActionCall; env: ActionEnv }) {
 function ForgotUndo({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const bridge = useBridgeIfAny();
   const state = bridge?.getState?.();
-  const held = env.stepOf(call.id);
+  const held = env.stepOf(call);
   const item =
     state && !env.readOnly ? forgottenItem(held?.step, held?.runId, env.taskKey, state) : null;
   const [said, setSaid] = useState<string | null>(null);

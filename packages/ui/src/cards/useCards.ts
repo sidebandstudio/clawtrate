@@ -118,15 +118,17 @@ export function useCards(
   // the engine keeps states forward-only, so this settles after one pass.
   if (statesOf(selected) !== statesOf(previous)) setPrevious(selected);
 
-  /** The raw payload a card's Raw shows, read whole when needed. */
+  /** The raw payload a card's Raw shows, of its run when named, read whole when needed. */
   const rawState = useCallback(
-    (stepId: string): StepRawState =>
+    (stepId: string, runId?: string): StepRawState =>
       stepRawState(
-        steps.find((each) => each.id === stepId),
+        (runId === undefined ? steps : (runs.find((run) => run.id === runId)?.steps ?? [])).find(
+          (each) => each.id === stepId,
+        ),
         reads,
         read,
       ),
-    [steps, reads, read],
+    [steps, runs, reads, read],
   );
 
   /** A card whose call finished but whose payload is still being read is not drawn yet. */
