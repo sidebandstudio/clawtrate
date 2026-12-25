@@ -2,15 +2,18 @@
 // scripted agent standing in for Claude Code and for Codex: the program says the server under that
 // name is up, and the engine never heard from its session. The task then says, once a session,
 // that the bot can't use Clawtrate's tools and what to change, and none of that session's calls is
-// recorded as the engine's.
+// recorded as the engine's. What a chat says of a bot that asks before changes is checked here too:
+// that the tools its folder brings stay off, and why its program didn't start.
 
 import {
+  CantAskEveryTimeError,
+  FolderSettingsError,
   ScriptedAgent,
   type AgentAdapter,
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
 import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -51,9 +54,14 @@ const say: ScriptStep = { type: "say", pieces: ["Done."] };
 /**
  * An engine with one bot, Ada, on the scripted agent as `agent`, playing `turns`. `connects`: the
  * program reaches the engine's tools as each session opens, as it does when the server under that
- * name is the engine's; not, when another server has the name.
+ * name is the engine's; not, when another server has the name. `opens` runs as each session opens.
  */
-async function engineWith(agent: "claude" | "codex", connects: boolean, turns: ScriptStep[][]) {
+async function engineWith(
+  agent: "claude" | "codex",
+  connects: boolean,
+  turns: ScriptStep[][],
+  opens?: () => void,
+) {
   const home = `${tempDir("tools-shadowed-")}/home`;
   const scripted = new ScriptedAgent({ turns });
   /** Whether each session's calls are the engine's to ask about, as its program opens. */
@@ -62,6 +70,7 @@ async function engineWith(agent: "claude" | "codex", connects: boolean, turns: S
     kind: scripted.kind,
     capabilities: () => scripted.capabilities(),
     async openSession(input: OpenSessionInput) {
+      opens?.();
       const server = input.toolServer;
       if (connects && server !== undefined) {
         await fetch(server.url, {
@@ -178,4 +187,60 @@ describe.each(PROGRAMS)("another tool server under the engine's name, on %s", (a
     // Another task is another session of the program.
     expect(shadowed(await run(peer, botId))).toHaveLength(1);
   });
+});
+
+describe("a bot that asks before changes", () => {
+  const off: ScriptStep = { type: "notice", notice: { kind: "folder_tools_off" } };
+
+  it("#5080: says once in each chat that the tools its folder brings stay off", async () => {
+    const { peer, botId } = await engineWith("claude", true, [
+      [off, say, off],
+      [off, say],
+    ]);
+    for (const messages of [2, 1]) {
+      const { messages: shown } = await run(peer, botId, messages);
+      const lines = (shown as Frame[]).filter(
+        ({ line }) => (line as Frame | null)?.kind === "folder-tools-off",
+      );
+      expect(lines.map(({ text }) => text)).toEqual([
+        "Ada's folder brings connected tools of its own. They stay off while Ada asks first.",
+      ]);
+    }
+  });
+
+  it.each([
+    [
+      "its program is too old for it",
+      () => new CantAskEveryTimeError(),
+      `Update Claude Code on ${process.platform === "darwin" ? "this Mac" : "this computer"} to use Ask before changes.`,
+    ],
+    [
+      "a file in its folder can't be read",
+      () => new FolderSettingsError({ place: ".mcp.json", count: "unread", names: [] }),
+      "A settings file in Ada's folder can't be read (.mcp.json). Fix or remove it, then try again.",
+    ],
+    [
+      "its folder has a setting that isn't allowed",
+      () => new FolderSettingsError({ place: ".claude/settings.json", count: 1, names: ["env"] }),
+      "Ada's folder has a setting that Ask before changes doesn't allow (env in .claude/settings.json). Take it out, or turn off Ask before changes.",
+    ],
+  ])(
+    "#5080: doesn't start when it can't ask, and says what to do, %#",
+    async (_why, error, words) => {
+      const { peer, botId } = await engineWith("claude", true, [[say]], () => {
+        throw error();
+      });
+      const taskId = made(await command(peer, "task.create", { botId, title: "Harbour notes" }));
+      await command(peer, "message.send", { taskId, text: "Go" });
+      const turn = await vi.waitFor(async () => {
+        peer.send({ t: "follow", stream: "task", taskId });
+        const shown = await until(peer, ({ t }) => t === "task.snapshot");
+        peer.send({ t: "unfollow", stream: "task", taskId });
+        const [found] = shown.turns as Frame[];
+        expect(found).toMatchObject({ status: "failed" });
+        return found;
+      });
+      expect(JSON.stringify(turn)).toContain(words);
+    },
+  );
 });

@@ -833,7 +833,8 @@ export interface UsageEvent {
 
 /**
  * What the agent's program said of itself and not of a turn, in its own words: a warning, that a
- * tool server of the session did not start, or, for a session given the engine's `toolServer`,
+ * tool server of the session did not start, that the tool servers the bot's folder brings stay off
+ * because the bot asks first (`folder_tools_off`), or, for a session given the engine's `toolServer`,
  * that the server it has under that server's name is up (`engine_tools_ready`). Whether that
  * server is the engine's is the engine's to know: it heard from the session, or it did not. One
  * said before anyone listened is given to the first listener, at most `UNHEARD_NOTICES` of them.
@@ -843,6 +844,7 @@ export interface NoticeEvent {
   readonly notice:
     | { readonly kind: "warning"; readonly text: string }
     | { readonly kind: "tool_server_failed"; readonly name: string }
+    | { readonly kind: "folder_tools_off" }
     | { readonly kind: "engine_tools_ready" };
 }
 

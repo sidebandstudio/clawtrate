@@ -51,6 +51,12 @@ export {
   TOOL_SERVER_NAME,
 } from "./engine-tools.ts";
 export {
+  FolderSettingsError,
+  settingsRefusalOf,
+  settingsRefusalText,
+  type SettingsRefusal,
+} from "./claude/plain.ts";
+export {
   CantAnswerOnlyError,
   CantAskEveryTimeError,
   isProgram,

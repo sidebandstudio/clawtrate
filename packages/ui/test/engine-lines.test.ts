@@ -116,6 +116,12 @@ describe("the words of the engine's lines", () => {
     expect(said({ kind: "tools-shadowed", agent: "kiro" } as unknown as EngineLine)).toBeNull();
   });
 
+  it("#5080: says that the connected tools a bot's folder brings stay off while it asks first", () => {
+    expect(said({ kind: "folder-tools-off" })).toBe(
+      "Ada's folder brings connected tools of its own. They stay off while Ada asks first.",
+    );
+  });
+
   it("#4093: says a bot's move to another model, its Undo, and a subscription it checked", () => {
     const side = {
       agent: "codex",

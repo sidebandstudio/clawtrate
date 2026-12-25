@@ -23,6 +23,7 @@ import {
   ASK_LABEL_MAX_CHARS,
   ASK_PROMPT_MAX_CHARS,
   CantAskEveryTimeError,
+  FolderSettingsError,
   CodexAdapter,
   COMMAND_TEXT_MAX_CHARS,
   ENGINE_TICKET,
@@ -2851,6 +2852,36 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(JSON.stringify(await not.turns())).toContain(CANT_ASK_REFUSED);
     expect(changed.opened).toEqual([]);
   });
+
+  it.each([
+    [new CantAskEveryTimeError(), /Update Codex on .+ to use Ask before changes\./],
+    [
+      new FolderSettingsError({ place: ".mcp.json", count: "unread", names: [] }),
+      /A settings file in .+'s folder can't be read \(\.mcp\.json\)\. Fix or remove it, then try again\./,
+    ],
+    [
+      new FolderSettingsError({
+        place: ".claude/settings.json",
+        count: 4,
+        names: ["env", "private words", "sandbox"],
+      }),
+      /'s folder has settings that Ask before changes doesn't allow \(env, sandbox and 2 more in \.claude\/settings\.json\)\. Take them out, or turn off Ask before changes\./,
+    ],
+    [
+      new FolderSettingsError("unchecked"),
+      /'s folder can't be checked right now\. Try again, or turn off Ask before changes\./,
+    ],
+  ])(
+    "#5080: a bot that asks before changes says why it doesn't start on another computer, %#",
+    async (error, words) => {
+      const agent = new ScriptedAgent({ turns: [], capabilities: { permissionModes: [...MODES] } });
+      agent.openSession = () => Promise.reject(error);
+      const at = await machineAndHome(agent, "permissions = 'ask'");
+      await at.send("Plan the launch.");
+      await settle(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
+      expect(JSON.stringify(await at.turns())).toMatch(words);
+    },
+  );
 
   it("#2531: the home holds the bot's rules on its own tools, whatever the program there does with them", async () => {
     const program = scripted([
