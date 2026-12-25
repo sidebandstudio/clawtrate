@@ -111,6 +111,7 @@ import {
   markGoogleRead,
 } from "../connections/google-models.ts";
 import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
+import { botProposalReceipt, botProposalUnfit } from "./bot-proposal.ts";
 import { madeLine, nameInLine } from "./make.ts";
 import type { GivenReference } from "./references.ts";
 import type { FolderGone } from "./trash.ts";
@@ -1325,6 +1326,9 @@ export const STARTS_ON_AGENT = [
 /**
  * `bot.create`, where a bot that names no permissions asks first only on an agent the engine can
  * hold to it (`asksFirst`, `canAskFirst` in `agents/setup.ts`); on another it never could ask.
+ * With `proposal`, `{ messageId, proposalId }`, it answers a bot's suggestion (`bot-proposal.ts`).
+ * The name and the job are the person's own words by this press, also where they left them as
+ * suggested, so the new bot has no mark of what the suggestion's chat read.
  */
 export const botCreate =
   (asksFirst: (agent: unknown) => boolean): Decider =>
@@ -1332,7 +1336,12 @@ export const botCreate =
     const { payload } = command;
     const permissions = payload.permissions ?? (asksFirst(payload.agent) ? "ask" : "full");
     const chosen = { ...command, payload: { ...payload, permissions } };
-    return createBot(state, startingOn(state, chosen), newId);
+    const unfit = botProposalUnfit(state, payload);
+    if (unfit !== undefined) return { refused: unfit };
+    const created = createBot(state, startingOn(state, chosen), newId);
+    if ("refused" in created) return created;
+    const receipt = botProposalReceipt(state, payload, created.events[0]!.payload.bot as Bot);
+    return { ...created, events: [...created.events, ...receipt] };
   };
 
 /**

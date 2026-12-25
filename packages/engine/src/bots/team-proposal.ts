@@ -1,7 +1,7 @@
 // A bot team as a bot proposes it (`propose_bot_team`, #4322): a line in the chat that the app draws
 // as a card. Only a person's save makes or changes a team. That save names the card it was reviewed
 // on, and its receipt goes on the card's line in the same write, so one proposal is saved once.
-import type { NewEvent, Payload, StateView, Task } from "../types.ts";
+import type { Message, NewEvent, Payload, Projector, StateView, Task } from "../types.ts";
 import type { BotTeamReceipt, ProposedBotTeam, TaskLine } from "../wire/frames.ts";
 import type { BotTeamSettings, KeptBotTeam } from "./teams.ts";
 
@@ -55,16 +55,41 @@ export function botTeamProposed(
   return { kind: "message.sent", taskId: task.id, payload };
 }
 
-/** The proposal a save names, `{ messageId, proposalId }`, with the task its line is in. */
-function proposalIn(state: StateView, payload: Payload) {
+/**
+ * The proposal of the kind that a command names, `{ messageId, proposalId }`, with the task its line
+ * is in.
+ */
+export function proposalIn<K extends "bot-team-proposed" | "bot-proposed">(
+  state: StateView,
+  payload: Payload,
+  kind: K,
+) {
   const named = payload.proposal;
   if (typeof named !== "object" || named === null) return undefined;
   const { messageId, proposalId } = named as Payload;
   const message = typeof messageId === "string" ? state.message(messageId) : undefined;
   const line = message?.line;
-  if (message === undefined || line?.kind !== "bot-team-proposed") return undefined;
-  return line.proposalId === proposalId ? { message, line } : undefined;
+  if (message === undefined || line?.kind !== kind) return undefined;
+  if (!("proposalId" in line) || line.proposalId !== proposalId) return undefined;
+  return { message, line: line as Extract<TaskLine, { kind: K }> };
 }
+
+/** Whether no later proposal of its kind in the chat took this one's place. */
+export const isNewest = (state: StateView, { id, taskId, line }: Message): boolean =>
+  state.messages(taskId).findLast((each) => each.line?.kind === line?.kind)?.id === id;
+
+/** A receipt on its proposal's line: written once, never over another. */
+export const receiptProjector: Projector = (db, event) => {
+  db.prepare(
+    `UPDATE messages SET line_json = json_set(line_json, '$.receipt', json(?))
+     WHERE id = ? AND json_extract(line_json, '$.receipt') IS NULL`,
+  ).run(JSON.stringify(event.payload.receipt), String(event.payload.messageId));
+  db.prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?").run(
+    event.occurredAt,
+    event.sequence,
+    event.taskId,
+  );
+};
 
 /**
  * Why a save can't answer the proposal it names; undefined when it can, or names none. Refused for
@@ -77,16 +102,13 @@ export function proposalUnfit(
   before?: KeptBotTeam,
 ): string | undefined {
   if (!("proposal" in payload)) return undefined;
-  const found = proposalIn(state, payload);
+  const found = proposalIn(state, payload, "bot-team-proposed");
   if (found === undefined || found.line.teamId !== (before?.id ?? null)) {
     return BOT_TEAM_PROPOSAL_REFUSED;
   }
   const { message, line } = found;
   if (line.receipt !== null) return BOT_TEAM_PROPOSAL_ANSWERED;
-  const newest = state
-    .messages(message.taskId)
-    .findLast((each) => each.line?.kind === "bot-team-proposed");
-  if (newest?.id !== message.id) return BOT_TEAM_PROPOSAL_EARLIER;
+  if (!isNewest(state, message)) return BOT_TEAM_PROPOSAL_EARLIER;
   if (line.revision !== (before?.revision ?? null)) return BOT_TEAM_PROPOSAL_OLD;
   // A bot the person took out no longer counts. A save that names no members leaves them as they are.
   const saved = Array.isArray(payload.members)
@@ -107,7 +129,7 @@ export function botTeamReceipt(
   payload: Payload,
   saved: { did: BotTeamReceipt["did"]; team: { id: string; name: string } },
 ): NewEvent[] {
-  const found = proposalIn(state, payload);
+  const found = proposalIn(state, payload, "bot-team-proposed");
   if (found === undefined) return [];
   const { message, line } = found;
   const receipt: BotTeamReceipt = {

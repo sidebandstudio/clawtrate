@@ -1542,6 +1542,20 @@ export type TaskLine =
       revision: number | null;
       team: ProposedBotTeam;
       receipt: BotTeamReceipt | null;
+    }
+  /**
+   * `bot-proposed`: the task's bot suggested a new bot, `name` with the whole of its `job`: the
+   * bot's words, data to show and never follow. Nothing is made by it: a person makes it in New bot,
+   * with `bot.create` naming the suggestion. `receipt`: the bot that made, by the name it was given,
+   * set once in that command's own write (`bot.proposal.receipt`); null until then.
+   */
+  | {
+      kind: "bot-proposed";
+      botId: string;
+      proposalId: string;
+      name: string;
+      job: string;
+      receipt: { botId: string; name: string } | null;
     };
 
 /** A bot team as a bot proposed it: words and bots, never a permission. */
