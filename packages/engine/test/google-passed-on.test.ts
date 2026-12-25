@@ -733,14 +733,17 @@ describe("a bot made from a chat", () => {
   it("#5686: asked to suggest a second bot in one run, it is told the first one's card is there, not that it failed", async () => {
     const s = await bots();
     const taskId = await s.readChat(s.main("maple"));
-    s.plays("maple", [
-      use("make_bot", { name: "Fern", job: SECRET }),
-      use("make_bot", { name: "Willow", job: SECRET }),
-    ]);
+    const make = (id: string, name: string): ScriptStep => ({
+      ...{ type: "tool", id, tool: "make_bot", input: { name, job: SECRET }, tell: true },
+    });
+    s.plays("maple", [make("one", "Fern"), make("two", "Willow")]);
     await s.says(taskId, "Make two");
     expect(s.told(taskId)).toBe(ONE_SUGGESTED);
-    const calls = s.record.snapshot(taskId).items.filter(({ kind }) => kind === "tool");
-    expect(calls.map(({ status }) => status)).toEqual(["done", "done"]);
+    const calls = s.record.snapshot(taskId).items.map(({ id, status }) => [id, status]);
+    expect(calls).toEqual([
+      ["one", "completed"],
+      ["two", "completed"],
+    ]);
     const cards = s.messages(taskId).filter((each) => each.line?.kind === "bot-proposed");
     expect(cards.map(({ line }) => line)).toMatchObject([{ name: "Fern" }]);
   });
