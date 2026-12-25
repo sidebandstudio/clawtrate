@@ -275,7 +275,8 @@ describe("an engine that says its bots can work on another computer", () => {
 
   it("#4551: the command that joins carries the engine's key: with its address, or as the pin on the same Wi-Fi", async () => {
     const [KEY, PIN] = [`${"A".repeat(42)}E`, `${"B".repeat(42)}E`];
-    const joins = "clawtrate-engine work on && clawtrate-engine work join --address ";
+    const program = "~/.local/bin/clawtrate-engine";
+    const joins = `${program} work on && ${program} work join --address `;
     codeHost = "office.example.net";
     onTestFinished(() => void ((codeHost = null), (codeKeys = {})));
     for (const [keys, command] of [
@@ -291,7 +292,7 @@ describe("an engine that says its bots can work on another computer", () => {
       expect(shows).toContain(joins + command);
       // Each shell here hands `--address` on as it is, also one that reads `#` as a pattern.
       for (const shell of [["sh"], ["zsh", "-f", "-o", "extendedglob"]]) {
-        const line = `${joins}${command}`.replaceAll("clawtrate-engine", "told");
+        const line = `${joins}${command}`.replaceAll(program, "told");
         const args = ["-c", `told() { printf '%s\\n' "$@"; }; ${line}`];
         const { error, stdout } = spawnSync(shell[0]!, [...shell.slice(1), ...args], {
           encoding: "utf8",

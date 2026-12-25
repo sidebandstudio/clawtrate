@@ -6,6 +6,7 @@
 import type { WorkCode, WorkMachine } from "@clawtrate/core";
 import { useState } from "react";
 import { runsComputer } from "../access.ts";
+import { ENGINE_PROGRAM } from "../background-engine.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -268,7 +269,7 @@ export function WorkRemoveSheet({
 const joinCommand = ({ host, engineId, pin, key }: Extract<WorkCode, { kind: "made" }>) =>
   host === null
     ? null
-    : `clawtrate-engine work on && clawtrate-engine work join --address ${key && !pin ? `'wss://${host}#key=${key}'` : `wss://${host}`} --engine ${engineId}${pin ? ` --pin ${pin}` : ""}`;
+    : `${ENGINE_PROGRAM} work on && ${ENGINE_PROGRAM} work join --address ${key && !pin ? `'wss://${host}#key=${key}'` : `wss://${host}`} --engine ${engineId}${pin ? ` --pin ${pin}` : ""}`;
 
 /**
  * Add a computer: a code another computer joins with, good once for 5 minutes, and where to use
