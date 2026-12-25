@@ -43,6 +43,7 @@ describe.runIf(process.platform === "win32")("on Windows itself", () => {
       timeoutMs: 20_000,
       checkWaitMs: 20_000,
     });
+    onTestFinished(() => forward.close());
     if (forward.socketPath !== null) throw new Error("No streams.");
     const text = "x".repeat(1024 * 1024);
     const echoed = async () => {
@@ -53,7 +54,6 @@ describe.runIf(process.platform === "win32")("on Windows itself", () => {
       return (await said) === text;
     };
     expect(await Promise.all([echoed(), echoed()])).toEqual([true, true]);
-    await forward.close();
   });
 
   it("#2195: a program is ended with the one it started", async () => {
@@ -83,9 +83,13 @@ describe.runIf(process.platform === "win32")("on Windows itself", () => {
     const before = process.cwd();
     process.chdir(folder);
     onTestFinished(() => process.chdir(before));
+    // Without the PC's own, whatever case they came in: its real `ssh` must not be found.
+    const others = Object.entries(process.env).filter(
+      ([name]) => !["systemroot", "path"].includes(name.toLowerCase()),
+    );
     const ran = (path: string) =>
       machineTransport({
-        env: { ...process.env, SystemRoot: tempDir("windows-"), Path: path, PATH: path },
+        env: { ...Object.fromEntries(others), SystemRoot: tempDir("windows-"), Path: path },
         home: folder,
       }).run("box", "true", { timeoutMs: 20_000 });
     expect((await ran(".")).code).toBeNull();
