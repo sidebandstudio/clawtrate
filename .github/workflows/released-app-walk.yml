@@ -1,0 +1,64 @@
+name: released-app-walk
+
+# The released Mac app walked on GitHub-hosted Macs, which are discarded after each job: from the
+# website's download to a bot's first answer (`tools/released-app-walk/walk.ts`). The app installs
+# Claude Code itself; from the sign-in on, a stand-in for the model answers. No account and no key.
+# The first step refuses anywhere else, before anything is checked out or run.
+
+on:
+  push:
+    branches: ["ci-try/new-person-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: released-app-walk
+  cancel-in-progress: false
+
+jobs:
+  walk:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - os: macos-26
+            place: downloads
+          - os: macos-15
+            place: applications
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Refuse anywhere but a GitHub-hosted runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          refuse() { echo "refusing to run: $1" >&2; exit 1; }
+          [ "${GITHUB_ACTIONS:-}" = "true" ] || refuse "not GitHub Actions"
+          [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ] || refuse "not a GitHub-hosted runner"
+          [ "${RUNNER_OS:-}" = "macOS" ] || refuse "not a Mac"
+          [ "$(id -un)" = "runner" ] || refuse "not the runner's own account"
+          [ "$(basename "${HOME:-}")" = "runner" ] || refuse "not the runner's own home"
+      # Downloaded code runs in this job: no git credential is left on the runner for it.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      # Nothing of a developer's, and no Claude Code: a person's own Mac has neither.
+      - run: bash e2e-packaged/first-run/without-developer-tools.sh
+      - run: node .github/scripts/test-keychain.ts
+      - name: The walk
+        timeout-minutes: 22
+        env:
+          WALK_PLACE: ${{ matrix.place }}
+        run: node tools/released-app-walk/walk.ts
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: walk-${{ matrix.place }}
+          path: ${{ runner.temp }}/walk
+          retention-days: 7
