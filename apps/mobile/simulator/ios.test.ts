@@ -11272,7 +11272,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "#5258: on the engine: on iPhone, a run its subscription's usage limit stopped says which one is used up and until when, and Move puts the bot on another of its agent's, its long name whole at the largest text size",
+    "#5258 #5645: on the engine: on iPhone, a run its subscription's usage limit stopped says which one is used up and until when, and Move puts the bot on another of its agent's, its long name whole at the largest text size, where Jump to latest sits on none of the card's buttons",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -11346,6 +11346,28 @@ describe("the iOS app", () => {
           const dismiss = boxes.get("turn-error-dismiss")?.[0];
           if (title && dismiss) expect(title.x2).toBeLessThanOrEqual(dismiss.x1 + 1);
           await shoot(name);
+          // Back up into the card, its buttons at the chat's foot: Jump to latest, while it shows,
+          // sits on none of them (#5645). Each drag is at the chat's edge, beside the card.
+          const chat = boxes.get("transcript")![0]!;
+          const third = (chat.y2 - chat.y1) / 3;
+          const drag = {
+            start: `${chat.x2 - 6},${Math.round(chat.y1 + third)}`,
+            end: `${chat.x2 - 6},${Math.round(chat.y2 - third)}`,
+            duration: 1000,
+          };
+          for (const time of [1, 2]) {
+            await steps(`${name}-up-${time}`, [{ swipe: drag }, still]);
+            const at = await layout();
+            const pill = at.get("jump-to-latest")?.[0];
+            if (!pill) continue;
+            for (const id of ["turn-error-move", "turn-error-retry", "turn-error-help"])
+              for (const box of at.get(id) ?? [])
+                expect(
+                  box.y1 < pill.y2 && box.y2 > pill.y1 && box.x1 < pill.x2 && box.x2 > pill.x1,
+                  `Jump to latest on ${id}`,
+                ).toBe(false);
+          }
+          await shoot(`${name}-up`);
         } finally {
           await reset(() => textSize("large"));
         }
