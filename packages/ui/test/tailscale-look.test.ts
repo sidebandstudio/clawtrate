@@ -124,7 +124,10 @@ const lookLine = () => {
   const [said] = found.props.role === "status" ? [found] : found.findAllByProps({ role: "status" });
   return text(said!);
 };
-const passes = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+const passes = (ms: number) =>
+  act(() => {
+    vi.advanceTimersByTime(ms);
+  });
 /** A look whose answer comes when the test says. */
 const held = () => {
   const { promise, resolve } = Promise.withResolvers<unknown>();
