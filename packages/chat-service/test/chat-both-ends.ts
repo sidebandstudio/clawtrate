@@ -722,7 +722,11 @@ export function talks(way: Way): void {
           else await ends.engine.call("use", { linkId, on: true });
           await ends.online();
           await ends.waits(0);
-          await ends.quiet();
+          // With no link left there is nothing to connect for.
+          if (what === "unlinks it")
+            await soon(() => expect(ends.engine.links()?.links).toEqual([]));
+          else await ends.quiet();
+          await ends.world.host.settled();
           expect(ends.given).toEqual([]);
           const bot = what === "chooses another bot" ? "Cedar" : "Maple";
           expect(person.sees()).toEqual(
@@ -823,6 +827,8 @@ export function talks(way: Way): void {
           );
           await ends.waits(1);
           expect(person.sees()).toEqual(working.own);
+          await ends.passes(12_000);
+          expect(person.sees()).toEqual(held.own);
           await ends.blinks();
           await ends.waits(0);
           const waits = [own("Maple is waiting for you in Clawtrate. [Open Clawtrate]")];
@@ -856,10 +862,7 @@ export function talks(way: Way): void {
         },
       );
 
-      it.each([
-        ["is answered", "real work was turned on"],
-        ["is said to have stopped", "another bot was chosen"],
-      ])("#5721: %s when its engine had it before %s there", async (comes, what) => {
+      it("#5721: is answered when its engine had it before real work was turned on there", async () => {
         const { ends, person, sees } = await begins();
         const release = ends.holds(ANSWER);
         const linkId = await ends.link(person, "own");
@@ -867,19 +870,98 @@ export function talks(way: Way): void {
         await person.types("Is the light on?");
         await soon(() => expect(ends.given).toHaveLength(1));
         await ends.waits(1);
-        if (what === "another bot was chosen")
-          await ends.engine.call("bot", { linkId, was: "maple", botId: "cedar" });
-        else await ends.engine.call("use", { linkId, on: true });
+        await ends.engine.call("use", { linkId, on: true });
         await ends.blinks();
         await ends.waits(0);
-        const says = comes === "is answered" ? [own(ANSWER)] : changed.own;
-        if (comes === "is answered") expect(person.sees()).toEqual(working.own);
+        expect(person.sees()).toEqual(working.own);
         release();
-        await sees(says);
+        await sees([own(ANSWER)]);
         await ends.quiet();
-        expect(person.sees()).toEqual(says);
+        expect(person.sees()).toEqual([own(ANSWER)]);
         expect(ends.given).toHaveLength(1);
       });
+
+      /** Its answer waits for Post in the channel as the line is cut, with `lost` lost on it. */
+      const readied = async (lost: "both words" | "the card" | "the word of the card") => {
+        const begun = await begins();
+        const { ends, looks, person, sees } = begun;
+        const release = ends.holds(ANSWER);
+        await ends.link(person, "channel");
+        const before = person.sees("channel");
+        if (lost === "both words") ends.sticks("out");
+        await person.types("Is the light on?", "channel");
+        await soon(() => expect(ends.given).toHaveLength(1));
+        if (lost === "both words") await ends.waits(1);
+        else {
+          await soon(() => expect(ends.world.host.running()).toHaveLength(1));
+          await ends.world.host.settled();
+          ends.sticks(lost === "the card" ? "out" : "in");
+        }
+        release();
+        await soon(() => expect(ends.engine.links()?.waiting).toMatchObject([{ stands: "post" }]));
+        /** The one card stands there, also later, and Post posts its answer once. */
+        const once = async () => {
+          await looks([...before, ...card(ANSWER)]);
+          await ends.quiet();
+          await ends.passes(MINUTE);
+          expect(person.sees("channel").toSorted()).toEqual(
+            [...before, ...card(ANSWER)].toSorted(),
+          );
+          await person.presses("Post", "channel");
+          await sees([...before, ANSWER], "channel");
+          await ends.quiet();
+          await ends.passes(MINUTE);
+          expect(person.sees("channel").toSorted()).toEqual([...before, ANSWER].toSorted());
+          expect(await ends.engine.waiting()).toEqual([]);
+          expect(ends.given).toHaveLength(1);
+        };
+        return { ...begun, before, once };
+      };
+
+      it.each(["both words", "the card"] as const)(
+        "#5721: has its answer to post there when the line was cut as that got ready, with %s lost",
+        async (lost) => {
+          const { before, ends, once, sees } = await readied(lost);
+          await sees([...before, ...working.channel], "channel");
+          await ends.blinks();
+          await ends.waits(0);
+          await once();
+        },
+      );
+
+      it("#5721: has its answer to post there once when that arrived, and the word of it was lost", async () => {
+        const { ends, once, person } = await readied("the word of the card");
+        const [first] = way.ready ?? card(ANSWER);
+        const cards = () => person.sees("channel").filter((line) => line === first);
+        await soon(() => expect(cards()).toHaveLength(1));
+        await ends.blinks();
+        await ends.quiet();
+        expect(cards()).toHaveLength(1);
+        await once();
+      });
+
+      it.each(["posted", "not posted"])(
+        "#5721: has no card there when its answer was %s from Clawtrate before the line was back",
+        async (what) => {
+          const { before, ends, person, sees } = await readied("both words");
+          await ends.offline();
+          const [one] = await ends.engine.waiting();
+          const { digest } = one!.reply!;
+          const over =
+            what === "posted"
+              ? ends.engine.call("post", { seq: one!.seq, digest })
+              : ends.engine.call("dismiss", { seq: one!.seq });
+          await ends.online();
+          await over;
+          await ends.waits(0);
+          const lines = [...before, ...(what === "posted" ? [ANSWER] : way.dont)];
+          await sees(lines, "channel");
+          await ends.quiet();
+          await ends.passes(MINUTE);
+          expect(person.sees("channel").toSorted()).toEqual(lines.toSorted());
+          expect(await ends.engine.waiting()).toEqual([]);
+        },
+      );
 
       it.each([
         ["is gone", "own"],

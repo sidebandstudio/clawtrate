@@ -58,6 +58,8 @@ interface Line extends Posted {
   shows: Shows | "done";
   /** In the person's direct conversation, where a line that is over just goes. */
   direct: boolean;
+  /** An answer was posted there under it, so it can't end as one with none. */
+  posted?: boolean;
 }
 /** The line of an answer that waits for its person. */
 interface Card extends Posted {
@@ -646,7 +648,7 @@ export class Mentions {
     const line = this.#kept.get<Line>(key);
     if (line?.shows === shows) return;
     if (!line || line.message === null) return this.#newLine(link, thread, shows);
-    this.#kept.put(key, { ...line, shows, at: this.#now() } satisfies Line);
+    this.#kept.put(key, { ...line, shows, at: this.#now(), posted: false } satisfies Line);
     const words = this.#words(link, thread, shows);
     if (await this.#edit(link, thread, line.message, words)) return;
     this.#kept.delete(key);
@@ -656,6 +658,8 @@ export class Mentions {
   /** Something of the bot's went to everyone there, so its line has done its work. */
   async posted({ linkId, audience }: Link, thread: string): Promise<void> {
     if (audience === "private") return this.#clear(linkId, thread);
+    const line = this.#kept.get<Line>(lineKey(linkId, thread));
+    if (line) this.#kept.put(lineKey(linkId, thread), { ...line, posted: true } satisfies Line);
     for (const [key, card] of this.#kept.list<Card>("card:")) {
       if (card.linkId !== linkId || card.thread !== thread) continue;
       // Settled before it was posted: this post is what became of it.
@@ -771,7 +775,7 @@ export class Mentions {
         if (line.message === null) last.push(() => this.#learn(key, linked, words));
       } else {
         this.#kept.delete(key);
-        last.push(() => (line.direct ? this.#remove(line) : this.#noAnswer(line)));
+        last.push(() => (line.direct || line.posted ? this.#remove(line) : this.#noAnswer(line)));
       }
     }
     if (next < Infinity) this.#room.plan(Math.max(next, now + 1_000));
