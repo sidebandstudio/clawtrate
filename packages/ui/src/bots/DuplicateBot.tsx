@@ -280,7 +280,8 @@ export function DuplicateBot({
               if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229)
                 return;
               event.preventDefault();
-              if (canSend) duplicate(source);
+              // The press that opened the dialog, still held, makes no copy (#5578).
+              if (canSend && !event.repeat) duplicate(source);
             }}
           />
         </label>

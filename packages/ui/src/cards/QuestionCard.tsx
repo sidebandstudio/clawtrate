@@ -352,11 +352,13 @@ function PendingQuestion({
     else if (event.key === "End") move(count - 1);
     else if ((event.key === " " || event.key === "Enter") && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
-      choose(item, index);
+      // An answer can go out as it is chosen: a held key chooses none (#5578).
+      if (!event.repeat) choose(item, index);
     } else if (/^[a-d]$/i.test(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey) {
       const letter = LETTERS.indexOf(event.key.toUpperCase() as (typeof LETTERS)[number]);
       if (letter >= 0 && letter < count) {
         event.preventDefault();
+        if (event.repeat) return;
         optionRefs.current[item.id]?.[letter]?.focus();
         choose(item, letter);
       }
@@ -381,7 +383,7 @@ function PendingQuestion({
       }
       event.preventDefault();
       event.stopPropagation();
-      if (ready && !readOnly) submit();
+      if (ready && !readOnly && !event.repeat) submit();
       return;
     }
     if (event.key === "Escape" && !readOnly) {
@@ -512,7 +514,7 @@ function PendingQuestion({
                       draft.own.trim() !== ""
                     ) {
                       event.preventDefault();
-                      submit();
+                      if (!event.repeat) submit();
                     }
                   }}
                 />

@@ -997,6 +997,26 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
       expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
     });
 
+    test("#5578: one long Enter on a host not found opens Add a machine with it and sets up nothing, and a new Enter does", async ({
+      page,
+    }) => {
+      await open(page, FOUND, "dark", { at: "host", host: "bots.tailnet.example" });
+      await mainButtons(page).focus();
+      await page.keyboard.down("Enter");
+      const field = page.getByTestId("add-machine").getByRole("textbox");
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue("bots.tailnet.example");
+      for (let repeat = 0; repeat < 3; repeat++) await page.keyboard.down("Enter");
+      await page.keyboard.up("Enter");
+      await settle(page);
+      const added = async () =>
+        ((await calls(page)) as { type: string }[]).filter(({ type }) => type === "machineAdd");
+      expect(await added()).toEqual([]);
+      await expect(field).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect.poll(added).toHaveLength(1);
+    });
+
     test('the welcome\'s "i" open: the way back, and Download ‹version›', async ({ page }) => {
       const shown = await open(page, FOUND, "dark", { at: "here" });
       await shown
