@@ -19,9 +19,10 @@
 ; An install for every user first removes this account's own install, with its uninstaller in
 ; update mode, which leaves that install's key (customUnInstall below; uninstallers already out do
 ; the same). The account's key wins over the machine's, so it would keep links on the removed copy.
-; The installer notes this account's install folder before anything changes and, once that install
-; is gone, removes the account's key only if it still opens the app in that folder. When the new
-; install is in that same folder, the app there is already the new one.
+; The installer notes this account's install folder before anything changes. Once the app there is
+; gone, it removes the account's key only if the key still opens that app. A folder deleted by hand
+; counts too, where no uninstaller is left to run. When the new install is in that same folder, the
+; app there is already the new one.
 !ifndef BUILD_UNINSTALLER
   Var clawtratePerUserDir
   Var clawtratePerUserLink
@@ -37,14 +38,11 @@
   WriteRegStr SHELL_CONTEXT "Software\Classes\clawtrate\shell\open\command" "" '"$appExe" -- "%1"'
   ${if} $installMode == "all"
   ${andIf} $clawtratePerUserDir != ""
-    ReadRegStr $clawtratePerUserLink HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
-    ${if} $clawtratePerUserLink == ""
-      ${if} $clawtratePerUserDir == $INSTDIR
-      ${orIfNot} ${FileExists} "$clawtratePerUserDir\${APP_EXECUTABLE_FILENAME}"
-        ReadRegStr $clawtratePerUserLink HKCU "Software\Classes\clawtrate\shell\open\command" ""
-        ${if} $clawtratePerUserLink == '"$clawtratePerUserDir\${APP_EXECUTABLE_FILENAME}" -- "%1"'
-          DeleteRegKey HKCU "Software\Classes\clawtrate"
-        ${endif}
+    ${if} $clawtratePerUserDir == $INSTDIR
+    ${orIfNot} ${FileExists} "$clawtratePerUserDir\${APP_EXECUTABLE_FILENAME}"
+      ReadRegStr $clawtratePerUserLink HKCU "Software\Classes\clawtrate\shell\open\command" ""
+      ${if} $clawtratePerUserLink == '"$clawtratePerUserDir\${APP_EXECUTABLE_FILENAME}" -- "%1"'
+        DeleteRegKey HKCU "Software\Classes\clawtrate"
       ${endif}
     ${endif}
   ${endif}

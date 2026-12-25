@@ -222,6 +222,23 @@ if (refusal === null)
       expect(whole(OPENS)).toBeNull();
     });
 
+    test("#103: after a per-user copy's folder was deleted by hand, an all-users install takes over its links", async () => {
+      const { user, machine } = folders();
+      install("/S", "/currentuser", `/D=${user}`);
+      expect(value(`HKCU\\${COMMAND}`)).toBe(opens(user));
+      rmSync(user, { recursive: true, maxRetries: 10, retryDelay: 200 });
+
+      install("/S", "/allusers", `/D=${machine}`);
+      // No uninstaller was left to run, so this account's install entry stays.
+      expect(value(own("HKCU"), "InstallLocation")).toBe(user);
+      expect(whole(`HKCU\\${CLASSES}`)).toBeNull();
+      expect(value(OPENS)).toBe(opens(machine));
+
+      for (const key of [own("HKCU"), entry("HKCU")]) spawnSync("reg", ["delete", key, "/f"]);
+      await uninstall("HKLM");
+      expect(whole(OPENS)).toBeNull();
+    });
+
     test("#103: a switch to an all-users install leaves a registration that names another program or another Clawtrate", async () => {
       const { user, machine } = folders();
       const others = [

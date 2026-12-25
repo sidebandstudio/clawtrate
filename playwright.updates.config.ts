@@ -17,7 +17,7 @@ export default defineConfig({
   // Each test launches its own app folder, profile, feed port and development instance, so the
   // tests of the one spec file run side by side. The mouse tests bring their window to the front
   // and press on the screen, and the first-window test reads its window on the screen, so they run
-  // one at a time, once the others are done.
+  // one at a time, once the other update tests are done.
   workers: 3,
   timeout: 120000,
   forbidOnly: !!process.env.CI,
