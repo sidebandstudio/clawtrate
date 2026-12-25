@@ -58,7 +58,7 @@ const FAILURES: Record<EngineUpdateFailure, true> = {
 const UNEXPECTED: Failed = { phase: "failed", reason: "failed", detail: "unexpected" };
 
 /** The engine's answer that it was not made. */
-const failure = ({ reason, missing }: Payload): Failed => {
+export const updateFailure = ({ reason, missing }: Payload): Failed => {
   switch (reason) {
     case "cut-off":
       return { phase: "failed", reason: "failed", cutOff: true };
@@ -87,7 +87,7 @@ const failureOf = (error: unknown): Failed => {
 };
 
 /** Whether a bot is at work: a restart now would stop it. */
-const busy = (state: ClawtrateState): boolean =>
+export const botsAtWork = (state: ClawtrateState): boolean =>
   Object.values(state.tasksByBot).some((tasks) =>
     tasks.some(({ status }) => status === "running" || status === "queued" || status === "waiting"),
   );
@@ -154,7 +154,7 @@ export function createEngineUpdates(options: {
     // The engine answered, so it was not restarted: the new version runs at its next start.
     if (result === "updated" && typeof was === "string" && typeof to === "string")
       return { phase: "updated", from: was, to, atNextStart: true };
-    return failure(said);
+    return updateFailure(said);
   };
   /** The answer to an update the person asked for, which a check's never is. */
   const asked = (state: EngineUpdateState): EngineUpdateState =>
@@ -173,7 +173,7 @@ export function createEngineUpdates(options: {
       const state = store.get();
       if (mine !== step) return;
       if (state.engineUpdate?.phase !== "waiting") return void nextStep();
-      if (busy(state)) due = true;
+      if (botsAtWork(state)) due = true;
       else if (due && state.connection.status === "connected") send();
     };
     unwatch = store.subscribe(look);

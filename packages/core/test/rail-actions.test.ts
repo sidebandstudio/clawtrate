@@ -42,6 +42,15 @@ describe("the rail's actions through the client", () => {
       expect(parseBridgeCommand(command)).toEqual(command);
   });
 
+  it("#5412: the bridge takes only the computer to update its engine over SSH, and needs one", () => {
+    const command = { type: "machineUpdateEngine", homeId: "home-1" };
+    expect(parseBridgeCommand({ ...command, command: "sh", name: "box" })).toEqual(command);
+    expect(parseBridgeCommand({ ...command, stops: true })).toEqual({ ...command, stops: true });
+    expect(parseBridgeCommand({ ...command, stops: "yes" })).toEqual(command);
+    for (const homeId of [undefined, "x".repeat(10_000), 5])
+      expect(() => parseBridgeCommand({ ...command, homeId })).toThrow();
+  });
+
   it("#4178: the bridge takes one line of up to 60 characters as a computer's name, or none", () => {
     const command = (name: unknown) => ({ type: "otherComputerRename", homeId: "home-1", name });
     for (const name of ["Den", "x".repeat(60), null])

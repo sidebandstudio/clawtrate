@@ -162,6 +162,12 @@ export const PAIR_SCRIPT = `exec ${PROGRAM} pair --here --json`;
  * writes no `serve.json`, and asks nothing. No arguments.
  */
 export const PHONE_PAIR_SCRIPT = `exec ${PROGRAM} pair --tailscale --json`;
+/** An update's first line: this connection got there, and the update begins. */
+export const UPDATE_BEGUN = "clawtrate-update-begun";
+/** `update --now --json`: the engine's own update, which stops the turns at work. No arguments. */
+export const UPDATE_NOW_SCRIPT = `echo ${UPDATE_BEGUN}; exec ${PROGRAM} update --now --json`;
+/** The same without `--now`: an engine that knows the word waits for its turns, one from before it doesn't. No arguments. */
+export const UPDATE_SCRIPT = `echo ${UPDATE_BEGUN}; exec ${PROGRAM} update --json`;
 /** `service uninstall --json`. No arguments. */
 export const SERVICE_UNINSTALL_SCRIPT = `exec ${PROGRAM} service uninstall --json`;
 
@@ -210,6 +216,8 @@ export const SCRIPTS = [
   STATUS_SCRIPT,
   PAIR_SCRIPT,
   PHONE_PAIR_SCRIPT,
+  UPDATE_NOW_SCRIPT,
+  UPDATE_SCRIPT,
   SERVICE_UNINSTALL_SCRIPT,
   REMOVE_SCRIPT,
 ] as const;
