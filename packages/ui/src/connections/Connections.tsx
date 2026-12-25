@@ -326,14 +326,14 @@ export function useConnectionsSection({
   // A disconnected account can take with it what opened the question, "…" too, which has the keyboard
   // back by then: the list has the account so only after the answer. Once it does, and the question
   // has tried to give the keyboard back, one left nowhere goes where Remove's does.
-  const [endedAt, setEndedAt] = useState<string | null>(null);
+  const [ended, setEnded] = useState<GoogleAccount | null>(null);
   const endedListed =
-    endedAt !== null && accounts.find((each) => each.id === endedAt)?.state === "disconnected";
+    ended !== null && accounts.find((each) => each.id === ended.id)?.state === "disconnected";
   useEffect(() => {
     if (!endedListed) return;
-    setEndedAt(null);
-    requestAnimationFrame(() => requestAnimationFrame(() => land(endedAt)));
-  }, [endedAt, endedListed, land]);
+    setEnded(null);
+    requestAnimationFrame(() => requestAnimationFrame(() => land(ended.id)));
+  }, [ended, endedListed, land]);
 
   // A bot that's gone takes its page with it: the list, with the keyboard on its title if the page
   // held it.
@@ -656,20 +656,21 @@ export function useConnectionsSection({
     // After the card gave the keyboard back to what opened it.
     requestAnimationFrame(() => document.querySelector<HTMLElement>("#b-section-title")?.focus());
   };
-  const removalCame = (accountId: string, kind: GoogleRemoval["kind"]) => {
+  const removalCame = (of: GoogleAccount, kind: GoogleRemoval["kind"]) => {
     setOver(null);
     const words = removalEnded(kind);
     if (!words) return;
     if (words.tone === "ok") announce(words.text);
     // That an account is disconnected, its page says itself.
-    if (kind !== "disconnected") setCame({ accountId, ...words });
-    if (kind === "disconnected" || kind === "removed-here") setEndedAt(accountId);
+    if (kind !== "disconnected") setCame({ accountId: of.id, ...words });
+    if (kind === "disconnected" || kind === "removed-here") setEnded(of);
   };
   /** Asks the engine the question to show before Disconnect: nothing changes until it is answered. */
   const askDisconnect = async () => {
     if (busy || !account) return;
     setOver(null);
     setCame(null);
+    setEnded(null);
     setBusy(true);
     const question = await bridge
       .invoke({
@@ -682,7 +683,7 @@ export function useConnectionsSection({
       .catch((): GoogleRemovalQuestion => ({ kind: "failed" }));
     setBusy(false);
     if (question.kind === "ask") setOver({ disconnect: { account, question, reviewed, stamp } });
-    else removalCame(account.id, "failed");
+    else removalCame(account, "failed");
   };
   const signInCard = over !== null && typeof over === "object" && "signIn" in over && offer && (
     <SignInDialog
@@ -773,6 +774,13 @@ export function useConnectionsSection({
     const disconnects = !!account && canDisconnect(account, offer);
     // "…" only when it holds something: an account to choose or add, or something to do with this.
     const more = accounts.length > 1 || canRemove || connects || signsIn || disconnects;
+    // While a disconnect asked for here tells Google, the page stays as it was: only Google's answer
+    // says what is left there.
+    const before =
+      over !== null && typeof over === "object" && "disconnect" in over
+        ? over.disconnect.account
+        : ended;
+    const shownAccount = account?.revokePending && before?.id === account.id ? before : account;
     return {
       title: ACCESS_WORDS.google,
       mark: <GoogleMark size={26} tile />,
@@ -787,7 +795,7 @@ export function useConnectionsSection({
       body: (
         <>
           <AccountPage
-            account={account}
+            account={shownAccount}
             accounts={accounts}
             bots={bots}
             bot={bot}
@@ -838,7 +846,7 @@ export function useConnectionsSection({
             <DisconnectConfirm
               {...over.disconnect}
               fallbackFocus={moreButton}
-              onEnded={(kind) => removalCame(over.disconnect.account.id, kind)}
+              onEnded={(kind) => removalCame(over.disconnect.account, kind)}
             />
           )}
         </>
