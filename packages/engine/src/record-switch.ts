@@ -22,6 +22,7 @@ import {
   closeSync,
   existsSync,
   fsyncSync,
+  lstatSync,
   openSync,
   readFileSync,
   renameSync,
@@ -40,6 +41,8 @@ import {
   isOwnCopy,
   RECORD,
   isFull,
+  type Needed,
+  removeExpired,
   restoreRecord,
   roomFor,
   schemaOf,
@@ -415,6 +418,57 @@ export function restoreOwn(home: string, attempt: Attempt, schema: number, now: 
     },
     attempt.copyLink,
   );
+}
+
+/**
+ * What a start not finished in `home` may still put back: the copy its note names, by both its
+ * names. A note there that can't be read may name any: every copy.
+ */
+function neededIn(home: string): Needed {
+  const made = readAttempt(home);
+  if (made !== undefined)
+    return [made.copy, ...(made.copyLink === undefined ? [] : [made.copyLink])];
+  try {
+    if (lstatSync(join(home, ATTEMPT_FILE), { throwIfNoEntry: false }) === undefined) return [];
+  } catch {
+    // There or not, nobody can tell.
+  }
+  return "every copy";
+}
+
+/** Whether the copy `name` stays past its date while no engine is open in `home`. */
+export function isNeeded(home: string, name: string): boolean {
+  const needed = neededIn(home);
+  return needed === "every copy" || needed.includes(name);
+}
+
+/**
+ * `removeExpired` in a home whose engine is not open, under the home's lock the caller holds, so no
+ * start changes its note, its copy or the list of copies meanwhile. The copy a start not finished
+ * may still put back stays past its date, a start held included. That ends when an engine opens
+ * here: from then on no copy is ever put back, and the open engine removes by date alone, whatever
+ * is left of a note.
+ */
+export function removeUnneeded(home: string, now: number, _lock: HomeLock): void {
+  removeExpired(home, now, neededIn(home));
+}
+
+/**
+ * `removeUnneeded` by an `update` run. Nothing where the lock can't be had: the engine that holds
+ * it removes what is past its date itself, at its start and once a day.
+ */
+export function cleanUp(home: string, now: number): void {
+  let lock: HomeLock;
+  try {
+    lock = takeHomeLock(home);
+  } catch {
+    return;
+  }
+  try {
+    removeUnneeded(home, now, lock);
+  } finally {
+    lock.release();
+  }
 }
 
 export interface StartOpen {

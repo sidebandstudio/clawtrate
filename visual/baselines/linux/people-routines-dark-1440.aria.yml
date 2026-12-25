@@ -24,8 +24,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "People":
   - heading "People" [level=3]

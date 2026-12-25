@@ -99,7 +99,7 @@ async function withRules(
   rules: Bot["rules"],
   tools: string[] | undefined,
   askFirst?: string[],
-  more: Pick<Bot, "canAsk" | "worksOn" | "needsSubscription"> = {},
+  more: Pick<Bot, "asksWithout" | "canAsk" | "worksOn" | "needsSubscription"> = {},
 ) {
   await openFixture(page, PANE, theme);
   await page.evaluate(
@@ -501,6 +501,36 @@ test.describe("Changing a bot's rules", () => {
       await tab.getByRole("button", { name: "Allow any file" }).click();
       await expect(files).toHaveCount(0);
     });
+
+  test("#5080: what a bot works without while it asks first stands under Ask before changes, until that is off", async ({
+    page,
+  }) => {
+    const asksWithout =
+      "While Otto asks before changes, it works without helpers, and without the agent, the tools " +
+      "and the plugins you added to OpenCode.";
+    await withRules(page, "dark", "opencode", undefined, undefined, [], { asksWithout });
+    const show = (asks: boolean) =>
+      page.evaluate((asks) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state: ClawtrateState) => ({
+          ...state,
+          bots: state.bots.map((each) => {
+            if (each.id !== "otto") return each;
+            const { asksWithout: _, ...rest } = each;
+            return asks
+              ? { ...each, permissions: "ask" as const }
+              : { ...rest, permissions: "full" as const };
+          }),
+        }));
+      }, asks);
+    const line = page.getByTestId("bot-ask-first-line");
+    const does =
+      "Otto asks you before it changes anything or runs a command that changes something.";
+    await show(true);
+    await expect(line).toHaveText(`${does} ${asksWithout}`);
+    await show(false);
+    await expect(line).toHaveText(does);
+  });
 
   test("#3548: adding, removing and choosing files sends the bot's rules whole", async ({
     page,

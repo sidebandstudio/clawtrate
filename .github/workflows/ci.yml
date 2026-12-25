@@ -259,6 +259,8 @@ jobs:
           CLAWTRATE_REAL_PMSET: "1"
       # The speech helper built as packaging builds it, its probe, and an app carrying it signed ad hoc.
       - run: pnpm exec vitest run apps/desktop/test/mac/speech-helper.test.ts
+      # The launcher built as packaging builds it, and what macOS counts the program it starts as.
+      - run: pnpm exec vitest run apps/desktop/test/mac/engine-launcher.test.ts
       # The iPhone Swift checks require Mac frameworks and no Simulator.
       - run: pnpm exec vitest run apps/mobile/test/swift.test.ts --reporter=verbose
       # The engine's certificate as LibreSSL and macOS read it.

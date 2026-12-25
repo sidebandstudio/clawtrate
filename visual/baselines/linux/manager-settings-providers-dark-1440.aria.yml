@@ -23,8 +23,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "studio, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Providers":
   - heading "Providers" [level=3]

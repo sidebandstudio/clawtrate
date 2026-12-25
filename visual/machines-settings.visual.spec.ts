@@ -94,7 +94,10 @@ async function open(
       };
       const fixture = host.clawtrateFixture;
       const answers: Record<string, unknown> = {
-        machinesFound: [],
+        // One its SSH settings name, so Add computer goes to that name first (#5715).
+        machinesFound: [
+          { name: "attic", names: ["attic"], from: ["ssh"], windows: false, online: null },
+        ],
         machineRemove: removal,
         machineForget: undefined,
         machineUse: undefined,

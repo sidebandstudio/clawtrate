@@ -16,11 +16,12 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { withContext } from "../../agents/src/context.ts";
 import { OPENCODE_LINES, signInNeededLine } from "../src/agents/installers.ts";
 import { onceChosen } from "../src/bots/record.ts";
 import { IMPORT_DECIDERS } from "../src/import/record.ts";
 import { startEngine, type ShellAgent } from "../src/index.ts";
-import { ASKS_FIRST_TEXT } from "../src/situation.ts";
+import { ASKS_FIRST_TEXT, NOTE_OPEN } from "../src/situation.ts";
 import {
   AGENTS,
   CHOICE_NEEDED_LINE,
@@ -481,6 +482,43 @@ describe("OpenCode, offered", () => {
     });
   });
 
+  it("#5467: a program's text always begins with words of the engine's own: a second message, another model, a routine", async () => {
+    const said: ScriptStep[] = [{ type: "say", pieces: ["Done."] }];
+    const { adapter, agent } = openCode(
+      { found: true, signedIn: true, models: MODELS },
+      Array.from({ length: 4 }, () => said),
+    );
+    const { peer } = await engineWith(adapter);
+    await shellWith(peer, settled);
+    const { botId, taskId } = await botOn(peer);
+    const text = "/etc/hosts has a bad line";
+    const given = async (kind: string, payload: Frame) => {
+      const answer = await send(peer, "command", kind, payload);
+      expect(answer).toMatchObject({ ok: true });
+      return answer;
+    };
+    for (const words of ["Hello", text]) {
+      await given("message.send", { taskId, text: words });
+      await ended(peer);
+    }
+    await given("bot.update", { botId, model: "bravo/small" });
+    await given("message.send", { taskId, text });
+    await ended(peer);
+    const routine = await given("checkin.create", {
+      ...{ botId, name: "Morning", text },
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    });
+    await given("checkin.run", { checkInId: (routine.made as string[])[0]! });
+    await expect.poll(() => agent.started.length).toBe(4);
+    for (const turn of agent.started) {
+      expect(turn.command).toBeUndefined();
+      // The conversation so far comes first where a new session takes it up.
+      const first = turn.history === undefined ? NOTE_OPEN : "<task-history>";
+      expect(withContext(turn).startsWith(first)).toBe(true);
+    }
+    expect(agent.started.slice(1).map((turn) => turn.text)).toEqual([text, text, text]);
+  });
+
   it("a new bot starts on the first model listed when OpenCode names no default of its own", async () => {
     const plain = MODELS.map((model) => ({ ...model, isDefault: false }));
     const { adapter } = openCode({ found: true, signedIn: true, models: plain }, []);
@@ -568,6 +606,31 @@ describe("OpenCode, offered", () => {
       const end = events.find((event) => event.kind === "turn.ended")!;
       expect(end.payload).toMatchObject({
         ...{ status: "failed", failureKind: "other", failureMessage: line },
+      });
+    },
+  );
+
+  it.each([
+    ["Studio.local", true, "Update OpenCode on Studio to use this bot."],
+    [undefined, true, "Update OpenCode on this computer to use this bot."],
+    ["Studio.local", undefined, undefined],
+  ] as const)(
+    "#5648: on %s, a turn its program ended at once says to update it only where it is too old: %s",
+    async (host, tooOld, line) => {
+      const failure = { kind: "process_ended", ...(tooOld && { tooOld }) } as const;
+      const { adapter } = openCode({ found: true, signedIn: true, models: MODELS }, [
+        [{ type: "end", outcome: "failed", failure }],
+      ]);
+      const { peer } = await engineWith(adapter, undefined, host);
+      await shellWith(peer, settled);
+      const { taskId } = await botOn(peer);
+      await send(peer, "command", "message.send", { taskId, text: "Hello" });
+      const { events } = (await ended(peer)) as { events: { kind: string; payload: Frame }[] };
+      const { payload } = events.find((event) => event.kind === "turn.ended")!;
+      expect(payload).toMatchObject({
+        status: "failed",
+        failureKind: line === undefined ? "process-ended" : "other",
+        failureMessage: line ?? null,
       });
     },
   );

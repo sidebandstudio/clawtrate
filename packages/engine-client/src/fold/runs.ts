@@ -208,6 +208,9 @@ export function stepOf(
     // Only the engine's record says a call was its own: the fold kept it as the engine sent it.
     // Its title as the row shows it, which keeps the step within its bound.
     ...(item.engineTool === undefined ? {} : { engineTool: item.engineTool }),
+    ...(item.engineTool !== undefined || item.service === undefined
+      ? {}
+      : { service: item.service }),
     ...(engineTitle === null ? {} : { engineTitle }),
     ...(item.engineTool !== undefined && item.existed === true ? { existed: true as const } : {}),
     ...(item.engineTool !== undefined && item.mayBeSaved === true

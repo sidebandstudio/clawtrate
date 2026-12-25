@@ -848,6 +848,35 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
     expect(native.focused).toEqual([1, 2]);
   });
 
+  it("#5645: Jump to latest stays off the card the latest run ended in, under its run line, and comes back once the card is out of view", async () => {
+    const drawn = await drawEngine(await failedOnEngine());
+    const transcript = one(drawn, "transcript");
+    let row = one(drawn, "turn-error").parent!;
+    while (typeof row.props.onLayout !== "function") row = row.parent!;
+    // As at the largest text size: the card is twice as tall as the chat, and the chat ends in it.
+    await act(async () => {
+      transcript.props.onLayout({ nativeEvent: { layout: { width: 390, height: 600 } } });
+      transcript.props.onContentSizeChange(390, 3_000);
+      row.props.onLayout({
+        nativeEvent: { layout: { x: 0, y: 1_700, width: 390, height: 1_200 } },
+      });
+    });
+    const at = (y: number) =>
+      act(async () =>
+        transcript.props.onScroll({
+          nativeEvent: {
+            contentOffset: { y },
+            contentSize: { height: 3_000 },
+            layoutMeasurement: { height: 600 },
+          },
+        }),
+      );
+    await at(2_000);
+    expect(all(drawn, "jump-to-latest")).toHaveLength(0);
+    await at(0);
+    expect(all(drawn, "jump-to-latest")).toHaveLength(1);
+  });
+
   it("F-102: VoiceOver hears a turn the chat followed fail once, in its card's words", async () => {
     const pace = paced();
     const made = await onEngine(

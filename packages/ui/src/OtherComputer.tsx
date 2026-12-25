@@ -48,10 +48,10 @@ import { Dialog, FromSettings } from "./bots/Dialog.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { homeInside, otherInside } from "./computer-title.ts";
 import { CommandLine } from "./ConnectScreen.tsx";
-import { KEY_WORDS, keyWordsOf } from "./EngineKey.tsx";
-import { restartingOn, restartingSaid } from "./engine-update.ts";
+import { KEY_WORDS, keyLine, MakeNewKey, makesKeyHere } from "./EngineKey.tsx";
+import { restartingOn } from "./engine-update.ts";
 import { marksOnOf, PHONE_SHEET_WORDS, usePressOnAsk } from "./PhoneCodeSheet.tsx";
-import { clockTime, daysAgo, fullDate, hereOf, machineName } from "./format.ts";
+import { clockTime, daysAgo, fullDate, hereOf } from "./format.ts";
 import { ChevronIcon, CloseIcon, MachineIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { JOIN_WORDS, waitingJoin } from "./join-words.ts";
@@ -66,7 +66,7 @@ import {
 } from "./setup/machine-words.ts";
 import { cannotMark, OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
 import { problemLine, WIFI_WORDS } from "./ThisMacPhone.tsx";
-import { WhereCode } from "./WhereCode.tsx";
+import { CodeFirst, WhereCode } from "./WhereCode.tsx";
 
 /** The device session that engine ended: revoked there, or unused for 30 days. */
 const SESSION_ENDED = "DEVICE_SESSION_ENDED";
@@ -135,6 +135,7 @@ export const OTHER_WORDS = {
   /** The rail's own word for this state; and for a wait before its long stage. */
   trying: "Reconnecting…",
   connectingWord: "Connecting…",
+  restartingWord: "Restarting…",
   ended: (here: string, name: string) => `${sentence(here)} is no longer connected to ${name}`,
   endedLine:
     "It was removed there, or went unused for 30 days. To use it again, paste a new setup code.",
@@ -1100,10 +1101,17 @@ export type ConnectAgain = {
 /**
  * Opens the sheet from anywhere in the window, filled in with a link when one came. `onConnected`:
  * called with the answer once its code connects, before the sheet closes, for a sheet under it to
- * close too. `again`: the computer its code connects again.
+ * close too. `again`: the computer its code connects again. `addsOverSsh`: the sheet is Add a
+ * computer itself, where nothing names another one: it says where to get a code from the start, and
+ * this goes on over SSH instead.
  */
 const SheetOpener = createContext<
-  (link?: string, onConnected?: (answer: Connected) => void, again?: ConnectAgain) => void
+  (
+    link?: string,
+    onConnected?: (answer: Connected) => void,
+    again?: ConnectAgain,
+    addsOverSsh?: () => void,
+  ) => void
 >(() => {});
 export const useOpenOtherComputer = () => useContext(SheetOpener);
 
@@ -1186,6 +1194,7 @@ export function OtherComputerSheetProvider({
     at: number;
     onConnected?: ((answer: Connected) => void) | undefined;
     again?: ConnectAgain | undefined;
+    addsOverSsh?: (() => void) | undefined;
   } | null>(null);
   const [chatLink, setChatLink] = useState<Exclude<ChatLinkDelivery, { status: "pair" }> | null>(
     null,
@@ -1300,10 +1309,11 @@ export function OtherComputerSheetProvider({
     if (!open?.again && !open?.link) setMissed(null);
     setOpen(null);
   };
+  const overSsh = open?.addsOverSsh ?? onSsh;
   return (
     <SheetOpener.Provider
-      value={(link = "", onConnected, again) =>
-        setOpen({ link, at: ++opened.current, onConnected, again })
+      value={(link = "", onConnected, again, addsOverSsh) =>
+        setOpen({ link, at: ++opened.current, onConnected, again, addsOverSsh })
       }
     >
       <CodeAddUnderWay.Provider value={adding}>
@@ -1327,12 +1337,13 @@ export function OtherComputerSheetProvider({
               onConnected={open.onConnected}
               again={open.again}
               missed={open.again || open.link ? null : missed}
+              adds={open.addsOverSsh !== undefined}
               onSsh={
-                onSsh &&
+                overSsh &&
                 (() => {
                   // Closed first: the keyboard is back where it was before the next sheet takes it.
                   flushSync(close);
-                  onSsh();
+                  overSsh();
                 })
               }
               onClose={close}
@@ -1368,6 +1379,7 @@ export function ConnectOtherSheet({
   onConnected,
   again,
   missed = null,
+  adds = false,
   onSsh,
   onClose,
 }: {
@@ -1380,6 +1392,8 @@ export function ConnectOtherSheet({
   again?: ConnectAgain | undefined;
   /** What it opens saying. */
   missed?: SheetProblem | null;
+  /** It is Add a computer itself (`SheetOpener`). */
+  adds?: boolean;
   onSsh?: (() => void) | undefined;
   onClose: () => void;
 }) {
@@ -1492,6 +1506,7 @@ export function ConnectOtherSheet({
         busy={busy}
         wait={join && { join, computer: again?.name ?? mine!.name }}
         where={where}
+        adds={adds}
         fieldId={fieldId}
         onCancel={() => void bridge.invoke({ type: "otherComputerCancel" })}
         onEnter={(link) => {
@@ -1512,11 +1527,11 @@ export function ConnectOtherSheet({
   );
 }
 
-function SheetHead({ onClose }: { onClose: () => void }) {
+function SheetHead({ adds, onClose }: { adds: boolean; onClose: () => void }) {
   return (
     <div className="other-sheet-head">
       <h2 id="other-title" tabIndex={-1}>
-        {OTHER_WORDS.title}
+        {adds ? MACHINE_WORDS.addTitle : OTHER_WORDS.title}
       </h2>
       <button
         type="button"
@@ -1541,6 +1556,7 @@ export function ConnectOtherBody({
   busy,
   wait,
   where,
+  adds = false,
   fieldId,
   onCancel = () => {},
   onEnter = () => {},
@@ -1561,6 +1577,8 @@ export function ConnectOtherBody({
   /** Its wait for a yes there: in place of the code's field, with Cancel. */
   wait?: { join: JoinWait; computer: string } | undefined;
   where: boolean;
+  /** It is Add a computer itself: where to get a code shows from the start, before SSH. */
+  adds?: boolean;
   fieldId: string;
   onCancel?: () => void;
   onEnter?: (link?: string) => void;
@@ -1586,7 +1604,7 @@ export function ConnectOtherBody({
   if (wait)
     return (
       <div className="b-confirm other-sheet">
-        <SheetHead onClose={onClose} />
+        <SheetHead adds={adds} onClose={onClose} />
         <JoinWaiting {...wait} title={title} />
         <div className="b-actions other-sheet-foot">
           {/* The code's field comes back either way, for the link. */}
@@ -1596,7 +1614,7 @@ export function ConnectOtherBody({
     );
   return (
     <div className="b-confirm other-sheet">
-      <SheetHead onClose={onClose} />
+      <SheetHead adds={adds} onClose={onClose} />
       <p>{OTHER_WORDS.lede}</p>
       <div className="other-field">
         <input
@@ -1655,9 +1673,9 @@ export function ConnectOtherBody({
           {shown.settings && <LocalNetworkButton />}
         </div>
       )}
-      {where && <WhereCode onSsh={onSsh} />}
+      {adds ? <CodeFirst onSsh={onSsh} /> : where && <WhereCode onSsh={onSsh} />}
       <div className="b-actions other-sheet-foot">
-        {!where && (
+        {!where && !adds && (
           <button
             type="button"
             className="other-where-toggle"
@@ -1780,9 +1798,10 @@ export function loadingWord(view: MachineView): string | null {
 }
 
 /**
- * The rail foot's words for the engine while it is away, as the strip says them: the wait's line,
- * or the restart of its own update (`restarting`), or this computer's own engine not responding;
- * null for anything else, which says its own.
+ * The rail foot's word for the engine while it is away, under the computer's name, so it doesn't
+ * say the name again as the strip does: the wait's, or the restart of its own update
+ * (`restarting`), or this computer's own engine not responding; null for anything else, which says
+ * its own.
  */
 export function footWords(
   connection: ConnectionState,
@@ -1791,7 +1810,7 @@ export function footWords(
 ): string | null {
   if (!connection.engine || connection.status === "connected") return null;
   if (stage === "opening" || stage === "slow" || stage === "trying")
-    return restarting ? restartingSaid(connection) : waitLine(stage, machineName(connection));
+    return restarting ? OTHER_WORDS.restartingWord : loadingWord(stage);
   return stage === "unreached" && connection.wait === undefined && connection.status !== "error"
     ? OTHER_WORDS.notResponding
     : null;
@@ -2170,7 +2189,7 @@ export function OtherPhone({
 }) {
   const bridge = useBridge();
   const { connection, botHomes } = useClawtrateState();
-  const keyWords = keyWordsOf(connection, botHomes);
+  const [askingKey, setAskingKey] = useState(false);
   const [code, setCode] = useState<
     | Extract<OtherComputerPhoneCode, { kind: "made" | "no-key" | "no-mark" }>
     | "asking"
@@ -2180,6 +2199,8 @@ export function OtherPhone({
   >(null);
   const made = typeof code === "object" && code?.kind === "made" ? code : null;
   const noKey = typeof code === "object" && code?.kind === "no-key" ? code : null;
+  // Its key is made again here, from the button that otherwise makes a code.
+  const makesKey = noKey !== null && makesKeyHere(bridge.info, connection, botHomes);
   const noMark = typeof code === "object" && code?.kind === "no-mark" ? code : null;
   const marksOn = made ? marksOnOf(made, connection) : undefined;
   // What stopped the last ask on this Mac: the button says Try again until another answer comes.
@@ -2242,9 +2263,13 @@ export function OtherPhone({
               className="button"
               data-variant="primary"
               aria-disabled={code === "asking" || undefined}
-              onClick={make}
+              onClick={makesKey ? () => setAskingKey(true) : make}
             >
-              {stop === null ? OTHER_WORDS.makeCode : WIFI_WORDS.tryAgain}
+              {makesKey
+                ? KEY_WORDS.make
+                : stop === null
+                  ? OTHER_WORDS.makeCode
+                  : WIFI_WORDS.tryAgain}
             </button>
           )}
         </div>
@@ -2258,19 +2283,19 @@ export function OtherPhone({
             {noMark
               ? cannotMark(noMark.why, other.name)
               : noKey
-                ? keyWords[noKey.why](other.name)
+                ? makesKey
+                  ? keyLine(noKey)
+                  : KEY_WORDS.there[noKey.why](other.name)
                 : stop === null
                   ? OTHER_WORDS.problems.phone
                   : problemLine(stop, hereOf(connection))}
           </p>
         )}
-        {noKey && keyWords.command && (
-          <div className="other-code">
-            <CommandLine command={keyWords.command} label={KEY_WORDS.copy} />
-          </div>
-        )}
       </div>
       {sharingOff}
+      {askingKey && (
+        <MakeNewKey here={hereOf(connection)} onMade={make} onClose={() => setAskingKey(false)} />
+      )}
     </>
   );
 }

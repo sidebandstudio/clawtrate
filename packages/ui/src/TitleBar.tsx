@@ -16,9 +16,10 @@ import {
   keepWorkingLine,
   restartCapability,
   restartStopsLine,
+  misplacedLines,
 } from "./update-restart.ts";
 import { versionLabel } from "./version-label.ts";
-import { EngineUpdate, useEngineResult } from "./Updates.tsx";
+import { ConfirmMove, EngineUpdate, useEngineResult } from "./Updates.tsx";
 import { updateEntry, type UpdateEntry } from "./update-entry.ts";
 import "./styles/titlebar.css";
 
@@ -68,8 +69,8 @@ const PANEL_LINES = 4;
 
 /**
  * The update's panel under the button: the version, how far behind this copy is, the newest
- * lines of what it adds, and one button, Download or Restart. A light-dismiss popover: Escape
- * or a press outside closes it, and focus goes back to the button.
+ * lines of what it adds, and one button: Download, Restart, Move to Applications or
+ * Quit and open. A light-dismiss popover: Escape or a press outside closes it, and focus goes back to the button.
  */
 function UpdatePanel({
   id,
@@ -79,6 +80,7 @@ function UpdatePanel({
   result,
   reading,
   onRestart,
+  onMove,
 }: {
   id: string;
   engineOnly: boolean;
@@ -87,8 +89,10 @@ function UpdatePanel({
   result: EngineResult | null;
   reading: Reading;
   onRestart: (offerId: string) => void;
+  onMove: () => void;
 }) {
   const s = reading.snapshot;
+  const misplaced = s && misplacedLines(s.install);
   const state = s?.state;
   const capability = s && restartCapability(s);
   const action = useRef<HTMLButtonElement>(null);
@@ -139,20 +143,33 @@ function UpdatePanel({
                 {s.installsByItself && ` ${OR_LEAVE_IT}`}
               </p>
             )}
+            {misplaced && (
+              <p className="update-panel-keep update-panel-move">
+                {`${misplaced.title} ${misplaced.line}`}
+              </p>
+            )}
             <button
               ref={action}
               type="button"
               className="button"
               data-variant="primary"
-              aria-disabled={reading.working || undefined}
+              aria-disabled={reading.working || (misplaced && reading.moving) || undefined}
               onClick={(event) => {
+                // The panel stays up while Clawtrate copies itself: its button says so.
+                if (misplaced) return reading.moving ? undefined : onMove();
                 if (reading.working) return;
                 (event.currentTarget.closest("[popover]") as HTMLElement | null)?.hidePopover();
                 if (capability) onRestart(capability.offerId);
                 else if (state.kind === "offered") void reading.download(state.offerId);
               }}
             >
-              {capability ? "Restart" : "Download"}
+              {misplaced
+                ? reading.moving && misplaced.button !== "Quit and open"
+                  ? "Moving…"
+                  : misplaced.button
+                : capability
+                  ? "Restart"
+                  : "Download"}
             </button>
           </div>
         </>
@@ -183,6 +200,7 @@ export function UpdateButton({
   const button = useRef<HTMLButtonElement>(null);
   const panel = `update-panel${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [confirmMove, setConfirmMove] = useState(false);
   const [openPanel, setOpenPanel] = useState<string | null>(null);
   const result = useEngineResult(openPanel !== null);
   const entry = updateEntry(
@@ -260,7 +278,23 @@ export function UpdateButton({
           result={result}
           id={panel}
           reading={reading}
+          onMove={() => {
+            if (waitingMessages) setConfirmMove(true);
+            else void reading.moveToApplications();
+          }}
           onRestart={(offerId) => (waitingMessages ? setConfirmId(offerId) : restart(offerId))}
+        />
+      )}
+      {confirmMove && s && (
+        <ConfirmMove
+          install={s.install}
+          fallbackFocus={button}
+          details={waitingMessages}
+          onCancel={() => setConfirmMove(false)}
+          onAction={() => {
+            setConfirmMove(false);
+            void reading.moveToApplications();
+          }}
         />
       )}
       {confirming && s.state.kind === "verified" && (

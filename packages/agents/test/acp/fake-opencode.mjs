@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // A made-up OpenCode for the tests of its free models' limit: the handshake, a conversation, and
 // what it says it is doing, as OpenCode 1.19 does. The words of a prompt say what its turn does. No model is behind it, and it asks nothing of anyone.
+import { appendFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 
@@ -26,6 +27,8 @@ const say = (text) =>
 /** What each conversation is doing, in the folder they were opened for. */
 let status = {};
 let folder;
+/** The open question of a turn that wants to read a file. */
+let reading;
 const FREE = {
   reason: "free_tier_limit",
   provider: "opencode",
@@ -42,25 +45,75 @@ const waits = (attempt, ms, action) => ({
   next: Date.now() + ms,
 });
 
+/** The one agent it has, as the settings it was started with make it, with its rules. */
+const { agent: agents = {} } = JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? "{}");
+const own = Object.keys(agents).findLast((name) => agents[name].mode === "primary") ?? "build";
+const rulesOf = (rules) =>
+  Object.entries(rules).flatMap(([permission, rule]) =>
+    Object.entries(typeof rule === "string" ? { "*": rule } : rule).map(([pattern, action]) => ({
+      permission,
+      pattern,
+      action,
+    })),
+  );
+/** What the person it belongs to set themselves. */
+const permission = JSON.parse(env.FAKE_PERMISSION ?? "{}");
+/** As its settings are answered: the names OpenCode knows first, whatever the order they have. */
+const knownFirst = (all) => {
+  const known = ["read", "edit", "bash", "webfetch"].filter((name) => name in all);
+  return { ...Object.fromEntries(known.map((name) => [name, all[name]])), ...all };
+};
+const rules = [...rulesOf(permission), ...rulesOf(agents[own]?.permission ?? {})];
+if (env.FAKE_RULE_AFTER)
+  rules.push({ permission: env.FAKE_RULE_AFTER, pattern: "*", action: "allow" });
+
 if (given("port") !== undefined) {
   const right = Buffer.from(
     `${env.OPENCODE_SERVER_USERNAME}:${env.OPENCODE_SERVER_PASSWORD}`,
   ).toString("base64");
-  createServer((request, response) => {
+  createServer(async (request, response) => {
     if (request.headers.authorization !== `Basic ${right}` || env.FAKE_LOCKED)
       return response.writeHead(401).end();
     const url = new URL(request.url, "http://127.0.0.1");
-    if (url.pathname !== "/session/status" || url.searchParams.get("directory") !== folder)
+    // One still loading: it never says its tools, and writes down that it was asked.
+    if (env.FAKE_LOADING && url.pathname === "/experimental/tool/ids")
+      return appendFileSync(env.FAKE_LOADING, "asked\n");
+    const says = {
+      "/session/status": status,
+      "/agent": [{ name: own, permission: rules }],
+      "/config": { permission: knownFirst(permission), agent: agents },
+      "/experimental/tool/ids": ["bash", "read", ...(env.FAKE_TOOL ? [env.FAKE_TOOL] : [])],
+      [`/session/${SESSION}`]: { id: SESSION, directory: folder },
+    };
+    if (env.FAKE_ROOT) says["/path"] = { worktree: env.FAKE_ROOT, directory: folder };
+    if (reading && url.pathname === "/permission")
+      says[url.pathname] = [
+        { ...reading, id: "per_other", tool: { callID: "call-2" } },
+        { ...reading, id: "per_1", tool: { callID: "call-1" } },
+      ];
+    if (reading && url.pathname === "/permission/per_1/reply" && request.method === "POST") {
+      const pieces = [];
+      for await (const piece of request) pieces.push(piece);
+      const { reply, message } = JSON.parse(Buffer.concat(pieces).toString("utf8"));
+      say(`${reply}: ${message}`);
+      says[url.pathname] = true;
+    }
+    const said = says[url.pathname];
+    if (said === undefined || url.searchParams.get("directory") !== folder)
       return response.writeHead(404).end();
     response.writeHead(200, { "content-type": "application/json" });
-    response.end(JSON.stringify(status));
+    response.end(JSON.stringify(said));
   }).listen(Number(given("port")), given("hostname"));
 }
 
 const answers = new Map();
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params } = JSON.parse(line);
-  if (method === "initialize") {
+  if (id === "read") {
+    reading = undefined;
+    for (const each of answers.keys()) send({ id: each, result: { stopReason: "end_turn" } });
+    answers.clear();
+  } else if (method === "initialize") {
     send({
       id,
       result: {
@@ -75,13 +128,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const bound = JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? "{}").model ?? "unbound";
     const model = { id: "model", category: "model", type: "select", currentValue: bound };
     model.options = [{ value: bound, name: bound }];
-    send({ id, result: { sessionId: SESSION, configOptions: [model] } });
+    const mode = { id: "mode", category: "mode", type: "select", currentValue: own };
+    mode.options = [{ value: own, name: own }];
+    send({ id, result: { sessionId: SESSION, configOptions: [model, mode] } });
   } else if (method === "session/cancel") {
     if (env.FAKE_DEAF) return;
     status = {};
     for (const each of answers.keys()) send({ id: each, result: { stopReason: "cancelled" } });
     answers.clear();
   } else if (method === "session/prompt") {
+    if (env.FAKE_LOADING) appendFileSync(env.FAKE_LOADING, "sent\n");
     const words = params.prompt.map((block) => block.text).join(" ");
     answers.set(id, true);
     const end = () => {
@@ -103,6 +159,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     } else if (words.includes("resets in seconds")) {
       status = { [SESSION]: waits(1, 20_000, FREE) };
       setTimeout(end, 400);
+    } else if (words.includes("reads a file")) {
+      const patterns = [env.FAKE_PATTERN ?? ".env"];
+      reading = { sessionID: SESSION, permission: "read", patterns, metadata: {} };
+      const toolCall = { toolCallId: "call-1", title: "read", kind: "read", rawInput: {} };
+      const options = [{ optionId: "reject", kind: "reject_once", name: "Reject" }];
+      const asks = { sessionId: SESSION, toolCall, options };
+      send({ id: "read", method: "session/request_permission", params: asks });
     } else if (words.includes("works in silence")) setTimeout(end, 400);
     else end();
   }

@@ -786,20 +786,33 @@ export type TurnFailure =
     }
   /** `not_found`: the agent's program is not on this computer. */
   | {
-      readonly kind: "not_found" | "not_signed_in" | "process_ended" | "busy";
+      readonly kind: "not_found" | "not_signed_in" | "busy";
       readonly message?: string;
     }
+  /**
+   * `tooOld`: the program ended before it said anything, and its version is older than any its bots
+   * run on. A mark, so an engine from before it takes a machine's failure as it always did.
+   */
+  | { readonly kind: "process_ended"; readonly message?: string; readonly tooOld?: true }
   /**
    * `tooLong`: the program said its conversation no longer fits its model. A mark on `other`, not a
    * kind of its own, so an engine from before it takes a machine's failure as it always did.
    * `acted`, beside it: the program did something in the turn that none of the turn's events show.
    * `rulesNotHeld`: the program can't be held to a rule of the bot's, or couldn't be asked, and
    * `message` is the line for the person (`RulesNotHeldError`). A mark for the same reason.
+   * `rulesNotTaken`: the program doesn't say it runs by the rules of the bot's permission mode, so
+   * nothing was sent. The next turn starts it anew. `toolTwice`, beside it: the person's own tool
+   * under this name of the program's own can't be left out. `stillLoading`, beside it: the program
+   * was still loading what the person added to it, and the next turn goes on with it.
+   * `rulesLeft`: it left them in the turn.
+   * `rulesOverruled`: an administrator's settings are stronger than those rules. `notChecked`: it did
+   * something for a bot that asks before changes that was never put to the engine.
    * `notKept`: the program didn't say it started with no tool but those an `ownFolderOnly` session has.
    * `notLimited`: it didn't say it started with nothing to act with, as an `answersOnly` one has to.
    * `folderChanged`: the program can't go on as its folder is now, and starts anew with the next turn.
    * Who began the turn decides the line for the person (`folderChangedLine`). `message` is a person's,
    * for an engine from before the mark.
+   * `tooOldToAsk`: the program is too old for a bot that asks before changes to go on where it works.
    */
   | {
       readonly kind: "other";
@@ -808,15 +821,28 @@ export type TurnFailure =
       readonly tooLong?: true;
       readonly acted?: true;
       readonly rulesNotHeld?: true;
+      readonly rulesNotTaken?: true;
+      readonly toolTwice?: string;
+      readonly stillLoading?: true;
+      readonly rulesLeft?: true;
+      readonly rulesOverruled?: true;
+      readonly notChecked?: true;
       readonly notKept?: true;
       readonly notLimited?: true;
       readonly folderChanged?: true;
+      readonly tooOldToAsk?: true;
     }
   /**
    * The program said this attempt needs a sign-in for the model it was made on, `choice`, the
    * exact one confirmed when the prompt was sent: that attempt's, not a sign-out of the program.
+   * `withoutPlugins`: the bot works without the person's plugins, which can bring a sign-in.
    */
-  | { readonly kind: "auth_required"; readonly choice?: string; readonly message?: string }
+  | {
+      readonly kind: "auth_required";
+      readonly choice?: string;
+      readonly message?: string;
+      readonly withoutPlugins?: true;
+    }
   /** The program would not run the turn's model, effort or speed; `message`, its own words. */
   | { readonly kind: "model_refused"; readonly message?: string }
   /** The agent did not answer this step of the protocol in time. */
@@ -874,9 +900,23 @@ export interface UsageEvent {
   readonly covers?: "whole" | "part";
 }
 
+/**
+ * The turn waits for the program to load the tools the person added to it, before its message goes:
+ * said once that has taken `LOADING_SAID_MS`, and again when the wait is over but by the turn's end.
+ */
+export interface LoadingEvent {
+  readonly type: "loading";
+  readonly turnId: string;
+  readonly loading: boolean;
+}
+
 /** What a bot can do without of its folder, in the order it is said. */
 export const FOLDER_PARTS = ["helpers", "commands", "tools", "plugins"] as const;
 export type FolderPart = (typeof FOLDER_PARTS)[number];
+
+/** What a bot can do without on its program while it asks first, wherever it works. */
+export const ASK_PARTS = ["helpers", "agent", "tools", "plugins"] as const;
+export type AskPart = (typeof ASK_PARTS)[number];
 
 /**
  * What the agent's program said of itself and not of a turn, in its own words: a warning, that a
@@ -884,8 +924,9 @@ export type FolderPart = (typeof FOLDER_PARTS)[number];
  * because the bot asks first (`folder_tools_off`), that it asks about each thing for its folder's
  * own settings (`folder_asks_each`) or works without them (`folder_settings_off`: `missing`, the
  * other parts of it the bot does without, and `skills`, whether some or all of its skills are left
- * out; `mark` is another once those are; `helpers` is for an engine from before `missing`), or, for
- * a session given the engine's `toolServer`,
+ * out; `mark` is another once those are; `helpers` is for an engine from before `missing`), what it does
+ * without in any folder while it asks first (`asks_without`), that a file wasn't read because its
+ * question didn't say which it is (`file_unsaid`), or, for a session given the engine's `toolServer`,
  * that the server it has under that server's name is up (`engine_tools_ready`). Whether that
  * server is the engine's is the engine's to know: it heard from the session, or it did not. One
  * said before anyone listened is given to the first listener, at most `UNHEARD_NOTICES` of them.
@@ -904,6 +945,8 @@ export interface NoticeEvent {
         readonly missing?: readonly FolderPart[];
         readonly skills?: "some" | "all";
       }
+    | { readonly kind: "asks_without"; readonly parts: readonly AskPart[] }
+    | { readonly kind: "file_unsaid" }
     | { readonly kind: "engine_tools_ready" };
 }
 
@@ -924,6 +967,7 @@ export type AgentEvent =
   | RequestEvent
   | TurnEndedEvent
   | UsageEvent
+  | LoadingEvent
   | LimitsEvent
   | CommandsEvent
   | ToolsEvent

@@ -180,7 +180,12 @@ function changesSaid(said: WireChangesSaid): BotChangesSaid {
 function drawnLine(line: NonNullable<Message["line"]>, messageId: string): EngineLine | null {
   switch (line.kind) {
     case "fresh-start":
-      return { kind: line.kind, product: line.product, at: line.at };
+      return {
+        kind: line.kind,
+        product: line.product,
+        at: line.at,
+        ...(line.goesOn === true && { goesOn: true }),
+      };
     case "skill-left":
       return { kind: line.kind, reason: line.reason, name: line.name, path: line.path };
     case "skills-left":
@@ -246,6 +251,14 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
         ...{ kind, botId, proposalId, teamId, revision },
         team: { name, goal, example, leadBotId, members },
         receipt: receipt && { did: receipt.did, teamId: receipt.teamId, name: receipt.name },
+      };
+    }
+    case "bot-proposed": {
+      const { kind, botId, proposalId, name, job, receipt } = line;
+      return {
+        ...{ kind, botId, proposalId, name, job },
+        receipt:
+          receipt === null || receipt.failed ? null : { botId: receipt.botId, name: receipt.name },
       };
     }
     case "runs-on-changed": {

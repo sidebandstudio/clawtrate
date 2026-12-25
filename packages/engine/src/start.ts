@@ -57,6 +57,7 @@ import {
   CLOSED_MS,
   markOpened,
   openForStart,
+  removeUnneeded,
   restoreOwn,
   retireAtCommit,
   sentBackFrom,
@@ -82,6 +83,7 @@ import {
   retireGatewayGuides,
   type ImportFrom,
 } from "./import/work.ts";
+import { ANEW_LEFT_LINE } from "./import/anew.ts";
 import { WRITERS_LEFT_LINE } from "./import/writers.ts";
 import { engineKey } from "./lan/key.ts";
 import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
@@ -120,6 +122,7 @@ import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { virtualScreen } from "./tools/virtual-screen.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
 import { Live } from "./turns/live.ts";
+import { loadingTasks } from "./turns/loading.ts";
 import {
   createTunnel,
   tunnelHolds,
@@ -477,7 +480,14 @@ async function holdClosed(
 ): Promise<Engine> {
   const engineId = readMeta(held.db, ENGINE_ID) ?? "";
   let control: ControlSocket | undefined;
+  let stopLooking = (): void => {};
   try {
+    // As an engine that is open looks, but for the copy it may still put back: held may last.
+    const lookForExpired = (): void => {
+      removeUnneeded(home, clock.now(), held.lock);
+      stopLooking = clock.after(EXPIRED_LOOK_MS, lookForExpired);
+    };
+    lookForExpired();
     if (options.control !== undefined) {
       const said = {
         ok: false as const,
@@ -500,6 +510,7 @@ async function holdClosed(
       );
     }
   } catch (error) {
+    stopLooking();
     held.db.close();
     held.lock.release();
     throw error;
@@ -511,6 +522,7 @@ async function holdClosed(
     held: { why: held.why },
     close: () =>
       (closing ??= (async () => {
+        stopLooking();
         await control?.close();
         held.db.close();
         held.lock.release();
@@ -545,6 +557,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let scheduler: CheckInScheduler | undefined;
   let t3Watcher: T3Watcher | undefined;
   let programs: AgentWork | undefined;
+  const loading = loadingTasks();
   // The owner's apps that carry out a change to their computers, as the server and the tools share it.
   const computers = createComputerRequests();
   // And the one app a message came from, for the settings it keeps itself.
@@ -691,6 +704,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       // Nobody could ask it why without a control socket, as for the app's own engine: the start
       // fails with what held it, and the next start, the app's Try again, tries again.
       if (options.control === undefined) {
+        // It ends here, so this is its one look: what earlier tries set aside goes at its date.
+        removeUnneeded(folder, clock.now(), opened.lock);
         opened.db.close();
         homeLock = undefined;
         opened.lock.release();
@@ -1099,6 +1114,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       clock,
       live,
+      loading,
       tools,
       programs,
       canAskEveryTime: (agent) => knownToAskEveryTime(agents, agent),
@@ -1180,6 +1196,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       }
       // A copy of the record an update kept, and a record it set aside, go at the date in its name:
       // looked for now, which catches one whose date came while the engine was off, and once a day.
+      // All of them: a record opened to apps never takes a copy back, so none is needed any more.
       const lookForExpired = (): void => {
         removeExpired(folder, clock.now());
         stopLooking = clock.after(EXPIRED_LOOK_MS, lookForExpired);
@@ -1218,6 +1235,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         agents,
         resolveBot,
         live,
+        loading,
         clock,
         env: { ...env },
         situation,
@@ -1249,6 +1267,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         computerName: names.own,
       });
       const turns = runner;
+      // Nothing it meets stops a start: what it left, the next one tries again.
+      try {
+        record.beginAnew();
+      } catch {
+        log?.(ANEW_LEFT_LINE);
+      }
       worker = record.startWorker({
         wakes: runner.wakes,
         handlers: {

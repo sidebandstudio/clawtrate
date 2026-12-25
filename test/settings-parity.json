@@ -113,11 +113,13 @@
   ],
   "person": [
     "addBotReference",
+    "backgroundEngineBack",
     "backgroundEngineCancel",
     "backgroundEngineConnect",
     "backgroundEngineLetIn",
     "backgroundEngineNewKey",
     "backgroundEngineRemove",
+    "backgroundEngineSharingOff",
     "backgroundEngineStart",
     "backgroundEngineUpdate",
     "backgroundEngineWithout",
@@ -314,6 +316,7 @@
       "spokenReplies.names"
     ],
     "person": [
+      "appUpdates.moveToApplications",
       "appUpdates.restart",
       "appUpdates.setBackgroundDownload",
       "appUpdates.setIdleInstall",

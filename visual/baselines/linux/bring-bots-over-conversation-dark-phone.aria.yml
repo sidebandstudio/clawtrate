@@ -68,7 +68,7 @@
         - text: I will remove it in a week unless you say otherwise. The size check (
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
-    - paragraph: Brought over from OpenClaw on Nov 16 Otto starts fresh from here, with its memory.
+    - paragraph: Brought over from OpenClaw on Nov 16 Otto goes on from here, with its memory and the last messages above.
     - status
   - button "Attach files"
   - textbox "Message Otto"

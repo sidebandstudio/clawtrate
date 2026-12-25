@@ -176,14 +176,18 @@ async function rulesArePlain(path: string, look: Look): Promise<boolean> {
   return true;
 }
 
+/** Whether this one folder is a checkout that leads to another, as a git worktree does. */
+async function leadsToCheckout(folder: string): Promise<boolean> {
+  const git = await entryAt(join(folder, ".git"));
+  if (git === undefined) return false;
+  return !git.isDirectory() || (await entryAt(join(folder, ".git", "commondir"))) !== undefined;
+}
+
 /** Whether Claude Code finds nothing set up in this one folder. */
 async function folderIsPlain(folder: string, look: Look): Promise<boolean> {
   if ((await entryAt(join(folder, ".mcp.json"))) !== undefined) return false;
-  const git = await entryAt(join(folder, ".git"));
-  // One that leads to another checkout: Claude Code reads settings there too.
-  if (git !== undefined && !git.isDirectory()) return false;
-  if (git !== undefined && (await entryAt(join(folder, ".git", "commondir"))) !== undefined)
-    return false;
+  // Claude Code reads settings in the other checkout too.
+  if (await leadsToCheckout(folder)) return false;
   const own = join(folder, ".claude");
   const entry = await entryAt(own);
   if (entry === undefined) return true;
@@ -234,6 +238,18 @@ export async function folderLook(
     const gone = (error as NodeJS.ErrnoException).code === "ENOENT";
     return gone && again ? folderLook(folder, env, cwd, false) : "set-up";
   }
+}
+
+/** Whether the bot's `folder` or `cwd`, where a call runs, is in a git worktree. */
+export async function inWorktree(
+  folder: string,
+  env: Readonly<Record<string, string>>,
+  cwd: string,
+): Promise<boolean> {
+  const homes = await homesOf(env);
+  for (const start of new Set([folder, cwd]))
+    for (const each of await upFrom(start, homes)) if (await leadsToCheckout(each)) return true;
+  return false;
 }
 
 /**

@@ -219,6 +219,10 @@ export interface StateView
    * bot's, a check-in's, an import's or the first message of a task a bot started.
    */
   sentByClient(id: string): boolean;
+  /** Whether the task is its bot's main one or began with a person's words: no routine's, no other bot's. */
+  begunByPerson(taskId: string): boolean;
+  /** What the bot works without while it asks first, as a chat of its said last (`turn.asks-without`). */
+  saidWithout(botId: string): string | undefined;
   /**
    * The first message (`turns/first-message.ts`) of the newest message the person sent into the
    * turns `turnIds` that was given, else of the turn's own message.
@@ -360,6 +364,14 @@ export interface StateView
       moved?: KeptWriter;
     }
   >;
+  /**
+   * The product a chat was brought over from, and whether its bot goes on from what came over: it
+   * does where the person is known to have written in it, but for a line that says otherwise.
+   * Undefined for any other task.
+   */
+  broughtFrom(taskId: string): { product: "openclaw" | "hermes"; goesOn: boolean } | undefined;
+  /** The place of the last message before the new conversation a chat brought over began (`import/anew.ts`). */
+  anewFrom(taskId: string): number | undefined;
   /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */
   membersIn(taskId: string): (string | null)[];
   /**
@@ -379,6 +391,11 @@ export interface StateView
   linkState(taskId: string): LinkState;
   /** The links the person unlinked in the task's messages that no turn's note has told yet. */
   untoldUnlinks(taskId: string): UntoldUnlink[];
+  /**
+   * The lines under what was brought over into the task after something was said in it here, that
+   * no turn's bot was told of yet, by their messages' ids.
+   */
+  untoldLines(taskId: string): string[];
   turn(id: string): Turn | undefined;
   /** The task's running turn, if it has one. */
   runningTurn(taskId: string): Turn | undefined;

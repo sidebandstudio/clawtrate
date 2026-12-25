@@ -11,9 +11,10 @@ import {
 import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import { impactAsync, notificationAsync } from "expo-haptics";
 import { createElement } from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createAttached } from "../src/attached.ts";
+import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
 import { FirstBot } from "../src/screens/FirstBot.tsx";
 import { StarterCard } from "../src/components/StarterCard.tsx";
 import { createDrafts } from "../src/drafts.ts";
@@ -72,7 +73,7 @@ const account = (provider: string): GatewayAccount => ({
   logoutSupported: false,
 });
 
-async function phone(providers = ["codex"], gatewayId = "garden") {
+async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarScreenValue) {
   const stamp = { gatewayId, target: 1, connectedAt: 3 };
   let state: ClawtrateState = {
     ...initialState,
@@ -171,7 +172,8 @@ async function phone(providers = ["codex"], gatewayId = "garden") {
   }
   let view!: ReactTestRenderer;
   await act(async () => {
-    view = create(createElement(Screens, { layout: "phone" }));
+    const screens = createElement(Screens, { layout: "phone" });
+    view = create(bar ? createElement(NavBarScreen.Provider, { value: bar }, screens) : screens);
   });
   onTestFinished(async () => {
     await act(async () => view.unmount());
@@ -214,6 +216,19 @@ it("F-005: only a current empty engine roster with manage access offers a first 
   await p.revise({ connection, bots: [plainBot("ada", "ada")] });
   expect(p.flow.first).toBeNull();
   expect(p.flow.starters).toBeNull();
+});
+
+it("#5795: under Home's navigation bar, the first bot's message box measures its room for the keyboard in the window", async () => {
+  const keyboardRoom = (p: Awaited<ReturnType<typeof phone>>) => {
+    let node = p.host("composer-field");
+    while (node.type !== ("KeyboardAvoidingView" as never)) node = node.parent!;
+    return node.props.automaticOffset;
+  };
+  // Home's content starts below the bar: measured from there, the keyboard covered the box.
+  expect(
+    keyboardRoom(await phone(["codex"], "garden", { setOptions: vi.fn(), holdBack: vi.fn() })),
+  ).toBe(true);
+  expect(keyboardRoom(await phone())).toBe(false);
 });
 
 it("F-005: Runs on offers two radio pills only when both agents are ready and names the chosen plan", async () => {
@@ -298,11 +313,20 @@ it("F-005 F-052: a refused create keeps the message and offers Send again", asyn
   const p = await phone();
   p.send.mockRejectedValueOnce(new Error("Refused"));
   await p.submit();
-  expect(p.flow.first?.note).toBe("Could not create the bot. Please try again.");
+  expect(p.flow.first?.note).toBe("Couldn't create Juniper. Refused");
   expect(p.words()).toBe(text);
   expect(p.ask()).toBeNull();
   await p.submit();
   expect(p.ask()?.state).toBe("send");
+});
+
+it("#5572: a refused first bot says the engine's reason, in the desktop's words", async () => {
+  const p = await phone();
+  p.send.mockRejectedValueOnce(new Error("Another bot is already called Juniper."));
+  await p.submit();
+  expect(p.flow.first?.note).toBe(
+    "Couldn't create Juniper. Another bot is already called Juniper.",
+  );
 });
 
 it.each([["juniper"], [undefined]])(
@@ -492,4 +516,36 @@ it("F-714: Not now stays on this phone for this machine alone", async () => {
   const other = await phone(["codex"], "second");
   await other.submit();
   expect(other.flow.starters).not.toBeNull();
+});
+
+/** A first bot with only OpenCode on the computer, which waits for its free models to be chosen. */
+async function onlyFree() {
+  const p = await phone(["opencode"]);
+  const { accounts } = p.read();
+  const openCode = { ...account("opencode"), status: "unknown", freeModels: "offered" } as const;
+  await p.revise({ accounts: { ...accounts, accounts: [openCode] } });
+  const words = (node: ReactTestInstance | string): string =>
+    typeof node === "string" ? node : node.children.map(words).join("");
+  return { ...p, free: () => words(p.host("first-bot-free-models")) };
+}
+
+it("#5740: a first bot with only OpenCode offers Use free models under the line on what they may do with chats, and only that press chooses them", async () => {
+  const p = await onlyFree();
+  expect(p.free()).toBe(
+    "The companies behind these models may use your chats to improve them. Don't send anything private.Use free models",
+  );
+  expect(p.flow.first?.disabled).toBe(
+    "OpenCode isn't set up on Garden Mac, so it can't run this bot.",
+  );
+  expect(p.host("send").props.disabled).toBe(true);
+  expect(p.send.mock.calls.map(([cmd]) => cmd.type)).not.toContain("useFreeModels");
+  await p.press("first-bot-free-models-use");
+  expect(p.send).toHaveBeenLastCalledWith({ type: "useFreeModels" });
+});
+
+it("#5740: on a first bot only the owner can choose OpenCode's free models; anyone else reads why", async () => {
+  const p = await onlyFree();
+  await p.revise({ connection: { ...p.read().connection, cantRunComputer: true } });
+  expect(p.free()).toBe("Not set up. Only the owner can do this.");
+  expect(() => p.host("first-bot-free-models-use")).toThrow();
 });

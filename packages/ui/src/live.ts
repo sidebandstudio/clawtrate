@@ -375,9 +375,11 @@ export function clawtrateToolRow(
     return { action, running, done, failed: `Tried to ${action}`, title: null };
   const titled = TITLED[code];
   const title = titled ? titleText(call.engineTitle) : null;
-  // A call that found what it makes already there says so: the row made nothing.
+  // A call that found what it makes already there says so, as one that only suggested a bot does:
+  // the row made nothing.
   const said = (made: string) => {
     if (call.existed !== true) return made;
+    if (code === "make_bot") return "Suggested a bot";
     return code === "replace_memory"
       ? "Already remembered"
       : `Already ${made.charAt(0).toLowerCase()}${made.slice(1)}`;
@@ -602,6 +604,8 @@ export function statusLineFor(
     nothingNewFor?: number | null;
     /** The bot waits while someone uses its Mac (`Task.personAtMac`). */
     personAtMac?: boolean | undefined;
+    /** The run waits while OpenCode loads the person's own tools (`Task.loadsTools`). */
+    loadsTools?: boolean | undefined;
     /** The calls that have just ended and still say they run (`phraseCallOf`). */
     quick?: ReadonlySet<string>;
   },
@@ -698,7 +702,9 @@ export function statusLineFor(
       badge: null,
       phrase: writes(run)
         ? actionWords.PHRASES.writing
-        : (note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking),
+        : options.loadsTools
+          ? actionWords.PHRASES.loadingTools
+          : (note ?? phasePhrase(run.phase) ?? actionWords.PHRASES.thinking),
       tone: "live",
       startedAt: null,
       callId: null,

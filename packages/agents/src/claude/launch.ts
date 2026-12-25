@@ -39,15 +39,17 @@
 //   `disableAllHooks` too: the hooks and mods set up in Claude Code don't run there, so only the
 //   person's answer counts. So it is in Ask before changes where the bot's folder isn't plain
 //   (`strict`, see `plain.ts`), and the tool servers the folder brings stay off there
-//   (`disabledMcpjsonServers`). The hooks above still do, as an administrator's do; in the last two,
-//   and in one kept to the bot's folder, one that fails blocks the call (`onFailure`). A session that
+//   (`disabledMcpjsonServers`). The hooks above still do, as an administrator's do. Whenever a bot
+//   asks, one of ours that fails blocks the call (`onFailure`). A session that
 //   asks every time has CLAUDE_CODE_DISABLE_CRON in its environment, so nothing Claude Code's own
 //   scheduler was given earlier in the conversation comes due there.
-//   For a bot whose rules refuse commands, `disableSkillShellExecution` on a version older than
-//   `SKILL_COMMANDS_FROM`, or on one not known: a skill's text says in a command's place that it
-//   isn't run. From there on the hook answers for each of them.
+//   For a bot that asks, or whose rules refuse commands, `disableSkillShellExecution` on a version
+//   older than `SKILL_COMMANDS_FROM`, or on one not known: a skill's text says in a command's place
+//   that it isn't run. From there on the hook answers for each of them.
+// - managedSettings: for a bot that asks where the person's hooks run, what their plugins bring as
+//   code of its own stays out (`WITHOUT_MODS`), as it does with `disableAllHooks`.
 // - env: when asking or for a bot with rules, CLAUDE_CODE_DISABLE_FILE_MENTIONS too: the bot opens
-//   a file a message names with its own tools. Claude Code knows it from `ASKS_FIRST_FROM` on.
+//   a file a message names with its own tools. Every Claude Code a bot runs on knows it.
 // - A session kept to the bot's folder (`ownFolderOnly`) has more left out: the person's settings,
 //   the instructions of the folders above, Claude Code's own memory, connectors, every tool server
 //   but the bot's (`strictMcpConfig`), a running editor and every skill but the bot's own
@@ -199,6 +201,12 @@ export interface QueryLike extends AsyncIterable<SDKMessage> {
   usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?(options: {
     readonly skipBehaviors: true;
   }): Promise<unknown>;
+  /** In the SDK's implementation, not in its declared types: the hooks set up in Claude Code. */
+  getHooksListing?(): Promise<{
+    readonly hooks?: readonly { readonly event?: unknown; readonly runsInBackground?: unknown }[];
+  }>;
+  /** The same: what the settings of Claude Code come to, all files together. */
+  getSettings?(): Promise<{ readonly effective?: { readonly env?: unknown } } | undefined>;
   /**
    * The answer to the start request the SDK sent when the query opened, kept by the SDK: asking
    * for it sends nothing more. Its `commands` are what Claude Code offers by name.
@@ -324,12 +332,23 @@ export interface QueryCallbacks {
   readonly canUseTool: CanUseTool;
   /** Installed when asking, for a bot with rules or to protect a working computer's settings. */
   readonly beforeTool?: HookCallback;
+  /** Called where the program would ask, beside the person's own hooks there. */
+  readonly beforeAsking?: HookCallback;
   /** Called once a call has ended or failed, before the program goes on, while the bot asks first. */
   readonly afterTool?: HookCallback;
   /** The hook that gives each call of the engine's tool its ticket; given only with tickets on. */
   readonly ticketTool?: HookCallback;
   readonly stderr: (data: string) => void;
 }
+
+/**
+ * Leaves out the code of the plugins the person installed ("mods"), as only the person answers here;
+ * those plugins' skills, helpers, servers and hooks stay. Claude Code takes this only at an
+ * administrator's level, which the program that starts it may give.
+ */
+const WITHOUT_MODS: NonNullable<Options["managedSettings"]> = {
+  pluginConfigs: { "cc-plugin-sec-default@builtin": { options: { allowManagedModsOnly: true } } },
+};
 
 /**
  * The session's hooks: the asking hook before each tool and skill command, and the ticket hook on
@@ -340,9 +359,16 @@ function hooksOf(
   asking: HookCallback | undefined,
   ticket: HookCallback | undefined,
   blocks: boolean,
+  waits: boolean,
+  question: HookCallback | undefined,
   after: HookCallback | undefined,
 ) {
-  const asks = asking && { hooks: [asking], ...(blocks && { onFailure: "block" as const }) };
+  // The person may take as long for a card there as for any other.
+  const asks = asking && {
+    hooks: [asking],
+    ...(waits && { timeout: TOOL_CALL_LIMIT_MS / 1000 }),
+    ...(blocks && { onFailure: "block" as const }),
+  };
   const before = [
     ...(asks === undefined ? [] : [asks]),
     ...(ticket === undefined ? [] : [{ matcher: `^mcp__${TOOL_SERVER_NAME}__`, hooks: [ticket] }]),
@@ -352,6 +378,9 @@ function hooksOf(
     hooks: {
       PreToolUse: before,
       ...(asks === undefined ? {} : { PreSkillShellCommand: [asks] }),
+      ...(question && {
+        PermissionRequest: [{ hooks: [question], onFailure: "block" as const }],
+      }),
       ...(after && {
         PostToolUse: [{ hooks: [after] }],
         PostToolUseFailure: [{ hooks: [after] }],
@@ -398,8 +427,12 @@ const askRules = (askFirst: readonly string[]): string[] =>
   );
 
 /** Whether the bot's rules refuse commands: its shell, or a tool that runs a skill's. */
-export const refusesCommands = ({ rules }: OpenSessionInput): boolean =>
+const refusesCommands = ({ rules }: OpenSessionInput): boolean =>
   rules?.deny.some((pattern) => ["shell", "Bash", "PowerShell"].includes(pattern)) === true;
+
+/** Whether how a session is started goes by the program's version (`skillCommands`). */
+export const startsByVersion = (input: OpenSessionInput): boolean =>
+  input.answersOnly !== true && (input.permissionMode === "ask" || refusesCommands(input));
 
 /**
  * The options `query` is started with. `resumeSessionId` absent starts a new conversation. `strict`:
@@ -424,22 +457,28 @@ export function queryOptions(
   const { deny = [], ask = [] } = strict?.rules ?? {};
   // Claude Code's own rule to ask, beside the hook's: either alone puts the call to us.
   const asked = [...askRules(askFirst), ...ask];
+  // Whether the hooks set up in Claude Code run there.
+  const theirHooks = input.asksEveryTime !== true && askFirst.length === 0 && strict === undefined;
+  const holds = {
+    ...((permissionMode === "default" || input.rules !== undefined) && {
+      CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+    }),
+    ...(input.asksEveryTime === true && { CLAUDE_CODE_DISABLE_CRON: "1" }),
+    ...(input.ownFolderOnly === true && {
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+      CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
+      ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+    }),
+    ...(permissionMode === "default" && { CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "0" }),
+  };
   return {
     pathToClaudeCodeExecutable: executable,
     cwd: input.cwd,
     env: {
       ...claudeEnv(input.env, input.home),
       CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
-      ...((permissionMode === "default" || input.rules !== undefined) && {
-        CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
-      }),
-      ...(input.asksEveryTime === true && { CLAUDE_CODE_DISABLE_CRON: "1" }),
-      ...(input.ownFolderOnly === true && {
-        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-        CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
-        CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
-        ENABLE_CLAUDEAI_MCP_SERVERS: "false",
-      }),
+      ...holds,
     },
     systemPrompt: {
       type: "preset",
@@ -474,10 +513,15 @@ export function queryOptions(
         ? callbacks.beforeTool
         : undefined,
       callbacks.ticketTool,
-      askFirst.length > 0 || input.ownFolderOnly === true || strict !== undefined,
+      askFirst.length > 0 || permissionMode === "default",
+      permissionMode === "default",
+      permissionMode === "default" && theirHooks ? callbacks.beforeAsking : undefined,
       callbacks.afterTool,
     ),
     stderr: callbacks.stderr,
+    // It says when each of the person's hooks starts and ends, and what it said.
+    ...(permissionMode === "default" &&
+      theirHooks && { managedSettings: WITHOUT_MODS, includeHookEvents: true }),
     includePartialMessages: true,
     perTaskStopAffordance: true,
     ...(input.resumeSessionId === undefined ? {} : { resume: input.resumeSessionId }),
@@ -485,10 +529,11 @@ export function queryOptions(
     ...(input.effort === undefined ? {} : { effort: input.effort as EffortLevel }),
     settings: {
       fastMode: input.fast === true,
-      ...((input.asksEveryTime === true || askFirst.length > 0 || strict !== undefined) && {
-        disableAllHooks: true,
-      }),
-      ...(refusesCommands(input) && !skillCommands && { disableSkillShellExecution: true }),
+      ...(!theirHooks && { disableAllHooks: true }),
+      // The same as in its environment, which settings go before.
+      ...(permissionMode === "default" && { env: holds }),
+      ...((permissionMode === "default" || refusesCommands(input)) &&
+        !skillCommands && { disableSkillShellExecution: true }),
       ...(strict !== undefined &&
         strict.servers.length > 0 && { disabledMcpjsonServers: [...strict.servers] }),
       ...(input.ownFolderOnly === true && {

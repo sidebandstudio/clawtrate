@@ -7,6 +7,7 @@ import {
   allowedOf,
   CARD_TEXT_MAX_CHARS,
   cleanText,
+  commandsSent,
   COPILOT,
   FOLDER_PARTS,
   ownCommandIn,
@@ -133,6 +134,7 @@ import {
   SLASH_COMMAND_LINES,
   NOT_OFFERED_LINE,
   RECOVERY_REASONS,
+  serviceOfCall,
   type RecoveryReason,
   type StopReason,
 } from "../wire/frames.ts";
@@ -258,6 +260,25 @@ export function noticeLineText(line: NoticeLine, bot: string): string {
       return blockedText(line.what, line.rule);
   }
 }
+
+/**
+ * A `turn.asks-without` line's sentence, and the one in the bot's settings (`ShellBot.asksWithout`):
+ * `parts` as `ASK_PARTS` names them, with commas between.
+ */
+export function asksWithoutText(bot: string, agent: string, parts: string): string {
+  const named = parts.split(",");
+  const added = named.filter((part) => part !== "helpers").map((part) => `the ${part}`);
+  const [last, ...before] = added.toReversed();
+  const start = `While ${bot} asks before changes, it works without`;
+  if (last === undefined) return `${start} helpers on ${agent}.`;
+  const list = before.length === 0 ? last : `${before.toReversed().join(", ")} and ${last}`;
+  const helpers = named.includes("helpers") ? " helpers, and without" : "";
+  return `${start}${helpers} ${list} you added to ${agent}.`;
+}
+
+/** What a chat says of a file that wasn't read because `agent` didn't say which it is. */
+const fileUnsaidText = (bot: string, agent: string): string =>
+  `${agent} didn't say which file ${bot} wanted to read, so it wasn't read. If ${bot} needs it, name the file or attach it.`;
 
 /** The option id the agents take as declining a request. */
 export const DECLINE = "decline";
@@ -1930,7 +1951,7 @@ export function whyNotRunnable(
 
 /** The commands of its own each agent in `SLASH_COMMAND_LINES` may run from a message: none yet. */
 const COMMANDS_SENT: Readonly<Partial<Record<BotAgent, readonly string[]>>> = {
-  copilot: COPILOT.commandsInText ?? [],
+  copilot: commandsSent(COPILOT) ?? [],
 };
 
 /**
@@ -2050,10 +2071,13 @@ const RUNNER: Record<string, Decider> = {
     const late = new Set(state.lateReplies(turn.id).map((message) => message.id));
     const asked = Array.isArray(command.payload.replies) ? command.payload.replies : [];
     const replies = asked.filter((id) => late.has(String(id))).map(String);
+    // The lines its bot now knows of: told of what came over, or given it with the conversation.
+    const lines = command.payload.lines === true ? state.untoldLines(turn.taskId) : [];
     const payload = {
       turnId: turn.id,
       told,
       handed: true,
+      ...(lines.length === 0 ? {} : { lines }),
       ...(replies.length === 0 ? {} : { replies }),
     };
     return { events: [{ kind: "turn.handed", taskId: turn.taskId, payload }], effects: [] };
@@ -2270,6 +2294,10 @@ const RUNNER: Record<string, Decider> = {
           : state.itemStartedTask(turn.id, String(itemId)),
       input: givenInput,
     });
+    const service = serviceOfCall({
+      ...{ id: itemId, kind, title, input: givenInput },
+      engineTool: "engineTool" in engine ? engine.engineTool : undefined,
+    });
     const changes = checkedChanges(command.payload.changes);
     const total = Number(command.payload.changesTotal ?? changes?.length ?? 0);
     const carried =
@@ -2292,6 +2320,7 @@ const RUNNER: Record<string, Decider> = {
       ...started,
       ...asked,
       ...engine,
+      ...(service === undefined ? {} : { service }),
       ...(filesRead === undefined ? {} : { filesRead }),
       ...(onlyReads && { onlyReads }),
     };
@@ -2515,23 +2544,56 @@ const RUNNER: Record<string, Decider> = {
    * `more` warnings than a turn names, a `toolServer` that did not start, or what the bot's folder
    * means while it asks first: the connected tools it brings stay off (`folderToolsOff`), every
    * command asks (`folderAsksEach`), or its settings are left out (`folderSettingsOff`). The runner
-   * has taken the paths out; each is cut again here.
+   * has taken the paths out; each is cut again here. That a file wasn't read (`fileUnsaid`) is one
+   * of words, so an app of any version shows it.
    */
   "turn.notice"(state, command, newId) {
     const taskId = text(command, "taskId");
     if (taskId === undefined || !state.task(taskId)) return NOTHING;
-    const line = noticeLine(command.payload);
-    if (line === undefined) return NOTHING;
+    const { fileUnsaid, agent } = command.payload;
+    const line = fileUnsaid === true ? undefined : noticeLine(command.payload);
+    if (line === undefined && fileUnsaid !== true) return NOTHING;
     const bot = state.bot(state.task(taskId)!.botId)?.name ?? "The bot";
     const payload = {
       messageId: newId(),
       role: "system",
-      text: noticeLineText(line, bot),
+      text: line ? noticeLineText(line, bot) : fileUnsaidText(bot, AGENT_NAMES[agent as BotAgent]),
       status: "whole",
       ordinal: nextOrdinal(state, taskId),
-      line,
+      ...(line && { line }),
     };
     return { events: [{ kind: "message.sent", taskId, payload }], effects: [] };
+  },
+
+  /**
+   * What a bot works without on its program while it asks first (`parts`), in one line of words, so
+   * an app of any version shows it. Once a bot, in the chat a person writes in, never in one that a
+   * routine or another bot began; and once more when the parts change, or asking first was off.
+   */
+  "turn.asks-without"(state, command, newId) {
+    const taskId = text(command, "taskId") ?? "";
+    const task = state.task(taskId);
+    const turn = state.turn(text(command, "turnId") ?? "");
+    const parts = text(command, "parts");
+    if (task === undefined || turn?.taskId !== taskId || parts === undefined) return NOTHING;
+    if (!state.sentByClient(turn.messageId) || !state.begunByPerson(taskId)) return NOTHING;
+    const { botId } = task;
+    if (state.saidWithout(botId) === parts) return NOTHING;
+    const agent = AGENT_NAMES[command.payload.agent as BotAgent];
+    const payload = {
+      messageId: newId(),
+      role: "system",
+      text: asksWithoutText(state.bot(botId)?.name ?? "this bot", agent, parts),
+      status: "whole",
+      ordinal: nextOrdinal(state, taskId),
+    };
+    return {
+      events: [
+        { kind: "message.sent", taskId, payload },
+        { kind: "bot.asks-without", payload: { botId, parts } },
+      ],
+      effects: [],
+    };
   },
 
   /** A message that was to steer a turn that ended first gets a turn of its own. */

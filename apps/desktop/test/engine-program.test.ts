@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { macServiceFile } from "../../../packages/engine/src/control-client.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { engineLauncher } from "../src/host/engine-launcher.ts";
 import { askLoginShell, ENGINE_LINES, engineProgram } from "../src/host/engine-program.ts";
 import { installService, standInProgram } from "./background-program.ts";
 
@@ -24,13 +25,13 @@ const HOMES = {
   HERMES_HOME: "/made/up/hermes",
 };
 
-function stand(shell: () => Partial<Record<string, string>> = () => ({})) {
+function stand(shell: () => Partial<Record<string, string>> = () => ({}), helper?: string) {
   const person = realpathSync(tempDir("tp-"));
   const home = join(person, "engine");
   const loginShell = vi.fn(async () => shell());
   const made = standInProgram(person);
   const file = macServiceFile(person);
-  const program = engineProgram({ home, personHome: person, loginShell });
+  const program = engineProgram({ home, personHome: person, helper, loginShell });
   const ran = async (count = 1) => {
     await vi.waitFor(() => expect(made.runs()).toHaveLength(count), 10_000);
     return made.runs().at(-1)!;
@@ -43,6 +44,7 @@ describe("the program of this Mac's background engine", () => {
     expect(ENGINE_LINES).toEqual({
       start: ["service", "install", "--json"],
       update: ["update", "--json"],
+      back: ["update", "--back", "--json"],
     });
   });
 
@@ -114,6 +116,70 @@ describe("the program of this Mac's background engine", () => {
     expect(readFileSync(file, "utf8")).toBe(before);
   });
 
+  it("#4124: Go back runs as Update does, and leaves the launch file as it is", async () => {
+    const { person, home, made, file, program, ran } = stand();
+    await installService(person, home, { path: PATH, env: HOMES });
+    const before = readFileSync(file, "utf8");
+    vi.stubEnv("CLAWTRATE_MADE_UP", "of the app");
+    const said = program.back();
+    const run = await ran();
+    vi.unstubAllEnvs();
+    expect(run).toMatchObject({ args: "[update] [--back] [--json]", in: person });
+    expect(run.env).toEqual({ HOME: person, PATH: SYSTEM_PATH });
+    made.say({ back: true, from: "2.0.0", to: "1.0.0" });
+    expect(await said).toEqual({ back: true, from: "2.0.0", to: "1.0.0" });
+    expect(readFileSync(file, "utf8")).toBe(before);
+  });
+
+  it("#4124: the version before is the one kept beside the program, whole and not in use", () => {
+    const { made, program } = stand();
+    expect(program.kept()).toBeNull();
+    made.keep("0.9.0");
+    expect(program.kept()).toBe("0.9.0");
+    rmSync(join(made.root, "0.9.0", "lib", "engine.mjs"));
+    expect(program.kept()).toBeNull();
+    made.keep("0.9.0");
+    symlinkSync("0.9.0", join(made.root, "current"));
+    expect(program.kept()).toBeNull();
+    // Words no version has, and a folder elsewhere.
+    rmSync(join(made.root, "current"));
+    made.keep("not a version");
+    expect(program.kept()).toBeNull();
+    made.keep("../elsewhere");
+    expect(program.kept()).toBeNull();
+    rmSync(made.link);
+    expect(program.kept()).toBeNull();
+  });
+
+  it("#4124: how the last update ended is read from the note it left, for this engine and since a time", () => {
+    const { person, home, made, program } = stand();
+    const long = Date.now() - 60_000;
+    expect(program.ended(long)).toBeNull();
+    const failed = { result: "failed", step: "download" };
+    made.note({ ...failed, reason: "no-room", missing: 7 });
+    expect(program.ended(long)).toEqual({ refused: "no-room", missing: 7 });
+    expect(program.ended(Date.now() + 60_000)).toBeNull();
+    made.note({ to: "2.0.0", result: "rolled-back" });
+    expect(program.ended(long)).toEqual({ refused: "rolled-back" });
+    made.note({ from: "2.0.0", to: "1.0.0", result: "back" });
+    expect(program.ended(long)).toEqual({ back: true, to: "1.0.0" });
+    made.note({ from: "0.9.0", to: "1.0.0", result: "updated" });
+    expect(program.ended(long)).toEqual({ updated: true, to: "1.0.0" });
+    // Another engine's, one with no end, one of a version no longer in use, and no note at all.
+    mkdirSync(home);
+    mkdirSync(join(person, "another"));
+    made.note({ ...failed, reason: "no-feed", home });
+    expect(program.ended(long)).toEqual({ refused: "no-feed" });
+    made.note({ ...failed, reason: "no-feed", home: join(person, "another") });
+    expect(program.ended(long)).toBeNull();
+    made.note({ endedAt: undefined });
+    expect(program.ended(long)).toBeNull();
+    made.note({ ...failed, reason: "no-feed", from: "0.9.0" });
+    expect(program.ended(long)).toBeNull();
+    writeFileSync(join(made.root, "last-update.json"), "Words of its own.\n");
+    expect(program.ended(long)).toBeNull();
+  });
+
   it("#4124: only one JSON object on the last line is an answer; anything else printed says nothing", async () => {
     for (const [printed, said] of [
       ["", {}],
@@ -174,6 +240,56 @@ describe("the program of this Mac's background engine", () => {
     // No process has this one.
     writeFileSync(lock, "2147483000\n");
     expect(program.updating()).toBe(false);
+  });
+
+  it("#4124: a packaged app starts the program and the login shell through its launcher, with nothing else changed", async () => {
+    const folder = realpathSync(tempDir("tp-"));
+    const helper = join(folder, "launcher");
+    const log = join(folder, "log");
+    // As the launcher does: it becomes the program it is given.
+    writeFileSync(helper, `#!/bin/sh\nprintf '%s|' "$@" >> "${log}"\nexec "$@"\n`, { mode: 0o755 });
+    const { person, home, made, program, ran } = stand(() => ({}), helper);
+    await installService(person, home, { path: PATH });
+    for (const [line, count] of [
+      ["start", 1],
+      ["update", 2],
+      ["back", 3],
+    ] as const) {
+      writeFileSync(log, "");
+      const said = program[line]();
+      const run = await ran(count);
+      const link = join(person, ".local", "bin", "clawtrate-engine");
+      expect(readFileSync(log, "utf8")).toBe(`${[link, ...ENGINE_LINES[line]].join("|")}|`);
+      expect(run).toMatchObject({
+        args: ENGINE_LINES[line].map((word) => `[${word}]`).join(" "),
+        in: person,
+      });
+      expect(run.env).toMatchObject({
+        HOME: person,
+        PATH: line === "start" ? PATH : SYSTEM_PATH,
+      });
+      made.say({ line });
+      expect(await said).toEqual({ line });
+    }
+    writeFileSync(log, "");
+    expect((await askLoginShell(person, helper)).PATH).toBeTruthy();
+    expect(readFileSync(log, "utf8")).toMatch(/^\/[^|]+\|-ilc\|/);
+  });
+
+  it("#4124: with its launcher gone, a packaged app starts nothing", async () => {
+    const { person, home, made, program } = stand(() => ({}), "/made/up/launcher");
+    await installService(person, home, { path: PATH });
+    expect(await program.start()).toEqual({});
+    expect(await program.update()).toEqual({});
+    expect(await askLoginShell(person, "/made/up/launcher")).toEqual({});
+    expect(made.runs()).toEqual([]);
+  });
+
+  it("#4124: only a packaged app has a launcher, in its Helpers", () => {
+    expect(engineLauncher("/Applications/Clawtrate.app/Contents/Resources", true)).toBe(
+      "/Applications/Clawtrate.app/Contents/Helpers/ClawtrateEngineLauncher",
+    );
+    expect(engineLauncher("/made/up/electron/Resources", false)).toBeUndefined();
   });
 
   it("#4124: the login shell is asked in the person's home folder, with nothing of the app's environment", async () => {

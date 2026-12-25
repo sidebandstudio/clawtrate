@@ -3,13 +3,14 @@
 // answer to the screen that asked alone. Where the person chooses how they sign in (a row's
 // `signInAccounts`, as Kiro's), the system's action sheet asks first and the choice goes as
 // `account`. The engine's record says how the sign-in ended, as first run reads it; past its time,
-// or once the screen is left, the engine's sign-in is stopped.
+// on Cancel, or once the screen is left, the engine's sign-in is stopped.
 import type { ClawtrateState, EngineAgentKind, SignInAccount } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Linking } from "react-native";
 import { ENGINE_AGENT_NAMES } from "../../../packages/ui/src/bots/words.ts";
 import { agentOf } from "../../../packages/ui/src/help-prompt.ts";
 import {
+  AGENT_FACTS,
   DEVICE_START,
   FIRST_RUN_WORDS as W,
   SIGN_IN_ACCOUNTS,
@@ -38,11 +39,20 @@ export const signInOf = (account: string) => {
   return account === `${agent}:${agent}` ? { agent } : { agent, profileId: account };
 };
 
-/** Why a sign-in didn't finish, where the engine says no more, as first run says it. */
-const didntLine = (account: string) => {
+/**
+ * Why a sign-in didn't finish, where the engine says no more, as first run says it: what Try again
+ * does, or where the agent's command stands. `way`: how the engine started it, which names the
+ * button that opens its page; before one started, the device way's.
+ */
+const didntLine = (state: SignInState, account: string, way?: "device" | "paste") => {
   const { agent, profileId } = signInOf(account);
-  const name = ENGINE_AGENT_NAMES[agent] ?? agent;
-  return profileId === undefined ? W.signInDidntLine(name) : W.signInDidntNamedLine;
+  if (profileId !== undefined) return W.signInDidntNamedLine;
+  const row = state.engineAgents?.find((each) => each.agent === agent);
+  const button = way === "paste" ? W.openSignInPage : W.openThePage;
+  // An agent this app doesn't know yet has no account to name.
+  return row?.signsInBy === undefined && agent in AGENT_FACTS
+    ? W.signInDidntPress(button, AGENT_FACTS[agent].account)
+    : W.signInDidntLine(ENGINE_AGENT_NAMES[agent] ?? agent);
 };
 
 /**
@@ -75,7 +85,7 @@ export function useAgentSignIn(state: SignInState, onFinished: () => void) {
   const left = useRef(false);
   const sheet = useRef({});
   const stop = (key: string) =>
-    void send({ type: "stopAgentSignIn", ...signInOf(key), away: true }).catch(() => {});
+    send({ type: "stopAgentSignIn", ...signInOf(key), away: true }).catch(() => {});
   const said = (key: string, words: string) => {
     setDoing({ key, step: "said", words });
     AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
@@ -128,7 +138,7 @@ export function useAgentSignIn(state: SignInState, onFinished: () => void) {
         ? W.codeRefused
         : end === "expired"
           ? W.expired
-          : `${W.signInDidnt} ${didntLine(doing.key)}`,
+          : `${W.signInDidnt} ${didntLine(state, doing.key, doing.step)}`,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doing, record?.signingIn, record?.lastSignIn, record?.lastSignInId]);
@@ -140,7 +150,7 @@ export function useAgentSignIn(state: SignInState, onFinished: () => void) {
       (answer) => {
         if (left.current) return answer.result === "started" ? stop(key) : undefined;
         if (answer.result === "failed")
-          return said(key, `${W.signInDidnt} ${answer.line ?? didntLine(key)}`);
+          return said(key, `${W.signInDidnt} ${answer.line ?? didntLine(state, key)}`);
         if (!("way" in answer)) {
           setDoing(null);
           return onFinished();
@@ -181,6 +191,12 @@ export function useAgentSignIn(state: SignInState, onFinished: () => void) {
       },
     );
   };
+  /** Cancel beside a code: Sign in is offered again once the engine's sign-in is stopped. */
+  const cancel = (key: string) => {
+    const stopping: Doing = { key, step: "busy", words: null };
+    setDoing(stopping);
+    void stop(key).then(() => setDoing((now) => (now === stopping ? null : now)));
+  };
   /** The code a sign-in by its page gave, once; false where none goes. */
   const sendCode = (paste: Extract<Doing, { step: "paste" }>, code: string) => {
     if (codeSent.current || code === "") return false;
@@ -192,5 +208,5 @@ export function useAgentSignIn(state: SignInState, onFinished: () => void) {
     });
     return true;
   };
-  return { doing, setDoing, said, start, sendCode, leave };
+  return { doing, setDoing, said, start, cancel, sendCode, leave };
 }

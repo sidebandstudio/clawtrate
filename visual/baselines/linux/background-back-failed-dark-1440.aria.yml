@@ -1,0 +1,22 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - button "Routines"
+  - button "This Mac, not connected."
+  - button "Settings"
+- separator "Sidebar width"
+- status:
+  - heading "Your bots on this Mac couldn't finish updating" [level=2]
+  - paragraph: The new version didn't start. Your data is as it was before the update.
+- button "Try again"
+- button "Open without them"
+- alert: The version before didn't start either. Restart this Mac, then press Try again.
+- status

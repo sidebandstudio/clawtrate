@@ -368,6 +368,33 @@ describe("#5138: Sharing and the phone's sheet look at Tailscale as they open", 
     expect(lookLine()).toBe(TAILSCALE_LOOK_WORDS.failed);
   });
 
+  it.each(SCREENS)(
+    "#2112: while Turn off waits on an add, the %s screen keeps that line through a look that is slow or fails, and never says it's on or off",
+    async (screen) => {
+      const pending: TunnelState = { ...off, offPending: true };
+      const count = (words: string) => all().split(words).length - 1;
+      const answer = held();
+      await show(screen, pc(looking(pending)));
+      await passes(TAILSCALE_LOOK_SLOW_MS);
+      expect(count(TAILSCALE_WORDS.offPendingLine)).toBe(1);
+      expect(all()).not.toContain(TAILSCALE_LOOK_WORDS.slowOn);
+      // Sharing has the one row for it; the sheet's own line on its look stays under the card.
+      expect(lookLine()).toBe(screen === "sharing" ? null : TAILSCALE_LOOK_WORDS.slow);
+      await show(screen, pc({ ...unread, offPending: true }));
+      await answer({ kind: "failed", reason: "failed" });
+      expect(count(TAILSCALE_WORDS.offPendingLine)).toBe(1);
+      expect(all()).not.toContain(TAILSCALE_WORDS.reachable);
+      expect(all()).not.toContain(OFF_LINE);
+      expect(lookLine()).toBeNull();
+      // The wait is over: the failed look is said again.
+      await show(screen, pc(unread));
+      expect(all()).not.toContain(TAILSCALE_WORDS.offPendingLine);
+      expect(failedLine(screen)).toBe(
+        screen === "sharing" ? TAILSCALE_LOOK_WORDS.failed : SHEET_FAILED,
+      );
+    },
+  );
+
   it("#5138: the sheet opened on an old reason shows its own look while it runs, then what the look found", async () => {
     const notRunning: TunnelState = { ...off, available: false, reason: "not-running" };
     const answer = held();

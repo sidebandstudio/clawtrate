@@ -35,6 +35,8 @@
     "./ask-words": "./src/bots/ask-words.ts",
     "./update-words": "./src/update-words.ts",
     "./update-lock": "./src/update-lock.ts",
+    "./last-update": "./src/last-update.ts",
+    "./program-folder": "./src/program-folder.ts",
     "./mac-unit": "./src/mac-unit.ts"
   },
   "scripts": {

@@ -549,7 +549,8 @@ describe("this Mac's background engine as the app starts", () => {
     const { startHostRuntime } = await import("../src/host/runtime.ts");
     const runtime = await (startHostRuntime as unknown as () => Promise<object>)();
     const stop = vi.fn(async () => {});
-    const openThisMac = vi.fn(async ({ store }: { home: string; own: string; store: unknown }) => ({
+    type Given = { home: string; own: string; store: unknown; helper: string | undefined };
+    const openThisMac = vi.fn(async ({ store }: Given) => ({
       status: () => ({ engine: { state: "open" }, joined, offer: null }),
       shown: () => ({ state: "open", app: joined ? "on" : "beside" }),
       engineId: "engine",
@@ -575,7 +576,13 @@ describe("this Mac's background engine as the app starts", () => {
       JOINS_THIS_MAC: true,
       ...(person && { joinsThisMac: (on: boolean) => on }),
     }));
+    // As a packaged app has it.
+    Object.defineProperty(process, "resourcesPath", {
+      value: "/nowhere/Contents/Resources",
+      configurable: true,
+    });
     onTestFinished(() => {
+      Reflect.deleteProperty(process, "resourcesPath");
       vi.doUnmock("../src/host/this-mac.ts");
       vi.doUnmock("../src/engine/mode.ts");
       vi.restoreAllMocks();
@@ -601,7 +608,8 @@ describe("this Mac's background engine as the app starts", () => {
     const computers = vi.spyOn(await import("../src/host/other-computer.ts"), "withOtherComputer");
     const { openThisMac, engine } = await switchedOn(true, true);
     expect(openThisMac).toHaveBeenCalledOnce();
-    const [{ home, own }] = openThisMac.mock.calls[0]!;
+    const [{ home, own, helper }] = openThisMac.mock.calls[0]!;
+    expect(helper).toBe("/nowhere/Contents/Helpers/ClawtrateEngineLauncher");
     // Still this run's own folder: only a person's own launch is given the real one.
     expect(basename(home)).toBe("background-engine");
     expect(engine).toHaveBeenCalledOnce();

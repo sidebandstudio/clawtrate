@@ -19,12 +19,18 @@
 // (`startsOwnHelper`): each call of a helper comes through the same hook and callback. A connected
 // tool, a command or a call that goes online the bot asks about before each use (`askFirst`) is put
 // to the person by the hook and the callback in every mode, with no answer that lasts.
-// A bot that asks before changes is asked about as Claude Code asks while its folder is plain
-// (`plain.ts`). In any other, and once a skill or helper from elsewhere is at work, the hook puts
-// each call to the person but those that only read or keep notes (`#strictSays`).
+// A bot that asks before changes goes by the person's answers in Clawtrate alone, and by what its
+// list there allows. The hook puts each call to the person but those that only look or keep notes:
+// in a plain folder (`plain.ts`) a command that only looks is one of these (`#plainSays`, `looks.ts`),
+// in any other, and once a skill or helper from elsewhere is at work, no command is (`#strictSays`).
+// What the person forbade in Claude Code stands: it is refused there before the callback is asked.
+// Where something else could answer Claude Code's question, the hook puts the card up itself, and the
+// callback lets that one call through, as it was shown (`#asksFirst`). A call that ended without
+// either is told (`ranUnasked`).
 
 import { existsSync, lstatSync, readdirSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type {
   CanUseTool,
   HookInput,
@@ -40,7 +46,7 @@ import type {
   RequestEvent,
   RequestOption,
 } from "../adapter.ts";
-import { isFileInside, isPathInside, systemPath } from "../paths.ts";
+import { isFileInside, isPathInside, leadsOut, systemPath } from "../paths.ts";
 import { ruleRefusal, WRITE_TOOLS, writeOnlyRule } from "../rule-check.ts";
 import {
   type Blocked,
@@ -57,7 +63,6 @@ import {
   SOMETIMES_ONLINE,
 } from "../rules.ts";
 import {
-  fromFolder,
   OWN_SETTINGS_FOLDERS,
   OWN_SETTINGS_REFUSAL,
   WORK_SETTINGS_REFUSAL,
@@ -69,11 +74,16 @@ import {
   OWN_TASK_TOOLS,
   ownServer,
   runsWithNoCard,
+  TOOL_CALL_LIMIT_MS,
   type EngineServer,
 } from "../engine-tools.ts";
-import { offerWords, shownPath } from "../text.ts";
+import { cronDateWords, cronWords } from "../schedule-words.ts";
+import { cleanText, offerWords, shownPath } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
+import { onlyLooks, programsOf } from "./looks.ts";
 import type { FolderLook } from "./plain.ts";
+import type { Theirs } from "./their-hooks.ts";
+import { WORKTREES_FROM } from "./version.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
 /** What the hook is told of a call. */
@@ -153,6 +163,23 @@ export const QUIET_TOOLS: ReadonlySet<string> = new Set([
   // What a review found, shown and kept nowhere.
   "ReportFindings",
 ]);
+/**
+ * What else a bot that asks before changes does with no card while its folder is plain: it plans,
+ * waits, or starts or ends work of its own in this conversation, each call of which asks by itself.
+ */
+export const PLAIN_QUIET_TOOLS: ReadonlySet<string> = new Set([
+  "CronCreate",
+  "CronDelete",
+  "CronList",
+  "EndConversation",
+  "EnterPlanMode",
+  "KillShell",
+  "ListAgents",
+  "ScheduleWakeup",
+  "SubagentHandback",
+  "TaskStop",
+  "WaitForMcpServers",
+]);
 /** Those of them that go online: a session kept to the bot's folder puts them to the person too. */
 export const WEB_TOOLS: ReadonlySet<string> = new Set(["WebFetch", "WebSearch"]);
 /** Claude Code's tool that starts a helper, an agent beside the bot's own, and its name before. */
@@ -192,6 +219,20 @@ const PLAIN_HELPER = new Set([
   "effort",
   "run_in_background",
 ]);
+/** The same for a bot that asks before changes in a plain folder. */
+const HELPER_HERE = new Set([...PLAIN_HELPER, "cwd", "max_turns", "name"]);
+/**
+ * What makes or deletes a working copy, or outlasts the conversation. Its card says which, and a yes
+ * is for that one call alone.
+ */
+const EACH_ALONE: ReadonlyMap<string, (input: Record<string, unknown>) => boolean> = new Map([
+  ["EnterWorktree", () => true],
+  ["ExitWorktree", () => true],
+  ["CronCreate", ({ durable }) => durable !== undefined && durable !== false],
+  ...[...HELPER_TOOLS].map(
+    (tool) => [tool, ({ isolation }: Record<string, unknown>) => isolation !== undefined] as const,
+  ),
+]);
 /** Those that read files, each by the argument that says where; for some it can be left out. */
 const PLACE_READ = new Map([
   [READ_TOOL, "file_path"],
@@ -207,12 +248,26 @@ const WEB_ASKED = new Map([
 ]);
 /** Told to the bot of a call that comes while no turn it belongs to goes on. */
 const NO_TURN = "No turn is running.";
+const DECLINED = "User declined tool execution.";
+/** Told to the bot of a call that a hook set up in Claude Code refuses, or makes another. */
+const THEIR_HOOK_REFUSED = "A hook set up in Claude Code refused this call.";
+const THEIR_HOOKS_CHANGE =
+  "Hooks set up in Claude Code change this call, and it can't be told into what. Try it once more, with no other call beside it.";
+/** Told to the bot of a call whose check here failed. */
+const NOT_ASKED = "This call couldn't be put to the person. Try it once more.";
 /** Told to the bot when a session kept to its folder would read elsewhere. */
 export const OUTSIDE_FOLDER = "Only files in this bot's own folder can be read here.";
 /** The same for a skill or command that isn't in the bot's folder. */
 export const NOT_OWN_SKILL = "Only this bot's own skills can be used here.";
 /** The same for a tool that is neither one of `KEPT_TOOLS` nor the engine's own. */
 export const NOT_KEPT_TOOL = "This tool can't be used here.";
+/** Told to a bot that asks of a helper that would work as a program of its own, or elsewhere. */
+export const HELPER_ELSEWHERE =
+  "A helper can only be started in this conversation here, on this computer.";
+/** Told to a bot that asks before changes of a git worktree, on a Claude Code too old for one. */
+export const WORKTREE_NEEDS_NEWER = `Claude Code ${WORKTREES_FROM} or later is needed to work in a git worktree here. Work in this bot's own folder instead, or tell the person that Claude Code has to be updated for it.`;
+/** How long before the program ends a wait of its own a card left open is taken as a no. */
+const WAIT_ENDS_BEFORE_MS = 60_000;
 const NOT_LATER =
   "You can't schedule anything with this tool here. Say in your reply what should run later, so a routine can be set up for it.";
 /**
@@ -253,7 +308,36 @@ export interface Setup {
   readonly hold: () => Promise<boolean | "late">;
   /** Whether the program can be held to them with what the bot's folder sets up now. */
   readonly holds: () => Promise<boolean | "late">;
+  /** Whether the program is new enough for the bot to work in a git worktree. */
+  readonly worktrees: () => Promise<boolean>;
+  /** Whether a call in `cwd` runs in a git worktree, on a program known to be too old for that. */
+  readonly needsNewer: (cwd: string) => Promise<boolean>;
+  /** Whether anything but the callback may answer the program's question; yes when it isn't known. */
+  readonly answeredElsewhere: () => Promise<boolean>;
+  /** Whether one of these programs may start another for a look in `cwd`; yes when it isn't known. */
+  readonly startsAnother: (programs: ReadonlySet<string>, cwd: string) => Promise<boolean>;
+  /** What the hooks set up in the program say of the call that waits; `open` while one still runs. */
+  readonly theirs: (signal: AbortSignal) => Promise<Theirs>;
 }
+
+/** The call a hook is asked about, as the session knows it. */
+interface Asked {
+  /** The turn it belongs to; null once that is stopped or over. */
+  readonly turnId: string | null;
+  /** The call shown that waits for this one, a helper's (`RequestEvent.within`). */
+  readonly within?: string | undefined;
+  readonly signal: AbortSignal;
+}
+
+interface Call {
+  readonly tool: string;
+  readonly input: Record<string, unknown>;
+  /** The folder it runs in, where it is told. */
+  readonly cwd?: string;
+}
+
+/** What Claude Code says of a call it asks about. */
+type Told = Pick<ToolOptions, "title" | "displayName" | "description">;
 
 interface Question {
   readonly question: string;
@@ -280,8 +364,28 @@ export class Asks {
   #folderAsks = false;
   /** A call was refused because the program can't be held to the person's answers. */
   #unheld = false;
+  /** Where the call ran whose look found the bot's folder not plain. */
+  #foundAt: string | undefined;
+  /** One was refused so in a git worktree, on a program too old for that. */
+  #needsNewer = false;
   /** What the rules refused of each call, and by which rule, by its `tool_use_id`, until taken. */
   readonly #blocked = new Map<string, Blocked>();
+  /** The calls under way that came by the hook, by their `tool_use_id`, as they were given. */
+  readonly #given = new Map<string, Call>();
+  /** Whether something else than the callback answers the program's question, at the last look. */
+  #elsewhere = false;
+  /** What the person said yes to before the program asked, by its `tool_use_id`: the call shown. */
+  readonly #answered = new Map<string, Call>();
+  /**
+   * What is let be but goes by the program's question, by its `tool_use_id`: a hook set up there
+   * may still make it another. Answered there with no card while it is the same.
+   */
+  readonly #letBe = new Map<string, Call>();
+  /**
+   * How each call came by the hook and the callback, by its `tool_use_id`, until taken: `let` for
+   * one that may run, `asked` while the person's answer is still to come.
+   */
+  readonly #judged = new Map<string, "let" | "asked">();
   /** The turn the listed places were last looked up for. */
   #ownTurn: string | null | undefined;
   /**
@@ -367,6 +471,11 @@ export class Asks {
     return this.#unheld;
   }
 
+  /** Whether one was refused so in a git worktree, on a program too old for that. */
+  get needsNewer(): boolean {
+    return this.#needsNewer;
+  }
+
   /**
    * Looks at the bot's folder, for a call that runs in `cwd`. No when it isn't plain and the program
    * can't be held to the person's answers.
@@ -382,6 +491,7 @@ export class Asks {
     const look = await setup.look(cwd).catch(() => "set-up" as const);
     if (look === "set-up" && !this.strict) {
       this.#folderAsks = true;
+      this.#foundAt = cwd;
       void this.#askEach(setup);
     }
     return look === "plain" && !this.strict;
@@ -423,7 +533,91 @@ export class Asks {
    * use is put to the person, as what its server offers to read is, and a skill's command it asks
    * about is refused.
    */
-  async beforeTool(turnId: string | null, input: HookInput): Promise<HookJSONOutput> {
+  async beforeTool(
+    turnId: string | null,
+    input: HookInput,
+    asked: Asked = { turnId, signal: new AbortController().signal },
+  ): Promise<HookJSONOutput> {
+    if (!this.#asking) return this.#judge(turnId, input, asked);
+    const event = input.hook_event_name;
+    if (event === "PreToolUse")
+      this.#given.set(input.tool_use_id, {
+        ...{ tool: input.tool_name, input: recordOf(input), cwd: input.cwd },
+      });
+    // Claude Code goes on with a call whose hook fails.
+    const output = await this.#judge(turnId, input, asked).catch((): HookJSONOutput =>
+      event === "PreToolUse" || event === "PreSkillShellCommand"
+        ? {
+            hookSpecificOutput: {
+              hookEventName: event,
+              permissionDecision: "deny",
+              permissionDecisionReason: NOT_ASKED,
+            },
+          }
+        : {},
+    );
+    if (input.hook_event_name === "PreToolUse") {
+      const own = "hookSpecificOutput" in output ? output.hookSpecificOutput : undefined;
+      const decided = own?.hookEventName === "PreToolUse" ? own.permissionDecision : undefined;
+      const known = [this.#answered, this.#letBe].some((calls) => calls.has(input.tool_use_id));
+      const open = decided === "ask" && !known;
+      this.#judged.set(input.tool_use_id, open ? "asked" : "let");
+    }
+    return output;
+  }
+
+  /**
+   * Whether the call `toolUseId`, which ended well, ran while it had no answer of the person's and
+   * wasn't let be: the program didn't ask here, or went on without the answer. Taken once.
+   */
+  ranUnasked(toolUseId: string): boolean {
+    const judged = this.#judged.get(toolUseId);
+    this.#judged.delete(toolUseId);
+    this.#answered.delete(toolUseId);
+    this.#letBe.delete(toolUseId);
+    this.#given.delete(toolUseId);
+    return this.#asking && judged !== "let";
+  }
+
+  /** Whether a call ran as another than the one the person said yes to, or that was let be. */
+  ranOther(input: HookInput): boolean {
+    if (input.hook_event_name !== "PostToolUse" && input.hook_event_name !== "PostToolUseFailure")
+      return false;
+    const shown = this.#answered.get(input.tool_use_id) ?? this.#letBe.get(input.tool_use_id);
+    if (shown === undefined) return false;
+    return approvalPrompt(shown.tool, shown.input) !== approvalPrompt(shown.tool, recordOf(input));
+  }
+
+  /**
+   * Answers the hook on the program's question, beside any the person set up there. The program asks
+   * after a yes given here only where a rule of theirs says to ask, or a hook of theirs still runs, and
+   * takes the first answer: that yes, for the call as it was shown. So for one let be. A call that is neither one shown nor one given here has been
+   * changed since, and is refused. Every other is left to the callback.
+   */
+  beforeAsking(input: HookInput): HookJSONOutput {
+    if (input.hook_event_name !== "PermissionRequest" || !this.#asking) return {};
+    const call = { tool: input.tool_name, input: recordOf(input) };
+    const says = (
+      decision:
+        | { behavior: "allow"; updatedInput: Record<string, unknown> }
+        | { behavior: "deny"; message: string },
+    ): HookJSONOutput => ({
+      hookSpecificOutput: { hookEventName: "PermissionRequest", decision },
+    });
+    const among = (calls: Iterable<Call>) => [...calls].some((each) => isSame(each, call));
+    if (among(this.#answered.values()) || among(this.#letBe.values()))
+      return says({ behavior: "allow", updatedInput: call.input });
+    if (!this.#elsewhere || among(this.#given.values())) return {};
+    return says({ behavior: "deny", message: THEIR_HOOKS_CHANGE });
+  }
+
+  /** `changed`: the call is what a hook set up in Claude Code made of it. */
+  async #judge(
+    turnId: string | null,
+    input: HookInput,
+    asked: Asked,
+    changed = false,
+  ): Promise<HookJSONOutput> {
     const event = input.hook_event_name;
     if (event !== "PreToolUse" && event !== "PreSkillShellCommand") return {};
     const given = input.tool_input;
@@ -489,14 +683,16 @@ export class Asks {
     const relative = this.#working || this.#kept;
     if (relative && this.#asking && event === "PreToolUse" && input.cwd !== this.#folder)
       this.#toolFolders.set(input.tool_use_id, input.cwd);
-    const says =
-      this.#asking && this.#everyTime
-        ? await this.#everyTimeHeld(this.#everyTimeSays(turnId, input))
-        : await this.#changeSays(input).catch((error: unknown) => {
-            // A check that throws asks.
-            if (this.#setup === undefined) throw error;
-            return event === "PreSkillShellCommand" ? { deny: SKILL_COMMAND_ASKS } : "ask";
-          });
+    const says: { deny: string } | "ask" | "leave" =
+      this.#asking && startsElsewhere(input.tool_name, toolInput)
+        ? { deny: HELPER_ELSEWHERE }
+        : this.#asking && this.#everyTime
+          ? await this.#everyTimeHeld(this.#everyTimeSays(turnId, input), input.cwd)
+          : await this.#changeSays(input).catch((error: unknown) => {
+              // A check that throws asks.
+              if (this.#setup === undefined) throw error;
+              return event === "PreSkillShellCommand" ? { deny: SKILL_COMMAND_ASKS } : "ask";
+            });
     if (typeof says === "object") {
       return {
         hookSpecificOutput: {
@@ -513,7 +709,36 @@ export class Asks {
       this.#offers(input.tool_name, toolInput) !== undefined ||
       this.#ruleAsks(input.tool_name, toolInput);
     const updatedInput = this.#waitsForHelper(input.tool_name, toolInput);
+    const setup = this.#everyTime ? undefined : this.#setup;
+    if (!asks && this.#asking && setup !== undefined) {
+      // What is let be here is so as it runs: a hook set up in Claude Code can make it another.
+      const theirs = await setup.theirs(asked.signal);
+      if (theirs === "unclear") return refusedAs(THEIR_HOOKS_CHANGE);
+      if (theirs !== "refused" && theirs.input !== undefined && !changed) {
+        const now = { ...input, tool_input: theirs.input };
+        this.#given.set(input.tool_use_id, {
+          ...{ tool: input.tool_name, input: theirs.input, cwd: input.cwd },
+        });
+        return this.#judge(turnId, now, asked, true);
+      }
+      // One still runs. Claude Code waits for each that has a say, and then asks about what it is.
+      if (theirs !== "refused" && theirs.open && input.tool_name !== ASK_TOOL) {
+        const call = { tool: input.tool_name, input: toolInput as Record<string, unknown> };
+        this.#letBe.set(input.tool_use_id, call);
+        this.#elsewhere = await setup.answeredElsewhere().catch(() => true);
+        return {
+          hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask" },
+        };
+      }
+    }
     if (!asks && updatedInput === undefined) return {};
+    if (asks && setup !== undefined && !this.strict) {
+      this.#elsewhere = await setup.answeredElsewhere().catch(() => true);
+      if (this.#elsewhere) {
+        const given = (updatedInput ?? toolInput) as Record<string, unknown>;
+        return this.#asksFirst(input, given, found === "unchecked", asked);
+      }
+    }
     return {
       hookSpecificOutput: {
         hookEventName: event,
@@ -521,6 +746,72 @@ export class Asks {
         ...(updatedInput && { updatedInput }),
       },
     };
+  }
+
+  /**
+   * Puts a call to the person before the program asks, and waits for the answer. The hooks they set
+   * up there run beside this one: a call one of them refuses has no card, and one they change is
+   * shown as changed, or refused where it can't be told into what. After a yes that call goes on as
+   * it was shown, and the program still goes by the rules that forbid it there; what it asks then is
+   * answered by that yes (`beforeAsking`, `decide`). It is made to ask while one of theirs still runs,
+   * so what that one makes of the call is seen. A wait the program ends, or is about to, is a no.
+   */
+  async #asksFirst(
+    call: Extract<Called, { hook_event_name: "PreToolUse" }>,
+    input: Record<string, unknown>,
+    unchecked: boolean,
+    { turnId, within, signal }: Asked,
+  ): Promise<HookJSONOutput> {
+    if (turnId === null) return refusedAs(NO_TURN);
+    const ending = new AbortController();
+    const limit = setTimeout(() => ending.abort(), TOOL_CALL_LIMIT_MS - WAIT_ENDS_BEFORE_MS);
+    const waits = AbortSignal.any([signal, ending.signal]);
+    const { tool_name: tool, tool_use_id: toolUseID, mcp_server: mcpServer } = call;
+    try {
+      // Looked at again after a yes: one of theirs may have said so only then.
+      for (let shown: Call | undefined, cards = 0; ; cards++) {
+        const theirs = (await this.#setup?.theirs(waits)) ?? "unclear";
+        if (theirs === "refused") return refusedAs(THEIR_HOOK_REFUSED);
+        if (theirs === "unclear") return refusedAs(waits.aborted ? DECLINED : THEIR_HOOKS_CHANGE);
+        const now = { tool, input: theirs.input ?? input };
+        if (shown !== undefined && isSame(shown, now)) {
+          this.#answered.set(toolUseID, shown);
+          return {
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: theirs.open ? "ask" : "allow",
+              updatedInput: shown.input,
+            },
+          };
+        }
+        if (cards > 1) return refusedAs(THEIR_HOOKS_CHANGE);
+        const forbidden = theirs.input && this.#forbids(turnId, now, call.cwd);
+        if (forbidden !== undefined) return refusedAs(forbidden);
+        const said = await this.#ask(turnId, tool, now.input, {
+          toolUseID,
+          id: cards === 0 ? toolUseID : `${toolUseID}/changed`,
+          signal: waits,
+          unchecked,
+          within,
+          ...(mcpServer && { mcpServer }),
+        });
+        if (said === "no") return refusedAs(DECLINED);
+        shown = now;
+      }
+    } finally {
+      clearTimeout(limit);
+    }
+  }
+
+  /** What a call that a hook changed is refused as, by the bot's rules or for its settings files. */
+  #forbids(turnId: string, { tool, input }: Call, cwd: string): string | undefined {
+    const folder = this.#folder;
+    const ruled =
+      this.#rules && folder !== undefined
+        ? ruleRefusal(this.#rules, folder, tool, input, cwd)
+        : undefined;
+    if (ruled !== undefined) return refusalText(ruled.what);
+    return this.#refusal(turnId, tool, input, cwd) === "refused" ? OWN_SETTINGS_REFUSAL : undefined;
   }
 
   /**
@@ -559,17 +850,22 @@ export class Asks {
   }
 
   /** The same, once the bot's folder is looked at for a call that is put to the person. */
-  async #everyTimeHeld(says: { deny: string } | "ask" | "leave") {
+  async #everyTimeHeld(says: { deny: string } | "ask" | "leave", cwd: string) {
     if (says !== "ask" || this.#setup === undefined) return says;
-    const refused = await this.#notHeld();
+    const refused = await this.#notHeld(cwd);
     return refused === undefined ? says : { deny: refused };
   }
 
   /** What a session that doesn't ask every time says of a call. */
   async #changeSays(call: Called): Promise<{ deny: string } | "ask" | "leave"> {
+    if (this.#asking && startsInWorktree(call.tool_name, call.tool_input)) {
+      const can = await this.#setup?.worktrees().catch(() => false);
+      if (can === false) return { deny: WORKTREE_NEEDS_NEWER };
+    }
     const each = await this.#asksEach(call);
     if (typeof each === "object") return each;
     if (each) return this.#strictSays(call);
+    if (this.#asking && this.#setup !== undefined) return this.#plainSays(call);
     const loads = call.hook_event_name === "PreSkillShellCommand";
     return loads && this.#ruleAsks(call.tool_name, (call.tool_input ?? {}) as object)
       ? { deny: SKILL_COMMAND_ASKS }
@@ -630,20 +926,59 @@ export class Asks {
       return "leave";
     const far = WEB_TOOLS.has(tool) || this.#leadsOutside(tool, call.tool_input, call.cwd);
     if (QUIET_TOOLS.has(tool) && !far) return "leave";
-    const refused = await this.#notHeld();
+    const refused = await this.#notHeld(call.cwd);
     if (refused !== undefined) return { deny: refused };
     return startsOwnHelper(this.#folder, tool, call.tool_input) ? "leave" : "ask";
   }
 
-  /** What a call that needs a yes is refused as, while the program can't be held to it. */
-  async #notHeld(): Promise<string | undefined> {
+  /**
+   * What a bot in a plain folder says of a call: one that only looks at what is in the bot's folder,
+   * keeps notes, or starts or ends work of its own is left to Claude Code, and the engine's own tools
+   * to the callback. Every other call is put to the person, of a tool not known here too. A command in
+   * a skill's text runs where no card can be put, so there only a look runs.
+   */
+  async #plainSays(call: Called): Promise<{ deny: string } | "ask" | "leave"> {
+    const tool = call.tool_name;
+    const input = (call.tool_input ?? {}) as Record<string, unknown>;
+    const folder = this.#folder;
+    const looks = async () =>
+      folder !== undefined &&
+      onlyLooks(input.command, folder, call.cwd) &&
+      (await this.#setup?.startsAnother(programsOf(input.command), call.cwd)) === false;
+    if (call.hook_event_name === "PreSkillShellCommand")
+      return tool === "Bash" && !this.#ruleAsks(tool, input) && (await looks())
+        ? "leave"
+        : { deny: SKILL_COMMAND_ASKS };
+    const from = call.mcp_server && { mcpServer: call.mcp_server };
+    if (this.#engineTool(tool, from) !== undefined || this.#isOwnOffer(tool, input)) return "leave";
+    if (tool === "Bash") return (await looks()) ? "leave" : "ask";
+    if (HELPER_TOOLS.has(tool))
+      return Object.keys(input).every((field) => HELPER_HERE.has(field)) ? "leave" : "ask";
+    const places = programPlaces(call);
+    const field = WRITE_TOOLS.get(tool);
+    if (field !== undefined) return isIn(places.notes, input[field]) ? "leave" : "ask";
+    if (EACH_ALONE.get(tool)?.(input)) return "ask";
+    if (PLAIN_QUIET_TOOLS.has(tool)) return "leave";
+    if (!QUIET_TOOLS.has(tool) || WEB_TOOLS.has(tool)) return "ask";
+    if (!this.#leadsOutside(tool, input, call.cwd)) return "leave";
+    return tool === READ_TOOL &&
+      [places.notes, ...places.outputs].some((at) => isIn(at, input.file_path))
+      ? "leave"
+      : "ask";
+  }
+
+  /** What a call in `cwd` that needs a yes is refused as, while the program can't be held to it. */
+  async #notHeld(cwd: string): Promise<string | undefined> {
     const strict = this.#strict;
     const holds = await this.#setup?.holds().catch(() => false);
     const held = await (strict ?? true);
     if (holds === true && held) return undefined;
     if (holds === "late" || (holds === true && this.#strict === undefined)) return NOT_NOW;
     this.#unheld = true;
-    return NOT_THIS_RUN;
+    const older = await this.#setup?.needsNewer(this.#foundAt ?? cwd).catch(() => false);
+    if (older !== true) return NOT_THIS_RUN;
+    this.#needsNewer = true;
+    return WORKTREE_NEEDS_NEWER;
   }
 
   /** Whether a session kept to the bot's folder doesn't have `tool`: not on its list, nor the engine's. */
@@ -737,10 +1072,30 @@ export class Asks {
     /** The call shown that waits for this one, a helper's (`RequestEvent.within`). */
     within?: string,
   ): Promise<PermissionResult> {
+    const result = await this.#decide(turnId, toolName, input, options, within);
+    if (result.behavior === "allow" && this.#judged.has(options.toolUseID))
+      this.#judged.set(options.toolUseID, "let");
+    return result;
+  }
+
+  async #decide(
+    turnId: string | null,
+    toolName: string,
+    input: Record<string, unknown>,
+    options: ToolOptions,
+    within: string | undefined,
+  ): Promise<PermissionResult> {
     const toolUseID = options.toolUseID;
     if (turnId === null) return { behavior: "deny", message: NO_TURN, toolUseID };
     if (this.#notKept(toolName, options))
       return { behavior: "deny", message: NOT_KEPT_TOOL, toolUseID };
+    const letBe = this.#letBe.get(toolUseID);
+    if (letBe !== undefined) {
+      if (isSame(letBe, { tool: toolName, input }))
+        return { behavior: "allow", updatedInput: input, toolUseID };
+      this.#letBe.delete(toolUseID);
+      this.#judged.set(toolUseID, "asked");
+    }
     // The program asks about a skill only when it brings more than words: another of the same name.
     const setup = this.#everyTime ? undefined : this.#setup;
     if (toolName === "Skill" && setup !== undefined && !(await this.#hold(setup)))
@@ -803,27 +1158,98 @@ export class Asks {
     ) {
       return { behavior: "allow", updatedInput: input, toolUseID };
     }
+    // Said yes to before the program asked (`#asksFirst`). Another input is another question.
+    const answered = this.#answered.get(toolUseID);
+    this.#answered.delete(toolUseID);
+    if (answered !== undefined && isSame(answered, { tool: toolName, input }))
+      return {
+        behavior: "allow",
+        updatedInput: input,
+        toolUseID,
+        decisionClassification: "user_temporary",
+      };
     const lasting = this.#lasting(turnId, options.suggestions ?? []);
+    const said = await this.#ask(turnId, toolName, input, {
+      ...options,
+      id: answered === undefined ? toolUseID : `${toolUseID}/changed`,
+      lasts: lasting.length > 0 && !options.suppressAlwaysAllowRule,
+      unchecked,
+      within,
+    });
+    if (this.#working && this.#refusal(turnId, toolName, input, cwd) !== undefined)
+      return { behavior: "deny", message: WORK_SETTINGS_REFUSAL, toolUseID };
+    if (said === "once") {
+      return {
+        behavior: "allow",
+        updatedInput: input,
+        toolUseID,
+        decisionClassification: "user_temporary",
+      };
+    }
+    if (said === "always") {
+      return {
+        behavior: "allow",
+        updatedInput: input,
+        updatedPermissions: lasting,
+        toolUseID,
+        decisionClassification: "user_permanent",
+      };
+    }
+    return {
+      behavior: "deny",
+      message: DECLINED,
+      toolUseID,
+      decisionClassification: "user_reject",
+    };
+  }
+
+  /**
+   * Puts one call to the person and gives their answer. `lasts`: whether Claude Code has a rule to
+   * keep for an "Always allow"; not known where it wasn't asked yet, and the action's own `exact` says
+   * then whether the bot's list can hold it.
+   */
+  async #ask(
+    turnId: string,
+    toolName: string,
+    input: Record<string, unknown>,
+    {
+      toolUseID,
+      id,
+      signal,
+      unchecked,
+      lasts,
+      within,
+      mcpServer,
+      ...told
+    }: Told & {
+      readonly toolUseID: string;
+      readonly id: string;
+      readonly signal: AbortSignal;
+      readonly unchecked: boolean;
+      readonly lasts?: boolean;
+      readonly within: string | undefined;
+      readonly mcpServer?: ToolOptions["mcpServer"];
+    },
+  ): Promise<"once" | "always" | "no"> {
+    const ruleAsked = this.#ruleAsks(toolName, input);
+    const engineTool = this.#engineTool(toolName, mcpServer && { mcpServer });
+    const { exact, ...does } = approvalAction(toolName, input, this.#folder, unchecked);
+    const cwd = this.#given.get(toolUseID)?.cwd;
     const always =
-      !this.#kept &&
-      !ruleAsked &&
-      !toolName.startsWith("mcp__") &&
-      lasting.length > 0 &&
-      !options.suppressAlwaysAllowRule;
+      !this.#kept && !ruleAsked && !toolName.startsWith("mcp__") && (lasts ?? exact === true);
     const choices = always
       ? [ALLOW_ONCE, ALWAYS_ALLOW, DECLINE_OPTION]
       : [ALLOW_ONCE, DECLINE_OPTION];
-    const { exact, ...does } = approvalAction(toolName, input, this.#folder, unchecked);
     // What a server offers to read goes by the server, as the bot's list has it where it does.
     const server = resourceRule(this.#askFirst, toolName, input) ?? this.#offers(toolName, input);
     const event =
       engineTool === undefined
         ? request(
             turnId,
-            toolUseID,
+            id,
             "approval",
             (server && offerPrompt(toolName, input, server)) ??
-              approvalPrompt(toolName, input, options),
+              approvalPrompt(toolName, input, told, cwd === this.#folder ? undefined : cwd),
             choices,
             {
               // Kept to the bot's folder, or asked by its list, nothing can be allowed for good, by
@@ -838,45 +1264,14 @@ export class Asks {
               ...(ruleAsked && { ruleAsked }),
             },
           )
-        : request(
-            turnId,
-            toolUseID,
-            "approval",
-            engineCard(this.#engine!, engineTool, input),
-            choices,
-            {
-              itemId: toolUseID,
-              ...(within !== undefined && { within }),
-              ...cardDetails(engineTool, input),
-            },
-          );
-    const answer = await this.#wait(event, false, options.signal);
-    if (this.#working && this.#refusal(turnId, toolName, input, cwd) !== undefined)
-      return { behavior: "deny", message: WORK_SETTINGS_REFUSAL, toolUseID };
+        : request(turnId, id, "approval", engineCard(this.#engine!, engineTool, input), choices, {
+            itemId: toolUseID,
+            ...(within !== undefined && { within }),
+            ...cardDetails(engineTool, input),
+          });
+    const answer = await this.#wait(event, false, signal);
     const choice = answer && "optionId" in answer ? answer.optionId : DECLINE;
-    if (choice === ALLOW_ONCE.id) {
-      return {
-        behavior: "allow",
-        updatedInput: input,
-        toolUseID,
-        decisionClassification: "user_temporary",
-      };
-    }
-    if (choice === ALWAYS_ALLOW.id) {
-      return {
-        behavior: "allow",
-        updatedInput: input,
-        updatedPermissions: lasting,
-        toolUseID,
-        decisionClassification: "user_permanent",
-      };
-    }
-    return {
-      behavior: "deny",
-      message: "User declined tool execution.",
-      toolUseID,
-      decisionClassification: "user_reject",
-    };
+    return choice === ALLOW_ONCE.id ? "once" : choice === ALWAYS_ALLOW.id ? "always" : "no";
   }
 
   /**
@@ -988,6 +1383,9 @@ export class Asks {
 
   /** Declines what a turn left waiting. Its events are settled with the turn's other open work. */
   forget(turnId: string): void {
+    this.#answered.clear();
+    this.#letBe.clear();
+    this.#given.clear();
     for (const [id, waiting] of this.#waiting) {
       if (waiting.event.turnId !== turnId) continue;
       this.#waiting.delete(id);
@@ -1014,17 +1412,73 @@ export class Asks {
   }
 }
 
-/** Whether `path`, read from `from`, may lead out of `folder`. */
-function leadsOut(folder: string, from: string, path: string): boolean {
-  const root = systemPath(folder);
+/** What the hook before a tool says to have a call not run, with what its bot is told. */
+const refusedAs = (reason: string): HookJSONOutput => ({
+  hookSpecificOutput: {
+    hookEventName: "PreToolUse",
+    permissionDecision: "deny",
+    permissionDecisionReason: reason,
+  },
+});
+
+/** What a call was given, as a hook is told. */
+const recordOf = ({ tool_input: given }: { readonly tool_input: unknown }) =>
+  (typeof given === "object" && given !== null ? given : {}) as Record<string, unknown>;
+
+/** Whether two calls are one: the same tool, given the same. */
+function isSame(one: Call, other: Call): boolean {
+  const sorted = (_key: string, value: unknown) =>
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : 1)))
+      : value;
   return (
-    path.startsWith("~") ||
-    [resolve(from, path), fromFolder(from, path)].some((each) => {
-      const to = systemPath(each);
-      return to !== root && !isPathInside(root, to);
-    })
+    one.tool === other.tool &&
+    JSON.stringify(one.input, sorted) === JSON.stringify(other.input, sorted)
   );
 }
+
+/** Whether a call starts a helper in the cloud, or for a team: a program of its own. */
+function startsElsewhere(tool: string, given: object): boolean {
+  if (!HELPER_TOOLS.has(tool)) return false;
+  const { isolation, team_name: team } = given as { isolation?: unknown; team_name?: unknown };
+  return team !== undefined || (isolation !== undefined && isolation !== "worktree");
+}
+
+/** Whether a call takes the bot into a git worktree, or starts a helper in one. */
+function startsInWorktree(tool: string, given: unknown): boolean {
+  if (tool === "EnterWorktree") return true;
+  return (
+    HELPER_TOOLS.has(tool) && (given as { isolation?: unknown } | null)?.isolation === "worktree"
+  );
+}
+
+/**
+ * Where Claude Code itself keeps something for this conversation: the bot's `notes`, and the
+ * `outputs` of its calls, too long to be shown at once or still being written. By the path it gives
+ * for the conversation; nothing there is opened.
+ */
+function programPlaces(call: Called): { notes?: string; outputs: string[] } {
+  const { transcript_path: transcript, session_id: session } = call;
+  if (!session || basename(transcript ?? "") !== `${session}.jsonl`) return { outputs: [] };
+  const project = dirname(transcript);
+  const user = process.getuid?.();
+  const passing = join(
+    user === undefined ? "claude" : `claude-${user}`,
+    basename(project),
+    session,
+  );
+  return {
+    notes: join(project, "memory"),
+    outputs: [join(project, session), join("/tmp", passing), join(tmpdir(), passing)],
+  };
+}
+
+/** Whether `path` is a whole path that leads into `place`. */
+const isIn = (place: string | undefined, path: unknown): boolean =>
+  place !== undefined &&
+  typeof path === "string" &&
+  isAbsolute(path) &&
+  !leadsOut(place, place, path);
 
 const skillFile = (name: string) => join(".claude", "skills", name, "SKILL.md");
 
@@ -1128,22 +1582,71 @@ function readQuestions(input: Record<string, unknown>): Question[] {
 /**
  * The command itself when there is one, the tool and the file's full path for one that reads,
  * writes or edits a file (see `shownPath`), and the tool and the whole address or search for one
- * that goes online: the person approves what runs or what is opened, not a summary of it. Claude
- * Code's own title when the input names none of them, or a path it cannot show.
+ * that goes online: the person approves what runs or what is opened, not a summary of it. In words
+ * what makes or deletes a working copy or outlasts the conversation (`aloneWords`). Claude Code's own
+ * title when the input names none of them, or a path it cannot show. `cwd`: the folder it runs in.
  */
 function approvalPrompt(
   toolName: string,
   input: Record<string, unknown>,
-  options: ToolOptions,
+  options: Told = {},
+  cwd?: string,
 ): string {
   if (typeof input.command === "string" && input.command.trim() !== "") return input.command;
   const path = shownPath(input.file_path);
   if (path !== undefined) return `${toolName}: ${path}`;
   const web = input[WEB_ASKED.get(toolName) ?? ""];
   if (typeof web === "string" && web.trim() !== "") return `${toolName}: ${web}`;
+  if (EACH_ALONE.get(toolName)?.(input)) return aloneWords(toolName, input, cwd);
   if (options.title) return options.title;
   const named = [options.displayName, options.description].filter(Boolean).join(": ");
   return named || toolName;
+}
+
+/** A name or path the call gives, as it is where it can be shown so, else with what can't as its code. */
+const plainly = (name: unknown): string | undefined =>
+  typeof name !== "string" || name.trim() === ""
+    ? undefined
+    : /^[\p{L}\p{N}_./@ -]+$/u.test(name)
+      ? name
+      : JSON.stringify(name).replace(
+          /[\p{Cf}\p{Zl}\p{Zp}]/gu,
+          (sign) => `\\u{${sign.codePointAt(0)!.toString(16)}}`,
+        );
+
+/** When a task set for later runs, in a routine's words where they can say it, else as it is given. */
+function cronSaid(cron: string, once: boolean): string {
+  if (cron === "") return "not said";
+  const date = once ? cronDateWords(cron) : null;
+  if (once) return date === null ? `Once (${cron})` : `Once, ${date}`;
+  const words = cronWords(cron);
+  return words === null ? cron : `${words[0]!.toUpperCase()}${words.slice(1)}`;
+}
+
+/** What a call of `EACH_ALONE` does, for its card: which working copy, and what is lost with it. */
+function aloneWords(tool: string, input: Record<string, unknown>, cwd: string | undefined): string {
+  const copy = "separate copy of the project";
+  const inGit = (name: unknown) => `(git worktree ${plainly(name) ?? ""}`.trimEnd() + ")";
+  if (tool === "EnterWorktree") {
+    const path = plainly(input.path);
+    if (path !== undefined) return `Work in the ${copy} at ${path}`;
+    return `Make a ${copy} and work in it ${inGit(input.name)}`;
+  }
+  if (tool === "ExitWorktree") {
+    const which = /[\\/]\.claude[\\/]worktrees[\\/]([^\\/]+)/u.exec(cwd ?? "")?.[1] ?? cwd;
+    const leaves = `Leave the ${copy} ${inGit(which)}`;
+    if (input.action === "keep") return `${leaves} and keep it`;
+    const lost = "Changes in it that aren't committed or merged are lost.";
+    return `${leaves} and delete it${input.discard_changes ? `. ${lost}` : ""}`;
+  }
+  /** The bot's own words, in one line, so that none of them can stand as a line of the card's. */
+  const said = (words: unknown) =>
+    typeof words === "string" ? cleanText(words, words.length) : "";
+  const saying = (does: string, words: unknown) =>
+    said(words) === "" ? does : `${does}: ${said(words)}`;
+  if (tool !== "CronCreate") return saying(`Start a helper in a ${copy}`, input.description);
+  const later = saying("Do this later, also once this chat has ended", input.prompt);
+  return `${later}\nWhen: ${cronSaid(said(input.cron), input.recurring === false)}`;
 }
 
 /**
@@ -1161,7 +1664,8 @@ function offerPrompt(toolName: string, { uri }: Record<string, unknown>, server:
  * What the call does, for the app's plain words: the command it runs, with the description Claude
  * Code wrote for it, the file it writes, or the tool by its own name. `exact` where that tells the
  * call apart: not a command too much to look into (`unchecked`), nor a path cut short or outside
- * the bot's `folder`, nor a call that goes online of a tool whose others don't.
+ * the bot's `folder`, nor a call that goes online of a tool whose others don't, nor one of
+ * `EACH_ALONE`.
  */
 function approvalAction(
   toolName: string,
@@ -1185,7 +1689,7 @@ function approvalAction(
   }
   const field = WRITE_TOOLS.get(toolName);
   if (field === undefined) {
-    const apart = !SOMETIMES_ONLINE.get(toolName)?.(input);
+    const apart = !SOMETIMES_ONLINE.get(toolName)?.(input) && !EACH_ALONE.get(toolName)?.(input);
     return { kind: "tool", tool: toolName, ...(apart ? exact : {}) };
   }
   const path = shownPath(input[field]);

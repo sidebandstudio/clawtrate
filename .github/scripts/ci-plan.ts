@@ -247,6 +247,7 @@ export const WINDOWS_PATHS = [
   "packages/engine/test/windows-attachments.test.ts",
   "packages/engine/test/tunnel-windows.test.ts",
   "packages/engine/test/tailscale-stand-in.ts",
+  "packages/engine/test/tailscale-windows.ts",
   "packages/engine-client/test/engine.ts",
   "test/says-where.ts",
   "packages/engine/test/files.test.ts",
@@ -277,6 +278,7 @@ export const ENGINE_PATHS = [
   "apps/desktop/src/main/notices.ts",
   "apps/desktop/src/main/engine-package.ts",
   "apps/desktop/src/main/update/**",
+  "apps/desktop/src/host/engine-launcher.ts",
   "site/install.sh",
   "tools/credits/manual.json",
   // What the engine and the channel service say to each other.
@@ -333,6 +335,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/computer-name.ts",
   // Every screen names a subscription with the engine's own function.
   "packages/engine/src/wire/subscription-name.ts",
+  // A run's row names what a bot used of a connected service by the engine's own rule.
+  "packages/engine/src/wire/service-call.ts",
   // Adding a device says the engine's own two sentences about its key.
   "packages/engine/src/key-words.ts",
   // Paired devices asks whether one is the owner's in the engine's own words.

@@ -24,8 +24,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "This Mac Your bots":
   - button "Back to Computers": Computers
@@ -34,15 +32,10 @@
   - button "Bring your bots over None found on this Mac yet"
   - heading "Phones and other computers" [level=4]
   - text: Connect a phone or computer Makes a setup code for this Mac.
-  - button "Make a code"
-  - alert: This Mac lost the key your devices check. To add a device, make a new key in Terminal, then make a new code here. Phones and other computers that check the old key must then be connected again.
-  - code: ~/.local/bin/clawtrate-engine pair --new-key
-  - button "Copy command"
-  - status
-  - text: "To remove every phone and app at once, including this one, run this in Terminal:"
-  - code: ~/.local/bin/clawtrate-engine sharing off
-  - button "Copy command"
-  - paragraph: This also disconnects this app. To connect it again, you then need the administrator's command on this Mac.
+  - button "Make a new key"
+  - alert: This computer lost the key your devices check. To add a device or use the local network, make a new key. Devices that check the old one must then be connected again.
+  - text: Disconnects every phone and app from your bots on this Mac, this app too.
+  - button "Remove all phones and apps"
   - region "Paired devices":
     - heading "Paired devices" [level=4]
     - paragraph: Remove any you don't know.

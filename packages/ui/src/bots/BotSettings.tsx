@@ -33,7 +33,7 @@ import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, ModelsUnknown, rowFor, useModelList } from "./ModelPair.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
-import { decidesItself } from "./decides-itself.ts";
+import { decidesItself, decidesThere } from "./decides-itself.ts";
 import { DecidesItselfRow } from "./DecidesItself.tsx";
 import { ManageGroup } from "./DeleteBot.tsx";
 import { BotMemory, MemoryRow } from "../memory/BotMemory.tsx";
@@ -695,6 +695,7 @@ export function BotSettings({
           bot={bot}
           name={name}
           agent={provider}
+          decides={decidesThere(state, bot)}
           admin={admin}
           changed={{ rules: changes.by("rules"), allowed: changes.by("allowed") }}
           save={async (rules, said, unask) => {
@@ -735,7 +736,7 @@ export function BotSettings({
               action,
               stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
             });
-            announce(allowedRemoved(name, bot.permissions !== "full"));
+            announce(allowedRemoved(name, bot.permissions !== "full", decidesThere(state, bot)));
           }}
           onBack={() => go("main", "[data-bs='rules']")}
         />
@@ -847,6 +848,7 @@ export function BotSettings({
               admin={admin}
               // What is known of its program is of the one on this computer.
               cant={bot.worksOn == null ? cantAskLine(account, computer) : null}
+              without={bot.asksWithout ?? null}
               changed={changes.by("asking")}
               save={async (permissions) => {
                 await bridge.invoke({

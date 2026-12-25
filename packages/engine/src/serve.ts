@@ -24,10 +24,10 @@ import { MARK_HEAR_MS, type TerminalWay } from "./devices/mark.ts";
 import { MARK_WORDS } from "./devices/mark-words.ts";
 import { isDeviceName, type ShellLan } from "./wire/frames.ts";
 import { LAN_NO_ADDRESS, lanPortTaken, type LanSetUp } from "./lan/lan.ts";
+import { CURRENT_LINK } from "./program-folder.ts";
 import { Refusal } from "./refusal.ts";
 import { shellWord } from "./shell-word.ts";
 import {
-  CURRENT_LINK,
   launcherLeads,
   PROGRAM_NAME,
   rootRefused,
@@ -1139,7 +1139,7 @@ function closedStatus(home: string, said: ControlAnswer & { ok: false }): object
 }
 
 /** What `status` says of an engine not open to apps. */
-function closedLine(said: ControlAnswer & { ok: false }, program = PROGRAM_NAME): string {
+export function closedLine(said: ControlAnswer & { ok: false }, program = PROGRAM_NAME): string {
   const { version, failures, detail, service, copyGone } = said as Record<string, unknown>;
   if (said.reason === "settling") {
     return `The engine ${String(version)} is starting. It has changed its record for the new version and opens to apps in a few seconds.\n`;
@@ -1202,6 +1202,12 @@ export async function runTunnelOn(options: ControlCommandOptions): Promise<void>
   );
 }
 
+/** Why `tunnel off` removed nothing; with `pending`, what the engine still does. */
+const offFailed = (reason: unknown): string =>
+  reason === "pending"
+    ? "The entry the engine added does not show yet, so nothing was removed. The engine removes it if it shows within two minutes of the add."
+    : `${tunnelReason(reason)}${reason === "slow" ? "" : " Nothing was removed."}`;
+
 /** Removes the engine's own entry on Tailscale, and names what it leaves for a person to remove. */
 export async function runTunnelOff(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, false);
@@ -1210,7 +1216,7 @@ export async function runTunnelOff(options: ControlCommandOptions): Promise<void
   const off = await ask(where, { request: "tunnel-off" });
   const lines =
     off.result === "failed"
-      ? [`${tunnelReason(off.reason)}${off.reason === "slow" ? "" : " Nothing was removed."}`]
+      ? [offFailed(off.reason)]
       : off.removed === true
         ? ["The engine's entry on Tailscale is removed."]
         : off.entry === "not-ours"

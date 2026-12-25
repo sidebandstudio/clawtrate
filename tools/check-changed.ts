@@ -83,6 +83,10 @@ const FILE_TESTS = new Map([
     "apps/desktop/electron.vite.config.ts",
     ["apps/desktop/test/fixture-isolation.test.ts", "apps/desktop/test/release.test.ts"],
   ],
+  [
+    "apps/desktop/packaging/mac/engine-launcher.m",
+    ["apps/desktop/test/mac/engine-launcher.test.ts"],
+  ],
   ["apps/desktop/test/fixtures/stub-host.ts", ["apps/desktop/test/web-host-robustness.test.ts"]],
   ["apps/desktop/test/fixtures/throwing-host.ts", ["apps/desktop/test/web-host-cleanup.test.ts"]],
   [SIMULATOR_SUITE, ["test/ios-jobs.test.ts", "test/ci-ios-gate.test.ts"]],

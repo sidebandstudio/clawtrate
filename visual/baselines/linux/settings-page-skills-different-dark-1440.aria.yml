@@ -24,8 +24,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "What's different":
   - button "Back to trip-costs": trip-costs

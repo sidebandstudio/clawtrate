@@ -413,3 +413,17 @@ it("F-748: the web host supplies its version when there is no desktop updater", 
   expect(engineBehind(paired, snapshot, host)?.app).toBe("1.0.0");
   expect(engineBehind({ ...paired, bundledEngine: true }, snapshot, host)).toBeNull();
 });
+
+it("#5730: Move to Applications is asked of the host once at a time, and is over when nothing moved", async () => {
+  const { reader, host } = harness();
+  const ended = Promise.withResolvers<void>();
+  const move = vi.fn(() => ended.promise);
+  Object.assign(host, { moveToApplications: move });
+  const pressed = reader.moveToApplications();
+  void reader.moveToApplications();
+  expect(move).toHaveBeenCalledOnce();
+  expect(reader.get().moving).toBe(true);
+  ended.reject(new Error("no reply"));
+  await pressed;
+  expect(reader.get().moving).toBe(false);
+});

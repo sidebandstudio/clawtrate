@@ -82,6 +82,7 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
         },
       }),
     ...(bot.askFirst !== undefined && { askFirst: [...bot.askFirst] }),
+    ...(bot.asksWithout !== undefined && { asksWithout: bot.asksWithout }),
     ...(bot.canAsk !== undefined && {
       canAsk: {
         ...(bot.canAsk.without && { without: [...bot.canAsk.without] }),
@@ -307,6 +308,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...routineOf(task),
     ...routineRunOf(task),
     ...(task.personAtMac === true && { personAtMac: true as const }),
+    ...(task.loadsTools === true && { loadsTools: true as const }),
     ...(task.usesMac === true && { usesMac: true as const }),
     ...(task.mayUseMac === true && { mayUseMac: true as const }),
     ...(task.cantChange === true && { cantChange: true as const }),
@@ -643,5 +645,6 @@ function tunnelOf(tunnel: ShellTunnel | undefined): TunnelState | undefined {
   const known = LOOK_REASONS.find((each) => each === tunnel.reason);
   const reason = tunnel.reason === undefined ? {} : { reason: known ?? "failed" };
   const ours = on && tunnel.ours !== undefined ? { ours: tunnel.ours } : {};
-  return { looking, working, available, ...reason, on, ...ours };
+  const pending = tunnel.offPending === true ? { offPending: true } : {};
+  return { looking, working, ...pending, available, ...reason, on, ...ours };
 }

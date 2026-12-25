@@ -279,9 +279,9 @@ export type ConnectionState = {
   bundledEngine?: true;
   /**
    * On the engine, the computer its bots run on, as the app says it: "this Mac" or "this PC" to
-   * the engine's owner, the computer's name to a paired app, "this computer" when not told. The
-   * desktop app on this Mac's background engine is paired, and says "this Mac" too, or the
-   * person's own name for it.
+   * the engine's owner there, the computer's name to a paired app or to an owner's on another
+   * device (the iPhone), "this computer" when not told. The desktop app on this Mac's background
+   * engine is paired, and says "this Mac" too, or the person's own name for it.
    */
   computer?: string;
   /** The desktop app on its engine: the other computer it remembers, when there is one. */
@@ -547,6 +547,11 @@ export type Bot = {
    * Absent for a bot neither is about.
    */
   google?: { choice?: string; agents?: Record<string, string>; access?: string };
+  /**
+   * On the engine, what it works without while it asks before changes, in its words; absent where
+   * nothing is left out for that.
+   */
+  asksWithout?: string;
   /** On the engine, what the bot does without asking, as the person answered "Always allow". */
   allowed?: AllowedAction[];
   /**
@@ -842,6 +847,11 @@ export type Task = {
   routineRun?: TaskRoutineRun;
   /** On the engine, its bot waits because someone uses its Mac: present and true only meanwhile. */
   personAtMac?: true;
+  /**
+   * On the engine, its run waits while OpenCode loads the tools the person added to it: present and
+   * true only meanwhile.
+   */
+  loadsTools?: true;
   /**
    * On the engine, its bot has the engine's Mac: present and true only meanwhile, and only on a
    * connection that may watch it.
@@ -1874,8 +1884,11 @@ export type DeletedBots = { bots: DeletedBot[]; wait?: boolean };
  * task's bot renamed itself, which `renameId` undoes. `undone` once the record says so.
  */
 export type EngineLine =
-  /** `fresh-start`: what is above it was brought over from `product`; `at` is when. */
-  | { kind: "fresh-start"; product: ImportProduct; at: number }
+  /**
+   * `fresh-start`: what is above it was brought over from `product`; `at` is when. `goesOn`: the bot
+   * is given the last of it; else it can read it.
+   */
+  | { kind: "fresh-start"; product: ImportProduct; at: number; goesOn?: true }
   | { kind: "skill-left"; reason: "in-the-way" | "place"; name: string | null; path: string }
   | { kind: "skills-left"; count: number }
   /**
@@ -1992,6 +2005,19 @@ export type EngineLine =
       revision: number | null;
       team: ProposedBotTeam;
       receipt: BotTeamReceipt | null;
+    }
+  /**
+   * `bot-proposed`: the task's bot suggested a new bot, its `name` and the whole of its `job`. No bot
+   * was made; a person makes it in New bot, opened from its card. `receipt`: the bot that Create
+   * made, kept by the engine in the same write; null until then.
+   */
+  | {
+      kind: "bot-proposed";
+      botId: string;
+      proposalId: string;
+      name: string;
+      job: string;
+      receipt: { botId: string; name: string } | null;
     }
   /**
    * `runs-on-changed`: the task's bot moved the bot `botId` (named `bot` then) from `from` to `to`

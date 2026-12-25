@@ -33,15 +33,15 @@ export const APPROVAL_PATH_MAX_CHARS = 1024;
 
 /**
  * A file's path as an approval names it: as given, or with its middle cut to "…" when it is
- * longer than `APPROVAL_PATH_MAX_CHARS`, so its start and its file's name both show. None for a
+ * longer than `max`, so its start and its file's name both show. None for a
  * path that is blank or holds a control character or a line break: it cannot be shown as it is.
  */
-export function shownPath(path: unknown): string | undefined {
+export function shownPath(path: unknown, max = APPROVAL_PATH_MAX_CHARS): string | undefined {
   if (typeof path !== "string" || path.trim() === "" || NOT_ONE_LINE.test(path)) return undefined;
   const chars = graphemes(path);
-  if (chars.length <= APPROVAL_PATH_MAX_CHARS) return path;
-  const head = Math.ceil((APPROVAL_PATH_MAX_CHARS - 1) / 2);
-  const tail = APPROVAL_PATH_MAX_CHARS - 1 - head;
+  if (chars.length <= max) return path;
+  const head = Math.ceil((max - 1) / 2);
+  const tail = max - 1 - head;
   return `${chars.slice(0, head).join("")}…${chars.slice(-tail).join("")}`;
 }
 

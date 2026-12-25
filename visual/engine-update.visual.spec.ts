@@ -500,9 +500,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       await open(page, "restarting");
       await updating(page);
-      await expect(page.locator(".gateway-pill:visible")).toContainText(
-        "Restarting Clawtrate on Devbox…",
-      );
+      await expect(page.locator(".gateway-pill:visible")).toContainText("Restarting…");
       if (size.phone) {
         await picture(page, shot("restarting-list"));
         await page

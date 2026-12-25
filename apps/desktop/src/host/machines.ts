@@ -1172,6 +1172,22 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       places.clear();
       for (const held of sessions) held.reading = null;
     }
+    // A task gone from the list takes its place with it. Only the engine's own list, read since it
+    // connected, says so: never the saved view's part of it shown meanwhile, or one from before.
+    // An archived chat leaves that list too, and the host never holds the archived ones: the task
+    // a window shows keeps its place.
+    const focused = (inUse()?.client ?? computers.client).state;
+    const read = focused.discovery.tasksRead;
+    if (
+      read?.gatewayId === focused.connection.gatewayId &&
+      read.connectedAt === focused.connection.connectedAt
+    ) {
+      const keys = new Set<string | null>(
+        Object.values(focused.tasksByBot).flatMap((tasks) => tasks.map(({ key }) => key)),
+      );
+      for (const { reading } of sessions) keys.add(reading);
+      for (const key of places.keys()) if (!keys.has(key)) places.delete(key);
+    }
     // Each client writes its computer's name into its own state ("Runs on", a subscription's line),
     // by what that computer's engine calls it, which may be neither its SSH name nor the person's.
     const clients = homeClients();

@@ -13,6 +13,7 @@
 import type {
   AgentEvent,
   AgentSession,
+  AskPart,
   OpenSessionInput,
   RequestAnswer,
   SessionEvent,
@@ -32,7 +33,7 @@ import { programEndedWords, type ProgramExit } from "../transport.ts";
 import { majorOf, refuseUntried, UntriedVersionError } from "../tried.ts";
 import { elicitationAsk, OpenAsks, permissionAsk, type AcpAsk } from "./asks.ts";
 import { readSettings, settingRequest, type SessionSettings, type SettingName } from "./config.ts";
-import type { AcpAgent, FreeLimit } from "./launch.ts";
+import { commandsSent, readsWords, WORDS_LEAD, type AcpAgent, type FreeLimit } from "./launch.ts";
 import {
   ACP_ERRORS,
   ACP_VERSIONS,
@@ -58,6 +59,22 @@ export const CANCEL_WAIT_MS = 15_000;
  */
 export const LIMIT_ASK_MS = 5_000;
 
+/** How often a program that doesn't answer is asked by which rules it runs, or in which folder. */
+export const RULES_TRIES = 3;
+
+/**
+ * How long a turn waits for its program to load what the person added to it. OpenCode may first wait
+ * a minute for another start of it that was cut off, looking again every 2 seconds; the rest is for
+ * the loading itself.
+ */
+export const LOADING_MS = 90_000;
+
+/** How long it has waited for that before it says so. */
+export const LOADING_SAID_MS = 5_000;
+
+/** It doesn't run by its rules, with why where that is known: the person's own tool, or it still loads. */
+type RulesNotKept = false | { readonly toolTwice: string } | { readonly stillLoading: true };
+
 /** A program as one start of it gives it to a session. */
 export interface StartedProgram {
   readonly process: AgentProcess;
@@ -67,6 +84,24 @@ export interface StartedProgram {
   readonly reports?: (version: string) => void;
   /** Whether the agent's own free models are used up for the conversation `id`, as it says now. */
   readonly freeLimit?: (id: string) => Promise<FreeLimit | undefined>;
+  /**
+   * Whether it runs the conversation `id` by the rules it was started with, as it says now
+   * (`AcpAgent.rulesInForce`), and then what the bot does without. "again": not until it is started
+   * once more, which then has them. `toolTwice`: it can't, for this tool. `stillLoading`: it
+   * hadn't loaded yet what the person added to it when `inTime`, which gives an answer that comes
+   * while the turn waits for one, gave none.
+   */
+  readonly rulesInForce?: (
+    id: string,
+    inTime: (answer: Promise<unknown>) => Promise<{ readonly answer: unknown } | undefined>,
+  ) => Promise<readonly AskPart[] | RulesNotKept | "again" | undefined>;
+  /** Whether it goes on with the conversation `id` in another folder (`AcpAgent.otherFolder`). */
+  readonly otherFolder?: (id: string) => Promise<boolean | undefined>;
+  /**
+   * What its open question about the call `callId` says it is for (`AcpAgent.openQuestion`); none
+   * once it was refused there, with the bot told why.
+   */
+  readonly openQuestion?: (id: string, callId: string) => Promise<string | undefined>;
 }
 
 /**
@@ -83,6 +118,16 @@ export class AcpRestartedError extends Error {
   override readonly name = "AcpRestartedError";
 }
 
+/** The mode whose rules the program was started with could not be set. */
+class ModeNotTakenError extends Error {
+  override readonly name = "ModeNotTakenError";
+}
+
+const isRulesNotTaken = (
+  failure: TurnFailure | undefined,
+): failure is Extract<TurnFailure, { kind: "other" }> =>
+  failure?.kind === "other" && failure.rulesNotTaken === true;
+
 /** An id as error text shows it: quoted, any control character or line break escaped, kept short. */
 export const shownId = (id: string): string =>
   JSON.stringify(id.length > 80 ? `${id.slice(0, 80)}…` : id);
@@ -94,7 +139,7 @@ export const NO_CONVERSATION = "00000000-0000-4000-8000-000000000000";
 
 /**
  * The command a turn's text would run in a program that reads its own commands from a prompt
- * (`commandsInText`): the word after a "/" it starts with, space before it allowed, in lower case.
+ * (`OwnCommands`): the word after a "/" it starts with, space before it allowed, in lower case.
  * A path, with a "/" of its own in that word, is not one.
  */
 export const ownCommandIn = (words: string): string | undefined =>
@@ -103,6 +148,8 @@ export const ownCommandIn = (words: string): string | undefined =>
 interface Turn {
   readonly id: string;
   readonly updates: TurnUpdates;
+  /** The calls whose question isn't shown yet, as it is being looked up. */
+  readonly lookingUp: Set<string>;
   /** Its prompt was sent: updates from now on are its own. */
   dispatched: boolean;
   /** `session/cancel` was sent. */
@@ -123,6 +170,7 @@ const newTurn = (id: string, question?: QuestionChunk): Turn => {
   return {
     id,
     updates: new TurnUpdates(id, question),
+    lookingUp: new Set(),
     dispatched: false,
     stopping: false,
     stopWanted: false,
@@ -147,6 +195,12 @@ export class AcpSession implements AgentSession {
   readonly #restart: (() => Promise<() => StartedProgram>) | undefined;
   #reports: StartedProgram["reports"];
   #freeLimit: StartedProgram["freeLimit"];
+  #rulesInForce: StartedProgram["rulesInForce"];
+  #openQuestion: StartedProgram["openQuestion"];
+  /** What the bot does without while it asks first, as its program said last. */
+  #without: readonly AskPart[] = [];
+  /** Asked once, as the first program takes up the conversation. */
+  readonly #otherFolder: StartedProgram["otherFolder"];
   #version = "";
   /**
    * The model the program was started held to, as it was then: undefined for an agent that is
@@ -212,6 +266,9 @@ export class AcpSession implements AgentSession {
     this.#mode = input.mode;
     this.#reports = started.reports;
     this.#freeLimit = started.freeLimit;
+    this.#rulesInForce = started.rulesInForce;
+    this.#openQuestion = started.openQuestion;
+    this.#otherFolder = started.otherFolder;
     this.#secrets = this.#secretsWith(started.secret);
     this.#rpc = this.#connect(started.process);
   }
@@ -375,10 +432,12 @@ export class AcpSession implements AgentSession {
       }
       const start = await this.#restart();
       if (this.#isClosed()) throw new Error("the session was closed");
-      const { process, secret, reports, freeLimit } = start();
+      const { process, secret, reports, freeLimit, rulesInForce, openQuestion } = start();
       this.#process = process;
       this.#reports = reports;
       this.#freeLimit = freeLimit;
+      this.#rulesInForce = rulesInForce;
+      this.#openQuestion = openQuestion;
       this.#secrets = this.#secretsWith(secret);
       this.#rpc = this.#connect(this.#process);
       await this.#handshake();
@@ -566,7 +625,7 @@ export class AcpSession implements AgentSession {
     // A command of the program's own could change what it does without asking: only one it names
     // as harmless is sent.
     const words = turnText(forConversation(input, this.#resumed), input.files);
-    const allowed = this.#agent.commandsInText;
+    const allowed = commandsSent(this.#agent);
     const command = allowed === undefined ? undefined : ownCommandIn(words);
     if (command !== undefined && !allowed!.includes(command)) {
       const message = `${this.#agent.name} would run ${shownId(`/${command}`)} as one of its own commands, which a bot here doesn't run. Nothing was sent.`;
@@ -580,6 +639,8 @@ export class AcpSession implements AgentSession {
     // Stopped, or closed, while it was being set up.
     if (this.#turn !== turn) return;
     if (turn.stopWanted) return this.#end(turn, { outcome: "stopped" });
+    // The next turn starts it anew: it reads its settings only then. One still loading goes on.
+    if (isRulesNotTaken(failed) && !failed.stillLoading) return this.#close({ failure: failed });
     if (failed !== undefined) return this.#end(turn, { failure: failed });
     // Read after the settings it waited on.
     const may = refusalNow(this.#input);
@@ -592,6 +653,7 @@ export class AcpSession implements AgentSession {
     const mode = plan.wanted.find(([name]) => name === "mode")?.[1];
     if (refused !== undefined) {
       this.#modeHeard(mode, new Error(refused.message ?? "the mode could not be confirmed"));
+      if (isRulesNotTaken(refused)) return this.#close({ failure: refused });
       return this.#end(turn, { failure: refused });
     }
     // In force as the prompt goes out: a mode chosen while the last turn ran is confirmed.
@@ -608,6 +670,11 @@ export class AcpSession implements AgentSession {
     }
     // Every file is named by its path, for the agent to read with its own tools.
     prompt.push({ type: "text", text: words });
+    // Looked at as it goes out, whoever wrote it and whatever stands before their words.
+    const [first] = prompt;
+    const plain = /^[\p{L}\p{N}]/u.test(prompt.map(({ text }) => text).join(""));
+    if (readsWords(this.#agent) && !plain)
+      prompt[0] = { ...first!, text: `${WORDS_LEAD}${first!.text}` };
     turn.dispatched = true;
     this.#rpc.request<unknown>("session/prompt", { sessionId: this.#sessionId, prompt }).then(
       (answer) => this.#end(turn, this.#ending(answer)),
@@ -742,7 +809,8 @@ export class AcpSession implements AgentSession {
           ...params,
           sessionId: resumeSessionId,
         });
-        return { setup, gone: false };
+        // One the program goes on with in another folder is left as it is, for a new one in this.
+        if (!(await this.#isElsewhere(resumeSessionId))) return { setup, gone: false };
       } catch (error) {
         if (!(error instanceof AcpRpcError) || error.code !== ACP_ERRORS.resourceNotFound)
           throw error;
@@ -754,6 +822,16 @@ export class AcpSession implements AgentSession {
     if (!sessionId) throw new Error(`${this.#agent.name} started no conversation`);
     this.#sessionId = sessionId;
     return { setup, gone: Boolean(resumeSessionId) };
+  }
+
+  /** Whether the program goes on with the conversation `id` in another folder, as far as it says. */
+  async #isElsewhere(id: string): Promise<boolean> {
+    if (this.#otherFolder === undefined) return false;
+    for (let tries = 0; tries < RULES_TRIES; tries += 1) {
+      const other = await this.#otherFolder(id);
+      if (other !== undefined) return other;
+    }
+    return false;
   }
 
   /** The engine's tools, over HTTP when the agent takes that; none otherwise, said in a notice. */
@@ -819,6 +897,54 @@ export class AcpSession implements AgentSession {
     };
   }
 
+  /**
+   * What the bot does without, once the program says it runs by the rules it was started with, or
+   * that it doesn't. Asked again when it doesn't answer, while the turn is the one. Once a turn it is
+   * started again for them. While it is loading the turn waits `LOADING_MS` in all.
+   */
+  async #byItsRules(wanted: Wanted, turn: Turn): Promise<readonly AskPart[] | RulesNotKept> {
+    if (this.#rulesInForce === undefined) return [];
+    let over: Promise<void> | undefined;
+    const inTime = async (answer: Promise<unknown>) => {
+      over ??= Promise.race([this.#clock.sleep(LOADING_MS), turn.ended]);
+      let waits = true;
+      let said = false;
+      const says = (loading: boolean) => {
+        if (this.#turn !== turn) return;
+        said = loading;
+        this.#emit({ type: "loading", turnId: turn.id, loading });
+      };
+      void this.#clock.sleep(LOADING_SAID_MS).then(() => waits && says(true));
+      const loaded = answer.then((given) => ({ answer: given }));
+      const inTheEnd = await Promise.race([loaded, over.then(() => undefined)]);
+      waits = false;
+      if (said) says(false);
+      return inTheEnd;
+    };
+    let again = false;
+    for (let tries = 0; tries < RULES_TRIES; tries += 1) {
+      if (this.#turn !== turn || turn.stopWanted) return [];
+      const inForce = await this.#rulesInForce(this.#sessionId!, inTime);
+      if (inForce === "again") {
+        if (this.#turn !== turn || turn.stopWanted) return [];
+        if (again) return false;
+        again = true;
+        tries = -1;
+        this.#retire();
+        await this.#onCurrent();
+        await this.#setEach(wanted, turn);
+        continue;
+      }
+      if (inForce !== undefined) return inForce;
+    }
+    return false;
+  }
+
+  #rulesNotTaken(why?: RulesNotKept): TurnFailure {
+    const message = `${this.#agent.name} didn't take the rules for Ask before changes, so nothing was sent. Try again.`;
+    return { kind: "other", rulesNotTaken: true, ...why, message };
+  }
+
   /** Sets what the turn runs on where the agent says otherwise; the refusal when it cannot. */
   async #applyChoice(wanted: Wanted, turn: Turn): Promise<TurnFailure | undefined> {
     try {
@@ -835,10 +961,16 @@ export class AcpSession implements AgentSession {
         if (this.#restoring || this.#state.status === "closed") await this.#onCurrent();
         await this.#setEach(wanted, turn);
       }
+      const parts = await this.#byItsRules(wanted, turn);
+      if (!(parts instanceof Array)) return this.#rulesNotTaken(parts);
+      this.#without = parts;
+      // Said before each prompt; the engine's chat says it once (`turn.asks-without`).
+      if (parts.length > 0) this.#emit({ type: "notice", notice: { kind: "asks_without", parts } });
     } catch (error) {
       const { message } = this.#error(error);
       if (error instanceof AcpNoAnswerError)
         return { kind: "no_answer", step: error.step, message };
+      if (error instanceof ModeNotTakenError) return this.#rulesNotTaken();
       return { kind: "model_refused", message };
     }
     return undefined;
@@ -849,18 +981,32 @@ export class AcpSession implements AgentSession {
    * older agent's model list is never written: its model is checked before the prompt.
    */
   async #setEach(wanted: Wanted, turn: Turn): Promise<void> {
-    for (const [name, value] of wanted) {
+    for (const [name, chosen] of wanted) {
       if (this.#turn !== turn || turn.stopWanted) return;
+      const value = chosen ?? (name === "mode" ? this.#insteadOfGone() : undefined);
       if (name === "model" && this.#settings.model?.route === "model-list") continue;
       if (value === undefined || value === this.#settings[name]?.current) continue;
       try {
         await this.#set(name, value);
       } catch (error) {
         if (name === "mode") this.#modeHeard(value, error);
+        const unknown = error instanceof AcpNoAnswerError || error instanceof AcpRestartedError;
+        if (name === "mode" && this.#rulesInForce !== undefined && !unknown)
+          throw new ModeNotTakenError();
         throw error;
       }
       if (name === "mode") this.#modeHeard(value);
     }
+  }
+
+  /**
+   * The mode a conversation goes on in when the one it is in is gone, for a program that has a
+   * mode of its own for one permission mode and not for another: the first it offers.
+   */
+  #insteadOfGone(): string | undefined {
+    const { mode } = this.#settings;
+    if (this.#agent.sessionModes === undefined || mode?.current === undefined) return undefined;
+    return mode.values.includes(mode.current) ? undefined : mode.values[0];
   }
 
   /**
@@ -872,6 +1018,9 @@ export class AcpSession implements AgentSession {
     for (const [name, value] of wanted) {
       if (value === undefined) continue;
       const setting = this.#settings[name];
+      const inForce = setting?.current === value && setting.values.includes(value);
+      if (name === "mode" && this.#rulesInForce !== undefined && !inForce)
+        return this.#rulesNotTaken();
       if (setting?.route === "model-list" && setting.current !== value)
         return {
           kind: "model_refused",
@@ -999,7 +1148,12 @@ export class AcpSession implements AgentSession {
   #failure(error: unknown, choice?: string): TurnFailure {
     const { message } = this.#error(error);
     if (error instanceof AcpRpcError && error.code === ACP_ERRORS.authRequired)
-      return { kind: "auth_required", ...(choice === undefined ? {} : { choice }), message };
+      return {
+        kind: "auth_required",
+        ...(choice === undefined ? {} : { choice }),
+        message,
+        ...(this.#without.includes("plugins") && { withoutPlugins: true }),
+      };
     if (error instanceof AcpNoAnswerError) return { kind: "no_answer", step: error.step, message };
     return { kind: "other", message };
   }
@@ -1015,14 +1169,28 @@ export class AcpSession implements AgentSession {
       this.#take(readSettings(update, this.#agent.settingIds));
       if (this.#settings.model !== undefined) this.#modelHeard?.();
     }
+    // It left its mode by itself: the next turn sets it again and confirms it before its prompt.
+    // One held to a mode's rules doesn't go on in another (below).
+    if (update.sessionUpdate === "current_mode_update") {
+      const { mode } = this.#settings;
+      const current = text(update.currentModeId);
+      this.#forget("mode");
+      if (mode && current !== undefined)
+        this.#settings = { ...this.#settings, mode: { ...mode, current } };
+    }
     const turn = this.#turn;
     // Nothing said outside a prompt belongs to a turn: a late update after one ended, and what the
     // agent replays while it loads a conversation (no turn exists until it is loaded), are dropped.
     if (!turn?.dispatched) return;
+    if (this.#rulesInForce !== undefined && this.#settings.mode?.current !== this.#input.mode) {
+      const message = `${this.#agent.name} stopped following the rules for Ask before changes, so this run ended. Send your message again.`;
+      return this.#close({ failure: { kind: "other", rulesLeft: true, message } });
+    }
     turn.heard += 1;
     for (const event of turn.updates.apply(update)) this.#emit(event);
     const ran = this.#agent.waitsForAnswer ? ranCall(update) : undefined;
-    if (ran === undefined || this.#turn !== turn || !this.#asks.waitsOn(ran)) return;
+    if (ran === undefined || this.#turn !== turn) return;
+    if (!this.#asks.waitsOn(ran) && !turn.lookingUp.has(ran)) return;
     const message = `${this.#agent.name}'s question could no longer be answered, so its run ended.`;
     this.#close({ failure: { kind: "other", message } });
   }
@@ -1030,7 +1198,8 @@ export class AcpSession implements AgentSession {
   #onRequest(id: RpcId, method: string, params: unknown) {
     let ask: AcpAsk;
     if (method === "session/request_permission") {
-      ask = permissionAsk(params, this.#agent.name, this.#agent.permissionKinds);
+      const { name, permissionKinds, askedFor } = this.#agent;
+      ask = permissionAsk(params, name, permissionKinds, askedFor);
     } else if (method === "elicitation/create")
       ask = elicitationAsk(params, this.#agent.name, this.#agent.questionForm);
     else return this.#rpc.respondError(id, ACP_ERRORS.methodNotFound, `${method} is not supported`);
@@ -1048,10 +1217,36 @@ export class AcpSession implements AgentSession {
       const text = `This computer couldn't check the access ${this.#agent.name} requested, so it declined.`;
       return this.#emit({ type: "notice", notice: { kind: "warning", text } });
     }
+    const call = isRecord(params) && isRecord(params.toolCall) ? params.toolCall : undefined;
+    if (call && this.#input.permissionMode === "ask" && this.#agent.openQuestion?.needed(call))
+      return void this.#lookUp(id, ask, turn, sessionId === undefined ? undefined : call);
+    this.#show(id, ask, turn);
+  }
+
+  #show(id: RpcId, ask: AcpAsk, turn: Turn) {
     for (const event of this.#asks.add(id, ask, turn.id)) this.#emit(event);
     // A stopping turn's question is shown and answered as cancelled, as the protocol asks.
     if (turn.stopping)
       for (const reply of this.#asks.cancel(turn.id)) this.#rpc.respond(reply.id, reply.result);
+  }
+
+  /**
+   * Shows a question about a file by what the program's own port says of it (`openQuestion`). One
+   * whose file isn't told there is refused, and the bot and the person are told.
+   */
+  async #lookUp(id: RpcId, ask: AcpAsk, turn: Turn, call: Record<string, unknown> | undefined) {
+    const rpc = this.#rpc;
+    const callId = text(call?.toolCallId);
+    if (callId !== undefined) turn.lookingUp.add(callId);
+    const prompt =
+      callId === undefined ? undefined : await this.#openQuestion?.(this.#sessionId!, callId);
+    if (callId !== undefined) turn.lookingUp.delete(callId);
+    if (this.#turn !== turn || turn.stopping) return rpc.respond(id, ask.cancelled);
+    if (prompt !== undefined)
+      return this.#show(id, { ...ask, parts: [{ ...ask.parts[0]!, prompt }] }, turn);
+    this.#emit({ type: "notice", notice: { kind: "file_unsaid" } });
+    // Refused here too: with no answer from the program's port, this is the no it hears.
+    rpc.respond(id, ask.cancelled);
   }
 
   #onExit(exit: ProgramExit) {

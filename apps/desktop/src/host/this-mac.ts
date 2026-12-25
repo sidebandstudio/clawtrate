@@ -78,10 +78,11 @@ import type { EngineHostRuntime } from "./runtime.ts";
 import { isEngineFolder, LOOK_MS } from "./same-computer.ts";
 
 /**
- * How long the engine has to turn each way in for phones on, or to make a new key: past the longest
- * it takes, which for Tailscale is a minute (`CONTROL_WAIT_MS` in the engine's `control.ts`).
+ * How long the engine has to turn each way in for phones on, to make a new key or to turn sharing
+ * off: past the longest it takes, which for Tailscale is a minute (`CONTROL_WAIT_MS` in the engine's
+ * `control.ts`).
  */
-const ASK_MS = { tailscale: 70_000, wifi: 10_000, key: 10_000 } as const;
+const ASK_MS = { tailscale: 70_000, wifi: 10_000, key: 10_000, sharing: 10_000 } as const;
 /** How long the pairing has for each of its two steps, on loopback. */
 export const PAIR_MS = 4_000;
 /** The longest the app's start waits for all of it; what is still under way then goes on after. */
@@ -93,6 +94,8 @@ export const ANSWERS_MS = 15_000;
 /** How often an update under way is looked at, and an engine just started. */
 export const UPDATE_LOOK_MS = 3_000;
 const ANSWER_LOOK_MS = 500;
+/** How long after an update failed it is still said why: what stood in its way may be gone by then. */
+const TOLD_MS = 24 * 60 * 60_000;
 
 /** What is known of this Mac's background engine. */
 export type HereEngine =
@@ -343,6 +346,10 @@ const UPDATES_OVER: ReadonlySet<HereEngine["state"]> = new Set([
   "held",
 ]);
 
+/** Whether a failed update is still news of the engine: it needs one, or is held and didn't go back. */
+const failsOver = ({ back }: BackgroundEngineUpdate, { state }: HereEngine): boolean =>
+  state === (back ? "held" : "too-old");
+
 /** Why the engine doesn't run, from what `service install` said; null for one it says runs. */
 function startWhy(said: Said): { why: BackgroundStartWhy; port?: number } | null {
   if (said.running === true) return null;
@@ -373,9 +380,14 @@ const UPDATE_WHYS: Readonly<Record<string, BackgroundUpdateWhy>> = {
   "rolled-back": "rolled-back",
   "not-running": "unfinished",
   "not-packaged": "not-packaged",
+  "no-previous": "no-previous",
+  "record-newer": "record-newer",
 };
 
-/** Why the engine that runs `version` still needs an update, from what `update` said. */
+/**
+ * Why the engine that runs `version` still needs an update, from what `update` said; or, for
+ * `update --back`, why it is still held.
+ */
 function updateWhy(said: Said, version: string | null): BackgroundEngineUpdate {
   const { refused, missing } = said;
   const failed = (why: BackgroundUpdateWhy) => ({ state: "failed" as const, why });
@@ -386,9 +398,17 @@ function updateWhy(said: Said, version: string | null): BackgroundEngineUpdate {
       : failed(why);
   }
   // In use now, or before: only its engine wasn't started again on it.
-  const inUse = said.updated === true ? said.to : said.updated === false ? said.current : undefined;
+  const inUse =
+    said.updated === true || said.back === true
+      ? said.to
+      : said.updated === false
+        ? said.current
+        : undefined;
   return failed(typeof inUse !== "string" ? "failed" : inUse === version ? "newest" : "restart");
 }
+
+/** What is no reason any more once some time has passed. */
+const NOT_LATER: ReadonlySet<BackgroundUpdateWhy> = new Set(["busy", "newest"]);
 
 const versionOf = ({ version }: ControlAnswer): string | null =>
   typeof version === "string" ? version : null;
@@ -409,8 +429,8 @@ const unspokenAs = (version: string | null, app: string): HereEngine =>
 function shownOf(
   { engine, offer }: HereStatus,
   on: boolean,
-  /** `launcher`: the program's link on the person's `PATH` is there; `updates`: Update can work. */
-  { launcher, updates }: { launcher: boolean; updates: boolean },
+  /** `updates`: Update can work, and going back; `kept`: the version from before that goes to. */
+  { updates, kept }: { updates: boolean; kept: string | null },
   wait: JoinWait | null,
   update: BackgroundEngineUpdate | null,
 ): BackgroundEngine | undefined {
@@ -418,18 +438,16 @@ function shownOf(
   const shown: BackgroundEngine = { state: engine.state, app: on ? "on" : "beside" };
   if ("version" in engine && engine.version !== null) shown.version = engine.version;
   if (engine.state === "held" && engine.why !== null) shown.why = engine.why;
-  if (engine.state === "open") {
-    shown.sharing = engine.sharing;
-    if (launcher) shown.launcher = true;
-  }
+  if (engine.state === "open") shown.sharing = engine.sharing;
   if (engine.state === "stopped") {
     shown.service = engine.service;
     shown.launcher = engine.launcher;
   }
-  if (engine.state === "too-old" && updates) shown.launcher = true;
+  if ((engine.state === "too-old" || engine.state === "held") && updates) shown.launcher = true;
+  if (engine.state === "held" && updates && kept !== null) shown.back = kept;
   if (
     update !== null &&
-    (update.state === "failed" ? engine.state === "too-old" : UPDATES_OVER.has(engine.state))
+    (update.state === "failed" ? failsOver(update, engine) : UPDATES_OVER.has(engine.state))
   )
     shown.update = update;
   // Already listed by another address: nothing to offer.
@@ -507,6 +525,8 @@ export type ThisMacOptions = {
    * from. No default, as `home`.
    */
   personHome: string;
+  /** The packaged app's launcher, which the engine's program is started through (`engineLauncher`). */
+  helper?: string | undefined;
   /** What the person's login shell has for a service that isn't there yet (`askLoginShell`). */
   loginShell: Parameters<typeof engineProgram>[0]["loginShell"];
   /** The app's own engine's folder. */
@@ -579,6 +599,10 @@ export type ThisMacPress = {
   letIn(drawn: BackgroundEngineDrawn, way: LetInWay): Promise<BackgroundEngineAnswer>;
   /** Has the engine make a new key where its last one is gone or can't be read; else nothing changes. */
   newKey(drawn: BackgroundEngineDrawn): Promise<BackgroundEngineAnswer>;
+  /** Begins going back to the version before, as `update` begins an update. `to`: the one shown. */
+  back(drawn: BackgroundEngineDrawn, to: string | null): Promise<BackgroundEngineAnswer>;
+  /** Turns its sharing off: every device there is let go, and this app with them. */
+  sharingOff(drawn: BackgroundEngineDrawn): Promise<BackgroundEngineAnswer>;
 };
 
 export type ThisMac = {
@@ -655,10 +679,11 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   const program = engineProgram({
     home,
     personHome: options.personHome,
+    helper: options.helper,
     loginShell: options.loginShell,
   });
   /** What this Mac had of the engine's program at the last look. */
-  let has = { launcher: false, updates: false };
+  let has = { updates: false, kept: null as string | null };
   /** An update there that goes on, or the last one seen here that failed. */
   let update: BackgroundEngineUpdate | null = null;
   /**
@@ -1031,7 +1056,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     const found = await lookAt(home, platform, lookMs);
     const launcher = program.there();
     const service = program.service();
-    has = { launcher, updates: launcher && service === "own" };
+    const updates = launcher && service === "own";
+    has = { updates, kept: updates && found.state === "held" ? program.kept() : null };
     const known = engineId ?? notes.latest()?.engineId ?? null;
     if (found.state === "none")
       status.engine =
@@ -1053,7 +1079,14 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         found.state === "open" && found.version === unspoken
           ? unspokenAs(found.version, version)
           : found;
-    if (!updating() && status.engine.state !== "too-old") update = null;
+    if (update !== null && !updating() && !failsOver(update, status.engine)) update = null;
+    // One that failed while Clawtrate wasn't open.
+    if (update === null && has.updates && status.engine.state === "too-old") {
+      const last = program.ended(Date.now() - TOLD_MS);
+      // Going back isn't an update: it has nothing to say here.
+      const failed = last && last.back !== true && updateWhy(last, status.engine.version);
+      if (failed && !NOT_LATER.has(failed.why!)) update = failed;
+    }
     // One begun by an earlier start of Clawtrate, or by hand.
     if (has.updates && !updating() && UPDATES_OVER.has(status.engine.state) && program.updating())
       follow(null);
@@ -1433,10 +1466,13 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   }
   /**
    * Follows an update until it is over, beside every press: `ran`, what the one begun here answers;
-   * null for one begun elsewhere, which is over once nothing holds its program.
+   * null for one begun elsewhere, which is over once nothing holds its program. `back`: it goes back
+   * to the version before.
    */
-  function follow(ran: Promise<Said> | null) {
-    update = { state: "running" };
+  function follow(ran: Promise<Said> | null, back = false) {
+    const goes = back ? { back: true as const } : {};
+    const begun = Date.now();
+    update = { state: "running", ...goes };
     const going = { said: null as Said | null };
     void ran?.then((said) => (going.said = said));
     const rest = () =>
@@ -1452,17 +1488,21 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         if (going.said !== null || (ran === null && !program.updating())) break;
         // While its bots work, the update waits with its restart.
         const waits = answer?.ok === true && answer.turnsRunning === true;
-        update = { state: waits ? "waiting" : "running" };
+        update = { state: waits ? "waiting" : "running", ...goes };
         tell();
         await rest();
         if (closed) return;
       }
-      const said = going.said ?? {};
+      const said = going.said ?? program.ended(begun) ?? {};
       // Another run has the program: that one is followed, not this one that did nothing.
       if (said.refused === "busy" && program.updating()) return follow(null);
       await inLook(() => seen()).catch(() => {});
       const { engine: now } = status;
-      update = now.state === "too-old" ? updateWhy(said, now.version) : null;
+      // Back on a version too old for this app, there is only its update to offer.
+      update = null;
+      if (now.state === "held" && back) update = { ...updateWhy(said, now.version), ...goes };
+      if (now.state === "too-old" && !back && said.back !== true)
+        update = updateWhy(said, now.version);
       tell();
       await cameBack();
     })().catch(() => {});
@@ -1660,6 +1700,27 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         if (said?.ok !== true) return "failed";
         // The command that would move the old key by hand: the app runs none, and shows none.
         return "byHand" in said ? "old-key" : "done";
+      }),
+    back: (drawn, to) =>
+      pressed(async () => {
+        await refreshed();
+        if (!drawnNow(drawn) || updating() || has.kept !== to) return "changed";
+        if (status.engine.state !== "held" || !has.updates) return "not-offered";
+        follow(program.back(), true);
+        return "done";
+      }),
+    sharingOff: (drawn) =>
+      pressed(async () => {
+        await refreshed();
+        if (!drawnNow(drawn)) return "changed";
+        const { engine: now, offer } = status;
+        if (now.state !== "open" || offer !== null) return "not-offered";
+        const waitMs = options.askMs ?? ASK_MS.sharing;
+        const off = await ask(home, platform, waitMs, { request: "sharing-off" }).catch(() => null);
+        // With no answer in time it may still go off: the state then says so.
+        if (off?.ok !== true) return "failed";
+        await refreshed();
+        return "done";
       }),
   };
 

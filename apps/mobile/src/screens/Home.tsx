@@ -1016,7 +1016,13 @@ function HomeInner({
   };
   // No bots: loading, a failed read (never "No bots" then), or a gateway that has none.
   const makes = makesBots(state);
-  const note = listNote(state.bots.length, state.discovery, engineMachine(state.connection), makes);
+  // Named as the computer's heading names it: "Garden Mac 2" beside another Garden Mac.
+  const note = listNote(
+    state.bots.length,
+    state.discovery,
+    machine ?? engineMachine(state.connection),
+    makes,
+  );
   const newBot =
     !!onNewBot &&
     canOperate(state.connection) &&

@@ -654,6 +654,13 @@ export const STEP: Bound = flagged<Step>()({
   engineTitle: text(128),
   existed: FLAG,
   mayBeSaved: FLAG,
+  // The engine cuts them (`MAX_SERVICE_NAME_CHARS`, `MAX_SERVICE_ADDRESS_CHARS`): 128 characters
+  // and 240, whose JSON is at most 258 and 482.
+  service: object<NonNullable<Step["service"]>>()({
+    name: text(258),
+    tool: text(258),
+    address: text(482),
+  }),
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });
 const closedCard = object<ClosedCard>()({
@@ -1087,6 +1094,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
     kind: ENUM,
     product: ENUM,
     at: NUMBER,
+    goesOn: FLAG,
   }),
   "skill-left": object<Extract<EngineLine, { kind: "skill-left" }>>()({
     kind: ENUM,
@@ -1206,6 +1214,17 @@ const engineLine = union<EngineLine, "kind">("kind")({
       did: ENUM,
       teamId: BRIEF_ID,
       name: text(BOT_TEAM_NAME_MAX_CHARS * 2 + 2),
+    }),
+  }),
+  "bot-proposed": object<Extract<EngineLine, { kind: "bot-proposed" }>>()({
+    kind: ENUM,
+    botId: BRIEF_ID,
+    proposalId: BRIEF_ID,
+    name: LINE_NAME,
+    job: text(MAX_NEW_BOT_JOB_CHARS),
+    receipt: object<NonNullable<Extract<EngineLine, { kind: "bot-proposed" }>["receipt"]>>()({
+      botId: BRIEF_ID,
+      name: LINE_NAME,
     }),
   }),
   "runs-on-changed": object<Extract<EngineLine, { kind: "runs-on-changed" }>>()({
@@ -1701,6 +1720,7 @@ const connection = object<ConnectionState>()({
   tunnel: object<TunnelState>()({
     looking: FLAG,
     working: FLAG,
+    offPending: FLAG,
     available: FLAG,
     reason: ENUM,
     on: FLAG,
@@ -1734,7 +1754,13 @@ const connection = object<ConnectionState>()({
     sharing: FLAG,
     service: FLAG,
     launcher: FLAG,
-    update: object<BackgroundEngineUpdate>()({ state: ENUM, why: ENUM, missing: NUMBER }),
+    back: NAME,
+    update: object<BackgroundEngineUpdate>()({
+      back: FLAG,
+      state: ENUM,
+      why: ENUM,
+      missing: NUMBER,
+    }),
     offer: ENUM,
     lists: FLAG,
     app: ENUM,
@@ -1772,6 +1798,7 @@ const bot = flagged<Bot>()({
   rules: json(MAX_BOT_RULES_CHARS),
   // At most 64 names, as its rules.
   askFirst: json(MAX_BOT_RULES_CHARS),
+  asksWithout: text(MAX_MESSAGE_LINE_CHARS),
   canAsk: json(2_048),
   google: json(2_048),
   allowed: json(MAX_BOT_ALLOWED_CHARS),
@@ -1982,6 +2009,7 @@ const task = flagged<Task>()({
   }),
   routineRun: object<TaskRoutineRun>()({ id: ID, endedAt: NUMBER, failed: FLAG, brief: FLAG }),
   personAtMac: FLAG,
+  loadsTools: FLAG,
   usesMac: FLAG,
   mayUseMac: FLAG,
   cantChange: FLAG,

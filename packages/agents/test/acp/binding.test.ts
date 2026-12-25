@@ -12,12 +12,14 @@ import { UntriedVersionError } from "../../src/tried.ts";
 import {
   OPENCODE,
   OPENCODE_AGENTS,
+  OPENCODE_ASKING_AGENT,
   OPENCODE_BINDING_VARIABLE,
   OPENCODE_NO_FOLDER_SETUP,
   OPENCODE_PERMISSIONS,
   openCodeBinding,
   openCodeOverride,
 } from "../../src/acp/opencode.ts";
+import { spawnCodex } from "../../src/codex/transport.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   CONFIG,
@@ -72,6 +74,7 @@ describe("the program", () => {
     expect(binding).toEqual({
       model: "local/small",
       small_model: "local/small",
+      share: "disabled",
       enabled_providers: ["local"],
       provider: { local: { whitelist: ["small"] } },
       // Every agent of OpenCode's own, named here and not taken from the list the binding uses.
@@ -98,26 +101,45 @@ describe("the program", () => {
     expect(launched[0]!.env[OPENCODE_NO_FOLDER_SETUP]).toBe("1");
   });
 
-  it("asks as the bot's mode says, for itself and each of its agents, and takes no other mode", async () => {
-    const permissionOf = (launch: ProgramLaunch) => {
-      const binding = JSON.parse(launch.env[OPENCODE_BINDING_VARIABLE]!) as {
-        permission: unknown;
-        agent: Record<string, { permission: unknown }>;
-        mode: Record<string, { permission: unknown }>;
+  it.each(["ask", "full-access", undefined] as const)(
+    "#5080: shares no chat, whatever the person's own OpenCode does, in the mode %s",
+    async (permissionMode) => {
+      const env = { OPENCODE_AUTO_SHARE: "1", OPENCODE_DISABLE_SHARE: "0" };
+      const { launched } = await open({ env, ...(permissionMode && { permissionMode }) });
+      expect(launched[0]!.env.OPENCODE_DISABLE_SHARE).toBe("1");
+      const binding = JSON.parse(launched[0]!.env[OPENCODE_BINDING_VARIABLE]!) as object;
+      expect(binding).toMatchObject({ share: "disabled" });
+    },
+  );
+
+  it("#5080: shares no chat of a look at it, which has no model chosen", async () => {
+    const { launched } = await open({ model: null, env: { OPENCODE_DISABLE_SHARE: "0" } });
+    expect(launched[0]!.env.OPENCODE_DISABLE_SHARE).toBe("1");
+  });
+
+  it("asks as the bot's mode says, for the agent it runs as, and takes no other mode", async () => {
+    const bindingOf = (launch: ProgramLaunch) =>
+      JSON.parse(launch.env[OPENCODE_BINDING_VARIABLE]!) as {
+        permission?: Record<string, string>;
+        agent: Record<string, { permission?: Record<string, string> }>;
+        mode: Record<string, { permission?: Record<string, string> }>;
       };
-      for (const each of [...Object.values(binding.agent), ...Object.values(binding.mode)])
-        expect(each.permission).toEqual(binding.permission);
-      return binding.permission as Record<string, string>;
-    };
-    const ask = permissionOf((await open({ permissionMode: "ask" })).launched[0]!);
+    const asking = bindingOf((await open({ permissionMode: "ask" })).launched[0]!);
+    const ask = asking.agent[OPENCODE_ASKING_AGENT]!.permission!;
+    // What the person set for every agent, and for those their own chats run on, stays readable.
+    for (const each of [asking, asking.agent.build!, asking.agent.plan!, asking.mode.build!])
+      expect(each).not.toHaveProperty("permission");
     expect(ask).toEqual(OPENCODE_PERMISSIONS.ask);
     // Its rules are read in order and the last that matches decides: everything asks first,
     // then reading is let through.
     expect(Object.keys(ask)[0]).toBe("*");
     expect(ask["*"]).toBe("ask");
-    for (const tool of ["bash", "edit", "write", "webfetch", "task"]) expect(ask[tool]).toBe("ask");
-    for (const tool of ["read", "glob", "grep", "list"]) expect(ask[tool]).toBe("allow");
-    const full = permissionOf((await open({ permissionMode: "full-access" })).launched[0]!);
+    for (const tool of ["bash", "edit", "write", "webfetch"]) expect(ask[tool]).toBe("ask");
+    for (const tool of ["glob", "grep", "list"]) expect(ask[tool]).toBe("allow");
+    const free = bindingOf((await open({ permissionMode: "full-access" })).launched[0]!);
+    const full = free.permission!;
+    for (const each of [...Object.values(free.agent), ...Object.values(free.mode)])
+      expect(each.permission).toEqual(full);
     expect(Object.values(full).every((action) => action === "allow")).toBe(true);
     const refused = new ScriptedAcp();
     await expect(open({ permissionMode: "auto-edit" }, refused)).rejects.toThrow(
@@ -146,9 +168,10 @@ describe("the program", () => {
       engineAsks: { tools: ["message_bot", "make_bot", "computer"], own: () => true },
     } as const;
     const { launched } = await open(mode);
-    const { permission } = JSON.parse(launched[0]!.env[OPENCODE_BINDING_VARIABLE]!) as {
-      permission: Record<string, string>;
+    const { agent } = JSON.parse(launched[0]!.env[OPENCODE_BINDING_VARIABLE]!) as {
+      agent: Record<string, { permission: Record<string, string> }>;
     };
+    const { permission } = agent[OPENCODE_ASKING_AGENT]!;
     expect(permission).toEqual({
       ...OPENCODE_PERMISSIONS.ask,
       clawtrate_message_bot: "allow",
@@ -322,7 +345,9 @@ describe("the check at the prompt's write", () => {
         await session.startTurn({ turnId: "t2", text: "again", files: [] });
         await heard.ended("t2");
         const sent = acp.sentOf("session/prompt")[0]!.params as { prompt: { text: string }[] };
-        expect(sent.prompt[0]!.text).toBe("<bot-instructions>You are Pip.</bot-instructions>");
+        expect(sent.prompt[0]!.text).toBe(
+          "Message:\n<bot-instructions>You are Pip.</bot-instructions>",
+        );
       }
     },
   );
@@ -428,6 +453,7 @@ describe("the model and folder a process is started with", () => {
     const fake = fileURLToPath(new URL("./fake-acp.mjs", import.meta.url));
     const first = realpathSync(tempDir("acp-capture-"));
     const second = realpathSync(tempDir("acp-capture-"));
+    const ends: Promise<unknown>[] = [];
     const adapter = new AcpAdapter({
       // The version read before the start is Node's own here.
       agent: {
@@ -438,6 +464,11 @@ describe("the model and folder a process is started with", () => {
       version: "1",
       programPath: process.execPath,
       host: NO_FILES,
+      start: (launch) => {
+        const started = spawnCodex(launch);
+        ends.push(new Promise((resolve) => started.transport.onExit(resolve)));
+        return started;
+      },
     });
     const given: OpenSessionInput = { cwd: first, env: {}, instructions: "", model: "fake/one" };
     const opening = adapter.openSession(given);
@@ -466,6 +497,8 @@ describe("the model and folder a process is started with", () => {
       expect(await ended("other", "fake/two")).toBe("model_refused");
     } finally {
       await session.close();
+      // What was made for its start goes once it has ended.
+      await Promise.all(ends);
     }
   });
 });

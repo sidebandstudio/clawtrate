@@ -319,6 +319,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/remote-bridge.ts:createRemoteBridge>reopenRefusals":
     "renderer; one per listener for refused reopens, removed by its unsubscribe",
   // Hosts.
+  "apps/desktop/src/main/index.ts:<anonymous>>agreed":
+    "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",
   "apps/desktop/src/main/index.ts:startInterface>sessions":
     "one bridge session per open window, removed when it closes",
   "apps/desktop/src/main/index.ts:startInterface>handedSaves":
@@ -369,6 +371,8 @@ const ALLOWED: Record<string, string> = {
     "static, the arguments of one engine command, never added to",
   "apps/desktop/src/host/engine-program.ts:ENGINE_LINES.update":
     "static, the arguments of one engine command, never added to",
+  "apps/desktop/src/host/engine-program.ts:ENGINE_LINES.back":
+    "static, the arguments of one engine command, never added to",
   "apps/desktop/src/host/engine-program.ts:SHELL_NAMES":
     "static, the four names read from a login shell",
   "apps/desktop/src/host/engine-runtime.ts:HOST_ONLY":
@@ -381,7 +385,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/machines.ts:withMachines>machines":
     "one per machine the person added and kept; a removal or Forget takes its entry out",
   "apps/desktop/src/host/machines.ts:withMachines>places":
-    "not capped yet (#3990): the reading place of each task a window kept one for on the computer in use, cleared when another comes into use",
+    "one per task a window kept a place for on the computer in use; a task gone from its engine's own list and shown in no window takes its entry out, and all go when another computer comes into use",
   "apps/desktop/src/host/machines.ts:withMachines>pairedMachines":
     "rebuilt from `machines` as the list comes and at each refresh, one id per kept machine",
   "apps/desktop/src/host/machines.ts:withMachines>sidebars":
@@ -440,6 +444,8 @@ const ALLOWED: Record<string, string> = {
     "one write's pending views, one per pairing, dropped once written",
   "apps/desktop/src/host/this-mac.ts:UPDATES_OVER":
     "static, the five engine states an update shows over",
+  "apps/desktop/src/host/this-mac.ts:NOT_LATER":
+    "static, the two reasons that end once some time has passed",
   "apps/desktop/src/host/this-mac.ts:CONNECTS": "static, the seven offers Connect is pressed on",
   "apps/desktop/src/host/this-mac.ts:openThisMac>replaced":
     "one per session of this Mac's engine that a new one replaced in the list this launch",

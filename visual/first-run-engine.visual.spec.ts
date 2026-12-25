@@ -324,15 +324,29 @@ test.describe("The engine's first run at 1440", () => {
     await picture(page, "next-step", "1440");
   });
 
-  test("a sign-in that didn't finish says so, with Sign in and Check again", async ({ page }) => {
-    await firstRun(page, [row("claude", "not-signed-in"), row("codex", "not-found")]);
-    await answers(page, { signInAgent: { result: "failed", reason: "could-not-start" } });
-    await agentRow(page, "claude").getByRole("button", { name: "Sign in" }).click();
-    const claude = agentRow(page, "claude");
-    await expect(claude).toContainText("Sign-in didn't finish.");
-    await expect(claude.getByRole("button", { name: "Check again" })).toBeVisible();
-    await picture(page, "sign-in-unfinished", "1440");
-  });
+  for (const [agent, account, name] of [
+    ["claude", "Claude account", "Claude Code"],
+    ["codex", "ChatGPT account", "Codex"],
+  ] as const)
+    test(`a sign-in to ${name} that didn't finish says what Sign in opens, with the program itself under Other ways`, async ({
+      page,
+    }) => {
+      const other = agent === "claude" ? "codex" : "claude";
+      await firstRun(page, [row(agent, "not-signed-in"), row(other, "not-found")]);
+      await answers(page, { signInAgent: { result: "failed", reason: "could-not-start" } });
+      const shown = agentRow(page, agent);
+      await shown.getByRole("button", { name: "Sign in" }).click();
+      await expect(shown).toContainText("Sign-in didn't finish.");
+      await expect(shown).toContainText(
+        `Try again. Your browser opens a page where you sign in with your ${account}.`,
+      );
+      await expect(shown.getByRole("button")).toHaveText(["Sign in", "Check again"]);
+      const inside = shown.getByText(`Sign in inside ${name} itself, then press Check again.`);
+      await expect(inside).toBeHidden();
+      if (agent === "claude") await picture(page, "sign-in-unfinished", "1440");
+      await shown.getByText("Other ways").click();
+      await expect(inside).toBeVisible();
+    });
 
   test("taking longer than usual: Check again only", async ({ page }) => {
     await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);

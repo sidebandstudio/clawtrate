@@ -315,10 +315,8 @@ test("F-003 F-104: a fresh process reopens the kept chat where it was read, held
     const reopened = (await place(page, item))!;
     expect(reopened.inView).toBe(true);
     expect(Math.abs(reopened.offset - read.offset)).toBeLessThanOrEqual(2);
-    // While the machine is held, the rail's foot says the strip's wait.
-    await expect(
-      page.getByRole("button", { name: /^studio, (still )?connecting to studio\./ }),
-    ).toBeVisible();
+    // While the machine is held, the rail's foot says that it connects.
+    await expect(page.getByRole("button", { name: /^studio, connecting\./ })).toBeVisible();
     await field.pressSequentially(DRAFT);
     await expect(page.getByTestId("send")).toBeDisabled();
 

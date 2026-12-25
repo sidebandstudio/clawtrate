@@ -23,6 +23,7 @@ import {
   MAX_FULL_READS,
   openChatWith,
   type ActionCall,
+  callSteps,
   type ConnectionState,
   type GatewayStamp,
   type MemoryEntry,
@@ -47,6 +48,7 @@ import {
 import { rawContentOf, type RawEnv } from "../../../../packages/ui/src/actions/raw-content.ts";
 import { asRunning } from "../../../../packages/ui/src/live.ts";
 import {
+  actionKey,
   readView,
   useView,
   viewKeys,
@@ -103,8 +105,11 @@ export type ActionCards = Omit<RawEnv, "rawState"> & {
   taskKey: string;
   thoughtScope: string;
   ctx: ReadingContext;
-  /** A step's raw payload as one open Raw panel (`panel`) shows it, read whole when needed. */
-  rawState: (stepId: string, panel: RawPanel) => StepRawState;
+  /**
+   * A step's raw payload, of its run when named, as one open Raw panel (`panel`) shows it, read
+   * whole when needed.
+   */
+  rawState: (stepId: string, panel: RawPanel, runId?: string) => StepRawState;
   /**
    * The same object while what a card reads here apart from its calls' steps is the same: the
    * task's session, the gateway the chat was opened on, Raw's whole reads, whether the
@@ -114,7 +119,7 @@ export type ActionCards = Omit<RawEnv, "rawState"> & {
    */
   drawn: object;
   /** Ask for a step's whole read for an open Raw panel, as its step and gateway are now. */
-  ask: (stepId: string, panel: RawPanel) => void;
+  ask: (stepId: string, panel: RawPanel, runId?: string) => void;
   /** The panel no longer shows Raw: a read waiting its turn for it alone goes unasked. */
   release: (panel: RawPanel) => void;
   /** On the engine, the task's bot and the gateway the chat was opened on: a memory is forgotten there. */
@@ -183,21 +188,25 @@ export function useActionCards(
   const [pending, setPending] = useState<ReadonlySet<string>>(NO_KEYS);
   // Elsewhere, nothing of this chat's gateway is shown, asked or taken.
   const here = !elsewhere(opened, gatewayStamp(connection));
-  // The engine's step for each call, by the gateway's tool call id, and what its read is kept under.
+  // The engine's step for each call, by its run and call, and each step by its id, with what its
+  // read is kept under: another run can reuse a step's id, so a named run's comes first.
   const runs = transcript?.runs;
-  const { index, callSteps, keys } = useMemo(() => {
-    const index = new Map<string, { step: Step; runId: string; key: string }>();
-    const callSteps = new Map<string, string>();
+  const aliases = transcript?.queueAliases;
+  const { index, steps, keys } = useMemo(() => {
+    const index = new Map<string, Array<{ step: Step; runId: string; key: string }>>();
     const keys = new Set<string>();
     for (const run of runs ?? [])
       for (const step of run.steps) {
-        if (step.kind === "tool" && step.toolCallId) callSteps.set(step.toolCallId, step.id);
         const key = readKey(taskKey, opened, run, step);
-        index.set(step.id, { step, runId: run.id, key });
+        index.set(step.id, [...(index.get(step.id) ?? []), { step, runId: run.id, key }]);
         if (here) keys.add(key);
       }
-    return { index, callSteps, keys };
-  }, [runs, taskKey, opened, here]);
+    return { index, steps: callSteps({ runs: runs ?? [], queueAliases: aliases ?? {} }), keys };
+  }, [runs, aliases, taskKey, opened, here]);
+  const stepAt = (stepId: string, runId: string | undefined) => {
+    const all = index.get(stepId);
+    return runId === undefined ? all?.at(-1) : all?.find((each) => each.runId === runId);
+  };
   const current = useRef<ReadonlySet<string>>(keys);
   useEffect(() => {
     current.current = keys;
@@ -206,8 +215,8 @@ export function useActionCards(
   const wanting = useRef(new Map<string, Set<RawPanel>>());
   // The read awaited for each key.
   const awaited = useRef(new Map<string, Asked>());
-  // Raw asked for before the task was open, by step: asked once it is.
-  const early = useRef(new Map<string, RawPanel>());
+  // Raw asked for before the task was open, by step and its run: asked once it is.
+  const early = useRef(new Map<string, [RawPanel, string, string | undefined]>());
   // Reads on their way, and those waiting for one of them to settle.
   const flight = useRef({ count: 0, waiting: [] as Array<() => void> });
   const next = () => flight.current.waiting.shift()?.();
@@ -227,7 +236,7 @@ export function useActionCards(
       next.delete(key);
       return next;
     });
-  const read = (step: Step, key: string): Asked => {
+  const read = (step: Step, key: string, runId: string): Asked => {
     // Asked once while its answer hasn't come.
     const asked = awaited.current.get(key);
     if (asked) return asked;
@@ -263,7 +272,7 @@ export function useActionCards(
         return next();
       }
       flight.current.count += 1;
-      void send({ type: "readStepRaw", key: taskKey, stepId: step.id })
+      void send({ type: "readStepRaw", key: taskKey, stepId: step.id, runId })
         .then(
           (answer) => answered(readOf(answer, step.correction)),
           (error: unknown) => {
@@ -290,20 +299,19 @@ export function useActionCards(
     transcript && ctx
       ? {
           drawn,
-          ask: (stepId, panel) => {
-            const found = index.get(stepId);
+          ask: (stepId, panel, runId) => {
+            const found = stepAt(stepId, runId);
             if (!here || !found || found.step.raw) return;
             const waiting = wanting.current.get(found.key) ?? new Set<RawPanel>();
             wanting.current.set(found.key, waiting.add(panel));
-            if (taskOpen) panel.asked = read(found.step, found.key);
-            else early.current.set(stepId, panel);
+            if (taskOpen) panel.asked = read(found.step, found.key, found.runId);
+            else early.current.set(JSON.stringify([stepId, runId ?? null]), [panel, stepId, runId]);
           },
           release: (panel) => {
             for (const [key, waiting] of wanting.current)
               if (waiting.delete(panel) && waiting.size === 0) wanting.current.delete(key);
             // Closed before the task was open, it isn't asked for once it is.
-            for (const [stepId, each] of early.current)
-              if (each === panel) early.current.delete(stepId);
+            for (const [at, [each]] of early.current) if (each === panel) early.current.delete(at);
           },
           taskKey,
           forgetIn: engine && botId ? { botId, stamp: opened } : null,
@@ -311,12 +319,11 @@ export function useActionCards(
           thoughtScope: JSON.stringify([opened.gatewayId, opened.target, taskKey]),
           sessionKey: transcript.sessionKey,
           ctx,
-          stepOf: (callId) => {
-            const stepId = callSteps.get(callId);
-            const found = stepId === undefined ? undefined : index.get(stepId);
-            return found && { step: redactStep(found.step, redact), runId: found.runId };
+          stepOf: (call) => {
+            const found = steps.of(call);
+            return found && { step: redactStep(found.step, redact), runId: found.run.id };
           },
-          rawState: (stepId, panel) => {
+          rawState: (stepId, panel, runId) => {
             if (!here)
               return {
                 state: "pending",
@@ -326,7 +333,7 @@ export function useActionCards(
                 },
                 load: () => {},
               };
-            const found = index.get(stepId);
+            const found = stepAt(stepId, runId);
             const known =
               found && (reads.get(found.key) ?? (pending.has(found.key) ? LOADING : undefined));
             // A "not yet" from while the step ran says nothing of its result once it has ended.
@@ -336,7 +343,7 @@ export function useActionCards(
               !isOpenStep(found!.step);
             const kept = stale ? undefined : known;
             // Asked when pressed or shown, of the step and gateway the chat has then.
-            const ask = () => cards?.ask(stepId, panel);
+            const ask = () => cards?.ask(stepId, panel, runId);
             const state = stepRawState(
               found?.step,
               found && kept ? new Map([[found.step.id, kept]]) : NO_READS,
@@ -365,7 +372,7 @@ export function useActionCards(
     if (!taskOpen) return;
     const asked = [...early.current];
     early.current.clear();
-    for (const [stepId, panel] of asked) cards?.ask(stepId, panel);
+    for (const [, [panel, stepId, runId]] of asked) cards?.ask(stepId, panel, runId);
   }, [taskOpen, cards]);
   return cards;
 }
@@ -521,7 +528,7 @@ export function ActionCard({
   const { c } = useTheme();
   const { taskKey, ctx } = cards;
   const calls = row.calls;
-  const first = calls[0]!.id;
+  const first = actionKey(calls[0]!);
   const single = calls.length === 1;
   const read = (key: string) => readView(taskKey, key);
   const [cardOpen, setCardOpen] = useView<boolean>(taskKey, viewKeys.call(first), false);
@@ -538,7 +545,7 @@ export function ActionCard({
   // Which fold each member is in, once drawn, and how the fold opened, inherited or chosen: the
   // part after a split opens as this one was. The ids as JSON, whatever characters they hold. A
   // card on its own is in no fold: a fold it starts later opens as the card was left.
-  const members = JSON.stringify(calls.map((call) => call.id));
+  const members = JSON.stringify(calls.map(actionKey));
   useEffect(() => {
     if (single) {
       if (typeof readView(taskKey, viewKeys.member(first)) === "string")
@@ -556,13 +563,13 @@ export function ActionCard({
     (single ? setCardOpen : setFoldOpen)(!open);
   };
 
-  const [forgot] = useView<boolean>(taskKey, forgotKey(first), false);
+  const [forgot] = useView<boolean>(taskKey, forgotKey(calls[0]!), false);
   // A call that ended at once still reads as running for a moment; a fold's line says what is so.
-  const quick = single && cards.quick?.has(first) === true;
+  const quick = single && cards.quick?.has(calls[0]!.id) === true;
   const line = cardLine(quick ? [asRunning(calls[0]!)] : calls, ctx, single && forgot);
   const result = single
     ? resultToCopy(
-        readableShown(calls[0]!, ctx, cutByGateway(calls[0]!, cards.stepOf(first)?.step)),
+        readableShown(calls[0]!, ctx, cutByGateway(calls[0]!, cards.stepOf(calls[0]!)?.step)),
       )
     : null;
   const copyChoices = single
@@ -701,8 +708,8 @@ function FoldRow({
   onDisclosureChange: (open: boolean) => void;
 }) {
   const { c } = useTheme();
-  const [open, setOpen] = useView<boolean>(cards.taskKey, viewKeys.call(call.id), false);
-  const [forgot] = useView<boolean>(cards.taskKey, forgotKey(call.id), false);
+  const [open, setOpen] = useView<boolean>(cards.taskKey, viewKeys.call(actionKey(call)), false);
+  const [forgot] = useView<boolean>(cards.taskKey, forgotKey(call), false);
   const line = callLine(cards.quick?.has(call.id) ? asRunning(call) : call, cards.ctx, forgot);
   const choices = commandChoice(line);
   const heldAt = useRef<number | null>(null);
@@ -766,7 +773,7 @@ function ForgetMemory({
   stamp: GatewayStamp;
 }) {
   const { send, redactExcerpt } = useRuntime();
-  const [forgot, setForgot] = useView<boolean>(taskKey, forgotKey(call.id), false);
+  const [forgot, setForgot] = useView<boolean>(taskKey, forgotKey(call), false);
   const [item, setItem] = useState<MemoryEntry | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -823,7 +830,7 @@ function ForgotUndo({ call, cards }: { call: ActionCall; cards: ActionCards }) {
   const { send, client } = useRuntime();
   // Read, not followed: a chat opens many cards, and a store holds few listeners.
   const state = client.store.get();
-  const held = cards.stepOf(call.id);
+  const held = cards.stepOf(call);
   const item = forgottenItem(held?.step, held?.runId, cards.taskKey, state);
   const [said, setSaid] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -871,12 +878,16 @@ function ActionDetail({
   const { c } = useTheme();
   const { redact } = useRuntime();
   const on = useMachine();
-  const [view, setView] = useView<string>(cards.taskKey, viewKeys.view(call.id), "readable");
+  const [view, setView] = useView<string>(
+    cards.taskKey,
+    viewKeys.view(actionKey(call)),
+    "readable",
+  );
   // This panel, while it stays open: what it asked for by itself is asked once.
   const [panel] = useState<RawPanel>(() => ({ asked: null }));
   const raw = rawContentOf(call, {
     ...cards,
-    rawState: (stepId) => cards.rawState(stepId, panel),
+    rawState: (stepId, runId) => cards.rawState(stepId, panel, runId),
   });
   // While Raw shows and nothing is kept for it, it is asked for: never left loading.
   const loading = view === "raw" && raw.content.state === "loading";
@@ -946,14 +957,14 @@ function ActionDetail({
       {view === "raw" ? (
         <RawPanel
           taskKey={cards.taskKey}
-          viewKey={viewKeys.call(call.id)}
+          viewKey={viewKeys.call(actionKey(call))}
           raw={rawShown(raw.content, redact, on)}
         />
       ) : (
         <ReadablePanel
           taskKey={cards.taskKey}
-          viewKey={viewKeys.call(call.id)}
-          view={readableShown(call, cards.ctx, cutByGateway(call, cards.stepOf(call.id)?.step))}
+          viewKey={viewKeys.call(actionKey(call))}
+          view={readableShown(call, cards.ctx, cutByGateway(call, cards.stepOf(call)?.step))}
         />
       )}
     </View>

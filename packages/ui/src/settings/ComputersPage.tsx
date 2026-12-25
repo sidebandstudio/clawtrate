@@ -29,6 +29,7 @@ import {
 } from "../setup/MachinesSection.tsx";
 import { WorkRow } from "../setup/WorkMachines.tsx";
 import { botListStamp } from "../stamp.ts";
+import { computersWords } from "./computers-words.ts";
 import {
   PageAction,
   SettingsCard,
@@ -37,19 +38,6 @@ import {
   SettingsPage,
 } from "./parts.tsx";
 import "./computers.css";
-
-export const computersWords = {
-  live: "Where your bots live",
-  pairedWith: (name: string) => `Paired with ${name}`,
-  noBots: "No bots yet",
-  more: (count: number) => `and ${count} more`,
-  paired: "Paired",
-  add: "Add computer",
-  // A row's line before its bots: this computer where the bots live, and one reached over SSH.
-  thisDevice: "This device",
-  ssh: "SSH",
-  foot: "Open a computer to check its connection or switch to it.",
-};
 
 /**
  * The bots a computer's row names: the ones shown now for the computer in use once its engine has

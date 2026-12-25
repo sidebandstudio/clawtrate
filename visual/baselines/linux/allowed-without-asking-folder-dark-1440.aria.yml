@@ -24,8 +24,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Allowed without asking":
   - heading "Allowed without asking" [level=3]
@@ -42,6 +40,7 @@
       - text: Change notes.md /bots/otto/notes.md Oct 12, 2025
       - 'button "Remove from Otto: Change notes.md: /bots/otto/notes.md"': Remove
   - paragraph: Kept by Claude Code in Otto's folder, from an older Clawtrate or written there by hand.
+  - paragraph: These no longer count while Otto asks before changes.
   - list "Kept by Claude Code in Otto's folder, from an older Clawtrate or written there by hand.":
     - listitem:
       - text: Run a command npm test

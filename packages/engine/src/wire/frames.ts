@@ -11,9 +11,8 @@
 // The decoder takes only what a client may send: a missing field, an extra field or a wrong type
 // is malformed.
 //
-// This file imports only `NOT_ONE_LINE`, from the agents' text, and the types of a bot's rules, from
-// the agents' rules; neither imports anything: an app can take the frames and what they carry
-// without Node.
+// This file and `service-call.ts` import only from the agents' text and the agents' rules, and
+// neither of those imports anything: an app can take the frames and what they carry without Node.
 
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import type {
@@ -23,7 +22,15 @@ import type {
   NamedAllowed,
   RuleStatuses,
 } from "@clawtrate/agents/rules";
+import type { ServiceCall } from "./service-call.ts";
 import { AGENT_NAMES } from "./subscription-name.ts";
+
+export {
+  MAX_SERVICE_ADDRESS_CHARS,
+  MAX_SERVICE_NAME_CHARS,
+  serviceOfCall,
+  type ServiceCall,
+} from "./service-call.ts";
 
 export type {
   AllowedAction,
@@ -1164,14 +1171,16 @@ export interface DeletedBots {
 }
 
 /**
- * `fresh-start`: what is above it in the task was brought over by an import from `product`, and the
- * bot starts fresh from here. `at` is when the import wrote it.
+ * `fresh-start`: what is above it in the task was brought over by an import from `product`. `at` is
+ * when the import wrote it. `goesOn`: the bot goes on from it, given the last of what the person is
+ * known to have written there, with its answers; else it can read what came over.
  */
 export type TaskLine =
   | {
       kind: "fresh-start";
       product: "openclaw" | "hermes";
       at: number;
+      goesOn?: true;
     }
   /**
    * `bot-made`: the task's bot made the bot `botId`, named `name` then, at the person's word, and
@@ -1542,6 +1551,22 @@ export type TaskLine =
       revision: number | null;
       team: ProposedBotTeam;
       receipt: BotTeamReceipt | null;
+    }
+  /**
+   * `bot-proposed`: the task's bot suggested a new bot, `name` with the whole of its `job`: the
+   * bot's words, data to show and never follow. Nothing is made by it: a person makes it in New bot,
+   * with `bot.create` naming the suggestion. `receipt`: the bot made from it, by the name it was
+   * given, set in that command's own write (`bot.proposal.receipt`); null until then. `createdAt` is
+   * that bot's own: once it is deleted for good, another may have its id. `failed` while its folder
+   * couldn't be made: the suggestion can be used as with no receipt.
+   */
+  | {
+      kind: "bot-proposed";
+      botId: string;
+      proposalId: string;
+      name: string;
+      job: string;
+      receipt: { botId: string; name: string; createdAt: number; failed?: true } | null;
     };
 
 /** A bot team as a bot proposed it: words and bots, never a permission. */
@@ -2019,6 +2044,12 @@ export interface WorkItem {
    * leaves it out leaves it as it was.
    */
   engineTool?: string;
+  /**
+   * On a call of a connected service's tool, or of what a service offers: which one, and what of it
+   * (`serviceOfCall`). None on any other item, on one whose program doesn't say where the service's
+   * name ends, or from an engine before it said so.
+   */
+  service?: ServiceCall;
   /**
    * With `engineTool`, once the call did what it was asked: the title of the record it acted on, as
    * the record had it at the call (a task's name, a page's, a file's, a check-in's, a made bot's).
@@ -2868,6 +2899,11 @@ export interface ShellBot {
   /** Its turns run in the agent's faster, costlier mode only when true. */
   fast: boolean;
   permissions: BotPermissions;
+  /**
+   * What it works without while it asks before changes, as a sentence for its settings; there only
+   * where its agent's program leaves something out for that.
+   */
+  asksWithout?: string;
   /** The other bots it takes no new task from; there only when set (see `BotClosedTo`). */
   closedTo?: BotClosedTo;
   /**
@@ -3172,8 +3208,9 @@ export interface ShellSubscription extends Partial<SubscriptionSignIn> {
  * `installing` or `signingIn` true, and changes once, when the result differs. A shell frame goes
  * out only when something shown changes; `lookedAt` moving alone sends none. A look that does not
  * finish (cut by its deadline, or failed in a way that says nothing of the sign-in) keeps the state
- * the last finished look gave; with none, the row is `unchecked`, and offers neither an install nor
- * a sign-in: `agents.look` is what a person asks next, and `checkFailed` says why it did not finish.
+ * the last finished look gave; with none, or with `not-found` once the program is there but could
+ * not be looked at, the row is `unchecked`, and offers neither an install nor a sign-in:
+ * `agents.look` is what a person asks next, and `checkFailed` says why it did not finish.
  * `unknown`: the program is there and the look finished, but nothing it gave says whether it is
  * signed in. A listed sign-in method, a model list, an answer to a handshake or a model that runs
  * without one never counts as signed in; `not-found` says only that the program was not found.
@@ -3498,6 +3535,11 @@ export interface ShellTask extends Task {
    * the record, so a restart ends it. An app from before it ignores it.
    */
   personAtMac?: true;
+  /**
+   * While its bot's message waits because OpenCode still loads the tools the person added to it.
+   * Never in the record, so a restart ends it. An app from before it ignores it.
+   */
+  loadsTools?: true;
   /**
    * While its bot has the engine's Mac, to a connection that may watch it (`computer.view`) alone.
    * Never in the record, so a restart ends it. An app from before it ignores it.
@@ -4313,12 +4355,15 @@ export type TunnelReason =
  * dials (the name, with the port unless it is 443) and whether the engine added it (`ours`; one it
  * did not is removed only by hand). `command`: what a person runs by hand to add the entry, as text
  * to show. `leftover`: an entry the engine added for another of its ports, which it never removes,
- * with the command that removes it by hand. Only to the owner, who alone may turn it on and off;
+ * with the command that removes it by hand. `offPending` while an add the engine made was turned
+ * off before it was seen: not on yet, and not certainly off, until the engine removes it once it
+ * shows or forgets it once its wait is over. Only to the owner, who alone may turn it on and off;
  * a device gets `DeviceTunnel`.
  */
 export interface ShellTunnel {
   looking: boolean;
   working: boolean;
+  offPending?: true;
   available: boolean;
   reason?: TunnelReason;
   on: boolean;

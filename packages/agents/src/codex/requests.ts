@@ -228,7 +228,7 @@ function permissionLines(profile: RequestPermissionProfile): string[] {
 }
 
 /** Codex's mark on an elicitation that asks to approve a call of a tool server's tool. */
-const TOOL_CALL_APPROVAL = "mcp_tool_call";
+export const TOOL_CALL_APPROVAL = "mcp_tool_call";
 
 /**
  * The engine's tool and its input, when a request asks to approve a call of one: Codex's approval

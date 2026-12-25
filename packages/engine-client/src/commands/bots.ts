@@ -242,6 +242,7 @@ export const BOT_COMMANDS = {
       effort: command.effort,
       picture: pictureOf(command.avatar),
       ...(command.permissions === undefined ? {} : { permissions: command.permissions }),
+      ...(command.proposal === undefined ? {} : { proposal: command.proposal }),
     };
     // Under the Create's own id (#3734), the engine answers a second try with the first one's
     // receipt: the bot it made, or its refusal.

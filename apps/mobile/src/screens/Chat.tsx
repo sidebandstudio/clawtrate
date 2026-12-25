@@ -127,6 +127,7 @@ import {
 import { Outgoing } from "../components/Outgoing.tsx";
 import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { EngineLine } from "../components/EngineLine.tsx";
+import { BotProposal, type SetUpBot } from "../components/BotProposal.tsx";
 import { BriefProposal } from "../components/BriefProposal.tsx";
 import { BotLine } from "../components/BotLine.tsx";
 import { SystemLine } from "../components/SystemLine.tsx";
@@ -318,7 +319,8 @@ function redactRow(
       details: row.details && excerpt(row.details),
     };
   // Undo sends the line's own names: `BotLine` scrubs only what it shows.
-  if (row.kind === "bot-line" || row.kind === "brief-proposal") return row;
+  if (row.kind === "bot-line" || row.kind === "brief-proposal" || row.kind === "bot-proposal")
+    return row;
   // Undo sends the item's own words: `MemoryReceipt` scrubs only what it shows.
   if (row.kind === "memory-receipt") return row;
   // The model is the gateway's text, and the record shows it.
@@ -559,6 +561,7 @@ function RowView({
   ending,
   messaged,
   mainChat,
+  setUpBot,
   first = false,
 }: {
   row: ShownRow;
@@ -592,6 +595,8 @@ function RowView({
   };
   /** A `make_bot` call that failed outside its bot's main chat: that bot, and opening the chat. */
   mainChat?: { name: string; open: () => void } | null;
+  /** "Set it up" on a bot's suggestion of a new bot. */
+  setUpBot?: SetUpBot | undefined;
   /** The row starts the transcript. */
   first?: boolean;
 }) {
@@ -866,6 +871,8 @@ function RowView({
       return <EngineLine words={row} />;
     case "brief-proposal":
       return <BriefProposal key={row.line.proposalId} row={row} taskKey={taskKey} />;
+    case "bot-proposal":
+      return <BotProposal row={row} setUp={setUpBot} />;
     case "bot-line":
       return <BotLine line={row.line} maker={row.maker} makerId={row.makerId} />;
     case "event":
@@ -1002,6 +1009,7 @@ export function Chat({
   onRules,
   onNewChat,
   onOwnMark,
+  onSetUpBot,
   arrive = null,
   covered = false,
   syncPhase: phase = "none",
@@ -1039,6 +1047,8 @@ export function Chat({
   onNewChat?: (() => void) | undefined;
   /** Opens this device's row in Settings, where it can be marked as the owner's. */
   onOwnMark?: (() => void) | undefined;
+  /** Opens New bot filled in from a bot's suggestion. */
+  onSetUpBot?: SetUpBot | undefined;
   sidebar?: Sidebar | undefined;
   duo?: boolean;
   /** Opened from a Messaged card: the run its message started, whose card comes into view open. */
@@ -1286,7 +1296,9 @@ export function Chat({
   const viewOf = (row: ConversationRow): MessagedView | null => {
     if (!transcript) return null;
     if (row.kind === "messaged") {
-      const card = selected?.botMessages.find((each) => each.toolCallId === row.callId);
+      const card = selected?.botMessages.find(
+        (each) => each.toolCallId === row.callId && each.runId === row.runId,
+      );
       const run = card && transcript.runs.find((each) => each.id === card.runId);
       const step = card && run?.steps.find((each) => each.id === card.stepId);
       return card ? messagedView(card, step, run, messagedEnv) : null;
@@ -1571,6 +1583,10 @@ export function Chat({
       : lateCard
         ? rowKey(lateCard)
         : null;
+  // The card the latest run ended in, under only its run line, has choices too. At the largest
+  // text size it is taller than the chat, so a reader inside it is always beside one of them.
+  const lastRow = rows.findLast((row) => row.kind !== "run-line");
+  const choicesCard = shownCard ?? (lastRow?.kind === "turn-error" ? rowKey(lastRow) : null);
   // The reader's drags: one after the move to the card was queued cancels it.
   const drags = useRef(0);
   // While the reader's finger or its momentum moves the list.
@@ -2025,10 +2041,10 @@ export function Chat({
     setLineOnScreen(
       line !== undefined && rowsOnScreen([{ key: "running", ...line }], top, span).length > 0,
     );
-    const cardBox = shownCard !== null ? boxOf(shownCard) : undefined;
+    const cardBox = choicesCard !== null ? boxOf(choicesCard) : undefined;
     setCardOnScreen(
       cardBox !== undefined &&
-        rowsOnScreen([{ key: shownCard!, ...cardBox }], top, span).length > 0,
+        rowsOnScreen([{ key: choicesCard!, ...cardBox }], top, span).length > 0,
     );
     if (botFiles.size > 0 || visibleBotFiles.size > 0) {
       const botFileBoxes: RowBox[] = [];
@@ -2062,7 +2078,7 @@ export function Chat({
 
   useEffect(() => {
     if (!obscured) look();
-  }, [obscured, keyboardInset, shownCard]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [obscured, keyboardInset, choicesCard]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const keepRow = useRef((_key: string, _held: boolean) => {});
   keepRow.current = (key, held) => {
@@ -2295,7 +2311,7 @@ export function Chat({
     const view = made && messaged.view.same(key, made);
     const mainChat =
       row.kind === "action" && row.calls.length === 1
-        ? makeBotMainChat(cards?.stepOf(row.calls[0]!.id)?.step, task.key, state)
+        ? makeBotMainChat(cards?.stepOf(row.calls[0]!)?.step, task.key, state)
         : null;
     // 16 points when the sender changes or a card comes or ends, 4 within one sender.
     const changes =
@@ -2429,6 +2445,7 @@ export function Chat({
               reduce,
               row.kind === "turn-error" || row.kind === "run-line" ? ending : null,
               row.kind === "outgoing" ? shelf.notes : null,
+              row.kind === "bot-proposal" && may.writes,
               view,
               mainChat?.bot.name,
               mainChat?.key,
@@ -2458,6 +2475,7 @@ export function Chat({
                     open: () => onOpen({ botId: mainChat.bot.id, key: mainChat.key, runId: null }),
                   }
                 }
+                setUpBot={may.writes ? onSetUpBot : undefined}
                 first={index === 0}
               />
             ),

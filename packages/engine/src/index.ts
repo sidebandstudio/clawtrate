@@ -117,6 +117,7 @@ export {
 export {
   createTurnRunner,
   FAILURE_TEXT_MAX_CHARS,
+  begunAnewLine,
   carriedOnLine,
   FRESH_CONVERSATION_LINE,
   MODEL_REFUSED_LINE,
@@ -239,6 +240,7 @@ export {
   installLine,
   signInCommand,
   signInNeededLine,
+  signInWithoutPluginsLine,
   withInstallerFolders,
 } from "./agents/installers.ts";
 export { INSTALLER_FETCH_MS, INSTALLER_MAX_BYTES, type InstallerGet } from "./agents/install.ts";
@@ -256,6 +258,7 @@ export {
   TUNNEL_FOLLOW_LOOK_MS,
   TUNNEL_HOST_FRESH_MS,
   TUNNEL_LOOK_AGAIN_MS,
+  TUNNEL_OFF_LOOK_MS,
   TUNNEL_PORTS,
   TUNNEL_RECORD,
   type TunnelOffAnswer,

@@ -15,6 +15,7 @@ import {
 import { clockTime, fullDate } from "../format.ts";
 import {
   ENGINE_AGENT_NAMES,
+  NOT_SET_UP,
   PLAN_SERVICES,
   PROVIDER_ROW_WORDS as R,
   stateWord,
@@ -444,13 +445,14 @@ export function usedUpLine(account: GatewayAccount, now: number): string | null 
 
 /**
  * What a subscription's row says under its name, whether in amber, and its sign-in as the row's
- * hook gives it. An agent's own row reads its agent's state, as ever. An added one reads only its
- * own evidence, looks of its own folder, never its agent's. From an engine that doesn't say, it
- * makes no sign-in claim, and only a program found missing from the computer is said. A moved or
- * changed folder is said first; then an added one never signed in, in grey until a bot is on it;
- * then its confirmed sign-out, unreachable sign-in or missing program; then a used-up mark; then an
- * added one's unknown or unchecked sign-in; else its plan (unless that is its name among
- * `siblings`), its bots and whether new bots start here, which is `usual`.
+ * hook gives it. An agent's own row reads its agent's state, as ever, and in grey that nobody set
+ * it up until a bot is on it. An added one reads only its own evidence, looks of its own folder,
+ * never its agent's. From an engine that doesn't say, it makes no sign-in claim, and only a program
+ * found missing from the computer is said. A moved or changed folder is said first; then an added
+ * one never signed in, in grey until a bot is on it; then its confirmed sign-out, unreachable sign-
+ * in or missing program; then a used-up mark; then an added one's unknown or unchecked sign-in;
+ * else its plan (unless that is its name among `siblings`), its bots and whether new bots start
+ * here, which is `usual`.
  */
 export function providerRowState(
   account: GatewayAccount,
@@ -490,7 +492,9 @@ export function providerRowState(
               ? warn(signedOutLine(bots))
               : usedUp !== null
                 ? warn(usedUp)
-                : normal();
+                : account.freeModels === "offered" && bots === 0
+                  ? plain(NOT_SET_UP)
+                  : normal();
     return { ...said, signIn };
   }
   const own = account.ownSignIn;

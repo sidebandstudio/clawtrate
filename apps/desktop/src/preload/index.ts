@@ -277,6 +277,7 @@ const api: DesktopHostApi = {
         : ipcRenderer.invoke("clawtrate:update:download"),
     setBackgroundDownload: (on) => ipcRenderer.invoke("clawtrate:update:background", on === true),
     setIdleInstall: (on) => ipcRenderer.invoke("clawtrate:update:idle", on === true),
+    moveToApplications: () => ipcRenderer.invoke("clawtrate:update:move"),
     subscribe(listener) {
       const changed = (_event: IpcRendererEvent, snapshot: DesktopUpdateSnapshot) => {
         try {

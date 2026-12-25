@@ -33,6 +33,7 @@ import {
   ProgramNeedsError,
   programNeedsLine,
   RulesNotHeldError,
+  RulesNotTakenError,
   ScriptedAgent,
   untriedLine,
   UntriedVersionError,
@@ -42,6 +43,7 @@ import {
   type RequestAction,
   type ScriptStep,
   type StartProgram,
+  type TurnFailure,
 } from "@clawtrate/agents";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -2496,6 +2498,28 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     },
   );
 
+  it.each<[string, TurnFailure, string]>([
+    [
+      "ended at once as it is too old",
+      { kind: "process_ended", tooOld: true },
+      "Update Codex on Spare laptop to use this bot.",
+    ],
+    [
+      "is too old to go on where the bot works",
+      { kind: "other", tooOldToAsk: true, message: "Update Codex to use Ask before changes." },
+      "Update Codex on Spare laptop to use Ask before changes.",
+    ],
+  ])(
+    "#5648: a program there that %s is told home, and the chat names the computer",
+    async (_, failure, line) => {
+      const at = await machineAndHome(scripted([{ type: "end", outcome: "failed", failure }]));
+      await at.send("Plan the launch.");
+      await settle(async () =>
+        expect(await at.turns()).toMatchObject([{ status: "failed", failureMessage: line }]),
+      );
+    },
+  );
+
   it("#5467: a program there that wasn't tried yet is told home, and the chat says which and for what bot", async () => {
     const untried = { major: 1, asks: true };
     const agent: AgentAdapter = {
@@ -2572,6 +2596,17 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
         id: at.botId,
         ruleStatus: { deny: { mcp__docs: "not-enforced" } },
       }),
+    );
+  });
+
+  it("#5080: a run whose program didn't check first there says the same at home", async () => {
+    const failure = { kind: "other" as const, notChecked: true as const };
+    const at = await machineAndHome(scripted([{ type: "end", outcome: "failed", failure }]));
+    await at.send("Hello.");
+    const line =
+      "Codex took a step without checking with Clawtrate first, so this run was stopped. Send your message again. If it happens again, update Codex.";
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([{ status: "failed", failureMessage: line }]),
     );
   });
 
@@ -2932,6 +2967,14 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
 
   it.each([
     [new CantAskEveryTimeError(), /Update Codex on .+ to use Ask before changes\./],
+    [
+      new RulesNotTakenError("rulesNotTaken", "Not taken."),
+      /"Codex didn't take the rules for Ask before changes, so nothing was sent\. Its hooks may be switched off\. Try again, or let Pip run on something else\."/,
+    ],
+    [
+      new RulesNotTakenError("rulesOverruled", "Not taken."),
+      /"An administrator's settings let Codex use a tool without asking, so Ask before changes doesn't work here\. Let Pip run on something else\."/,
+    ],
     [
       new FolderSettingsError(".claude/settings.json"),
       /A settings file in .+'s folder can't be read \(\.claude\/settings\.json\)\. Fix or remove it, then try again\./,
@@ -3511,6 +3554,70 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
     ]);
   });
 
+  it.each<[string, Partial<TurnFailure>, string, string]>([
+    [
+      "has a tool of the person's under a name of its own",
+      { rulesNotTaken: true, toolTwice: "ba\nsh" },
+      "You added a tool named ba sh to PROGRAM, in place of its own. Pip can't leave it out while it asks before changes, so nothing was sent.",
+      " Rename that tool, or let Pip run on something else.",
+    ],
+    [
+      "was still loading the person's tools",
+      { rulesNotTaken: true, stillLoading: true },
+      "PROGRAM is still loading the tools you added to it, so nothing was sent.",
+      " Try again in a moment.",
+    ],
+    [
+      "didn't take the rules of asking first",
+      { rulesNotTaken: true },
+      "PROGRAM didn't take the rules for Ask before changes, so nothing was sent.",
+      " Its hooks may be switched off. Try again, or let Pip run on something else.",
+    ],
+    [
+      "stopped following the rules of asking first",
+      { rulesLeft: true },
+      "PROGRAM stopped following the rules for Ask before changes, so this run ended.",
+      " Send your message again, or let Pip run on something else.",
+    ],
+    [
+      "took a step nobody was asked about",
+      { notChecked: true },
+      "PROGRAM took a step without checking with Clawtrate first, so this run was stopped.",
+      " Send your message again. If it happens again, update Codex.",
+    ],
+  ])(
+    "#5080: a program there that %s is told home, and the chat says what to do, a routine's run only what was",
+    async (_, mark, said, next) => {
+      const failure = { kind: "other", ...mark, message: "Try again." } as TurnFailure;
+      const fails: ScriptStep[] = [{ type: "end", outcome: "failed", failure }];
+      const at = await machineAndHome(scripted(fails, fails));
+      await at.send("Hello.");
+      await settle(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
+      const [turn] = (await at.turns()) as Frame[];
+      const what = said.replace("PROGRAM", "Codex");
+      expect(turn!.failureMessage).toBe(`${what}${next}`);
+      const routine = await routineOn(at, EVERY_HOUR);
+      expect(await routine.now()).toMatchObject({ ok: true });
+      await settle(async () =>
+        expect(await routine.runs()).toMatchObject([
+          { turn: { state: "failed", failureMessage: what } },
+        ]),
+      );
+    },
+  );
+
+  it("#5080: another bot's message there says only that nothing was sent", async () => {
+    const failure = { kind: "other", rulesNotTaken: true, message: "Try again." } as const;
+    const ada = new ScriptedAgent({ turns: [[{ type: "end", outcome: "failed", failure }]] });
+    const { call, me, botId } = await reading(false, ada);
+    await command(me, "bot.update", { botId, permissions: "full" });
+    const sent = await call("message_bot", { bot: "Ada", message: "Details?", wait: true });
+    const [turn] = (await snapshot(me, sent.started!)).turns as Frame[];
+    expect(turn!.failureMessage).toMatch(
+      /^\S+ didn't take the rules for Ask before changes, so nothing was sent\.$/u,
+    );
+  });
+
   it("#2532: a routine's run that waits for its bot's machine names it until it begins there", async () => {
     const at = await machineAndHome(scripted([{ type: "say", pieces: ["Planned."] }]));
     const routine = await routineOn(at, EVERY_HOUR);
@@ -4019,7 +4126,7 @@ describe("the home's remote adapter", () => {
     );
   });
 
-  it("#5080: takes what a machine says of a bot's folder only as far as it is known", async () => {
+  it("#5080: takes what a machine says a bot works without only as far as it is known", async () => {
     const { sent, link, adapter } = linked();
     const opening = adapter.openSession(input);
     const open = sent[0]!;
@@ -4031,6 +4138,9 @@ describe("the home's remote adapter", () => {
       { kind: "folder_settings_off", helpers: true, mark: "a1" },
       { kind: "folder_settings_off", helpers: false, mark: "a", missing: ["commands", "tools"] },
       { kind: "folder_settings_off", helpers: false, mark: "s", missing: [], skills: "some" },
+      { kind: "asks_without", parts: ["helpers"] },
+      { kind: "asks_without", parts: ["helpers", "agent", "tools", "plugins"] },
+      { kind: "file_unsaid" },
     ];
     for (const notice of [
       ...known,
@@ -4040,9 +4150,42 @@ describe("the home's remote adapter", () => {
       { kind: "folder_settings_off", helpers: true, mark: "a1", missing: ["tools", "a word"] },
       { kind: "folder_settings_off", helpers: true, mark: "a1", missing: Array(5).fill("tools") },
       { kind: "folder_settings_off", helpers: true, mark: "a1", missing: [], skills: "a word" },
+      ...["helpers", [], ["a word"], Array(5).fill("helpers"), undefined].map((parts) => ({
+        kind: "asks_without",
+        parts,
+      })),
     ])
       link.receive({ kind: "event", sid: open.sid, event: { type: "notice", notice } });
     expect(seen.flatMap((each) => (each.type === "notice" ? [each.notice] : []))).toEqual(known);
+  });
+
+  it("#5810: hears from a machine that a run waits for the person's tools to load, and that it is over", async () => {
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const open = sent[0]!;
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    const seen: AgentEvent[] = [];
+    (await opening).subscribe((event) => seen.push(event));
+    const said = (loading: unknown) => ({ type: "loading", turnId: "t1", loading });
+    for (const event of [{ ...said(true), more: "a word" }, said("yes"), said(false)])
+      link.receive({ kind: "event", sid: open.sid, event });
+    expect(seen.filter(({ type }) => type === "loading")).toEqual([said(true), said(false)]);
+  });
+
+  it("#5080: hears from a machine that a run which needs a sign-in had no plugins", async () => {
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const open = sent[0]!;
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    const seen: AgentEvent[] = [];
+    (await opening).subscribe((event) => seen.push(event));
+    const ended = (turnId: string, withoutPlugins: unknown) => ({
+      ...{ type: "turn_ended", turnId, outcome: "failed" },
+      failure: { kind: "auth_required", withoutPlugins },
+    });
+    for (const event of [ended("t1", true), ended("t2", "yes")])
+      link.receive({ kind: "event", sid: open.sid, event });
+    expect(seen.filter(({ type }) => type === "turn_ended")).toEqual([ended("t1", true)]);
   });
 
   it("#2531: a machine that disconnects closes its sessions, and opens none until it is back", async () => {

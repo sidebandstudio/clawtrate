@@ -158,13 +158,13 @@ export function CardScope({
   const stepStates = useRef(new Map<string, StepState>());
   const handover: StepHandover = useMemo(
     () => ({
-      note: (callId, value) => {
+      note: (key, value) => {
         const states = stepStates.current;
-        states.delete(callId);
-        states.set(callId, value);
+        states.delete(key);
+        states.set(key, value);
         while (states.size > MAX_STEP_STATES) states.delete(states.keys().next().value as string);
       },
-      stateOf: (callId) => stepStates.current.get(callId),
+      stateOf: (key) => stepStates.current.get(key),
     }),
     [],
   );
@@ -402,18 +402,20 @@ function CardDrawn({ cardRef }: { cardRef: CardRef }) {
     }
     case "bot-message": {
       const card = cards.selected.botMessages.find((each) => each.id === cardRef.id);
-      if (!card || !cards.settledRaw(card.stepId)) return null;
+      if (!card || !cards.settledRaw(card.stepId, card.runId)) return null;
       return (
         <BotMessageCardView
           card={card}
           task={sentToTask(card, listed, env.taskKey)}
-          read={cards.rawState(card.stepId)}
+          read={cards.rawState(card.stepId, card.runId)}
         />
       );
     }
     case "t3-code": {
       const card = cards.selected.mcpCalls.find((each) => each.id === cardRef.id);
-      return card ? <T3CodeCardView card={card} read={cards.rawState(card.stepId)} /> : null;
+      return card ? (
+        <T3CodeCardView card={card} read={cards.rawState(card.stepId, card.runId)} />
+      ) : null;
     }
     case "late-question": {
       const card = lateQuestions.find((each) => each.id === cardRef.id);
@@ -428,7 +430,7 @@ function CardDrawn({ cardRef }: { cardRef: CardRef }) {
       // the whole payload, which only its Raw view needs.
       const card = startedTasks.find((each) => each.id === cardRef.id);
       if (!card) return null;
-      return <StartedTaskCardView card={card} read={cards.rawState(card.stepId)} />;
+      return <StartedTaskCardView card={card} read={cards.rawState(card.stepId, card.runId)} />;
     }
   }
 }

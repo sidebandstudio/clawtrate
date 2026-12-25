@@ -156,7 +156,7 @@ describe("a look at OpenCode", () => {
     const given = { PATH: folder, KEPT: "yes" };
     const cwd = tempDir("engine-cwd-");
     const look = await adapter.look(lookOf({ env: given, cwd }));
-    const env = { ...given, npm_config_audit: "false" };
+    const env = { ...given, npm_config_audit: "false", OPENCODE_DISABLE_SHARE: "1" };
     expect(look).toEqual({
       found: true,
       signedIn: true,
@@ -227,8 +227,8 @@ describe("a look at OpenCode", () => {
   it.each([
     ["1.0.215\n", "runs"],
     ["1.0.216\n", "asks"],
-    ["1.14.33\n", "asks"],
-    ["1.14.34\n", undefined],
+    ["1.15.13\n", "asks"],
+    ["1.16.0\n", undefined],
     ["local\n", "asks"],
     ["", "asks"],
   ])("#5467: says what a newer version than %j is needed for", async (version, needs) => {

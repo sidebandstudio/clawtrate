@@ -20,6 +20,8 @@ import type { Transcript, TranscriptBlock } from "./types.ts";
 /** One reasoning segment, as the engine keeps it. */
 export type ThoughtSegment = {
   id: string;
+  /** The run its step is of, when known: another run can use the same id. */
+  runId?: string;
   text: string;
   startedAt: number | null;
   endedAt: number | null;
@@ -235,7 +237,7 @@ function cutOff(run: Pick<Run, "state" | "error" | "ending">): boolean {
 /** A tool step as the reading takes it. */
 export function callFromStep(
   step: Step,
-  run: Pick<Run, "state" | "error" | "ending" | "origin">,
+  run: Pick<Run, "state" | "error" | "ending" | "origin"> & Partial<Pick<Run, "id">>,
 ): ActionCall {
   const open = step.status === "running" || step.status === "waiting";
   // A step whose run ended before its result arrived here (`unknown`): no result is known, so it
@@ -280,15 +282,19 @@ export function callFromStep(
     ...(step.gatewayTitle ? { gatewayTitle: step.gatewayTitle } : {}),
     ...(step.engineTool === undefined ? {} : { engineTool: step.engineTool }),
     ...(step.engineTitle === undefined ? {} : { engineTitle: step.engineTitle }),
+    ...(step.service === undefined ? {} : { service: step.service }),
     ...(step.existed === true ? { existed: true as const } : {}),
     ...(step.mayBeSaved === true ? { mayBeSaved: true as const } : {}),
     ...(step.t3 === undefined ? {} : { t3: step.t3.sent }),
+    ...(run.id === undefined ? {} : { runId: run.id }),
   };
 }
 
 /** The tool steps of a task's runs that history's call blocks read (`callSteps`). */
 export type CallSteps = {
   get(callId: string, runId: string | undefined): { step: Step; run: Run } | undefined;
+  /** The step a call was read from (`callFromStep`), again; none for one read from history alone. */
+  of(call: Pick<ActionCall, "id" | "runId">): { step: Step; run: Run } | undefined;
 };
 
 /**
@@ -304,15 +310,14 @@ export function callSteps(transcript: Pick<Transcript, "runs" | "queueAliases">)
         const byRun = byCall.get(step.toolCallId) ?? new Map<string, { step: Step; run: Run }>();
         byCall.set(step.toolCallId, byRun.set(run.id, { step, run }));
       }
-  return {
-    get: (callId, runId) => {
-      const byRun = byCall.get(callId);
-      if (runId === undefined) return byRun?.size === 1 ? [...byRun.values()][0] : undefined;
-      // A queued turn's rows name the gateway's id of the run this client keeps under the send's.
-      const alias = transcript.queueAliases[runId];
-      return byRun?.get(runId) ?? (alias === undefined ? undefined : byRun?.get(alias));
-    },
+  const get: CallSteps["get"] = (callId, runId) => {
+    const byRun = byCall.get(callId);
+    if (runId === undefined) return byRun?.size === 1 ? [...byRun.values()][0] : undefined;
+    // A queued turn's rows name the gateway's id of the run this client keeps under the send's.
+    const alias = transcript.queueAliases[runId];
+    return byRun?.get(runId) ?? (alias === undefined ? undefined : byRun?.get(alias));
   };
+  return { get, of: (call) => (call.runId === undefined ? undefined : get(call.id, call.runId)) };
 }
 
 /** A tool-call block of a history item, as the reading takes it; its step, when the engine has one, says more. */
@@ -377,10 +382,11 @@ export function callFromBlock(
   };
 }
 
-/** A reasoning step as a segment. */
-export function segmentFromStep(step: Step): ThoughtSegment {
+/** A reasoning step as a segment, of its run when named. */
+export function segmentFromStep(step: Step, runId?: string): ThoughtSegment {
   return {
     id: step.id,
+    ...(runId === undefined ? {} : { runId }),
     text: step.output?.text ?? "",
     startedAt: step.rowTimes ? null : step.startedAt,
     endedAt: step.status === "running" || step.rowTimes ? null : step.endedAt,

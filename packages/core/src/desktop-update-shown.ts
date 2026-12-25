@@ -21,6 +21,9 @@ export function downloadBlocked(install: DesktopUpdateSnapshot["install"]) {
     (install.reason === "build-not-signed" ||
       install.reason === "windows-install-pending-trial" ||
       install.reason === "no-installer-path" ||
-      install.reason === "windows-folder-quote")
+      install.reason === "windows-folder-quote" ||
+      install.reason === "mac-translocated" ||
+      install.reason === "mac-translocated-finder" ||
+      install.reason === "mac-in-applications")
   );
 }

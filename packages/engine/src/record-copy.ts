@@ -8,7 +8,7 @@
 // joins two computers have connected on carries over too.
 // One copy is kept: a new one replaces the last only once it is whole. Each copy and each record
 // set aside goes at the date in its name, `KEPT_MS` after it was made (`removeExpired`), never while
-// a switch is unfinished.
+// a switch is unfinished, nor the copy a start not finished may still put back (`removeUnneeded`).
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -683,13 +683,19 @@ function unmake(
   }
 }
 
+/** What a removal by date leaves whatever its date: the files of these names, or every copy. */
+export type Needed = readonly string[] | "every copy";
+
 /**
  * Removes from `home` each copy and each record set aside whose date has come by `now`, with the
- * files that went with it, and nothing else; nothing at all while a switch is unfinished there.
+ * files that went with it, and nothing else, but what is `needed`; nothing at all while a switch is
+ * unfinished there.
  */
-export function removeExpired(home: string, now: number): void {
+export function removeExpired(home: string, now: number, needed: Needed = []): void {
   if (exists(join(home, SWITCH_FILE))) return;
-  removeWritten(home, (entry) => entry.until <= now);
+  const isNeeded = ({ name, kind }: Written): boolean =>
+    needed === "every copy" ? kind === "copy" || kind === "link" : needed.includes(name);
+  removeWritten(home, (entry) => entry.until <= now && !isNeeded(entry));
 }
 
 /** Removes every copy kept in `home`: once none is needed, none is kept. */

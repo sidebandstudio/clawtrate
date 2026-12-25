@@ -88,6 +88,7 @@
     "test/engine-system-line.test.ts",
     "test/fixtures/engine-chat.ts",
     "test/bot-lines.test.ts",
+    "test/bot-proposal.test.ts",
     "test/sample-runtime.test.ts",
     "test/works-on.test.ts",
     "test/ask-first.test.ts",

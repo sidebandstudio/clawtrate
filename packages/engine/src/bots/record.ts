@@ -37,6 +37,7 @@ import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { settingKey, settingWritten } from "../setting-written.ts";
 import { asksFirstWritten } from "./ask-first.ts";
+import { readMeta, writeMeta } from "../schema.ts";
 import { stmt } from "../statements.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
 import type {
@@ -111,10 +112,17 @@ import {
   markGoogleRead,
 } from "../connections/google-models.ts";
 import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
+import { botProposalReceipt, botProposalSettled, botProposalUnfit } from "./bot-proposal.ts";
 import { madeLine, nameInLine } from "./make.ts";
 import type { GivenReference } from "./references.ts";
 import type { FolderGone } from "./trash.ts";
-import { goneHandoffs, needsSubscription, STILL_ARRIVING, stopTurn } from "../turns/commands.ts";
+import {
+  asksWithoutText,
+  goneHandoffs,
+  needsSubscription,
+  STILL_ARRIVING,
+  stopTurn,
+} from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
 import { isRunsADay } from "../turns/run-limit.ts";
 import {
@@ -396,6 +404,18 @@ export function toolsReported(
   };
   if (JSON.stringify(bot.tools) === JSON.stringify(kept)) return undefined;
   return { botId: bot.id, tools: kept };
+}
+
+/**
+ * Each bot with what it works without while it asks first (`ShellBot.asksWithout`): as its chat said
+ * last, and before any did what each bot on its agent does without.
+ */
+export function withAsksWithout(db: DatabaseSync, bots: ShellBot[]): ShellBot[] {
+  return bots.map((bot) => {
+    if (bot.agent !== "opencode" || bot.permissions !== "ask") return bot;
+    const parts = readMeta(db, saidWithoutOf(bot.id)) ?? "helpers";
+    return { ...bot, asksWithout: asksWithoutText(bot.name, AGENT_NAMES[bot.agent], parts) };
+  });
 }
 
 /** Every bot, oldest first. */
@@ -1012,7 +1032,11 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
         }
       : { botId, status: "failed", failure: failed };
     return {
-      events: [{ kind: "bot.settled", payload }, ...madeLine(state, botId, ok, newId)],
+      events: [
+        { kind: "bot.settled", payload },
+        ...madeLine(state, botId, ok, newId),
+        ...botProposalSettled(state, row, ok),
+      ],
       effects: [],
     };
   }
@@ -1325,6 +1349,9 @@ export const STARTS_ON_AGENT = [
 /**
  * `bot.create`, where a bot that names no permissions asks first only on an agent the engine can
  * hold to it (`asksFirst`, `canAskFirst` in `agents/setup.ts`); on another it never could ask.
+ * With `proposal`, `{ messageId, proposalId }`, it answers a bot's suggestion (`bot-proposal.ts`).
+ * The name and the job are the person's own words by this press, also where they left them as
+ * suggested, so the new bot has no mark of what the suggestion's chat read.
  */
 export const botCreate =
   (asksFirst: (agent: unknown) => boolean): Decider =>
@@ -1332,7 +1359,12 @@ export const botCreate =
     const { payload } = command;
     const permissions = payload.permissions ?? (asksFirst(payload.agent) ? "ask" : "full");
     const chosen = { ...command, payload: { ...payload, permissions } };
-    return createBot(state, startingOn(state, chosen), newId);
+    const unfit = botProposalUnfit(state, payload);
+    if (unfit !== undefined) return { refused: unfit };
+    const created = createBot(state, startingOn(state, chosen), newId);
+    if ("refused" in created) return created;
+    const receipt = botProposalReceipt(state, payload, created.events[0]!.payload.bot as Bot);
+    return { ...created, events: [...created.events, ...receipt] };
   };
 
 /**
@@ -1463,6 +1495,11 @@ export const duplicateBot = (
 export const lastLookOf = (botId: string): string => `bot-look:${botId}`;
 export const forgetLastLook = (db: DatabaseSync, botId: string): void =>
   void db.prepare("DELETE FROM meta WHERE key = ?").run(lastLookOf(botId));
+
+/** Where what a bot's chat last said it works without is kept, until it no longer asks first. */
+export const saidWithoutOf = (botId: string): string => `asks-without:${botId}`;
+const forgetSaidWithout = (db: DatabaseSync, botId: string): void =>
+  void db.prepare("DELETE FROM meta WHERE key = ?").run(saidWithoutOf(botId));
 
 export const BOT_DECIDERS: Record<string, Decider> = {
   /** What the turn runner reports, when `toolsReported` says it changes the list. */
@@ -1926,6 +1963,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // A failed make whose folder is found whole is made after all: its line says so now.
       if (row.status === "creating" || patch.status === "ready") {
         events.push(...madeLine(state, row.id, patch.status === "ready", newId, events));
+        events.push(...botProposalSettled(state, row, patch.status === "ready"));
       }
     }
     for (const bot of unknown.values()) {
@@ -2259,7 +2297,13 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     }
     keepSubscription(db, id);
     if ("model" in set) keepChoice(db, id);
+    if (set.permissions === "full") forgetSaidWithout(db, id);
     forgetCommandsOf(db, id);
+  },
+  /** With the line in a chat that says it (`turn.asks-without`). */
+  "bot.asks-without"(db, event) {
+    const { botId, parts } = event.payload;
+    writeMeta(db, saidWithoutOf(String(botId)), String(parts));
   },
   "bot.tools.seen"(db, event) {
     db.prepare("UPDATE bots SET tools_json = ? WHERE id = ?").run(
@@ -2460,6 +2504,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare("DELETE FROM bot_references WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM bot_changes WHERE bot_id = ?").run(id);
     forgetLastLook(db, id);
+    forgetSaidWithout(db, id);
     forgetGoogleRead(db, id);
     // Its makes go with it, made or making: their lines went with its tasks.
     db.prepare("DELETE FROM bot_makes WHERE bot_id = ? OR maker_id = ?").run(id, id);

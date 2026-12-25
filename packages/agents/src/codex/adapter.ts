@@ -75,6 +75,11 @@ import {
   unenforced,
 } from "../rules.ts";
 import { Secrets } from "./scrub.ts";
+import { type AskPlan, AskPlanError, FIRST_PLAN, hooksNotTaken } from "./ask-plan.ts";
+import { Asking } from "./asking.ts";
+import { AskingSession } from "./asking-session.ts";
+import { markFor, newMarkWord } from "./command-mark.ts";
+import { SYSTEM_CLOCK } from "./rpc.ts";
 import { CodexSession } from "./session.ts";
 import { spawnCodex, type CodexProcess } from "./transport.ts";
 import type { CodexProgram } from "./windows.ts";
@@ -92,7 +97,12 @@ export interface CodexAdapterOptions {
   readonly startProgram?: StartProgram;
   /** Gives back the engine's receipt on each done call of its tool; `CODEX_ENGINE_RECEIPTS` when not given. */
   readonly engineReceipts?: boolean;
+  /** Makes the word a start's commands are marked with (`command-mark.ts`); tests give a fixed one. */
+  readonly markWord?: () => string;
 }
+
+/** How often a session is started again to have Codex ask, before it is given up. */
+const ASK_STARTS = 4;
 
 /** What a session with a rule about a tool server or its tools starts with. */
 interface Held {
@@ -120,6 +130,8 @@ export class CodexAdapter implements AgentAdapter {
   readonly acceptsAskImages = true;
   readonly readsLimits = true;
   readonly #options: CodexAdapterOptions;
+  /** What each Codex was last started with to ask, by its path and home: usually right again. */
+  readonly #askPlans = new Map<string, AskPlan>();
 
   constructor(options: CodexAdapterOptions) {
     this.#options = options;
@@ -138,7 +150,9 @@ export class CodexAdapter implements AgentAdapter {
    * `ProgramNotFoundError` when there is no `codex` to start, and before starting anything when
    * the bot's rules cannot all be held (`codexRuleArgs`, `#held`). A rule can spell a tool another
    * way than its server does, which is known only once that server runs: then Codex is started again
-   * with the tool's own name, once for each such server, when the program before it has ended.
+   * with the tool's own name, once for each such server, when the program before it has ended. So it
+   * is for a bot that asks before changes, until Codex has our hooks (`ask-plan.ts`), and when that
+   * changes between its messages (`asking-session.ts`).
    */
   async openSession(input: OpenSessionInput): Promise<AgentSession> {
     permissionPolicy(input.permissionMode);
@@ -151,14 +165,45 @@ export class CodexAdapter implements AgentAdapter {
     // A recording's transport stands in for the program, which is then not looked for.
     if (this.#options.start === undefined && !(await findCodex(input.env, this.#options.codexPath)))
       throw new ProgramNotFoundError(CODEX_NOT_INSTALLED);
+    const session = await this.#open(input);
+    if (input.permissionMode !== "ask") return session;
+    return new AskingSession(session, input.resumeSessionId, (resume, closed) => {
+      const { resumeSessionId: _before, signal, ...same } = input;
+      return this.#open({
+        ...same,
+        ...(resume !== undefined && { resumeSessionId: resume }),
+        signal: signal ? AbortSignal.any([signal, closed]) : closed,
+      });
+    });
+  }
+
+  /** Starts Codex as often as it takes (`openSession`). */
+  async #open(input: OpenSessionInput): Promise<CodexSession> {
     const codex = await this.#codex(input.env, this.#options.start);
     input.beforeActing?.();
-    const held = await this.#held(input, rules);
+    const held = await this.#held(input, input.rules);
     const named = new Set<string>();
     const stopped = Promise.withResolvers<void>();
-    for (;;) {
+    const place = `${codex.path}\0${input.home ?? ""}`;
+    const word = (this.#options.markWord ?? newMarkWord)();
+    const mark = markFor(word, process.platform, input.env);
+    for (let starts = 1; ; starts += 1) {
       input.signal?.throwIfAborted();
-      const session = this.#start(input, codex, held);
+      const asking =
+        input.permissionMode === "ask"
+          ? await Asking.start(
+              this.#askPlans.get(place) ?? FIRST_PLAN,
+              mark,
+              this.#options.clock ?? SYSTEM_CLOCK,
+            )
+          : undefined;
+      let session: CodexSession;
+      try {
+        session = this.#start(input, codex, held, asking);
+      } catch (error) {
+        asking?.close();
+        throw error;
+      }
       const stop = () => {
         stopped.resolve();
         void session.close();
@@ -168,6 +213,20 @@ export class CodexAdapter implements AgentAdapter {
         await session.open(this.#options.version);
         return session;
       } catch (error) {
+        if (error instanceof AskPlanError) {
+          this.#askPlans.set(place, error.plan);
+          if (starts >= ASK_STARTS) throw hooksNotTaken();
+          await Promise.race([session.ended(), stopped.promise]);
+          continue;
+        }
+        if (asking && asking.plan !== FIRST_PLAN && session.endedItself) {
+          // The plan was made for settings the person has changed since, or another Codex.
+          if (this.#askPlans.get(place) === asking.plan) this.#askPlans.delete(place);
+          if (starts === 1) {
+            await Promise.race([session.ended(), stopped.promise]);
+            continue;
+          }
+        }
         const again = session.otherNames.filter(({ pattern }) => !named.has(pattern));
         if (again.length === 0 || again.length < session.otherNames.length) throw error;
         for (const { pattern, server, tool } of again) {
@@ -191,14 +250,19 @@ export class CodexAdapter implements AgentAdapter {
     return stand === undefined ? codexToStart(env, codexPath) : { path: codexPath ?? "codex" };
   }
 
-  #start(input: OpenSessionInput, codex: CodexProgram, held: Held | undefined): CodexSession {
+  #start(
+    input: OpenSessionInput,
+    codex: CodexProgram,
+    held: Held | undefined,
+    asking: Asking | undefined,
+  ): CodexSession {
     const toolsOff = new Map(
       [...(held?.ours ?? [])].map(([name, tools]) => [
         name,
         [...new Set([...(held?.theirs.get(name) ?? []), ...tools.values()])],
       ]),
     );
-    const launch = codexLaunch(input, codex, held?.own, toolsOff);
+    const launch = codexLaunch(input, codex, held?.own, toolsOff, asking);
     refuseNul(launch);
     const start = this.#options.start ?? spawnCodex;
     input.beforeActing?.();
@@ -212,9 +276,15 @@ export class CodexAdapter implements AgentAdapter {
       // eslint-disable-next-line preserve-caught-error -- a cause would carry the text unhidden.
       throw new Error(`Codex could not be started: ${secrets.text(message)}`);
     }
-    return new CodexSession(process, input, this.#options.clock, this.#receipts, held?.own, [
-      ...toolsOff.keys(),
-    ]);
+    return new CodexSession(
+      process,
+      input,
+      this.#options.clock,
+      this.#receipts,
+      held?.own,
+      [...toolsOff.keys()],
+      asking,
+    );
   }
 
   /**

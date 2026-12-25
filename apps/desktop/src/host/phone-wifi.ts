@@ -293,6 +293,8 @@ export async function tailscaleOff(
     return { kind: "off" };
   if (result === "off" && (entry === "changed" || entry === "not-ours"))
     return { kind: "left", entry };
+  // Not off yet: Tailscale may still add the entry, which the engine then removes.
+  if (result === "failed" && reason === "pending") return { kind: "pending" };
   return { kind: "failed", reason: result === "failed" ? reasonOf(OFF_REASONS, reason) : "failed" };
 }
 
@@ -331,7 +333,7 @@ export interface PhoneWifiHost {
    */
   tailscaleCode(engineId: string, caller: () => boolean): Promise<PhoneTailscaleCode>;
   tailscaleOff(engineId: string, caller: () => boolean): Promise<TailscaleOff>;
-  /** A look at Tailscale on that engine, beside either ask: it changes nothing. */
+  /** A look at Tailscale on that engine, beside either ask: it asks for no change. */
   tailscaleLook(engineId: string, caller: () => boolean): Promise<TailscaleLook>;
   renewKey(caller: () => boolean): Promise<EngineKeyRenewal>;
   /** Stops following the engine's word that a code was redeemed. */

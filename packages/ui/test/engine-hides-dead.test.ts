@@ -784,7 +784,7 @@ describe("the engine's first launch on a clean Mac", () => {
     const connecting = draw(true, READS, launch("connecting", []));
     expect(connecting).toContain('aria-label="Bots"');
     // The rail's foot says the strip's wait.
-    expect(connecting).toContain('aria-label="This computer, connecting to your computer."');
+    expect(connecting).toContain('aria-label="This computer, connecting."');
     for (const scopes of [[], ["owner", "operate", "manage"]]) {
       const welcomed = draw(true, READS, launch("connected", scopes));
       expect(welcomed).toContain('aria-label="Bots"');

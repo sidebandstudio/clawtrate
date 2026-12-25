@@ -94,6 +94,11 @@ export const signedInBy = (agent: KnownAgent): SignedInBy => SIGNED_IN_BY[agent]
 export const signInNeededLine = (agent: KnownAgent): string =>
   `${AGENT_NAMES[agent]} isn't signed in. Sign in to it in Settings, then try again.`;
 
+/** The same for a turn of `bot` that ran without the person's plugins, which can bring a sign-in. */
+export const signInWithoutPluginsLine = (agent: KnownAgent, bot: string): string =>
+  `${AGENT_NAMES[agent]} has no sign-in ${bot} can use. Sign-ins that come from a plugin don't ` +
+  `work while ${bot} asks before changes. Let ${bot} run on something else.`;
+
 const systemOf = (platform: NodeJS.Platform): InstallSystem | undefined =>
   platform === "darwin" || platform === "linux"
     ? "posix"

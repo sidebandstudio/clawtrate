@@ -8,6 +8,7 @@ import {
   firstChoice,
   initialAccountsState,
   initialState,
+  BOT_PROPOSAL_ANSWERED,
   NEEDS_A_JOB,
   setupMessage,
   type AvatarChoice,
@@ -20,7 +21,7 @@ import {
 import { defaultModelName } from "@clawtrate/engine-client";
 import { AccessibilityInfo } from "react-native";
 import { createElement, type ReactElement } from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentModels } from "../../../packages/engine-client/src/fold/accounts.ts";
 import { KNOWN_AGENTS } from "../../../packages/engine/src/wire/frames.ts";
@@ -107,6 +108,8 @@ const account: GatewayAccount = {
 const stamp = { gatewayId: "gateway-1", target: 4, connectedAt: 35 };
 const drawn: ReactTestRenderer[] = [];
 const JOB = "Keeps my reading list.";
+/** The card of a bot's suggestion New bot is opened from. */
+const SUGGESTION = { messageId: "m-maple", proposalId: "p-maple" };
 // The look New bot starts from is random: each check starts from the first of every list.
 beforeEach(() => {
   vi.spyOn(Math, "random").mockReturnValue(0);
@@ -171,6 +174,7 @@ async function sheet(
     engine?: true;
     simulator?: true;
     nodes?: (node: ReactElement) => object | null;
+    connection?: Partial<ClawtrateState["connection"]>;
     engineAgents?: ClawtrateState["engineAgents"];
   },
 ) {
@@ -186,6 +190,7 @@ async function sheet(
       canOperate: true,
       canManage: admin,
       ...(options?.engine && { engine: true, computer: "Garden Mac" }),
+      ...options?.connection,
     },
     accounts: {
       ...initialAccountsState,
@@ -223,6 +228,7 @@ async function sheet(
   });
   const created = vi.fn();
   const focus = vi.fn();
+  let drafts!: ReturnType<typeof useNewBotDraft>;
   const runtime = {
     send,
     redact: (text: string) => text,
@@ -232,6 +238,7 @@ async function sheet(
   } as unknown as Runtime;
   function Screens() {
     const draftState = useNewBotDraft(state.connection.gatewayId);
+    drafts = draftState;
     return open
       ? createElement(NewBotSheet, {
           state,
@@ -309,6 +316,18 @@ async function sheet(
     },
     refreshResult: (next: Promise<void> | null) => {
       refreshResult = next;
+    },
+    /** "Set it up" on a bot's suggestion, which opens New bot. */
+    suggest: async (suggested: Parameters<typeof drafts.suggest>[0]) => {
+      await act(async () => drafts.suggest(suggested));
+      open = true;
+      await revise();
+    },
+    /** New bot is left, as the stack says when its screen goes. */
+    leave: async () => {
+      open = false;
+      await act(async () => drafts.leave());
+      await revise();
     },
   };
 }
@@ -862,6 +881,111 @@ describe("New bot on iPhone", () => {
     expect(ui.created).toHaveBeenCalledOnce();
   });
 
+  it("#5572: on the engine a refused Create says the engine's reason, in the desktop's words", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    const answer = ui.send.getMockImplementation()!;
+    ui.send.mockImplementation(async (command) => {
+      if (command.type === "createBot") throw new Error("Another bot is already called Test bot.");
+      return answer(command);
+    });
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(ui.text()).toContain(
+      "Couldn't create Test bot. Another bot is already called Test bot.",
+    );
+    expect(ui.text()).not.toContain("Could not create the bot.");
+    expect(ui.host("new-bot-create").props.disabled).toBe(false);
+  });
+
+  it("#5572: on the engine an account whose agent can't answer says why on its row and can't be chosen, and one chosen that stops answering keeps Create off and says why", async () => {
+    const plan = (provider: string, status: string) => ({
+      ...account,
+      id: `${provider}:plan`,
+      provider,
+      label: "Personal",
+      status,
+    });
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [plan("codex", "ok"), plan("claude", "missing")],
+      models: ["codex", "claude"].map((provider) => ({
+        provider,
+        id: "model",
+        name: null,
+        available: true,
+        levels: [],
+        defaultLevel: null,
+      })),
+    });
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    const codex = () => ui.radio("Codex · Personal").props;
+    const claude = () => ui.radio("Claude · Personal").props;
+    expect(claude().accessibilityLabel).toContain("Not signed in");
+    expect(claude()).toMatchObject({ disabled: true, accessibilityState: { checked: false } });
+    expect(codex()).toMatchObject({ disabled: false, accessibilityState: { checked: true } });
+    expect(ui.host("new-bot-create").props.disabled).toBe(false);
+    // Codex signs out while it is chosen; Claude Code goes from the computer.
+    await ui.setAccounts([plan("codex", "missing"), plan("claude", "not-found")]);
+    expect(claude().accessibilityLabel).toContain("Not on Garden Mac");
+    expect(codex()).toMatchObject({ disabled: true, accessibilityState: { checked: true } });
+    expect(ui.host("new-bot-create").props.disabled).toBe(true);
+    expect(ui.host("new-bot-cant-run").props.children).toBe(
+      "Codex isn't signed in on Garden Mac, so it can't run this bot.",
+    );
+  });
+
+  it("#5572: on the engine an OpenCode too old or on version 2 says so on its row and can't be chosen, and one chosen says the desktop's line under Create", async () => {
+    const plan = (label: string, more: object = {}) => ({
+      ...account,
+      id: `opencode:${label}`,
+      provider: "opencode",
+      label,
+      status: "ok",
+      ...more,
+    });
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [
+        plan("Work"),
+        plan("Old", { programNeeds: "runs" }),
+        plan("New", { programUntried: 2 }),
+      ],
+      models: [
+        {
+          provider: "opencode",
+          id: "model",
+          name: null,
+          available: true,
+          levels: [],
+          defaultLevel: null,
+        },
+      ],
+    });
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    const row = (label: string) => ui.radio(`OpenCode · ${label}`).props;
+    expect(row("Old").accessibilityLabel).toContain("Needs an update");
+    expect(row("New").accessibilityLabel).toContain("Version 2 doesn't work yet");
+    expect(row("Old")).toMatchObject({ disabled: true, accessibilityState: { checked: false } });
+    expect(row("New")).toMatchObject({ disabled: true, accessibilityState: { checked: false } });
+    expect(row("Work")).toMatchObject({ disabled: false, accessibilityState: { checked: true } });
+    expect(ui.host("new-bot-create").props.disabled).toBe(false);
+    // The one chosen goes to version 2, then is too old for a run.
+    await ui.setAccounts([plan("Work", { programUntried: 2 })]);
+    expect(ui.host("new-bot-create").props.disabled).toBe(true);
+    expect(ui.host("new-bot-cant-run").props.children).toBe("OpenCode 2 can't run this bot yet.");
+    await ui.setAccounts([plan("Work", { programNeeds: "runs" })]);
+    expect(ui.host("new-bot-create").props.disabled).toBe(true);
+    expect(ui.host("new-bot-cant-run").props.children).toBe(
+      "OpenCode on Garden Mac needs an update, so it can't run this bot.",
+    );
+  });
+
   it.each([
     ["a gateway", undefined],
     ["the engine", true],
@@ -1005,6 +1129,65 @@ describe("New bot on iPhone", () => {
     await untouched.press("new-bot-gateway-choice");
     await untouched.press("new-bot-create");
     expect(untouched.host("new-bot-name").props.value).toBe("");
+  });
+
+  it("#5777: New bot opened from a bot's suggestion is filled in, and its Create names the card", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    expect(ui.host("new-bot-name").props.value).toBe("Maple");
+    expect(ui.host("new-bot-job").props.value).toBe(JOB);
+    expect(ui.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: "createBot" }));
+    await ui.type("Willow");
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(creates(ui.send)).toEqual([
+      expect.objectContaining({ name: "Willow", job: JOB, proposal: SUGGESTION }),
+    ]);
+  });
+
+  it("#5777: with the card used elsewhere meanwhile, New bot says the engine's sentence and keeps what is there, and the next press makes an ordinary bot", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    const answer = ui.send.getMockImplementation()!;
+    ui.send.mockImplementation(async (command) => {
+      if (command.type === "createBot" && command.proposal) throw new Error(BOT_PROPOSAL_ANSWERED);
+      return answer(command);
+    });
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(ui.text()).toContain(BOT_PROPOSAL_ANSWERED);
+    expect(ui.text()).not.toContain("Could not create the bot");
+    expect(ui.created).not.toHaveBeenCalled();
+    await ui.press("new-bot-back");
+    expect(ui.host("new-bot-name").props.value).toBe("Maple");
+    expect(ui.host("new-bot-job").props.value).toBe(JOB);
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    const [refused, ordinary] = creates(ui.send);
+    expect(refused).toMatchObject({ name: "Maple", proposal: SUGGESTION });
+    expect(ordinary).toMatchObject({ name: "Maple", job: JOB });
+    expect(ordinary).not.toHaveProperty("proposal");
+    expect(ordinary!.commandId).not.toBe(refused!.commandId);
+    expect(ui.created).toHaveBeenCalledOnce();
+  });
+
+  it("#5777: a suggestion goes when New bot is left or makes its bot, and the person's own draft is there again", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    await ui.type("Fern");
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    expect(ui.host("new-bot-name").props.value).toBe("Maple");
+    await ui.leave();
+    await ui.setOpen(true);
+    expect(ui.host("new-bot-name").props.value).toBe("Fern");
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(ui.created).toHaveBeenCalledOnce();
+    expect(ui.host("new-bot-name").props.value).toBe("Fern");
+    // The person's own stays when New bot is left.
+    await ui.leave();
+    await ui.setOpen(true);
+    expect(ui.host("new-bot-name").props.value).toBe("Fern");
   });
 
   it("F-692: with no accounts, points to desktop Settings › Accounts and reads accounts again in place", async () => {
@@ -1174,4 +1357,49 @@ it("F-627: Save writes nothing until the job is changed, and a masked job opens 
     stamp,
   });
   expect(JSON.stringify(send.mock.calls)).not.toContain("••••");
+});
+
+describe("#5740: OpenCode's free models in New bot on iPhone", () => {
+  const LINE =
+    "The companies behind these models may use your chats to improve them. Don't send anything private.";
+  const openCode: GatewayAccount = {
+    ...account,
+    id: "opencode:opencode",
+    provider: "opencode",
+    label: null,
+    status: "unknown",
+    freeModels: "offered",
+  };
+  const words = (node: ReactTestInstance | string): string =>
+    typeof node === "string" ? node : node.children.map(words).join("");
+  const opened = async (connection?: Partial<ClawtrateState["connection"]>) => {
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [openCode],
+      ...(connection && { connection }),
+    });
+    await ui.job();
+    await ui.press("new-bot-next");
+    return ui;
+  };
+
+  it("#5740: under OpenCode, while it can't be used yet, New bot says what its free models may do with chats above Use free models, and nothing chooses them by itself", async () => {
+    const ui = await opened();
+    expect(words(ui.host("new-bot-free-models-opencode:opencode"))).toBe(`${LINE}Use free models`);
+    // The only agent there, and still not chosen, nor its free models; no sign-in is asked for.
+    expect(ui.radio("OpenCode").props.accessibilityState.checked).toBe(false);
+    expect(ui.text()).toContain("OpenCode isn't set up on Garden Mac, so it can't run this bot.");
+    expect(ui.text()).not.toContain("Sign in to OpenCode");
+    expect(ui.send.mock.calls.map(([command]) => command.type)).not.toContain("useFreeModels");
+    await ui.press("new-bot-free-models-opencode:opencode-use");
+    expect(ui.send).toHaveBeenLastCalledWith({ type: "useFreeModels" });
+  });
+
+  it("#5740: in New bot only the owner can choose OpenCode's free models; anyone else reads why", async () => {
+    const ui = await opened({ cantRunComputer: true });
+    expect(words(ui.host("new-bot-free-models-opencode:opencode"))).toBe(
+      "Not set up. Only the owner can do this.",
+    );
+    expect(ui.text()).not.toContain("Use free models");
+  });
 });

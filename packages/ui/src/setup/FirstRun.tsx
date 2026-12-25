@@ -151,7 +151,7 @@ function OtherWays({
   line: string;
   /** The way the page itself points to: open from the start. */
   open?: boolean;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <details className="b-disclosure fr-other" open={open}>
@@ -280,6 +280,19 @@ function SignInCommand({
       <Code line={row.signInCommand} />
     </OtherWays>
   );
+}
+
+/** Under a sign-in that didn't finish: what Try again does, or where the agent's command stands. */
+const signInDidntLine = ({ agent, signsInBy }: EngineAgent): string =>
+  signsInBy === undefined
+    ? W.signInDidntOpens(AGENT_FACTS[agent].account)
+    : W.signInDidntLine(AGENT_FACTS[agent].name);
+
+/** The other way to an agent's own sign-in that didn't finish: its command, or the agent itself. */
+function OtherSignIn({ row, shell }: { row: EngineAgent; shell?: string }) {
+  if (row.signsInBy === undefined)
+    return <OtherWays line={W.signInThere(AGENT_FACTS[row.agent].name)} />;
+  return <SignInCommand row={row} {...(shell !== undefined && { shell })} />;
 }
 
 /** The sign-in of a program with nowhere on `where` to keep one: none was started, so its command. */
@@ -564,9 +577,7 @@ export function AwaySignIn({
         n={n}
         at="now"
         title={W.signInDidnt}
-        line={
-          why ?? (profileId === undefined ? W.signInDidntLine(facts.name) : W.signInDidntNamedLine)
-        }
+        line={why ?? (profileId === undefined ? signInDidntLine(row) : W.signInDidntNamedLine)}
       >
         <div className="fr-acts">
           <Button
@@ -579,7 +590,7 @@ export function AwaySignIn({
             {W.checkAgain}
           </Button>
         </div>
-        <SignInCommand row={row} />
+        {profileId === undefined ? <OtherSignIn row={row} /> : <SignInCommand row={row} />}
       </Step>
     );
   if (end === "expired")
@@ -1447,7 +1458,7 @@ export function FirstRun({
           n={2}
           at="now"
           title={W.signInDidnt}
-          line={(mine.signIn === "failed" && mine.signInLine) || W.signInDidntLine(facts.name)}
+          line={(mine.signIn === "failed" && mine.signInLine) || signInDidntLine(row)}
         >
           <div className="fr-acts">
             <Button primary={primary} onClick={() => signIn(agent)}>
@@ -1457,7 +1468,7 @@ export function FirstRun({
               {W.checkAgain}
             </Button>
           </div>
-          <SignInCommand row={row} shell={shell} />
+          <OtherSignIn row={row} shell={shell} />
         </Step>
       );
     else

@@ -19,11 +19,25 @@ import {
 } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { forConversation } from "../context.ts";
-import { ProgramNeedsError } from "../find.ts";
+import { CantAskEveryTimeError, ProgramNeedsError, RulesNotTakenError } from "../find.ts";
 import { STOP_KILL_MS } from "../name.ts";
 import { OpenWork } from "../settle.ts";
 import { programEndedWords, type ProgramExit } from "../transport.ts";
 import { UntriedVersionError } from "../tried.ts";
+import {
+  allowedAbove,
+  AskPlanError,
+  CODEX_ASKS_FROM,
+  type ConfigLayers,
+  holdsAsking,
+  hooksNotTaken,
+  letsToolsRun,
+  type ListedHook,
+  nextPlan,
+  samePlan,
+  serversIn,
+} from "./ask-plan.ts";
+import type { Asking, HookAnswer, HookAsk } from "./asking.ts";
 import { OpenAsks } from "./asks.ts";
 import type {
   ThreadBackgroundTerminal,
@@ -34,6 +48,7 @@ import type {
 } from "./background-terminals.ts";
 import { openConversation, TOOL_SERVERS_GRACE_MS } from "./conversation.ts";
 import { codexLimits, DEFAULT_QUOTA, mergeLimits, refusedChoice, turnFailure } from "./failure.ts";
+import { HOOK_SERVER_NAME } from "./hook-server.ts";
 import { turnInput } from "./items.ts";
 import { codexTurnChoice } from "./models.ts";
 import { permissionPolicy } from "./permissions.ts";
@@ -43,15 +58,18 @@ import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
 import {
   APPROVE_TOOL_CALL,
   type CodexAsk,
+  DECLINE,
   describeAsk,
   engineToolCall,
   ownSettingsRefusal,
 } from "./requests.ts";
 import {
   handshake,
+  isFrom,
   NoAnswerError,
   refuseUntriedCodex,
   Rpc,
+  RpcError,
   saysTools,
   SYSTEM_CLOCK,
   type RpcId,
@@ -81,7 +99,7 @@ import {
   toolOn,
   TOOLS_MAX,
 } from "../rules.ts";
-import { OwnSettings } from "../settings-files.ts";
+import { OWN_SETTINGS_RULE, OwnSettings, WORK_SETTINGS_REFUSAL } from "../settings-files.ts";
 import { notificationEffect, type ConversationUsed } from "./notifications.ts";
 import { childEnded, type CodexProcess } from "./transport.ts";
 import { newTurn, type Ending, type Turn } from "./turn.ts";
@@ -92,6 +110,13 @@ const earlier = (turn: Turn, startedIn: string | null | undefined): boolean =>
 
 /** How long `ended` waits for a program that was asked to stop: past when it is killed. */
 const END_WAIT_MS = STOP_KILL_MS + 1_000;
+
+/** What a run ends with once a command of the bot's started that never came through our hook. */
+export const NOT_ASKED =
+  "Codex took a step without checking with Clawtrate first, so this run was stopped.";
+
+/** The answers a question of our own hook takes: each is for that one call. */
+const ONCE: ReadonlySet<string> = new Set(["accept", DECLINE]);
 
 /** The tools of the server `name` in an answer to `mcpServerStatus/list`; undefined when it doesn't say. */
 function toolsIn(answer: unknown, name: string): string[] | undefined {
@@ -151,8 +176,17 @@ export class CodexSession implements AgentSession {
   #folderServers: readonly string[] = [];
   #readingServers = false;
   #toolsReported = false;
-  /** Codex started a tool server the bot's rules deny, or gave the bot a tool they deny. */
-  #notHeld: RulesNotHeldError | undefined;
+  /**
+   * Codex started a tool server the bot's rules deny, gave the bot a tool they deny, or ran a
+   * command of a bot that asks without asking.
+   */
+  #notHeld: Error | undefined;
+  /** What answers Codex's hooks, for a bot that asks before changes. */
+  readonly #asking: Asking | undefined;
+  #endedItself = false;
+  /** The questions our own hook has open, by the id each has instead of Codex's. */
+  readonly #hookAsks = new Map<RpcId, (result: unknown) => void>();
+  #hookAsked = 0;
   /** The servers Codex was started with tools of turned off by the bot's rules. */
   readonly #ruled: readonly string[];
   /** Those of them not known yet to have left the tools out, or not to have started. */
@@ -181,7 +215,13 @@ export class CodexSession implements AgentSession {
     receipts = false,
     ownServers?: readonly string[],
     ruledServers: readonly string[] = [],
+    asking?: Asking,
   ) {
+    this.#asking = asking;
+    if (asking) {
+      asking.ask = (question, gone) => this.#askFromHook(question, gone);
+      process.onTrace?.((line) => asking.trace(line));
+    }
     this.#clock = clock;
     this.#receipts = receipts;
     this.#process = process;
@@ -208,6 +248,11 @@ export class CodexSession implements AgentSession {
     );
   }
 
+  /** The conversation's own id, once it is open. */
+  get conversation(): string | undefined {
+    return this.#threadId ?? undefined;
+  }
+
   /** Codex's notifications that could not be handled and were dropped. */
   get dropped(): number {
     return this.#rpc.dropped;
@@ -223,6 +268,7 @@ export class CodexSession implements AgentSession {
     try {
       const { userAgent } = (await handshake(this.#rpc, version)) ?? {};
       if (this.#input.permissionMode === "ask") refuseUntriedCodex(userAgent);
+      if (this.#asking) await this.#setToAsk(this.#asking, userAgent);
       this.#saysTools = saysTools(userAgent);
       const unheld = this.#saysTools ? [] : this.#ruled.flatMap((name) => this.#toolRules(name));
       if (unheld.length > 0) {
@@ -243,8 +289,55 @@ export class CodexSession implements AgentSession {
       this.#emit({ type: "session", status: "ready", agentSessionId: threadId, ...said, ...ran });
     } catch (error) {
       await this.close();
-      throw this.#notHeld ?? this.#error(error);
+      const kept =
+        error instanceof AskPlanError ||
+        error instanceof CantAskEveryTimeError ||
+        error instanceof RulesNotTakenError;
+      throw this.#notHeld ?? (kept ? error : this.#error(error));
     }
+  }
+
+  /**
+   * Resolves once Codex has our hooks, on and trusted, and no setting that lets a tool run without
+   * asking. Fails with `CantAskEveryTimeError` on a version without them, and with `AskPlanError` when
+   * Codex has to be started with other settings.
+   */
+  async #setToAsk(asking: Asking, userAgent: unknown): Promise<void> {
+    if (!isFrom(CODEX_ASKS_FROM, userAgent))
+      throw new CantAskEveryTimeError(`Asking takes Codex ${CODEX_ASKS_FROM} or later`);
+    const { plan, hooks, settings } = await this.#planNow(asking);
+    if (!samePlan(plan, asking.plan)) throw new AskPlanError(plan);
+    if (!holdsAsking(plan, hooks)) throw hooksNotTaken();
+    if (letsToolsRun(settings)) throw allowedAbove();
+    asking.settled([...serversIn(settings), ...(this.#engine ? [this.#engine.name] : [])]);
+  }
+
+  /** What a start of Codex that asks would be given, from the settings and hooks it has. */
+  async #planNow(asking: Asking) {
+    const { cwd } = this.#input;
+    const [read, listed] = await Promise.all([
+      this.#rpc.request<ConfigLayers | null>("config/read", { cwd, includeLayers: true }),
+      this.#rpc.request<{ data?: { hooks?: ListedHook[] }[] } | null>("hooks/list", {
+        cwds: [cwd],
+      }),
+    ]);
+    const settings = read ?? {};
+    const hooks = (listed?.data ?? []).flatMap((each) => each.hooks ?? []);
+    return { settings, hooks, plan: nextPlan(asking.plan, settings, hooks) };
+  }
+
+  /** Whether Codex, as it was started, still asks: false once the person's settings need another start. */
+  async stillAsks(): Promise<boolean> {
+    if (!this.#asking || this.#state.status !== "ready") return true;
+    const now = await this.#planNow(this.#asking).catch((error: unknown) => {
+      // Their settings don't go together with those of its start.
+      if (error instanceof RpcError) return undefined;
+      throw error;
+    });
+    if (now === undefined) return false;
+    const { plan, hooks, settings } = now;
+    const same = samePlan(plan, this.#asking.plan);
+    return same && holdsAsking(plan, hooks) && !letsToolsRun(settings);
   }
 
   subscribe(listener: (event: AgentEvent) => void): () => void {
@@ -357,7 +450,7 @@ export class CodexSession implements AgentSession {
   }): Promise<void> {
     this.#input.beforeActing?.();
     const { event, reply } = this.#asks.answer(input.requestId, input.answer);
-    if (reply) this.#rpc.respond(reply.id, reply.result);
+    if (reply) this.#reply(reply.id, reply.result);
     this.#emit(event);
   }
 
@@ -366,8 +459,14 @@ export class CodexSession implements AgentSession {
     if (this.#turn) this.#end(this.#turn, { outcome: "stopped" });
     this.#overFor(new Error("the session is closed"));
     this.#rpc.detach();
+    this.#asking?.close();
     this.#process.stop();
     this.#emit({ ...this.#state, status: "closed" });
+  }
+
+  /** Whether Codex ended by itself, not by `close`. */
+  get endedItself(): boolean {
+    return this.#endedItself;
   }
 
   /** Resolves once the program of a closed session has ended, or `END_WAIT_MS` later. */
@@ -400,6 +499,10 @@ export class CodexSession implements AgentSession {
   #toolServerSeen(params: unknown) {
     const { name, threadId, status } = (params ?? {}) as Record<string, unknown>;
     if (typeof name !== "string" || name === "") return;
+    if (this.#asking && name === HOOK_SERVER_NAME) {
+      if (status === "failed") this.#endWith(hooksNotTaken(), { rulesLeft: true });
+      return;
+    }
     const isEngine = name === this.#engine?.name;
     const pattern =
       this.#ruleAbout(name) ??
@@ -480,12 +583,13 @@ export class CodexSession implements AgentSession {
   }
 
   /** Ends the running turn, if any, and the session; one still opening, or a turn's start, fails. */
-  #endWith(error: RulesNotHeldError) {
+  #endWith(error: Error, mark?: { rulesLeft: true } | { notChecked: true }) {
     this.#notHeld ??= error;
     this.#reportTools();
     const { message } = this.#notHeld;
-    if (this.#turn)
-      this.#end(this.#turn, { failure: { kind: "other", rulesNotHeld: true, message } });
+    const rules =
+      this.#notHeld instanceof RulesNotHeldError ? { rulesNotHeld: true as const } : mark;
+    if (this.#turn) this.#end(this.#turn, { failure: { kind: "other", ...rules, message } });
     void this.close();
   }
 
@@ -504,7 +608,7 @@ export class CodexSession implements AgentSession {
       .catch(() => undefined);
     const servers = answer?.config?.mcp_servers;
     if (typeof servers !== "object" || servers === null) return;
-    this.#ownServers = Object.keys(servers);
+    this.#ownServers = Object.keys(servers).filter((name) => name !== HOOK_SERVER_NAME);
     // The kind of file each setting comes from, by the setting's whole name.
     const origins = Object.entries(answer?.origins ?? {});
     this.#folderServers = this.#ownServers.filter((name) => {
@@ -524,7 +628,7 @@ export class CodexSession implements AgentSession {
     const own = this.#ownServers;
     if (own === undefined) return undefined;
     this.#toolsReported = true;
-    const denied = this.#notHeld?.unheld ?? [];
+    const denied = this.#notHeld instanceof RulesNotHeldError ? this.#notHeld.unheld : [];
     const seen = [...this.#toolServers];
     const holds = (name: string) =>
       own.includes(name) &&
@@ -685,8 +789,14 @@ export class CodexSession implements AgentSession {
     }
   }
 
-  #onNotification(method: string, params: unknown) {
-    if (method === "mcpServer/startupStatus/updated") this.#toolServerSeen(params);
+  #onNotification(method: string, said: unknown) {
+    if (method === "hook/started") return this.#asking?.hookStarted(said);
+    const { params, passed } = this.#asking?.read(method, said) ?? { params: said, passed: true };
+    if (method === "mcpServer/startupStatus/updated") {
+      this.#toolServerSeen(params);
+      // Clawtrate's own, which nobody is told of.
+      if ((params as { name?: unknown } | null)?.name === HOOK_SERVER_NAME) return;
+    }
     this.#follow(method, params);
     const effect = notificationEffect(method, params, {
       threadId: this.#threadId,
@@ -697,7 +807,8 @@ export class CodexSession implements AgentSession {
       receipts: this.#receipts,
       used: this.#used,
     });
-    if (!effect) return;
+    if (!effect)
+      return passed ? undefined : this.#endWith(new Error(NOT_ASKED), { notChecked: true });
     if (effect.limits) {
       const quota = effect.limits.limitId || DEFAULT_QUOTA;
       this.#limits.set(quota, mergeLimits(this.#limits.get(quota) ?? null, effect.limits));
@@ -715,6 +826,7 @@ export class CodexSession implements AgentSession {
       }
     }
     for (const event of effect.notices ?? []) this.#emit(event);
+    if (!passed) return this.#endWith(new Error(NOT_ASKED), { notChecked: true });
     const turn = this.#turn;
     if (effect.resolvedRequest !== undefined) {
       for (const event of this.#asks.dismiss(effect.resolvedRequest)) this.#emit(event);
@@ -761,7 +873,38 @@ export class CodexSession implements AgentSession {
     this.#emit({ type: "turn_started", turnId: turn.id });
   }
 
-  #onRequest(rpcId: RpcId, method: string, params: unknown) {
+  /** Codex's reply to its own request, or our hook's to the question it put. */
+  #reply(id: RpcId, result: unknown) {
+    const answer = this.#hookAsks.get(id);
+    if (answer === undefined) return this.#rpc.respond(id, result);
+    this.#hookAsks.delete(id);
+    answer(result);
+  }
+
+  /** Puts a question of our own hook as Codex would put it, for this one call. */
+  async #askFromHook({ method, params, paths }: HookAsk, gone: AbortSignal): Promise<HookAnswer> {
+    const id = `hook-${(this.#hookAsked += 1)}`;
+    // The item it is about, which Codex hasn't named yet.
+    if (paths !== undefined) this.#turn?.changes.set(String(params.itemId), paths);
+    const answered = Promise.withResolvers<unknown>();
+    this.#hookAsks.set(id, answered.resolve);
+    gone.addEventListener("abort", () => {
+      if (!this.#hookAsks.delete(id)) return;
+      for (const event of this.#asks.dismiss(id)) this.#emit(event);
+      answered.resolve(undefined);
+    });
+    this.#onRequest(id, method, params);
+    const { decision, action, permissions, why } = ((await answered.promise) ?? {}) as Record<
+      string,
+      unknown
+    >;
+    if ([decision, action].includes("accept") || Object.keys(permissions ?? {}).length > 0)
+      return { yes: true };
+    return { yes: false, ...(typeof why === "string" && { why }) };
+  }
+
+  #onRequest(rpcId: RpcId, method: string, said: unknown) {
+    const { params } = this.#asking?.read(method, said) ?? { params: said };
     const own = this.#own;
     const changed = (itemId: string) => this.#turn?.changes.get(itemId);
     const engine = ownServer(this.#engine);
@@ -774,14 +917,23 @@ export class CodexSession implements AgentSession {
     // Nobody can answer a request outside the running turn, a helper's included, or one of a turn
     // being stopped, so it is declined at once.
     if (!turn || turn.stopping || elsewhere || helper)
-      return this.#rpc.respond(rpcId, ask.reply(ask.parts.map(() => null)));
+      return this.#reply(rpcId, ask.reply(ask.parts.map(() => null)));
     // The machine's settings and, in ask, the bot's own files are protected before a card appears.
-    const refusal = () =>
-      own === undefined
-        ? undefined
-        : ownSettingsRefusal(method, params, own, this.#input.cwd, (id) => turn.changes.get(id));
+    const refusal = () => {
+      if (own === undefined) return undefined;
+      const { cwd } = this.#input;
+      const no = ownSettingsRefusal(method, params, own, cwd, (id) => turn.changes.get(id));
+      if (no === undefined || !this.#hookAsks.has(rpcId)) return no;
+      // Our hook can say why.
+      return { why: own.working ? WORK_SETTINGS_REFUSAL : OWN_SETTINGS_RULE };
+    };
     const refused = refusal();
-    if (refused !== undefined) return this.#rpc.respond(rpcId, refused);
+    if (refused !== undefined) return this.#reply(rpcId, refused);
+    // Its yes was given where our hook asked.
+    const given = this.#hookAsks.has(rpcId)
+      ? undefined
+      : this.#asking?.alreadyAllowed(method, params);
+    if (given !== undefined) return this.#reply(rpcId, given);
     // In ask, the engine's own tools that reach only the person or the bot run with no card, and so
     // does each one the engine asks about itself, as the call comes to it; else a turn's tasks of
     // its own past the first ask.
@@ -796,17 +948,27 @@ export class CodexSession implements AgentSession {
       (engine?.asks?.tools.includes(call.tool) || runsWithNoCard(call.tool, count))
     ) {
       const result = refusalNow(this.#input) === undefined ? APPROVE_TOOL_CALL : ask.reply([null]);
-      return this.#rpc.respond(rpcId, result);
+      return this.#reply(rpcId, result);
     }
     // A card can omit a move's destination or shorten a path. Check the original again at reply.
     const pending: CodexAsk = this.#input.workSettings
       ? { ...ask, reply: (answers) => refusal() ?? ask.reply(answers) }
       : ask;
-    for (const event of this.#asks.add(rpcId, pending, turn)) this.#emit(event);
+    const once = this.#hookAsks.has(rpcId)
+      ? {
+          ...pending,
+          parts: pending.parts.map((part) => ({
+            ...part,
+            options: part.options.filter(({ id }) => ONCE.has(id)),
+          })),
+        }
+      : pending;
+    for (const event of this.#asks.add(rpcId, once, turn)) this.#emit(event);
   }
 
   #onExit(exit: ProgramExit) {
     if (this.#state.status === "closed") return;
+    this.#endedItself = childEnded(exit);
     if (this.#turn) {
       const message = exit.status === "success" ? undefined : programEndedWords("Codex", exit);
       const failure: TurnFailure = { kind: "process_ended", ...(message ? { message } : {}) };
@@ -815,6 +977,7 @@ export class CodexSession implements AgentSession {
     }
     this.#overFor(new Error(programEndedWords("Codex", exit)));
     this.#rpc.detach();
+    this.#asking?.close();
     this.#emit({ ...this.#state, status: "closed" });
   }
 
@@ -828,6 +991,8 @@ export class CodexSession implements AgentSession {
     if (turn.codexId) this.#endedTurns.add(turn.codexId);
     turn.forget();
     this.#asks.forget(turn);
+    for (const id of [...this.#hookAsks.keys()]) this.#reply(id, undefined);
+    this.#asking?.turnEnded();
     // Codex named no server at all, or one still hasn't started: a list kept from before is out of date.
     if ("outcome" in ending && (!this.#toolsReported || this.#starting.size > 0))
       this.#reportTools();
