@@ -250,7 +250,7 @@ async function update(port, name, app) {
         }, s.install.offerId)
         .catch(() => {});
     await sleep(1500);
-    const sheet = page.getByRole("dialog").getByRole("button", { name: /^Restart/ });
+    const sheet = page.getByRole("alertdialog").getByRole("button", { name: "Restart", exact: true });
     if (await sheet.count().catch(() => 0))
       await sheet
         .first()
