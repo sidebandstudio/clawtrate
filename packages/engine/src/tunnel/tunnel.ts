@@ -538,7 +538,9 @@ export function createTunnel(options: TunnelOptions): Tunnel {
 
   /** While an add turned off waits on record, a look of the engine's own every `TUNNEL_OFF_LOOK_MS`. */
   const followOff = (): void => {
-    if (following !== undefined || closed() || port === undefined || !offAsked()) return;
+    if (following !== undefined || closed() || port === undefined) return;
+    // Its wait may have run out since the last look told the shell.
+    if (!offAsked()) return changed();
     following = clock.after(TUNNEL_OFF_LOOK_MS, () => {
       following = undefined;
       // Past the add's wait nothing more is looked at, and the shell drops `offPending`.

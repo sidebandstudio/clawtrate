@@ -829,6 +829,28 @@ describe("#2112: Turn off while the add may still show", () => {
     expect(await call("tunnel.off")).toEqual({ result: "off", removed: false, entry: "none" });
   });
 
+  it("#2112: tells that it is no longer pending whichever moment of the last look its wait ends in", async () => {
+    // Every reading of the clock in that look takes a millisecond, and the wait ends at each in turn.
+    for (let left = 2; left <= 12; left++) {
+      const { call, clock, tunnel } = await cutAdd(stand());
+      expect(await call("tunnel.off")).toEqual({ result: "failed", reason: "pending" });
+      let told = tunnel.shell();
+      tunnel.subscribe(() => (told = tunnel.shell()));
+      expect(told).toMatchObject({ offPending: true });
+      const { now } = clock;
+      clock.jump(TUNNEL_ADD_WAIT_MS - left - now());
+      clock.now = () => {
+        clock.jump(1);
+        return now();
+      };
+      clock.advance(0);
+      await settle();
+      clock.now = now;
+      await followed(clock);
+      expect(told, `with ${left} ms left`).not.toHaveProperty("offPending");
+    }
+  });
+
   it.each([
     ["another target", { "/": { Proxy: "http://127.0.0.1:9" } }],
     ["more than its root", { "/": { Proxy: TARGET }, "/api": { Proxy: TARGET } }],
