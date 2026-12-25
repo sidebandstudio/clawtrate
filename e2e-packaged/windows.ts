@@ -511,7 +511,7 @@ for ($i = 0; $i -lt 40 -and $null -eq $menu; $i++) {
   $menu = @([ClawtrateCheck.Desk]::Shown($id, $false)) | Where-Object { $before -notcontains $_ } | Select-Object -First 1
 }
 if ($null -eq $menu) { throw 'no menu opened' }
-# The menu tells its items only once it has been asked for them, so it is asked again while it has none.
+# A menu that has just opened may not say its items yet, so it is asked again while it has none.
 $items = @()
 for ($i = 0; $i -lt 20 -and $items.Count -eq 0; $i++) {
   Start-Sleep -Milliseconds 500
