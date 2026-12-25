@@ -6,6 +6,7 @@ import {
   chatSignInText,
   type ChatDelivery,
   type ChatFromService,
+  type ChatSend,
 } from "@clawtrate/core";
 import { sign } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -347,6 +348,29 @@ describe("a question whose computer can't be reached", () => {
       expect((await connects()).events).toEqual(["e1", "e2"]);
     },
   );
+
+  it("#5841: goes on saying that it waits as a whole answer from before the cut is looked at", async () => {
+    const sent: ChatSend["what"][] = [];
+    const { connects, passes, room, told } = createRoom(undefined, {
+      send: async (_, { what }) => {
+        sent.push(what);
+        return { outcome: "posted" };
+      },
+    });
+    const { cut, say } = await connects();
+    await room.deliver(question("e1"));
+    const what = { as: "post", text: "The light is on." };
+    const ids = { sendId: "s1", linkId: "link-1", threadId: "1", eventId: "e1" };
+    await say({ t: "call", id: "c1", kind: "send", ...ids, at: Date.now(), last: true, what });
+    await passes(0);
+    cut();
+    await passes(90 * SECOND);
+    expect(await room.deliver(question("e2"))).toBe("held");
+    await passes(20 * SECOND);
+    await passes(20 * SECOND);
+    expect(told).toEqual([["e2", "held"]]);
+    expect(sent).toEqual([what]);
+  });
 
   it("#5721: leaves only ids in the store, and none once it is over", async () => {
     const { kept, passes, room } = createRoom();

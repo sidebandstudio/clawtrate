@@ -595,8 +595,10 @@ export class EngineRoom implements EnginePort {
         if (!link) return;
         const room = this.#parts.installation(link.installationId);
         if (!run.whole) await room.away(this.#id, run);
-        // Beside its answer only the sign that it works may still stand, and none at an address.
-        else if (!run.alone) await room.send(this.#id, signGone(run));
+        // Beside its answer only the sign that it works may still stand, and none at an address. What
+        // stands there of one that waits stays.
+        else if (!run.alone && !this.#waiting().some(besides(run)))
+          await room.send(this.#id, signGone(run));
       }),
     );
     return true;
