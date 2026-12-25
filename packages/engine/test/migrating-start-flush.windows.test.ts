@@ -16,6 +16,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { latestCopy } from "../src/record-copy.ts";
 import {
   ATTEMPT_FILE,
+  markOpened,
   MAX_FAILED_STARTS,
   OPENED_KEY,
   openedFor,
@@ -271,6 +272,61 @@ describe("a start that migrates its record, as the app's engine starts", () => {
     expect(readRecord(record)).toEqual({ schema: SCHEMA_VERSION, mark: BEFORE });
     expect(readAttempt(home)).toEqual(left);
     expect(latestCopy(home)?.name).toBe(left?.copy);
+    failing = false;
+    await startAndClose(home);
+    expect(readRecord(record)).toEqual({ schema: SCHEMA_VERSION, mark: SCHEMA_VERSION });
+    expect(readdirSync(home)).not.toContain(ATTEMPT_FILE);
+  });
+
+  it("#312: whose record is open to apps already, and whose old note can't be removed, lets go of the record, and the next start in this process opens", () => {
+    const { home, record } = oldHome();
+    const first = openForStart(home, { version: "2.0.0", now: 1 });
+    // Committed, and ended before it cleared its note.
+    markOpened(first.db, SCHEMA_VERSION);
+    first.db.close();
+    first.lock.release();
+    const { rmSync } = fs;
+    onTestFinished(() => {
+      fs.rmSync = rmSync;
+      syncBuiltinESMExports();
+    });
+    // As on Windows while another program holds the note open.
+    fs.rmSync = (path, options) => {
+      if (basename(String(path)) === ATTEMPT_FILE)
+        throw Object.assign(new Error("EBUSY: resource busy or locked, unlink"), { code: "EBUSY" });
+      rmSync(path, options);
+    };
+    syncBuiltinESMExports();
+    expect(() => openForStart(home, { version: "2.0.0", now: 2 })).toThrow("EBUSY");
+    fs.rmSync = rmSync;
+    syncBuiltinESMExports();
+    const next = openForStart(home, { version: "2.0.0", now: 3 });
+    next.db.close();
+    next.lock.release();
+    expect(next.mode).toBe("open");
+    expect(readAttempt(home)).toBeUndefined();
+    expect(readRecord(record)).toEqual({ schema: SCHEMA_VERSION, mark: SCHEMA_VERSION });
+  });
+
+  it("#312: again after a hold, and whose note can't be flushed, holds the record as it was, and the next start migrates", async () => {
+    const { home, record } = oldHome();
+    for (let now = 1; now <= MAX_FAILED_STARTS + 1; now += 1) {
+      const opened = openForStart(home, { version: "2.0.0", now });
+      opened.db.close();
+      opened.lock.release();
+    }
+    const left = readAttempt(home);
+    expect(left).toMatchObject({ failures: MAX_FAILED_STARTS, held: true });
+    let failing = true;
+    recordCalls((name) => (failing && name.startsWith(`${ATTEMPT_FILE}.`) ? "EIO" : undefined));
+    for (const now of [5, 6]) {
+      const held = openForStart(home, { version: "2.0.0", now });
+      held.db.close();
+      held.lock.release();
+      expect(held).toMatchObject({ mode: "held", why: "no-copy", detail: "EIO", schema: BEFORE });
+      expect(readRecord(record)).toEqual({ schema: BEFORE, mark: BEFORE });
+      expect(readAttempt(home)).toEqual(left);
+    }
     failing = false;
     await startAndClose(home);
     expect(readRecord(record)).toEqual({ schema: SCHEMA_VERSION, mark: SCHEMA_VERSION });

@@ -478,11 +478,9 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const recordPath = join(home, RECORD);
   const found = readAttempt(home);
   let mine = found?.version === version && found.to === reads ? found : undefined;
-  // A start after one that held the record closed is a deliberate restart: it tries again.
-  if (mine?.held === true) {
-    mine = { ...mine, failures: 0, held: false };
-    writeAttempt(home, mine);
-  }
+  // A start after one that held the record closed is a deliberate restart: it tries again. Its note
+  // says so once it is written again, before anything migrates.
+  if (mine?.held === true) mine = { ...mine, failures: 0, held: false };
   const peek = peekRecord(recordPath);
   if (peek !== undefined && peek.schema > reads) {
     backFromNewer(home, options, lock);
@@ -564,37 +562,37 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
     return held(error.why, error.message, error.room);
   }
   if (attempt !== undefined) return { mode: "closed", db, attempt };
-  const schema = schemaOf(db);
-  if (mine !== undefined && openedFor(db) < schema && mine.to === schema) {
-    // An earlier start of this version migrated it and ended before it committed.
-    if (mine.failures >= MAX_FAILED_STARTS) {
-      db.close();
-      restoreOwn(home, mine, schema, now);
-      return held("failing", mine.reason ?? "");
-    }
-    attempt = { ...mine, failures: mine.failures + 1 };
-    try {
+  try {
+    const schema = schemaOf(db);
+    if (mine !== undefined && openedFor(db) < schema && mine.to === schema) {
+      // An earlier start of this version migrated it and ended before it committed.
+      if (mine.failures >= MAX_FAILED_STARTS) {
+        db.close();
+        restoreOwn(home, mine, schema, now);
+        return held("failing", mine.reason ?? "");
+      }
+      attempt = { ...mine, failures: mine.failures + 1 };
       writeAttempt(home, attempt);
-    } catch (error) {
-      // Let go of, so the next start in this process can open it.
-      db.close();
-      throw error;
+      return { mode: "closed", db, attempt };
     }
-    return { mode: "closed", db, attempt };
+    if (found !== undefined && (mine === undefined || openedFor(db) >= schema)) clearAttempt(home);
+    if (openedFor(db) < schema) markOpened(db, schema);
+    // A switch that named this version and is over, its links agreeing: it came back to it with the
+    // record its own, or it opened it already.
+    const pending = readSwitch(home);
+    if (
+      pending !== undefined &&
+      (pending.from === version || (pending.to === version && pending.migrates !== false)) &&
+      linksAgree(options.root, version)
+    ) {
+      retireSwitch(home, pending);
+    }
+    return { mode: "open", db };
+  } catch (error) {
+    // Let go of, so the next start in this process can open it.
+    if (db.isOpen) db.close();
+    throw error;
   }
-  if (found !== undefined && (mine === undefined || openedFor(db) >= schema)) clearAttempt(home);
-  if (openedFor(db) < schema) markOpened(db, schema);
-  // A switch that named this version and is over, its links agreeing: it came back to it with the
-  // record its own, or it opened it already.
-  const pending = readSwitch(home);
-  if (
-    pending !== undefined &&
-    (pending.from === version || (pending.to === version && pending.migrates !== false)) &&
-    linksAgree(options.root, version)
-  ) {
-    retireSwitch(home, pending);
-  }
-  return { mode: "open", db };
 }
 
 /**
