@@ -1266,6 +1266,8 @@ export type BridgeCommand =
        * lost answer is answered with the bot the first one made, never a second bot.
        */
       commandId?: string;
+      /** The card of a bot's suggestion New bot was opened from: the engine keeps a receipt on it. */
+      proposal?: BotTeamPress;
     }
   /**
    * `failedOnly`: let go only a create that failed and made nothing, never a bot left to finish,
@@ -4969,6 +4971,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.commandId === undefined
           ? {}
           : { commandId: id(command.commandId, "create command") }),
+        ...botTeamPress(command.proposal),
       };
     case "sendSetupMessage":
       return {
