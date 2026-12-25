@@ -536,26 +536,50 @@ export function denyingRule(
 /** Claude Code's tools for what a tool server offers beside its tools; `server` says which one's. */
 const RESOURCE_TOOLS: ReadonlySet<string> = new Set([
   "ListMcpResourcesTool",
+  "McpEvents",
   "ReadMcpResourceDirTool",
   "ReadMcpResourceTool",
 ]);
 
-/** Whether a call of `tool` with `input` is about the resources of every tool server at once. */
+/** Whether `tool` is about what tool servers offer beside their tools. */
+export const isAboutOffers = (tool: string): boolean => RESOURCE_TOOLS.has(tool);
+
+/**
+ * The server a call of `tool` with `input` asks for what it offers, as its tools' names start, or
+ * none. Its name is one word there, so it never reads as one of a server's tools.
+ */
+export const offeringServer = (tool: string, input: ToolInput): string | undefined =>
+  RESOURCE_TOOLS.has(tool) && !isForAllServers(tool, input)
+    ? `mcp__${String(input.server)
+        .trim()
+        .replace(/[^A-Za-z0-9-]+/gu, "_")
+        .slice(0, RULE_MAX_CHARS)}`
+    : undefined;
+
+/** Whether a call of `tool` with `input` is about what every tool server offers so at once. */
 export const isForAllServers = (tool: string, { server }: ToolInput): boolean =>
   RESOURCE_TOOLS.has(tool) && (typeof server !== "string" || server.trim() === "");
 
+/** The patterns of `patterns` that are each about a whole tool server. */
+const wholeServers = (patterns: readonly string[]): string[] =>
+  patterns.filter((pattern) => ruleKind(pattern) === "server");
+
+/** Whether `deny` turns off the server whose prompt is run by the name `command`. */
+export const isPromptOff = (deny: readonly string[], command: string): boolean =>
+  denyingRule(wholeServers(deny), command) !== undefined;
+
 /**
- * The whole-server rule of `deny` that refuses a call of `tool` for a server's resources, or none:
- * the one about the server `input` names or, when it names none, any. A server is matched as its
- * tools' names are, and also with runs of `_` as one: Claude Code names some servers' tools so.
+ * The whole-server pattern of `patterns` a call of `tool` for a server's resources falls under, or
+ * none: the one about the server `input` names or, when it names none, any. A server is matched as
+ * its tools' names are, and also with runs of `_` as one: Claude Code names some servers' tools so.
  */
 export function resourceRule(
-  deny: readonly string[],
+  patterns: readonly string[],
   tool: string,
   input: ToolInput,
 ): string | undefined {
   if (!RESOURCE_TOOLS.has(tool)) return undefined;
-  const rules = deny.filter((pattern) => ruleKind(pattern) === "server");
+  const rules = wholeServers(patterns);
   if (isForAllServers(tool, input)) return rules[0];
   const named = `mcp__${String(input.server)}`;
   const short = (name: string) => serverForm(name).replace(/_+/gu, "_").replace(/_$/u, "");
@@ -609,7 +633,7 @@ export const refusedWords = (pattern: string, tool: string): string =>
 /** What the agent is told of a refused call. */
 export const refusalText = (words: string): string => `Not allowed for this bot: ${words}.`;
 
-/** Told to the agent after that for a call `isForAllServers`: one server's may still be allowed. */
+/** Told to the agent for a refused call `isForAllServers`: one server's may still be allowed. */
 export const NAME_A_SERVER = "Name one server.";
 
 /**

@@ -4095,6 +4095,30 @@ describe("the home's remote adapter", () => {
     { type: "session", status: "closed" },
   ];
 
+  it("#5080: reading what tool servers offer on another computer can't be allowed for good", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const said = (id: string, action: object) => {
+      const options = [{ id: "allow_once", label: "Allow" }];
+      const about = { kind: "approval", status: "open", prompt: "Read", options, action };
+      at.event({ type: "request", turnId: "t1", id, ...about });
+      return at.seen.find((each) => each.type === "request" && each.id === id);
+    };
+    const tools = [
+      "ListMcpResourcesTool",
+      "McpEvents",
+      "ReadMcpResourceDirTool",
+      "ReadMcpResourceTool",
+    ];
+    for (const tool of tools)
+      expect(said(tool, { kind: "tool", tool, exact: true })).toHaveProperty("action", {
+        kind: "tool",
+        tool,
+      });
+    const search = { kind: "tool", tool: "WebSearch", exact: true };
+    expect(said("search", search)).toHaveProperty("action", search);
+  });
+
   it("#2531: a call a rule stopped there is said in the home's words, and only for a rule of that bot's own", async () => {
     const at = await opened({ rules: { deny: ["shell"], writeOnly: ["habits.md"] } });
     await at.start("t1");

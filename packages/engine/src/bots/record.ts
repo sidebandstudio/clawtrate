@@ -11,6 +11,7 @@ import {
   type AllowedAction,
   askKindOf,
   ASKS_HELD,
+  isAboutOffers,
   type BotRules,
   checkAllowed,
   checkAskFirst,
@@ -269,6 +270,19 @@ export function missingFolderLine(bot: BotRow | undefined): string | undefined {
   return `${title} ${reason}`;
 }
 
+/**
+ * What the row says the bot was allowed for good, and when. Reading what tool servers offer is
+ * never among it: its tool's name says nothing of the server.
+ */
+function allowedIn(row: Row): Pick<BotRow, "allowed" | "allowedAt"> {
+  const listOf = <T>(json: unknown): T[] => (json == null ? [] : (JSON.parse(String(json)) as T[]));
+  const at = listOf<number | null>(row.allowed_at_json);
+  const kept = listOf<AllowedAction>(row.allowed_json).flatMap((action, n) =>
+    action.kind === "tool" && isAboutOffers(action.tool) ? [] : [{ action, at: at[n] ?? null }],
+  );
+  return { allowed: kept.map(({ action }) => action), allowedAt: kept.map((each) => each.at) };
+}
+
 const toBot = (row: Row, botsRoot?: string): BotRow => ({
   ...(row.failure === "missing" &&
     botsRoot !== undefined && { missingFolder: join(botsRoot, String(row.id)) }),
@@ -307,12 +321,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   },
   rules: row.rules_json == null ? null : (JSON.parse(String(row.rules_json)) as BotRules),
   askFirst: row.ask_first_json == null ? [] : (JSON.parse(String(row.ask_first_json)) as string[]),
-  allowed:
-    row.allowed_json == null ? [] : (JSON.parse(String(row.allowed_json)) as AllowedAction[]),
-  allowedAt:
-    row.allowed_at_json == null
-      ? []
-      : (JSON.parse(String(row.allowed_at_json)) as (number | null)[]),
+  ...allowedIn(row),
   keptAlways:
     row.kept_always_json == null ? [] : (JSON.parse(String(row.kept_always_json)) as string[]),
   tools: row.tools_json == null ? null : (JSON.parse(String(row.tools_json)) as BotTools),

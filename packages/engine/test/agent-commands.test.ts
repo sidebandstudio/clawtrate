@@ -292,6 +292,47 @@ describe("what a bot's agent offers by name", () => {
   });
 });
 
+describe("a tool server's prompts", () => {
+  const prompt = (name: string): AgentCommand => ({ name, kind: "command", description: "Greets" });
+  const MAIL = prompt("mcp__mail__greet");
+  const DOCS = prompt("mcp__docs__greet");
+
+  it("#5080: are not offered or run by name while the bot's rules turn the server off", async () => {
+    const e = await engine();
+    const { botId, taskId } = await newBot(e.peer);
+    const listed = async () =>
+      ((await read(e.peer, "bot.commands", { botId })).commands as AgentCommand[]).map(
+        ({ name }) => name,
+      );
+    const all = offers([REVIEW, MAIL, DOCS]);
+    // Each change of the rules opens a session of its own.
+    e.scripts.push([[all, SAY]], [[SAY], [all, SAY], [SAY]], [[all, SAY], [SAY]]);
+    await turn(e.peer, taskId, 1);
+    expect(await listed()).toEqual(["review", MAIL.name, DOCS.name]);
+
+    await command(e.peer, "bot.update", {
+      botId,
+      rules: { deny: ["mcp__mail", "mcp__docs__greet"] },
+    });
+    // From the first message on, before a session has reported again.
+    await turn(e.peer, taskId, 2, `/${MAIL.name} Bo`);
+    await turn(e.peer, taskId, 3, "Go");
+    expect(await listed()).toEqual(["review", DOCS.name]);
+    await turn(e.peer, taskId, 4, `/${DOCS.name} Bo`);
+
+    await command(e.peer, "bot.update", { botId, rules: null });
+    await turn(e.peer, taskId, 5);
+    expect(await listed()).toEqual(["review", MAIL.name, DOCS.name]);
+    await turn(e.peer, taskId, 6, `/${MAIL.name} Bo`);
+
+    const [, words, , other, , again] = e.started();
+    expect(words).toMatchObject({ text: `/${MAIL.name} Bo`, context: expect.any(String) });
+    expect(words?.command).toBeUndefined();
+    expect(other).toMatchObject({ text: `/${DOCS.name} Bo`, command: true });
+    expect(again).toMatchObject({ text: `/${MAIL.name} Bo`, command: true });
+  });
+});
+
 describe("a listed skill's source, and a bot's own skill read", () => {
   const NOTES: AgentCommand = { name: "notes", kind: "skill", description: "Keeps notes" };
   const LINKED: AgentCommand = { name: "linked", kind: "skill" };
