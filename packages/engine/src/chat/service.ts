@@ -1419,6 +1419,7 @@ export class ChatServices {
     return { value: { request, url } };
   }
 
+  /** `until` is by the service's clock. */
   #lasts(personId: string, attempt: Attempt, until: number): void {
     const { clock } = this.#options;
     const ms = Math.min(Math.max(until - this.#ahead - clock.now(), 0), 15 * 60_000);
@@ -1464,7 +1465,7 @@ export class ChatServices {
     attempt.places.push(
       ...places.map(({ name, place }) => ({ place, name: text(name), at: null })),
     );
-    this.#lasts(personId, attempt, this.#options.clock.now() + 10 * 60_000);
+    this.#lasts(personId, attempt, this.#options.clock.now() + this.#ahead + 10 * 60_000);
     this.#choose(personId, attempt);
     return { value: null };
   };
