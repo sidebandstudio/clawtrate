@@ -15,10 +15,36 @@
 ; of a link is a switch. electron-builder registers protocols only in macOS's Info.plist, so the
 ; installer writes the key, for this user or for every user as the install is; an update writes it
 ; again.
+;
+; An install for every user first removes this account's own install, with its uninstaller in
+; update mode, which leaves that install's key (customUnInstall below; uninstallers already out do
+; the same). The account's key wins over the machine's, so it would keep links on the removed copy.
+; The installer notes this account's install folder before anything changes and, once that install
+; is gone, removes the account's key only if it still opens the app in that folder.
+!ifndef BUILD_UNINSTALLER
+  Var clawtratePerUserDir
+  Var clawtratePerUserLink
+!endif
+
+!macro customInit
+  ReadRegStr $clawtratePerUserDir HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
+!macroend
+
 !macro customInstall
   WriteRegStr SHELL_CONTEXT "Software\Classes\clawtrate" "" "URL:Clawtrate link"
   WriteRegStr SHELL_CONTEXT "Software\Classes\clawtrate" "URL Protocol" ""
   WriteRegStr SHELL_CONTEXT "Software\Classes\clawtrate\shell\open\command" "" '"$appExe" -- "%1"'
+  ${if} $installMode == "all"
+  ${andIf} $clawtratePerUserDir != ""
+    ReadRegStr $clawtratePerUserLink HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
+    ${if} $clawtratePerUserLink == ""
+    ${andIfNot} ${FileExists} "$clawtratePerUserDir\${APP_EXECUTABLE_FILENAME}"
+      ReadRegStr $clawtratePerUserLink HKCU "Software\Classes\clawtrate\shell\open\command" ""
+      ${if} $clawtratePerUserLink == '"$clawtratePerUserDir\${APP_EXECUTABLE_FILENAME}" -- "%1"'
+        DeleteRegKey HKCU "Software\Classes\clawtrate"
+      ${endif}
+    ${endif}
+  ${endif}
 !macroend
 
 !macro customUnInstall
