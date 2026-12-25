@@ -1692,3 +1692,21 @@ it("#5153: a push about a draft says none of its words", async () => {
   answer(requestId, "decline");
   await reply;
 });
+
+it("#5392: a calendar read the person says no to never reaches Google and isn't counted", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  // Several people use the engine, so each read asks.
+  addPerson(s.db);
+  const { call, card, answer, asksToRead } = await s.chat();
+  const counted = () =>
+    s.db.prepare("SELECT value FROM meta WHERE key = ?").get(`calendar_reads:${s.idOf(DESK)}`);
+  const opened = card();
+  const reply = call("read_calendar");
+  answer(await opened, "decline");
+  expect(await reply).toMatchObject({ refused: true });
+  expect(s.fake.api).toEqual([]);
+  expect(counted()).toBeUndefined();
+  expect(await asksToRead()).toBe(true);
+  expect(JSON.parse(String(counted()!.value))).toMatchObject({ 1: 1 });
+});
