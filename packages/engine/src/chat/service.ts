@@ -213,9 +213,9 @@ const named = (value: unknown): string | null =>
   null;
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
-/** The id of what is said last of a message. */
-const lastId = ({ eventId, linkId }: Sign): string =>
-  createHash("sha256").update(`last ${linkId} ${eventId}`).digest("hex");
+/** The id of what is said of a message once: the same each time, also after a restart. */
+const fixedId = (what: "last" | "new chat", { eventId, linkId }: Sign): string =>
+  createHash("sha256").update(`${what} ${linkId} ${eventId}`).digest("hex");
 const addressOf = ({ eventId, linkId, reply, threadId }: Sign) => ({
   linkId,
   threadId,
@@ -729,14 +729,25 @@ export class ChatServices {
       this.#signs.set(received.seq, sign);
       this.#db.prepare("INSERT INTO chat_signs (seq) VALUES (?)").run(received.seq);
     }
+    // After that word of it. An "Ask" at Slack shows no sign, and has read what was said since.
+    if (received.result === "duplicate" && !(reply && place.service === "slack"))
+      queueMicrotask(() => this.#standsAgain(eventId));
     return received.result;
+  }
+
+  /** Handed over again, its place shows it as at work, also while it waits for its person. */
+  #standsAgain(eventId: string): void {
+    if (this.#closed) return;
+    for (const [seq, { paused: _, ...sign }] of this.#signs)
+      if (sign.eventId === eventId) this.#signs.set(seq, sign);
+    this.#pauses();
   }
 
   // --- A new chat -------------------------------------------------------------------------------
 
   /** One line to the person alone. In a place others read, only an offer can be that. */
-  #tell(to: Sign, alone: boolean, card: string, text: string): void {
-    void this.#send(to, alone ? { as: "post", text } : { as: "offer", card, text });
+  #tell(to: Sign, alone: boolean, card: string, text: string, sendId?: string): void {
+    void this.#send(to, alone ? { as: "post", text } : { as: "offer", card, text }, sendId);
   }
 
   #offer(card: string, to: Sign, line: string, seq: number | null): boolean {
@@ -762,12 +773,11 @@ export class ChatServices {
     const had = this.#db.prepare("SELECT 1 FROM chat_offers WHERE card = ?").get(eventId);
     if (had === undefined && this.chat.hourFull(linkId)) return "full";
     // Kept by the event, so one handed over twice counts once.
-    if (this.#offer(eventId, to, line, null)) {
-      this.chat.newChat(linkId, place.threadId);
-      const alone = link.audience === "private" || reply !== undefined;
-      // After this engine's word of it: before that it would count as one that runs.
-      queueMicrotask(() => this.#tell(to, alone, eventId, line));
-    }
+    if (this.#offer(eventId, to, line, null)) this.chat.newChat(linkId, place.threadId);
+    const alone = link.audience === "private" || reply !== undefined;
+    // After this engine's word of it: before that it would count as one that runs. Each time, as it
+    // may not have arrived.
+    queueMicrotask(() => this.#tell(to, alone, eventId, line, fixedId("new chat", to)));
     // Nothing runs, so its place shows no sign of work.
     return "duplicate";
   }
@@ -1048,11 +1058,8 @@ export class ChatServices {
     for (const [seq, sign] of this.#signs) {
       if (this.chat.outcome(seq) === undefined) continue;
       this.#signs.delete(seq);
-      // The same id each time, also after a restart, so that it is said once.
-      const sendId = lastId(sign);
       const what = this.#lastWord(seq, sign);
-      const at = this.#options.clock.now();
-      void this.#out.send({ ...addressOf(sign), sendId, at, what }).then(() => {
+      void this.#send(sign, what, fixedId("last", sign)).then(() => {
         if (this.#closed) return;
         // Cut off on the way, it may not have arrived.
         if (this.#socket.reachable) this.#signOver(seq);
@@ -1080,8 +1087,8 @@ export class ChatServices {
     return { as: "status", status: "failed", ...failed, ...event };
   }
 
-  #send(to: Sign, what: ChatSend["what"]) {
-    const send = { sendId: randomUUID(), at: this.#options.clock.now(), what };
+  #send(to: Sign, what: ChatSend["what"], sendId: string = randomUUID()) {
+    const send = { sendId, at: this.#options.clock.now(), what };
     return this.#out.send({ ...addressOf(to), ...send });
   }
 
