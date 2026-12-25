@@ -213,6 +213,8 @@ public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public int dw
 public struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
 [StructLayout(LayoutKind.Sequential)]
 public struct INPUT { public int type; public InputUnion u; }
+[StructLayout(LayoutKind.Sequential)]
+public struct SPOT { public int x; public int y; }
 public static class Desk {
   delegate bool EnumProc(IntPtr hwnd, IntPtr data);
   [StructLayout(LayoutKind.Sequential)]
@@ -226,6 +228,10 @@ public static class Desk {
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, [Out] int[] rect);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string kind, string name);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(SPOT spot);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint which);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int which, out int value, int size);
   [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, INPUT[] inputs, int size);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref IconId icon, [Out] int[] rect);
@@ -239,10 +245,35 @@ public static class Desk {
     }, IntPtr.Zero);
     return found;
   }
-  static string ClassOf(IntPtr hwnd) {
+  public static string ClassOf(IntPtr hwnd) {
     StringBuilder name = new StringBuilder(256);
     GetClassName(hwnd, name, name.Capacity);
     return name.ToString();
+  }
+  public static int Owner(IntPtr hwnd) {
+    uint owner;
+    GetWindowThreadProcessId(hwnd, out owner);
+    return (int)owner;
+  }
+  public static IntPtr Taskbar() { return FindWindow("Shell_TrayWnd", null); }
+  // The top-level window a press at x, y would reach.
+  public static IntPtr RootAt(int x, int y) {
+    SPOT spot = new SPOT();
+    spot.x = x;
+    spot.y = y;
+    return GetAncestor(WindowFromPoint(spot), 2);
+  }
+  // The top-level windows on the screen, every process's: visible, and not kept off it by Windows
+  // (cloaked), as a flyout that is closed can be.
+  public static IntPtr[] OnScreen() {
+    List<IntPtr> found = new List<IntPtr>();
+    EnumWindows(delegate (IntPtr hwnd, IntPtr data) {
+      int cloaked;
+      if (DwmGetWindowAttribute(hwnd, 14, out cloaked, 4) != 0) cloaked = 0;
+      if (IsWindowVisible(hwnd) && cloaked == 0) found.Add(hwnd);
+      return true;
+    }, IntPtr.Zero);
+    return found.ToArray();
   }
   // A sign-out the person cancels, as when another app holds it: Windows asks every top-level
   // window, and then tells each that the session goes on. Gives how many of the app's own windows
@@ -335,6 +366,16 @@ public static class Desk {
     two[1].u.mi.dwFlags = right ? 0x0010 : 0x0004;
     if (SendInput(2, two, Marshal.SizeOf(typeof(INPUT))) != 2) throw new System.ComponentModel.Win32Exception();
   }
+  // Escape, which closes a menu that is another app's.
+  public static void Escape() {
+    INPUT[] two = new INPUT[2];
+    two[0].type = 1;
+    two[0].u.ki.wVk = 0x1B;
+    two[1].type = 1;
+    two[1].u.ki.wVk = 0x1B;
+    two[1].u.ki.dwFlags = 0x0002;
+    if (SendInput(2, two, Marshal.SizeOf(typeof(INPUT))) != 2) throw new System.ComponentModel.Win32Exception();
+  }
 }
 }
 `;
@@ -415,13 +456,10 @@ export function cancelledSignOut(pid: number): { asked: number; held: number } {
   return { asked: asked!, held: held! };
 }
 
-/** What `exitFromTray` saw: where Windows put the icon, the menu's items and its picture. */
+/** What `exitFromTray` saw. */
 export type TrayMenu = {
-  /** What Windows answered about the icon at first, and once the hidden icons were shown. */
-  icon: string;
-  shownIcon: string | null;
-  /** The name of what was pressed to show the hidden icons; null when nothing had to be. */
-  chevron: string | null;
+  /** Every line of the script but the picture: where the icon was, what was pressed and what opened. */
+  said: string[];
   items: string[];
   /** Whether Exit was there and pressed. */
   pressed: boolean;
@@ -432,22 +470,23 @@ export type TrayMenu = {
 /**
  * Right-presses the process's own icon in the notification area, as a person does, reads the menu it
  * opens, takes its picture and presses Exit there, all in one script: a menu left open for a second
- * one could close meanwhile. The icon is pressed where Windows says it is, and only where no other
- * process's icon is, since another Clawtrate's looks the same. One that Windows keeps behind "Show
- * hidden icons" is pressed once that is open.
+ * one could close meanwhile. The icon is pressed where Windows says it is, behind "Show hidden icons"
+ * too. Where Windows gives no place on the screen for it, each icon named Clawtrate there is pressed
+ * in turn: another Clawtrate's looks the same, so only a menu of the process itself is read and
+ * pressed. Every press is on the taskbar, on what the hidden icons are shown in, or on that menu.
  */
 export function exitFromTray(pid: number): TrayMenu {
   const [script, env] = desk(trayMenuScript(pid));
   try {
-    return trayMenuFrom(powershell(script, env, 120_000));
+    return trayMenuFrom(powershell(script, env, 150_000));
   } catch (error) {
-    // How far it came, for the failure's report: never the picture.
-    const said = String((error as { stdout?: unknown }).stdout ?? "")
-      .split(/\r?\n/)
-      .filter((line) => line && !line.startsWith("png "));
-    throw new Error(`the icon's menu could not be used, after: ${said.join("; ") || "nothing"}`, {
-      cause: error,
-    });
+    const { said } = trayMenuFrom(String((error as { stdout?: unknown }).stdout ?? ""));
+    throw new Error(
+      `the icon's menu could not be used:\n${said.join("\n") || "nothing was said"}`,
+      {
+        cause: error,
+      },
+    );
   }
 }
 
@@ -455,9 +494,22 @@ export function exitFromTray(pid: number): TrayMenu {
 export function trayMenuScript(pid: number): string {
   return `
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase, System.Drawing
-[void][ClawtrateCheck.Desk]::SetProcessDPIAware()
 $ae = [Windows.Automation.AutomationElement]
+$desk = [ClawtrateCheck.Desk]
+$under = [Windows.Automation.TreeScope]::Descendants
+[void]$desk::SetProcessDPIAware()
 $id = ${Number(pid)}
+function Note($line) { [Console]::Out.WriteLine($line) }
+trap { Note "failed $($_.Exception.Message)"; break }
+$bar = $desk::Taskbar()
+if ($bar -eq [IntPtr]::Zero) { throw 'there is no taskbar' }
+$shell = $desk::Owner($bar)
+Note "app $id, taskbar $shell"
+# A window's process and kind, never its title.
+function Whose($window) {
+  $owner = $desk::Owner($window)
+  "$((Get-Process -Id $owner -ErrorAction SilentlyContinue).ProcessName) $owner $($desk::ClassOf($window))"
+}
 # Windows' result and the place it gave: S_OK for an icon it shows, S_FALSE for one behind the hidden
 # icons, an error for one it doesn't have.
 function Say($at) {
@@ -465,11 +517,28 @@ function Say($at) {
   $code = switch ($at[0]) { 0 { 'S_OK' } 1 { 'S_FALSE' } default { '0x{0:X8}' -f $at[0] } }
   $code + ' ' + ($at[1..4] -join ',')
 }
+# What Windows shows the hidden icons in: a window of the taskbar's process, by its known kinds, else
+# one that opened with the press on Show hidden icons.
+$kinds = 'TopLevelWindowForOverflowXamlIsland', 'NotifyIconOverflowWindow'
+$before = @($desk::OnScreen())
+function Flyout {
+  $all = @($desk::OnScreen() | Where-Object { $desk::Owner($_) -eq $shell })
+  $known = @($all | Where-Object { $kinds -contains $desk::ClassOf($_) })
+  $new = @($all | Where-Object { $before -notcontains $_ -and $desk::ClassOf($_) -notmatch 'tooltip|#32768|WindowedPopup' })
+  $known + $new | Select-Object -First 1
+}
+# Whether a press at x, y reaches the taskbar or the hidden icons, and no other window.
+function InTray($x, $y) {
+  $root = $desk::RootAt($x, $y)
+  if ($root -eq $bar) { return $true }
+  $flyout = Flyout
+  $null -ne $flyout -and $root -eq $flyout
+}
 # Whether Windows shows the icon there: Clawtrate's is under its middle, and it is no other process's.
 function OnIcon($at) {
   if ($null -eq $at -or $at[0] -ne 0 -or $at[3] -le $at[1] -or $at[4] -le $at[2]) { return $false }
   $x = [int](($at[1] + $at[3]) / 2); $y = [int](($at[2] + $at[4]) / 2)
-  if ([ClawtrateCheck.Desk]::AnothersIconAt($id, $x, $y)) { return $false }
+  if (-not (InTray $x $y) -or $desk::AnothersIconAt($id, $x, $y)) { return $false }
   try {
     # The icon's picture can be a nameless part of what has its name.
     $part = $ae::FromPoint((New-Object Windows.Point $x, $y))
@@ -480,76 +549,142 @@ function OnIcon($at) {
   } catch {}
   return $false
 }
-$at = [ClawtrateCheck.Desk]::Icon($id)
-'icon ' + (Say $at)
-if (-not (OnIcon $at)) {
-  $ignore = [Windows.Automation.PropertyConditionFlags]::IgnoreCase
-  $bars = @($ae::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.ClassName -eq 'Shell_TrayWnd' })
-  # By its names first: other items of Windows 11's taskbar can have its automation ID too.
-  $button = $null
-  foreach ($way in @($ae::NameProperty, 'Show Hidden Icons'), @($ae::NameProperty, 'Notification Chevron'), @($ae::AutomationIdProperty, 'SystemTrayIcon')) {
-    foreach ($bar in $bars) {
-      if (-not $button) { $button = $bar.FindFirst([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition($way[0], $way[1], $ignore))) }
+$at = $null
+function Place {
+  $script:at = $desk::Icon($id)
+  if (OnIcon $script:at) { Say $script:at } else { '' }
+}
+# The middles of the hidden icons named Clawtrate, each once though its parts have its name too.
+function Named {
+  $flyout = Flyout
+  if ($null -eq $flyout) { return '' }
+  $boxes = @()
+  foreach ($part in $ae::FromHandle($flyout).FindAll($under, [Windows.Automation.Condition]::TrueCondition)) {
+    if ($part.Current.Name -notlike 'Clawtrate*') { continue }
+    $box = $part.Current.BoundingRectangle
+    if ($box.Width -le 0 -or $box.Height -le 0) { continue }
+    $x = [int]($box.X + $box.Width / 2); $y = [int]($box.Y + $box.Height / 2)
+    if (-not ($boxes | Where-Object { $x -ge $_[0] -and $x -lt $_[2] -and $y -ge $_[1] -and $y -lt $_[3] })) {
+      $boxes += , @($box.X, $box.Y, ($box.X + $box.Width), ($box.Y + $box.Height), "$x,$y")
     }
   }
-  if (-not $button) { throw 'the icon is not on the taskbar, and it has no Show hidden icons' }
-  'chevron ' + $button.Current.Name
-  $box = $button.Current.BoundingRectangle
-  [ClawtrateCheck.Desk]::Press([int]($box.X + $box.Width / 2), [int]($box.Y + $box.Height / 2), $false)
-  for ($i = 0; $i -lt 20 -and -not (OnIcon $at); $i++) {
+  ($boxes | ForEach-Object { $_[4] }) -join ' '
+}
+# What a read gives twice in a row, so nothing still sliding is pressed; empty when it never does.
+function Settled($read, $tries) {
+  $last = ''
+  for ($i = 0; $i -lt $tries; $i++) {
+    $now = & $read
+    if ($now -and $now -eq $last) { return $now }
+    $last = $now
     Start-Sleep -Milliseconds 250
-    $at = [ClawtrateCheck.Desk]::Icon($id)
   }
-  'shown ' + (Say $at)
-  if (-not (OnIcon $at)) { throw 'the icon is not where Windows says it is' }
+  ''
 }
-$before = @([ClawtrateCheck.Desk]::Shown($id, $false))
-[ClawtrateCheck.Desk]::Press([int](($at[1] + $at[3]) / 2), [int](($at[2] + $at[4]) / 2), $true)
+# The names in a window, for the log.
+function Names($window) {
+  @($ae::FromHandle($window).FindAll($under, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -First 30) -join '|'
+}
+# Ends the script, with what is on the taskbar and which windows of its process are on the screen.
+function Lost($why) {
+  Note "taskbar holds $(Names $bar)"
+  foreach ($window in $desk::OnScreen()) { if ($desk::Owner($window) -eq $shell) { Note "on the screen $(Whose $window) at $($desk::RectOf($window) -join ',')" } }
+  throw $why
+}
+function ShowHidden {
+  if ($null -ne (Flyout)) { return }
+  $button = $null
+  # By its names first: other items of Windows 11's taskbar can have its automation ID too.
+  foreach ($way in @($ae::NameProperty, 'Show Hidden Icons'), @($ae::NameProperty, 'Notification Chevron'), @($ae::AutomationIdProperty, 'SystemTrayIcon')) {
+    if (-not $button) { $button = $ae::FromHandle($bar).FindFirst($under, (New-Object Windows.Automation.PropertyCondition($way[0], $way[1], [Windows.Automation.PropertyConditionFlags]::IgnoreCase))) }
+  }
+  if (-not $button) { Lost 'the taskbar has no Show hidden icons' }
+  $box = $button.Current.BoundingRectangle
+  $x = [int]($box.X + $box.Width / 2); $y = [int]($box.Y + $box.Height / 2)
+  Note "chevron $($button.Current.Name) at $x,$y"
+  if (-not (InTray $x $y)) { throw "over Show hidden icons is $(Whose ($desk::RootAt($x, $y)))" }
+  $script:before = @($desk::OnScreen())
+  $desk::Press($x, $y, $false)
+  for ($i = 0; $i -lt 20 -and $null -eq (Flyout); $i++) { Start-Sleep -Milliseconds 250 }
+  $flyout = Flyout
+  if ($null -eq $flyout) { Lost 'the hidden icons did not open' }
+  Note "flyout $(Whose $flyout) at $($desk::RectOf($flyout) -join ','), holds $(Names $flyout)"
+}
+# Right-presses at x, y and gives the menu it opened, only when that is the app's own.
+function MenuFrom($x, $y) {
+  Note "right-press at $x,$y"
+  $was = @($desk::OnScreen())
+  $desk::Press($x, $y, $true)
+  $new = @()
+  for ($i = 0; $i -lt 20; $i++) {
+    Start-Sleep -Milliseconds 250
+    $new = @($desk::OnScreen() | Where-Object { $was -notcontains $_ })
+    $own = $new | Where-Object { $desk::Owner($_) -eq $id } | Select-Object -First 1
+    if ($null -ne $own) { Note "opened $(Whose $own)"; return $own }
+  }
+  if ($new.Count -eq 0) { Note 'opened nothing' }
+  foreach ($window in $new) { Note "opened another's $(Whose $window)" }
+}
 $menu = $null
-for ($i = 0; $i -lt 40 -and $null -eq $menu; $i++) {
-  Start-Sleep -Milliseconds 250
-  $menu = @([ClawtrateCheck.Desk]::Shown($id, $false)) | Where-Object { $before -notcontains $_ } | Select-Object -First 1
+$placed = Settled \${function:Place} 4
+Note "icon $(Say $at)"
+if ($null -eq $at) { throw 'the app has no icon' }
+if (-not $placed) {
+  ShowHidden
+  $placed = Settled \${function:Place} 20
+  Note "shown $(Say $at)"
 }
-if ($null -eq $menu) { throw 'no menu opened' }
+if ($placed) { $menu = MenuFrom ([int](($at[1] + $at[3]) / 2)) ([int](($at[2] + $at[4]) / 2)) }
+for ($n = 0; $n -lt 4 -and $null -eq $menu; $n++) {
+  # Its place didn't lead to its menu: each hidden icon of the name in turn. The menu another one
+  # opened is closed with Escape, never pressed, and that can close the hidden icons too.
+  if ($n -gt 0 -or $placed) { $desk::Escape(); Start-Sleep -Milliseconds 500 }
+  ShowHidden
+  $spots = @((Settled \${function:Named} 12) -split ' ' | Where-Object { $_ })
+  Note "named Clawtrate $($spots.Count): $($spots -join ' ')"
+  if ($n -ge $spots.Count) { break }
+  $x, $y = [int[]]($spots[$n] -split ',')
+  if (InTray $x $y) { $menu = MenuFrom $x $y } else { Note "over $x,$y is $(Whose ($desk::RootAt($x, $y)))" }
+}
+if ($null -eq $menu) { throw 'no menu of the app itself opened' }
 # A menu that has just opened may not say its items yet, so it is asked again while it has none.
 $items = @()
-for ($i = 0; $i -lt 20 -and $items.Count -eq 0; $i++) {
+for ($i = 0; $i -lt 10 -and $items.Count -eq 0; $i++) {
   Start-Sleep -Milliseconds 500
-  $items = @($ae::FromHandle($menu).FindAll([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition($ae::ControlTypeProperty, [Windows.Automation.ControlType]::MenuItem))))
+  $items = @($ae::FromHandle($menu).FindAll($under, (New-Object Windows.Automation.PropertyCondition($ae::ControlTypeProperty, [Windows.Automation.ControlType]::MenuItem))))
 }
-'items ' + (($items | ForEach-Object { $_.Current.Name }) -join '|')
+Note "items $(($items | ForEach-Object { $_.Current.Name }) -join '|')"
 $exit = $items | Where-Object { $_.Current.Name -eq 'Exit' } | Select-Object -First 1
 if ($exit) { $box = $exit.Current.BoundingRectangle }
-$r = [ClawtrateCheck.Desk]::RectOf($menu)
+$r = $desk::RectOf($menu)
 $picture = New-Object Drawing.Bitmap ($r[2] - $r[0]), ($r[3] - $r[1])
 $drawing = [Drawing.Graphics]::FromImage($picture)
 $drawing.CopyFromScreen($r[0], $r[1], 0, 0, $picture.Size)
 $bytes = New-Object IO.MemoryStream
 $picture.Save($bytes, [Drawing.Imaging.ImageFormat]::Png)
-'png ' + [Convert]::ToBase64String($bytes.ToArray())
+Note "png $([Convert]::ToBase64String($bytes.ToArray()))"
 if ($exit) {
-  if (@([ClawtrateCheck.Desk]::Shown($id, $false)) -notcontains $menu) { throw 'the menu closed before Exit was pressed' }
-  [ClawtrateCheck.Desk]::Press([int]($box.X + $box.Width / 2), [int]($box.Y + $box.Height / 2), $false)
-  'pressed Exit'
+  $x = [int]($box.X + $box.Width / 2); $y = [int]($box.Y + $box.Height / 2)
+  $root = $desk::RootAt($x, $y)
+  if ($root -ne $menu) { throw "over Exit at $x,$y is $(Whose $root)" }
+  $desk::Press($x, $y, $false)
+  Note 'pressed Exit'
 }`;
 }
 
 /** What `exitFromTray`'s script printed, line by line. */
 export function trayMenuFrom(out: string): TrayMenu {
-  const said = new Map(
-    out
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => [line.slice(0, line.indexOf(" ")), line.slice(line.indexOf(" ") + 1)]),
-  );
+  const lines = out
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const after = (word: string) =>
+    lines.findLast((line) => line.startsWith(`${word} `))?.slice(word.length + 1);
   return {
-    icon: said.get("icon") ?? "nothing",
-    shownIcon: said.get("shown") ?? null,
-    chevron: said.get("chevron") ?? null,
-    items: said.get("items")?.split("|") ?? [],
-    pressed: said.get("pressed") === "Exit",
-    png: Buffer.from(said.get("png") ?? "", "base64"),
+    said: lines.filter((line) => !line.startsWith("png ")),
+    items: after("items")?.split("|") ?? [],
+    pressed: after("pressed") === "Exit",
+    png: Buffer.from(after("png") ?? "", "base64"),
   };
 }
 

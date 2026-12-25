@@ -8,10 +8,12 @@ import { tempDir } from "./temp-dir.ts";
 const shell = vi.hoisted(() => ({
   calls: [] as { args: string[]; env: NodeJS.ProcessEnv }[],
   answer: "",
+  failed: "",
 }));
 vi.mock("node:child_process", () => ({
   execFileSync: (file: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {
     shell.calls.push({ args: [file, ...args], env: options.env });
+    if (shell.failed) throw Object.assign(new Error("it exited with 1"), { stdout: shell.failed });
     return shell.answer;
   },
 }));
@@ -21,6 +23,7 @@ const { cancelledSignOut, DESK_SOURCE, exitFromTray, pictureLines, quitsWhenClos
 
 beforeEach(() => {
   shell.calls.length = 0;
+  shell.failed = "";
 });
 
 it("#5498: a check that ends its app starts it with Keep running off, as the app reads its own setting", () => {
@@ -50,36 +53,52 @@ it("#5498: Exit is pressed by the script that opened the icon's menu, after its 
   const png = Buffer.from("\x89PNG\r\n\x1a\nmenu");
   shell.answer = [
     "icon S_FALSE 0,0,0,0",
-    "chevron Show Hidden Icons",
+    "chevron Show Hidden Icons at 1612,992",
     "shown S_OK 1700,980,1724,1004",
+    "right-press at 1712,992",
+    "opened Clawtrate 4242 #32768",
     "items Open Clawtrate|Exit",
     `png ${png.toString("base64")}`,
     "pressed Exit",
     "",
   ].join("\r\n");
   expect(exitFromTray(4242)).toEqual({
-    icon: "S_FALSE 0,0,0,0",
-    shownIcon: "S_OK 1700,980,1724,1004",
-    chevron: "Show Hidden Icons",
+    said: [
+      "icon S_FALSE 0,0,0,0",
+      "chevron Show Hidden Icons at 1612,992",
+      "shown S_OK 1700,980,1724,1004",
+      "right-press at 1712,992",
+      "opened Clawtrate 4242 #32768",
+      "items Open Clawtrate|Exit",
+      "pressed Exit",
+    ],
     items: ["Open Clawtrate", "Exit"],
     pressed: true,
     png,
   });
   expect(shell.calls).toHaveLength(1);
   const script = shell.calls[0]!.args.at(-1)!;
-  const picture = script.indexOf("'png '");
+  const picture = script.indexOf('"png $(');
   expect(script.indexOf("CopyFromScreen")).toBeLessThan(picture);
-  expect(script.indexOf("$box.Y + $box.Height / 2), $false)", picture)).toBeGreaterThan(picture);
+  // Exit is pressed only where the app's own menu is under it.
+  const own = script.indexOf("if ($root -ne $menu) { throw", picture);
+  expect(own).toBeGreaterThan(picture);
+  expect(script.indexOf("$desk::Press($x, $y, $false)", picture)).toBeGreaterThan(own);
   // The hidden icons' button by its names first, and never another Clawtrate's icon.
   expect(script.indexOf("'Show Hidden Icons'")).toBeLessThan(script.indexOf("'SystemTrayIcon'"));
   expect(script).toContain("::AnothersIconAt($id, $x, $y)");
-  // On the taskbar at once: no hidden icons were shown, and a menu with no Exit had none pressed.
+  // A menu with no Exit had none pressed.
   expect(trayMenuFrom("icon S_OK 1,2,3,4\nitems Open Clawtrate\npng ")).toMatchObject({
-    shownIcon: null,
-    chevron: null,
     items: ["Open Clawtrate"],
     pressed: false,
   });
+});
+
+it("#5498: a script that fails says every line it had come to, but not the picture", () => {
+  shell.failed = "icon S_FALSE 0,0,0,0\r\npng AAAA\r\nfailed the hidden icons did not open\r\n";
+  expect(() => exitFromTray(4242)).toThrow(
+    "the icon's menu could not be used:\nicon S_FALSE 0,0,0,0\nfailed the hidden icons did not open",
+  );
 });
 
 it("#5498: the menu's picture comes out of the job's log whole, in short lines between two markers", () => {

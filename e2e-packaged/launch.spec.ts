@@ -868,16 +868,22 @@ test("#5498: on Windows closing the window puts it away with the app and its eng
         ).clawtrateHost.setBadge(value),
       count,
     );
-  expect(await keepRunning(true)).toBe(true);
   await setBadge(3);
   const loadedAt = () => page.evaluate(() => performance.timeOrigin);
   const before = await loadedAt();
   const engineAt = (await hello()).state.connection.gatewayUrl;
   expect(windowsShown(APP_PID), "the app's windows a person sees").toBe(1);
-  // The caption's close, as a person presses it.
-  expect(closeAsPerson(APP_PID), "the windows closed").toBe(1);
-  await expect.poll(() => windowsShown(APP_PID), { timeout: 15_000 }).toBe(0);
-  expect(await keepRunning(false), "a close quits again, for the run's end").toBe(false);
+  let after: unknown;
+  try {
+    expect(await keepRunning(true)).toBe(true);
+    // The caption's close, as a person presses it.
+    expect(closeAsPerson(APP_PID), "the windows closed").toBe(1);
+    await expect.poll(() => windowsShown(APP_PID), { timeout: 15_000 }).toBe(0);
+  } finally {
+    // Whatever that did, a close quits again, for the run's end. Checked below, to hide no failure.
+    after = await keepRunning(false).catch((error: unknown) => String(error));
+  }
+  expect(after, "a close quits again").toBe(false);
   // Windows asks about a sign-out, and the person cancels it: Clawtrate answers yes and goes on.
   const signOut = cancelledSignOut(APP_PID);
   expect(signOut.asked, "the app's windows asked about the sign-out").toBeGreaterThan(0);
@@ -914,71 +920,6 @@ test("#5498: on Windows closing the window puts it away with the app and its eng
   // No dot, and the box empty again, for the tests after this one.
   await setBadge(0);
   await composer.fill("");
-});
-
-test("#5498: on Windows, with Keep running turned off in Settings, closing the window quits the app", async () => {
-  test.skip(!WINDOWS, "only Windows keeps running when its window closes");
-  test.setTimeout(240_000);
-  const dir = realpathSync.native(
-    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "keep-running-")),
-  );
-  await withCopy(
-    dir,
-    [],
-    () => {},
-    async (shown, pid) => {
-      // A bot first, as in the run's own app: with none, first setup can open over the window.
-      await expect
-        .poll(async () => (await hello(shown)).state.connection.gatewayId, { timeout: 30_000 })
-        .not.toBeNull();
-      await createBot("Sorrel", shown);
-      const bot = shown.getByTestId("bot-list").getByRole("button", { name: /^Sorrel(,|$)/ });
-      await expect(bot).toBeVisible({ timeout: 20_000 });
-      await bot.click();
-      await shown.keyboard.press("Control+,");
-      const settings = shown.getByRole("navigation", { name: "Settings" });
-      await expect(settings).toBeVisible();
-      await settings.getByRole("button", { name: /^General/ }).click();
-      const keep = shown.getByRole("switch", { name: "Keep running when the window closes" });
-      await expect(keep).toHaveAttribute("aria-checked", "true");
-      await keep.click();
-      await expect(keep).toHaveAttribute("aria-checked", "false");
-      // Then the caption's close, as a person presses it.
-      expect(closeAsPerson(pid), "the copy's windows closed").toBe(1);
-    },
-    // The window is closed: withCopy waits for the copy to quit.
-    () => {},
-  );
-});
-
-test("#5498: on Windows the icon's menu has Open Clawtrate and Exit, and Exit quits the app with its window put away", async () => {
-  test.skip(!WINDOWS, "only Windows has the icon in its notification area");
-  test.setTimeout(300_000);
-  const dir = realpathSync.native(
-    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "exit-")),
-  );
-  await withCopy(
-    dir,
-    [],
-    // It has said once that it still runs: the notification could lie over the icon and its menu.
-    (data) => writeFileSync(join(data, "window-close.json"), JSON.stringify({ told: true })),
-    async (_shown, pid) => {
-      expect(closeAsPerson(pid), "the copy's windows closed").toBe(1);
-      await expect.poll(() => windowsShown(pid), { timeout: 15_000 }).toBe(0);
-      const menu = exitFromTray(pid);
-      // What Windows answered about the icon, for #5498's question of how to tell it's there.
-      console.log(
-        `#5498: Windows answered ${menu.icon} about the icon${menu.shownIcon === null ? "" : `, and ${menu.shownIcon} once "${menu.chevron}" was pressed`}`,
-      );
-      // The menu as Windows shows it, for a person to look at: the lines between the markers.
-      console.log(pictureLines("#5498 tray menu", menu.png).join("\n"));
-      expect(menu.png.subarray(1, 4).toString(), "a picture of the menu").toBe("PNG");
-      expect(menu.items).toEqual(["Open Clawtrate", "Exit"]);
-      expect(menu.pressed, "Exit was pressed").toBe(true);
-    },
-    // Exit is pressed: withCopy waits for the copy to quit.
-    () => {},
-  );
 });
 
 test("runs its renderer in the operating system's sandbox", () => {
@@ -1196,8 +1137,8 @@ test("F-393: checking spelling asks for no dictionary", async () => {
 });
 
 test("#311: the Windows app quit and opened again keeps its engine, bot, tasks and chat, and answers", async () => {
-  // Two processes in turn on one data folder of this test's own, each quit by the close message
-  // Windows sends at sign-out and checked gone with every helper before the next starts. The
+  // Two processes in turn on one data folder of this test's own, each quit by closing its window
+  // with Keep running off and checked gone with every helper before the next starts. The
   // run's app keeps running alongside.
   test.skip(!WINDOWS, "the Keychain check's launches reopen a profile on macOS");
   test.setTimeout(240_000);
@@ -1374,6 +1315,70 @@ test("#3665: a packaged Mac window shows no Call while calls are off; with them 
     );
     await withCopy(dir, [...flags], () => {}, check);
   }
+});
+
+// The last two, the icon last: a failure here ends the file, and hides no other case.
+test("#5498: on Windows, with Keep running turned off in Settings, closing the window quits the app", async () => {
+  test.skip(!WINDOWS, "only Windows keeps running when its window closes");
+  test.setTimeout(240_000);
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "keep-running-")),
+  );
+  await withCopy(
+    dir,
+    [],
+    () => {},
+    async (shown, pid) => {
+      // A bot first, as in the run's own app: with none, first setup can open over the window.
+      await expect
+        .poll(async () => (await hello(shown)).state.connection.gatewayId, { timeout: 30_000 })
+        .not.toBeNull();
+      await createBot("Sorrel", shown);
+      const bot = shown.getByTestId("bot-list").getByRole("button", { name: /^Sorrel(,|$)/ });
+      await expect(bot).toBeVisible({ timeout: 20_000 });
+      await bot.click();
+      await shown.keyboard.press("Control+,");
+      const settings = shown.getByRole("navigation", { name: "Settings" });
+      await expect(settings).toBeVisible();
+      await settings.getByRole("button", { name: /^General/ }).click();
+      const keep = shown.getByRole("switch", { name: "Keep running when the window closes" });
+      await expect(keep).toHaveAttribute("aria-checked", "true");
+      await keep.click();
+      await expect(keep).toHaveAttribute("aria-checked", "false");
+      // Then the caption's close, as a person presses it.
+      expect(closeAsPerson(pid), "the copy's windows closed").toBe(1);
+    },
+    // The window is closed: withCopy waits for the copy to quit.
+    () => {},
+  );
+});
+
+test("#5498: on Windows the icon's menu has Open Clawtrate and Exit, and Exit quits the app with its window put away", async () => {
+  test.skip(!WINDOWS, "only Windows has the icon in its notification area");
+  test.setTimeout(300_000);
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "exit-")),
+  );
+  await withCopy(
+    dir,
+    [],
+    // It has said once that it still runs: the notification could lie over the icon and its menu.
+    (data) => writeFileSync(join(data, "window-close.json"), JSON.stringify({ told: true })),
+    async (_shown, pid) => {
+      expect(closeAsPerson(pid), "the copy's windows closed").toBe(1);
+      await expect.poll(() => windowsShown(pid), { timeout: 15_000 }).toBe(0);
+      const menu = exitFromTray(pid);
+      // What Windows answered about the icon, for #5498's question of how to tell it's there.
+      console.log(["#5498: the icon and its menu", ...menu.said].join("\n  "));
+      // The menu as Windows shows it, for a person to look at: the lines between the markers.
+      console.log(pictureLines("#5498 tray menu", menu.png).join("\n"));
+      expect(menu.png.subarray(1, 4).toString(), "a picture of the menu").toBe("PNG");
+      expect(menu.items).toEqual(["Open Clawtrate", "Exit"]);
+      expect(menu.pressed, "Exit was pressed").toBe(true);
+    },
+    // Exit is pressed: withCopy waits for the copy to quit.
+    () => {},
+  );
 });
 
 /**
