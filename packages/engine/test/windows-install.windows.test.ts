@@ -48,9 +48,12 @@ import { ownEnvironment } from "../src/real.ts";
 const SLOW = 180_000;
 const until = (check: () => void) => vi.waitFor(check, { timeout: 60_000, interval: 50 });
 
-/** A profile of its own, with the folders Windows gives one, and the engine's environment there. */
+/** `text` as a string in PowerShell's own text, where a typographic quote ends one as well. */
+const ps = (text: string) => `'${text.replaceAll(/['\u2018-\u201b]/gu, "$&$&")}'`;
+
+/** A profile of its own, an apostrophe in its name as in O'Brien's, with the folders Windows gives one, and the engine's environment there. */
 function profile() {
-  const home = realpathSync.native(tempDir("win-install-"));
+  const home = realpathSync.native(tempDir("win-o'install-"));
   const local = join(home, "AppData", "Local");
   mkdirSync(join(local, "Temp"), { recursive: true });
   const env = {
@@ -129,8 +132,8 @@ function scopes({ home }: ReturnType<typeof profile>, ...lines: string[]): Scope
   const text = `
 ${HIVES}
 [Management.Automation.Internal.InternalTestHooks]::SetTestHook('BypassGroupPolicyCaching',$true)
-$machine=Open-Hive '${hives[0]}'
-$person=Open-Hive '${hives[1]}'
+$machine=Open-Hive ${ps(hives[0])}
+$person=Open-Hive ${ps(hives[1])}
 ${lines.join("\n")}
 function Use-Hives($first,$second) {
   foreach ($each in @(-2147483646,$first),@(-2147483647,$second)) {
@@ -142,7 +145,7 @@ Import-Module Microsoft.PowerShell.Security
 function Get-ExecutionPolicy {
   Use-Hives $machine.Handle.DangerousGetHandle() $person.Handle.DangerousGetHandle()
   $all=@(Microsoft.PowerShell.Security\\Get-ExecutionPolicy @args)
-  [IO.File]::WriteAllText('${said}',($all.ForEach({"$($_.Scope)=$($_.ExecutionPolicy)"}) -join ' '))
+  [IO.File]::WriteAllText(${ps(said)},($all.ForEach({"$($_.Scope)=$($_.ExecutionPolicy)"}) -join ' '))
   $all
 }
 function Set-ExecutionPolicy {
@@ -153,7 +156,7 @@ function Set-ExecutionPolicy {
   const file = own("scopes.ps1.txt");
   writeFileSync(file, text);
   return {
-    before: `Invoke-Expression ([IO.File]::ReadAllText('${file}'))`,
+    before: `Invoke-Expression ([IO.File]::ReadAllText(${ps(file)}))`,
     said: () => readFileSync(said, "utf8"),
     hives,
   };
@@ -165,7 +168,7 @@ function run({ installer }: ReturnType<typeof profile>, file: string): string {
     installer.powershell,
     [
       ...["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"],
-      `Invoke-Expression ([IO.File]::ReadAllText('${file}'))`,
+      `Invoke-Expression ([IO.File]::ReadAllText(${ps(file)}))`,
     ],
     { env: { ...installer.env }, encoding: "utf8" },
   );
@@ -177,7 +180,7 @@ function run({ installer }: ReturnType<typeof profile>, file: string): string {
 function kept(place: ReturnType<typeof profile>, given: readonly Scopes[]): string[] {
   const line = `
 ${HIVES}
-foreach ($file in ${given.flatMap(({ hives }) => hives.map((each) => `'${each}'`)).join(",")}) {
+foreach ($file in ${given.flatMap(({ hives }) => hives.map(ps)).join(",")}) {
   $hive=Open-Hive $file
   @(foreach ($at in '${GROUP_POLICY}','${OWN_POLICY}') {
     $key=$hive.OpenSubKey($at)
@@ -289,7 +292,7 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
         "$took=([DateTime]::UtcNow-$from).TotalSeconds -ge 2",
         `[IO.File]::WriteAllText("$env:USERPROFILE\\ran.txt", "$byName $LASTEXITCODE $took")`,
         `New-Item -ItemType Directory -Force "$env:USERPROFILE\\.local\\bin" | Out-Null`,
-        `Copy-Item -LiteralPath '${process.execPath}' "$env:USERPROFILE\\.local\\bin\\claude.exe"`,
+        `Copy-Item -LiteralPath ${ps(process.execPath)} "$env:USERPROFILE\\.local\\bin\\claude.exe"`,
         "exit 0",
       ].join("\n");
       // This PC's policy may refuse a marked script: Bypass, for this PowerShell alone, lets the
@@ -439,7 +442,7 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
       const status = join(place.home, "signature.txt");
       const { child } = await holder(place, "claude", text, {
         extra: { PSExecutionPolicyPreference: "RemoteSigned" },
-        before: `[IO.File]::WriteAllText('${status}',(Get-AuthenticodeSignature -LiteralPath $env:CLAWTRATE_INSTALLER).Status)`,
+        before: `[IO.File]::WriteAllText(${ps(status)},(Get-AuthenticodeSignature -LiteralPath $env:CLAWTRATE_INSTALLER).Status)`,
       });
       expect((await child.exited).code).toBe(POLICY_REFUSED);
       expect(readFileSync(status, "utf8")).toBe("Valid");
@@ -577,7 +580,7 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
       const place = profile();
       const ping = join(process.env.SystemRoot!, "System32", "PING.EXE");
       const script = [
-        `$p=Start-Process -FilePath '${ping}' -ArgumentList '-n','600','127.0.0.1' -WindowStyle Hidden -PassThru`,
+        `$p=Start-Process -FilePath ${ps(ping)} -ArgumentList '-n','600','127.0.0.1' -WindowStyle Hidden -PassThru`,
         `[IO.File]::WriteAllText("$env:USERPROFILE\\child.txt", [string]$p.Id)`,
         "Start-Sleep -Seconds 600",
       ].join("\n");
@@ -760,19 +763,19 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
         `
 $ErrorActionPreference='Stop'
 ${HIVES}
-$person=Open-Hive '${at("table.dat")}'
+$person=Open-Hive ${ps(at("table.dat"))}
 $code=$hives::RegOverridePredefKey([IntPtr]::new(-2147483647),$person.Handle.DangerousGetHandle())
 if ($code -ne 0) {throw "no stand-in: $code"}
 $store=$person.CreateSubKey('Environment')
 $store.SetValue('STAND_IN','yes')
 ${ONLY_STAND_IN}
 $local=$env:LOCALAPPDATA
-$program='${join(bin, "codex.exe")}'
-$file='${at(WINDOWS_SCRIPT)}'
-$env:CLAWTRATE_PATH_KEPT='${at("path.txt")}'
+$program=${ps(join(bin, "codex.exe"))}
+$file=${ps(at(WINDOWS_SCRIPT))}
+$env:CLAWTRATE_PATH_KEPT=${ps(at("path.txt"))}
 function Get-Raw {[string]$store.GetValue('Path','','DoNotExpandEnvironmentNames')}
 function Get-RawKind {if ($store.GetValueNames() -contains 'Path') {[string]$store.GetValueKind('Path')} else {''}}
-$cases=[IO.File]::ReadAllText('${at("cases.json")}') | ConvertFrom-Json
+$cases=[IO.File]::ReadAllText(${ps(at("cases.json"))}) | ConvertFrom-Json
 $all=foreach ($case in $cases) {
   $env:LOCALAPPDATA=$local+$(if ($case.slash) {'\\'})
   $store.DeleteValue('Path',$false)
@@ -795,7 +798,7 @@ ${settle}
   }
   $how+'|'+(Get-RawKind)+'|'+(Get-Raw)
 }
-[IO.File]::WriteAllLines('${at("ends.txt")}',[string[]]$all)
+[IO.File]::WriteAllLines(${ps(at("ends.txt"))},[string[]]$all)
 `,
       );
       run(place, at("table.ps1.txt"));
@@ -850,9 +853,9 @@ ${settle}
         file,
         `
 ${HIVES}
-$env:CLAWTRATE_PATH_KEPT='${join(dirname(first.path), WINDOWS_PATH_KEPT)}'
-$person=Open-Hive '${open.hives[1]}'
-$other=Open-Hive '${refusing.hives[1]}'
+$env:CLAWTRATE_PATH_KEPT=${ps(join(dirname(first.path), WINDOWS_PATH_KEPT))}
+$person=Open-Hive ${ps(open.hives[1])}
+$other=Open-Hive ${ps(refusing.hives[1])}
 if ($hives::RegOverridePredefKey([IntPtr]::new(-2147483647),$person.Handle.DangerousGetHandle()) -ne 0) {throw 'no stand-in'}
 ${ONLY_STAND_IN}
 function Show($hive) {
@@ -864,7 +867,7 @@ $lines+=[string](& {
 ${code.replaceAll(/\bexit (\d+)/gu, "return $1")}
 })
 $lines+=Show $person
-[IO.File]::WriteAllLines('${join(place.home, "after.txt")}',[string[]]$lines)
+[IO.File]::WriteAllLines(${ps(join(place.home, "after.txt"))},[string[]]$lines)
 `,
       );
       run(place, file);
