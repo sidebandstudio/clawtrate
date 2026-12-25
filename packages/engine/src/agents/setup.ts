@@ -1568,8 +1568,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   /**
    * The install of `agent` on Windows, in the order a Mac's goes: a look that finds no program;
-   * none of this engine's own still running; the maker's Windows script fetched and saved, with
-   * the internet's mark, to a new folder of its own; a fresh look; and the start, which lets only
+   * the maker's Windows script fetched and saved, with the internet's mark, to a new folder of its
+   * own; a fresh look; and the start, which lets only
    * the command built here through. The holder takes the lock itself (`install-windows.ts`). Its
    * time limit and the engine's close end it, and everything the installer started with it.
    */
@@ -1585,7 +1585,6 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const first = await look(defaultTarget(agent));
     if (!first.finished) return failed("cannot-start");
     if (first.state !== "not-found") return { result: "already" };
-    if (installersAlive.has(agent)) return failed("busy");
     let bytes: Uint8Array;
     try {
       bytes = await fetchInstaller(
@@ -1627,12 +1626,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return failed("cannot-start");
     }
     installersRunning.add(agent);
-    installersAlive.add(agent);
     windowsInstallers.add(child);
-    void child.exited.then(() => {
-      installersAlive.delete(agent);
-      windowsInstallers.delete(child);
-    });
+    void child.exited.then(() => windowsInstallers.delete(child));
     began();
     changed();
     try {

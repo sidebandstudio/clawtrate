@@ -2979,9 +2979,23 @@ describe("an install on Windows", () => {
     const { work, stand, call, attempts } = windowsInstallWork();
     const installing = call("agent.install", { agent: "claude" });
     await until(() => expect(stand.children).toHaveLength(1));
-    await work.close();
+    // An end that takes its time: the close waits for it.
+    const child = stand.children[0]!;
+    const end = child.end;
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    child.end = async () => {
+      await released;
+      await end();
+    };
+    let closed = false;
+    const closing = work.close().then(() => (closed = true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(closed).toBe(false);
+    release();
+    await closing;
+    expect(child.ends).toBeGreaterThan(0);
     expect(await installing).toEqual({ refused: "The engine is closing." });
-    expect(stand.children[0]!.ends).toBeGreaterThan(0);
     expect(attempts()).toEqual([]);
   });
 
