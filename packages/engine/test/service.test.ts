@@ -1128,6 +1128,35 @@ describe("a service whose engine stays closed to apps", () => {
     return { s, again, state };
   };
 
+  it("#5664: linux: install gives the failed start's own reason, though the next one writes to the log meanwhile", async () => {
+    const { s, again } = await installed("linux");
+    s.lingering = false;
+    const log = join(s.home, SERVICE_LOG);
+    writeFileSync(log, "An earlier start's reason.\n");
+    const { starter } = s.options([]);
+    const { said, stopped } = await again(
+      HELD,
+      () => {
+        Object.assign(s, { state: "stopped", ended: 1 });
+        writeFileSync(log, "An earlier start's reason.\nThe disk is full.\n");
+        throw new NoEngineError("no socket");
+      },
+      {
+        // The watch ends at the first run that failed, long before this.
+        watchMs: 60_000,
+        starter: (command, deadline) => {
+          // The system's next start comes up while lingering is tried.
+          if (command.includes("enable-linger")) {
+            appendFileSync(log, "To let a device in, run: clawtrate-engine pair\n");
+          }
+          return starter(command, deadline);
+        },
+      },
+    );
+    expect(stopped).toBe(1);
+    expect(said).toContain("\nIt tried again and failed to start: The disk is full.\n");
+  });
+
   for (const platform of ["darwin", "linux"] as const) {
     it(`#5664: ${platform}: install starts it again once and says that it opened`, async () => {
       const { s, again, state } = await installed(platform);

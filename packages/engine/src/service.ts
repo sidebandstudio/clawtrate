@@ -1155,6 +1155,8 @@ async function finishInstall(
     );
     return;
   }
+  // Read before anything else is waited for: the next run writes to the log too.
+  const why = retried && ended === 1 ? loggedFailure(home, retriedAt) : undefined;
   const lingering = options.platform === "linux" ? await lingeringTried(options) : undefined;
   if (json) {
     // Asked again after the lingering try: a service the watch saw stopped may have started since.
@@ -1180,7 +1182,6 @@ async function finishInstall(
   else if (isHeld(answer)) {
     lines.push(`It tried again. ${closedLine(answer, typed).trimEnd()}`);
   } else if (failed === true) {
-    const why = ended === 1 ? loggedFailure(home, retriedAt) : undefined;
     lines.push(
       `It tried again and failed to start${why === undefined ? "." : `: ${why}`}`,
       `Fix the cause first; its log is ${join(home, SERVICE_LOG)}. The system starts it again by itself a few times.`,
