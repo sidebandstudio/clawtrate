@@ -26,7 +26,9 @@ const SCENES = {
   installed: { phase: "updated", from: OLD, to: NEW, atNextStart: true },
   current: { phase: "current", current: OLD },
   "rolled-back": { phase: "rolled-back", version: OLD },
-  "no-feed": { phase: "failed", reason: "no-feed" },
+  "no-feed": { phase: "failed", reason: "no-feed", asked: true },
+  // The check, not an update, couldn't reach the update server.
+  "check-failed": { phase: "failed", reason: "no-feed" },
   "cut-off": { phase: "failed", reason: "failed", asked: true, cutOff: true },
   "no-room": {
     ...{ phase: "failed", reason: "failed", asked: true },
@@ -36,8 +38,8 @@ const SCENES = {
   unfinished: { phase: "failed", reason: "not-running", asked: true, detail: "unfinished" },
   unexpected: { phase: "failed", reason: "failed", asked: true, detail: "unexpected" },
   "not-available": { phase: "failed", reason: "not-available", asked: true },
-  root: { phase: "failed", reason: "root" },
-  "not-packaged": { phase: "failed", reason: "not-packaged" },
+  root: { phase: "failed", reason: "root", asked: true },
+  "not-packaged": { phase: "failed", reason: "not-packaged", asked: true },
   // An engine without the calls (switched off, or from before them): the check is still out.
   older: undefined,
 } satisfies Record<string, EngineUpdateState | undefined>;
@@ -104,7 +106,7 @@ export function engineUpdateCommand(
   const { engineUpdate, ...state } = get();
   const phase = engineUpdate?.phase;
   const unanswered = { phase: "failed", reason: "not-available" } as const;
-  if (command.type === "checkEngineUpdate" && phase === undefined)
+  if (command.type === "checkEngineUpdate" && (phase === undefined || phase === "failed"))
     set({ ...state, engineUpdate: calls ? AVAILABLE : unanswered });
   if (command.type === "updateEngine" && !calls) {
     set({ ...state, engineUpdate: { ...unanswered, asked: true } });

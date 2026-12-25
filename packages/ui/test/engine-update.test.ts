@@ -135,7 +135,7 @@ describe("F-790: the engine's update card", () => {
   });
 
   it("says why an update failed in one grey sentence, with Try again where it can help", () => {
-    expect(engineCard(behind, at({ phase: "failed", reason: "no-feed" }))).toEqual({
+    expect(engineCard(behind, at({ phase: "failed", reason: "no-feed", asked: true }))).toEqual({
       title: "Couldn't update the engine.",
       line: "Couldn't reach the update server.",
       actions: [{ label: "Try again", send: "update", filled: true }],
@@ -159,7 +159,9 @@ describe("F-790: the engine's update card", () => {
       otherWays: "this Mac",
       actions: [],
     });
-    expect(engineCard(behind, at({ phase: "failed", reason: "not-packaged" }))).toEqual({
+    expect(
+      engineCard(behind, at({ phase: "failed", reason: "not-packaged", asked: true })),
+    ).toEqual({
       title: "Couldn't update the engine.",
       line: "This engine wasn't installed from a release, so update it the way it was installed.",
       actions: [],
@@ -341,14 +343,23 @@ describe("the engine is asked before Update engine is offered", () => {
   const { create, act } = createRequire(import.meta.url)(
     "../../../apps/mobile/node_modules/react-test-renderer",
   ) as {
-    create(element: unknown): { toJSON(): Node | Node[] | null; unmount(): void };
+    create(element: unknown): {
+      toJSON(): Node | Node[] | null;
+      unmount(): void;
+      root: {
+        findAll(test: (node: { type: unknown; props: { children?: unknown } }) => boolean): {
+          props: { onClick(event: unknown): void };
+        }[];
+      };
+    };
     act(work: () => Promise<void> | void): Promise<void>;
   };
   /**
    * The card on Devbox's engine, 0.0.9 behind the app, through the engine client's own flow, with
-   * `answer` as the engine's answer to each call: what it shows, and the calls it sent.
+   * `answer` as the engine's answer to each call: what it shows, and the calls it sent, with those
+   * of the button `press` after it was shown.
    */
-  async function card(answer: () => Promise<unknown>) {
+  async function card(answer: () => Promise<unknown>, press?: string) {
     const store = createStore<ClawtrateState>(at());
     const calls: string[] = [];
     const updates = createEngineUpdates({
@@ -390,6 +401,10 @@ describe("the engine is asked before Update engine is offered", () => {
           : (node.children ?? []).flatMap(buttons);
     const tree = renderer.toJSON() as Node | null;
     const shown = { text: texts(tree), buttons: buttons(tree), calls };
+    for (const button of renderer.root.findAll(
+      ({ type, props }) => type === "button" && props.children === press,
+    ))
+      await act(() => button.props.onClick({}));
     await act(() => renderer.unmount());
     return shown;
   }
@@ -401,6 +416,24 @@ describe("the engine is asked before Update engine is offered", () => {
       text: `${title}Updating restarts the engine on Devbox for about a minute.Update engine`,
       buttons: ["Update engine"],
       calls: ["engine.update.check"],
+    });
+  });
+
+  it("#5519: a check that couldn't look says so, and Try again looks again without updating", async () => {
+    expect(await card(async () => ({ result: "failed", reason: "no-feed" }), "Try again")).toEqual({
+      text: "Couldn't check for updates.Couldn't reach the update server.Try again",
+      buttons: ["Try again"],
+      calls: ["engine.update.check", "engine.update.check"],
+    });
+    // Only an update can fail to change a file; where looking again can't help, nothing is offered.
+    expect(engineCard(behind, at({ phase: "failed", reason: "failed" }))).toEqual({
+      title: "Couldn't check for updates.",
+      actions: [{ label: "Try again", send: "check", filled: true }],
+    });
+    expect(engineCard(behind, at({ phase: "failed", reason: "root" }))).toEqual({
+      title: "Couldn't check for updates.",
+      line: "The engine runs as an administrator account, so it can't update itself.",
+      actions: [],
     });
   });
 

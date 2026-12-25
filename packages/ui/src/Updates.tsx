@@ -460,9 +460,11 @@ export function EngineUpdate({
                     .invoke(
                       send === "dismiss"
                         ? { type: "dismissEngineUpdate" }
-                        : send === "now"
-                          ? { type: "updateEngine", now: true }
-                          : { type: "updateEngine" },
+                        : send === "check"
+                          ? { type: "checkEngineUpdate" }
+                          : send === "now"
+                            ? { type: "updateEngine", now: true }
+                            : { type: "updateEngine" },
                     )
                     .catch(() => {});
                 }}

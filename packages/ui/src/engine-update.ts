@@ -40,8 +40,11 @@ export type EngineCard = {
   still?: string;
   /** The computer to run `clawtrate-engine update` on, under Other ways. */
   otherWays?: string;
-  /** `update` waits for the bots at work, `now` stops them, `dismiss` puts the state away. */
-  actions: Array<{ label: string; send: "update" | "now" | "dismiss"; filled?: true }>;
+  /**
+   * `update` waits for the bots at work, `now` stops them, `dismiss` puts the state away, `check`
+   * asks for the newest release again.
+   */
+  actions: Array<{ label: string; send: "update" | "now" | "dismiss" | "check"; filled?: true }>;
   busy?: true;
 };
 
@@ -96,6 +99,7 @@ const DETAILS: Record<EngineUpdateDetail, (on: string, missing: number | undefin
 };
 
 const TRY_AGAIN = { label: "Try again", send: "update", filled: true } as const;
+const CHECK_AGAIN = { ...TRY_AGAIN, send: "check" } as const;
 
 /**
  * A check the engine gave no answer: it has no such call (switched off, or from before it), this
@@ -198,6 +202,15 @@ export function engineCard(
         };
       case "failed": {
         const { why, retry, otherWays } = FAILURES[update.reason];
+        // A check nobody asked for changed nothing, so it says only why it couldn't look, and Try
+        // again looks again. A file that couldn't be changed says nothing of a check.
+        if (!update.asked)
+          return {
+            title: "Couldn't check for updates.",
+            ...(update.reason !== "failed" && { line: why(on, On) }),
+            ...(otherWays && { otherWays: on }),
+            actions: retry ? [CHECK_AGAIN] : [],
+          };
         const { detail, missing } = update;
         return {
           title: "Couldn't update the engine.",

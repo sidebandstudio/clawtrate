@@ -471,6 +471,24 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
         await waiting(page);
       });
+
+    test("#5519: a check that couldn't reach the update server says so, and Try again looks again", async ({
+      page,
+    }) => {
+      await open(page, "check-failed");
+      const surface = await openPanel(page);
+      const row = surface.locator(".engine-update");
+      const title = row.locator(".settings-card-title");
+      await expect(title).toHaveText("Couldn't check for updates.");
+      await expect(row.getByRole("status").locator("small")).toHaveText([
+        "Couldn't reach the update server.",
+      ]);
+      await expect(filled(surface)).toHaveText(["Try again"]);
+      await picture(surface, shot("check-failed"));
+      await row.getByRole("button", { name: "Try again" }).click();
+      expect(await sent(page)).toEqual([{ type: "checkEngineUpdate" }]);
+      await expect(title).toHaveText("Engine 0.0.9 is behind Clawtrate 0.1.0");
+    });
   });
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
