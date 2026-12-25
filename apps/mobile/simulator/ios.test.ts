@@ -5351,7 +5351,7 @@ describe("the iOS app", () => {
     "on the engine: F-646 MENU: More opens an anchored chat menu",
     { tags: ["engine"] },
     async () => {
-      const { otto } = await engineGarden();
+      const { otto, disk, backup } = await engineGarden();
       const more = chatMore;
       const postures = canUnfold ? (["folded", "upright", "wide"] as const) : (["folded"] as const);
       if (canUnfold && !duoTouchTool)
@@ -5365,8 +5365,29 @@ describe("the iOS app", () => {
           waitFor(more),
           notSee({ id: "conversation-tasks" }),
         ]);
-        for (const posture of postures) {
+        for (const [index, posture] of postures.entries()) {
           if (canUnfold) await duoPosture(posture);
+          if (index > 0) {
+            // More was left open on the previous posture's anchor: the turn closes its menu, and it
+            // chose nothing, neither Task details nor Tasks.
+            await waitForDuoGone(/^Task details$/);
+            expect(hasDuoLabel(/^Back$/)).toBe(false);
+          }
+          if (posture !== "folded") {
+            // The new anchor's choice works: Tasks opens Otto's other tasks in the list's pane.
+            tapDuo({ id: "chat-more" });
+            const {
+              entries: [tasks],
+            } = await waitForDuoLabels(/^Other tasks \(\d+\)$/);
+            tapDuo({ label: tasks!.label });
+            await waitForDuoLabels(
+              { id: "back" },
+              { id: `task-${disk}` },
+              { id: `task-${backup}` },
+            );
+            tapDuo({ id: "back" });
+            await waitForDuoLabels({ id: `bot-${otto}` });
+          }
           for (const size of ["default", "ax5"] as const) {
             textSize(size === "default" ? "large" : "accessibility-extra-extra-extra-large");
             for (const appearance of ["light", "dark"] as const) {
@@ -5400,6 +5421,19 @@ describe("the iOS app", () => {
               }
               if (!tookPicture) break;
             }
+          }
+          if (index === postures.length - 1) continue;
+          // Turn the Duo with More open, at the default size: at AX5 the bot's header fills the
+          // list's pane, and the tasks Tasks opens there are below the fold.
+          textSize("large");
+          if (posture === "folded") {
+            await steps("engine-chat-menu-open-before-turning", [
+              tap(more),
+              waitFor("Other tasks \\(\\d+\\)"),
+            ]);
+          } else {
+            tapDuo({ id: "chat-more" });
+            await waitForDuoLabels(/^Task details$/);
           }
         }
       } finally {
