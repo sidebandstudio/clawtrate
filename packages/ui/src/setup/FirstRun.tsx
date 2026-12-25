@@ -960,7 +960,9 @@ export function FirstRun({
   // The rows listed, and those folded under More agents.
   const listed = agents.filter((each) => !folded.includes(each.agent));
   const tucked = agents.filter((each) => folded.includes(each.agent));
-  const bothAtOnce = listed.filter((each) => each.state === "not-found" && each.canInstall);
+  const bothAtOnce = listed.filter(
+    (each) => each.state === "not-found" && each.canInstall && !BY_HAND.includes(each.agent),
+  );
   const setUpBoth = () => {
     setQueue(bothAtOnce.map((each) => each.agent));
     for (const each of bothAtOnce) install(each.agent);
@@ -1149,7 +1151,7 @@ export function FirstRun({
             n={2}
             at="later"
             title={W.signIn}
-            line={installing ? W.signInLater(facts.account) : undefined}
+            line={installing && row.canSignIn ? W.signInLater(facts.account) : undefined}
           />
         </>
       );
@@ -1299,7 +1301,9 @@ export function FirstRun({
   /** A row; `fold` marks one under More agents, coming in or going. */
   const rowOf = (row: EngineAgent, fold?: Fold) => {
     const { agent, state } = row;
-    if (BY_HAND.includes(agent)) return byHandRow(row, fold);
+    // One the engine can install is set up like any other until it is there.
+    if (BY_HAND.includes(agent) && !(state === "not-found" && row.canInstall))
+      return byHandRow(row, fold);
     const facts = AGENT_FACTS[agent];
     const mine = done[agent] ?? {};
     // A row with nothing under way and nothing to say shows its Set up again.

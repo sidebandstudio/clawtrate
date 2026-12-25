@@ -42,8 +42,8 @@ export const AGENT_FACTS: Readonly<
 };
 
 /**
- * The agents a person installs and signs in to in a terminal of their own: their row shows the
- * command to run and Check again.
+ * The agents a person signs in to in a terminal of their own, and installs there where the engine
+ * can't: their row shows the command to run and Check again.
  */
 export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro", "copilot"];
 
