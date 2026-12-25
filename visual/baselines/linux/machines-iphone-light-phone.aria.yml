@@ -15,6 +15,6 @@
     - /url: https://testflight.apple.com/join/eHGeScRV
   - button "Hide QR code" [expanded]
   - img "QR code for Clawtrate on TestFlight"
-  - text: Scan with your iPhone camera to open TestFlight.
+  - text: Scan with your iPhone camera to open TestFlight. First install TestFlight, Apple's app for early versions. Then Clawtrate.
   - status
 - status

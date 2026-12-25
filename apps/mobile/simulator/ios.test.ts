@@ -8799,7 +8799,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: #5615: on iPhone, a signed-out Kiro in Settings › Subscriptions has Sign in, which asks how the person signs in, shows the code for Amazon's page, and the row turns Signed in once Kiro is",
+    "on the engine: #5615: on iPhone, a signed-out Kiro in Settings › Subscriptions has Sign in, which asks how the person signs in and shows the code for Amazon's page beside Cancel, which stops that sign-in and brings Sign in back; the row turns Signed in once Kiro is",
     { tags: ["engine"] },
     async () => {
       const shared = env.engine;
@@ -8839,10 +8839,23 @@ describe("the iOS app", () => {
         waitFor({ id: "providers-sign-in-code-kiro", text: lit(KIRO_SIGN_IN.code) }, 30_000),
         see({ text: lit(DEVICE_LINE.kiro!) }),
         see({ id: "providers-sign-in-open-kiro" }),
+        see({ id: "providers-sign-in-cancel-kiro", text: "Cancel" }),
         still,
         capture("engine-kiro-sign-in-code", "light"),
+        tap({ id: "providers-sign-in-cancel-kiro" }),
+        waitGone({ id: "providers-sign-in-code-kiro" }, 20_000),
+        waitFor({ ...start, enabled: true }, 20_000),
+        see({ text: lit(DEVICE_START.kiro!) }),
       ]);
-      expect(kiro.asked).toEqual(["github"]);
+      expect(kiro.stopped).toEqual(["github"]);
+      await steps("engine-kiro-sign-in-again", [
+        tap(start),
+        waitFor(question, 20_000),
+        tap({ text: lit(SIGN_IN_ACCOUNTS.github) }),
+        waitGone(question, 10_000),
+        waitFor({ id: "providers-sign-in-code-kiro", text: lit(KIRO_SIGN_IN.code) }, 30_000),
+      ]);
+      expect(kiro.asked).toEqual(["github", "github"]);
       kiro.signIn();
       await steps("engine-kiro-signed-in", [
         waitGone({ id: "providers-sign-in-kiro" }, 60_000),

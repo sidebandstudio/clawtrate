@@ -355,7 +355,7 @@ export function IPhoneDownload() {
       </div>
       <section id={codeId} className="mh-iphone-code" hidden={!shown}>
         {shown && <PhoneQr text={TESTFLIGHT} label={W.downloadQr} />}
-        {W.scanDownload}
+        {W.scanDownload} {W.testFlightFirst}
       </section>
     </div>
   );

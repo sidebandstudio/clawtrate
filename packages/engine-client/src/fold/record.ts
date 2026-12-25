@@ -298,7 +298,8 @@ function cacheFor<K extends object, V>(
 
 /**
  * A work item with `hide` over what its action shows: its title, its input, its output, the title of
- * the record the engine's own call acted on, and what a call asked another bot.
+ * the record the engine's own call acted on, what a call used of a connected service, and what it
+ * asked another bot.
  */
 export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
   const cache = cacheFor(itemCache, hide);
@@ -311,6 +312,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
   const asked = item.asked === undefined ? undefined : hide(item.asked);
   const askedBot = item.askedBot === undefined ? undefined : hide(item.askedBot);
   const askedFiles = hiddenIn(item.askedFiles, hide);
+  const service = hiddenIn(item.service, hide);
   const t3Call = hiddenIn(item.t3Call, hide);
   const refusedFiles = hiddenIn(item.refusedFiles, hide);
   const result =
@@ -321,6 +323,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
     asked === item.asked &&
     askedBot === item.askedBot &&
     askedFiles === item.askedFiles &&
+    service === item.service &&
     t3Call === item.t3Call &&
     refusedFiles === item.refusedFiles
       ? item
@@ -333,6 +336,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
           ...(asked === undefined ? {} : { asked }),
           ...(askedBot === undefined ? {} : { askedBot }),
           ...(askedFiles === undefined ? {} : { askedFiles }),
+          ...(service === undefined ? {} : { service }),
           ...(t3Call === undefined ? {} : { t3Call }),
           ...(refusedFiles === undefined ? {} : { refusedFiles }),
         };

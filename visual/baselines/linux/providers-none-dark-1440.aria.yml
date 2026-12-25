@@ -30,9 +30,9 @@
   - heading "Providers" [level=3]
   - group "Subscriptions":
     - heading "Subscriptions" [level=4]
-    - text: Claude Code
+    - text: Claude Code Needs a paid Claude plan.
     - button "Set up Claude Code": Set up
-    - text: Codex
+    - text: Codex Works with any ChatGPT plan, even the free one.
     - button "Set up Codex": Set up
   - status
 - status

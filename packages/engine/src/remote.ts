@@ -12,6 +12,7 @@ import {
   CARD_TEXT_MAX_CHARS,
   ENGINE_PROOF_MAX_CHARS,
   ENGINE_TICKET,
+  ASK_PARTS,
   FOLDER_PARTS,
   FolderSettingsError,
   isAboutOffers,
@@ -455,6 +456,8 @@ function fitsEvent(event: Members): boolean {
         maybe(failure.acted, (flag) => flag === true) &&
         maybe(failure.rulesNotHeld, (flag) => flag === true) &&
         maybe(failure.folderChanged, (flag) => flag === true) &&
+        maybe(failure.rulesNotTaken, (flag) => flag === true) &&
+        maybe(failure.rulesLeft, (flag) => flag === true) &&
         maybe(failure.free, (flag) => flag === true) &&
         (failure.kind !== "no_answer" || isText(failure.step))
       );
@@ -501,6 +504,11 @@ function fitsEvent(event: Members): boolean {
                 missing.every((part) => FOLDER_PARTS.includes(part)),
             ) &&
             maybe(notice.skills, (skills) => skills === "some" || skills === "all")) ||
+          (notice.kind === "asks_without" &&
+            Array.isArray(notice.parts) &&
+            notice.parts.length > 0 &&
+            notice.parts.length <= ASK_PARTS.length &&
+            notice.parts.every((part) => ASK_PARTS.includes(part))) ||
           notice.kind === "engine_tools_ready")
       );
     }
@@ -563,7 +571,15 @@ const FIELDS: Record<string, readonly string[]> = {
 const FLAGS: Record<string, readonly string[]> = {
   session: ["conversationGone", "retired"],
   request: ["textCut", "ownerOnly", "ruleAsked", "secret", "unanswered"],
-  failure: ["requestLimit", "tooLong", "acted", "rulesNotHeld", "folderChanged"],
+  failure: [
+    "requestLimit",
+    "tooLong",
+    "acted",
+    "rulesNotHeld",
+    "folderChanged",
+    "rulesNotTaken",
+    "rulesLeft",
+  ],
 };
 /** Those of `keys` that `from` has and those of `flags` true in it, and nothing else of it. */
 const only = (from: unknown, keys: readonly string[] = [], flags: readonly string[] = []) => {
@@ -606,6 +622,7 @@ function namedFields(event: Members, rules: BotRules | undefined): Members {
         warning: ["text"],
         tool_server_failed: ["name"],
         folder_settings_off: ["helpers", "mark", "missing", "skills"],
+        asks_without: ["parts"],
       }[kind as string];
       return { ...named, notice: only(event.notice, ["kind", ...(said ?? [])]) };
     }

@@ -463,6 +463,7 @@ export const MACHINES_WORDS = {
   hideDownload: "Hide QR code",
   downloadQr: "QR code for Clawtrate on TestFlight",
   scanDownload: "Scan with your iPhone camera to open TestFlight.",
+  testFlightFirst: "First install TestFlight, Apple's app for early versions. Then Clawtrate.",
   /** Said as a thing the engine doesn't have yet. */
   phoneLater: "Connecting a phone",
   // A phone's code from a machine added over SSH, when its engine made none.

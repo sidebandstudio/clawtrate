@@ -30,7 +30,7 @@
       - status: Ready
     - listitem:
       - paragraph: Codex
-      - paragraph: Not on this Mac.
+      - paragraph: Works with any ChatGPT plan, even the free one. Not on this Mac.
       - button "Set up"
   - heading "Bring your bots over" [level=3]
   - paragraph: No bots found in OpenClaw on this Mac.

@@ -654,6 +654,13 @@ export const STEP: Bound = flagged<Step>()({
   engineTitle: text(128),
   existed: FLAG,
   mayBeSaved: FLAG,
+  // The engine cuts them (`MAX_SERVICE_NAME_CHARS`, `MAX_SERVICE_ADDRESS_CHARS`): 128 characters
+  // and 240, whose JSON is at most 258 and 482.
+  service: object<NonNullable<Step["service"]>>()({
+    name: text(258),
+    tool: text(258),
+    address: text(482),
+  }),
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });
 const closedCard = object<ClosedCard>()({
@@ -1206,6 +1213,17 @@ const engineLine = union<EngineLine, "kind">("kind")({
       did: ENUM,
       teamId: BRIEF_ID,
       name: text(BOT_TEAM_NAME_MAX_CHARS * 2 + 2),
+    }),
+  }),
+  "bot-proposed": object<Extract<EngineLine, { kind: "bot-proposed" }>>()({
+    kind: ENUM,
+    botId: BRIEF_ID,
+    proposalId: BRIEF_ID,
+    name: LINE_NAME,
+    job: text(MAX_NEW_BOT_JOB_CHARS),
+    receipt: object<NonNullable<Extract<EngineLine, { kind: "bot-proposed" }>["receipt"]>>()({
+      botId: BRIEF_ID,
+      name: LINE_NAME,
     }),
   }),
   "runs-on-changed": object<Extract<EngineLine, { kind: "runs-on-changed" }>>()({

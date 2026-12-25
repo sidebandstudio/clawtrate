@@ -357,7 +357,6 @@ export const cantPassOnTo = (name: string, to: string, team: boolean): string =>
 export const cantBeGiven = (name: string): string =>
   `${name} wrote something you can't be given: ${KEPT}`;
 
-export const NOT_IN_NEW_BOT = `${HAS_READ}so nothing from it goes into a new bot. The person can make one with New bot.`;
 export const NOT_IN_TEAM = `${HAS_READ}so nothing from it goes into a bot team. Propose the team in a new chat.`;
 export const CANT_MAKE_FROM = `${HAS_READ}so a bot made from it needs a model that can use one.`;
 export const NOT_IN_PROFILE = `${HAS_READ}so nothing from it goes into what every bot is told about the person.`;
