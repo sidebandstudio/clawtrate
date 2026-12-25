@@ -130,9 +130,6 @@ export const OTHER_WORDS = {
   engineStoppedShort: "Engine stopped responding",
   restartEngine: "Restart engine",
   notResponding: "Not responding",
-  /** Where the line to run once can't sit in a box of its own: in the line. */
-  runOnce: (command: string) =>
-    `Run ${command} once in Terminal and accept it, then press Try again.`,
   /** The rail's own word for this state; and for a wait before its long stage. */
   trying: "Reconnecting…",
   connectingWord: "Connecting…",
@@ -437,10 +434,13 @@ export type UnreachedWords = {
   /** Beside Try again, a button opens System Settings (`LocalNetworkButton`). */
   settings?: true;
   /**
-   * Its engine didn't show its key: trying again is the app's to do, and the button is the ended
-   * card's, a new setup code or Connect again (`EndedCard`). Its command is for that computer.
+   * Its engine didn't show its key, or `ssh` doesn't know the computer's any more: trying again is
+   * the app's to do, and the button is the ended card's, a new setup code or Connect again
+   * (`EndedCard`). Its command is for that computer.
    */
   key?: true;
+  /** What that button says, in place of its own words. */
+  button?: string;
 };
 
 /**
@@ -467,9 +467,10 @@ export function unreachedWords(connection: ConnectionState): UnreachedWords | nu
       };
     case "host-unknown":
       return {
-        title: MACHINE_WORDS.hostUnknown(host),
-        line: [MACHINE_WORDS.hostUnknownLine],
-        code: gaveUp.runOnce,
+        title: MACHINE_WORDS.waitsForOk(name),
+        line: [MACHINE_WORDS.waitsForOkLine],
+        key: true,
+        button: MACHINE_WORDS.connect,
       };
     case "key-not-kept":
       return { title: MACHINE_WORDS.keyNotKept(name), line: [MACHINE_WORDS.keyNotKeptLine(host)] };
@@ -896,11 +897,27 @@ export function againOf(
 
 /** The button of a Connect again that failed: as an add says it, or Connect again where it has none. */
 export const againLabel = (failed: StopWords | null) =>
-  failed?.button === "installAgain"
-    ? MACHINE_WORDS.installAgain
-    : failed?.button === "tryAgain"
-      ? MACHINE_WORDS.tryAgain
-      : MACHINES_WORDS.connectAgain;
+  failed?.button ? MACHINE_WORDS[failed.button] : MACHINES_WORDS.connectAgain;
+
+/** What a person who knows why can do in Terminal: closed until it is asked for. */
+export function OtherWays({
+  others: { line, code },
+}: {
+  others: NonNullable<StopWords["others"]>;
+}) {
+  return (
+    <details className="b-disclosure other-ways" data-testid="other-ways">
+      <summary>
+        <ChevronIcon />
+        {MACHINE_WORDS.otherWays}
+      </summary>
+      <div className="b-disclosure-body">
+        <p>{line}</p>
+        <CommandLine command={code} label="Copy command" />
+      </div>
+    </details>
+  );
+}
 
 /** Why a Connect again failed, in a card's text: its title, its line under it, and the rest behind an "i". */
 export function AgainFailed({ words }: { words: StopWords }) {
@@ -1812,11 +1829,6 @@ export function WaitCard({
           {press}
         </div>
       )}
-      {unreached?.code && (
-        <div className="other-code">
-          <CommandLine command={unreached.code} label="Copy command" />
-        </div>
-      )}
       {nameRow}
     </div>
   );
@@ -1882,11 +1894,6 @@ function LoadingBots({
           {line}
         </p>
       </div>
-      {checked === null && unreached?.code && (
-        <div className="other-code loading-code">
-          <CommandLine command={unreached.code} label="Copy command" />
-        </div>
-      )}
       {(checked !== null || view === "unreached") && (
         <button
           type="button"
@@ -1976,8 +1983,10 @@ export function EndedCard({
   const line = useCheckLine(connection, check);
   const entry =
     ssh && connection ? connection.machine?.list?.find((each) => each.current) : undefined;
-  const { connecting, cancels, join, failed } =
+  const { connecting, cancels, join, ...last } =
     connection && ssh ? againOf(connection, entry, other.here, tailscale) : codeAgain;
+  // Its window was cancelled: it still waits for the OK the card asks for.
+  const failed = last.failed?.asked && keyed?.button ? null : last.failed;
   // Its check that ended is what failed: said once, with Connect again's own button.
   const checked = failed === null ? line : null;
   const waits = connecting && checked === null;
@@ -2002,7 +2011,12 @@ export function EndedCard({
     ? cover
       ? OTHER_WORDS.openMachineSettings
       : againLabel(failed)
-    : (checked?.label ?? (ssh ? againLabel(failed) : OTHER_WORDS.pasteCode));
+    : (checked?.label ??
+      (failed === null && keyed?.button
+        ? keyed.button
+        : ssh
+          ? againLabel(failed)
+          : OTHER_WORDS.pasteCode));
   const press = installs
     ? onInstall
     : (checked?.press ?? onAgain ?? (ssh ? connectAgain : pasteCode));
@@ -2049,6 +2063,7 @@ export function EndedCard({
           <CommandLine command={command} label="Copy command" />
         </div>
       )}
+      {failed?.others && <OtherWays others={failed.others} />}
       {join && <JoinWaiting join={join} computer={other.name} />}
       {(again || checked !== null || cancels) && (!waits || cancels) && (
         <div className="settings-card-row other-actions">

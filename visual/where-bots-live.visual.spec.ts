@@ -493,7 +493,51 @@ for (const theme of ["dark", "light"] as const) {
         ).toEqual([{ type: "machineAdd", name: "sam@server.example.com", by: expect.any(String) }]);
       });
 
-      test("F-698: 5: a host not known yet, its command to run once, and Try again", async ({
+      test("F-698: 5: a computer not known yet asks whether you trust it, its key behind Show its key, and Connect sets it up", async ({
+        page,
+      }) => {
+        await open(page, FOUND, theme);
+        const shown = await added(page);
+        const [{ by }] = (await calls(page)).filter(
+          (call) => (call as { type: string }).type === "machineAdd",
+        ) as [{ by: string }];
+        const key = { type: "ssh-ed25519", fingerprint: `SHA256:${"mK4x7Qe".repeat(6)}w` };
+        const reach = { state: "host-unknown", key };
+        await machineRun(page, { ...run("homelab", "connected", "stopped", { reach }), by });
+        const dialog = page.getByTestId("trust-computer");
+        await expect(dialog.getByRole("heading")).toHaveText("Connect to homelab?");
+        await expect(dialog.getByRole("button")).toHaveText(["Cancel", "Connect"]);
+        await expect(dialog.getByText(key.fingerprint)).toBeHidden();
+        // It opened by itself: no key on its way presses anything.
+        await expect(dialog).toBeFocused();
+        await picture(page, name("trust"));
+        await dialog.getByText("Show its key").click();
+        await expect(dialog.getByText(key.fingerprint)).toBeVisible();
+        await picture(page, name("trust-key"));
+        await dialog.getByRole("button", { name: "Cancel" }).click();
+        await expect(dialog).toHaveCount(0);
+        await expect(
+          shown.getByRole("heading", { name: "homelab isn't connected yet." }),
+        ).toBeVisible();
+        await picture(page, name("trust-cancelled"));
+
+        // Connect asks anew, and the window's own says yes to the key shown.
+        await shown.getByRole("button", { name: "Connect", exact: true }).click();
+        await machineRun(page, { ...run("homelab", "connected", "running", {}), by });
+        await machineRun(page, { ...run("homelab", "connected", "stopped", { reach }), by });
+        await dialog.getByRole("button", { name: "Connect" }).click();
+        await machineRun(page, { ...run("homelab", "connected", "running", {}), by });
+        await expect(dialog).toHaveCount(0);
+        expect(
+          (await calls(page)).filter((call) => (call as { type: string }).type === "machineAdd"),
+        ).toEqual([
+          { type: "machineAdd", name: "homelab", by },
+          { type: "machineAdd", name: "homelab", by },
+          { type: "machineAdd", name: "homelab", by, trust: key.fingerprint },
+        ]);
+      });
+
+      test("#5442: 5: a computer that shows another key than the one known is a clear stop, with nothing to trust", async ({
         page,
       }) => {
         await open(page, FOUND, theme);
@@ -501,21 +545,19 @@ for (const theme of ["dark", "light"] as const) {
         await machineRun(
           page,
           run("homelab", "connected", "stopped", {
-            reach: { state: "host-unknown", runOnce: "ssh homelab" },
+            reach: { state: "ssh-failed", hostKey: true, forget: "ssh-keygen -R homelab" },
           }),
         );
         await expect(
-          shown.getByRole("heading", { name: "homelab isn't one of your known SSH hosts yet." }),
+          shown.getByRole("heading", { name: "This may not be homelab." }),
         ).toBeVisible();
-        await expect(shown.getByRole("button", { name: "Copy" })).toBeVisible();
-        await picture(page, name("host-unknown"));
-        await shown.getByRole("button", { name: "Try again" }).click();
-        expect(
-          (await calls(page)).filter((call) => (call as { type: string }).type === "machineAdd"),
-        ).toEqual([
-          { type: "machineAdd", name: "homelab", by: expect.any(String) },
-          { type: "machineAdd", name: "homelab", by: expect.any(String) },
-        ]);
+        await expect(page.getByTestId("trust-computer")).toHaveCount(0);
+        await expect(shown.getByRole("button")).toHaveText(["Back", "Try again"]);
+        await expect(shown.getByText("ssh-keygen -R homelab")).toBeHidden();
+        await picture(page, name("other-key"));
+        await shown.getByText("Other ways").click();
+        await expect(shown.getByText("ssh-keygen -R homelab")).toBeVisible();
+        await picture(page, name("other-key-ways"));
       });
 
       test("5: a sign-in the machine refused", async ({ page }) => {

@@ -4,9 +4,9 @@
 // and nowhere else, since a pairing step's output holds a one-time code.
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { glob, lstat, mkdtemp, open, rm, stat } from "node:fs/promises";
+import { glob, lstat, mkdir, mkdtemp, open, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 import {
   ANSWER_LIMIT_BYTES,
@@ -16,6 +16,7 @@ import {
   PEERS_LIMIT_BYTES,
   SSH_CHECK_OPTIONS,
   SSH_FORWARD_OPTIONS,
+  SSH_NEW_KEY_OPTIONS,
   SSH_QUIET_OPTIONS,
   SSH_RUN_OPTIONS,
   SSH_SAFE_OPTIONS,
@@ -24,6 +25,7 @@ import {
   type Forward,
   type ForwardFailed,
   type SettingsFile,
+  type ShownText,
   type StopSignal,
   type Transport,
 } from "@clawtrate/machines";
@@ -99,15 +101,35 @@ export function machineTransport(options: MachineTransportOptions): Transport {
     async known(hostName, port, files, call) {
       const host = port === 22 ? hostName : `[${hostName}]:${port}`;
       const deadline = Date.now() + call.timeoutMs;
+      let unread: Answer | null = null;
       for (const file of files.slice(0, KNOWN_FILES_LIMIT)) {
-        const args = ["-F", host, "-f", tilde(file)];
+        const path = tilde(file);
+        const args = ["-F", host, "-f", path];
         const timeoutMs = Math.max(0, deadline - Date.now());
         const found = answerOf(await callProgram("ssh-keygen", args, env, { ...call, timeoutMs }));
         if (found.code === 0) return found;
-        // 1 is no line for the host; 255 is a file that is not there, which holds none either.
-        if (found.code !== 1 && found.code !== 255) return found;
+        // 1 is no line for the host; 255 is a file that couldn't be opened: one that is not there
+        // holds none either, and one that is may hold it.
+        if (found.code === 255) unread ??= (await isMissing(path)) ? null : found;
+        else if (found.code !== 1) return found;
       }
-      return { code: 1, stdout: "", stderr: "", timedOut: false, cut: false };
+      return unread ?? { code: 1, stdout: "", stderr: "", timedOut: false, cut: false };
+    },
+
+    async newKey(name, host, call) {
+      throwIfAborted(call.signal);
+      return badName(name) || badName(host) ? null : readShownKey(name, host, env, call);
+    },
+
+    async keepKey(file, line) {
+      const path = tilde(file);
+      try {
+        // As `ssh` does it: its own folder only, and closed to others.
+        if (dirname(path) === sshDir) await mkdir(sshDir, { mode: 0o700, recursive: true });
+        return await appendLine(path, line);
+      } catch {
+        return false;
+      }
     },
 
     async forward(name, remotePort, call) {
@@ -242,15 +264,27 @@ function start(
   let cut = false;
   let aborted = false;
   let draining = false;
+  let ending = false;
   const end = async (why?: "timedOut" | "aborted") => {
     if (why === "timedOut") timedOut = true;
     if (why === "aborted") aborted = true;
     if (closed) return;
+    ending = true;
+    if (child.exitCode !== null || child.signalCode !== null) letGo();
     const hard = setTimeout(() => child.kill("SIGKILL"), END_GRACE_MS);
     child.kill("SIGTERM");
     await ended;
     clearTimeout(hard);
   };
+  // Once it is gone, a program it started, as a proxy command, may still hold these: the end doesn't
+  // wait for that one.
+  const letGo = () => {
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+  };
+  child.once("exit", () => {
+    if (ending) letGo();
+  });
   const kept = (stream: NodeJS.ReadableStream | null, heard?: () => void) => {
     const chunks: Buffer[] = [];
     let bytes = 0;
@@ -345,6 +379,97 @@ async function callProgram(
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", abort);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// A new computer's key.
+
+const KEY_FOLDER_PREFIX = "ctk-";
+/** The most read of what `ssh` wrote of one key: past it, it isn't one. */
+const KEY_LIMIT_BYTES = 32 * 1024;
+
+/** `newKey`: the key goes to a file of its own that nothing else reads, and is gone with it. */
+async function readShownKey(
+  name: string,
+  host: string,
+  env: NodeJS.ProcessEnv,
+  call: CallOptions,
+): Promise<ShownText | null> {
+  const { signal } = call;
+  const deadline = Date.now() + call.timeoutMs;
+  const parent = tmpdir();
+  // `ssh` splits the option at a space and fills in a `%`.
+  if (!/^[A-Za-z0-9/._+-]+$/.test(parent) || !(await isPrivateFolder(parent))) return null;
+  const dir = await mkdtemp(join(parent, KEY_FOLDER_PREFIX)).catch(() => null);
+  if (dir === null) return null;
+  try {
+    const file = join(dir, "key");
+    const args = [
+      ...SSH_NEW_KEY_OPTIONS,
+      "-o",
+      `UserKnownHostsFile=${file}`,
+      ...SSH_SAFE_OPTIONS,
+      ...SSH_QUIET_OPTIONS,
+      ...SSH_RUN_OPTIONS,
+      "--",
+      name,
+    ];
+    const run = start("ssh", args, env, undefined, ANSWER_LIMIT_BYTES);
+    let line: string | null = null;
+    for (;;) {
+      const over = run.done() || Date.now() >= deadline || signal?.aborted === true;
+      line = await writtenLine(file);
+      if (line !== null || over) break;
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    }
+    await run.end(signal?.aborted ? "aborted" : undefined);
+    throwIfAborted(signal);
+    if (line === null) return null;
+    const keygen = (...args: string[]) => {
+      const timeoutMs = Math.max(1000, deadline - Date.now());
+      return callProgram("ssh-keygen", [...args, "-f", file], env, { ...call, timeoutMs });
+    };
+    // For that host, which a hashed name doesn't show.
+    if ((await keygen("-F", host)).code !== 0) return null;
+    const print = await keygen("-l", "-E", "sha256");
+    // All of the same bytes: nothing was added to the file in between.
+    if (print.code !== 0 || (await writtenLine(file)) !== line) return null;
+    return { line, print: print.stdout };
+  } finally {
+    await removeFolder(dir);
+  }
+}
+
+/** Whether nothing is at `path`; false when that can't be told. */
+const isMissing = (path: string) =>
+  stat(path).then(
+    () => false,
+    ({ code }: NodeJS.ErrnoException) => code === "ENOENT" || code === "ENOTDIR",
+  );
+
+/** The one whole line of the file; null while there is none, and for more than one. */
+async function writtenLine(path: string): Promise<string | null> {
+  const text = await readFile(path, "utf8").catch(() => "");
+  const line = text.slice(0, -1);
+  return text.endsWith("\n") && line !== "" && !line.includes("\n") && text.length < KEY_LIMIT_BYTES
+    ? line
+    : null;
+}
+
+/** Adds `line` to the file, in one write at its end, after a last line that no newline ended. */
+async function appendLine(path: string, line: string): Promise<boolean> {
+  const file = await open(path, "a+", 0o600);
+  try {
+    const found = await file.stat();
+    if (!found.isFile()) return false;
+    const last = Buffer.alloc(1);
+    if (found.size > 0) await file.read(last, 0, 1, found.size - 1);
+    const text = `${found.size > 0 && last[0] !== 0x0a ? "\n" : ""}${line}\n`;
+    const { bytesWritten } = await file.write(text);
+    return bytesWritten === Buffer.byteLength(text);
+  } finally {
+    await file.close();
   }
 }
 

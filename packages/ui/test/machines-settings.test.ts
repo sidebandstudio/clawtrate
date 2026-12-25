@@ -1019,9 +1019,9 @@ describe("#4178: a name of the person's own for another computer", () => {
 
   it.each<[string, object, string]>([
     [
-      "SSH settings, for an unknown host key",
-      { state: "host-unknown", runOnce: "ssh homelab" },
-      "homelab isn't one of your known SSH hosts yet.",
+      "own choice, for one whose key couldn't be read",
+      { state: "host-unknown", why: "unread" },
+      "Clawtrate couldn't check Den.",
     ],
     [
       "own choice, for one not reached",

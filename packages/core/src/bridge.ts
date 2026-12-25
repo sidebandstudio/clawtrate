@@ -91,7 +91,12 @@ import {
   type OtherComputerPhoneCode,
   type OtherComputerRead,
 } from "./other-computer.ts";
-import { MAX_SSH_NAME_CHARS, type FoundMachine, type MachineResult } from "./ssh-machines.ts";
+import {
+  MAX_KEY_PRINT_CHARS,
+  MAX_SSH_NAME_CHARS,
+  type FoundMachine,
+  type MachineResult,
+} from "./ssh-machines.ts";
 import {
   MAX_PHONE_ADDRESS_CHARS,
   type EngineKeyRenewal,
@@ -394,10 +399,11 @@ export type BridgeCommand =
    */
   | { type: "machinesFound" }
   // `by`: the window that pressed a setup, so another window can say one runs.
-  | { type: "machineAdd"; name: string; by?: string }
+  // `trust`: the key a new computer showed (`shownKeyOf`), once the person said yes to it.
+  | { type: "machineAdd"; name: string; by?: string; trust?: string }
   // `homeId`: the machine's own, among several; without it, the one in use.
   // `cancel`: ends the one under way for it instead, such as one that waits on Tailscale's check.
-  | { type: "machineConnectAgain"; by?: string; homeId?: string; cancel?: true }
+  | { type: "machineConnectAgain"; by?: string; homeId?: string; cancel?: true; trust?: string }
   | { type: "machineRemove"; homeId?: string }
   | { type: "machineForget"; homeId?: string }
   | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
@@ -3905,6 +3911,10 @@ function shortText(value: unknown, max: number, what: string): string {
   return value;
 }
 
+/** The key a person said yes to: its fingerprint alone, as the host gave it. */
+const trustOf = (trust: unknown) =>
+  trust === undefined ? {} : { trust: shortText(trust, MAX_KEY_PRINT_CHARS, "key") };
+
 /** The window a setup's press came from, when it said: `{ by }`, or nothing. */
 function byOf(value: unknown): { by?: string } {
   return value === undefined ? {} : { by: shortText(value, MAX_ID_CHARS, "window") };
@@ -5048,7 +5058,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "machineAdd":
       if (typeof command.name !== "string" || command.name.length > MAX_SSH_NAME_CHARS)
         throw new Error("That isn't a machine's name.");
-      return { type: "machineAdd", name: command.name, ...byOf(command.by) };
+      return {
+        type: "machineAdd",
+        name: command.name,
+        ...byOf(command.by),
+        ...trustOf(command.trust),
+      };
     case "machineUse":
       return {
         type: "machineUse",
@@ -5173,6 +5188,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: command.type,
         ...byOf(command.by),
+        ...trustOf(command.trust),
         ...(command.cancel === true ? { cancel: true as const } : {}),
         ...(command.homeId === undefined
           ? {}

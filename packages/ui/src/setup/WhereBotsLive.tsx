@@ -17,6 +17,7 @@ import {
   AddedNote,
   isTailscaleHost,
   Line,
+  OtherWays,
   THIS_WINDOW,
   useEnterLink,
   useOpenOtherComputer,
@@ -481,10 +482,11 @@ export function RunStopped({
             {button && (
               <div className="fr-acts">
                 <Button primary onClick={onAgain}>
-                  {button === "installAgain" ? W.installAgain : W.tryAgain}
+                  {W[button]}
                 </Button>
               </div>
             )}
+            {words.others && <OtherWays others={words.others} />}
           </div>
         </div>
       </li>

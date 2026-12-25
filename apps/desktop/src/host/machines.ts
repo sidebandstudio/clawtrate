@@ -57,6 +57,7 @@ import {
   foundMachines,
   install,
   isName,
+  keepKey,
   keepRunning,
   look,
   placeOf,
@@ -64,6 +65,7 @@ import {
   reach,
   remove,
   type ConnectResult,
+  type NewKey,
   type PhoneAddress,
   type StepId,
   type Transport,
@@ -101,16 +103,14 @@ import type { RunsHere } from "./same-computer.ts";
 import { pairingId, type Pairing, type SavedView, type SavedViews } from "./saved-view.ts";
 
 /**
- * Why `ssh` can't get in, when trying again can't change it by itself: the host isn't known yet,
+ * Why `ssh` can't get in, when trying again can't change it by itself: the host isn't known here,
  * its key can't be checked, or it refused the sign-in; or that the engine there didn't show its key.
  * Null for anything a later try may get past.
  */
 export function lasting(reached: MachineResult): WaitGaveUp | null {
   switch (reached.state) {
-    case "host-unknown": {
-      const runOnce = (reached as { runOnce?: unknown }).runOnce;
-      return typeof runOnce === "string" ? { why: "host-unknown", runOnce } : null;
-    }
+    case "host-unknown":
+      return { why: "host-unknown" };
     case "key-not-kept":
       return { why: "key-not-kept" };
     case "sign-in-failed":
@@ -151,6 +151,9 @@ const STARTED: MachineResult = { state: "started" };
 const STOPPED: MachineResult = { state: "stopped" };
 /** Why Connect again failed where no call of the package's says it (`KeptMachineEntry.failed`). */
 const CHECK_ENDED: MachineResult = { state: "check-ended" };
+/** `ssh`'s own refusal of a key that isn't the one known, as `reach` gives it. */
+const OTHER_KEY: MachineResult & { hostKey: true } = { state: "ssh-failed", hostKey: true };
+const KEY_UNSAVED: MachineResult & { why: string } = { state: "host-unknown", why: "unsaved" };
 const OTHER_VERSION: MachineResult = { state: "other-version" };
 const NO_SESSION: MachineResult = { state: "no-session" };
 /** Why a Connect again failed that its next press answers by starting Clawtrate there first. */
@@ -315,9 +318,11 @@ export type MachinesRuntime = OtherComputerRuntime & {
    * Adds the machine named `name`, beside any others, or sets up again the one kept by that name,
    * then switches to it as Switch does; its progress is on `connection.machine.run`. `by`: the
    * window that pressed it. `busy`, with nothing done and nothing kept for later, while another
-   * change runs; else `started`.
+   * change runs; else `started`. `trust`: the person's yes to the key that name's last run stopped
+   * at (`shownKeyOf`), by its fingerprint. That very key is kept first; for any other the run stops
+   * at the key shown now.
    */
-  add(name: string, by?: string): MachineResult;
+  add(name: string, by?: string, trust?: string): MachineResult;
   /**
    * The same add for a caller that is no window, as a bot's request: the app stays on the computer it
    * is on. Resolves once it has ended, with its run, or with null when it started none, as for a
@@ -330,8 +335,9 @@ export type MachinesRuntime = OtherComputerRuntime & {
    * that engine ended this device, as the change that runs: which computer is in use stays as it
    * is. `busy`, with nothing done and nothing kept for later, while another change runs;
    * `not-found` for an id not listed; else `started`, its progress on `connection.machine.run`.
+   * `trust`: as for `add`.
    */
-  connectAgain(homeId?: string, by?: string): MachineResult;
+  connectAgain(homeId?: string, by?: string, trust?: string): MachineResult;
   /** Ends the Connect again under way for that machine, if one is: it stays as it was. */
   cancelConnectAgain(homeId?: string): MachineResult;
   /**
@@ -643,6 +649,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /** The machine an Add or Connect again is setting up, while it runs: its check is the press's. */
   let settingUp: Machine | null = null;
   let run: MachineRun | null = null;
+  /** The key the last run a window pressed stopped at, until the next run: what a yes is for. */
+  let newKey: { name: string; key: NewKey } | null = null;
   let closed = false;
   /** Until the view the app opens on is read: no view is written over it meanwhile. */
   let opening = true;
@@ -1414,6 +1422,25 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   };
 
   /**
+   * A run's start, with the yes it came with: keeps the key it was for, the bytes held here and
+   * never the window's. Null to go on, else why it couldn't. A yes to any other key keeps nothing.
+   */
+  const trusted = async (
+    name: string,
+    held: typeof newKey,
+    trust: string | undefined,
+    signal: AbortSignal,
+  ): Promise<MachineResult | null> => {
+    if (trust === undefined || held?.name !== name || held.key.fingerprint !== trust) return null;
+    const kept = await keepKey(transport, name, held.key, { signal });
+    if (kept === "kept") return null;
+    return kept === "other" ? OTHER_KEY : KEY_UNSAVED;
+  };
+  /** For a run a window pressed: reads a new computer's key, to ask about it. */
+  const asksFor = (name: string, by: string | undefined) =>
+    by === undefined ? {} : { onNewKey: (key: NewKey) => void (newKey = { name, key }) };
+
+  /**
    * Runs `body` inside the machine's fence: null, and nothing run, when something holds it. To wait
    * for the fence, `while (machine.busy) await machine.running;` comes right before, in the same
    * function: another waiter can take the fence between a release and any later step.
@@ -1985,15 +2012,18 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     body: (signal: AbortSignal) => Promise<boolean>,
     release?: () => void,
     again = false,
+    by?: string,
   ): Promise<boolean | null> => {
     if (closed || machine.removing !== null || run?.status === "running") return null;
     stopRetry(machine);
+    newKey = null;
     run = {
       name: machine.name,
       step,
       status: "running",
       results: {},
       ...(again ? { again: true as const } : {}),
+      ...(by === undefined ? {} : { by }),
     };
     refresh();
     const { signal } = machine.stopRun;
@@ -2059,12 +2089,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    * Adds `name`, in the setup it holds. Once its one write landed, the machine is switched to as the
    * Switch button does; one that couldn't be, or waited for a yes, is still kept, its run saying so.
    * `staying`, which ends it: `addStaying`'s, with no switch. Says its run once that ended; null
-   * when it started none.
+   * when it started none. `by` and `trust`: as for the runtime's `add`.
    */
   const add = async (
     name: string,
     release?: () => void,
     staying?: AbortSignal,
+    { by, trust }: { by?: string | undefined; trust?: string | undefined } = {},
   ): Promise<MachineRun | null> => {
     // The kept list first: this machine may be in it.
     if (!atLaunch.here) await atLaunch.ready.catch(() => {});
@@ -2078,6 +2109,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       adding = machine;
     }
     const added = machine;
+    const held = newKey;
     const end = () => void endRun(added);
     staying?.addEventListener("abort", end, { once: true });
     await setUp(added, () =>
@@ -2091,7 +2123,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           const watching = watch(added, key, signal);
           const { onCheck } = watching;
           try {
-            const reached = await reach(transport, name, { signal, onCheck });
+            const refused = await trusted(name, held, trust, signal);
+            const asks = { signal, onCheck, ...asksFor(name, by) };
+            const reached = refused ?? (await reach(transport, name, asks));
             note("reach", reached);
             if (reached.state !== "reached") return false;
             const seen = await look(transport, name, { signal, onCheck });
@@ -2131,6 +2165,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           return true;
         },
         release,
+        false,
+        by,
       ),
     ).finally(() => staying?.removeEventListener("abort", end));
     return run;
@@ -2144,8 +2180,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     machine: Machine,
     signal: AbortSignal,
     first: boolean,
+    yes: () => Promise<MachineResult | null>,
+    by: string | undefined,
   ): Promise<MachineResult | null> => {
     const { name } = machine;
+    const refused = await yes();
+    if (refused !== null) return refused;
     const key = Date.now();
     machine.mismatch = null;
     let signedOut = false;
@@ -2154,7 +2194,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const { onCheck } = watching;
       let stopped: MachineResult | null = null;
       try {
-        const reached = await reach(transport, name, { signal, onCheck });
+        const reached = await reach(transport, name, { signal, onCheck, ...asksFor(name, by) });
         const seen =
           reached.state === "reached" ? await look(transport, name, { signal, onCheck }) : reached;
         if (seen.state === "ready-to-install" || seen.state === "installed") {
@@ -2175,7 +2215,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     // `ssh` itself failed: why, as a try by itself asks it.
     if (failed.state !== "connect-failed" || (failed as { at?: unknown }).at !== "status")
       return failed;
-    const reached = await reach(transport, name, { signal });
+    const reached = await reach(transport, name, { signal, ...asksFor(name, by) });
     return reached.state === "reached" ? failed : reached;
   };
 
@@ -2183,8 +2223,14 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    * Connect again, over SSH, with no code typed, for `machine`, in the setup it holds. It never
    * switches: one in use stays so, and one that isn't stays as it is, whatever is chosen meanwhile.
    */
-  const connectAgain = async (machine: Machine, release?: () => void) => {
+  const connectAgain = async (
+    machine: Machine,
+    release?: () => void,
+    by?: string,
+    trust?: string,
+  ) => {
     const before = machine.failed?.state;
+    const held = newKey;
     machine.failed = null;
     const done = await setUp(machine, () =>
       start(
@@ -2197,6 +2243,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             machine,
             signal,
             before !== undefined && STARTS_NEXT.has(before),
+            () => trusted(machine.name, held, trust, signal),
+            by,
           ).catch(() => CONNECT_FAILED);
           machine.attempt = 0;
           if (failed === null) return true;
@@ -2209,6 +2257,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         },
         release,
         true,
+        by,
       ),
     );
     // It ended the tries it makes by itself. One that failed, or was cancelled, leaves the session
@@ -2825,18 +2874,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const at = host.includes(":") && port !== 22 ? `[${host}]` : host;
       return `${as}${at}${port === 22 ? "" : `:${port}`}`;
     },
-    add(name, by) {
+    add(name, by, trust) {
       refuseClosed();
       // One change at a time: a press while one runs starts nothing, and the run shown stays.
       if (run?.status === "running") return BUSY;
-      return computers.setup.run(by, (release) => add(name, release)) === null ? BUSY : STARTED;
+      const added = (release: () => void) => add(name, release, undefined, { by, trust });
+      return computers.setup.run(by, added) === null ? BUSY : STARTED;
     },
     addStaying(name, stop) {
       refuseClosed();
       if (run?.status === "running") return null;
       return computers.setup.run(undefined, (release) => add(name, release, stop));
     },
-    connectAgain(homeId, by) {
+    connectAgain(homeId, by, trust) {
       refuseClosed();
       // Read in the change's own turn: the operation runs at once, up to its first wait.
       let answer: MachineResult = STARTED;
@@ -2846,7 +2896,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           answer = NOT_FOUND;
           return;
         }
-        await connectAgain(machine, release);
+        await connectAgain(machine, release, by, trust);
       });
       return ran === null ? BUSY : answer;
     },
