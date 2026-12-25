@@ -1855,6 +1855,10 @@ export type EngineLine =
   | { kind: "tools-shadowed"; agent: "claude" | "codex" }
   /** `folder-tools-off`: the connected tools the bot's folder brings stay off while it asks first. */
   | { kind: "folder-tools-off" }
+  /** `folder-asks-each`: it asks about every command, for its folder's own settings. */
+  | { kind: "folder-asks-each" }
+  /** `folder-settings-off`: it works without those; `helpers`: and without helpers and commands. */
+  | { kind: "folder-settings-off"; helpers: boolean }
   /**
    * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,
    * and the `rule` that refused it as the engine names it (`no mcp__mail__send`, `only habits.md`).

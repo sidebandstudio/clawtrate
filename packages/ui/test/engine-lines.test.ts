@@ -122,6 +122,18 @@ describe("the words of the engine's lines", () => {
     );
   });
 
+  it("#5080: says that a bot asks about every command, or works without its folder's settings", () => {
+    expect(said({ kind: "folder-asks-each" })).toBe(
+      "Ada asks about every command, because its folder has Claude Code settings of its own.",
+    );
+    expect(said({ kind: "folder-settings-off", helpers: false })).toBe(
+      "Ada's folder has Claude Code settings that don't go with Ask before changes. Ada works without them.",
+    );
+    expect(said({ kind: "folder-settings-off", helpers: true })).toBe(
+      "Ada's folder has Claude Code settings that don't go with Ask before changes. Ada works without them, and without the folder's helpers and commands.",
+    );
+  });
+
   it("#4093: says a bot's move to another model, its Undo, and a subscription it checked", () => {
     const side = {
       agent: "codex",

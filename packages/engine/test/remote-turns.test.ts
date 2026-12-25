@@ -2856,16 +2856,8 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
   it.each([
     [new CantAskEveryTimeError(), /Update Codex on .+ to use Ask before changes\./],
     [
-      new FolderSettingsError({ place: ".mcp.json", count: "unread", names: [] }),
-      /A settings file in .+'s folder can't be read \(\.mcp\.json\)\. Fix or remove it, then try again\./,
-    ],
-    [
-      new FolderSettingsError({
-        place: ".claude/settings.json",
-        count: 4,
-        names: ["env", "private words", "sandbox"],
-      }),
-      /'s folder has settings that Ask before changes doesn't allow \(env, sandbox and 2 more in \.claude\/settings\.json\)\. Take them out, or turn off Ask before changes\./,
+      new FolderSettingsError(".claude/settings.json"),
+      /A settings file in .+'s folder can't be read \(\.claude\/settings\.json\)\. Fix or remove it, then try again\./,
     ],
     [
       new FolderSettingsError("unchecked"),
@@ -3862,6 +3854,26 @@ describe("the home's remote adapter", () => {
         name: `server-${n}`,
       })),
     );
+  });
+
+  it("#5080: takes what a machine says of a bot's folder only as far as it is known", async () => {
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const open = sent[0]!;
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    const seen: AgentEvent[] = [];
+    (await opening).subscribe((event) => seen.push(event));
+    const known = [
+      { kind: "folder_asks_each" },
+      { kind: "folder_settings_off", helpers: true, mark: "a1" },
+    ];
+    for (const notice of [
+      ...known,
+      { kind: "folder_settings_off", helpers: "yes", mark: "a1" },
+      { kind: "folder_settings_off", helpers: true, mark: "n".repeat(NAME_CHARS + 1) },
+    ])
+      link.receive({ kind: "event", sid: open.sid, event: { type: "notice", notice } });
+    expect(seen.flatMap((each) => (each.type === "notice" ? [each.notice] : []))).toEqual(known);
   });
 
   it("#2531: a machine that disconnects closes its sessions, and opens none until it is back", async () => {

@@ -1102,6 +1102,11 @@ const engineLine = union<EngineLine, "kind">("kind")({
     agent: ENUM,
   }),
   "folder-tools-off": object<Extract<EngineLine, { kind: "folder-tools-off" }>>()({ kind: ENUM }),
+  "folder-asks-each": object<Extract<EngineLine, { kind: "folder-asks-each" }>>()({ kind: ENUM }),
+  "folder-settings-off": object<Extract<EngineLine, { kind: "folder-settings-off" }>>()({
+    kind: ENUM,
+    helpers: FLAG,
+  }),
   // The engine cuts what was blocked and the rule to 200 characters each.
   blocked: object<Extract<EngineLine, { kind: "blocked" }>>()({
     kind: ENUM,

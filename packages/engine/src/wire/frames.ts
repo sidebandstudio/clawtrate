@@ -1473,6 +1473,17 @@ export type TaskLine =
    */
   | { kind: "folder-tools-off" }
   /**
+   * `folder-asks-each`: the bot asks before changes, and about every command, as its folder has
+   * settings of Claude Code's. Once a task. The sentence is `folderAsksEachText`.
+   */
+  | { kind: "folder-asks-each" }
+  /**
+   * `folder-settings-off`: the bot asks before changes and works without settings in its folder that
+   * don't go with it; `helpers`: and without the helpers and commands there. Once a task, and again
+   * when something else is missing. The sentence is `folderSettingsOffText`.
+   */
+  | { kind: "folder-settings-off"; helpers: boolean }
+  /**
    * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,
    * and the `rule` that refused it, each one line cut to `LINE_BLOCKED_CHARS`. A row in the chat,
    * never a card and never a question. The sentence is `blockedText`.
@@ -2508,6 +2519,15 @@ export const toolsShadowedText = (bot: string, program: string): string =>
 /** A `folder-tools-off` line's sentence, of the task's bot. */
 export const folderToolsOffText = (bot: string): string =>
   `${bot}'s folder brings connected tools of its own. They stay off while ${bot} asks first.`;
+
+/** A `folder-asks-each` line's sentence, of the task's bot. */
+export const folderAsksEachText = (bot: string): string =>
+  `${bot} asks about every command, because its folder has Claude Code settings of its own.`;
+
+/** A `folder-settings-off` line's sentence, of the task's bot. */
+export const folderSettingsOffText = (bot: string, helpers: boolean): string =>
+  `${bot}'s folder has Claude Code settings that don't go with Ask before changes. ${bot} works ` +
+  `without them${helpers ? ", and without the folder's helpers and commands" : ""}.`;
 
 /** `full`: the bot never asks. `ask`: it asks before acting. */
 export const PERMISSIONS = ["full", "ask"] as const;
