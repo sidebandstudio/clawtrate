@@ -832,7 +832,9 @@ describe("#2108: a codex.cmd that doesn't lead to Codex's own program", () => {
     });
   });
 
-  it("#2108: Codex's launcher is passed over when it is a launcher of a program, not of Codex's script", async () => {
+  it("#2108: Codex's launcher is passed over when it starts Codex's script itself, not with Node, or the program itself", async () => {
+    // cmd.exe would open the script as its file type says, not with Node.
+    await refused({ [launcher]: npmLauncher(CODEX_SCRIPT) });
     const direct = `${CODEX_PACKAGE}\\node_modules\\@openai\\codex-win32-x64\\${X64_PROGRAM}`;
     await refused({ [launcher]: npmLauncher(direct) });
   });
@@ -932,8 +934,8 @@ describe("#2108: Codex never from the current folder or a bot's, and never by it
   });
 
   it("#2108: Codex's own path, when given, is taken only when it names its drive or share", async () => {
-    const files = madeUp({ "C:\\Tools\\codex.exe": PROGRAM, "Tools\\codex.exe": PROGRAM });
-    const host = codexHost(files);
+    // Every path is a file here, a relative one too.
+    const host = codexHost({ isFile: () => true, real: (path) => path, head: () => PROGRAM });
     expect(await findCodex({}, "C:\\Tools\\codex.exe", host)).toBe("C:\\Tools\\codex.exe");
     expect(await findCodex({}, "Tools\\codex.exe", host)).toBeUndefined();
     expect(await findCodex({}, "codex", host)).toBeUndefined();
