@@ -154,6 +154,18 @@ describe("OpenCode with only its free models", () => {
   });
 });
 
+describe("OpenCode no bot runs on yet", () => {
+  it("#5467: is never ready, says so with its number, and has Check again", () => {
+    for (const state of ["ready", "not-signed-in", "unknown"] as const) {
+      const shown = openCodeRow(page(state, true, {}, { programUntried: 2 }))!;
+      expect(shown).toContain("OpenCode 2 doesn't work with Clawtrate yet.".replace("'", "&#x27;"));
+      expect(shown).toContain(`>${W.checkAgain}<`);
+      for (const no of [W.ready, W.installed, W.setUp, W.useFreeModels, "<code>"])
+        expect(shown, `${state} ${no}`).not.toContain(no);
+    }
+  });
+});
+
 describe("OpenCode too old for any bot", () => {
   it("#5467: is never ready, whatever else is known of it, says to update it, and has Check again", () => {
     for (const [state, freeModels] of [

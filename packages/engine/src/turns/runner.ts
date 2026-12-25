@@ -25,6 +25,8 @@ import {
   SignInNeededError,
   TOOL_SERVER_NAME,
   unenforced,
+  untriedLine,
+  UntriedVersionError,
   type AgentAdapter,
   type AgentCapabilities,
   type BotRules,
@@ -2739,6 +2741,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (error instanceof ProgramNeedsError) {
         const name = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
         throw new LineError(programNeedsLine(name, error.needs, there()));
+      }
+      if (error instanceof UntriedVersionError) {
+        const { name = "this bot" } = record.view((state) => state.bot(task.botId)) ?? {};
+        const program = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
+        throw new LineError(untriedLine(program, error.untried, name));
       }
       // Refused for want of a sign-in the person runs: the line says what to run.
       const line =

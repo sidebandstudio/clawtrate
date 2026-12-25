@@ -12,11 +12,7 @@ import {
   type ProgramCall,
   type ProgramResult,
 } from "../../src/index.ts";
-import {
-  AcpAdapter,
-  LOOK_VERSION_DEADLINE_MS,
-  LOOK_VERSION_LATEST_MS,
-} from "../../src/acp/adapter.ts";
+import { AcpAdapter, LOOK_VERSION_DEADLINE_MS } from "../../src/acp/adapter.ts";
 import { spawnProgram } from "../../src/name.ts";
 import {
   OPENCODE,
@@ -249,21 +245,21 @@ describe("a look at OpenCode", () => {
     expect(runs.filter((each) => each === "--version")).toHaveLength(1);
   });
 
-  it("#5467: asks for a version once, last, until the program's file changes", async () => {
+  it("#5467: asks for a version once, first, until the program's file changes", async () => {
     const answers = { version: "1.19.6\n" };
     const { adapter, runs } = looking(answers);
     const input = lookOf({ readModels: () => false });
     await adapter.look(input);
-    expect(runs.splice(0)).toEqual(["auth", "--version"]);
+    expect(runs.splice(0)).toEqual(["--version", "auth"]);
     await adapter.look(input);
     expect(runs.splice(0)).toEqual(["auth"]);
     appendFileSync(join(input.env.PATH!, "opencode"), "# another\n");
     answers.version = "1.4.11\n";
     expect(await adapter.look(input)).toEqual({ found: true, signedIn: true, needs: "asks" });
-    expect(runs.splice(0)).toEqual(["auth", "--version"]);
+    expect(runs.splice(0)).toEqual(["--version", "auth"]);
     // Another program found, as a change of the PATH brings one.
     await adapter.look(lookOf({ readModels: () => false }));
-    expect(runs).toEqual(["auth", "--version"]);
+    expect(runs).toEqual(["--version", "auth"]);
   });
 
   it("#5467: goes by the version a bot's start read", async () => {
@@ -312,15 +308,19 @@ describe("a look at OpenCode", () => {
     expect(seen).toEqual([{ signedIn: true }, { signedIn: true }, { signedIn: true }]);
   });
 
-  it("#5467: a look that has taken long asks for no version", async () => {
-    let now = 0;
-    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
-    onTestFinished(() => clock.mockRestore());
-    const { adapter, runs } = looking({ version: "1.4.11\n" });
-    const readModels = () => ((now += LOOK_VERSION_LATEST_MS), false);
-    expect(await adapter.look(lookOf({ readModels }))).toEqual({ found: true, signedIn: true });
-    expect(runs).toEqual(["auth"]);
-  });
+  it.each(["opencode v2.5.1\n", "\u001b[1mopencode\u001b[0m v2.5.1\n", "2.0.0-beta.1\n"])(
+    "#5467: on %j, not tried yet, it starts nothing else of the program, and no bot runs on it",
+    async (version) => {
+      const readModels = vi.fn(() => true);
+      const { adapter, runs, programs } = looking({ version });
+      expect(await adapter.look(lookOf({ readModels }))).toEqual({
+        ...{ found: true, untried: 2 },
+      });
+      expect(runs).toEqual(["--version"]);
+      expect(programs).toEqual([]);
+      expect(readModels).not.toHaveBeenCalled();
+    },
+  );
 
   it("says nothing of its sign-in when that list can't be read, and still lists its models", async () => {
     for (const auth of [

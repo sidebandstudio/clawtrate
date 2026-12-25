@@ -20,6 +20,8 @@ import {
   PROGRAM_NEEDS,
   ProgramNeedsError,
   TOOLS_MAX,
+  untriedOf,
+  UntriedVersionError,
   tokensUsed,
   usageCount,
 } from "@clawtrate/agents";
@@ -1495,6 +1497,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               const reason = isText(body.reason) ? body.reason : "The machine refused.";
               const refusal = settingsRefusalOf(body.folderSettings);
               const needs = PROGRAM_NEEDS.find((each) => each === body.programNeeds);
+              const untried = untriedOf(body.programUntried);
               waiting.reject(
                 body.rulesNotHeld === true
                   ? new RulesNotHeldThereError(
@@ -1506,9 +1509,11 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                     : refusal !== undefined
                       ? new FolderSettingsError(refusal)
                       : (notCarriedOf(body.notCarried) ??
-                        (needs === undefined
-                          ? new Error(reason)
-                          : new ProgramNeedsError(reason, needs))),
+                        (needs !== undefined
+                          ? new ProgramNeedsError(reason, needs)
+                          : untried !== undefined
+                            ? new UntriedVersionError(reason, untried)
+                            : new Error(reason))),
               );
               return;
             }

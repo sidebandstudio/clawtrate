@@ -29,6 +29,7 @@ import { TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { guardMarks, mark } from "../marks.ts";
 import { OpenWork } from "../settle.ts";
 import { programEndedWords, type ProgramExit } from "../transport.ts";
+import { majorOf, refuseUntried, UntriedVersionError } from "../tried.ts";
 import { elicitationAsk, OpenAsks, permissionAsk, type AcpAsk } from "./asks.ts";
 import { readSettings, settingRequest, type SessionSettings, type SettingName } from "./config.ts";
 import type { AcpAgent, FreeLimit } from "./launch.ts";
@@ -36,7 +37,6 @@ import {
   ACP_ERRORS,
   ACP_VERSIONS,
   isRecord,
-  majorOf,
   negotiatedVersion,
   UnsupportedVersionError,
   text,
@@ -321,6 +321,7 @@ export class AcpSession implements AgentSession {
     const version = isRecord(init.agentInfo) ? text(init.agentInfo.version) : undefined;
     const major = version === undefined ? undefined : majorOf(version);
     if (major !== undefined && majors.includes(major)) return this.#reports?.(version!);
+    if (version !== undefined) refuseUntried(name, version, majors, false);
     const proven = majors.map((each) => `${each}.x`).join(" or ");
     const said = version === undefined ? "no version it can be read by" : `version ${version}`;
     throw new UnsupportedVersionError(
@@ -1090,7 +1091,7 @@ export class AcpSession implements AgentSession {
 
   /** An error for the caller, without a secret. A missed deadline keeps its kind and step. */
   #error(error: unknown): Error {
-    if (error instanceof AcpNoAnswerError) return error;
+    if (error instanceof AcpNoAnswerError || error instanceof UntriedVersionError) return error;
     // Its type kept, and both its words and the version it quotes without a secret.
     if (error instanceof UnsupportedVersionError)
       return new UnsupportedVersionError(
