@@ -288,11 +288,18 @@ export function rulesSummary(rules: Rules | undefined): string {
 
 /** Under the rules, what the bot does without asking. */
 export const ALLOWED_LABEL = "Allowed without asking";
-export const allowedLead = (name: string, asks = true) =>
-  `You answered Always allow for these. ${asks ? `Remove one and ${name} asks again.` : neverAsks(name)}`;
+export const allowedLead = (name: string, asks = true, decides?: string) =>
+  `You answered Always allow for these. ${decides !== undefined ? allowedDecides(decides) : asks ? `Remove one and ${name} asks again.` : neverAsks(name)}`;
 /** Said once one is removed. */
-export const allowedRemoved = (name: string, asks: boolean) =>
-  asks ? `${name} asks again next time` : `Removed. ${neverAsks(name)}`;
+export const allowedRemoved = (name: string, asks: boolean, decides?: string) =>
+  decides !== undefined
+    ? "Removed"
+    : asks
+      ? `${name} asks again next time`
+      : `Removed. ${neverAsks(name)}`;
+/** For a bot on `agent`, which decides by itself when it asks: what is allowed here doesn't count there. */
+export const allowedDecides = (agent: string) =>
+  `${programOf(agent)} decides by itself when it asks, whatever is on this list.`;
 /** A bot with Ask before changes off, whatever is on its list. */
 const neverAsks = (name: string) => `${name} never asks: Ask before changes is off.`;
 

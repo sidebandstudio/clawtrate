@@ -13,6 +13,7 @@ import { sameShown, screenStamp, shownStamp } from "../stamp.ts";
 import { AllowedList, KeptList } from "./AllowedList.tsx";
 import {
   ALLOWED_NONE,
+  allowedDecides,
   allowedPageLead,
   allowedRemoved,
   keptAlwaysLine,
@@ -22,6 +23,7 @@ import {
   macRowTitle,
   neverAskWords,
 } from "./rule-words.ts";
+import { asksFirstNow, decidesThere, neverAsksNow } from "./decides-itself.ts";
 import { requestBotSettings } from "./settings-request.ts";
 
 type Change =
@@ -42,7 +44,8 @@ export function AllowedSection({
   onClose: () => void;
 }) {
   const bridge = useBridge();
-  const { connection, botHomes } = useClawtrateState();
+  const state = useClawtrateState();
+  const { connection, botHomes } = state;
   const [busy, setBusy] = useState(false);
   // A bot by its engine too: its id comes from its name, so another computer's bot can have the same.
   const { gatewayId, target, connectedAt } = connection;
@@ -160,8 +163,10 @@ export function AllowedSection({
   const home = botHomes?.find((each) => each.current);
   const waiting = bots.some((bot) => mayRead(bot) && kept[here(bot.id)] === undefined);
   // Several people on the engine: one shown only Macs they can't take away isn't told to remove one.
-  const removable = runsComputer(connection) || bots.some((bot) => bot.allowed !== undefined);
-  const free = bots.filter((bot) => bot.permissions === "full");
+  const removable =
+    (runsComputer(connection) && bots.some((bot) => bot.canUseMac === true)) ||
+    bots.some((bot) => bot.allowed !== undefined && decidesThere(state, bot) === undefined);
+  const free = bots.filter((bot) => neverAsksNow(state, bot));
   const never = neverAskWords(free.map((bot) => bot.name));
   return (
     <div ref={page} className="b-allowed" data-testid="allowed-section">
@@ -176,6 +181,7 @@ export function AllowedSection({
       {listed.length === 0 && !waiting && <p className="b-hint">{ALLOWED_NONE}</p>}
       {listed.map((bot) => {
         const { found, others } = keptBy(bot);
+        const decides = decidesThere(state, bot);
         return (
           <Fragment key={bot.id}>
             <h4 className="b-group b-allowed-bot">
@@ -194,7 +200,7 @@ export function AllowedSection({
                   remove(
                     bot,
                     { type: "removeAllowedAction", action },
-                    allowedRemoved(bot.name, bot.permissions !== "full"),
+                    allowedRemoved(bot.name, bot.permissions !== "full", decides),
                   )
                 }
                 mac={
@@ -211,6 +217,9 @@ export function AllowedSection({
                 }
               />
             )}
+            {decides !== undefined && bot.allowed !== undefined && (
+              <p className="b-hint">{allowedDecides(decides)}</p>
+            )}
             {errorOf(bot) !== undefined && (
               <p className="b-field-error" role="alert">
                 {errorOf(bot)}
@@ -221,7 +230,7 @@ export function AllowedSection({
                 <p id={`kept-${bot.id}`} className="b-hint b-allowed-kept">
                   {keptRulesLead(LISTED_AGENT, bot.name)}
                 </p>
-                {bot.permissions !== "full" && <p className="b-hint">{keptRulesRest(bot.name)}</p>}
+                {asksFirstNow(state, bot) && <p className="b-hint">{keptRulesRest(bot.name)}</p>}
                 <KeptList
                   rules={found.rules}
                   labelledBy={`kept-${bot.id}`}
