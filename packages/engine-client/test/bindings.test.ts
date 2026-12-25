@@ -106,11 +106,11 @@ describe("bots' account bindings on the engine", () => {
     const me = await peer(address);
     const work = await workAccount(me);
     const botId = await bot(me);
-    // A move goes only onto a subscription a look found signed in here.
-    await me.apply({ type: "refreshAccounts", named: true });
+    const binding = await bindingWhen(me, botId, () => true);
+    // Nothing has looked at Work's sign-in: the change doesn't wait for a look.
     const workId = await until(me.client, (state) => {
       const found = state.accounts.accounts.find((each) => each.id === work);
-      return found?.ownSignIn === "ready" && found.subscription;
+      return found?.ownSignIn === "unchecked" && found.subscription;
     });
     const run = async (label: string) => {
       const { key } = await me.apply({ type: "createTask", botId, text: label, label });
@@ -121,11 +121,14 @@ describe("bots' account bindings on the engine", () => {
 
     const first = await run("Plan");
     await until(me.client, () => turn(first)?.status === "running");
+    // What the iPhone's Runs on sends for the same agent, as the Mac's does.
     await me.apply({
-      type: "moveBot",
+      type: "changeBotAccount",
       botId,
-      worksOn: null,
       account: work,
+      provider: "codex",
+      model: binding.model ?? "",
+      effort: binding.effort,
       stamp: stamp(me.client),
     });
     await bindingWhen(me, botId, (binding) => binding.account === work);

@@ -5,7 +5,7 @@
 // opens the same sheet for the machine it works on. A bot back from a machine with none chosen here
 // says so in its chats, with Choose…. The iPhone is never one of these machines: Works on lists
 // only what the engine says works for it.
-import { gatewayStamp, type Bot, type ClawtrateState } from "@clawtrate/core";
+import { gatewayStamp, withModelsOf, type Bot, type ClawtrateState } from "@clawtrate/core";
 import {
   Button as UIButton,
   HStack,
@@ -44,6 +44,7 @@ import {
   moveSheet,
   WORKS_ON_WORDS as W,
 } from "../../../../packages/ui/src/bots/works-on-words.ts";
+import { firstModel } from "../../../../packages/ui/src/bots/words.ts";
 import { useYesToChange } from "../decides-itself.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
@@ -263,25 +264,45 @@ export function MoveSheet({
   const { chosen } = sheet;
   const choice = sheet.choices.find((each) => each.account === chosen);
   const canMove = sheet.canMove && !busy;
-  const provider = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider;
+  const binding = state.accounts.bindings.find((each) => each.botId === bot.id);
+  const provider = binding?.provider;
   const askOn = state.connection.askFirst?.on;
   // Said before Move: the bot doesn't run where it can't ask first.
   const cantAsk = (agent: string) =>
     askOn && agent !== provider ? moveLine(shown, agent, askOn, shown.name) : null;
   const yesTo = useYesToChange();
   const move = async (withoutAsking?: string) => {
-    if (!canMove || chosen === null) return;
+    if (!canMove || choice === undefined) return;
     setBusy(true);
     setError(null);
+    const yes = withoutAsking === undefined ? {} : { withoutAsking };
+    // Another subscription on this computer is the Mac's Runs on (`RunsOnSheet`), which the engine
+    // takes before it has looked at that sign-in; a move between computers is judged on what the
+    // engine found signed in there.
+    const offered = withModelsOf(state.accounts, choice.account);
+    const only = shown.google?.choice !== undefined;
+    const keeps =
+      binding !== undefined &&
+      choice.agent === binding.provider &&
+      !(only && offered.models.some((each) => each.id === binding.model && each.noGoogle));
     try {
-      await send({
-        type: "moveBot",
-        botId: bot.id,
-        worksOn: to,
-        account: chosen,
-        ...(withoutAsking === undefined ? {} : { withoutAsking }),
-        stamp,
-      });
+      await send(
+        to === null && sheet.same
+          ? {
+              type: "changeBotAccount",
+              botId: bot.id,
+              account: choice.account,
+              provider: choice.agent,
+              model:
+                (keeps ? binding.model : null) ??
+                firstModel(offered, choice.agent, false, only) ??
+                "",
+              effort: keeps ? binding.effort : null,
+              ...yes,
+              stamp,
+            }
+          : { type: "moveBot", botId: bot.id, worksOn: to, account: choice.account, ...yes, stamp },
+      );
       onMoved?.(sheet.name);
       onClose();
     } catch (failure) {
