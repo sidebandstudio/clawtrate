@@ -1108,12 +1108,12 @@ function Screens({
       </StackBack>
     </VerticalBarScope>
   );
-  // Settings over the folded Duo covers Home's stack: the vertical bar is Settings' alone.
-  const homeBar = !split && !settingsInline;
   // Folded and on iPhone, pushed pages show the system's navigation bar; the open Duo's panes don't.
+  // Settings over the folded Duo covers the whole stack: the vertical bar is Settings' alone.
+  const stackBar = !split && !settingsInline;
   const barOptions = (props: Parameters<typeof paneOptions>[0]): NativeStackNavigationOptions => ({
     ...paneOptions(props),
-    headerShown: !split,
+    headerShown: stackBar,
   });
   // The titles the system's Back shows from the page above.
   const taskTitle = ({ route }: { route: { params: TaskRoute | NewRoute } }) => {
@@ -1388,13 +1388,13 @@ function Screens({
           }}
         >
           <Stack.Navigator screenOptions={NO_HEADER} initialRouteName={split ? "none" : "home"}>
-            <Stack.Screen name="home" options={{ title: "Home", headerShown: homeBar }}>
+            <Stack.Screen name="home" options={{ title: "Home", headerShown: stackBar }}>
               {({ navigation }) => screen((focused) => showHome(false, focused), navigation, true)}
             </Stack.Screen>
             <Stack.Screen name="none">
               {({ navigation }) => screen(() => <NoChat />, navigation)}
             </Stack.Screen>
-            <Stack.Screen name="all" options={{ title: "All tasks", headerShown: homeBar }}>
+            <Stack.Screen name="all" options={{ title: "All tasks", headerShown: stackBar }}>
               {({ navigation }) =>
                 screen(
                   (focused) => (split ? <NoChat /> : showHome(true, focused)),
@@ -1405,7 +1405,7 @@ function Screens({
             </Stack.Screen>
             <Stack.Screen
               name="search"
-              options={{ title: SEARCH_SCREEN_WORDS.search, headerShown: !split }}
+              options={{ title: SEARCH_SCREEN_WORDS.search, headerShown: stackBar }}
             >
               {({ navigation }) =>
                 screen(
@@ -1435,7 +1435,7 @@ function Screens({
                 )
               }
             </Stack.Screen>
-            <Stack.Screen name="bot" options={{ headerShown: !split }}>
+            <Stack.Screen name="bot" options={{ headerShown: stackBar }}>
               {({ navigation, route }) => {
                 const listed = state.bots.find((each) => each.id === route.params.botId);
                 return screen(
@@ -1462,7 +1462,7 @@ function Screens({
               options={(props) => ({
                 ...paneOptions(props),
                 ...taskTitle(props),
-                headerShown: !split && !!routeTask(state, props.route.params),
+                headerShown: stackBar && !!routeTask(state, props.route.params),
               })}
             >
               {({ navigation, route }) => {
@@ -1501,7 +1501,7 @@ function Screens({
               options={(props) => ({
                 ...paneOptions(props),
                 ...taskTitle(props),
-                headerShown: !split,
+                headerShown: stackBar,
               })}
             >
               {({ navigation, route }) => {
