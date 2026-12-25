@@ -10,7 +10,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { filledUpdate, Updates, showUpdateFooter } from "../src/Updates.tsx";
+import { filledUpdate, shownUpdateAction, Updates, showUpdateFooter } from "../src/Updates.tsx";
 import { versionLabel } from "../src/version-label.ts";
 import {
   attemptLine,
@@ -66,6 +66,7 @@ function render(
         download: async () => {},
         setBackgroundDownload: async () => {},
         setIdleInstall: async () => {},
+        moveToApplications: async () => {},
       }),
     ),
   ).replaceAll("&#x27;", "'");
@@ -342,6 +343,47 @@ it("#309: only a copy refused for a quote in its folder says to run the new inst
     expect(render({ kind: "handoff-failed", version: "1.1.0", reason }).html).not.toMatch(
       /download\/windows|run it/,
     );
+});
+it("#5730: a copy macOS runs from its hidden place offers the move, and no update it can't install", () => {
+  const title = "Clawtrate can't update itself from where it is now.";
+  const hidden = { kind: "unavailable-in-this-build", reason: "mac-translocated" } as const;
+  const finder = { ...hidden, reason: "mac-translocated-finder" } as const;
+  const offered = {
+    kind: "offered",
+    version: "1.1.0",
+    offerId: "shown",
+    releaseDate: "2026-11-01",
+  } as const;
+  // There from the first moment, whatever the last check said.
+  for (const state of [{ kind: "not-checked" }, { kind: "nothing-newer" }, offered] as const) {
+    const { html, actions } = render(state, { install: hidden });
+    expect(actions).toEqual(["Check for updates", "Move to Applications"]);
+    expect(html).toContain(title);
+    expect(html).toContain("Move it to Applications.");
+    expect(html).not.toMatch(/Ready to install|background-download|macOS updater refused/);
+    expect(html.match(/data-variant="primary"/g)).toHaveLength(1);
+  }
+  // Only the person can: no button, and no way out but Finder.
+  const { html, actions } = render(offered, { install: finder });
+  expect(actions).toEqual(["Check for updates"]);
+  expect(html).toContain(title);
+  expect(html).toContain("Quit Clawtrate and drag it to Applications in Finder.");
+  expect(shownUpdateAction({ ...snapshot, install: hidden }, null)).toBe("Move to Applications");
+  expect(filledUpdate("Move to Applications")).toBe("app");
+  expect(shownUpdateAction({ ...snapshot, install: finder }, null)).toBe("Check for updates");
+});
+it("#5730: once somebody moved it to Applications while it was open, the row says to quit and open it", () => {
+  const install = {
+    kind: "unavailable-in-this-build",
+    reason: "mac-in-applications",
+  } as const;
+  const { html, actions } = render({ kind: "nothing-newer" }, { install });
+  expect(actions).toEqual(["Check for updates", "Quit and open"]);
+  expect(html).toContain("Clawtrate is in Applications now.");
+  expect(html).toContain("Quit and open it again to finish.");
+  expect(html).not.toMatch(/can't update itself|Move|background-download/);
+  expect(shownUpdateAction({ ...snapshot, install }, null)).toBe("Quit and open");
+  expect(filledUpdate("Quit and open")).toBe("app");
 });
 it("doesn't call restart unavailable when it is offered or still possible", () => {
   const install = { kind: "restart-available", offerId: "shown" } as const;
@@ -810,6 +852,7 @@ it("Settings › Updates as cards: one card, this build and its action first; Cr
         download: async () => {},
         setBackgroundDownload: async () => {},
         setIdleInstall: async () => {},
+        moveToApplications: async () => {},
       }),
     ),
   ).replaceAll("&#x27;", "'");

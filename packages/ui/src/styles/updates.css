@@ -119,10 +119,12 @@
 }
 /* On a card too narrow for the update's lines beside its button, the button goes under them. */
 @container (max-width: 400px) {
-  .update-result {
+  .update-result,
+  .update-move {
     flex-wrap: wrap;
   }
-  .update-result > .sp-words {
+  .update-result > .sp-words,
+  .update-move > .sp-words {
     flex-basis: calc(100% - 50px);
   }
 }

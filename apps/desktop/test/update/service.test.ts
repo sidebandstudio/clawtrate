@@ -141,6 +141,28 @@ async function offer(service: DesktopUpdateService) {
   if (state.kind !== "offered") throw Error(JSON.stringify(state));
   return state.offerId;
 }
+it("#5730: from macOS's hidden place nothing downloads by itself and nothing ever goes to the macOS updater", async () => {
+  // Kept from a time when this copy could update itself.
+  writeFileSync(join(dir.path, "preferences.json"), JSON.stringify({ backgroundDownload: "true" }));
+  const launch = vi.fn(async () => "mac-updater-refused" as const);
+  const installer: UpdateInstaller = {
+    unavailable: "mac-translocated",
+    inspect: async () => null,
+    launch,
+  };
+  const service = await start({ installer });
+  const id = await offer(service);
+  expect(feedRequests()).toEqual(["/stable"]);
+  expect(service.get().install).toMatchObject({ reason: "mac-translocated" });
+  // No screen offers either; asked anyway, neither leads to the updater's refusal.
+  await service.download(id);
+  expect((await service.restart(id)).outcome).toBe("invalid");
+  expect(launch).not.toHaveBeenCalled();
+  expect(snapshots.map(({ state }) => state.kind)).not.toContain("handoff-failed");
+  expect(new Set(snapshots.map(({ install }) => install.kind))).toEqual(
+    new Set(["unavailable-in-this-build"]),
+  );
+});
 it("removes old files and makes zero requests at launch, on get, and on choosing a track", async () => {
   mkdirSync(updates);
   writeFileSync(join(updates, "old.partial"), "old");

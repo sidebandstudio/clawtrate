@@ -316,6 +316,7 @@
       "spokenReplies.names"
     ],
     "person": [
+      "appUpdates.moveToApplications",
       "appUpdates.restart",
       "appUpdates.setBackgroundDownload",
       "appUpdates.setIdleInstall",

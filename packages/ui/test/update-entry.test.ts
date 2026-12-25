@@ -100,6 +100,17 @@ describe("F-524: the update button", () => {
       ),
     ).toMatchObject({ press: "updates", name: "Update available: Clawtrate 1.1.0. Open Updates" });
   });
+
+  it("#5730: an offer opens its panel where Clawtrate can move first, and Updates where only the person can", () => {
+    const from = (reason: "mac-translocated" | "mac-translocated-finder" | "mac-in-applications") =>
+      at(
+        { kind: "offered", releaseDate: "x", ...offer },
+        { install: { kind: "unavailable-in-this-build", reason } },
+      )?.press;
+    expect(from("mac-translocated")).toBe("panel");
+    expect(from("mac-in-applications")).toBe("panel");
+    expect(from("mac-translocated-finder")).toBe("updates");
+  });
 });
 
 describe("F-523: the brand", () => {
