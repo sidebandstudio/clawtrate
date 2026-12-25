@@ -43,6 +43,7 @@
     - paragraph: You can connect a Google account so that bots you choose can read your calendar. It’s separate from anything else you sign in to.
     - heading "What Clawtrate gets" [level=3]
     - paragraph: Google tells Clawtrate an ID number for the account and its verified email address. A bot you allow can read the events in your main calendar. It can’t change them. Every bot starts with no access, and you decide for each one.
+    - paragraph: Google’s page says “all your calendars”, because its permission covers them all. Clawtrate reads only the main one.
     - heading "What it’s used for" [level=3]
     - paragraph: Only for what you ask a bot to do, or a routine you set up.
     - heading "Where it’s kept" [level=3]
