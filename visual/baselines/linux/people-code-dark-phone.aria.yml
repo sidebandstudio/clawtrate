@@ -1,6 +1,6 @@
 - status
 - region "People":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "People" [level=3]
   - button "Invite someone": Invite someone Sam's code works until 5:45 PM.
   - status

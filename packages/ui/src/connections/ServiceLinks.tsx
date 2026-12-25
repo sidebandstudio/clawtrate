@@ -22,7 +22,6 @@ import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
-  BackIcon,
   BlocksIcon,
   DownloadIcon,
   EyeIcon,
@@ -36,6 +35,7 @@ import {
   WarnIcon,
 } from "../icons.tsx";
 import {
+  BackTo,
   SettingsCard,
   SettingsGroup,
   SettingsOpenRow,
@@ -621,18 +621,7 @@ export function useServiceLinks({
     </button>
   );
 
-  const crumb = (
-    <button
-      type="button"
-      className="icon-button b-back"
-      data-variant="quiet"
-      aria-label={`Back to ${ACCESS_WORDS.section}`}
-      onClick={() => go(null)}
-    >
-      <BackIcon />
-      {ACCESS_WORDS.section}
-    </button>
-  );
+  const crumb = <BackTo name={ACCESS_WORDS.section} onClick={() => go(null)} />;
 
   const addRow = (
     <SettingsRow
@@ -686,7 +675,6 @@ export function useServiceLinks({
         title: SERVICE_NAMES[service],
         mark: <ServiceMark service={service} size={20} tile />,
         back: crumb,
-        backTo: ACCESS_WORDS.section,
         body: (
           <SettingsPage>
             <SettingsGroup foot={transit}>
@@ -1022,7 +1010,6 @@ export function useServiceLinks({
       title: SERVICE_NAMES[service],
       mark: <ServiceMark service={service} size={20} tile />,
       back: crumb,
-      backTo: ACCESS_WORDS.section,
       actions: (
         <button
           ref={moreButton}

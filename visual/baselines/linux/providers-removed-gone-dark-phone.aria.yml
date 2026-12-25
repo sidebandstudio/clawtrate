@@ -1,6 +1,6 @@
 - status
 - region "Providers":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Providers" [level=3]
   - status: Subscription removed. Its folder on this Mac was already gone. You may still be signed in.
   - group "Subscriptions":

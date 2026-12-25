@@ -30,7 +30,7 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "homelab Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "homelab Your bots" [level=3]
   - text: Connected · over SSH
   - button "What your bots run on"

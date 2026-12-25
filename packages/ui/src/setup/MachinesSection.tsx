@@ -47,7 +47,8 @@ import {
   ThisMacSharing,
   useJoinedPhone,
 } from "../ThisMacPhone.tsx";
-import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
+import { ChevronIcon, CloseIcon } from "../icons.tsx";
+import { BackTo } from "../settings/parts.tsx";
 import { homeInside, otherInside } from "../computer-title.ts";
 import { BringOverRow } from "../import/BringParts.tsx";
 import { atStart, hereOf } from "../format.ts";
@@ -1810,15 +1811,7 @@ export function useEngineMachines({
   );
   const other = connection.otherComputer ?? null;
   const back = (to: At | (() => void), label: string) => (
-    <button
-      type="button"
-      className="icon-button b-back"
-      data-variant="quiet"
-      aria-label={`Back to ${label}`}
-      onClick={typeof to === "function" ? to : () => setAt(to)}
-    >
-      <BackIcon />
-    </button>
+    <BackTo name={label} onClick={typeof to === "function" ? to : () => setAt(to)} />
   );
   /** Pressed on the page of a computer the list no longer has. */
   const onGone = () => {

@@ -27,7 +27,7 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "studio Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "studio Your bots" [level=3]
   - text: Connected · with a setup code
   - button "Bring your bots over None found on studio yet"
