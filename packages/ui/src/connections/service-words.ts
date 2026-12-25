@@ -191,6 +191,7 @@ export const SERVICE_WORDS = {
     ended: "Link ended",
     unrevoked: "Remove it in Slack",
     unreachable: "Can't be reached",
+    outdated: "Needs an update",
   },
   needsOther: "Can't answer there",
   unreachable: (service: ChatServiceName) => `${SERVICE_NAMES[service]} can't reach your bots`,
@@ -199,6 +200,8 @@ export const SERVICE_WORDS = {
   /** In its place once the engine on that computer (`machineName`) is too old for the service. */
   outdatedLine: (service: ChatServiceName, computer: string) =>
     `Clawtrate on ${computer} needs an update. After that your bots answer in ${SERVICE_NAMES[service]} again.`,
+  /** Beside it, where that page has the update and this one doesn't. */
+  openUpdates: "Open Updates",
   tryAgain: "Try again",
   cleanup: (service: ChatServiceName) =>
     `Unlinked. Still removing Clawtrate from ${SERVICE_NAMES[service]}.`,

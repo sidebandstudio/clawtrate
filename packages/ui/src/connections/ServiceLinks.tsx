@@ -20,6 +20,7 @@ import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
+import { updateElsewhere } from "../engine-update.ts";
 import { machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
@@ -202,6 +203,7 @@ export function useServiceLinks({
   asked: opened,
   onServiceShown,
   engine,
+  openUpdates,
 }: {
   bots: readonly Bot[];
   /** The bot the person came from, chosen as linking asks which. */
@@ -214,6 +216,8 @@ export function useServiceLinks({
   onServiceShown?: ((service: ChatServiceName | null) => void) | undefined;
   /** The engine when it is older than this app, as Updates has it (`EngineUpdate`). */
   engine?: ReturnType<typeof useDesktopUpdateSnapshot>["engine"];
+  /** To Settings › Updates. */
+  openUpdates?: (() => void) | undefined;
 }): {
   /** On the list, a row for each of `places`. */
   rows: ReactNode;
@@ -1049,7 +1053,18 @@ export function useServiceLinks({
                     }
                     testId="service-unreachable"
                   >
-                    {!links.outdated && (
+                    {links.outdated ? (
+                      updateElsewhere(engine, state) && (
+                        <button
+                          type="button"
+                          className="button"
+                          data-size="sm"
+                          onClick={openUpdates}
+                        >
+                          {SERVICE_WORDS.openUpdates}
+                        </button>
+                      )
+                    ) : (
                       <button
                         type="button"
                         className="button"
@@ -1258,7 +1273,7 @@ const outOfReach = ({ reachable }: ServiceLinksState, links: readonly ServiceLin
 
 /** What a workspace's links need, for its row on the list: the first of its own that doesn't answer. */
 export function groupNeeds(state: ServiceLinksState, links: readonly ServiceLink[]) {
-  if (outOfReach(state, links)) return "unreachable";
+  if (outOfReach(state, links)) return state.outdated ? "outdated" : "unreachable";
   for (const link of links) {
     const trouble = stoppedBy(link, links);
     if (link.by === null && trouble !== null && trouble !== "cleanup") return trouble;

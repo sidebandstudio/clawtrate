@@ -1302,6 +1302,15 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         );
         await expect(card.getByRole("button")).toHaveText(["Update Clawtrate on Devbox"]);
         await picture(page, name("outdated"));
+
+        // Nothing newer for that engine is known here, so the way there is Settings › Updates.
+        await connections(page, "outdated&updates=nothing-newer", theme);
+        await expect(row(page, "slack:T0HARBOUR")).toContainText("Needs an update");
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await expect(card.getByRole("button")).toHaveText(["Open Updates"]);
+        await card.getByRole("button", { name: "Open Updates" }).click();
+        await expect(title(page)).toHaveText("Updates");
+        await expect(title(page)).toBeFocused();
       });
 
       test("#5454: Discord's page says too that the bots' computer can't be reached", async ({
