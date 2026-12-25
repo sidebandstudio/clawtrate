@@ -39,7 +39,7 @@
     - text: No key
   - group "Paired with This Mac":
     - heading "Paired with This Mac" [level=4]
-    - button "Phones and other apps Paired": Phones and other apps iPhone Paired
+    - button "Phones and other computers Paired": Phones and other computers iPhone Paired
     - paragraph: Open a computer to check its connection or switch to it.
   - link "Get the iPhone app on TestFlight":
     - /url: https://testflight.apple.com/join/eHGeScRV

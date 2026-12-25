@@ -1,6 +1,6 @@
 - status
 - region "Codex · Work":
-  - button "Back to Providers"
+  - button "Back to Providers": Providers
   - heading "Codex · Work" [level=3]
   - term: Name
   - definition: Work

@@ -3,6 +3,7 @@ import {
   randomId,
   sameStamp,
   unansweredSend,
+  type Bot,
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
@@ -19,13 +20,29 @@ type Pending = PhoneAsk & {
   key: string | null;
   sessionId: string | null;
   messageId: string | null;
+  /**
+   * When the engine made the bot: one made again under its id is another (#1604). Null when kept
+   * before the bot list was read: the list's first one is taken. Undefined from an engine without.
+   */
+  createdAt: number | undefined | null;
 };
 
 /** A cached roster from a different connection cannot confirm either presence or removal. */
-function botListed(state: ClawtrateState, botId: string): boolean | null {
+function listed(state: ClawtrateState, botId: string): Bot | false | null {
   if (!botListStamp(state.connection, state.discovery)) return null;
-  return state.bots.some((bot) => bot.id === botId);
+  return state.bots.find((bot) => bot.id === botId) ?? false;
 }
+
+const botListed = (state: ClawtrateState, ask: Pending) => {
+  const bot = listed(state, ask.botId);
+  // In place, so an ask already offered stays the one kept.
+  if (bot && ask.createdAt === null) ask.createdAt = bot.createdAt;
+  return bot && bot.createdAt === ask.createdAt;
+};
+
+/** An ask is kept by its engine's id, not the target: it outlives a Disconnect and Reconnect. */
+const onItsEngine = (ask: Pending, state: ClawtrateState) =>
+  state.connection.gatewayId !== null && ask.stamp?.gatewayId === state.connection.gatewayId;
 
 function available(ask: Pending, state: ClawtrateState, key: string, sessionId: string | null) {
   const main = botMainConversation(ask.botId, state.tasksByBot[ask.botId]);
@@ -33,8 +50,8 @@ function available(ask: Pending, state: ClawtrateState, key: string, sessionId: 
   const session = historySession ?? main.sessionId;
   return (
     ask.state !== "sending" &&
-    sameStamp(ask.stamp, state.connection) &&
-    botListed(state, ask.botId) === true &&
+    onItsEngine(ask, state) &&
+    botListed(state, ask) === true &&
     main.key === key &&
     (ask.key === null || ask.key === key) &&
     (!main.sessionId || main.sessionId === session) &&
@@ -59,7 +76,8 @@ export function createSetupAsks(
     created(botId: string, ask?: PhoneAsk) {
       const state = read();
       if (ask && (ask.botId !== botId || !sameStamp(ask.stamp, state.connection))) return;
-      if (!ask || botListed(state, botId) === false) {
+      const bot = listed(state, botId);
+      if (!ask || bot === false) {
         if (pending.delete(botId)) changed();
         return;
       }
@@ -70,6 +88,7 @@ export function createSetupAsks(
         key: null,
         sessionId: null,
         messageId: null,
+        createdAt: bot ? bot.createdAt : null,
       });
       changed();
     },
@@ -77,15 +96,12 @@ export function createSetupAsks(
       if (pending.size === 0) return;
       const state = read();
       for (const ask of pending.values()) {
+        if (!onItsEngine(ask, state)) continue;
         const status = outgoing(ask, state)?.status;
         const settled =
           ask.messageId !== null &&
           (!status || status === "sent" || status === "handled" || status === "cancelled");
-        if (
-          ask.stamp?.target !== state.connection.target ||
-          (sameStamp(ask.stamp, state.connection) &&
-            (settled || botListed(state, ask.botId) === false))
-        ) {
+        if (settled || botListed(state, ask) === false) {
           pending.delete(ask.botId);
           changed();
         }
@@ -125,7 +141,8 @@ export function createSetupAsks(
                 type: "sendSetupMessage",
                 key,
                 text: ask.text,
-                stamp: ask.stamp,
+                // Its engine's, checked above: the host sends it only on the connection there now.
+                stamp: { ...ask.stamp, target: now.connection.target },
                 id: ask.id,
               });
               messageId = receipt.messageId;

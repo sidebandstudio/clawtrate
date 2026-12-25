@@ -1,6 +1,6 @@
 - status
 - region "Codex · Side project":
-  - button "Back to Providers"
+  - button "Back to Providers": Providers
   - heading "Codex · Side project" [level=3]
   - paragraph: Sign in with the account for Side project.
   - list:

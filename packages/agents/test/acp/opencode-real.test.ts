@@ -25,7 +25,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { AgentSession, OpenSessionInput } from "../../src/index.ts";
+import type { AgentSession, OpenSessionInput, ProgramLaunch } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { findAcpProgram } from "../../src/acp/launch.ts";
 import { OPENCODE } from "../../src/acp/opencode.ts";
@@ -192,6 +192,8 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
   /** The profile's own settings, as a person's could be. */
   let profile: Record<string, unknown> = {};
   let profiles = 0;
+  /** Every start of the program, in order. */
+  const launches: ProgramLaunch[] = [];
 
   /** The environment of a profile whose settings are the suite's with `extra` over them. */
   const profileWith = (extra: Record<string, unknown>): Record<string, string> => {
@@ -250,15 +252,17 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
       agent: OPENCODE,
       version: "0.0.0-test",
       programPath: PROGRAM!,
-      start: (launch) =>
-        spawnCodex(
+      start: (launch) => {
+        launches.push(launch);
+        return spawnCodex(
           {
             ...launch,
             command: "/usr/bin/sandbox-exec",
             args: ["-p", policy, launch.command, ...launch.args],
           },
           spawn,
-        ),
+        );
+      },
       // A look's runs of the program, in the same sandbox.
       startProgram: programStarter(((command: string, args: string[], options: SpawnOptions) =>
         spawn("/usr/bin/sandbox-exec", ["-p", policy, command, ...args], options)) as typeof spawn),
@@ -333,6 +337,34 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
     );
     expect(routes().every((request) => request.route === CHOSEN)).toBe(true);
     await session.close();
+  }, 60_000);
+
+  it("gives each run a start of its own", async () => {
+    const runs: {
+      launch: ProgramLaunch;
+      session: AgentSession;
+      status: (from: ProgramLaunch) => Promise<number>;
+    }[] = [];
+    for (let run = 0; run < 2; run += 1) {
+      const { session } = await start();
+      const launch = launches.at(-1)!;
+      const port = launch.args.find((arg) => arg.startsWith("--port="))!.slice("--port=".length);
+      runs.push({
+        launch,
+        session,
+        status: async ({ env }) => {
+          const own = `${env!.OPENCODE_SERVER_USERNAME}:${env!.OPENCODE_SERVER_PASSWORD}`;
+          const headers = { authorization: `Basic ${Buffer.from(own).toString("base64")}` };
+          return (await fetch(`http://127.0.0.1:${port}/session`, { headers })).status;
+        },
+      });
+    }
+    for (const [run, { launch, status }] of runs.entries()) {
+      expect(await status(launch)).toBe(200);
+      expect(await status(runs[1 - run]!.launch)).toBe(401);
+      expect(await status({ ...launch, env: {} })).toBe(401);
+    }
+    for (const { session } of runs) await session.close();
   }, 60_000);
 
   // The binding leaves only the chosen model: an agent of the profile's own named on another one
@@ -464,6 +496,31 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
     expect(routes().filter((request) => request.route !== CHOSEN)).toEqual([]);
     await session.close();
   }, 60_000);
+
+  it.each([
+    ["that asks", { permissionMode: "ask" }],
+    ["on its own rules", {}],
+  ] as const)(
+    "a bot %s: a command has none of what the start was given",
+    async (_, mode) => {
+      const command = 'echo "own:$OPENCODE_SERVER_USERNAME$OPENCODE_SERVER_PASSWORD:own"';
+      providers.replies.push(
+        { call: "bash", args: { command, description: "Say it" } },
+        { say: ["Said."] },
+      );
+      const { session, heard } = await start(mode);
+      await session.startTurn({ turnId: "t1", text: words("Say it"), files: [] });
+      const asked = await heard.nextOf("request");
+      // Left open for a while: its run goes on waiting.
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      expect(heard.of("turn_ended")).toEqual([]);
+      await session.respond({ requestId: asked.id, answer: { optionId: "once" } });
+      expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+      expect(providers.seen.at(-1)!.includes("own::own")).toBe(true);
+      await session.close();
+    },
+    60_000,
+  );
 
   it("shows a command's permission request, and the person's refusal fails the call", async () => {
     providers.replies.push({ call: "bash", args: { command: "echo hi", description: "Say hi" } });

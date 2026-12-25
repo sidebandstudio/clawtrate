@@ -241,6 +241,153 @@ describe("F-790: the engine's update card", () => {
   });
 });
 
+describe("#5412: the card of an engine too old to be asked, on a computer added over SSH", () => {
+  const DEVBOX = { id: "devbox-1", name: "Devbox", target: "devbox", current: true };
+  const kept = { ...DEVBOX, revoked: false, removal: null };
+  const machine = (list: object[]) =>
+    ({
+      machine: { kept: list[0] ?? null, list, run: null },
+      otherComputer: { name: "Devbox", host: "devbox", current: true, here: "this Mac" },
+    }) as Partial<ClawtrateState["connection"]>;
+  const overSsh = (update?: EngineUpdateState, busy = 0, list: object[] = [kept]) =>
+    engineCard(behind, at(update, busy, "running", machine(list)));
+  const title = "Engine 0.0.9 is behind Clawtrate 0.1.0";
+  const refused = { phase: "failed", reason: "not-available" } as const;
+
+  it("offers the update over SSH, and never to wait for the bots", () => {
+    for (const update of [
+      refused,
+      { ...refused, asked: true },
+      { ...refused, reason: "not-supported" },
+    ] as const) {
+      expect(overSsh(update)).toEqual({
+        title,
+        line: "Updating restarts the engine on Devbox for about a minute.",
+        actions: [{ label: "Update engine", send: "ssh", filled: true }],
+      });
+      expect(overSsh(update, 1)).toEqual({
+        title,
+        line: "Pip is working, so updating now stops it.",
+        actions: [{ label: "Update now", send: "ssh", stops: true, filled: true }],
+      });
+    }
+    expect(overSsh(refused, 2)?.line).toBe("Pip and Otto are working, so updating now stops them.");
+    // One that can be asked is asked, as anywhere.
+    expect(overSsh(AVAILABLE)?.actions).toEqual([
+      { label: "Update engine", send: "update", filled: true },
+    ]);
+  });
+
+  it("offers it nowhere else: a computer added with a code, another one's SSH, or one that let this app go", () => {
+    for (const list of [[], [{ ...kept, current: false }], [{ ...kept, revoked: true }]])
+      expect(overSsh(refused, 0, list)).toEqual({
+        title,
+        line: "This engine is too old to update from here.",
+        otherWays: "Devbox",
+        actions: [],
+      });
+  });
+
+  it("says why SSH didn't do it, and tries again over SSH, saying whom that stops", () => {
+    const tryAgain = [{ label: "Try again", send: "ssh", filled: true }];
+    const failed = { phase: "failed", reason: "not-connected", asked: true } as const;
+    const signIn = {
+      title: "Couldn't update the engine.",
+      line: "Clawtrate couldn't sign in to Devbox over SSH.",
+      otherWays: "Devbox",
+      actions: tryAgain,
+    };
+    expect(overSsh({ ...failed, ssh: "sign-in" })).toEqual(signIn);
+    // The press says that the card named whom it stops.
+    const stopping = [{ ...tryAgain[0], stops: true }];
+    expect(overSsh({ ...failed, ssh: "sign-in" }, 1)).toEqual({
+      ...signIn,
+      still: "Pip is working, so updating now stops it.",
+      actions: stopping,
+    });
+    expect(overSsh({ ...failed, ssh: "no-answer" })).toEqual({
+      ...signIn,
+      line: "Clawtrate couldn't get an answer from Devbox.",
+    });
+    expect(overSsh({ ...failed, ssh: "sign-in" }, 3)?.still).toBe(
+      "Pip, Otto and 1 more are working, so updating now stops them.",
+    );
+    expect(overSsh({ ...failed, reason: "no-feed", ssh: "ran" })).toMatchObject({
+      line: "Couldn't reach the update server.",
+      actions: tryAgain,
+    });
+    expect(overSsh({ phase: "rolled-back", version: "0.0.9", ssh: "ran" }, 1)).toEqual({
+      title: "The new engine didn't start, so Devbox went back to 0.0.9.",
+      still: "Pip is working, so updating now stops it.",
+      actions: stopping,
+    });
+    // Not that something is wrong with the download's file: the engine there gave no reason.
+    expect(overSsh({ ...failed, reason: "failed", ssh: "ran" })).toMatchObject({
+      line: "Something went wrong while updating Devbox. Try again in a minute.",
+      actions: tryAgain,
+    });
+    // Nothing is offered on an engine that isn't the one known.
+    expect(overSsh({ ...failed, ssh: "other" }, 1)).toEqual({
+      title: "A different Clawtrate answers on Devbox now, so this Mac didn't update it.",
+      actions: [],
+    });
+  });
+
+  it("says that bots starting now are stopped while an engine updates that can't wait for them", () => {
+    const updating = {
+      title: "Updating the engine on Devbox…",
+      line: "Downloading and checking the new version.",
+      actions: [],
+      busy: true,
+    };
+    expect(overSsh({ phase: "updating" })).toEqual(updating);
+    expect(overSsh({ phase: "updating", stopsBots: true })).toEqual({
+      ...updating,
+      still: "Bots that start working now are stopped when the engine restarts.",
+    });
+  });
+
+  it("says that neither version started, with another try over SSH and the command there", () => {
+    for (const busy of [0, 1])
+      expect(
+        overSsh({ phase: "failed", reason: "not-running", asked: true, ssh: "down" }, busy),
+      ).toEqual({
+        title: "Clawtrate on Devbox didn't start again after the update.",
+        line: "Its bots and chats are still there. Clawtrate keeps looking for it.",
+        otherWays: "Devbox",
+        actions: [{ label: "Try again", send: "ssh", filled: true }],
+      });
+  });
+
+  it("names no bot at work and no version that runs after a try that failed with no engine there", () => {
+    const away = { ...machine([kept]), status: "reconnecting" } as const;
+    for (const update of [
+      { reason: "not-connected", ssh: "sign-in" },
+      { reason: "failed", detail: "no-room", ssh: "ran" },
+    ] as const) {
+      const failed = { phase: "failed", asked: true, ...update } as const;
+      const card = engineCard(behind, at(failed, 1, "running", away));
+      expect(card?.still).toBeUndefined();
+      expect(card?.actions).toEqual([{ label: "Try again", send: "ssh", filled: true }]);
+    }
+  });
+
+  it("looks on for an engine that isn't back, with no second update over the first", () => {
+    const notBack = { phase: "failed", reason: "not-running", asked: true, ssh: "ran" } as const;
+    for (const busy of [0, 1])
+      expect(overSsh(notBack, busy)).toEqual({
+        title: "The engine on Devbox isn't answering yet.",
+        line: "Clawtrate keeps looking for it. Check that Devbox is on and online.",
+        actions: [],
+      });
+    // An earlier update that isn't finished there, with the engine answering, can be tried again.
+    expect(overSsh({ ...notBack, detail: "unfinished" })).toMatchObject({
+      line: "An earlier update on Devbox isn't finished. Try again in a minute.",
+      actions: [{ label: "Try again", send: "ssh" }],
+    });
+  });
+});
+
 describe("#4704: the engine's update while it waits for the bots before its restart", () => {
   const waiting: EngineUpdateState = { phase: "updating", waitsForBots: true };
   it("says it waits for the bots, with Update now while connected", () => {
@@ -297,6 +444,11 @@ describe("F-790: the engine's update, drawn", () => {
       );
     }
     expect(draw(at({ phase: "failed", reason: "no-feed", asked: true }))).not.toContain("<details");
+    // One that is down is started by its whole path.
+    const down = { phase: "failed", reason: "not-running", asked: true, ssh: "down" } as const;
+    expect(draw(at(down)).replace(/<[^>]*>/g, "")).toContain(
+      "Run this in Terminal on Devbox.~/.local/bin/clawtrate-engine updateCopy",
+    );
   });
 });
 
@@ -425,8 +577,8 @@ describe("the engine is asked before Update engine is offered", () => {
   });
 });
 
-describe("#5474: the command under Other ways", () => {
-  it("names the program with its folder, and by its name alone only on this Mac's background engine without its launcher", () => {
+describe("the command under Other ways", () => {
+  it("#5589: names the program with its folder, whichever computer the bots are on", () => {
     const draw = (backgroundEngine?: ClawtrateState["connection"]["backgroundEngine"]) => {
       const state = at({ phase: "failed", reason: "not-supported", asked: true });
       const connection = { ...state.connection, ...(backgroundEngine && { backgroundEngine }) };
@@ -441,8 +593,7 @@ describe("#5474: the command under Other ways", () => {
     const whole = ".~/.local/bin/clawtrate-engine updateCopy";
     expect(draw()).toContain(whole);
     expect(draw({ state: "open", app: "on", launcher: true })).toContain(whole);
-    expect(draw({ state: "open", app: "on" })).toContain(".clawtrate-engine updateCopy");
-    // The bots are on another computer's engine: this Mac's says nothing of it.
+    expect(draw({ state: "open", app: "on" })).toContain(whole);
     expect(draw({ state: "open", app: "beside" })).toContain(whole);
   });
 });

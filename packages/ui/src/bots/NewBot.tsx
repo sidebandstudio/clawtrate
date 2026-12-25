@@ -39,6 +39,8 @@ import { BackIcon, CloseIcon, LockIcon } from "../icons.tsx";
 import { AccountChoices } from "./AccountChoices.tsx";
 import { AvatarPicker, PicturePreview, pictureFor, type PictureDraft } from "./AvatarPicker.tsx";
 import { chooseJob, JOB_IDEAS, type JobDrafts } from "./job-ideas.ts";
+import { decidesItself } from "./decides-itself.ts";
+import { DecidesItselfRow } from "./DecidesItself.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { useFindAccounts } from "./FoundAccounts.tsx";
 import { Note, Select, useAnnouncer, Wait } from "./parts.tsx";
@@ -657,9 +659,8 @@ export function NewBot({
     !first && step === "account",
   );
   const shownEffort = effortFor(rowFor(offered, provider, draft.model), draft.effort);
-  // An agent the engine can't hold to ask first keeps working without asking, as it always has.
-  const canAskFirst =
-    state.engineAgents?.find((each) => each.agent === provider)?.canAskFirst !== false;
+  // On an agent that decides by itself when it asks, a line says so in the choice's place.
+  const canAskFirst = !decidesItself(state.engineAgents, provider);
 
   function choose(value: string) {
     const nextProvider = providerOf(value);
@@ -1114,6 +1115,8 @@ export function NewBot({
       onKeyDown={(event) => {
         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
           event.preventDefault();
+          // A held key makes no bot (#5578).
+          if (event.repeat) return;
           if (optional) void create();
           else toAccount();
         }
@@ -1592,6 +1595,7 @@ export function NewBot({
             />
           </>
         )}
+        {provider && !canAskFirst && <DecidesItselfRow agent={provider} />}
         {provider && canAskFirst && (
           <>
             <h4 className="b-group">{ASK_FIRST_LABEL}</h4>

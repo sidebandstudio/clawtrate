@@ -106,8 +106,9 @@ export async function steps(
       { mode: 0o600 },
     );
     // The driver's runner is installed once and kept between flows. When it
-    // does not start (a loaded machine), that is no result of the app's: the
-    // flow is run once more, with the runner installed afresh.
+    // does not start, or Maestro doesn't list the device (a loaded machine),
+    // that is no result of the app's: the flow is run once more, with the
+    // runner installed afresh.
     for (let attempt = 1; ; attempt += 1) {
       try {
         const { stdout } = await maestroRun(
@@ -132,7 +133,8 @@ export async function steps(
       } catch (error) {
         const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
         const output = `${stdout}${stderr}`;
-        if (attempt === 1 && DRIVER_DID_NOT_START.test(output)) continue;
+        if (attempt === 1 && (DRIVER_DID_NOT_START.test(output) || DEVICE_NOT_LISTED.test(output)))
+          continue;
         if (options.discardArtifacts) break;
         throw new Error(
           `Steps "${name}" failed:\n${output}${await mistyped(commands, output)}${await crashedWords(output)}`,
@@ -156,9 +158,22 @@ function timed(step: string, started: number) {
   console.log(`${at} ${step}: ${Math.round((performance.now() - started) / 1000)} s`);
 }
 
-/** What Maestro says when its runner on the device did not start, before any step ran. */
+/**
+ * What Maestro says when its runner on the device did not start, before any step ran. A runner
+ * can also answer `/deviceInfo` with 404 (#1709). That is before any step only when the request
+ * came from `initJsEngine` called straight from `runFlow`: Maestro asks there first, and keeps the
+ * answer for the rest of the flow. Maestro 2.12.1 doesn't exit after that error, so the flow is
+ * run again once its bound has stopped it.
+ */
 const DRIVER_DID_NOT_START =
-  /iOS driver not ready in time|operation never finished bootstrapping|IOSDriverTimeoutException/;
+  /iOS driver not ready in time|operation never finished bootstrapping|IOSDriverTimeoutException|\/deviceInfo failed with bad request 404.*(?:\n[ \t]+at .*)*?\n[ \t]+at maestro\.orchestra\.Orchestra\.initJsEngine\(.*\n[ \t]+at maestro\.orchestra\.Orchestra\.runFlow\(/;
+
+/**
+ * What Maestro says when the checks' device isn't among the booted ones it lists (#1816). It
+ * lists them only while picking the device, before it starts the driver or any step. Its list
+ * comes out empty whenever `simctl list` fails, as it can on a loaded machine.
+ */
+const DEVICE_NOT_LISTED = /^Device (?:with id \S+|\S+ was requested, but it) is not connected/m;
 
 /**
  * A server's close, or another end, bounded: a socket that lingers does not hold the checks.
@@ -251,23 +266,29 @@ export const searchScope = (label: string): Selector => ({
 /** Back from the list, through the bot's conversation, to Home. */
 export const backToBots = (): Step[] => [navBack(), waitFor(chatMore), navBack("Home")];
 
-export const waitFor = (selector: Selector | string, ms = 60_000): Step => ({
-  extendedWaitUntil: { visible: selector, timeout: ms },
-});
 /**
- * Wait up to `ms` for `selector` to go, then look once more. Maestro stands on its last read of
- * the screen, and on a slow runner one read can take much of the wait: a read that began before
- * the element went, and ended past the deadline, would fail the wait although it has gone (#5286).
- * The last look is the check's: its timeout of 0 makes it one look, with no time of its own.
+ * Wait up to `ms` for `selector` to show (`waitFor`) or go (`waitGone`), then look once more.
+ * Maestro stands on its last read of the screen, and on a slow runner one read can take much of
+ * the wait: a read that began before the element showed or went, and ended past the deadline,
+ * would fail the wait although it had (#5286, #5528). The last look is the check's: its timeout
+ * of 0 makes it one look, with no time of its own.
  */
-export const waitGone = (selector: Selector | string, ms = 60_000): Step => ({
+const waitThenLook = (
+  until: "visible" | "notVisible",
+  selector: Selector | string,
+  ms: number,
+): Step => ({
   runFlow: {
     commands: [
-      { extendedWaitUntil: { notVisible: selector, timeout: ms, optional: true } },
-      { extendedWaitUntil: { notVisible: selector, timeout: 0 } },
+      { extendedWaitUntil: { [until]: selector, timeout: ms, optional: true } },
+      { extendedWaitUntil: { [until]: selector, timeout: 0 } },
     ],
   },
 });
+export const waitFor = (selector: Selector | string, ms = 60_000): Step =>
+  waitThenLook("visible", selector, ms);
+export const waitGone = (selector: Selector | string, ms = 60_000): Step =>
+  waitThenLook("notVisible", selector, ms);
 /**
  * The label of each press a `tapUntilGone`, `tapUntilShown` or `holdUntilShown` makes, in order,
  * as Maestro's output names it, and whether it taps or holds.
@@ -620,7 +641,9 @@ async function hierarchy(
       } = error as { stdout?: string; stderr?: string; signal?: string | null };
       if (
         attempt === 1 &&
-        (DRIVER_DID_NOT_START.test(`${stdout}${stderr}`) || killedBy === "SIGKILL")
+        (DRIVER_DID_NOT_START.test(`${stdout}${stderr}`) ||
+          DEVICE_NOT_LISTED.test(`${stdout}${stderr}`) ||
+          killedBy === "SIGKILL")
       )
         continue;
       throw error;

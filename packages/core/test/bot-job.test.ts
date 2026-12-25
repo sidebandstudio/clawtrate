@@ -1,7 +1,8 @@
 // A bot's job (#1444, F-627): bounded and cleaned before it is kept.
 
 import { describe, expect, it } from "vitest";
-import { cleanJob, MAX_BOT_JOB_CHARS } from "../src/bot-job.ts";
+import { cleanJob, jobDigest, MAX_BOT_JOB_CHARS } from "../src/bot-job.ts";
+import { parseBridgeCommand } from "../src/bridge.ts";
 
 describe("F-627: a bot made with a job", () => {
   it("F-627: the job's text is bounded and cleaned of control and direction characters", () => {
@@ -13,5 +14,21 @@ describe("F-627: a bot made with a job", () => {
     expect(cleanJob("Line one\n# Line two")).toBe("Line one # Line two");
     const long = cleanJob("a".repeat(MAX_BOT_JOB_CHARS + 50));
     expect(Array.from(long)).toHaveLength(MAX_BOT_JOB_CHARS);
+  });
+
+  it("#1699: the bridge takes a job's Save only with a well-formed digest, null for no job, or none", () => {
+    const command = (expected: unknown) => ({
+      type: "setBotJob",
+      botId: "otto",
+      job: "Plans the week.",
+      stamp: { gatewayId: "gateway-a", target: 1 },
+      expected,
+    });
+    const digest = jobDigest("Plans the week.")!;
+    expect(parseBridgeCommand(command(digest))).toMatchObject({ expected: digest });
+    expect(parseBridgeCommand(command(null))).toMatchObject({ expected: null });
+    expect(parseBridgeCommand(command(undefined))).not.toHaveProperty("expected");
+    for (const expected of ["abc", digest.toUpperCase(), 7, {}])
+      expect(() => parseBridgeCommand(command(expected))).toThrow("invalid job digest");
   });
 });

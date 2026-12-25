@@ -1,6 +1,6 @@
 - status
 - region "Providers":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Providers" [level=3]
   - status: Subscription removed. Clawtrate couldn't check the folder on this Mac. You may still be signed in.
   - group "Subscriptions":

@@ -40,12 +40,13 @@
 //              nothing more, as an engine does today
 //   rooms      as answers, with a channel in each instead of Discord's messages, with no name given
 //   elsewhere  offered, and the person linking Slack on another device: nothing of it comes here
-// `servicesay=` says how it answers: `refuse`, every command is refused; `wait`, Slack stays open in
-// the browser; `late`, a place's time runs out just before it is confirmed; `not`, linking it ends
-// with nothing linked. `clawtrateServices(step)` in the page has it take the next step: the person
-// comes `back` from Slack, or `mentioned` Clawtrate in a channel there; the wait `expired`, was
-// `refused` or needs the `admin`; a link was `made` on another device; or, from now on, it does
-// `answer` or `refuse`.
+// `servicesay=` says how it answers: `refuse`, every command is refused; `wait`, the service stays
+// open in the browser when a channel is linked, and Slack also at a first link; `late`, a place's
+// time runs out just before it is confirmed; `not`, linking it ends with nothing linked.
+// `clawtrateServices(step)` in the page has it take the next step: the person
+// comes `back` from Slack, or `mentioned` Clawtrate in a channel there, which in Discord is its
+// command used in #rota; the wait `expired`, was `refused` or needs the `admin`; a link was `made`
+// on another device; or, from now on, it does `answer` or `refuse`.
 
 import type {
   BridgeCommand,
@@ -127,7 +128,7 @@ const DISCORD: OwnLink = {
   id: "link-discord",
   service: "discord",
   workspaceId: "880000000000000001",
-  // Discord sends no server's name.
+  // Known only where the app was added to the server.
   workspace: null,
   placeId: "880000000000000002",
   place: "#rota",
@@ -303,11 +304,12 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
         links: [
           SLACK,
           { ...ANSWERS.discord, id: "link-discord-direct", offers: ["use"] },
-          DISCORD,
+          { ...DISCORD, workspace: "Harbour Press" },
           {
             ...DISCORD,
             id: "link-discord-other",
             workspaceId: "880000000000000011",
+            workspace: "Night crew",
             placeId: "880000000000000012",
             botId: "otto",
             linkedAt: LINKED_AT + 68 * 60_000,
@@ -409,7 +411,10 @@ export function servicesStep(
     step === "back"
       ? { linking: BACK_FROM_SLACK }
       : step === "mentioned"
-        ? { linking: { ...MENTIONED, place: null } }
+        ? {
+            linking:
+              links.linking?.service === "discord" ? USED_IN_ROTA : { ...MENTIONED, place: null },
+          }
         : step === "made"
           ? { links: [...links.links, SLACK] }
           : {
@@ -449,14 +454,16 @@ export function servicesCommand(
             : BACK_FROM_DISCORD,
       });
       return Promise.resolve();
-    case "linkServiceChannel":
+    case "linkServiceChannel": {
+      const service = links.links.find((each) => each.id === command.linkId)?.service ?? "slack";
       put({
         linking:
           says === "wait"
-            ? { step: "browser", service: "slack" }
-            : { step: "command", service: "slack", person: null },
+            ? { step: "browser", service }
+            : { step: "command", service, person: null },
       });
       return Promise.resolve();
+    }
     case "cancelServiceLink":
       if (links.linking)
         put({ linking: { step: "ended", service: links.linking.service, why: "cancelled" } });

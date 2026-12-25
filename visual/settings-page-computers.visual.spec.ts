@@ -101,7 +101,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         expect(lines).toBe(1);
         const paired = settings.getByRole("group", { name: "Paired with this Mac" });
         await expect(paired.getByTestId("settings-your-phone")).toContainText(
-          "Phones and other appsiPhonePaired",
+          "Phones and other computersiPhonePaired",
         );
         await expect(
           page.locator(".sp-title-row").getByRole("button", { name: "Add computer" }),
@@ -151,7 +151,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("unpaired"));
         await settings.getByTestId("settings-your-phone").click();
         const shown = page.getByTestId("this-mac-phone-sheet");
-        await expect(shown.getByRole("heading", { name: "Connect a phone" })).toBeVisible();
+        await expect(
+          shown.getByRole("heading", { name: "Connect a phone", exact: true }),
+        ).toBeVisible();
         await page.keyboard.press("Escape");
         await expect(shown).toBeHidden();
         await expect(settings.getByTestId("machine-page")).toBeVisible();

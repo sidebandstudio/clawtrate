@@ -391,7 +391,7 @@ it("#3617: a computer's page offers what changes it to who may, and says its sta
     await press("studio");
     return {
       offered: offers([...every, ...own]),
-      phones: text().includes("Phones and other apps"),
+      phones: text().includes("Phones and other computers"),
       ownerAdds: text().includes("An Owner can add another device for you."),
       state: text().includes("Connected"),
       asksForBots: asked.includes("importHomes"),

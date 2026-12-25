@@ -229,6 +229,75 @@ it("F-242: a repeated read joins the first, a changed selection drops it, and a 
   expect(stale).not.toHaveBeenCalled();
 });
 
+it("#1378: a profile under another page or left asks for nothing, lets the reads queued behind it go on, and reads once when shown again", async () => {
+  const { client, open } = fixture();
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    runtime.mockReturnValue({ client, send: refuse, redact: String, redactExcerpt: String });
+    const reader = createProfileReader();
+    // Another profile's settings read is out: this one's queues behind it.
+    const elsewhere = () => {
+      const held = deferred<void>();
+      void reader(
+        "settings",
+        "elsewhere",
+        () => true,
+        () => held.promise,
+      );
+      return held;
+    };
+    const draw = (visible: boolean) =>
+      act(async () => {
+        const tree = createElement(
+          ThemeContext.Provider,
+          { value: themeFor("light") },
+          createElement(BotProfile, {
+            bot: client.state.bots[0]!,
+            state: client.state,
+            stamp,
+            left: 0,
+            reader,
+            visible,
+            onBack: vi.fn(),
+            onRoutines: vi.fn(),
+            onUsage: vi.fn(),
+            onFiles: vi.fn(),
+            onDelete: vi.fn(),
+          }),
+        );
+        if (view) view.update(tree);
+        else view = create(tree);
+      });
+    const settings = vi.mocked(client.readProfileSettings);
+
+    let held = elsewhere();
+    await draw(true);
+    expect(settings).not.toHaveBeenCalled();
+    await draw(false);
+    const next = vi.fn(async () => "next");
+    const after = reader("settings", "otto", () => true, next);
+    await act(async () => held.resolve());
+    await expect(after).resolves.toBe("next");
+    expect(settings).not.toHaveBeenCalled();
+    await draw(true);
+    await act(() => until(() => settings.mock.calls.length === 1));
+    await draw(false);
+    await draw(true);
+    expect(settings).toHaveBeenCalledTimes(1);
+
+    held = elsewhere();
+    await pull(view!.root);
+    expect(client.refreshProfileBot).toHaveBeenCalledTimes(2);
+    await act(async () => view!.unmount());
+    view = undefined;
+    await act(async () => held.resolve());
+    expect(settings).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => view?.unmount());
+  }
+});
+
 it("F-211: a refused read of the notes says only that they couldn't load, never the refusal's words", () => {
   expect(profileIssue("Refused with private detail", "notes")).toBe("Couldn't load notes.");
 });

@@ -1,6 +1,14 @@
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, TranscriptItem } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, settle, showList, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  repeatsAlone,
+  settle,
+  showList,
+  SIZES,
+} from "./fixture.ts";
 import { onEngine, OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
 
 const repeated = "bubbles drift up";
@@ -49,6 +57,7 @@ async function open(page: Page, supported = true) {
       const invoke = host.invoke.bind(host);
       host.invoke = async (command) => {
         if (command.type !== "sendMessage") return invoke(command);
+        document.body.dataset.sends = String(Number(document.body.dataset.sends ?? 0) + 1);
         if (command.text === "Try again") throw new Error("The engine is offline.");
         const sent = {
           ...row("sent", "user", command.text),
@@ -87,6 +96,33 @@ async function select(page: Page, which = "first") {
     { which, repeated },
   );
 }
+
+/** How many messages the page has sent. */
+const sends = (page: Page) => page.evaluate(() => Number(document.body.dataset.sends ?? 0));
+
+test.describe("reply quotes, with a key held", () => {
+  test.use(contextFor(SIZES.find((size) => size.name === "1440")!));
+
+  test("#5578: held Cmd/Ctrl+Enter in a quote's comment sends nothing, held Enter adds nothing, and a new press sends once", async ({
+    page,
+  }) => {
+    await open(page);
+    await select(page);
+    await quote(page).click();
+    await comment(page).fill("Slower, please.");
+    for (const command of [true, false]) {
+      await repeatsAlone(page, "Enter", command);
+      await settle(page);
+      await expect(comment(page)).toHaveValue("Slower, please.");
+      expect(await sends(page)).toBe(0);
+      await expect(draft(page)).toHaveCount(0);
+    }
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(page.locator('[data-message="sent"]')).toHaveCount(1);
+    await expect(comment(page)).toHaveCount(0);
+    expect(await sends(page)).toBe(1);
+  });
+});
 
 for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
   test.describe("reply quotes " + size.name + " dark", () => {

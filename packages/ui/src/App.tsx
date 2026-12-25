@@ -32,6 +32,7 @@ import { appearanceStore } from "./appearance/store.ts";
 import { readPreference, writePreference } from "./preferences.ts";
 import { designerSession } from "./appearance/designer/session.ts";
 import { designerProgress } from "./appearance/designer/progress.ts";
+import { ignoreHeldKeys } from "./held-keys.ts";
 import { screenFor } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
@@ -50,6 +51,7 @@ import { JoinQuestionProvider } from "./joining/JoinQuestion.tsx";
 import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton, type WindowMenu } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
+import { TrustComputer } from "./TrustComputer.tsx";
 import { UnclaimedCover, useMarkCode, useUnclaimed } from "./setup/Unclaimed.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
 import { watchTypedWords } from "./typed-words.ts";
@@ -187,6 +189,8 @@ export function App({
   }, []);
   useInputAndMotion();
   useEffect(() => watchTypedWords(document), []);
+  // On every screen, dialogs and menus included, a held key presses no button (#5578).
+  useLayoutEffect(() => ignoreHeldKeys(window), []);
   const setupPage = useOpenOverWindow(!!windowMenu);
   // Cmd/Ctrl+Z runs the Undo on offer (#3355).
   useUndoShortcut();
@@ -409,6 +413,7 @@ export function App({
       here={state.connection.otherComputer?.here ?? state.connection.computer ?? "this computer"}
     >
       <WaitPressProvider>
+        <TrustComputer connection={state.connection} />
         <TailscaleCheckProvider connection={state.connection}>
           <HelpProvider open={openHelp}>
             <JoinQuestionProvider fallbackFocus={firstControl}>

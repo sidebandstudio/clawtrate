@@ -17,6 +17,7 @@ import {
   AddedNote,
   isTailscaleHost,
   Line,
+  OtherWays,
   THIS_WINDOW,
   useEnterLink,
   useOpenOtherComputer,
@@ -95,15 +96,17 @@ function Button({
 }
 
 /**
- * Panel 1: the machines found, this computer, and another machine. Nothing is picked, except for
- * an install that connected to an OpenClaw gateway (`before`): the gateway's machine comes first,
- * ready to press. One that isn't found goes to Add a machine with its name filled in; one running
- * Windows stays as it is, and this computer comes first, ready to press.
+ * Panel 1: the machines found, this computer, and another machine. Nothing is picked, except this
+ * computer where no other to use was found (`alone`), and except for an install that connected to an
+ * OpenClaw gateway (`before`): the gateway's machine comes first, ready to press. One that isn't
+ * found goes to Add a machine with its name filled in; one running Windows stays as it is, and this
+ * computer comes first, ready to press.
  */
 export function MachinesList({
   here,
   inApp,
   found,
+  alone = false,
   before,
   onUse,
   onAdd,
@@ -115,6 +118,8 @@ export function MachinesList({
   /** Its bots run in this app, not in the background. */
   inApp: boolean;
   found: readonly FoundMachine[];
+  /** The look for machines is over and brought none to use, and nothing above has a main button. */
+  alone?: boolean;
   before?: GatewayBefore | undefined;
   onUse: (name: string) => void;
   onAdd: (name: string) => void;
@@ -139,7 +144,7 @@ export function MachinesList({
             {before?.at === "here" ? W.gatewayHere : W.hereLine(here, inApp)}
           </p>
         </div>
-        <Button primary={hereFirst} onClick={onThisMac}>
+        <Button primary={hereFirst || (alone && away === null)} onClick={onThisMac}>
           {W.choose(here)}
         </Button>
       </div>
@@ -276,7 +281,8 @@ export function AddMachine({
           data-b-focus
           onChange={(event) => onName(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") onAdd();
+            // The press that opened this form, still held, starts no setup (#5578).
+            if (event.key === "Enter" && !event.repeat) onAdd();
           }}
         />
       </div>
@@ -481,10 +487,11 @@ export function RunStopped({
             {button && (
               <div className="fr-acts">
                 <Button primary onClick={onAgain}>
-                  {button === "installAgain" ? W.installAgain : W.tryAgain}
+                  {W[button]}
                 </Button>
               </div>
             )}
+            {words.others && <OtherWays others={words.others} />}
           </div>
         </div>
       </li>
@@ -532,7 +539,8 @@ export function WhereBotsLive({
   const run = latest?.again ? null : latest;
   const elsewhere = useSetupElsewhere();
   const { busyLine, why, turnAway, clear } = useTurnedAway();
-  const [found, setFound] = useState<readonly FoundMachine[]>([]);
+  /** Null until the look is over. */
+  const [found, setFound] = useState<readonly FoundMachine[] | null>(null);
   // A run under way when the page opens is shown as it goes.
   const [view, setShown] = useState<View>(
     run?.status === "running" || (run?.status === "stopped" && run.name === left)
@@ -558,7 +566,7 @@ export function WhereBotsLive({
     let current = true;
     bridge.invoke({ type: "machinesFound" }).then(
       (machines) => current && setFound(machines),
-      () => {},
+      () => current && setFound([]),
     );
     return () => {
       current = false;
@@ -607,7 +615,7 @@ export function WhereBotsLive({
     mine?.status !== "stopped"
       ? null
       : stop
-        ? stopWords(mine, stop, here, tailscaleName(mine.name, found))
+        ? stopWords(mine, stop, here, tailscaleName(mine.name, found ?? []))
         : unknownStop(mine.name);
   // A name ssh can't use, or a Windows machine: said under the field, where another can be typed.
   const field = view.at === "add" ? { name: view.name, said: null } : null;
@@ -701,7 +709,11 @@ export function WhereBotsLive({
           <MachinesList
             here={here}
             inApp={botsInApp(connection)}
-            found={found}
+            found={found ?? []}
+            alone={
+              found?.every((each) => each.windows) === true &&
+              connection.backgroundEngine === undefined
+            }
             before={before}
             onUse={add}
             onAdd={(name) => {

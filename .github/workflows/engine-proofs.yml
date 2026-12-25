@@ -65,8 +65,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@v6
-      # No cache: this job runs two downloaded installers, and the programs they install, as the
-      # user that owns the package store, so nothing of it is saved for other jobs to restore.
+      # No cache: this job runs downloaded installers, and the programs they install, as the user
+      # that owns the package store, so nothing of it is saved for other jobs to restore.
       - uses: actions/setup-node@v7
         with:
           node-version: 26
