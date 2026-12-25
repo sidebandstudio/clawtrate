@@ -197,7 +197,10 @@
               Free and open source for macOS 13 or later. Signed with a Developer ID and notarized
               by Apple.
             </p>
-            <div class="builds" data-get>
+            <p class="own-plan">
+              Your bots run on your own plan: a paid Claude plan, or any ChatGPT plan.
+            </p>
+            <div class="builds">
               <a class="pill build" href="__CLAWTRATE_ARM64_ZIP__" data-arch="arm"
                 ><svg
                   class="ico i-download"
@@ -216,40 +219,24 @@
                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                     <path d="m7 10 5 5 5-5" />
                   </g></svg
-                >Apple silicon</a
-              >
-              <a class="pill build" href="__CLAWTRATE_X64_ZIP__" data-arch="x86"
-                ><svg
-                  class="ico i-download"
-                  viewBox="0 0 24 24"
-                  aria-hidden="true"
-                  fill="currentColor"
-                >
-                  <g
-                    stroke="currentColor"
-                    stroke-width="1.8"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    fill="none"
-                  >
-                    <path d="M12 15V3" />
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                    <path d="m7 10 5 5 5-5" />
-                  </g></svg
-                >Intel</a
+                >Download for Mac</a
               >
             </div>
             <p class="first-open">
               Open the zip, then drag Clawtrate to Applications before you open it. From Downloads
               it can't update itself.
             </p>
-            <p
-              data-chip
-              data-arm="We recommend Apple silicon for this Mac."
-              data-x86="We recommend Intel for this Mac."
-            >
-              In the Apple menu, open <b>About This Mac</b>. For any M-series chip, choose Apple
-              silicon.
+            <p class="build-for" data-x86="For Macs with an Intel chip.">
+              For Macs with an M-series chip, most since late 2020.
+            </p>
+            <p class="build-other">
+              <a
+                href="__CLAWTRATE_X64_ZIP__"
+                data-arch="x86"
+                data-x86="Have an M-series Mac? Download this version."
+                >Have an Intel Mac? Download this version.</a
+              >
+              In the Apple menu, open <b>About This Mac</b> to see which chip you have.
             </p>
             <div class="mac-refs">
               <a href="__CLAWTRATE_RELEASE_PAGE__"
