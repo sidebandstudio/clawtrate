@@ -23,6 +23,8 @@ import { APP_ENTITLEMENTS, electronBuilderSign, signAdHoc, signDeveloperId } fro
 import { packageOutput } from "./output.ts";
 import { linkTeam, macSigningRequested, notarizeWith, signingPlan, type Env } from "./signing.ts";
 import { buildSpeech, SPEECH_FILE, USAGE_STRINGS } from "./speech.ts";
+import { ENGINE_LAUNCHER } from "../src/host/engine-launcher.ts";
+import { buildLauncher } from "./engine-launcher.ts";
 
 export { APP_ID, macSigningRequested, PRODUCT_NAME, type Env };
 
@@ -62,12 +64,13 @@ export function afterPack(env: Env, proof?: ComputerProof) {
     const problem = platform === "darwin" && connectionVariableProblem(env);
     if (problem) throw new Error(problem);
     await context.packager.addElectronFuses(context, fuses(platform));
-    // Built before the app is signed, so its signature covers the modules and the speech helper too.
+    // Built before the app is signed, so its signature covers the modules and the helpers too.
     if (platform === "darwin") {
       const helpers = join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers");
       buildModules(helpers);
       await buildConnections(join(helpers, "connections.node"), env);
       buildSpeech(helpers);
+      buildLauncher(helpers);
       // The release passes the team it pinned for this engine. Other builds have no trusted peer.
       const team = linkTeam(env);
       buildLinkModule(helpers, team, proof);
@@ -103,6 +106,7 @@ export function afterPack(env: Env, proof?: ComputerProof) {
         ...MODULE_FILES,
         "connections.node",
         SPEECH_FILE,
+        ENGINE_LAUNCHER,
         LINK_MODULE,
         ...(COMPUTER_USE ? ["ClawtrateConsole", "cua-driver"] : []),
       ]);

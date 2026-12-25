@@ -82,6 +82,10 @@ const STEPS: { step: string; uses: string[] }[] = [
     ],
   },
   {
+    step: "vitest run apps/desktop/test/mac/engine-launcher.test.ts",
+    uses: ["vitest.config.ts", "apps/desktop/packaging/mac"],
+  },
+  {
     step: "vitest run apps/mobile/test/swift.test.ts",
     uses: [
       "vitest.config.ts",

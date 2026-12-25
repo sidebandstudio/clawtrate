@@ -183,6 +183,7 @@ import {
 } from "./secret-box.ts";
 import { deviceNameOf, sealedComputerStore, withOtherComputer } from "../host/other-computer.ts";
 import { dialSameComputer, runsBeside } from "../host/same-computer.ts";
+import { engineLauncher } from "../host/engine-launcher.ts";
 import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/machines.ts";
 import { computerAsking } from "../host/computer-asks.ts";
 import { carryAppSettings, pageSettings } from "../host/app-settings.ts";
@@ -1085,8 +1086,12 @@ async function startOnEngine(): Promise<boolean> {
       ).openThisMac({
         home: background,
         personHome: app.getPath("home"),
+        helper: engineLauncher(process.resourcesPath, app.isPackaged),
         loginShell: async () =>
-          (await import("../host/engine-program.ts")).askLoginShell(app.getPath("home")),
+          (await import("../host/engine-program.ts")).askLoginShell(
+            app.getPath("home"),
+            engineLauncher(process.resourcesPath, app.isPackaged),
+          ),
         own: home,
         notes: join(app.getPath("userData"), "this-mac"),
         store: computers,

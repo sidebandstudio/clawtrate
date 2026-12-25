@@ -54,20 +54,28 @@ const MAX_READ = 64 * 1024;
 type Env = Readonly<Record<string, string>>;
 
 /**
- * Runs `file` in a session of its own, its output in a file nothing else can open, and gives what it
- * printed once it ends; null when it couldn't be started. Past `limitMs`, it is ended by its handle.
+ * Runs `file` in a session of its own, through the app's `helper` where there is one
+ * (`engine-launcher.ts`), its output in a file nothing else can open, and gives what it printed once
+ * it ends; null when it couldn't be started. Past `limitMs`, it is ended by its handle: the helper
+ * becomes the program, so that is the same.
  */
 async function printedBy(
   file: string,
   args: readonly string[],
-  { cwd, env, limitMs }: { cwd: string; env: Env; limitMs?: number },
+  {
+    helper,
+    cwd,
+    env,
+    limitMs,
+  }: { helper: string | undefined; cwd: string; env: Env; limitMs?: number },
 ): Promise<string | null> {
   const output = join(tmpdir(), `.clawtrate-${randomBytes(12).toString("hex")}.out`);
   const fd = openSync(output, "wx+", 0o600);
   try {
     // Named only until the program holds it open.
     rmSync(output);
-    const child = spawn(file, args, {
+    const [program, ...given] = helper === undefined ? [file, ...args] : [helper, file, ...args];
+    const child = spawn(program!, given, {
       cwd,
       env,
       detached: true,
@@ -112,11 +120,13 @@ const saidIn = (printed: string | null): Said => {
  */
 export async function askLoginShell(
   personHome: string,
+  helper?: string,
   platform: NodeJS.Platform = process.platform,
 ): Promise<Partial<Record<string, string>>> {
   const { username, shell: account } = userInfo();
   for (const shell of loginShells(platform, undefined, account ?? undefined)) {
     const printed = await printedBy(shell, ["-ilc", captureCommand(shell, SHELL_NAMES)], {
+      helper,
       cwd: personHome,
       env: { HOME: personHome, USER: username, LOGNAME: username, SHELL: shell, PATH: SYSTEM_PATH },
       limitMs: SHELL_TIMEOUT_MS,
@@ -165,11 +175,14 @@ export type EngineProgram = {
 export function engineProgram({
   home,
   personHome,
+  helper,
   loginShell,
 }: {
   /** The engine's own folder. */
   home: string;
   personHome: string;
+  /** The packaged app's launcher (`engineLauncher`); without one the app starts the program itself. */
+  helper?: string | undefined;
   /** `askLoginShell`, but for a test. */
   loginShell(): Promise<Partial<Record<string, string>>>;
 }): EngineProgram {
@@ -194,6 +207,7 @@ export function engineProgram({
   const run = async (line: keyof typeof ENGINE_LINES, env: Env) =>
     saidIn(
       await printedBy(launcher, ENGINE_LINES[line], {
+        helper,
         cwd: personHome,
         env: { ...env, HOME: personHome },
       }).catch(() => null),

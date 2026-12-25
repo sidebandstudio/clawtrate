@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { macServiceFile } from "../../../packages/engine/src/control-client.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { engineLauncher } from "../src/host/engine-launcher.ts";
 import { askLoginShell, ENGINE_LINES, engineProgram } from "../src/host/engine-program.ts";
 import { installService, standInProgram } from "./background-program.ts";
 
@@ -24,13 +25,13 @@ const HOMES = {
   HERMES_HOME: "/made/up/hermes",
 };
 
-function stand(shell: () => Partial<Record<string, string>> = () => ({})) {
+function stand(shell: () => Partial<Record<string, string>> = () => ({}), helper?: string) {
   const person = realpathSync(tempDir("tp-"));
   const home = join(person, "engine");
   const loginShell = vi.fn(async () => shell());
   const made = standInProgram(person);
   const file = macServiceFile(person);
-  const program = engineProgram({ home, personHome: person, loginShell });
+  const program = engineProgram({ home, personHome: person, helper, loginShell });
   const ran = async (count = 1) => {
     await vi.waitFor(() => expect(made.runs()).toHaveLength(count), 10_000);
     return made.runs().at(-1)!;
@@ -239,6 +240,56 @@ describe("the program of this Mac's background engine", () => {
     // No process has this one.
     writeFileSync(lock, "2147483000\n");
     expect(program.updating()).toBe(false);
+  });
+
+  it("#4124: a packaged app starts the program and the login shell through its launcher, with nothing else changed", async () => {
+    const folder = realpathSync(tempDir("tp-"));
+    const helper = join(folder, "launcher");
+    const log = join(folder, "log");
+    // As the launcher does: it becomes the program it is given.
+    writeFileSync(helper, `#!/bin/sh\nprintf '%s|' "$@" >> "${log}"\nexec "$@"\n`, { mode: 0o755 });
+    const { person, home, made, program, ran } = stand(() => ({}), helper);
+    await installService(person, home, { path: PATH });
+    for (const [line, count] of [
+      ["start", 1],
+      ["update", 2],
+      ["back", 3],
+    ] as const) {
+      writeFileSync(log, "");
+      const said = program[line]();
+      const run = await ran(count);
+      const link = join(person, ".local", "bin", "clawtrate-engine");
+      expect(readFileSync(log, "utf8")).toBe(`${[link, ...ENGINE_LINES[line]].join("|")}|`);
+      expect(run).toMatchObject({
+        args: ENGINE_LINES[line].map((word) => `[${word}]`).join(" "),
+        in: person,
+      });
+      expect(run.env).toMatchObject({
+        HOME: person,
+        PATH: line === "start" ? PATH : SYSTEM_PATH,
+      });
+      made.say({ line });
+      expect(await said).toEqual({ line });
+    }
+    writeFileSync(log, "");
+    expect((await askLoginShell(person, helper)).PATH).toBeTruthy();
+    expect(readFileSync(log, "utf8")).toMatch(/^\/[^|]+\|-ilc\|/);
+  });
+
+  it("#4124: with its launcher gone, a packaged app starts nothing", async () => {
+    const { person, home, made, program } = stand(() => ({}), "/made/up/launcher");
+    await installService(person, home, { path: PATH });
+    expect(await program.start()).toEqual({});
+    expect(await program.update()).toEqual({});
+    expect(await askLoginShell(person, "/made/up/launcher")).toEqual({});
+    expect(made.runs()).toEqual([]);
+  });
+
+  it("#4124: only a packaged app has a launcher, in its Helpers", () => {
+    expect(engineLauncher("/Applications/Clawtrate.app/Contents/Resources", true)).toBe(
+      "/Applications/Clawtrate.app/Contents/Helpers/ClawtrateEngineLauncher",
+    );
+    expect(engineLauncher("/made/up/electron/Resources", false)).toBeUndefined();
   });
 
   it("#4124: the login shell is asked in the person's home folder, with nothing of the app's environment", async () => {

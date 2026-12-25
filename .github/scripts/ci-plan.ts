@@ -278,6 +278,7 @@ export const ENGINE_PATHS = [
   "apps/desktop/src/main/notices.ts",
   "apps/desktop/src/main/engine-package.ts",
   "apps/desktop/src/main/update/**",
+  "apps/desktop/src/host/engine-launcher.ts",
   "site/install.sh",
   "tools/credits/manual.json",
   // What the engine and the channel service say to each other.
