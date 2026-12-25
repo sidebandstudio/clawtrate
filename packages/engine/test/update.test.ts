@@ -753,6 +753,22 @@ describe("update", () => {
     expect(s.fetched).toEqual([other, `${other}.sig`, PACKAGE]);
   });
 
+  it("#5683: takes a feed of the largest size from the one file", async () => {
+    const s = stand();
+    s.bodies.set(SIGNED, signedPast(serve(s, systemPackage("2.0.0")), 16 * 1024));
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(s.fetched).toEqual([SIGNED, PACKAGE]);
+  });
+
+  it("#5683: a redirect to an address with no such file leads to the two as well", async () => {
+    const s = stand();
+    serve(s, systemPackage("2.0.0"));
+    const moved = "https://mirror.example/feed.signed";
+    s.bodies.set(SIGNED, () => new Response(null, { status: 302, headers: { location: moved } }));
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(s.fetched).toEqual([SIGNED, moved, FEED, `${FEED}.sig`, PACKAGE]);
+  });
+
   describe("#5683: the one file is refused, and the two beside it, though right, are never read", () => {
     const line = (feed: Buffer) => signature(feed).toString().trimEnd();
     it.each<[string, (feed: Buffer) => Body, string]>([
