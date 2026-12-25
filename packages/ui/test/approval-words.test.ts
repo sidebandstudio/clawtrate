@@ -44,6 +44,13 @@ describe("F-721: the desktop's approval card on the engine", () => {
     expect(files.exact).toEqual({ label: "Files", text: "/work/a.md\n/work/b.md" });
   });
 
+  it("#5080: a waiting command is shown whole, its line breaks kept and what hides written out", () => {
+    const command = "sort beds.csv\nuniq \u202Eall";
+    const view = approvalView(card(command, { kind: "command", command }), [], ada, "this Mac");
+    expect(view.asked?.text).toBe("sort beds.csv\nuniq [U+202E]all");
+    expect(view.exact).toEqual({ label: "Command", text: "sort beds.csv\nuniq [U+202E]all" });
+  });
+
   it("keeps the reason the agent gave, and no line without one", () => {
     const command = "curl -O https://example.com/receipts.zip";
     const reason = "Needs network access to fetch the receipts.";

@@ -26,6 +26,8 @@ const say = (text) =>
 /** What each conversation is doing, in the folder they were opened for. */
 let status = {};
 let folder;
+/** The open question of a turn that wants to read a file. */
+let reading;
 const FREE = {
   reason: "free_tier_limit",
   provider: "opencode",
@@ -68,7 +70,7 @@ if (given("port") !== undefined) {
   const right = Buffer.from(
     `${env.OPENCODE_SERVER_USERNAME}:${env.OPENCODE_SERVER_PASSWORD}`,
   ).toString("base64");
-  createServer((request, response) => {
+  createServer(async (request, response) => {
     if (request.headers.authorization !== `Basic ${right}` || env.FAKE_LOCKED)
       return response.writeHead(401).end();
     const url = new URL(request.url, "http://127.0.0.1");
@@ -76,8 +78,22 @@ if (given("port") !== undefined) {
       "/session/status": status,
       "/agent": [{ name: own, permission: rules }],
       "/config": { permission: knownFirst(permission), agent: agents },
+      "/experimental/tool/ids": ["bash", "read", ...(env.FAKE_TOOL ? [env.FAKE_TOOL] : [])],
       [`/session/${SESSION}`]: { id: SESSION, directory: folder },
     };
+    if (env.FAKE_ROOT) says["/path"] = { worktree: env.FAKE_ROOT, directory: folder };
+    if (reading && url.pathname === "/permission")
+      says[url.pathname] = [
+        { ...reading, id: "per_other", tool: { callID: "call-2" } },
+        { ...reading, id: "per_1", tool: { callID: "call-1" } },
+      ];
+    if (reading && url.pathname === "/permission/per_1/reply" && request.method === "POST") {
+      const pieces = [];
+      for await (const piece of request) pieces.push(piece);
+      const { reply, message } = JSON.parse(Buffer.concat(pieces).toString("utf8"));
+      say(`${reply}: ${message}`);
+      says[url.pathname] = true;
+    }
     const said = says[url.pathname];
     if (said === undefined || url.searchParams.get("directory") !== folder)
       return response.writeHead(404).end();
@@ -89,7 +105,11 @@ if (given("port") !== undefined) {
 const answers = new Map();
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params } = JSON.parse(line);
-  if (method === "initialize") {
+  if (id === "read") {
+    reading = undefined;
+    for (const each of answers.keys()) send({ id: each, result: { stopReason: "end_turn" } });
+    answers.clear();
+  } else if (method === "initialize") {
     send({
       id,
       result: {
@@ -134,6 +154,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     } else if (words.includes("resets in seconds")) {
       status = { [SESSION]: waits(1, 20_000, FREE) };
       setTimeout(end, 400);
+    } else if (words.includes("reads a file")) {
+      const patterns = [env.FAKE_PATTERN ?? ".env"];
+      reading = { sessionID: SESSION, permission: "read", patterns, metadata: {} };
+      const toolCall = { toolCallId: "call-1", title: "read", kind: "read", rawInput: {} };
+      const options = [{ optionId: "reject", kind: "reject_once", name: "Reject" }];
+      const asks = { sessionId: SESSION, toolCall, options };
+      send({ id: "read", method: "session/request_permission", params: asks });
     } else if (words.includes("works in silence")) setTimeout(end, 400);
     else end();
   }

@@ -15,7 +15,13 @@ import {
   markLoggedReads,
   passGoogleRead,
 } from "./connections/google-models.ts";
-import { forgetLastLook, lastLookOf, listBotRows, toShellBot } from "./bots/record.ts";
+import {
+  forgetLastLook,
+  lastLookOf,
+  listBotRows,
+  toShellBot,
+  withAsksWithout,
+} from "./bots/record.ts";
 import { withTeamChats } from "./bots/team-chat.ts";
 import { shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
@@ -301,14 +307,17 @@ export class EngineRecord {
             this.#db,
             withCheckIns(
               this.#db,
-              listBotRows(this.#db, this.#botsRoot).map((bot) => ({
-                ...toShellBot(bot),
-                ...(computer &&
-                  bot.worksOn === null && {
-                    canUseMac: bot.canUseMac,
-                    macLevel: macLevelOf(bot),
-                  }),
-              })),
+              withAsksWithout(
+                this.#db,
+                listBotRows(this.#db, this.#botsRoot).map((bot) => ({
+                  ...toShellBot(bot),
+                  ...(computer &&
+                    bot.worksOn === null && {
+                      canUseMac: bot.canUseMac,
+                      macLevel: macLevelOf(bot),
+                    }),
+                })),
+              ),
             ),
           ),
         ),

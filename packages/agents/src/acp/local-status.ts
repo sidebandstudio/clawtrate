@@ -8,10 +8,15 @@ const ANSWER_MS = 3_000;
 const ANSWER_MAX_BYTES = 1024 * 1024;
 
 /**
- * What the program started with `access` answers to one GET of `path`, read as JSON; undefined for
- * any answer but a whole one with status 200, and for none in time. It never fails.
+ * What the program started with `access` answers to one GET of `path`, or a POST of `body`, read as
+ * JSON; undefined for any answer but a whole one with status 200, and for none in time. It never
+ * fails.
  */
-export function askLocal({ port, password }: LocalAccess, path: string): Promise<unknown> {
+export function askLocal(
+  { port, password }: LocalAccess,
+  path: string,
+  body?: object,
+): Promise<unknown> {
   if (port === undefined) return Promise.resolve(undefined);
   return new Promise((resolve) => {
     const asked = request(
@@ -19,6 +24,7 @@ export function askLocal({ port, password }: LocalAccess, path: string): Promise
         host: LOCAL_HOST,
         port,
         path,
+        ...(body && { method: "POST", headers: { "content-type": "application/json" } }),
         ...(password === undefined ? {} : { auth: `${LOCAL_USER}:${password}` }),
         agent: false,
         signal: AbortSignal.timeout(ANSWER_MS),
@@ -44,6 +50,6 @@ export function askLocal({ port, password }: LocalAccess, path: string): Promise
       },
     );
     asked.on("error", () => resolve(undefined));
-    asked.end();
+    asked.end(body && JSON.stringify(body));
   });
 }

@@ -547,6 +547,11 @@ export type Bot = {
    * Absent for a bot neither is about.
    */
   google?: { choice?: string; agents?: Record<string, string>; access?: string };
+  /**
+   * On the engine, what it works without while it asks before changes, in its words; absent where
+   * nothing is left out for that.
+   */
+  asksWithout?: string;
   /** On the engine, what the bot does without asking, as the person answered "Always allow". */
   allowed?: AllowedAction[];
   /**

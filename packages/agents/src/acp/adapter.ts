@@ -336,13 +336,31 @@ export class AcpAdapter implements AgentAdapter {
             freeLimit: async (id: string) =>
               limit!.read(await askProgram(access, limit!.path(input.cwd)), id, Date.now()),
           }),
+          ...(agent.otherFolder !== undefined &&
+            takes !== "none" && {
+              otherFolder: async (id: string) => {
+                const { path, read } = agent.otherFolder!;
+                return read(await askProgram(access, path(input.cwd, id)), input.cwd);
+              },
+            }),
+          ...(agent.openQuestion !== undefined &&
+            takes === "all" && {
+              openQuestion: async (id: string, callId: string) => {
+                const { paths, read, refusal } = agent.openQuestion!;
+                const asked = paths(input.cwd).map((path) => askProgram(access, path));
+                const { says, refuse } = read(await Promise.all(asked), input.cwd, id, callId);
+                if (refuse !== undefined) await askProgram(access, refuse, refusal);
+                return says;
+              },
+            }),
           ...(rules !== undefined &&
             input.permissionMode !== undefined &&
             agent.sessionModes?.[input.permissionMode] !== undefined && {
               rulesInForce: async (id: string) => {
                 const asked = rules.paths(input.cwd, id).map((path) => askProgram(access, path));
                 const said = rules.read(await Promise.all(asked), held, bound);
-                if (typeof said !== "object") return said;
+                if (typeof said !== "object" || "toolTwice" in said) return said;
+                if ("without" in said) return said.without;
                 theirs = said.theirs;
                 return "again";
               },
