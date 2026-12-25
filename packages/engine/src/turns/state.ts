@@ -1087,9 +1087,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     // Written, and flushed with this commit, before the input goes: from here a restart can't
     // know whether the agent has it.
     attemptTo(db, value(event, "turnId"), "sending", event.occurredAt);
-    // The replies that came back late, given with the turn.
-    const replies = Array.isArray(event.payload.replies) ? event.payload.replies : [];
-    for (const id of replies) {
+    // The replies that came back late, given with the turn, and the lines its note told of.
+    const { replies = [], lines = [] } = event.payload as Record<string, string[] | undefined>;
+    for (const id of [...replies, ...lines]) {
       db.prepare("UPDATE messages SET handed_at = ? WHERE id = ?").run(
         event.occurredAt,
         String(id),

@@ -2071,10 +2071,13 @@ const RUNNER: Record<string, Decider> = {
     const late = new Set(state.lateReplies(turn.id).map((message) => message.id));
     const asked = Array.isArray(command.payload.replies) ? command.payload.replies : [];
     const replies = asked.filter((id) => late.has(String(id))).map(String);
+    // The lines its bot now knows of: told of what came over, or given it with the conversation.
+    const lines = command.payload.lines === true ? state.untoldLines(turn.taskId) : [];
     const payload = {
       turnId: turn.id,
       told,
       handed: true,
+      ...(lines.length === 0 ? {} : { lines }),
       ...(replies.length === 0 ? {} : { replies }),
     };
     return { events: [{ kind: "turn.handed", taskId: turn.taskId, payload }], effects: [] };

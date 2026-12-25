@@ -54,6 +54,7 @@ import {
 } from "../subscriptions/record.ts";
 import {
   guardMark,
+  broughtLaterNote,
   lateAnswerNote,
   ROUTINE_REPLY_NOTE,
   routineRunNote,
@@ -927,6 +928,8 @@ interface Held {
    * turn left none to go on with, or was brought over, and the line there says it.
    */
   readonly noLine: boolean;
+  /** It was opened to go on with a conversation from before. */
+  readonly resumed: boolean;
   /** It goes on with a conversation that began new and was never handed it: it is given as a note. */
   readonly resumedOwing: boolean;
   /** An ordinary turn has taken the conversation so far. */
@@ -2848,6 +2851,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           history,
           carries: history !== undefined,
           noLine,
+          resumed: resume !== null,
           resumedOwing: isOwed === "history",
           tookHistory: owesLine,
           ...(owesLine && resume !== null && { carriedTo: resume }),
@@ -3309,12 +3313,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             ? message
             : { ...message, files: message.files.filter(({ id }) => !inText.ids.includes(id)) },
         );
+      // What was brought over since its conversation began: a new one is given it with what was said
+      // (`taskHandoff`) or told of it by its start text, one that goes on is told where it is.
+      const canRead = note !== undefined && held.revoke !== undefined;
+      const later = canRead && record.view((state) => state.untoldLines(task.id)).length > 0;
+      const isNew =
+        !held.holds || (held.history !== undefined && (!held.resumed || held.resumedOwing));
       // The attempt is `sending` in this commit, flushed before the input goes: a restart from
       // here on never gives it again.
       mustCommit(turn.taskId, `${turn.prefix}:handed`, "turn.hand", {
         turnId: turn.id,
         told,
         ...(replies.length === 0 ? {} : { replies }),
+        ...(later && { lines: true }),
       });
       turn.sending = true;
       turn.before = { ran: held.ran?.() ?? 0, held: held.holds, command };
@@ -3396,6 +3407,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         lateHandoff,
         briefRoutine && briefRunText(briefRoutine),
         note?.context,
+        later && !isNew ? broughtLaterNote(task.id) : undefined,
         checkInId === null
           ? undefined
           : routineRunNote(briefRoutine ? "brief" : ownCheckIn ? "check-in" : "routine"),

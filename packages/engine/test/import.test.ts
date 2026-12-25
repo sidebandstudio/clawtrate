@@ -80,6 +80,7 @@ import type * as Scopes from "../src/wire/scopes.ts";
 import { localPerson } from "../src/connections/record.ts";
 import { readTask } from "../src/tools/read-task.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
+import { broughtLaterNote } from "../src/situation.ts";
 import { broughtIntro, HANDOFF_INTRO, taskHandoff } from "../src/turns/handoff.ts";
 import { openTestRecord } from "./helpers.ts";
 import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
@@ -2831,9 +2832,10 @@ describe("a bot's main chat", () => {
     expect(treeHash(made.root)).toEqual(before);
   });
 
-  it("tells the bot in the main task that it is given the last of the imported part, and read_task reads it", async () => {
+  /** A whole engine, whose bots have its tools, with the bots of a made-up home brought over. */
+  async function withTools(turns: ScriptStep[][]) {
     const made = makeHome();
-    const agent = new ScriptedAgent({ turns: [say("Hi."), say("Hi.")] });
+    const agent = new ScriptedAgent({ turns, sessionId: "conversation-1" });
     const opened: OpenSessionInput[] = [];
     const adapter = new Proxy(agent, {
       get(target, key) {
@@ -2847,27 +2849,31 @@ describe("a bot's main chat", () => {
     const started = await startEngine({
       home: join(tempDir("engine-main-"), "home"),
       ownerSecret: SECRET,
-      agents: new Map([["codex", adapter]]),
+      agents: new Map([
+        ["codex", adapter],
+        ["claude", adapter],
+      ]),
       env: {},
       importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
     });
     onTestFinished(() => started.close());
     const peer = await owner(started.port);
-    peer.send({ t: "follow", stream: "shell" });
     const { homes } = (await ask(peer, "read", "import.homes", {})) as { homes: { id: string }[] };
     const home = homes[0]?.id as string;
     const preview = (await ask(peer, "read", "import.preview", { home })) as Preview;
     const bots = preview.bots.map((bot) => bot.source);
-    const [importId] = (await ask(peer, "command", "import.start", {
-      home,
-      bots,
-      agent: "codex",
-    })) as string[];
-    for (;;) {
-      const result = (await ask(peer, "read", "import.result", { importId })) as Frame;
-      if (result.status !== "running") break;
-      while ((await peer.next()).t !== "shell");
-    }
+    const bringOver = async () => {
+      const start = { home, bots, agent: "codex" };
+      const [importId] = (await ask(peer, "command", "import.start", start)) as string[];
+      peer.send({ t: "follow", stream: "shell" });
+      for (;;) {
+        const result = (await ask(peer, "read", "import.result", { importId })) as Frame;
+        if (result.status !== "running") break;
+        while ((await peer.next()).t !== "shell");
+      }
+      peer.send({ t: "unfollow", stream: "shell" });
+    };
+    await bringOver();
     // Pebble's main task and Telegram chat, and Scout's main task.
     peer.send({ t: "follow", stream: "shell" });
     const { tasks, bots: found } = (await until(
@@ -2877,6 +2883,12 @@ describe("a bot's main chat", () => {
     const pebble = found.find((bot) => bot.name === "Pebble")?.id as string;
     const main = tasks.find((task) => task.botId === pebble && task.isMain)?.id as string;
     const other = tasks.find((task) => task.botId === pebble && !task.isMain)?.id as string;
+    peer.send({ t: "unfollow", stream: "shell" });
+    return { made, agent, opened, peer, bringOver, pebble, main, other };
+  }
+
+  it("tells the bot in the main task that it is given the last of the imported part, and read_task reads it", async () => {
+    const { agent, opened, peer, main, other } = await withTools([say("Hi."), say("Hi.")]);
 
     /** Sends a message to the task and gives what its session opened with. */
     const open = async (taskId: string) => {
@@ -2916,6 +2928,76 @@ describe("a bot's main chat", () => {
     const inOther = await open(other);
     expect(inOther.instructions).not.toContain(told);
     expect(inOther.instructions).not.toContain("read_task, task id");
+  });
+
+  /** Pebble's main chat gone on with, then more of it brought over; `send` gives what its turn got. */
+  async function broughtLater(turns: ScriptStep[][]) {
+    const e = await withTools([say("Noted."), ...turns]);
+    const send = async (text: string) => {
+      const count = e.agent.started.length + 1;
+      await ask(e.peer, "command", "message.send", { taskId: e.main, text });
+      e.peer.send({ t: "follow", stream: "task", taskId: e.main });
+      const idle = (frame: Frame) =>
+        frame.t === "task.snapshot" &&
+        (frame.turns as Frame[]).every(({ status }) => status === "finished");
+      let shown = await until(e.peer, (frame) => frame.t === "task.snapshot");
+      while (!idle(shown)) {
+        e.peer.send({ t: "unfollow", stream: "task", taskId: e.main });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        e.peer.send({ t: "follow", stream: "task", taskId: e.main });
+        shown = await until(e.peer, (frame) => frame.t === "task.snapshot");
+      }
+      e.peer.send({ t: "unfollow", stream: "task", taskId: e.main });
+      expect(e.agent.started).toHaveLength(count);
+      const { context = "", history = "" } = e.agent.started.at(-1)!;
+      return { context, history, answer: (shown.messages as Frame[]).at(-1)?.text };
+    };
+    const first = await send("My colour is blue.");
+    expect(first.context).not.toContain("More of an earlier conversation");
+    appendToMain(e.made, "m5", MORE);
+    await e.bringOver();
+    return { ...e, send, note: broughtLaterNote(e.main) };
+  }
+
+  it("#5784: a bot that goes on with its conversation is told once that more came over, and finds it when asked", async () => {
+    const asked: ScriptStep[] = [];
+    const e = await broughtLater([asked, say("Yes.")]);
+    // It reads the task the note names, with the tool it names.
+    const [, tool, id] = /read it with (\w+), task id (\S+)\.\n/.exec(e.note)!;
+    asked.push(
+      { type: "tool", id: "read", tool: tool!, input: { task_id: id } },
+      { type: "say", pieces: ["I read: "], found: true },
+    );
+    const given = await e.send("What did I ask about tomorrow?");
+    expect(given.context.split(e.note)).toHaveLength(2);
+    // The same conversation, handed nothing.
+    expect(e.opened.slice(1).every(({ resumeSessionId }) => resumeSessionId)).toBe(true);
+    expect(given.answer).toContain("And tomorrow?");
+    expect(given.answer).toContain("Nothing yet.");
+    expect((await e.send("And then?")).context).not.toContain("More of an earlier conversation");
+  });
+
+  it("#5784: a new conversation, given what came over later with the rest, isn't told of it as well", async () => {
+    const e = await broughtLater([say("Blue."), say("Yes.")]);
+    await ask(e.peer, "command", "bot.update", { botId: e.pebble, agent: "claude" });
+    const given = await e.send("Which colour is mine?");
+    expect(given.history).toContain("And tomorrow?");
+    for (const { context } of [given, await e.send("And then?")])
+      expect(context).not.toContain("More of an earlier conversation");
+  });
+
+  it("#5784: only what came over after something was said here is told, in a home from before too", async () => {
+    const { made, e, taskId, gives } = await wentOver();
+    const untold = () => e.record.view((state) => state.untoldLines(taskId));
+    await gives("My colour is blue.");
+    fromBefore(e);
+    expect(untold()).toEqual([]);
+    appendToMain(made, "m5", MORE);
+    await importAll(e);
+    fromBefore(e);
+    const last = e.record.snapshot(taskId).messages.at(-1);
+    expect(last?.line).toEqual(FRESH);
+    expect(untold()).toEqual([last?.id]);
   });
 
   /**

@@ -388,6 +388,11 @@ export interface StateView
   linkState(taskId: string): LinkState;
   /** The links the person unlinked in the task's messages that no turn's note has told yet. */
   untoldUnlinks(taskId: string): UntoldUnlink[];
+  /**
+   * The lines under what was brought over into the task after something was said in it here, that
+   * no turn's bot was told of yet, by their messages' ids.
+   */
+  untoldLines(taskId: string): string[];
   turn(id: string): Turn | undefined;
   /** The task's running turn, if it has one. */
   runningTurn(taskId: string): Turn | undefined;

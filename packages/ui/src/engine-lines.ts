@@ -45,7 +45,7 @@ export const freshStartWords = (
   title: `Brought over from ${PRODUCT_NAMES[product]} on ${dayOf(at)}`,
   line: goesOn
     ? `${bot} goes on from here, with its memory and the last messages above.`
-    : `${bot} starts fresh from here, with its memory.`,
+    : `${bot} can read these messages when you ask.`,
 });
 
 /**
