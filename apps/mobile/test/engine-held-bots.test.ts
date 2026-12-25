@@ -9,7 +9,7 @@ import { scrollOffset, splash } from "./row-gestures.ts";
 import { createStore, type ClawtrateState } from "@clawtrate/core";
 import { impactAsync } from "expo-haptics";
 import { createElement } from "react";
-import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { waitForScreen as settle } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bot } from "../../../packages/engine-client/test/engine.ts";
@@ -17,8 +17,9 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import { createArrangements, type Arrangements } from "../src/arrangements.ts";
 import { homeWork } from "../src/lists.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { Dot } from "../src/components/ui.tsx";
 import { Home } from "../src/screens/Home.tsx";
-import { FONTS, S, themeFor } from "../src/theme/index.ts";
+import { FONTS, S, ThemeContext, themeFor } from "../src/theme/index.ts";
 import { NO_BOTS_WORDS } from "../../../packages/ui/src/whose.ts";
 import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
 
@@ -310,6 +311,102 @@ describe("Home on the engine", () => {
       expect(props.onOpenBot).not.toHaveBeenCalled();
     } finally {
       native.window = before;
+    }
+  });
+
+  it("#1435: with two computers, Home's heading for one says what the app does while it tries again by itself, grey, with Reconnect while it is offline", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const pair = async (generation: number) => {
+      const chat = await engineChat([]);
+      const runtime = chat.runtime({
+        generation,
+        machines,
+        arrangements: createArrangements(settings()),
+        redactExcerpt: (text) => text,
+        engineSession: {
+          host: `machine-${generation}.example`,
+          computer: "Garden Mac",
+          named: true,
+          name: "iPhone",
+          forget: vi.fn(),
+        },
+      });
+      return { chat, runtime };
+    };
+    const one = await pair(1);
+    machines.set([one.runtime, (await pair(2)).runtime]);
+    const { c } = themeFor("light");
+    const refused = { code: "UNREACHABLE", message: "Connection refused.", hint: null };
+    for (const [change, words, color, reconnect] of [
+      [
+        { status: "reconnecting", retryAt: Date.now() + 6_000 },
+        "Offline, trying again",
+        c["text-faint"],
+        true,
+      ],
+      [{ status: "connecting", retryAt: null }, "Connecting", c["text-faint"], false],
+      [{ status: "error", retryAt: null, error: refused }, "Offline", c.danger, true],
+      [{ status: "pairing", retryAt: null }, "Pairing pending", c.warn, false],
+      [{ status: "connected", retryAt: null }, "Connected", c["accent-line"], false],
+    ] as const) {
+      const renderer = await drawOver(
+        one.chat,
+        (state) =>
+          createElement(Home, {
+            state: { ...state, connection: { ...state.connection, ...change } },
+            seen: {},
+            now: Date.now(),
+            kept: null,
+            onOpenBot: () => {},
+            onDuplicate: () => {},
+            onProfile: () => {},
+            onNewTask: () => {},
+            onOpenChat: () => {},
+            onSettings: () => {},
+            onSearch: () => {},
+          }),
+        { runtime: one.runtime },
+      );
+      // The test's list leaves its header out: the machine's heading, after the pull's wave, is
+      // drawn on its own.
+      const list = renderer.root.find(
+        (node) => String(node.type) === "ScrollView" && node.props.testID === "home",
+      );
+      const [, machineHeading] = list.props.ListHeaderComponent.props.children;
+      let header!: ReactTestRenderer;
+      await act(async () => {
+        header = create(
+          createElement(
+            RuntimeContext.Provider,
+            { value: one.runtime },
+            createElement(ThemeContext.Provider, { value: themeFor("light") }, machineHeading),
+          ),
+        );
+      });
+      const title = header.root.find(
+        (node) =>
+          String(node.type) === "Text" &&
+          node.props.accessibilityRole === "header" &&
+          textOf(node) === "Garden Mac 1",
+      );
+      let heading = title.parent!;
+      while (String(heading.type) !== "View") heading = heading.parent!;
+      // VoiceOver reads the words as they are shown: the state's text has no label of its own.
+      const [, state] = heading.findAll((node) => String(node.type) === "Text");
+      expect(textOf(state!), change.status).toBe(words);
+      expect(state!.props.accessibilityLabel, change.status).toBeUndefined();
+      const dot = heading.findByType(Dot).children[0] as ReactTestInstance;
+      expect(dot.props.style.backgroundColor, change.status).toBe(color);
+      const buttons = heading.findAll(
+        (node) =>
+          String(node.type) === "Pressable" &&
+          node.props.accessibilityLabel === "Reconnect to Garden Mac 1",
+      );
+      expect(buttons.map(textOf), change.status).toEqual(reconnect ? ["Reconnect"] : []);
+      await act(async () => {
+        header.unmount();
+        renderer.unmount();
+      });
     }
   });
 

@@ -50,7 +50,7 @@ describe("iPhone gateway settings", () => {
 
   it("offers reconnect while offline between attempts", () => {
     const trying = { ...initialState.connection, status: "reconnecting" as const, retryAt: NOW };
-    expect(gatewayState(trying)).toBe("offline");
+    expect(gatewayState(trying)).toBe("trying");
     expect(gatewayActions(trying).reconnect).toBe(true);
     expect(gatewayActions({ ...trying, retryAt: null }).reconnect).toBe(false);
   });

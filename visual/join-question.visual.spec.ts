@@ -4,7 +4,17 @@
 // doing. The host is the fixture's, and the test says what the engine would; every name is made up.
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState, Joining } from "../packages/core/src/index.ts";
-import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  repeatsAlone,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const CHAT = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 const MINUTE = 60_000;
@@ -255,6 +265,19 @@ test.describe("a device to let in", () => {
     await press(page, "Let it in");
     expect(await answers(page)).toMatchObject([{ requestId: "a", yes: true }]);
     await expect(question).toHaveCount(0);
+  });
+
+  test("#5578: a held Enter or Space lets no device in, and a new press does", async ({ page }) => {
+    const { question } = await open(page);
+    await says(page, { requests: [A] });
+    await expect(question).toBeVisible();
+    await shift(page, MINUTE);
+    await question.getByRole("button", { name: "Let it in" }).focus();
+    for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
+    await settle(page);
+    expect(await answers(page)).toEqual([]);
+    await page.keyboard.press("Enter");
+    await expect.poll(() => answers(page)).toMatchObject([{ requestId: "a", yes: true }]);
   });
 
   test("#4124: one question at a time: a second device, and one within ten minutes of a no, has only its row", async ({

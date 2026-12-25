@@ -8,6 +8,7 @@ import {
   CARD_TEXT_MAX_CHARS,
   cleanText,
   COPILOT,
+  FOLDER_PARTS,
   ownCommandIn,
   ruledOut,
   sameAllowed,
@@ -196,8 +197,14 @@ function noticeLine(payload: Payload): NoticeLine | undefined {
   if (payload.folderToolsOff === true) return { kind: "folder-tools-off" };
   if (payload.folderAsksEach === true) return { kind: "folder-asks-each" };
   if (typeof payload.folderSettingsOff === "object" && payload.folderSettingsOff !== null) {
-    const { helpers } = payload.folderSettingsOff as { helpers?: unknown };
-    return { kind: "folder-settings-off", helpers: helpers === true };
+    const { helpers, missing } = payload.folderSettingsOff as Payload;
+    return {
+      kind: "folder-settings-off",
+      helpers: helpers === true,
+      ...(Array.isArray(missing) && {
+        missing: FOLDER_PARTS.filter((part) => missing.includes(part)),
+      }),
+    };
   }
   // Only the two programs that say their servers' state: another server has the engine's name.
   if (toolsShadowed === "claude" || toolsShadowed === "codex") {
@@ -243,7 +250,7 @@ export function noticeLineText(line: NoticeLine, bot: string): string {
     case "folder-asks-each":
       return folderAsksEachText(bot);
     case "folder-settings-off":
-      return folderSettingsOffText(bot, line.helpers);
+      return folderSettingsOffText(bot, line);
     case "blocked":
       return blockedText(line.what, line.rule);
   }
@@ -2199,6 +2206,7 @@ const RUNNER: Record<string, Decider> = {
     // title it gave, cut to the limit.
     const { engineTool, engineTitle, engineExisted, engineRefused, refusedFiles, filesRead } =
       command.payload;
+    const onlyReads = command.payload.onlyReads === true;
     const engine =
       typeof engineTool === "string" && ENGINE_TOOL_NAME.test(engineTool)
         ? {
@@ -2252,6 +2260,7 @@ const RUNNER: Record<string, Decider> = {
       ...asked,
       ...engine,
       ...(filesRead === undefined ? {} : { filesRead }),
+      ...(onlyReads && { onlyReads }),
     };
     const item: NewEvent = { kind: "item.changed", taskId: turn.taskId, payload };
     // The rest of a completed item's changes go to its task's list in events of the same size.

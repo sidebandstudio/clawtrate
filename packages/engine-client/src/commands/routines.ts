@@ -620,6 +620,15 @@ export const ROUTINE_COMMANDS = {
     const old = await client.read("checkin.runs.old", { checkInId: command.id });
     return (old as { taskIds: string[] }).taskIds;
   },
+  async readUnreadRoutines(_command, { client }) {
+    const unread = (await client.read("checkins.unread", {})) as {
+      routines: { checkInId: string; changeId?: string; runs: number }[];
+    };
+    return unread.routines.map(({ checkInId, changeId, runs }) => ({
+      ...{ id: checkInId, runs },
+      ...(changeId === undefined ? {} : { change: changeId }),
+    }));
+  },
   async readRoutineHistory(command, { client }) {
     const byStart = historyCursors.get(client) ?? new Map<string, Cursor>();
     historyCursors.set(client, byStart);
@@ -885,6 +894,16 @@ export const ROUTINE_COMMANDS = {
     // The engine that keeps deleted routines marks each change, for an Undo of it.
     if (back.status !== "saved" || client.state.connection.routineRestore !== true) return back;
     return { ...back, change: made[0] ?? null };
+  },
+  async keepRoutine(command, { client }) {
+    const held = notSent(client, command.stamp, "canManage", command.listedOn);
+    if (held !== null) return held;
+    try {
+      await client.command("checkin.keep", { checkInId: command.id });
+      return { status: "kept" };
+    } catch (error) {
+      return failed(error);
+    }
   },
   async runRoutineNow(command, { client }) {
     const held = notSent(client, command.stamp, "canOperate", command.listedOn);

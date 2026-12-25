@@ -612,6 +612,12 @@ export interface WorkItemEvent {
    * the item is completed, it read them. A program need not report every read.
    */
   readonly reads?: readonly string[];
+  /**
+   * On a command that ended well: its program says all it did was read, list or search. It decides
+   * only whether a routine's unread runs are mentioned (`checkins/unread.ts` in the engine), never
+   * what a bot may do: a program reads it out of the command's words, which proves nothing.
+   */
+  readonly onlyReads?: true;
   /** On a completed call of the engine's tool that started a task: that task's id. */
   readonly startedTaskId?: string;
   /**
@@ -849,12 +855,17 @@ export interface UsageEvent {
   readonly covers?: "whole" | "part";
 }
 
+/** What a bot can do without of its folder, in the order it is said. */
+export const FOLDER_PARTS = ["helpers", "commands", "tools", "plugins"] as const;
+export type FolderPart = (typeof FOLDER_PARTS)[number];
+
 /**
  * What the agent's program said of itself and not of a turn, in its own words: a warning, that a
  * tool server of the session did not start, that the tool servers the bot's folder brings stay off
  * because the bot asks first (`folder_tools_off`), that it asks about each thing for its folder's
- * own settings (`folder_asks_each`) or works without them (`folder_settings_off`: `helpers`, and
- * without helpers or commands in it; `mark` is another once something else is missing), or, for a session given the engine's `toolServer`,
+ * own settings (`folder_asks_each`) or works without them (`folder_settings_off`: `missing`, the
+ * other parts of it the bot does without; `mark` is another once those are; `helpers` is for an
+ * engine from before `missing`), or, for a session given the engine's `toolServer`,
  * that the server it has under that server's name is up (`engine_tools_ready`). Whether that
  * server is the engine's is the engine's to know: it heard from the session, or it did not. One
  * said before anyone listened is given to the first listener, at most `UNHEARD_NOTICES` of them.
@@ -866,7 +877,12 @@ export interface NoticeEvent {
     | { readonly kind: "tool_server_failed"; readonly name: string }
     | { readonly kind: "folder_tools_off" }
     | { readonly kind: "folder_asks_each" }
-    | { readonly kind: "folder_settings_off"; readonly helpers: boolean; readonly mark: string }
+    | {
+        readonly kind: "folder_settings_off";
+        readonly helpers: boolean;
+        readonly mark: string;
+        readonly missing?: readonly FolderPart[];
+      }
     | { readonly kind: "engine_tools_ready" };
 }
 

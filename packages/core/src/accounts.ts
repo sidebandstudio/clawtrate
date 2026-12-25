@@ -126,6 +126,8 @@ export type GatewayAccount = {
    * a bot on it chooses from (`withModelsOf`), the agent's default first.
    */
   models?: CatalogModel[];
+  /** On the engine, none of the models a bot on it can run on may be used with a Google account. */
+  noGoogle?: true;
 };
 
 /**
@@ -250,6 +252,8 @@ export type CatalogModel = {
   today?: string;
   /** On the engine, a line to read before choosing it, shown under its name. */
   note?: string;
+  /** On the engine, a bot on it can't use a Google account: not for one held to that (`Bot.google`). */
+  noGoogle?: true;
 };
 
 /**
