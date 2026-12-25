@@ -405,11 +405,13 @@ export type AgentLook =
    * `signedIn` is left out when nothing the program gave says whether it is signed in.
    * `onlyFree`, only then: it has no sign-in, and every model it can run is one of its own free ones.
    * `needs` is what a newer version of the program is needed for: any bot (`runs`), or one that
-   * asks before changes (`asks`).
+   * asks before changes (`asks`). `untried` is the first number of a version too new to have been
+   * tried here: no bot runs on it, and nothing else of the program was looked at.
    */
   | {
       readonly found: true;
       readonly needs?: "runs" | "asks";
+      readonly untried?: number;
       readonly signedIn?: boolean;
       readonly signedOutBecause?: "unreachable";
       readonly onlyFree?: true;
@@ -793,8 +795,13 @@ export type TurnFailure =
    * `acted`, beside it: the program did something in the turn that none of the turn's events show.
    * `rulesNotHeld`: the program can't be held to a rule of the bot's, or couldn't be asked, and
    * `message` is the line for the person (`RulesNotHeldError`). A mark for the same reason.
+   * `rulesNotTaken`: the program doesn't say it runs by the rules of the bot's permission mode, so
+   * nothing was sent. The next turn starts it anew. `rulesLeft`: it left them in the turn.
    * `notKept`: the program didn't say it started with no tool but those an `ownFolderOnly` session has.
    * `notLimited`: it didn't say it started with nothing to act with, as an `answersOnly` one has to.
+   * `folderChanged`: the program can't go on as its folder is now, and starts anew with the next turn.
+   * Who began the turn decides the line for the person (`folderChangedLine`). `message` is a person's,
+   * for an engine from before the mark.
    */
   | {
       readonly kind: "other";
@@ -803,8 +810,11 @@ export type TurnFailure =
       readonly tooLong?: true;
       readonly acted?: true;
       readonly rulesNotHeld?: true;
+      readonly rulesNotTaken?: true;
+      readonly rulesLeft?: true;
       readonly notKept?: true;
       readonly notLimited?: true;
+      readonly folderChanged?: true;
     }
   /**
    * The program said this attempt needs a sign-in for the model it was made on, `choice`, the
@@ -872,14 +882,18 @@ export interface UsageEvent {
 export const FOLDER_PARTS = ["helpers", "commands", "tools", "plugins"] as const;
 export type FolderPart = (typeof FOLDER_PARTS)[number];
 
+/** What a bot can do without on its program while it asks first, wherever it works. */
+export const ASK_PARTS = ["helpers"] as const;
+export type AskPart = (typeof ASK_PARTS)[number];
+
 /**
  * What the agent's program said of itself and not of a turn, in its own words: a warning, that a
  * tool server of the session did not start, that the tool servers the bot's folder brings stay off
  * because the bot asks first (`folder_tools_off`), that it asks about each thing for its folder's
  * own settings (`folder_asks_each`) or works without them (`folder_settings_off`: `missing`, the
  * other parts of it the bot does without, and `skills`, whether some or all of its skills are left
- * out; `mark` is another once those are; `helpers` is for an engine from before `missing`), or, for
- * a session given the engine's `toolServer`,
+ * out; `mark` is another once those are; `helpers` is for an engine from before `missing`), what it does
+ * without in any folder while it asks first (`asks_without`), or, for a session given the engine's `toolServer`,
  * that the server it has under that server's name is up (`engine_tools_ready`). Whether that
  * server is the engine's is the engine's to know: it heard from the session, or it did not. One
  * said before anyone listened is given to the first listener, at most `UNHEARD_NOTICES` of them.
@@ -898,6 +912,7 @@ export interface NoticeEvent {
         readonly missing?: readonly FolderPart[];
         readonly skills?: "some" | "all";
       }
+    | { readonly kind: "asks_without"; readonly parts: readonly AskPart[] }
     | { readonly kind: "engine_tools_ready" };
 }
 

@@ -30,6 +30,7 @@ export const SWITCHES = {
   "visual-linux": "visual",
   "engine-package": "engine",
   windows: "windows",
+  "windows-probe": "windows",
   "windows-package": "windows-package",
   keychain: "keychain",
 } as const;
@@ -437,6 +438,8 @@ const NO_BROWSER_PATHS = [
 
 /** The made-up files and designs the screenshot tests and their fixture draw, and a helper of theirs. */
 export const VISUAL_SHARED_PATHS = [
+  "apps/desktop/src/host/return-logo.ts",
+  "apps/desktop/src/host/return-page.ts",
   "e2e/pick-from.ts",
   "packages/core/test/big-picture-fixture.ts",
   "packages/core/test/guides-published.ts",

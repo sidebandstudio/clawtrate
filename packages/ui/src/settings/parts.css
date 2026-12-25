@@ -493,7 +493,58 @@ svg.icon:where(.b-settings *, .b-nav *):not(:where(.ap-page *, .ap-modes *)):whe
   }
 }
 
-/* Its title and its × are Review team's (bot-teams.css), as Describe a team's are. */
+/* Every sheet Settings opens has its title at the left, over its own words, and a plain ×. Those
+   with a head of their own kind get it here; the others' is Review team's (bot-teams.css). */
+.b-dialog[data-from="settings"] {
+  --edge: var(--space-6);
+}
+
+.b-dialog[data-from="settings"] :is(.other-sheet-head, .voice-sheet-head) {
+  display: flex;
+  gap: 10px;
+  min-height: 64px;
+  margin: calc(-1 * var(--space-6)) -8px 8px 0;
+  padding-top: 3px;
+}
+
+.b-dialog[data-from="settings"] :is(.other-sheet-head, .voice-sheet-head, .ap-dialog-head) h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 19px;
+  font-weight: var(--weight-strong);
+  line-height: 1.22;
+  letter-spacing: -0.35px;
+  text-align: left;
+}
+
+.b-dialog[data-from="settings"]
+  :is(.b-head, .other-sheet-head, .voice-sheet-head)
+  > .icon-button:not(:disabled) {
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+}
+
+.b-dialog[data-from="settings"]
+  :is(.b-head, .other-sheet-head, .voice-sheet-head)
+  > .icon-button:not(:disabled):hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+@media (max-width: 687px) {
+  .b-dialog[data-from="settings"] .b-head {
+    padding-left: var(--edge);
+  }
+
+  .b-dialog[data-from="settings"] :is(.other-sheet-head, .voice-sheet-head) {
+    min-height: 60px;
+    margin: calc(-1 * var(--space-6)) -12px 12px 0;
+    padding-top: 5px;
+  }
+}
+
 :is(.sp-info-sheet, .sp-describe-sheet) {
   --edge: 22px;
 }

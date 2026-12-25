@@ -23,7 +23,12 @@ import {
   type ComponentProps,
   type ReactElement,
 } from "react";
-import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import {
+  act,
+  type ReactTestInstance,
+  type ReactTestRenderer,
+  type ReactTestRendererJSON,
+} from "react-test-renderer";
 import { mount, stubAnimationFrames } from "./fixtures/render.ts";
 import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -37,7 +42,7 @@ import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { TaskTitleRow } from "../src/components/PriorityRow.tsx";
-import { Txt } from "../src/components/ui.tsx";
+import { Name, Txt } from "../src/components/ui.tsx";
 import { createDrafts, draftKey } from "../src/drafts.ts";
 import type { Picked, Pickers } from "../src/host/pickers.ts";
 import { REDACTED } from "../src/host/secrets.ts";
@@ -61,6 +66,7 @@ const native = vi.hoisted(() => ({
   /** Times a sheet was put away. */
   dismissed: 0,
   keyboard: 0,
+  fontScale: 1,
   copied: [] as string[],
   announced: [] as string[],
 }));
@@ -86,7 +92,7 @@ vi.mock("react-native", async () => {
       metrics: () => (native.keyboard ? { height: native.keyboard } : undefined),
     },
     Linking: { openURL: async () => {} },
-    useWindowDimensions: () => ({ width: 720, height: 844, fontScale: 1, scale: 3 }),
+    useWindowDimensions: () => ({ width: 720, height: 844, fontScale: native.fontScale, scale: 3 }),
     ActionSheetIOS: {
       showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
         native.sheets.push({ options, choose }),
@@ -200,6 +206,7 @@ beforeEach(() => {
   native.dismissed = 0;
   native.copied = [];
   native.announced = [];
+  native.fontScale = 1;
   stubAnimationFrames();
 });
 
@@ -475,6 +482,25 @@ it("F-667: a task row gives its timestamp room and truncates the title at the en
   expect(text("name").props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
   expect(text("time").props.style.flat(Infinity)).toContainEqual({ flexShrink: 0 });
   expect(text("time").children).toEqual(["2:13 PM"]);
+});
+
+it("#5635: at the largest text size a task row keeps its whole title and puts the time under it", async () => {
+  native.fontScale = 3.1;
+  const renderer = await mount(
+    createElement(TaskTitleRow, {
+      name: createElement(Name, { testID: "name", children: "Old check 5" }),
+      time: createElement(Txt, { testID: "time" }, "8:57 AM"),
+      gap: 8,
+    }),
+  );
+  const row = renderer.toJSON() as ReactTestRendererJSON;
+  // One column, the title's lines and then the time: nothing beside the title.
+  expect(row.children).toHaveLength(1);
+  const [column] = row.children as ReactTestRendererJSON[];
+  const [title, time] = column!.children as ReactTestRendererJSON[];
+  // Wrapped word by word, as a name is when no line count cuts it.
+  expect(title).toMatchObject({ type: "View", props: { testID: "name" } });
+  expect(time).toMatchObject({ type: "Text", props: { testID: "time" }, children: ["8:57 AM"] });
 });
 
 const one = (drawn: Drawn, id: string) => {

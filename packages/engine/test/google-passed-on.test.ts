@@ -17,6 +17,7 @@ import {
   Live,
   TOOLS_RULES,
 } from "../src/index.ts";
+import { ONE_SUGGESTED } from "../src/bots/make.ts";
 import { MOVE_CHANGED, MOVE_NOT_TAKEN } from "../src/move.ts";
 import { viewEvent } from "../src/older-view.ts";
 import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
@@ -45,8 +46,8 @@ const NOT_PROFILE =
   "This chat has read a Google account, so nothing from it goes into what every bot is told about the person.";
 const NOT_JOB =
   "This chat has read a Google account, so nothing from it goes into what other bots are told about you.";
-const NOT_IN_NEW_BOT =
-  "This chat has read a Google account, so nothing from it goes into a new bot. The person can make one with New bot.";
+const SUGGESTED =
+  "The person sees a card with this name and job. They make the bot there, or change it first. Nothing is made yet. Don't say it's ready. The iPhone app shows only the name, so say in a few words what the bot is for.";
 const NOT_IN_TEAM =
   "This chat has read a Google account, so nothing from it goes into a bot team. Propose the team in a new chat.";
 const NOT_T3 =
@@ -712,18 +713,52 @@ describe("a bot team", () => {
 });
 
 describe("a bot made from a chat", () => {
-  it("#5570: that read an account gets no job from there, as every other bot is told it", async () => {
+  it("#5686: that read an account is only suggested to the person, and no other bot is told of it", async () => {
     const s = await bots();
     const taskId = await s.readChat(s.main("maple"));
     s.plays("maple", [use("make_bot", { name: "Fern", job: SECRET })]);
     await s.says(taskId, "Make Fern");
-    expect(s.told(taskId)).toBe(NOT_IN_NEW_BOT);
+    expect(s.told(taskId)).toBe(SUGGESTED);
+    const line = s.messages(taskId).find((each) => each.line?.kind === "bot-proposed")?.line;
+    expect(line).toMatchObject({ name: "Fern", job: SECRET, receipt: null });
     expect(s.record.shell().bots.map(({ name }) => name)).not.toContain("Fern");
     const chat = s.chat("otto");
     s.plays("otto", [use("list_bot_teams")]);
     await s.says(chat, "Who is there?");
     expect(s.told(chat)).toContain("Maple");
+    expect(s.told(chat)).not.toContain("Fern");
     s.nothingToOtto();
+  });
+
+  it("#5686: asked to suggest a second bot in one run, it is told the first one's card is there, not that it failed", async () => {
+    const s = await bots();
+    const taskId = await s.readChat(s.main("maple"));
+    const make = (id: string, name: string): ScriptStep => ({
+      ...{ type: "tool", id, tool: "make_bot", input: { name, job: SECRET }, tell: true },
+    });
+    s.plays("maple", [make("one", "Fern"), make("two", "Willow")]);
+    await s.says(taskId, "Make two");
+    expect(s.told(taskId)).toBe(ONE_SUGGESTED);
+    const calls = s.record.snapshot(taskId).items.map(({ id, status }) => [id, status]);
+    expect(calls).toEqual([
+      ["one", "completed"],
+      ["two", "completed"],
+    ]);
+    const cards = s.messages(taskId).filter((each) => each.line?.kind === "bot-proposed");
+    expect(cards.map(({ line }) => line)).toMatchObject([{ name: "Fern" }]);
+  });
+
+  it("#5686: that read an account puts up no card to allow it, whatever its bot asks about, as it makes nothing", async () => {
+    const s = await bots();
+    const taskId = await s.readChat(s.main("maple"));
+    s.ok("bot.update", {
+      ...{ botId: "maple", permissions: "ask", askFirst: ["mcp__clawtrate__make_bot"] },
+    });
+    await s.drained();
+    s.plays("maple", [use("make_bot", { name: "Fern", job: SECRET })]);
+    await s.says(taskId, "Make Fern");
+    expect(s.told(taskId)).toBe(SUGGESTED);
+    expect(s.record.snapshot(taskId).requests).toEqual([]);
   });
 
   it("#5570: as a copy there needs a model that may, and counts as having read it", async () => {

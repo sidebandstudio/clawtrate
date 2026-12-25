@@ -42,6 +42,28 @@ const waits = (attempt, ms, action) => ({
   next: Date.now() + ms,
 });
 
+/** The one agent it has, as the settings it was started with make it, with its rules. */
+const { agent: agents = {} } = JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? "{}");
+const own = Object.keys(agents).findLast((name) => agents[name].mode === "primary") ?? "build";
+const rulesOf = (rules) =>
+  Object.entries(rules).flatMap(([permission, rule]) =>
+    Object.entries(typeof rule === "string" ? { "*": rule } : rule).map(([pattern, action]) => ({
+      permission,
+      pattern,
+      action,
+    })),
+  );
+/** What the person it belongs to set themselves. */
+const permission = JSON.parse(env.FAKE_PERMISSION ?? "{}");
+/** As its settings are answered: the names OpenCode knows first, whatever the order they have. */
+const knownFirst = (all) => {
+  const known = ["read", "edit", "bash", "webfetch"].filter((name) => name in all);
+  return { ...Object.fromEntries(known.map((name) => [name, all[name]])), ...all };
+};
+const rules = [...rulesOf(permission), ...rulesOf(agents[own]?.permission ?? {})];
+if (env.FAKE_RULE_AFTER)
+  rules.push({ permission: env.FAKE_RULE_AFTER, pattern: "*", action: "allow" });
+
 if (given("port") !== undefined) {
   const right = Buffer.from(
     `${env.OPENCODE_SERVER_USERNAME}:${env.OPENCODE_SERVER_PASSWORD}`,
@@ -50,10 +72,17 @@ if (given("port") !== undefined) {
     if (request.headers.authorization !== `Basic ${right}` || env.FAKE_LOCKED)
       return response.writeHead(401).end();
     const url = new URL(request.url, "http://127.0.0.1");
-    if (url.pathname !== "/session/status" || url.searchParams.get("directory") !== folder)
+    const says = {
+      "/session/status": status,
+      "/agent": [{ name: own, permission: rules }],
+      "/config": { permission: knownFirst(permission), agent: agents },
+      [`/session/${SESSION}`]: { id: SESSION, directory: folder },
+    };
+    const said = says[url.pathname];
+    if (said === undefined || url.searchParams.get("directory") !== folder)
       return response.writeHead(404).end();
     response.writeHead(200, { "content-type": "application/json" });
-    response.end(JSON.stringify(status));
+    response.end(JSON.stringify(said));
   }).listen(Number(given("port")), given("hostname"));
 }
 
@@ -75,7 +104,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const bound = JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? "{}").model ?? "unbound";
     const model = { id: "model", category: "model", type: "select", currentValue: bound };
     model.options = [{ value: bound, name: bound }];
-    send({ id, result: { sessionId: SESSION, configOptions: [model] } });
+    const mode = { id: "mode", category: "mode", type: "select", currentValue: own };
+    mode.options = [{ value: own, name: own }];
+    send({ id, result: { sessionId: SESSION, configOptions: [model, mode] } });
   } else if (method === "session/cancel") {
     if (env.FAKE_DEAF) return;
     status = {};

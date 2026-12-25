@@ -34,12 +34,15 @@ import {
   programNeedsLine,
   RulesNotHeldError,
   ScriptedAgent,
+  untriedLine,
+  UntriedVersionError,
   type AgentAdapter,
   type AgentEvent,
   type OpenSessionInput,
   type RequestAction,
   type ScriptStep,
   type StartProgram,
+  type TurnFailure,
 } from "@clawtrate/agents";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -2494,6 +2497,40 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     },
   );
 
+  it("#5467: a program there that wasn't tried yet is told home, and the chat says which and for what bot", async () => {
+    const untried = { major: 1, asks: true };
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: async () => {
+        throw new UntriedVersionError(untriedLine("Codex", untried, "this bot"), untried);
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    const line =
+      "Ask before changes doesn't work with Codex 1 yet. Turn it off for Pip, or let Pip run on something else.";
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([{ status: "failed", failureMessage: line }]),
+    );
+  });
+
+  it("#5467: a computer says which version wasn't tried beside a reason of its own", async () => {
+    const untried = { major: 2, asks: false };
+    const reason = untriedLine("OpenCode", untried, "this bot");
+    const opencode: AgentAdapter = {
+      kind: "opencode",
+      capabilities: () => scripted().capabilities(),
+      openSession: async () => {
+        throw new UntriedVersionError(reason, untried);
+      },
+    };
+    const at = await machineAndFakeHome(scripted(), { opencode });
+    expect(await at.open("s1", ACP_THERE)()).toMatchObject({
+      ...{ ok: false, reason, programUntried: untried },
+    });
+  });
+
   it("#5467: a computer says what its program needs beside a reason of its own", async () => {
     const line = programNeedsLine("OpenCode", "asks");
     const opencode: AgentAdapter = {
@@ -3408,6 +3445,119 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
     };
   };
 
+  const folderChanged = (marked: boolean): ScriptStep[] => {
+    const message = "This bot's folder changed. Send your message once more.";
+    const failure = {
+      kind: "other",
+      message,
+      ...(marked && { folderChanged: true as const }),
+    } as const;
+    return [{ type: "end", outcome: "failed", failure }];
+  };
+
+  it.each<[string, ScriptStep[], string, string]>([
+    [
+      "the folder changed",
+      folderChanged(true),
+      "This bot's folder changed. Send your message once more.",
+      "This bot's folder changed.",
+    ],
+    [
+      "the model was refused",
+      [{ type: "end", outcome: "failed", failure: { kind: "model_refused" } }],
+      "The agent would not run this model or effort. Pick another one and send again.",
+      "The agent would not run this model or effort. Pick another one.",
+    ],
+  ])(
+    "#5675: only a person is asked for their message again when %s on another computer",
+    async (_, steps, whole, short) => {
+      const at = await machineAndHome(scripted(steps, steps));
+      await at.send("Plan the day.");
+      await settle(async () =>
+        expect(await at.turns()).toMatchObject([{ status: "failed", failureMessage: whole }]),
+      );
+      const routine = await routineOn(at, EVERY_HOUR);
+      await routine.now();
+      await settle(async () =>
+        expect(await routine.runs()).toMatchObject([{ turn: { state: "failed" } }]),
+      );
+      const { taskId } = (await routine.runs())[0] as { taskId: string };
+      expect((await snapshot(at.me, taskId)).turns).toMatchObject([
+        { status: "failed", failureMessage: short },
+      ]);
+    },
+  );
+
+  it("#5675: another bot's message on another computer says only that the folder changed", async () => {
+    const ada = new ScriptedAgent({ turns: [folderChanged(true)] });
+    const { call, me, botId } = await reading(false, ada);
+    await command(me, "bot.update", { botId, permissions: "full" });
+    const sent = await call("message_bot", { bot: "Ada", message: "Details?", wait: true });
+    expect(sent.text).not.toContain("once more");
+    expect((await snapshot(me, sent.started!)).turns).toMatchObject([
+      { status: "failed", failureMessage: "This bot's folder changed." },
+    ]);
+  });
+
+  it("#5675: the words of an engine from before the mark on another computer stay as they came", async () => {
+    const at = await machineAndHome(scripted(folderChanged(false)));
+    const routine = await routineOn(at, EVERY_HOUR);
+    await routine.now();
+    await settle(async () =>
+      expect(await routine.runs()).toMatchObject([{ turn: { state: "failed" } }]),
+    );
+    const { taskId } = (await routine.runs())[0] as { taskId: string };
+    expect((await snapshot(at.me, taskId)).turns).toMatchObject([
+      { failureMessage: "This bot's folder changed. Send your message once more." },
+    ]);
+  });
+
+  it.each<[string, Partial<TurnFailure>, string, string]>([
+    [
+      "didn't take the rules of asking first",
+      { rulesNotTaken: true },
+      "didn't take the rules for Ask before changes, so nothing was sent.",
+      " Try again, or let Pip run on something else.",
+    ],
+    [
+      "stopped following the rules of asking first",
+      { rulesLeft: true },
+      "stopped following the rules for Ask before changes, so this run ended.",
+      " Send your message again, or let Pip run on something else.",
+    ],
+  ])(
+    "#5080: a program there that %s is told home, and the chat says what to do, a routine's run only what was",
+    async (_, mark, what, next) => {
+      const failure = { kind: "other", ...mark, message: "Try again." } as TurnFailure;
+      const fails: ScriptStep[] = [{ type: "end", outcome: "failed", failure }];
+      const at = await machineAndHome(scripted(fails, fails));
+      await at.send("Hello.");
+      await settle(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
+      const [turn] = (await at.turns()) as Frame[];
+      const name = String(turn!.failureMessage).split(" ")[0]!;
+      expect(turn!.failureMessage).toBe(`${name} ${what}${next}`);
+      const routine = await routineOn(at, EVERY_HOUR);
+      expect(await routine.now()).toMatchObject({ ok: true });
+      await settle(async () =>
+        expect(await routine.runs()).toMatchObject([
+          { turn: { state: "failed", failureMessage: `${name} ${what}` } },
+        ]),
+      );
+    },
+  );
+
+  it("#5080: another bot's message there says only that nothing was sent", async () => {
+    const failure = { kind: "other", rulesNotTaken: true, message: "Try again." } as const;
+    const ada = new ScriptedAgent({ turns: [[{ type: "end", outcome: "failed", failure }]] });
+    const { call, me, botId } = await reading(false, ada);
+    await command(me, "bot.update", { botId, permissions: "full" });
+    const sent = await call("message_bot", { bot: "Ada", message: "Details?", wait: true });
+    const [turn] = (await snapshot(me, sent.started!)).turns as Frame[];
+    expect(turn!.failureMessage).toMatch(
+      /^\S+ didn't take the rules for Ask before changes, so nothing was sent\.$/u,
+    );
+  });
+
   it("#2532: a routine's run that waits for its bot's machine names it until it begins there", async () => {
     const at = await machineAndHome(scripted([{ type: "say", pieces: ["Planned."] }]));
     const routine = await routineOn(at, EVERY_HOUR);
@@ -3916,7 +4066,7 @@ describe("the home's remote adapter", () => {
     );
   });
 
-  it("#5080: takes what a machine says of a bot's folder only as far as it is known", async () => {
+  it("#5080: takes what a machine says a bot works without only as far as it is known", async () => {
     const { sent, link, adapter } = linked();
     const opening = adapter.openSession(input);
     const open = sent[0]!;
@@ -3928,6 +4078,7 @@ describe("the home's remote adapter", () => {
       { kind: "folder_settings_off", helpers: true, mark: "a1" },
       { kind: "folder_settings_off", helpers: false, mark: "a", missing: ["commands", "tools"] },
       { kind: "folder_settings_off", helpers: false, mark: "s", missing: [], skills: "some" },
+      { kind: "asks_without", parts: ["helpers"] },
     ];
     for (const notice of [
       ...known,
@@ -3937,6 +4088,10 @@ describe("the home's remote adapter", () => {
       { kind: "folder_settings_off", helpers: true, mark: "a1", missing: ["tools", "a word"] },
       { kind: "folder_settings_off", helpers: true, mark: "a1", missing: Array(5).fill("tools") },
       { kind: "folder_settings_off", helpers: true, mark: "a1", missing: [], skills: "a word" },
+      ...["helpers", [], ["a word"], ["helpers", "helpers"], undefined].map((parts) => ({
+        kind: "asks_without",
+        parts,
+      })),
     ])
       link.receive({ kind: "event", sid: open.sid, event: { type: "notice", notice } });
     expect(seen.flatMap((each) => (each.type === "notice" ? [each.notice] : []))).toEqual(known);

@@ -195,6 +195,8 @@ export type RunningLine = {
   warn?: true;
   /** It waits for someone else, whom `text` names (`statusLineName`). */
   waitsForAnother?: true;
+  /** How long the run has sent nothing, once that is long enough to say (F-642). */
+  nothingNew?: string;
   state: AvatarState;
   badge: "waiting" | "blocked" | null;
   shimmer: boolean;
@@ -205,6 +207,7 @@ export type RunningLine = {
  * How the connection stands, for what a run is said to be doing. `current`: what the task shows
  * is this connection's (`liveFlags`), false after a reconnect until it has loaded again; true when
  * not given. `quick`: the calls that have just ended and still say they run (`useQuickSteps`).
+ * `nothingNewFor`: whole minutes the run has sent nothing (`useNothingNew`).
  */
 export type Link = {
   connected: boolean;
@@ -212,6 +215,7 @@ export type Link = {
   current?: boolean;
   canApprove?: boolean;
   quick?: ReadonlySet<string>;
+  nothingNewFor?: number | null;
 };
 
 /** Whether this phone answers what the run waits on: a question, or an approval where it may approve. */
@@ -321,6 +325,8 @@ export function runningWords(
       interactive: answersHere(transcript, run, link.canApprove),
       ...(scrub ? { readCall: (call: ActionCall) => redactCall(call, scrub) } : {}),
       ...(link.quick ? { quick: link.quick } : {}),
+      nothingNewFor: link.nothingNewFor ?? null,
+      personAtMac: task.personAtMac,
     });
     const phrase = link.closed
       ? view.phrase.replace(/^Reconnecting\./, "Disconnected.")
@@ -331,6 +337,7 @@ export function runningWords(
       tone,
       ...(view.tone === "warn" ? { warn: true as const } : {}),
       ...(view.waitsForAnother ? { waitsForAnother: true as const } : {}),
+      ...(view.nothingNew ? { nothingNew: view.nothingNew } : {}),
       state: view.state,
       badge: view.badge,
       // The desktop's light crosses the phrase while the bot thinks or works.

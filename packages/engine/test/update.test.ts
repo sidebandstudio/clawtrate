@@ -31,6 +31,7 @@ import { NoEngineError, type ControlAnswer } from "../src/control.ts";
 import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import {
+  ATTEMPT_FILE,
   backFromNewer,
   clearAttempt,
   HOME_LOCK,
@@ -38,6 +39,7 @@ import {
   NewerVersionError,
   openedFor,
   openForStart,
+  readAttempt,
   readBack,
   readSwitch,
   retireAtCommit,
@@ -78,7 +80,7 @@ import {
   SWITCH_FILE,
   WRITTEN_FILE,
 } from "../src/record-copy.ts";
-import { BEFORE_LAST_MIGRATION, createTask, sendMessage, taskIdOf } from "./helpers.ts";
+import { BEFORE_LAST_MIGRATION, createTask, othersKept, sendMessage, taskIdOf } from "./helpers.ts";
 
 const FEED = "https://feed.example/engine/feed.json";
 /** The feed and its signature in one file, asked for first; a server without it answers 404. */
@@ -584,6 +586,15 @@ function engineOn(s: Stand, version: string): string | undefined {
   }
   s.held = db;
   return version;
+}
+
+/** Stops the engine running now, and lets go of its record and home. */
+function stopEngine(s: Stand): void {
+  s.held?.close();
+  s.held = undefined;
+  s.lock?.release();
+  s.lock = undefined;
+  s.engine = undefined;
 }
 
 /** What an engine of this build does at the end of its closed stretch. */
@@ -2734,6 +2745,8 @@ describe("the copy's date", () => {
     const copies = () => homeFiles(s).filter((each) => each.startsWith("record.before-"));
     expect(copies()).toHaveLength(1);
     serve(s, tarOf(packageItems("2.0.0")), { version: "2.0.0" });
+    // The engine stopped: one that runs holds the home, and removes the copy itself.
+    stopEngine(s);
     s.now = MADE + KEPT_MS - 1;
     expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
     expect(copies()).toHaveLength(1);
@@ -2742,6 +2755,107 @@ describe("the copy's date", () => {
     expect(copies()).toEqual([]);
     expect(homeFiles(s)).toEqual(["record.sqlite"]);
   });
+
+  it("#5659: never makes an update run remove the copy a start not finished still needs", async () => {
+    const { s } = await migrating();
+    // 2.0.0 put in use with no switch, as an install does, copies and migrates the record, and
+    // ends before it opens.
+    s.now = MADE;
+    cpSync(join(s.root, "1.0.0"), join(s.root, "2.0.0"), { recursive: true });
+    swapLink(s.root, "current", "2.0.0");
+    s.up = () => false;
+    s.engine = engineOn(s, "2.0.0");
+    const { copy, copyLink } = readAttempt(s.home)!;
+    const others = othersKept(s.home, MADE + KEPT_MS);
+    serve(s, tarOf(packageItems("2.0.0")), { version: "2.0.0" });
+    const there = (names: string[]) => names.filter((name) => existsSync(join(s.home, name)));
+    s.now = MADE + 60 * KEPT_MS;
+    expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
+    expect(there([copy, copyLink!])).toEqual([copy, copyLink]);
+    expect(there(others)).toEqual([]);
+    // It opens at last, and is stopped: the next run takes the copy.
+    s.up = () => true;
+    s.engine = engineOn(s, "2.0.0");
+    expect(s.engine).toBe("2.0.0");
+    stopEngine(s);
+    expect(await s.update(["--json"], { version: "2.0.0" })).toBeUndefined();
+    expect(there([copy, copyLink!])).toEqual([]);
+  });
+});
+
+describe("what --back says of the copy it can't go back to", () => {
+  const MADE = Date.UTC(2026, 11, 16, 9, 15);
+  const DATE = MADE + KEPT_MS;
+  const until = readableDate(DATE);
+  /** 2.0.0 put in use, its start copied and migrated the record at MADE, and ended before it opened. */
+  async function unfinished() {
+    const { s } = await migrating();
+    s.now = MADE;
+    cpSync(join(s.root, "1.0.0"), join(s.root, "2.0.0"), { recursive: true });
+    swapLink(s.root, "current", "2.0.0");
+    swapLink(s.root, "previous", "1.0.0");
+    s.up = () => false;
+    s.engine = engineOn(s, "2.0.0");
+    return s;
+  }
+  async function finished() {
+    const { s } = await migrating();
+    s.now = MADE;
+    expect(await s.update(["--json"])).toBeUndefined();
+    return s;
+  }
+  /** Each state, how it is made, and what is said before the date and once it has passed. */
+  const states: [string, () => Promise<Stand>, string, string | undefined][] = [
+    ["a finished update", finished, ` until ${until}.`, undefined],
+    [
+      "a finished update that left a note nobody can read",
+      async () => {
+        const s = await finished();
+        writeFileSync(join(s.home, ATTEMPT_FILE), "{");
+        return s;
+      },
+      ` until ${until}.`,
+      undefined,
+    ],
+    [
+      "an update not finished",
+      unfinished,
+      `. It stays until this update finishes, and at least until ${until}.`,
+      ". It stays until this update finishes.",
+    ],
+    [
+      "an update whose engine is held closed",
+      async () => {
+        const s = await unfinished();
+        s.heldOn = { version: "2.0.0", schema: SCHEMA_VERSION };
+        s.lock = takeHomeLock(s.home);
+        onTestFinished(() => s.lock?.release());
+        return s;
+      },
+      `. It stays until this update finishes, and at least until ${until}.`,
+      ". It stays until this update finishes.",
+    ],
+  ];
+  for (const [state, make, before, after] of states) {
+    it(`#5659: says how long it stays, by the clock: ${state}`, async () => {
+      const s = await make();
+      const name = copyName(BEFORE, DATE);
+      const said = async (now: number) => {
+        s.now = now;
+        const error = await runUpdate(s.options(["--back"], { version: "2.0.0" })).catch(
+          (refused: unknown) => refused,
+        );
+        expect(existsSync(join(s.home, name))).toBe(true);
+        return (error as Refusal).message;
+      };
+      const refused =
+        "Can't go back to 1.0.0: the update changed the engine's record, and 1.0.0 can't read it now. Nothing is changed; the engine stays on 2.0.0. To move off 2.0.0, update when a newer version is out.";
+      const copy = ` A copy of the record from before the update is kept in ${s.home} as ${name}`;
+      expect(await said(DATE - 1)).toBe(`${refused}${copy}${before}`);
+      const passed = after === undefined ? refused : `${refused}${copy}${after}`;
+      for (const now of [DATE, DATE + 60 * KEPT_MS]) expect(await said(now)).toBe(passed);
+    });
+  }
 });
 
 /** launchd as it is: `print` says a job not loaded is not there, `bootout` of one fails. */

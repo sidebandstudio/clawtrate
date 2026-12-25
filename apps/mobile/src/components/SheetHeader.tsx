@@ -1,5 +1,6 @@
 import type { ComponentProps } from "react";
-import { S, TOUCH } from "../theme/index.ts";
+import { useWindowDimensions } from "react-native";
+import { S, stacked, TOUCH } from "../theme/index.ts";
 import { ClockRow, ScreenScrollHeader, useClockEdge } from "./ScreenFrame.tsx";
 import { useFoldedVerticalBar } from "./VerticalBar.tsx";
 import { Button, Txt } from "./ui.tsx";
@@ -8,8 +9,9 @@ type HeaderButton = Omit<ComponentProps<typeof Button>, "variant" | "style">;
 
 /**
  * A sheet's Cancel, title and one filled button, above the body `bodyID` names. One row with the
- * title centred between the buttons. Beside the folded Duo's clock the three don't fit on a row:
- * Cancel and the button take its two edges, and the title, whole, its own row under them.
+ * title centred between the buttons. At the largest text sizes, and beside the folded Duo's
+ * clock, the three don't fit on a row: Cancel and the button take its two edges, and the title,
+ * whole, its own row under them.
  */
 export function SheetHeader({
   id,
@@ -26,7 +28,8 @@ export function SheetHeader({
   action: HeaderButton;
 }) {
   const clockEdge = useClockEdge();
-  const stack = useFoldedVerticalBar() && clockEdge !== undefined;
+  const folded = useFoldedVerticalBar();
+  const stack = stacked(useWindowDimensions().fontScale) || (folded && clockEdge !== undefined);
   const heading = (
     <Txt
       testID={`${id}-title`}
@@ -65,7 +68,7 @@ export function SheetHeader({
         {!stack && heading}
         <Button {...action} variant="primary" style={{ minHeight: TOUCH.taskRow }} />
       </ClockRow>
-      {stack && clockEdge === "right" && titleRow}
+      {stack && clockEdge !== "left" && titleRow}
     </ScreenScrollHeader>
   );
   // A clock at the title's start would push it in from the body's edge: it goes below the clock.

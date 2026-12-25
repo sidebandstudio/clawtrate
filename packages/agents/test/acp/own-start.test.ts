@@ -296,7 +296,7 @@ describe("#5467: OpenCode's version, read before each start", () => {
     return { opened, launches };
   };
 
-  it.each(["1.14.34\n", "1.14.100", "1.15.0", "v1.19.6", "2.0.0"])(
+  it.each(["1.14.34\n", "1.14.100", "1.15.0", "v1.19.6", "1.99.0", "opencode v1.19.6"])(
     "#5467: %s runs a bot in either mode, with all of a start's own",
     async (version) => {
       for (const mode of ["ask", "full-access"] as const) {
@@ -345,6 +345,23 @@ describe("#5467: OpenCode's version, read before each start", () => {
       expect(asks.launches).toEqual([]);
     },
   );
+
+  it.each([
+    "2.0.0",
+    "2.5.1",
+    "2.6.7",
+    "opencode v2.5.1\n",
+    "\u001b[1mopencode\u001b[0m v2.5.1",
+    "2.0.0-beta.1",
+  ])("#5467: %j, not tried yet, runs no bot, and says so before it is started", async (version) => {
+    for (const mode of ["ask", "full-access"] as const) {
+      const { opened, launches } = await opening(version, mode);
+      expect(opened).toBe(
+        "This bot can't run on OpenCode 2 yet. Let this bot run on something else.",
+      );
+      expect(launches).toEqual([]);
+    }
+  });
 
   it("#5467: one that doesn't come in time runs a bot with full access, and asks to try again for one that asks", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

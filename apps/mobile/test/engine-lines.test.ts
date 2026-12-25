@@ -171,6 +171,27 @@ describe("the engine's lines on iPhone", () => {
     ]);
   });
 
+  it("#5616: the line of a bot that moved here on an agent that decides by itself when it asks says so, in place of whether it asks", () => {
+    const moved: Line = {
+      kind: "bot-moved",
+      botId: "fern",
+      from: "MacBook",
+      permissions: "ask",
+      decides: "Kiro",
+      routines: 1,
+    };
+    expect(rowsFor([moved])).toEqual([
+      {
+        kind: "engine-line",
+        id: "0",
+        before:
+          "Ada moved here from MacBook, and keeps working there. Kiro decides by itself when it asks. One of Ada's routines is on.",
+        path: null,
+        after: "",
+      },
+    ]);
+  });
+
   it("#4322: leaves out the card of a bot team a bot proposed, which only the computer's app draws", () => {
     const line: Line = {
       ...{ kind: "bot-team-proposed", botId: "ada", proposalId: "p", teamId: null, revision: null },
@@ -178,6 +199,19 @@ describe("the engine's lines on iPhone", () => {
       receipt: null,
     };
     expect(rowsFor([IN_THE_WAY, line])).toEqual(rowsFor([IN_THE_WAY]));
+  });
+
+  it("#5686: says in words which bot a bot suggested, and that it was made once it is", () => {
+    const line: Extract<Line, { kind: "bot-proposed" }> = {
+      ...{ kind: "bot-proposed", botId: "ada", proposalId: "p", name: "Maple" },
+      ...{ job: "Plans the week.", receipt: null },
+    };
+    expect(whole(shownEngineLine(line, "Ada"))).toBe(
+      "Suggested a new bot: Maple. It isn't made yet. You can make it in New bot.",
+    );
+    const made = { ...line, receipt: { botId: "willow", name: "Willow" } };
+    expect(whole(shownEngineLine(made, "Ada"))).toBe("Created Willow.");
+    expect(rowsFor([line, made])).toHaveLength(2);
   });
 
   it("#4531: only the newest proposal can be answered and a receipt keeps the days and time that were saved", () => {

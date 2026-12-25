@@ -142,7 +142,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("one is ready: Start is the one white button", async ({ page }) => {
       const shown = await firstRun(page, [row("claude", "ready"), row("codex", "not-found")]);
       await expect(agentRow(page, "claude")).toContainText("Ready");
-      await expect(agentRow(page, "codex")).toContainText("Not on this Mac.");
+      await expect(agentRow(page, "codex")).toContainText(
+        "Works with any ChatGPT plan, even the free one. Not on this Mac.",
+      );
       await expect(shown.getByRole("button", { name: "Start" })).toBeEnabled();
       await expect(shown.getByRole("button", { name: "Skip for now" })).toHaveCount(0);
       await picture(page, "ready", size.name);
@@ -227,7 +229,9 @@ test.describe("The engine's first run at 1440", () => {
 
   test("nothing here yet: the first Set up is white, beside Set up both", async ({ page }) => {
     const shown = await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
-    await expect(agentRow(page, "claude")).toContainText("Your Claude plan. Not on this Mac.");
+    await expect(agentRow(page, "claude")).toContainText(
+      "Needs a paid Claude plan. Not on this Mac.",
+    );
     await expect(shown.getByRole("button", { name: "Set up both" })).toBeVisible();
     await expect(shown.locator('[data-variant="primary"]:enabled')).toHaveText("Set up");
     await picture(page, "nothing-yet", "1440");
@@ -320,15 +324,29 @@ test.describe("The engine's first run at 1440", () => {
     await picture(page, "next-step", "1440");
   });
 
-  test("a sign-in that didn't finish says so, with Sign in and Check again", async ({ page }) => {
-    await firstRun(page, [row("claude", "not-signed-in"), row("codex", "not-found")]);
-    await answers(page, { signInAgent: { result: "failed", reason: "could-not-start" } });
-    await agentRow(page, "claude").getByRole("button", { name: "Sign in" }).click();
-    const claude = agentRow(page, "claude");
-    await expect(claude).toContainText("Sign-in didn't finish.");
-    await expect(claude.getByRole("button", { name: "Check again" })).toBeVisible();
-    await picture(page, "sign-in-unfinished", "1440");
-  });
+  for (const [agent, account, name] of [
+    ["claude", "Claude account", "Claude Code"],
+    ["codex", "ChatGPT account", "Codex"],
+  ] as const)
+    test(`a sign-in to ${name} that didn't finish says what Sign in opens, with the program itself under Other ways`, async ({
+      page,
+    }) => {
+      const other = agent === "claude" ? "codex" : "claude";
+      await firstRun(page, [row(agent, "not-signed-in"), row(other, "not-found")]);
+      await answers(page, { signInAgent: { result: "failed", reason: "could-not-start" } });
+      const shown = agentRow(page, agent);
+      await shown.getByRole("button", { name: "Sign in" }).click();
+      await expect(shown).toContainText("Sign-in didn't finish.");
+      await expect(shown).toContainText(
+        `Try again. Your browser opens a page where you sign in with your ${account}.`,
+      );
+      await expect(shown.getByRole("button")).toHaveText(["Sign in", "Check again"]);
+      const inside = shown.getByText(`Sign in inside ${name} itself, then press Check again.`);
+      await expect(inside).toBeHidden();
+      if (agent === "claude") await picture(page, "sign-in-unfinished", "1440");
+      await shown.getByText("Other ways").click();
+      await expect(inside).toBeVisible();
+    });
 
   test("taking longer than usual: Check again only", async ({ page }) => {
     await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
@@ -509,6 +527,24 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(openCode.getByRole("button")).toHaveText(["Check again"]);
       await expect(shown.getByRole("button", { name: "Start" })).toBeDisabled();
       await picture(page, "opencode-needs-update", size.name);
+    });
+
+    test("an OpenCode no bot runs on yet says so with its version, with only Check again, and isn't ready", async ({
+      page,
+    }) => {
+      const shown = await firstRun(page, [
+        row("claude", "not-found"),
+        row("codex", "not-found"),
+        row("opencode", "unknown", {
+          ...{ canSignIn: false, signInCommand: "opencode auth login" },
+          programUntried: 2,
+        }),
+      ]);
+      const openCode = agentRow(page, "opencode");
+      await expect(openCode).toContainText("OpenCode 2 doesn't work with Clawtrate yet.");
+      await expect(openCode.getByRole("button")).toHaveText(["Check again"]);
+      await expect(shown.getByRole("button", { name: "Start" })).toBeDisabled();
+      await picture(page, "opencode-version-2", size.name);
     });
 
     test("a choice of the free models that is refused says why, and can be pressed again", async ({

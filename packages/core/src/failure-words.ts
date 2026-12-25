@@ -16,6 +16,15 @@ export const EFFORT_CHANGED_ELSEWHERE =
 export const CHANGE_NOT_SAVED = "That change wasn't saved.";
 /** A Create answered again under its id, as after a lost answer, whose bot was removed since. */
 export const MADE_THEN_REMOVED = "The bot was made, then removed.";
+/** Why a Create from a bot's suggestion was refused where its card can't be used any more. */
+export const BOT_PROPOSAL_ANSWERED = "A bot was already made from that suggestion.";
+export const BOT_PROPOSAL_EARLIER = "There is a newer suggestion in that chat. Use that one.";
+export const BOT_PROPOSAL_GONE = "That suggestion is no longer there.";
+/** Whether `said`, why a Create was refused, is that its card can't be used. */
+export const isProposalRefused = (said: string): boolean =>
+  [BOT_PROPOSAL_ANSWERED, BOT_PROPOSAL_EARLIER, BOT_PROPOSAL_GONE].some((why) =>
+    said.includes(why),
+  );
 /**
  * What the strip adds when bots and tasks couldn't be loaded and the gateway's last answer to
  * every read that failed was one it marks as passing (`answerKind`): only then is it true.

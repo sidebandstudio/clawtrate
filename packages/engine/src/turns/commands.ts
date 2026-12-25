@@ -7,6 +7,7 @@ import {
   allowedOf,
   CARD_TEXT_MAX_CHARS,
   cleanText,
+  commandsSent,
   COPILOT,
   FOLDER_PARTS,
   ownCommandIn,
@@ -258,6 +259,10 @@ export function noticeLineText(line: NoticeLine, bot: string): string {
       return blockedText(line.what, line.rule);
   }
 }
+
+/** A `turn.asks-without` line's sentence. */
+const asksWithoutText = (bot: string, agent: string, parts: string): string =>
+  `While ${bot} asks before changes, it works without ${parts} on ${agent}.`;
 
 /** The option id the agents take as declining a request. */
 export const DECLINE = "decline";
@@ -1393,6 +1398,17 @@ function writerOf(state: StateView, task: Task, message: Message): string | null
 }
 
 /**
+ * Whether a person wrote the message the turn runs for, so they can send it again: not a routine,
+ * another bot, a bot that started its own task or T3 Code.
+ */
+export function personCanSendAgain(state: StateView, turnId: string): boolean {
+  const message = state.message(state.turn(turnId)?.messageId ?? "");
+  if (message?.role !== "person" || message.checkInId !== null || message.t3Code !== undefined)
+    return false;
+  return writerOf(state, state.task(message.taskId)!, message) === null;
+}
+
+/**
  * The message of `task` a reply answers, as the reply keeps it: undefined when it answers none,
  * null when `id` names no message of that task that can take a reply.
  */
@@ -1919,7 +1935,7 @@ export function whyNotRunnable(
 
 /** The commands of its own each agent in `SLASH_COMMAND_LINES` may run from a message: none yet. */
 const COMMANDS_SENT: Readonly<Partial<Record<BotAgent, readonly string[]>>> = {
-  copilot: COPILOT.commandsInText ?? [],
+  copilot: commandsSent(COPILOT) ?? [],
 };
 
 /**
@@ -2521,6 +2537,37 @@ const RUNNER: Record<string, Decider> = {
       line,
     };
     return { events: [{ kind: "message.sent", taskId, payload }], effects: [] };
+  },
+
+  /**
+   * What a bot works without on its program while it asks first (`parts`), in one line of words, so
+   * an app of any version shows it. Once a bot, in the chat a person writes in, never in one that a
+   * routine or another bot began; and once more when the parts change, or asking first was off.
+   */
+  "turn.asks-without"(state, command, newId) {
+    const taskId = text(command, "taskId") ?? "";
+    const task = state.task(taskId);
+    const turn = state.turn(text(command, "turnId") ?? "");
+    const parts = text(command, "parts");
+    if (task === undefined || turn?.taskId !== taskId || parts === undefined) return NOTHING;
+    if (!state.sentByClient(turn.messageId) || !state.begunByPerson(taskId)) return NOTHING;
+    const { botId } = task;
+    if (state.saidWithout(botId) === parts) return NOTHING;
+    const agent = AGENT_NAMES[command.payload.agent as BotAgent];
+    const payload = {
+      messageId: newId(),
+      role: "system",
+      text: asksWithoutText(state.bot(botId)?.name ?? "this bot", agent, parts),
+      status: "whole",
+      ordinal: nextOrdinal(state, taskId),
+    };
+    return {
+      events: [
+        { kind: "message.sent", taskId, payload },
+        { kind: "bot.asks-without", payload: { botId, parts } },
+      ],
+      effects: [],
+    };
   },
 
   /** A message that was to steer a turn that ended first gets a turn of its own. */

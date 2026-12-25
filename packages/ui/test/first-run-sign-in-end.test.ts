@@ -311,7 +311,7 @@ for (const away of [true, false]) {
       // Only while it is why: the next one's failure, with no words of the engine's, is its own.
       await page.press(away ? W.tryAgain : W.signIn);
       await page.answer(1, { result: "failed", reason: "could-not-start" });
-      expect(page.failedLine()).toBe(W.signInDidntLine("Codex"));
+      expect(page.failedLine()).toBe(W.signInDidntOpens("ChatGPT account"));
     });
 
     it("#4119: a sign-in refused while another of the agent's is open names that one as Settings does", async () => {

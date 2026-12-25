@@ -1,7 +1,8 @@
 // The line that says a bot can't use Clawtrate's tools, on the engine, against approved
 // baselines: at the end of Otto's task, for each program that says its tool servers' state, dark
 // and light at 1440 and dark at phone width. The item is the engine client's
-// (packages/engine-client/src/fold/transcript.ts).
+// (packages/engine-client/src/fold/transcript.ts). And the line that says what a bot works without
+// while it asks before changes, which the engine writes in words.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, EngineLine } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
@@ -13,7 +14,7 @@ const PROGRAMS = [
 ] as const;
 
 /** The line after the task's last message, as the engine client folds it. */
-async function withLine(page: Page, theme: "dark" | "light", line: EngineLine) {
+async function withLine(page: Page, theme: "dark" | "light", line: EngineLine | string) {
   await openFixture(page, OPEN, theme);
   await onEngine(page);
   await page.evaluate(
@@ -26,10 +27,10 @@ async function withLine(page: Page, theme: "dark" | "light", line: EngineLine) {
           id: "tools-shadowed",
           role: "system" as const,
           timestamp: at,
-          blocks: [],
+          blocks: typeof line === "string" ? [{ kind: "text" as const, text: line }] : [],
           model: null,
           messageId: "tools-shadowed",
-          engineLine: line,
+          ...(typeof line === "string" ? {} : { engineLine: line }),
         };
         return {
           ...state,
@@ -73,4 +74,15 @@ for (const [size, theme] of scenes) {
       });
     });
   }
+  test.describe(`The line for a bot that asks first at ${size.name} in ${theme}`, () => {
+    test.use(contextFor(size, theme));
+    test("#5080: says what Otto works without on OpenCode", async ({ page }) => {
+      const words = "While Otto asks before changes, it works without helpers on OpenCode.";
+      await withLine(page, theme, words);
+      await expect(page.getByText(words)).toBeInViewport();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-asks-without-${theme}-${size.name}.png`);
+    });
+  });
 }

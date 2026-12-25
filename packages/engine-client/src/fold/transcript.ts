@@ -248,6 +248,14 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
         receipt: receipt && { did: receipt.did, teamId: receipt.teamId, name: receipt.name },
       };
     }
+    case "bot-proposed": {
+      const { kind, botId, proposalId, name, job, receipt } = line;
+      return {
+        ...{ kind, botId, proposalId, name, job },
+        receipt:
+          receipt === null || receipt.failed ? null : { botId: receipt.botId, name: receipt.name },
+      };
+    }
     case "runs-on-changed": {
       const { botId, changeId, bot, from, to, undone } = line;
       return { kind: line.kind, botId, changeId, bot, from: { ...from }, to: { ...to }, undone };
@@ -391,7 +399,7 @@ const answered = ({ messageId, text, from }: NonNullable<Message["replyTo"]>) =>
  * when the record reaches the task's start; a routine's run is never one. Nor is a message a client
  * sent, which has its command: with the brief removed, the person's own message is the first.
  */
-function briefOf(record: TaskRecord): string | null {
+export function briefOf(record: TaskRecord): string | null {
   const { task, messages, earlier } = record;
   const first = messages[0];
   if (!task?.startedBy || task.startedBy.botId !== task.botId || earlier || first === undefined)

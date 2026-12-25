@@ -304,6 +304,23 @@ describe("New bot on the engine", () => {
     });
   });
 
+  it("#5467: an OpenCode no bot runs on yet can't be chosen, and the line under Create says why", () => {
+    const list = [
+      CODEX,
+      account("opencode:opencode", {
+        ...{ title: "OpenCode", detail: "Through OpenCode on this Mac.", status: "unknown" },
+        programUntried: 2,
+      }),
+    ];
+    const models = { accounts: { models: [model("opencode", "OpenCode picks")] } };
+    expect(radios(draw({ engine: true }, list, models))).toContainEqual({
+      ...{ name: "OpenCode, Version 2 doesn't work yet", checked: false, disabled: true },
+    });
+    const held = draw({ engine: true, chosen: "opencode:opencode" }, list, models);
+    expect(createLine(held)).toBe("OpenCode 2 can't run this bot yet.");
+    expect(create(held)).toContain("disabled");
+  });
+
   describe("with an OpenCode too old", () => {
     const old = (programNeeds: "runs" | "asks") =>
       account("opencode:opencode", {

@@ -34,6 +34,7 @@ import {
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
   SIGN_IN_ACCOUNTS,
+  toSetUp,
 } from "./first-run-words.ts";
 import { ServerIcon } from "./machine-icons.tsx";
 import { MACHINE_WORDS } from "./machine-words.ts";
@@ -146,7 +147,7 @@ function OtherWays({
   line: string;
   /** The way the page itself points to: open from the start. */
   open?: boolean;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <details className="b-disclosure fr-other" open={open}>
@@ -249,13 +250,15 @@ type Held =
 const startsSignIn = (row: EngineAgent | undefined): boolean =>
   row !== undefined && (row.canSignIn || row.signsInBy !== undefined);
 
-/** An agent too old there to run any bot: nothing else of it counts until it is updated. */
-const isOld = (row: EngineAgent): boolean =>
-  row.programNeeds === "runs" && row.state !== "not-found" && row.state !== "looking";
+/** An agent whose version there runs no bot, too old or not tried yet: nothing else of it counts. */
+const isOff = (row: EngineAgent): boolean =>
+  (row.programNeeds === "runs" || row.programUntried !== undefined) &&
+  row.state !== "not-found" &&
+  row.state !== "looking";
 
 /** An agent that needs nothing more here: signed in, or its free models are chosen. */
 const isReady = (row: EngineAgent | undefined): boolean =>
-  row !== undefined && !isOld(row) && (row.state === "ready" || row.freeModels === "chosen");
+  row !== undefined && !isOff(row) && (row.state === "ready" || row.freeModels === "chosen");
 
 /** The agent's own sign-in command, behind Other ways, for a sign-in that didn't finish. */
 function SignInCommand({
@@ -273,6 +276,19 @@ function SignInCommand({
       <Code line={row.signInCommand} />
     </OtherWays>
   );
+}
+
+/** Under a sign-in that didn't finish: what Try again does, or where the agent's command stands. */
+const signInDidntLine = ({ agent, signsInBy }: EngineAgent): string =>
+  signsInBy === undefined
+    ? W.signInDidntOpens(AGENT_FACTS[agent].account)
+    : W.signInDidntLine(AGENT_FACTS[agent].name);
+
+/** The other way to an agent's own sign-in that didn't finish: its command, or the agent itself. */
+function OtherSignIn({ row, shell }: { row: EngineAgent; shell?: string }) {
+  if (row.signsInBy === undefined)
+    return <OtherWays line={W.signInThere(AGENT_FACTS[row.agent].name)} />;
+  return <SignInCommand row={row} {...(shell !== undefined && { shell })} />;
 }
 
 /** The sign-in of a program with nowhere on `where` to keep one: none was started, so its command. */
@@ -557,9 +573,7 @@ export function AwaySignIn({
         n={n}
         at="now"
         title={W.signInDidnt}
-        line={
-          why ?? (profileId === undefined ? W.signInDidntLine(facts.name) : W.signInDidntNamedLine)
-        }
+        line={why ?? (profileId === undefined ? signInDidntLine(row) : W.signInDidntNamedLine)}
       >
         <div className="fr-acts">
           <Button
@@ -572,7 +586,7 @@ export function AwaySignIn({
             {W.checkAgain}
           </Button>
         </div>
-        <SignInCommand row={row} />
+        {profileId === undefined ? <OtherSignIn row={row} /> : <SignInCommand row={row} />}
       </Step>
     );
   if (end === "expired")
@@ -1129,7 +1143,7 @@ export function FirstRun({
       (BY_HAND.includes(each.agent) &&
         each.state === "unknown" &&
         each.freeModels === undefined &&
-        !isOld(each)),
+        !isOff(each)),
   );
   // One is ready: a look at the others later says nothing of setting one up.
   if (ready && settingUp) setSettingUp(false);
@@ -1408,7 +1422,7 @@ export function FirstRun({
           n={2}
           at="now"
           title={W.signInDidnt}
-          line={(mine.signIn === "failed" && mine.signInLine) || W.signInDidntLine(facts.name)}
+          line={(mine.signIn === "failed" && mine.signInLine) || signInDidntLine(row)}
         >
           <div className="fr-acts">
             <Button primary={primary} onClick={() => signIn(agent)}>
@@ -1418,7 +1432,7 @@ export function FirstRun({
               {W.checkAgain}
             </Button>
           </div>
-          <SignInCommand row={row} shell={shell} />
+          <OtherSignIn row={row} shell={shell} />
         </Step>
       );
     else
@@ -1455,19 +1469,23 @@ export function FirstRun({
   const byHandRow = (row: EngineAgent, fold?: Fold) => {
     const { agent, state } = row;
     const facts = AGENT_FACTS[agent];
-    const old = isOld(row);
-    const signsIn = agent === "opencode" && state === "not-signed-in" && !old;
+    const off = isOff(row);
+    const signsIn = agent === "opencode" && state === "not-signed-in" && !off;
     const command =
       state === "not-found"
         ? row.installCommand
-        : state === "not-signed-in" && !signsIn && !old
+        : state === "not-signed-in" && !signsIn && !off
           ? row.signInCommand
           : null;
     let line: ReactNode;
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
     else if (state === "not-found") line = W.notYet(computer);
-    else if (old) line = W.updateFirst(facts.name, computer);
+    else if (off)
+      line =
+        row.programUntried === undefined
+          ? W.updateFirst(facts.name, computer)
+          : W.untried(facts.name, row.programUntried);
     else if (signsIn) line = W.noFreeModels;
     else if (state === "not-signed-in") line = W.signInByHand;
     else if (state === "unchecked") line = W.unchecked(facts.name);
@@ -1515,7 +1533,7 @@ export function FirstRun({
       (state === "not-found" && row.canInstall) ||
       (state === "not-signed-in" && startsSignIn(row)) ||
       row.freeModels !== undefined;
-    if (BY_HAND.includes(agent) && (!byEngine || isOld(row))) return byHandRow(row, fold);
+    if (BY_HAND.includes(agent) && (!byEngine || isOff(row))) return byHandRow(row, fold);
     const facts = AGENT_FACTS[agent];
     const mine = done[agent] ?? {};
     // A row with nothing under way and nothing to say shows its Set up again.
@@ -1540,7 +1558,8 @@ export function FirstRun({
         </span>
       );
     } else if (state === "not-found") {
-      line = ready ? W.notHere(computer) : W.planNotHere(AGENT_FACTS[agent].plan, computer);
+      // A second one brings the same question: which plan it takes.
+      line = ready && facts.needs === undefined ? W.notHere(computer) : toSetUp(agent, computer);
       end = (
         <Button primary={lead === agent} onClick={() => install(agent)}>
           {W.setUp}

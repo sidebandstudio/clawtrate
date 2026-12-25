@@ -5,6 +5,8 @@
 import { describe, expect, it } from "vitest";
 import type { MessageEvent, OpenSessionInput, TurnEndedEvent, TurnInput } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
+import { KIRO } from "../../src/acp/kiro.ts";
+import type { AcpAgent } from "../../src/acp/launch.ts";
 import { OPENCODE } from "../../src/acp/opencode.ts";
 import { AcpSession, CANCEL_WAIT_MS } from "../../src/acp/session.ts";
 import {
@@ -156,6 +158,86 @@ describe("a turn's words", () => {
     acp.say("unprompted");
     await flush();
     expect(heard.of("message")).toEqual([]);
+  });
+});
+
+describe("#5467: every message is read as words", () => {
+  /** The whole text `agent`'s program is sent for `turn`, the second of its conversation. */
+  const sent = async (turn: Partial<TurnInput>, agent: AcpAgent = OPENCODE, resumed = false) => {
+    const acp = new ScriptedAcp();
+    const adapter = new AcpAdapter({ agent, version: "1", start: () => acp.process });
+    const session = await adapter.openSession({
+      ...BASE,
+      instructions: resumed ? "" : "You are Otto.",
+      ...(resumed && { resumeSessionId: "ses_old" }),
+    });
+    const heard = new Heard(session);
+    const turns: Partial<TurnInput>[] = resumed ? [turn] : [{ text: "hi" }, turn];
+    let last = "";
+    for (const [index, each] of turns.entries()) {
+      const turnId = `t${index}`;
+      await session.startTurn({ text: "", files: [], ...each, turnId });
+      const prompt = await acp.next("session/prompt");
+      last = (prompt.params.prompt as { text: string }[]).map(({ text }) => text).join("");
+      prompt.answer({ stopReason: "end_turn" });
+      await heard.ended(turnId);
+    }
+    return last;
+  };
+  const LEAD = "Message:\n";
+
+  it.each([
+    "/etc/hosts has a bad line",
+    "/notes",
+    "  /notes",
+    "\n/notes",
+    "\u200b/notes",
+    "\ufeff/notes",
+    "- a list",
+    "“quoted”",
+    "",
+  ])("#5467: %j has a line before it", async (text) => {
+    expect(await sent({ text })).toBe(`${LEAD}${text}`);
+  });
+
+  it.each(["hi there", "3 things", "Über die Notizen", "你好", "look at /etc/hosts"])(
+    "#5467: %j goes as written",
+    async (text) => {
+      expect(await sent({ text })).toBe(text);
+    },
+  );
+
+  it.each([
+    ["after a note from the app", { text: "/notes", context: "<note>It is Monday.</note>" }],
+    ["after the conversation so far", { text: "/notes", history: "<so-far>hi</so-far>" }],
+    ["with a file", { text: "/notes", files: [{ name: "a.txt", path: "/work/a.txt" }] }],
+    ["marked as a command", { text: "/notes", command: true }],
+  ] as const)("#5467: so does the text of a turn %s", async (_, turn) => {
+    const text = await sent(turn as Partial<TurnInput>);
+    expect(text.startsWith(LEAD)).toBe(true);
+    expect(text).toContain("/notes");
+  });
+
+  it.each([
+    [{ text: "/notes", context: "It is Monday." }, "It is Monday.\n\n/notes"],
+    [{ text: "/notes", history: "Earlier: hi" }, "Earlier: hi\n\n/notes"],
+  ])(
+    "#5467: words that stand before a message are the start of its text, %#",
+    async (turn, text) => {
+      expect(await sent(turn)).toBe(text);
+    },
+  );
+
+  it("#5467: also in a conversation taken up again, and for an agent that names no way", async () => {
+    expect(await sent({ text: "/notes" }, OPENCODE, true)).toBe(`${LEAD}/notes`);
+    expect(KIRO.ownCommands).toBe("words");
+    const { ownCommands: _way, ...silent } = OPENCODE;
+    expect(await sent({ text: "/notes" }, silent as AcpAgent)).toBe(`${LEAD}/notes`);
+  });
+
+  it("#5467: an agent that says why takes a turn as written", async () => {
+    const plain: AcpAgent = { ...OPENCODE, ownCommands: { asWritten: "it has none" } };
+    expect(await sent({ text: "/notes" }, plain)).toBe("/notes");
   });
 });
 
@@ -815,7 +897,7 @@ describe("the bot's instructions and the engine's tools", () => {
     await heard.ended("t1");
     await session.startTurn({ turnId: "t2", text: "again", files: [] });
     expect(promptText(await acp.next("session/prompt"))).toBe(
-      "<bot-instructions>You are Pip.</bot-instructions>\nagain",
+      "Message:\n<bot-instructions>You are Pip.</bot-instructions>\nagain",
     );
   });
 
@@ -826,7 +908,9 @@ describe("the bot's instructions and the engine's tools", () => {
       await session.startTurn({ turnId, text: `hi ${turnId}`, files: [] });
       const prompt = await acp.next("session/prompt");
       expect(promptText(prompt)).toBe(
-        turnId === "t1" ? "<bot-instructions>You are Pip.</bot-instructions>\nhi t1" : "hi t2",
+        turnId === "t1"
+          ? "Message:\n<bot-instructions>You are Pip.</bot-instructions>\nhi t1"
+          : "hi t2",
       );
       prompt.answer({ stopReason: "end_turn" });
       await heard.ended(turnId);

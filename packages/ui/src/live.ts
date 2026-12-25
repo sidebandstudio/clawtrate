@@ -375,9 +375,11 @@ export function clawtrateToolRow(
     return { action, running, done, failed: `Tried to ${action}`, title: null };
   const titled = TITLED[code];
   const title = titled ? titleText(call.engineTitle) : null;
-  // A call that found what it makes already there says so: the row made nothing.
+  // A call that found what it makes already there says so, as one that only suggested a bot does:
+  // the row made nothing.
   const said = (made: string) => {
     if (call.existed !== true) return made;
+    if (code === "make_bot") return "Suggested a bot";
     return code === "replace_memory"
       ? "Already remembered"
       : `Already ${made.charAt(0).toLowerCase()}${made.slice(1)}`;
@@ -1490,6 +1492,23 @@ function listed(words: string[]): string {
   return words.length <= 1
     ? (words[0] ?? "")
     : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
+/**
+ * The notice of a Stop of `run` that didn't go through (#1313), or null. Its id is that one
+ * refusal's, by when it came: once it is dismissed, the next one is said, also in the same words.
+ */
+export function stopNotice(run: Run, bot: string) {
+  if (!run.stopError) return null;
+  return {
+    id: `${run.id}:${run.stopErrorAt ?? ""}:${run.stopError}`,
+    ...(run.stopUnconfirmed
+      ? {
+          title: `${bot} may still be working.`,
+          reason: "Clawtrate couldn't confirm that it stopped.",
+        }
+      : { title: `Couldn't stop ${bot}.`, reason: run.stopError }),
+  };
 }
 
 /**

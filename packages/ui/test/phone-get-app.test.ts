@@ -76,6 +76,10 @@ it("#5255: under the code a person gets the app, and only one QR code shows at a
   await shown.press("Show TestFlight code");
   expect(shown.codes()).toEqual([DOWNLOAD]);
   expect(shown.words()).toContain("Scan with your iPhone camera to open TestFlight.");
+  // #5714: TestFlight is an app of its own, and comes first.
+  expect(shown.words()).toContain(
+    "First install TestFlight, Apple's app for early versions. Then Clawtrate.",
+  );
   expect(shown.words()).not.toContain("Scan this with Clawtrate on your iPhone");
   // Its code leads there, so the row is the way back alone.
   expect(shown.words()).toContain("Have the app now?");

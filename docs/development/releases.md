@@ -224,7 +224,7 @@ The site also serves the engine's update feed at `https://clawtrate.dev/updates/
 
 ### The Windows feed
 
-A Windows beta build reads its feed at `https://clawtrate.dev/updates/channel/beta/windows/feed.json`, with its signature beside it at `feed.json.sig`. The feed names one x64 installer, with its product, platform, track, version, address, length and SHA-512. The signature is one base64 Ed25519 signature over the feed's exact bytes, by a key in `packages/engine/src/update-keys.ts`, the same scheme as the engine's feed. A beta that ships for Windows carries three more files: the installer `Clawtrate-<version>-win-x64.exe`, `windows-feed.json` and `windows-feed.json.sig`. `apps/desktop/packaging/windows-feed.ts` writes the feed for an installer, signs it with a key file, and checks a feed and its signature as the app would:
+A Windows beta build reads its feed at `https://clawtrate.dev/updates/channel/beta/windows/feed.json`, with its signature beside it at `feed.json.sig` and both in one file at `feed.signed`. As with the engine's feed, the app reads the one file. The feed names one x64 installer, with its product, platform, track, version, address, length and SHA-512. The signature is one base64 Ed25519 signature over the feed's exact bytes, by a key in `packages/engine/src/update-keys.ts`, the same scheme as the engine's feed. A beta that ships for Windows carries three more files: the installer `Clawtrate-<version>-win-x64.exe`, `windows-feed.json` and `windows-feed.json.sig`. `apps/desktop/packaging/windows-feed.ts` writes the feed for an installer, signs it with a key file, and checks a feed and its signature as the app would:
 
 ```sh
 node apps/desktop/packaging/windows-feed.ts write Clawtrate-0.3.0-win-x64.exe 0.3.0 > windows-feed.json

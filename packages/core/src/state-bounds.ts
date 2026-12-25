@@ -1208,6 +1208,17 @@ const engineLine = union<EngineLine, "kind">("kind")({
       name: text(BOT_TEAM_NAME_MAX_CHARS * 2 + 2),
     }),
   }),
+  "bot-proposed": object<Extract<EngineLine, { kind: "bot-proposed" }>>()({
+    kind: ENUM,
+    botId: BRIEF_ID,
+    proposalId: BRIEF_ID,
+    name: LINE_NAME,
+    job: text(MAX_NEW_BOT_JOB_CHARS),
+    receipt: object<NonNullable<Extract<EngineLine, { kind: "bot-proposed" }>["receipt"]>>()({
+      botId: BRIEF_ID,
+      name: LINE_NAME,
+    }),
+  }),
   "runs-on-changed": object<Extract<EngineLine, { kind: "runs-on-changed" }>>()({
     kind: ENUM,
     botId: ID,
@@ -2124,6 +2135,7 @@ const account = object<GatewayAccount>()({
   neverSignedIn: FLAG,
   freeModels: ENUM,
   programNeeds: ENUM,
+  programUntried: NUMBER,
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
@@ -2489,6 +2501,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       signedOutBecause: ENUM,
       version: text(100),
       programNeeds: ENUM,
+      programUntried: NUMBER,
       signingIn: FLAG,
       lastSignIn: ENUM,
       lastSignInId: ID,

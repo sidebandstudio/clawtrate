@@ -84,9 +84,12 @@ const SKILLS = [
 /**
  * A bot named Pip on garden-small, made through the phone's own engine client on an engine whose
  * agent lists `MODELS`; `prune` is a skill of the bot's own folder. Once `skills` is set, a task's
- * turn has run and the agent has said what it offers.
+ * turn has run and the agent has said what it offers. With `decides`, its agent decides by itself
+ * when it asks.
  */
-async function pip(options: { skills?: boolean; turns?: Parameters<typeof engine>[0] } = {}) {
+async function pip(
+  options: { skills?: boolean; turns?: Parameters<typeof engine>[0]; decides?: true } = {},
+) {
   const started = await engine(
     options.turns ?? [
       [
@@ -94,7 +97,10 @@ async function pip(options: { skills?: boolean; turns?: Parameters<typeof engine
         { type: "say", pieces: ["Done."] },
       ],
     ],
-    { look: async () => ({ found: true, signedIn: true, models: MODELS }) },
+    {
+      look: async () => ({ found: true, signedIn: true, models: MODELS }),
+      ...(options.decides && { agent: { capabilities: { ownPermissions: true } } }),
+    },
   );
   // Every frame the phone's client sends the engine, as `peer` records them.
   const frames: Array<{ t: string; kind: string; payload: unknown }> = [];
@@ -408,6 +414,21 @@ describe("a bot's profile on the engine", () => {
       }));
     });
     expect(modifierOf(toggle().props, "disabled")).toBe(true);
+  });
+
+  it("#5616: on an agent that decides by itself when it asks, Ask before changes is a row that says so, with no switch", async () => {
+    const chosen = await pip({ decides: true });
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("bot-decides-itself"));
+    expect(ids(view)).not.toContain("bot-ask-first");
+    const row = view.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "bot-decides-itself",
+    );
+    expect(modifierOf(row.props, "accessibilityLabel")).toBe("Codex decides this itself.");
+    // Its name above it, in the row the switch had.
+    let stack = row.parent!;
+    while (stack.type !== ("VStack" as never)) stack = stack.parent!;
+    expect(stack.findAll((node) => node.children.includes("Ask before changes"))).not.toEqual([]);
   });
 
   it("#4412: Uses your profile is the system's switch, not a hosted one, and saves both choices to the bot after a visit to its memory", async () => {
