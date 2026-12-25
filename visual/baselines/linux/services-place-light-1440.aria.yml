@@ -45,8 +45,9 @@
     - button "Change"
     - term: Place
     - definition:
-      - link "Open in Discord":
+      - 'link "Open in Discord, #rota"':
         - /url: https://discord.com/channels/880000000000000001/880000000000000002
+        - text: Open in Discord
     - term: Who sees the answers
     - definition: Only you, until you post one
     - paragraph: Pip can answer from its own files.

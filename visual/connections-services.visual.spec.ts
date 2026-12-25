@@ -1248,14 +1248,17 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
               ...state.serviceLinks!,
               links: state
                 .serviceLinks!.links.filter((each) => each.id !== "link-discord-other")
-                .map(({ placeId, ...each }) =>
-                  each.id === "link-discord" ? { ...each, by: "Rae" } : { ...each, placeId },
-                ),
+                .map((each) => {
+                  if (each.id !== "link-discord") return each;
+                  // As the engine says someone else's: with no name and no id of its place.
+                  const { placeId: _, ...theirs } = each;
+                  return { ...theirs, place: null, by: "Rae" };
+                }),
             },
           })),
         );
         await service(page, "discord", "Discord");
-        await expect(page.getByTestId("link-link-discord")).toContainText("Rae");
+        await expect(page.getByTestId("link-link-discord")).toContainText("Channel Rae linked");
         const can = page.getByTestId("service-can-do");
         await expect(can).toContainText("Who sees the answers");
         await expect(can).not.toContainText("Answer in a channel");
