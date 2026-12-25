@@ -241,8 +241,11 @@ export async function startWindowsControl(
         // Up to the first still held, so however many there are, a connection costs one try.
         for (const each of kept) {
           removeProof(each);
-          if (existsSync(each)) break;
           kept.delete(each);
+          if (!existsSync(each)) continue;
+          // Last in line, so one held for good keeps no other waiting.
+          kept.add(each);
+          break;
         }
       });
     },
