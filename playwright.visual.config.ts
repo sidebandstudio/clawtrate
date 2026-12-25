@@ -118,6 +118,10 @@ export default defineConfig({
     timezoneId: "America/New_York",
     // The app's own default, for a test that names no theme.
     colorScheme: "dark",
+    // Each test loads the page's whole script afresh. V8 leaves out its line numbers and reads it all
+    // once more when something asks for one, which every load here does. Kept from the start, they
+    // save about a fifth of a load.
+    launchOptions: { args: ["--js-flags=--no-enable-lazy-source-positions"] },
     // Recording traces on every passing visual test doubles CPU across thousands of fixture runs;
     // CI retries once so any failing or flaky test still captures a full trace on its retry.
     trace: "on-first-retry",
