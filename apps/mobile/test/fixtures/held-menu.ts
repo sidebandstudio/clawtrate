@@ -20,11 +20,17 @@ export type HeldMenuShown = {
 const flat = (rows: readonly ChatMenuRow[]): ChatMenuRow[] =>
   rows.flatMap((row) => [row, ...flat(row.rows ?? [])]);
 
-/** The menu touching and holding `node` opens, or undefined when it opens none. */
+/** The menu touching and holding `node` (or its bot message actions button) opens, or undefined. */
 export function heldMenu(node: ReactTestInstance): HeldMenuShown | undefined {
   let around: ReactTestInstance | null = node;
   while (around && !(typeof around.type === "string" && around.props.testID === "held-menu"))
     around = around.parent;
+  if (!around) {
+    const buttons = node.findAll(
+      (each) => typeof each.type === "string" && each.props.testID === "message-actions",
+    );
+    around = buttons[0] ?? null;
+  }
   const menu = around?.props.menu as ChatMenu | undefined;
   if (!around || !menu || menu.rows.length === 0) return undefined;
   const view = around;
