@@ -151,7 +151,10 @@ svg {
   height: 1.65em;
   flex: none;
 }
-/* Each owner's own file, unchanged (icons.txt). Where a mark has two, the light one stands on a dark
+.i-claude {
+  color: #de7954;
+}
+/* Each service's own file, unchanged (icons.txt). Where a mark has two, the white one stands on a dark
    background: in the dark theme, and in what is dark in both. */
 :root,
 .channel-ui,
@@ -159,45 +162,25 @@ svg {
 .out-link {
   --discord: url("assets/logos/discord-white.svg");
   --github: url("assets/logos/github-white.svg");
-  --openai: url("assets/logos/openai-white.svg");
-  --opencode: url("assets/logos/opencode-dark.svg");
 }
 [data-theme="light"] {
   --discord: url("assets/logos/discord-blurple.svg");
   --github: url("assets/logos/github-black.svg");
-  --openai: url("assets/logos/openai-black.svg");
-  --opencode: url("assets/logos/opencode-light.svg");
 }
-.i-claude,
 .i-discord,
 .i-github,
-.i-slack,
-.codex-mark,
-.copilot-mark,
-.opencode-mark {
-  display: inline-block;
-  background: center / contain no-repeat content-box;
-}
-.i-claude {
-  background-image: url("assets/logos/claude.svg");
-}
 .i-slack {
-  background-image: url("assets/logos/slack.svg");
+  display: inline-block;
+  background: center / contain no-repeat;
 }
 .i-discord {
   background-image: var(--discord);
 }
-.i-github,
-.copilot-mark {
+.i-github {
   background-image: var(--github);
 }
-/* Half of its file is clear space around the mark. */
-.codex-mark {
-  background-image: var(--openai);
-  background-size: 190%;
-}
-.opencode-mark {
-  background-image: var(--opencode);
+.i-slack {
+  background-image: url("assets/logos/slack.svg");
 }
 [hidden] {
   display: none !important;
@@ -4060,6 +4043,15 @@ html:has(.work-result[open]) {
   }
 }
 
+/* Agent logos use their original color, or the theme foreground for one-color marks. */
+.opencode-mark,
+.kiro-mark,
+.copilot-mark {
+  filter: invert(1);
+}
+[data-theme="light"] :is(.opencode-mark, .kiro-mark, .copilot-mark) {
+  filter: none;
+}
 .provider-row,
 .provider-examples.ready > .options {
   display: flex;
@@ -4089,6 +4081,11 @@ html:has(.work-result[open]) {
 .provider-examples .options button .mark-img {
   width: 1.65em;
   height: 1.65em;
+}
+.provider-row .claudecode-mark,
+.provider-examples .options button .claudecode-mark {
+  width: 1.82em;
+  height: 1.82em;
 }
 .provider-row .opencode-mark,
 .provider-examples .options button .opencode-mark {
