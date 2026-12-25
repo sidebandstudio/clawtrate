@@ -671,6 +671,7 @@ const runError = object<RunError>()({
   quiet: FLAG,
   reason: ENUM,
   resetsAt: NUMBER,
+  free: FLAG,
   subscription: ID,
   worksOn: ID,
   choice: ID,

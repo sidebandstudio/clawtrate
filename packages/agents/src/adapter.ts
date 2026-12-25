@@ -403,11 +403,13 @@ export type AgentLook =
    * program's own list, as it gave it, only when it gave one. `signedOutBecause`, only when signed
    * out: `unreachable` when this session cannot reach where the program keeps its sign-in.
    * `signedIn` is left out when nothing the program gave says whether it is signed in.
+   * `onlyFree`, only then: it has no sign-in, and every model it can run is one of its own free ones.
    */
   | {
       readonly found: true;
       readonly signedIn?: boolean;
       readonly signedOutBecause?: "unreachable";
+      readonly onlyFree?: true;
       readonly plan?: string;
       readonly models?: readonly AgentModel[];
       /** Only when `readLimits` said to ask and the program answered. */
@@ -767,8 +769,16 @@ export interface ToolsEvent {
 }
 
 export type TurnFailure =
-  /** `resetsAt` is an ISO 8601 time, when the agent gives one. */
-  | { readonly kind: "usage_limit"; readonly resetsAt?: string; readonly message?: string }
+  /**
+   * `resetsAt` is an ISO 8601 time, when the agent gives one. `free`: what is used up is the
+   * agent's own free models, whatever else it can run.
+   */
+  | {
+      readonly kind: "usage_limit";
+      readonly resetsAt?: string;
+      readonly free?: true;
+      readonly message?: string;
+    }
   /** `not_found`: the agent's program is not on this computer. */
   | {
       readonly kind: "not_found" | "not_signed_in" | "process_ended" | "busy";

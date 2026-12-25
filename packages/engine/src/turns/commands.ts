@@ -86,6 +86,7 @@ import {
   REACTION_NOT_ONE,
   REACTION_TOO_MANY,
   REPLY_PREVIEW_CHARS,
+  FREE_MODELS_CHOICE,
   RULES_CHOICE,
   type RequestAction,
   isReaction,
@@ -2080,12 +2081,14 @@ const RUNNER: Record<string, Decider> = {
         ? { failureDetail }
         : {};
     // The choice an authentication was asked for, or the model refused, on those failures alone;
-    // the bot's rules, on a failure their agent couldn't be held to.
+    // the bot's rules, on a failure their agent couldn't be held to; the agent's free models, on
+    // their own limit.
     const choice =
       ((failureKind === "auth-required" || failureKind === "model-refused") &&
         typeof failureChoice === "string" &&
         failureChoice !== "") ||
-      (failureKind === "other" && failureChoice === RULES_CHOICE)
+      (failureKind === "other" && failureChoice === RULES_CHOICE) ||
+      (failureKind === "usage-limit" && failureChoice === FREE_MODELS_CHOICE)
         ? { failureChoice }
         : {};
     const failure =

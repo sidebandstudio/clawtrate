@@ -205,12 +205,15 @@ export function UsedUp({
       setMoving(false);
     }
   };
+  const [until, forNow] = used.free
+    ? [W.freeUsedUp, W.freeUsedUpForNow]
+    : [W.usedUp, W.usedUpForNow];
   const line =
     movedTo !== undefined
       ? W.nowRunsOn(botName, providerName(movedTo, accounts.accounts))
       : used.until === null
-        ? W.usedUpForNow(name)
-        : W.usedUp(name, untilWords(used.until, now));
+        ? forNow(name)
+        : until(name, untilWords(used.until, now));
   const runs = movedTo !== undefined && runNow?.button;
   const refused = error ?? (canRetry ? retry.error : (atReset?.error ?? null));
   const again = movedTo === undefined && atReset !== null && !atReset.waiting ? atReset : null;

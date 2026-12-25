@@ -362,6 +362,53 @@ async function usedUp(
   }, shown);
 }
 
+/** The turn `usedUp` stopped, as one OpenCode's free models stopped, with Otto on OpenCode. */
+async function freeModelsUsedUp(page: Page) {
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => {
+      const runs = Object.values(state.transcripts).flatMap((each) => each.runs);
+      const until = runs.find((run) => run.error)?.error?.resetsAt ?? null;
+      const [other] = state.accounts.accounts;
+      return {
+        ...state,
+        accounts: {
+          ...state.accounts,
+          accounts: [
+            ...state.accounts.accounts,
+            {
+              ...other!,
+              ...{ id: "opencode:opencode", provider: "opencode", subscription: "opencode" },
+              ...{ title: "OpenCode", detail: "Through OpenCode on this Mac.", status: "unknown" },
+              out: { until },
+            },
+          ],
+          bindings: state.accounts.bindings.map((each) =>
+            each.botId === "otto"
+              ? { ...each, account: "opencode:opencode", provider: "opencode" }
+              : each,
+          ),
+        },
+        transcripts: Object.fromEntries(
+          Object.entries(state.transcripts).map(([key, transcript]) => [
+            key,
+            {
+              ...transcript,
+              runs: transcript.runs.map((run) =>
+                run.error
+                  ? { ...run, error: { ...run.error, free: true, subscription: "opencode" } }
+                  : run,
+              ),
+            },
+          ]),
+        ),
+      } as ClawtrateState;
+    });
+  });
+}
+
 /**
  * Otto on Work, its turn stopped by Work's usage limit, on a page clock stopped a minute after the
  * fixture's time. The turn's own reset and Work's mark are each 12,345 ms after that plus `turnAt`
@@ -1446,6 +1493,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await picture(page, `used-up-for-now-dark-${size.name}.png`);
     });
+
+    for (const forNow of [false, true]) {
+      test(`OpenCode's free models used up, ${forNow ? "with no time" : "until 7:20 PM"}: the chat names them`, async ({
+        page,
+      }) => {
+        await usedUp(page, ["opencode:opencode"], { forNow });
+        await freeModelsUsedUp(page);
+        const card = page.getByTestId("used-up");
+        await expect(card.locator(".fr-name")).toHaveText(
+          `OpenCode's free models are used up ${forNow ? "for now" : "until 7:20 PM"}.`,
+        );
+        await expect(card.getByRole("button")).toHaveText([
+          ...(forNow ? [] : ["Try again at 7:20 PM"]),
+          "View in Providers",
+          "Get help",
+        ]);
+        await picture(page, `used-up-free-${forNow ? "for-now-" : ""}dark-${size.name}.png`);
+      });
+    }
 
     test("a usage-limited turn from before the update: its two facts, then nothing sent as its reset passes", async ({
       page,
