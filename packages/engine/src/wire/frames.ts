@@ -439,8 +439,8 @@ export interface ShellServiceLinks {
   /** Whether the engine and the channel service reach each other now. */
   reachable: boolean;
   links: ServiceLink[];
-  /** Each bot that can't be linked: `codex`, its agent can't be held to only answering. */
-  cannotLink: { botId: string; why: "codex" | "other" }[];
+  /** Each bot that can't be linked. An agent's id: that agent can't be held to only answering. */
+  cannotLink: { botId: string; why: BotAgent | "other" }[];
   linking: ServiceLinking | null;
   /**
    * What waits for the person this shell is for, or is going out for them, with no word of it:

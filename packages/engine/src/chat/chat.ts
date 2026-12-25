@@ -31,7 +31,7 @@ import { titleFrom } from "../tasks/commands.ts";
 import { whyTaskNotRunnable } from "../turns/commands.ts";
 import { accountsClosedIn, type From } from "../turns/speaker.ts";
 import type { CommitResult, Payload, StateView, StoredEvent } from "../types.ts";
-import type { ChatService, ServiceLink, TaskFile, Turn } from "../wire/frames.ts";
+import type { BotAgent, ChatService, ServiceLink, TaskFile, Turn } from "../wire/frames.ts";
 import type { ChatFiles } from "./service-files.ts";
 import { withoutMissing } from "./commands.ts";
 import type { FromChannel, NotRead } from "./reading.ts";
@@ -469,6 +469,16 @@ export class Chat {
   linkable(botId: string): boolean {
     const bot = this.#state.bot(botId);
     return bot?.status === "ready" && bot.worksOn === null && this.#options.onlyAnswers(bot.agent);
+  }
+
+  /**
+   * Why no place can be linked to the bot: the id of its agent, when that can't be held to only
+   * answering, or `other`. Undefined when one can.
+   */
+  notLinkable(botId: string): BotAgent | "other" | undefined {
+    const bot = this.#state.bot(botId);
+    if (bot !== undefined && !this.#options.onlyAnswers(bot.agent)) return bot.agent;
+    return this.linkable(botId) ? undefined : "other";
   }
 
   /** Whether the person may have a link now: the original owner, or an Owner of the team. */
