@@ -113,7 +113,13 @@ function draw(
     engine,
     first = false,
     chosen = null,
-  }: { engine: boolean; first?: boolean; chosen?: string | null },
+    permissions,
+  }: {
+    engine: boolean;
+    first?: boolean;
+    chosen?: string | null;
+    permissions?: "ask" | "full" | undefined;
+  },
   list: GatewayAccount[] = [CODEX, CLAUDE, WORK],
   more: {
     accounts?: Partial<AccountsState>;
@@ -142,6 +148,7 @@ function draw(
         account: chosen,
         model: chosen ? "default" : null,
         effort: null,
+        ...(permissions && { permissions }),
       },
       step: "account",
     });
@@ -294,6 +301,66 @@ describe("New bot on the engine", () => {
         expect(html).not.toContain(">Set up<");
       }
       expect(radios(draw({ engine: true, first: true }, [open], models))[0]?.checked).toBe(true);
+    });
+  });
+
+  it("#5467: an OpenCode no bot runs on yet can't be chosen, and the line under Create says why", () => {
+    const list = [
+      CODEX,
+      account("opencode:opencode", {
+        ...{ title: "OpenCode", detail: "Through OpenCode on this Mac.", status: "unknown" },
+        programUntried: 2,
+      }),
+    ];
+    const models = { accounts: { models: [model("opencode", "OpenCode picks")] } };
+    expect(radios(draw({ engine: true }, list, models))).toContainEqual({
+      ...{ name: "OpenCode, Version 2 doesn't work yet", checked: false, disabled: true },
+    });
+    const held = draw({ engine: true, chosen: "opencode:opencode" }, list, models);
+    expect(createLine(held)).toBe("OpenCode 2 can't run this bot yet.");
+    expect(create(held)).toContain("disabled");
+  });
+
+  describe("with an OpenCode too old", () => {
+    const old = (programNeeds: "runs" | "asks") =>
+      account("opencode:opencode", {
+        title: "OpenCode",
+        detail: "Through OpenCode on this Mac.",
+        status: "ok",
+        programNeeds,
+      });
+    const models = { accounts: { models: [model("opencode", "OpenCode picks")] } };
+    const ASKS = "Update OpenCode on this Mac to use Ask before changes.";
+
+    it("#5467: for any bot, it can't be chosen, and the line under Create says why", () => {
+      const list = [CODEX, old("runs")];
+      expect(radios(draw({ engine: true }, list, models))).toContainEqual({
+        ...{ name: "OpenCode, Needs an update", checked: false, disabled: true },
+      });
+      const held = draw({ engine: true, chosen: "opencode:opencode" }, list, models);
+      expect(createLine(held)).toBe(
+        "OpenCode on this Mac needs an update, so it can't run this bot.",
+      );
+      expect(create(held)).toContain("disabled");
+    });
+
+    it("#5467: for one that asks, it can be chosen, and Create waits while the bot is to ask", () => {
+      const on = (permissions?: "ask" | "full", list = [old("asks")]) =>
+        draw({ engine: true, chosen: "opencode:opencode", permissions }, list, models);
+      for (const permissions of [undefined, "ask"] as const) {
+        const html = on(permissions);
+        expect(html).toContain(ASKS);
+        expect(create(html)).toContain("disabled");
+      }
+      const full = on("full");
+      expect(full).not.toContain(ASKS);
+      expect(create(full)).not.toContain("disabled");
+      const { programNeeds: _needs, ...current } = old("asks");
+      expect(create(on(undefined, [current]))).not.toContain("disabled");
+      // The first bot asks, and has no choice for it here.
+      const first = draw({ engine: true, first: true }, [old("asks")], models);
+      expect(createLine(first)).toBe(ASKS);
+      expect(create(first)).toContain("disabled");
     });
   });
 

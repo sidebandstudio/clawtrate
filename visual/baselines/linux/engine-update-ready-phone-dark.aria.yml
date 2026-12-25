@@ -1,4 +1,4 @@
-- dialog "Engine update":
-  - group "Engine update":
-    - status: Engine 0.0.9 is behind Clawtrate 0.1.0 Updating restarts the engine on Devbox for about a minute.
-    - button "Update engine"
+- dialog "Clawtrate update":
+  - group "Clawtrate update":
+    - status: Clawtrate 0.1.0 is available for Devbox Updating restarts Clawtrate on Devbox for about a minute.
+    - button "Update Clawtrate on Devbox"

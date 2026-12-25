@@ -38,21 +38,19 @@
     - button "Total tokens 33.45M" [pressed]
     - button "API equivalent $48.94 Not a bill · Prices cover 93% of tokens"
     - button "Cached input 20.74M"
-    - button "About how usage is calculated" [expanded]
-  - note:
+    - button "How usage is calculated"
+  - dialog "How usage is calculated":
+    - heading "How usage is calculated" [level=2]
+    - button "Close"
     - paragraph: The chart follows your filters. It includes work recorded by Clawtrate on the selected accounts, including routines and bot handoffs.
-    - heading "Token breakdown" [level=5]
-    - term: New input
-    - definition: 9,699,983
-    - term: Cached input
-    - definition: 20,737,908
-    - term: Output
-    - definition: 3,010,338
-    - term: Total tokens
-    - definition: 33,448,229
-    - heading "API equivalent" [level=5]
+    - group "Token breakdown":
+      - heading "Token breakdown" [level=4]
+      - text: New input 9,699,983 Cached input 20,737,908 Output 3,010,338 Total tokens 33,448,229
+    - group "API equivalent":
+      - heading "API equivalent" [level=4]
+      - text: Estimated value About what these tokens would cost at API prices. Not a bill · Prices cover 93% of tokens $48.94
     - paragraph:
-      - text: About what these tokens would cost at API prices. For Claude it is what Claude Code itself reports, or worked out from
+      - text: For Claude it is what Claude Code itself reports, or worked out from
       - link "Anthropic's published prices":
         - /url: https://platform.claude.com/docs/en/about-claude/pricing
       - text: where it reported none. For Codex it is worked out from
@@ -61,6 +59,7 @@
       - text: . Both were read on Dec 22, 2026. A run counts at its main model's price.
     - paragraph: You aren't being charged this amount. Subscription limits use each provider's own rules. Neither those limits nor your actual bill can be inferred from token counts.
     - paragraph: 3 runs didn't report what they used, so they aren't in any figure. 3 runs reported only part of what they used. Read 5:40 PM.
+    - button "Done"
   - button "Filter to Codex": Codex
   - button "Filter to Claude Code": Claude Code
   - radiogroup "Compare usage by":

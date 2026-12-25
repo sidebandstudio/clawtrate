@@ -41,6 +41,9 @@
     - button "Otto": Otto Calendar
     - button "Pip": Pip Gmail and Calendar
     - button "Quartermaster of the Family Calendar and Errands": Quartermaster of the Family Calendar and Errands No access
+  - group "Get started":
+    - heading "Get started" [level=4]
+    - button "Looking for another app?": Looking for another app? Find a way to work with an app you haven't connected.
     - paragraph: Access to an account is separate for every bot. A new bot starts with none.
   - status
 - status

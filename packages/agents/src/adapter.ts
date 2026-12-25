@@ -404,9 +404,14 @@ export type AgentLook =
    * out: `unreachable` when this session cannot reach where the program keeps its sign-in.
    * `signedIn` is left out when nothing the program gave says whether it is signed in.
    * `onlyFree`, only then: it has no sign-in, and every model it can run is one of its own free ones.
+   * `needs` is what a newer version of the program is needed for: any bot (`runs`), or one that
+   * asks before changes (`asks`). `untried` is the first number of a version too new to have been
+   * tried here: no bot runs on it, and nothing else of the program was looked at.
    */
   | {
       readonly found: true;
+      readonly needs?: "runs" | "asks";
+      readonly untried?: number;
       readonly signedIn?: boolean;
       readonly signedOutBecause?: "unreachable";
       readonly onlyFree?: true;
@@ -792,6 +797,9 @@ export type TurnFailure =
    * `message` is the line for the person (`RulesNotHeldError`). A mark for the same reason.
    * `notKept`: the program didn't say it started with no tool but those an `ownFolderOnly` session has.
    * `notLimited`: it didn't say it started with nothing to act with, as an `answersOnly` one has to.
+   * `folderChanged`: the program can't go on as its folder is now, and starts anew with the next turn.
+   * Who began the turn decides the line for the person (`folderChangedLine`). `message` is a person's,
+   * for an engine from before the mark.
    */
   | {
       readonly kind: "other";
@@ -802,6 +810,7 @@ export type TurnFailure =
       readonly rulesNotHeld?: true;
       readonly notKept?: true;
       readonly notLimited?: true;
+      readonly folderChanged?: true;
     }
   /**
    * The program said this attempt needs a sign-in for the model it was made on, `choice`, the

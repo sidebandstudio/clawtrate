@@ -28,7 +28,12 @@ const jobs = [
   ["windows", WINDOWS_PATHS],
   ["windows-package", WINDOWS_PACKAGE_PATHS],
 ] as const;
-const windowsSteps = jobs.flatMap(([name]) => workflow.jobs[name]!.steps);
+/** The windows job, and the one that runs its longest check beside it. */
+const stepsOf = (name: string) =>
+  [name, ...(name === "windows" ? ["windows-probe"] : [])].flatMap(
+    (each) => workflow.jobs[each]!.steps,
+  );
+const windowsSteps = jobs.flatMap(([name]) => stepsOf(name));
 
 /** The built app, from the entries electron-vite builds for main, preload, renderer and engine utility. */
 const APP = [
@@ -145,7 +150,7 @@ const UNIT_GLOBS = [
 const WINDOWS_FILE = /\.windows\.test\.ts$/;
 
 /** Each other step of the windows job that runs vitest: its test files and its `-t` filter. */
-const vitestSteps = workflow.jobs.windows!.steps.flatMap((step) => {
+const vitestSteps = stepsOf("windows").flatMap((step) => {
   const command = step.run?.split("\n").find((line) => /vitest run \S+\.test\.ts/.test(line));
   if (!command) return [];
   const filter = new RegExp(/-t "([^"]+)"/.exec(command)?.[1] ?? "");
@@ -285,6 +290,7 @@ describe("the windows job's gate", () => {
   it("runs the job when the changes job says so", () => {
     for (const [name] of jobs)
       expect(workflow.jobs[name]!.if).toBe(`needs.changes.outputs.${name} == 'true'`);
+    expect(workflow.jobs["windows-probe"]!.if).toBe(workflow.jobs.windows!.if);
   });
 
   it("#309: the install guard's step fails unless each of the guard's cases ran and passed", () => {
@@ -341,9 +347,7 @@ describe("the windows job's gate", () => {
     const covered = new Set(tracked(...paths.map((path) => `:(glob)${path}`)));
     const missing = new Set<string>();
     for (const entry of STEPS) {
-      const matching = workflow.jobs[name]!.steps.filter((each) =>
-        stepText(each).includes(entry.step),
-      );
+      const matching = stepsOf(name).filter((each) => stepText(each).includes(entry.step));
       if (!matching.length) continue;
       const tests = matching.flatMap(
         (step) =>
@@ -381,7 +385,7 @@ describe("the windows job's gate", () => {
   it("#4005: runs the first window's probe once, after Electron is fetched, and fails unless every case passes", () => {
     const probeFile = "apps/desktop/test/windows-trial-native.test.ts";
     const variable = "CLAWTRATE_WINDOWS_TRIAL_NATIVE_TESTS";
-    const { steps, "runs-on": runner } = workflow.jobs.windows!;
+    const { steps, "runs-on": runner } = workflow.jobs["windows-probe"]!;
     // A GitHub-hosted image. On any other runner the probe fails its first case.
     expect(runner).toMatch(/^windows-\d{4}$/);
     const at = steps.findIndex((step) => step.run?.includes(probeFile));

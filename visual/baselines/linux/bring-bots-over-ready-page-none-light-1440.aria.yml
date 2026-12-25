@@ -33,7 +33,7 @@
       - status: Ready
     - listitem:
       - paragraph: Codex
-      - paragraph: Not on homelab.
+      - paragraph: Works with any ChatGPT plan, even the free one. Not on homelab.
       - button "Set up"
   - heading "Bring your bots over" [level=3]
   - paragraph: No bots found in OpenClaw on homelab.

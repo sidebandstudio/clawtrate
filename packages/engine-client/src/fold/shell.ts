@@ -266,6 +266,8 @@ function routineRunOf({ routineRun: run }: ShellTask): Pick<Task, "routineRun"> 
 export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
   const asking = askingOf(task);
   const waitingFor = task.waitingFor === "approval" || task.waitingFor === "question";
+  // Its message goes again by itself at the plan's reset: nothing failed for the lists meanwhile.
+  const waitsForReset = task.status === "failed" && task.waitsForReset === true;
   // The list goes by a task's last message, as the engine orders it.
   const updatedAt = task.lastMessageAt ?? task.updatedAt;
   return {
@@ -276,7 +278,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     preview: task.previewPlain ? task.preview : plainPreview(task.preview),
     ...(task.missedRun && { missedRun: task.missedRun }),
     updatedAt,
-    status: TASK_STATUS[task.status] ?? "idle",
+    status: waitsForReset ? "idle" : (TASK_STATUS[task.status] ?? "idle"),
     unread: task.unread,
     // A person's mark: an open chat's read on opening leaves it (`useGatewayRead`).
     ...(task.markedUnreadAt === undefined ? {} : { unreadMarker: task.markedUnreadAt }),
@@ -290,6 +292,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
     ...(task.lastMessageAt === null && { noMessages: true as const }),
     ...(task.cutOff === true && { cutOff: true as const }),
+    ...(waitsForReset && { waitsForReset }),
     ...(task.lastRun && {
       lastRun: {
         id: task.lastRun.turnId,
@@ -357,6 +360,8 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   installUnfinished: agent.installUnfinished,
   ...(agent.signedOutBecause === undefined ? {} : { signedOutBecause: agent.signedOutBecause }),
   ...(agent.version === undefined ? {} : { version: agent.version }),
+  ...(agent.programNeeds === undefined ? {} : { programNeeds: agent.programNeeds }),
+  ...(agent.programUntried === undefined ? {} : { programUntried: agent.programUntried }),
   signingIn: agent.signingIn,
   lastSignIn: agent.lastSignIn,
   // Absent from an engine that gives no mark: the page then keeps to what it saw running.

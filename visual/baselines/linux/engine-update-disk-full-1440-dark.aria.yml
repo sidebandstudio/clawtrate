@@ -1,4 +1,4 @@
-- dialog "Engine update":
-  - group "Engine update":
+- dialog "Clawtrate update":
+  - group "Clawtrate update":
     - status: Couldn't update Clawtrate on Devbox. There isn't enough free space on Devbox for the update. Make some room, then try again. Devbox still runs the version it had.
     - button "Try again"

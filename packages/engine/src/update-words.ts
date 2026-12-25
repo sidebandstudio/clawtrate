@@ -6,7 +6,8 @@
 
 export const UPDATE_REASONS = {
   "no-feed": "Couldn't reach the update server.",
-  "bad-signature": "The download wasn't signed by Clawtrate, so it wasn't installed.",
+  "bad-signature":
+    "The update server's answer wasn't signed by Clawtrate. Try again in a few minutes.",
   "bad-feed": "The update server's answer couldn't be read.",
   "bad-download": "The download didn't finish intact.",
   "bad-package": "The download didn't pass its checks, so it wasn't installed.",
@@ -18,6 +19,7 @@ export const ENGINE_REASONS = {
   "not-newer": "The newest release is older than this engine.",
 } as const;
 export const UPDATE_REASONS_THEN = {
+  "bad-signature": "The update server's answer wasn't signed by Clawtrate.",
   "no-file": "There was no engine release for this kind of computer yet.",
   "not-newer": "The newest release was older than this engine.",
 } as const;

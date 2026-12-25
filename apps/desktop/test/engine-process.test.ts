@@ -777,6 +777,23 @@ describe("what the app says when its engine can't start", () => {
     });
   });
 
+  it("#5640: says the records can't be put back when their copy is gone, and never to go back to the version before", async () => {
+    const { engine, channels } = supervised();
+    const sent = { why: "failing", failures: 3, reason: "Port 4790 is in use.", copyGone: true };
+    channels[0]!.port2.postMessage({ type: "failed", code: "HELD", ...sent });
+    const held = await engine.ready.catch((error: unknown) => error as EngineHeldError);
+    expect(held).toMatchObject({ code: "HELD", held: sent });
+    const gone =
+      "Clawtrate's engine failed to start 3 times after this update and stopped trying. It couldn't put its records back as they were, because the copy it made first is gone or can't be used. The records are still here, changed for this version, so the version you had before can't open them.";
+    const after = "If that doesn't help, install a newer version of Clawtrate once there is one.";
+    expect(heldDetail((held as EngineHeldError).held)).toBe(
+      `${gone} The last failure: Port 4790 is in use. Fix that and try again. ${after}`,
+    );
+    expect(heldDetail({ why: "failing", failures: 3, copyGone: true })).toBe(
+      `${gone} Try again. ${after}`,
+    );
+  });
+
   it("leaves on its other button, Esc or a close box", async () => {
     quietErrors();
     const { dialog, boxes } = fakeDialog([1]);

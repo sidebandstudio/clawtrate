@@ -323,6 +323,35 @@
   field-sizing: content;
 }
 
+/* Describe a team: whom to ask, on the sheet's own ground, and the examples under the field. */
+.sp-team-describe > .sp-row {
+  padding: 0 0 6px;
+}
+
+.sp-team-describe textarea.b-job {
+  min-height: calc(4lh + 18px);
+}
+
+.sp-team-describe .avatar {
+  width: 34px;
+  height: 34px;
+}
+
+.sp-team-describe .sp-value {
+  max-width: 40%;
+}
+
+.sp-team-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 12px;
+}
+
+.sp-team-sheet .b-foot > .b-actions {
+  justify-content: flex-end;
+}
+
 .sp-team-pick {
   margin-top: 19px;
 }
@@ -485,14 +514,15 @@
   --edge: 22px;
 }
 
-/* A weekly limit's dialog has this title and × too (week-limit.css). */
-:is(.sp-team-sheet[data-review], .wl-sheet) .b-head {
+/* A weekly limit's dialog (week-limit.css) and every sheet Settings opens (parts.css) have this
+   title and × too. */
+:is(.sp-team-sheet[data-review], .wl-sheet, .b-dialog[data-from="settings"]) .b-head {
   grid-template-columns: minmax(0, 1fr) auto;
   min-height: 64px;
   padding: 3px 16px 0 var(--edge);
 }
 
-:is(.sp-team-sheet[data-review], .wl-sheet) .b-head h2 {
+:is(.sp-team-sheet[data-review], .wl-sheet, .b-dialog[data-from="settings"]) .b-head h2 {
   grid-column: 1;
   font-size: 19px;
   font-weight: var(--weight-strong);
@@ -501,7 +531,7 @@
   text-align: left;
 }
 
-:is(.sp-team-sheet[data-review], .wl-sheet) .b-head .b-close {
+:is(.sp-team-sheet[data-review], .wl-sheet, .b-dialog[data-from="settings"]) .b-head .b-close {
   grid-column: 2;
 }
 
@@ -619,7 +649,7 @@
     --edge: 16px;
   }
 
-  :is(.sp-team-sheet[data-review], .wl-sheet) .b-head {
+  :is(.sp-team-sheet[data-review], .wl-sheet, .b-dialog[data-from="settings"]) .b-head {
     min-height: 60px;
     padding: 5px 12px 0 17px;
   }

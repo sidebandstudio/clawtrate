@@ -1,26 +1,17 @@
 // Settings › Providers on the engine, its list. Subscriptions: each with its agent's logo, its name,
 // its plan or what it needs (in words, amber), Default where its agent's new bots start, and the
-// faces of the bots on it; its page is behind its chevron. Bots: each with its job in a line and the
+// faces of the bots on it; its page is behind its chevron. Bots: each with its label and the
 // subscription it runs on, which its row changes in the sheet the bot's own settings open. Last, a
 // way to Usage.
 
-import {
-  isJobDocument,
-  type AccountsState,
-  type Bot,
-  type ConnectionState,
-  type GatewayAccount,
-} from "@clawtrate/core";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { AccountsState, Bot, ConnectionState, GatewayAccount } from "@clawtrate/core";
+import { useRef, useState, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
-import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { useClawtrateState } from "../bridge.tsx";
 import { ChevronIcon, TrendIcon } from "../icons.tsx";
 import { LookAgain } from "../bots/AccountChoices.tsx";
 import { StateDot } from "../bots/parts.tsx";
-import { personalityExcerpt } from "../bots/Personality.tsx";
 import { RunsOnSheet } from "../bots/RunsOnSubscription.tsx";
-import { readBotJob, useJobSave } from "../bots/setup-ask.ts";
-import { offerScope } from "../bots/setup-offers.ts";
 import {
   botsOn,
   botsWord,
@@ -239,7 +230,7 @@ export function ProviderRow({
 }
 
 /**
- * Each bot with its job and what it runs on. Pressing one opens the sheet its own settings open,
+ * Each bot with its label and what it runs on. Pressing one opens the sheet its own settings open,
  * which moves it from its next task; one that works on another computer says so, and is changed
  * there, from its own settings.
  */
@@ -271,7 +262,6 @@ function BotRows({
             key={bot.id}
             bot={bot}
             accounts={accounts}
-            connection={connection}
             away={
               bot.worksOn === undefined
                 ? undefined
@@ -298,22 +288,19 @@ function BotRows({
   );
 }
 
-/** A bot's row: its face, its name, its job's line, and what it runs on or where it works. */
+/** A bot's row: its face, its name, its label, and what it runs on or where it works. */
 function BotRow({
   bot,
   accounts,
-  connection,
   away,
   onOpen,
 }: {
   bot: Bot;
   accounts: AccountsState;
-  connection: ConnectionState;
   /** The other computer it works on, by name. */
   away: string | undefined;
   onOpen: () => void;
 }) {
-  const job = useJobLine(bot, connection);
   const binding = accounts.bindings.find((each) => each.botId === bot.id);
   const account =
     binding?.account == null
@@ -332,7 +319,7 @@ function BotRow({
   // Changed here only where the sheet can: on this computer, with its subscription read.
   if (binding === undefined || bot.worksOn !== undefined)
     return (
-      <SettingsRow icon={face} title={bot.name} line={job ?? undefined} testId={testId}>
+      <SettingsRow icon={face} title={bot.name} line={bot.theme} testId={testId}>
         {value && <span>{value}</span>}
       </SettingsRow>
     );
@@ -340,53 +327,10 @@ function BotRow({
     <SettingsOpenRow
       icon={face}
       title={bot.name}
-      line={job ?? undefined}
+      line={bot.theme}
       value={value && <span>{value}</span>}
       onOpen={onOpen}
       testId={testId}
     />
   );
-}
-
-/** A job as its row says it: its first line with words in it; null for none. */
-export function jobLine(job: string | null | undefined): string | null {
-  return (
-    job
-      ?.split("\n")
-      .find((line) => line.trim() !== "")
-      ?.trim() ?? null
-  );
-}
-
-/**
- * A bot's job as its row says it, read as its own settings read it: as the row is drawn, again on
- * each connection, when the bot changes it from a chat, and when it is saved here; a failed read
- * is asked again a few times. An answer for an older connection is dropped. A full personality
- * shows its first paragraph, as its settings show it.
- */
-function useJobLine(bot: Bot, connection: ConnectionState): string | null {
-  const bridge = useBridge();
-  const online = connection.status === "connected";
-  const at = connection.connectedAt;
-  const saves = useJobSave(bot.id, offerScope(connection));
-  const instructionsRev = bot.instructionsRev ?? 0;
-  const [read, setRead] = useState<{ botId: string; at: number | null; job: string | null } | null>(
-    null,
-  );
-  useEffect(() => {
-    if (!online) return;
-    return readBotJob(bridge, bot.id, ({ job }) => setRead({ botId: bot.id, at, job }));
-  }, [bridge, bot.id, at, online, instructionsRev, saves]);
-  const job = read?.botId === bot.id && read.at === at ? read.job : null;
-  const engine = connection.engine === true;
-  return useMemo(() => jobShown(job, engine), [job, engine]);
-}
-
-/**
- * What a bot's row says of its job: on the engine a full personality's first paragraph, as the
- * bot's settings show it; else the job's first line.
- */
-export function jobShown(job: string | null, engine: boolean): string | null {
-  if (job === null) return null;
-  return engine && isJobDocument(job) ? personalityExcerpt(job) : jobLine(job);
 }

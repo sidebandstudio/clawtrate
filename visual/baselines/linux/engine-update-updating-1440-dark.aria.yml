@@ -14,5 +14,5 @@
 - group "Your computers":
   - heading "Your computers" [level=4]
   - button "Devbox Updating": Devbox Engine 0.0.9 Updating
-  - group "Engine update":
+  - group "Clawtrate update":
     - status: Updating Clawtrate on Devbox… Downloading and checking the new version.

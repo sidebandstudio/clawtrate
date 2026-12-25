@@ -29,6 +29,7 @@
 - region "About you":
   - button "Back to General": General
   - heading "About you" [level=3]
+  - button "Add fact"
   - status:
     - text: Forgot “Accepted a summer internship in Lisbon, starting in June.”
     - button "Undo"
@@ -40,6 +41,6 @@
       - text: You · Fri
       - button "Edit"
       - button "Forget"
-  - button "Add something about you": Add
+  - paragraph: A detail meant for just one bot belongs in its own memory.
   - status: Forgot “Accepted a summer internship in Lisbon, starting in June.”
 - status

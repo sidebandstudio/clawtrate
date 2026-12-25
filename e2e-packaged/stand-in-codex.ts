@@ -1,6 +1,7 @@
 // The Codex stand-in the packaged console check (#312) puts first on the PATH, and the whole
 // environment a launch from its console gets. Nothing of the run's own environment passes beyond
 // the run's own folders, so neither a program nor a Codex home of the person's can be reached.
+import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, win32 } from "node:path";
 
@@ -49,19 +50,31 @@ export function standInEnvironment(
 }
 
 /**
- * Writes the stand-in into `bin`: a `codex.cmd` that has Windows PowerShell append its PID and its
- * console's window, 0 for none, to `record`, and exit. It runs nothing else.
+ * Writes the stand-in into `bin`: a `codex.exe`, the program the engine starts directly, that
+ * appends its PID and its console's window, 0 for none, to `record`, and exits. It runs nothing
+ * else. Windows PowerShell compiles it here, from C#, with the .NET Framework's own compiler.
  */
 export function codexStandIn(bin: string, record: string, systemRoot: string): void {
   mkdirSync(bin, { recursive: true });
-  const script = join(bin, "record.ps1");
-  const quoted = (value: string) => `'${value.replaceAll("'", "''")}'`;
+  const source = join(bin, "stand-in.cs");
+  const verbatim = (value: string) => `@"${value.replaceAll('"', '""')}"`;
   writeFileSync(
-    script,
-    String.raw`$ErrorActionPreference = 'Stop'
-Add-Content -LiteralPath ${quoted(record)} -Value "started $PID"
-Add-Type -Namespace ClawtrateCheck -Name Window -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();'
-Add-Content -LiteralPath ${quoted(record)} -Value ("window {0} {1}" -f $PID, [int64][ClawtrateCheck.Window]::GetConsoleWindow())
+    source,
+    `using System;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+
+public static class StandIn {
+  [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+
+  public static int Main() {
+    int pid = Process.GetCurrentProcess().Id;
+    File.AppendAllText(${verbatim(record)}, "started " + pid + "\\r\\n");
+    File.AppendAllText(${verbatim(record)}, "window " + pid + " " + GetConsoleWindow().ToInt64() + "\\r\\n");
+    return 0;
+  }
+}
 `,
   );
   const powershell = win32.join(
@@ -71,8 +84,18 @@ Add-Content -LiteralPath ${quoted(record)} -Value ("window {0} {1}" -f $PID, [in
     "v1.0",
     "powershell.exe",
   );
-  writeFileSync(
-    join(bin, "codex.cmd"),
-    `@"${powershell}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${script}"\r\n`,
+  const quoted = (value: string) => `'${value.replaceAll("'", "''")}'`;
+  const built = spawnSync(
+    powershell,
+    [
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `$ErrorActionPreference = 'Stop'; Add-Type -Path ${quoted(source)} -OutputAssembly ${quoted(join(bin, "codex.exe"))} -OutputType ConsoleApplication`,
+    ],
+    { encoding: "utf8", windowsHide: true },
   );
+  if (built.status !== 0)
+    throw new Error(`the Codex stand-in did not compile: ${built.error ?? built.stderr}`);
 }

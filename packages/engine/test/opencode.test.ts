@@ -5,7 +5,10 @@
 // stand-in with OpenCode's capabilities, and the look's answer is the test's.
 import { join } from "node:path";
 import {
+  ProgramNeedsError,
+  programNeedsLine,
   ScriptedAgent,
+  UntriedVersionError,
   type AgentAdapter,
   type AgentLook,
   type OpenSessionInput,
@@ -71,7 +74,11 @@ function setUpStand() {
   };
 }
 
-async function engineWith(adapter: AgentAdapter, home = join(tempDir("engine-opencode-"), "home")) {
+async function engineWith(
+  adapter: AgentAdapter,
+  home = join(tempDir("engine-opencode-"), "home"),
+  host?: string,
+) {
   const setUp = setUpStand();
   const fetched: string[] = [];
   const engine = await startEngine({
@@ -80,6 +87,7 @@ async function engineWith(adapter: AgentAdapter, home = join(tempDir("engine-ope
     agents: new Map([["opencode", adapter]]),
     env: { PATH: tempDir("path-") },
     clock: manualClock(),
+    ...(host !== undefined && { computer: { host, os: "macOS", arch: "arm64" } }),
     setUp: {
       start: setUp.start,
       platform: "darwin",
@@ -538,6 +546,93 @@ describe("OpenCode, offered", () => {
     expect(signInNeededLine("opencode")).toBe(
       "OpenCode isn't signed in. Sign in to it in Settings, then try again.",
     );
+  });
+
+  it.each([
+    ["Studio.local", "asks", "Update OpenCode on Studio to use Ask before changes."],
+    ["Studio.local", "runs", "Update OpenCode on Studio to use this bot."],
+    ["Studio.local", "version", "Couldn't check OpenCode's version on Studio. Try again."],
+    [undefined, "asks", "Update OpenCode on this computer to use Ask before changes."],
+  ] as const)(
+    "#5467: on %s, a turn its program can't run as it is (%s) says what to do, and where",
+    async (host, needs, line) => {
+      const { adapter } = openCode({ found: true, signedIn: true, models: MODELS }, []);
+      adapter.openSession = async () => {
+        throw new ProgramNeedsError(programNeedsLine("OpenCode", needs), needs);
+      };
+      const { peer } = await engineWith(adapter, undefined, host);
+      await shellWith(peer, settled);
+      const { taskId } = await botOn(peer);
+      await send(peer, "command", "message.send", { taskId, text: "Hello" });
+      const { events } = (await ended(peer)) as { events: { kind: string; payload: Frame }[] };
+      const end = events.find((event) => event.kind === "turn.ended")!;
+      expect(end.payload).toMatchObject({
+        ...{ status: "failed", failureKind: "other", failureMessage: line },
+      });
+    },
+  );
+
+  it.each([
+    [false, "Otto can't run on OpenCode 2 yet. Let Otto run on something else."],
+    [
+      true,
+      "Ask before changes doesn't work with OpenCode 2 yet. Turn it off for Otto, or let Otto run on something else.",
+    ],
+  ])("#5467: a turn on an OpenCode not tried yet says so in the chat, %#", async (asks, line) => {
+    const { adapter } = openCode({ found: true, signedIn: true, models: MODELS }, []);
+    adapter.openSession = async () => {
+      throw new UntriedVersionError("Not these words.", { major: 2, asks });
+    };
+    const { peer } = await engineWith(adapter);
+    await shellWith(peer, settled);
+    const { taskId } = await botOn(peer);
+    await send(peer, "command", "message.send", { taskId, text: "Hello" });
+    const { events } = (await ended(peer)) as { events: { kind: string; payload: Frame }[] };
+    expect(events.find((event) => event.kind === "turn.ended")!.payload).toMatchObject({
+      ...{ status: "failed", failureKind: "other", failureMessage: line },
+    });
+  });
+
+  it("#5467: its row says what it is too old for, also after a look that failed", async () => {
+    const usable = { found: true, signedIn: true, models: MODELS } as const;
+    const looks: { now: AgentLook } = { now: { ...usable, needs: "asks" } };
+    const { adapter } = openCode(looks.now, []);
+    const { engine, peer } = await engineWith({ ...adapter, look: async () => looks.now });
+    await shellWith(peer, settled);
+    /** The row as an app that comes now reads it, after another look. */
+    const after = async (look: AgentLook) => {
+      looks.now = look;
+      await send(peer, "call", "agents.look", { subscription: "opencode", fresh: true });
+      const later = await owner(engine.port);
+      later.send({ t: "follow", stream: "shell" });
+      return rowOf(await shellWith(later, settled));
+    };
+    const old = { state: "ready", programNeeds: "asks" };
+    expect(await after(looks.now)).toMatchObject(old);
+    const failed = await after({ found: true, couldNotLook: true });
+    expect(failed).toMatchObject({ ...old, checkFailed: "could-not-look" });
+    const updated = await after(usable);
+    expect(updated).not.toHaveProperty("programNeeds");
+  });
+
+  it("#5467: its row says a version no bot runs on yet, also after a look that failed, until another is there", async () => {
+    const looks: { now: AgentLook } = { now: { found: true, untried: 2 } };
+    const { adapter } = openCode(looks.now, []);
+    const { engine, peer } = await engineWith({ ...adapter, look: async () => looks.now });
+    expect(rowOf(await shellWith(peer, settled))).toMatchObject({ programUntried: 2 });
+    /** The row as an app that comes now reads it, after another look. */
+    const after = async (look: AgentLook) => {
+      looks.now = look;
+      await send(peer, "call", "agents.look", { subscription: "opencode", fresh: true });
+      const later = await owner(engine.port);
+      later.send({ t: "follow", stream: "shell" });
+      return rowOf(await shellWith(later, settled));
+    };
+    const failed = await after({ found: true, couldNotLook: true });
+    expect(failed).toMatchObject({ programUntried: 2, checkFailed: "could-not-look" });
+    const first = await after({ found: true, signedIn: true, models: MODELS });
+    expect(first).toMatchObject({ state: "ready" });
+    expect(first).not.toHaveProperty("programUntried");
   });
 
   it("with no list of its models kept yet, a bot has none and nothing is sent", async () => {

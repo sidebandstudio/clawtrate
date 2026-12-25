@@ -232,7 +232,7 @@ describe("#4320: a turn stopped for a rule its agent can't be held to", () => {
       ...emptyActivity,
       sessionKey: "agent:otto:task",
       status: "ready",
-      items: [],
+      items: [{ id: "m1", role: "user", blocks: [] }],
       runs: [run],
       outbox: [],
       error: null,

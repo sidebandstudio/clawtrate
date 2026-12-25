@@ -1,4 +1,4 @@
-- dialog "Engine update":
-  - group "Engine update":
+- dialog "Clawtrate update":
+  - group "Clawtrate update":
     - status: Couldn't update Clawtrate on Devbox. An earlier update on Devbox isn't finished. Try again in a minute.
     - button "Try again"

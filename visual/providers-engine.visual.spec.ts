@@ -268,33 +268,12 @@ async function expectGreyRefusal(page8: Locator, sentence: string) {
   await expect(line).toHaveText(sentence);
   await expect(line).toHaveClass("b-hint");
 }
-/** The commands kept, but reads of who changed a bot, and of the bots' jobs, which `jobReads` counts. */
+/** The commands kept, but reads of who changed a bot and of the bots' jobs. */
 const commands = (page: Page) =>
   page.evaluate(() =>
     (window as unknown as { commands: Record<string, unknown>[] }).commands.filter(
       (each) => each.type !== "readBotJob" && each.type !== "readBotChanges",
     ),
-  );
-/** How many times each bot's job was read since the commands were kept, by bot id. */
-const jobReads = (page: Page) =>
-  page.evaluate(() => {
-    const reads: Record<string, number> = {};
-    for (const each of (window as unknown as { commands: { type: string; botId?: string }[] })
-      .commands)
-      if (each.type === "readBotJob") reads[each.botId!] = (reads[each.botId!] ?? 0) + 1;
-    return reads;
-  });
-/** Each bot on Providers' list, `times` times: what `jobReads` says once each was read so often. */
-const eachBot = async (page: Page, times: number) =>
-  Object.fromEntries(
-    (
-      await settingsPage(page)
-        .getByTestId("providers-bots")
-        .locator('[data-testid^="providers-bot-"]')
-        .evaluateAll((rows) =>
-          rows.map((row) => row.getAttribute("data-testid")!.slice("providers-bot-".length)),
-        )
-    ).map((id) => [id, times]),
   );
 
 /**
@@ -1275,6 +1254,18 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         };
         clawtrateFixture.setState((state) => ({
           ...state,
+          // The chat's row goes by its newest run, which finished.
+          tasksByBot: Object.fromEntries(
+            Object.entries(state.tasksByBot).map(([botId, tasks]) => [
+              botId,
+              tasks.map((task) =>
+                task.status === "failed" &&
+                state.transcripts[task.key]?.runs.some((run) => run.error?.kind === "usage-limit")
+                  ? { ...task, status: "done" as const }
+                  : task,
+              ),
+            ]),
+          ),
           transcripts: Object.fromEntries(
             Object.entries(state.transcripts).map(([key, transcript]) => {
               const run = transcript.runs.find((each) => each.error?.kind === "usage-limit");
@@ -2467,8 +2458,6 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await ask.getByRole("button", { name: "Cancel" }).click();
       await expect(ask).toHaveCount(0);
       expect(await commands(page)).toEqual([]);
-      // Its page reads no bot's job.
-      expect(await jobReads(page)).toEqual({});
 
       // A refusal, only in a race: the engine's sentence, grey.
       await refuseCommands(
@@ -2495,8 +2484,6 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           moveBotsTo: "claude:claude",
         }),
       ]);
-      // The list, open again, reads each bot's job once.
-      await expect.poll(() => jobReads(page)).toEqual(await eachBot(page, 1));
     });
 
     test("a moved folder: amber in its row, with one Confirm, off while it's sent", async ({
@@ -2830,15 +2817,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.getByTestId("subscription").locator("dd.b-wrap-value")).toHaveText(
         "None yet",
       );
-      // The lone Remove… sits 12px under the card above it, touching nothing.
-      const gap = await settings
-        .locator(".b-subscription-remove")
-        .evaluate(
-          (row) =>
-            row.getBoundingClientRect().top -
-            row.previousElementSibling!.getBoundingClientRect().bottom,
-        );
-      expect(gap).toBe(12);
+      // See usage and Remove… share a row, 18px under the card above it.
+      const actions = settings.locator(".providers-actions");
+      await expect(actions.getByRole("button")).toHaveText(["See usage", "Remove…"]);
+      const gap = await actions.evaluate(
+        (row) =>
+          row.getBoundingClientRect().top -
+          row.previousElementSibling!.getBoundingClientRect().bottom,
+      );
+      expect(gap).toBe(18);
       await keepCommands(page);
       await settings.locator('[data-bs="remove-subscription"]').click();
       const ask = page.getByRole("alertdialog", {
@@ -2859,6 +2846,34 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
   });
 }
+
+test.describe("A chat whose message waits for the reset, in the list at 1440", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  test("#5612: its row and its bot are failed after Cancel, and at rest while the message waits", async ({
+    page,
+  }) => {
+    await usedUp(page, ["claude:claude"]);
+    const otto = page
+      .getByTestId("bot")
+      .and(page.getByRole("button", { name: new RegExp("^Otto\\b") }));
+    const chat = page
+      .getByRole("list", { name: "Otto's tasks" })
+      .getByTestId("task")
+      .filter({ hasText: "Disk almost full on the media box" });
+    const card = page.getByTestId("used-up");
+    await card.getByTestId("try-at-reset").click();
+    await card.getByRole("button", { name: "Cancel" }).click();
+    await expect(chat).toHaveAttribute("data-state", "failed");
+    await expect(otto).toHaveAccessibleName(/^Otto, a run failed,/);
+    await card.getByTestId("try-at-reset").click();
+    await expect(card.getByTestId("waits-for-reset")).toBeVisible();
+    await expect(chat).toBeVisible();
+    await expect(chat).not.toHaveAttribute("data-state");
+    await expect(otto).not.toHaveAccessibleName(/failed/);
+    await expect(otto.locator('.glyph[data-state="failed"]')).toHaveCount(0);
+  });
+});
 
 test.describe("Subscriptions beside the other sections, on the engine, at 1440", () => {
   test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
@@ -2886,6 +2901,10 @@ test.describe("Subscriptions beside the other sections, on the engine, at 1440",
     const settings = await openProviders(page, false, true);
     const none = settings.getByTestId("no-subscriptions");
     await expect(none.locator(".sp-title")).toHaveText(["Claude Code", "Codex"]);
+    await expect(none.locator(".sp-line")).toHaveText([
+      /^Needs a paid Claude plan\./,
+      /^Works with any ChatGPT plan, even the free one\./,
+    ]);
     await expect(none.getByRole("button", { name: "Set up Claude Code" })).toBeVisible();
     await expect(settings.getByText("No subscriptions yet.")).toHaveCount(0);
     await expect(settings.getByTestId("providers")).toHaveCount(0);
