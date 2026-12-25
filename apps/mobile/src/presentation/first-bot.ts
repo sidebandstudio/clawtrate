@@ -27,6 +27,7 @@ import type { PhoneAsk } from "../setup-asks.ts";
 import {
   accountPlan,
   botAccounts,
+  createFailedWords,
   drawBotPicture,
   engineCreate,
   newBotFoot,
@@ -81,7 +82,8 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   const { client, send, drafts, redact, sample, work, simulator } = useRuntime();
   const [draft, setDraft] = useState(() => initial(firstLook(simulator)));
   const [working, setWorking] = useState(false);
-  const [problem, setProblem] = useState<"picture" | "create" | null>(null);
+  /** What the last press's failure says, its picture's or its Create's. */
+  const [problem, setProblem] = useState<string | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
   const [ticked, setTicked] = useState<StarterBotId[]>([]);
   const [progress, setProgress] = useState<Partial<Record<StarterBotId, Row>>>({});
@@ -268,7 +270,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
     choices.length === 1 ? choices[0] : choices.find((each) => each.id === draft.account);
   const plan = choice ? accountPlan(accounts, choice.id) : null;
   const name = draft.name.trim();
-  const foot = newBotFoot(accounts.creation, working, problem === "create", !!plan && !!name, on);
+  const foot = newBotFoot(accounts.creation, working, problem, !!plan && !!name, on);
   const machine = on!;
   let disabled = null;
   if (foot.busy) disabled = foot.label;
@@ -289,7 +291,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       try {
         avatar = await drawBotPicture(draft.picture, capture);
       } catch {
-        setProblem("picture");
+        setProblem(PICTURE_FAILED);
         return;
       }
       const now = client.store.get();
@@ -323,7 +325,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       const botId = reserved(error);
       if (attempt && (botId || error instanceof OutcomeUnknownError))
         interrupted.current = { ...attempt, botId };
-      setProblem("create");
+      setProblem(createFailedWords(name, error, redact));
     } finally {
       pending.current = false;
       setWorking(false);
@@ -339,7 +341,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       failed,
       working,
       disabled,
-      note: problem === "picture" ? PICTURE_FAILED : foot.note,
+      note: problem === PICTURE_FAILED ? problem : foot.note,
       patch: (change: Partial<typeof draft>) => setDraft((before) => ({ ...before, ...change })),
       submit,
     },

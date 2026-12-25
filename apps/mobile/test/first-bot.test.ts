@@ -298,11 +298,20 @@ it("F-005 F-052: a refused create keeps the message and offers Send again", asyn
   const p = await phone();
   p.send.mockRejectedValueOnce(new Error("Refused"));
   await p.submit();
-  expect(p.flow.first?.note).toBe("Could not create the bot. Please try again.");
+  expect(p.flow.first?.note).toBe("Couldn't create Juniper. Refused");
   expect(p.words()).toBe(text);
   expect(p.ask()).toBeNull();
   await p.submit();
   expect(p.ask()?.state).toBe("send");
+});
+
+it("#5572: a refused first bot says the engine's reason, in the desktop's words", async () => {
+  const p = await phone();
+  p.send.mockRejectedValueOnce(new Error("Another bot is already called Juniper."));
+  await p.submit();
+  expect(p.flow.first?.note).toBe(
+    "Couldn't create Juniper. Another bot is already called Juniper.",
+  );
 });
 
 it.each([["juniper"], [undefined]])(

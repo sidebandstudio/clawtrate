@@ -22,6 +22,8 @@ import {
   accountParts,
   defaultRef,
   EFFORT_LABEL,
+  engineCreateLine,
+  engineState,
   firstNewBotAccount,
   GATEWAY_CHOICE,
   gatewayLine,
@@ -46,6 +48,8 @@ import { useOpenedOn } from "../gateway-read.ts";
 import {
   accountPlan,
   botAccounts,
+  COULD_NOT_CREATE,
+  createFailedWords,
   useRefreshAccounts,
   drawBotPicture,
   engineCreate,
@@ -199,7 +203,8 @@ function NewBot({
   const autoChosen = useRef(false);
   const [working, setWorking] = useState(false);
   const [jobMissing, setJobMissing] = useState(false);
-  const [problem, setProblem] = useState<"picture" | "create" | null>(null);
+  /** What the last press's failure says, its picture's or its Create's. */
+  const [problem, setProblem] = useState<string | null>(null);
   const { readingAccounts, refresh } = useRefreshAccounts(send, connected, connection.connectedAt);
   useEffect(() => {
     active.current = true;
@@ -225,11 +230,20 @@ function NewBot({
   const canAskFirst =
     state.engineAgents?.find((each) => each.agent === plan?.provider)?.canAskFirst !== false;
   const permissions = canAskFirst ? (draft.permissions ?? "ask") : "full";
+  // On the engine, why the account chosen can't answer: Create stays off, and the line under it says.
+  const chosen = on === undefined ? undefined : shared.find((a) => a.id === draft.account);
+  const cantRun = chosen && on ? engineCreateLine(chosen, answering.length > 0, on) : null;
   const creation = same ? accounts.creation : null;
   const partial = creation?.status === "partial" ? creation : null;
   // Finish and a check after an uncertain Create use the original creation plan.
   const canGoBack = !partial && !creation?.uncertain;
-  const foot = newBotFoot(creation, working, problem === "create", admin && !!plan && hasJob, on);
+  const foot = newBotFoot(
+    creation,
+    working,
+    problem,
+    admin && !!plan && hasJob && cantRun === null,
+    on,
+  );
   const live = () => {
     const now = client.store.get().connection;
     return active.current && now.status === "connected" && now.canManage && sameStamp(stamp, now);
@@ -297,7 +311,7 @@ function NewBot({
           avatar = await drawBotPicture(picture, () => capturePicture(svg.current));
         } catch {
           if (live()) {
-            setProblem("picture");
+            setProblem(PICTURE_FAILED);
             announce(PICTURE_FAILED);
           }
           return;
@@ -348,7 +362,7 @@ function NewBot({
       // Refused: the next press is a new Create.
       if (createOutcome(error) === "refused") setDraft({ tried: null });
       if (live()) {
-        setProblem("create");
+        setProblem(engine ? createFailedWords(name, error, redact) : COULD_NOT_CREATE);
         announce("Could not create the bot");
       }
     } finally {
@@ -366,7 +380,9 @@ function NewBot({
     picked?: { checked: boolean; onPress: () => void },
   ) => {
     const checked = picked?.checked ?? draft.account === id;
-    const disabled = !admin || foot.busy || partial !== null;
+    // On the engine, an account that can't answer says why and can't be chosen.
+    const unready = !picked && on !== undefined && !answering.some((a) => a.id === id);
+    const disabled = !admin || foot.busy || partial !== null || unready;
     return (
       <Pressable
         key={id}
@@ -408,8 +424,8 @@ function NewBot({
     gatewayLine(accounts, gw?.provider ?? null, gw?.model ?? null, null),
   );
   const note =
-    problem === "picture"
-      ? PICTURE_FAILED
+    problem === PICTURE_FAILED
+      ? problem
       : creation?.status === "checking" && !creation.slow
         ? `Checking whether ${redact(creation.name)} was created…`
         : foot.note;
@@ -511,16 +527,16 @@ function NewBot({
                       {group.accounts.map((account) => {
                         const { label, id } = accountParts(account, accounts);
                         const line = accountLine(account, accounts, bots, Date.now());
+                        const state =
+                          (on === undefined ? null : engineState(account, on)) ?? line.state?.word;
                         return radio(
                           account.id,
                           redact(
                             [providerName(account.provider), label].filter(Boolean).join(" · "),
                           ),
-                          redact(
-                            [line.kind, line.state?.word, line.users].filter(Boolean).join(" · "),
-                          ),
+                          redact([line.kind, state, line.users].filter(Boolean).join(" · ")),
                           id ? redact(id) : undefined,
-                          line.state?.word,
+                          state,
                         );
                       })}
                     </View>
@@ -717,6 +733,16 @@ function NewBot({
                         : "Choose an account."}
                   </Txt>
                 )}
+              {cantRun && !foot.busy && (
+                <Txt
+                  testID="new-bot-cant-run"
+                  size={13}
+                  color="text-muted"
+                  style={{ textAlign: "center" }}
+                >
+                  {cantRun}
+                </Txt>
+              )}
             </>
           )}
         </ScrollView>

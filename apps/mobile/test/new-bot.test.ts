@@ -842,6 +842,63 @@ describe("New bot on iPhone", () => {
     expect(ui.created).toHaveBeenCalledOnce();
   });
 
+  it("#5572: on the engine a refused Create says the engine's reason, in the desktop's words", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    const answer = ui.send.getMockImplementation()!;
+    ui.send.mockImplementation(async (command) => {
+      if (command.type === "createBot") throw new Error("Another bot is already called Test bot.");
+      return answer(command);
+    });
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(ui.text()).toContain(
+      "Couldn't create Test bot. Another bot is already called Test bot.",
+    );
+    expect(ui.text()).not.toContain("Could not create the bot.");
+    expect(ui.host("new-bot-create").props.disabled).toBe(false);
+  });
+
+  it("#5572: on the engine an account whose agent can't answer says why on its row and can't be chosen, and one chosen that stops answering keeps Create off and says why", async () => {
+    const plan = (provider: string, status: string) => ({
+      ...account,
+      id: `${provider}:plan`,
+      provider,
+      label: "Personal",
+      status,
+    });
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [plan("codex", "ok"), plan("claude", "missing")],
+      models: ["codex", "claude"].map((provider) => ({
+        provider,
+        id: "model",
+        name: null,
+        available: true,
+        levels: [],
+        defaultLevel: null,
+      })),
+    });
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    const codex = () => ui.radio("Codex · Personal").props;
+    const claude = () => ui.radio("Claude · Personal").props;
+    expect(claude().accessibilityLabel).toContain("Not signed in");
+    expect(claude()).toMatchObject({ disabled: true, accessibilityState: { checked: false } });
+    expect(codex()).toMatchObject({ disabled: false, accessibilityState: { checked: true } });
+    expect(ui.host("new-bot-create").props.disabled).toBe(false);
+    // Codex signs out while it is chosen; Claude Code goes from the computer.
+    await ui.setAccounts([plan("codex", "missing"), plan("claude", "not-found")]);
+    expect(claude().accessibilityLabel).toContain("Not on Garden Mac");
+    expect(codex()).toMatchObject({ disabled: true, accessibilityState: { checked: true } });
+    expect(ui.host("new-bot-create").props.disabled).toBe(true);
+    expect(ui.host("new-bot-cant-run").props.children).toBe(
+      "Codex isn't signed in on Garden Mac, so it can't run this bot.",
+    );
+  });
+
   it.each([
     ["a gateway", undefined],
     ["the engine", true],
