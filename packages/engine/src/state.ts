@@ -1014,8 +1014,14 @@ export const PROJECTORS: Record<string, Projector> = {
       event.payload.via === undefined &&
       !late;
     // One a bot sent carries whose words it is from, who didn't read the task.
+    const byClient = event.payload.byClient === true;
     if (byPerson)
-      markRead(db, String(event.taskId), event.payload.byClient === true && event.payload.speaker);
+      markRead(
+        db,
+        String(event.taskId),
+        byClient && event.payload.speaker,
+        byClient ? event.occurredAt : null,
+      );
     if (typeof startsTurn !== "string") return;
     queueTurn(db, event, startsTurn, text(event, "messageId"));
     refreshTask(db, event);
@@ -1034,7 +1040,7 @@ export const PROJECTORS: Record<string, Projector> = {
       messageId,
     );
     db.prepare("UPDATE tasks SET last_sequence = ? WHERE id = ?").run(event.sequence, event.taskId);
-    markRead(db, String(event.taskId), event.payload.speaker);
+    markRead(db, String(event.taskId), event.payload.speaker, event.occurredAt);
   },
   /** The people's reactions on the message, as they are now; none clears the column. */
   "message.reacted"(db, event) {
@@ -1073,8 +1079,15 @@ export const PROJECTORS: Record<string, Projector> = {
       kind,
       (db: DatabaseSync, event: StoredEvent) => {
         TURN_PROJECTORS[kind]?.(db, event);
+        // An answer given by what the person allowed for good: nobody was there.
+        const nobody = (event.payload.answer as Payload | undefined)?.standing === true;
         if (typeof event.payload.stoppedFrom !== "string")
-          markRead(db, String(event.taskId), event.payload.speaker);
+          markRead(
+            db,
+            String(event.taskId),
+            event.payload.speaker,
+            nobody ? null : event.occurredAt,
+          );
       },
     ]),
   ),

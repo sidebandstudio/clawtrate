@@ -274,6 +274,29 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           expect((await bots.boundingBox())!.y).toBeCloseTo(before, 0);
         });
 
+      test("#5649: when macOS can't be asked, the two rows and the bots under them stay in place, without On or Off", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "&mac-permissions=recording,accessibility");
+        const rows = section.getByTestId("computer-use-permissions").getByRole("button");
+        await expect(rows.filter({ hasText: /On$/u })).toHaveCount(2);
+        const bots = section.getByRole("group", { name: "Bots on this Mac" });
+        const before = (await bots.boundingBox())!.y;
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { macPermissions: { read(): Promise<unknown> } };
+          };
+          clawtrateFixture.macPermissions.read = () => Promise.reject(new Error("failed"));
+          window.dispatchEvent(new Event("focus"));
+        });
+        await expect(rows.filter({ hasText: /\b(On|Off)$/u })).toHaveCount(0);
+        for (const [index, name] of ["Screen Recording", "Accessibility"].entries())
+          await expect(rows.nth(index)).toHaveAccessibleName(
+            `${name} Clawtrate can’t tell right now whether ${name} is on.`,
+          );
+        expect((await bots.boundingBox())!.y).toBeCloseTo(before, 0);
+      });
+
       test("#4657: a bot's switch here turns its Mac access on, as its own settings do", async ({
         page,
       }) => {
