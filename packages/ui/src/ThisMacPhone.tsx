@@ -513,7 +513,8 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
       : null;
   const listening = connection.lan?.listening === true;
   const problem = knownProblem(connection.lan);
-  // While the look runs long, or when it couldn't tell, Tailscale's line says so, on or off.
+  // While the look runs long, or when it couldn't tell, Tailscale's line says so, on or off,
+  // except while Turn off still waits: its own line stays.
   const looking = useTailscaleLook(connection);
   const lookLine = looking === null ? null : tailscaleLookLine(looking, tunnel !== null);
   const offButton = (
