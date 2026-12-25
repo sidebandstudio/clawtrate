@@ -52,6 +52,7 @@ import { JoinQuestionProvider } from "./joining/JoinQuestion.tsx";
 import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton, type WindowMenu } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
+import { ArrivedQuestion } from "./Updates.tsx";
 import { TrustComputer } from "./TrustComputer.tsx";
 import { UnclaimedCover, useMarkCode, useUnclaimed } from "./setup/Unclaimed.tsx";
 import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
@@ -445,6 +446,7 @@ export function App({
                     />
                   )}
                   <UpdateAnnouncer reading={updated} />
+                  <ArrivedQuestion reading={updated} waitingMessages={waitingMessages} />
                   {/* Settings, opened while Clawtrate restarts, stands in this screen's place until it closes. */}
                   {!settingsOpen &&
                     (updated.snapshot?.state.kind === "preparing" ||

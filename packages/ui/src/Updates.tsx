@@ -9,7 +9,7 @@ import {
   type UpdateTrack,
 } from "@clawtrate/core";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { selectContents, type CopyResult } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { ENGINE_PROGRAM } from "./background-engine.ts";
@@ -38,6 +38,7 @@ import {
   inspectionFailureDetails,
   inspectionFailureLine,
   cleanupLine,
+  misplacedLines,
 } from "./update-restart.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { versionLabel } from "./version-label.ts";
@@ -95,24 +96,40 @@ export function showUpdateFooter(s: DesktopUpdateSnapshot | null, pending = s?.p
   }
 }
 
-type UpdateAction = "Check for updates" | "Try again" | "Download" | "Restart to Update";
+type UpdateAction =
+  | "Check for updates"
+  | "Try again"
+  | "Download"
+  | "Restart to Update"
+  | "Move to Applications"
+  | "Quit and open";
 
-/** The app's own update action as the card shows it: none without a track to act on. */
+/**
+ * The app's own update action as the card shows it: none without a track to act on. The move that
+ * updates need first comes before it.
+ */
 export function shownUpdateAction(
   s: DesktopUpdateSnapshot | null,
   pending: UpdateTrack | null,
 ): UpdateAction | null {
   if (!s) return null;
+  const move = misplacedLines(s.install)?.button;
+  if (move) return move;
   const { action } = updateRow(s, pending);
   return action && s.selectedTrack ? action : null;
 }
 
 /**
- * The page's one filled button (Settings, Updates): "Restart to Update", else "Download", else
- * OpenClaw's "Update OpenClaw to …". Every other button on the page is quiet.
+ * The page's one filled button (Settings, Updates): "Move to Applications" or "Quit and open", else
+ * "Restart to Update", else "Download", else OpenClaw's "Update OpenClaw to …". Every other button on the page is quiet.
  */
 export function filledUpdate(appAction: UpdateAction | null): "app" | "openclaw" {
-  return appAction === "Restart to Update" || appAction === "Download" ? "app" : "openclaw";
+  return appAction === "Restart to Update" ||
+    appAction === "Download" ||
+    appAction === "Move to Applications" ||
+    appAction === "Quit and open"
+    ? "app"
+    : "openclaw";
 }
 
 function updateRow(
@@ -542,6 +559,64 @@ export function EngineUpdatedNotice() {
   );
 }
 
+/** Before a move to Applications that would lose something unsent, as before a restart. */
+export function ConfirmMove({
+  install,
+  ...props
+}: { install: DesktopUpdateSnapshot["install"] } & Pick<
+  ComponentProps<typeof Confirm>,
+  "fallbackFocus" | "details" | "onCancel" | "onAction" | "focusSelf"
+>) {
+  const misplaced = misplacedLines(install);
+  if (misplaced?.button === "Quit and open")
+    return (
+      <Confirm
+        title={misplaced.title}
+        action={misplaced.button}
+        cancel="Not now"
+        text={misplaced.line}
+        plain={!props.details || undefined}
+        {...props}
+      />
+    );
+  return (
+    <Confirm
+      title="Move Clawtrate to Applications?"
+      action="Move"
+      text="Clawtrate closes and opens again."
+      {...props}
+    />
+  );
+}
+
+/**
+ * Asked by itself, once a start, when the person moved Clawtrate to Applications in Finder while it
+ * was open (#5730).
+ */
+export function ArrivedQuestion({
+  reading,
+  waitingMessages,
+}: {
+  reading: ReturnType<typeof useDesktopUpdateSnapshot>;
+  waitingMessages: string;
+}) {
+  const [answered, setAnswered] = useState(false);
+  const install = reading.snapshot?.install;
+  if (answered || !install || misplacedLines(install)?.button !== "Quit and open") return null;
+  return (
+    <ConfirmMove
+      install={install}
+      details={waitingMessages}
+      focusSelf
+      onCancel={() => setAnswered(true)}
+      onAction={() => {
+        setAnswered(true);
+        void reading.moveToApplications();
+      }}
+    />
+  );
+}
+
 export function Updates({
   snapshot: s,
   pending,
@@ -554,6 +629,8 @@ export function Updates({
   restart,
   setBackgroundDownload,
   setIdleInstall,
+  moveToApplications,
+  moving = false,
   waitingMessages = "",
   version,
   device,
@@ -565,6 +642,7 @@ export function Updates({
   device?: string | undefined;
 }) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [confirmMove, setConfirmMove] = useState(false);
   const result = useRef<HTMLDivElement>(null);
   if (!s)
     return (
@@ -615,7 +693,10 @@ export function Updates({
   const capability = restartCapability(s);
   const unavailable =
     s.install.kind === "unavailable-in-this-build" ? refusalLine(s.install.reason) : null;
+  // Where this copy can't be updated has a row of its own, there from the first moment.
+  const misplaced = misplacedLines(s.install);
   const installNotice =
+    !misplaced &&
     (source ||
       (state.kind === "failed" &&
         state.reason === "unsupported-system" &&
@@ -768,6 +849,29 @@ export function Updates({
             </button>
           )}
         </div>
+        {misplaced && (
+          <div className="sp-row update-move">
+            <span className="sp-words">
+              <span className="sp-title">{misplaced.title}</span>
+              <small className="sp-line">{misplaced.line}</small>
+            </span>
+            {misplaced.button && (
+              <button
+                type="button"
+                className="button"
+                data-variant="primary"
+                aria-disabled={moving || undefined}
+                onClick={() => {
+                  if (moving) return;
+                  if (waitingMessages) setConfirmMove(true);
+                  else void moveToApplications();
+                }}
+              >
+                {moving && misplaced.button !== "Quit and open" ? "Moving…" : misplaced.button}
+              </button>
+            )}
+          </div>
+        )}
         {(tracks || saving || nextSource) && (
           <div className="sp-row update-track">
             <span className="sp-words">
@@ -890,6 +994,18 @@ export function Updates({
           onAction={() => {
             setConfirmId(null);
             void restart(capability.offerId);
+          }}
+        />
+      )}
+      {confirmMove && (
+        <ConfirmMove
+          install={s.install}
+          fallbackFocus={result}
+          details={waitingMessages}
+          onCancel={() => setConfirmMove(false)}
+          onAction={() => {
+            setConfirmMove(false);
+            void moveToApplications();
           }}
         />
       )}

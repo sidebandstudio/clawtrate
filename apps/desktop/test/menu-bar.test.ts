@@ -455,11 +455,24 @@ describe("the main process's own part of a quit", () => {
 
   it("#4124: every quit asks in one place, and shutting the Mac down asks nothing, even while a quit is held", () => {
     // The shortcut, the Dock, the app's menu and the menu bar's Quit all end in `before-quit`.
-    expect(main.match(/confirmQuit\(/g)).toHaveLength(3);
+    // Restart to Update and the move to Applications (#5730) ask there too, before they quit.
+    expect(main.match(/confirmQuit\(/g)).toHaveLength(4);
     expect(part('app.on("before-quit", (event)', "\n});")).toContain(
       "const choice = confirmQuit();",
     );
     expect(main).toContain("updates.restart(id, () => confirmQuit(true))");
+    const move = part("const moveHost =", "\n};");
+    // Shutting the Mac down, it asks nothing and moves nothing, and opens nothing after it.
+    expect(move).toMatch(
+      /mayGo\(\) \{\s+if \(quitting \|\| endingSession\) return false;[^}]+confirmQuit\(true\)/,
+    );
+    expect(move).toContain("if (!endingSession) openAfterQuit(");
+    // What has asked already quits in one place, where `before-quit` asks no more.
+    for (const quits of [move, part("function restartForThisMac(", "\n}")]) {
+      expect(quits).toContain("quitNow();");
+      expect(quits).not.toMatch(/app\.quit\(|quitting = /);
+    }
+    expect(part("function quitNow(", "\n}")).toMatch(/quitting = true;[^}]+app\.quit\(\);/);
     const confirm = part("function confirmQuit(", "\n}");
     expect(confirm.indexOf("endingSession) return;")).toBeLessThan(confirm.indexOf("askQuit("));
     expect(confirm).toContain("endingSession) return;");
