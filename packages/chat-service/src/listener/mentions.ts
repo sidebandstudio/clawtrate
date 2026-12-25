@@ -292,6 +292,8 @@ export class Mentions {
   /** In a server, "see why in Clawtrate" is only for what the engine surely answered itself. */
   #no({ audience, face, senderId }: Link, result: keyof typeof SAID): string {
     if (audience === "private") return SAID[result](face.name);
+    // Its person ended it by a change of their own: before others that reads as their Stop does.
+    if (result === "changed") return LINES.noAnswer();
     return result === "refused" || result === "gone"
       ? LINES.serverNot(named(senderId))
       : LINES.serverCouldnt();

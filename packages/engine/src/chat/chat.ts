@@ -194,9 +194,10 @@ export type ChatOutcome = "posted" | "failed" | "uncertain" | "ended" | "expired
 export type ChatReceived =
   /**
    * `full`: too many are open or came lately. Nothing is kept, so it can come again later. `gone`:
-   * there is no such link here. `waiting`, with no `seq`: it came before, and still waits for Start.
+   * there is no such link here. `changed`: it is from before the link was made or last changed.
+   * `waiting`, with no `seq`: it came before, and still waits for Start.
    */
-  | { result: "refused" | "duplicate" | "waiting" | "full" | "gone" }
+  | { result: "refused" | "changed" | "duplicate" | "waiting" | "full" | "gone" }
   /** `waiting`: it came late, and waits for Start. */
   | { result: "running" | "waiting"; seq: number };
 
@@ -784,8 +785,8 @@ export class Chat {
 
   /**
    * Takes a message once, into its thread's task, or a new one when that has none. What isn't the
-   * link's own, is too long, or can't be proved to be from after it was linked, is refused with
-   * nothing kept. A late one, or one of no exact time, waits for Start.
+   * link's own, is too long, or can't be proved to be from after it was linked or last changed,
+   * leaves nothing. A late one, or one of no exact time, waits for Start.
    */
   receive(message: ChatMessage): ChatReceived {
     if (!this.#on()) return { result: "refused" };
@@ -830,7 +831,7 @@ export class Chat {
     }
     // One that waited for this engine was asked under the old setting, or of another bot.
     if (provedAt < Math.max(link.linkedAt, Number(readMeta(db, usedAt(link.id)) ?? 0)))
-      return { result: "refused" };
+      return { result: "changed" };
     const open = db
       .prepare(
         `SELECT count(*) AS persons, count(*) FILTER (WHERE l.id = ?) AS links

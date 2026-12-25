@@ -970,7 +970,15 @@ export class EngineRoom implements EnginePort {
       return;
     }
     const name = `${linkId} ${eventId}`;
-    const results = ["running", "waiting", "refused", "duplicate", "full", "gone"] as const;
+    const results = [
+      "running",
+      "waiting",
+      "refused",
+      "changed",
+      "duplicate",
+      "full",
+      "gone",
+    ] as const;
     const known = results.find((one) => one === result);
     const open = this.#open.get(name);
     if (open || this.#held.has(name)) {
