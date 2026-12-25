@@ -109,8 +109,8 @@ export function BotPage({
                   key={place.key}
                   icon={<ServiceMark service={place.service} size={20} />}
                   tile
-                  title={<PlaceName service={place.service} workspace={place.workspace} />}
-                  line={place.workspace}
+                  title={<PlaceName service={place.service} where={place.where} />}
+                  line={place.where}
                   onOpen={() => onPlace(place)}
                 />
               ))}

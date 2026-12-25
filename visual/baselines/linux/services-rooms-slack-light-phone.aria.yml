@@ -11,8 +11,9 @@
     - button "Change bot, Your direct messages with Clawtrate": Change bot
     - button "Unlink, Your direct messages with Clawtrate": Unlink
     - text: Channel you linked on Dec 22 at 9:02 AM
-    - link "Open in Slack":
+    - link "Open in Slack, Channel you linked on Dec 22 at 9:02 AM":
       - /url: https://slack.com/app_redirect?team=T0HARBOUR&channel=C0DESK
+      - text: Open in Slack
     - text: Goes to Quartermaster of the Family Calendar and Errands.
     - button "Change bot, Channel you linked on Dec 22 at 9:02 AM": Change bot
     - button "Unlink, Channel you linked on Dec 22 at 9:02 AM": Unlink

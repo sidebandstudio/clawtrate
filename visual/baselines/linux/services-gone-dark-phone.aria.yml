@@ -3,7 +3,6 @@
   - button "Back to Connections": Connections
   - heading "Discord" [level=3]
   - button "Manage Discord"
-  - text: Riverside Rowing Discord server
   - group "Links":
     - heading "Links" [level=4]
     - text: "#rota This place is gone in Discord, so Pip no longer answers there."
