@@ -105,7 +105,7 @@ afterEach(async () => {
 
 /**
  * What Connections shows on its list, for what the engine says; `says` has it say something else.
- * With `engine`, what is on the service's own page.
+ * Asked for a service, what is on that one's own page.
  */
 async function shows(
   said: Partial<ServiceLinksState>,
@@ -154,7 +154,7 @@ async function shows(
       null,
       refused(true),
       card,
-      from.engine === undefined ? null : page?.body,
+      from.asked?.service ? page?.body : null,
     );
   };
   await act(() => {
@@ -254,16 +254,18 @@ it("#4187: once a channel in Discord is linked, the card says to use its command
 /** The page of Slack or Discord, with the engine too old for the channel service. */
 async function outdated(
   {
-    engine = { computer: "Devbox", version: "0.0.9", app: "0.1.0" },
+    behind = true,
     place = DIRECT,
     update,
   }: {
-    engine?: Parameters<typeof useServiceLinks>[0]["engine"];
+    /** Whether its engine is older than the app. */
+    behind?: boolean;
     place?: ServiceLinkPlace;
     update?: EngineUpdateState;
   } = {},
   computer = "Devbox",
 ) {
+  const engine = behind ? { computer, version: "0.0.9", app: "0.1.0" } : undefined;
   const { invoke } = await shows(
     { reachable: false, outdated: true, links: [linkIn(place)] },
     { asked: { service: place.service }, first: null, engine },
@@ -313,7 +315,7 @@ it("#5859: beside that line stands the computer page's own Update button, where 
 it("#5859: where the app can't update that engine the line stands alone, and the engine is still asked", async () => {
   const alone = [[]];
   // The app is no newer than that engine.
-  expect((await outdated({ engine: null })).buttons).toEqual(alone);
+  expect((await outdated({ behind: false })).buttons).toEqual(alone);
   await act(() => tree!.unmount());
   const refused = { phase: "failed", reason: "not-available" } as const;
   expect((await outdated({ update: refused })).buttons).toEqual(alone);
