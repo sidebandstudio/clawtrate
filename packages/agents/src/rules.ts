@@ -184,11 +184,16 @@ export const notAsked = (askFirst: readonly string[], held: readonly AskKind[] =
 
 /**
  * Whether the program of a bot on `agent` runs with the person's own settings alone, and none of the
- * bot's folder: Codex, with any rule the engine doesn't hold itself. Codex then doesn't load the
- * folder's `AGENTS.md` either, so the engine gives the bot its text.
+ * bot's folder: Codex, with any rule the engine doesn't hold itself or while the bot `asks` before
+ * changes. Codex then doesn't load the folder's `AGENTS.md` either, so the engine gives the bot its
+ * text.
  */
-export const ownSettingsOnly = (agent: string, rules: BotRules | undefined): boolean =>
-  agent === "codex" && rules?.deny.some((pattern) => !heldByEngine(pattern)) === true;
+export const ownSettingsOnly = (
+  agent: string,
+  rules: BotRules | undefined,
+  asks: boolean,
+): boolean =>
+  agent === "codex" && (asks || rules?.deny.some((pattern) => !heldByEngine(pattern)) === true);
 
 /**
  * The one form a tool server's name, a rule about one or a tool of one is compared in: as Codex

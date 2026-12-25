@@ -93,7 +93,8 @@ async function read(peer: Peer, payload: Frame): Promise<TurnContext | { refused
 
 async function botAndTask(peer: Peer, name: string, agent = "codex") {
   peer.send({ t: "follow", stream: "shell" });
-  const { made } = await command(peer, "bot.create", { name, job: "Plans.", agent });
+  const bot = { name, job: "Plans.", agent, permissions: "full" };
+  const { made } = await command(peer, "bot.create", bot);
   const botId = (made as string[])[0] as string;
   await until(
     peer,
@@ -261,10 +262,13 @@ describe("previewing a task's next turn", () => {
     expect(agent.started[0]?.context).toBe(context.note);
   });
 
-  it("#4320: has the instructions of a bot on Codex with rules in its text, once, and names no file its program loads", async () => {
+  it.each([
+    ["#4320: has the instructions of a bot on Codex with rules", { rules: { deny: ["web"] } }],
+    ["#5080: has the instructions of a bot on Codex that asks first", { permissions: "ask" }],
+  ])("%s in its text, once, and names no file its program loads", async (_which, set) => {
     const { home, agent, peer, botId, taskId } = await setUp();
     writeFileSync(join(home, "bots", botId, "AGENTS.md"), "Sign every reply as Pip.");
-    await command(peer, "bot.update", { botId, rules: { deny: ["web"] } });
+    await command(peer, "bot.update", { botId, ...set });
     const context = (await read(peer, { botId, taskId })) as TurnContext;
     expect(context.loads).toEqual([]);
     expect(context.parts[0]?.kind).toBe("instructions");
