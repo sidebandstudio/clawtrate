@@ -1627,6 +1627,10 @@ export function shortReason(details: string | null): string | null {
 const saysWhatToDo = (run: Run): boolean =>
   run.error?.kind === "other" && run.error.detail !== undefined;
 
+/** Why a usage-limited run stopped, where no used-up card says it: its free models, for now. */
+export const usageLimitReason = ({ free, resetsAt, message }: NonNullable<Run["error"]>): string =>
+  free && resetsAt === undefined ? message : RUNS_ON_WORDS.turnUsageLimit;
+
 /** The summary a failed turn shows on both clients. The gateway's or program's words are in Details. */
 function failedTurnReason(run: Run, reason: string, connection?: EngineConnection): string {
   const engine = connection?.engine === true;
@@ -1638,7 +1642,7 @@ function failedTurnReason(run: Run, reason: string, connection?: EngineConnectio
       case "process-ended":
         return "The agent program stopped before the turn finished.";
       case "usage-limit":
-        return RUNS_ON_WORDS.turnUsageLimit;
+        return usageLimitReason(run.error);
       case "not-found":
         return `The agent program isn't on ${machineName(connection)}.`;
       case "not-signed-in":

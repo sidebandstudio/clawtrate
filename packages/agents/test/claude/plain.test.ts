@@ -33,6 +33,7 @@ import {
   type AgentEvent,
   type OpenSessionInput,
 } from "../../src/index.ts";
+import { ASKS_FIRST_FROM } from "../../src/claude/version.ts";
 import { claude, saysVersion } from "./harness.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -482,21 +483,35 @@ describe("what a bot that asks first works with", () => {
     expect(await without({ folder, env })).toBe("unchecked");
   });
 
-  it("#5080: what is missing has a mark of its own", async () => {
-    const { folder, env } = bot({ [SHARED]: '{"env":{}}', [SKILL]: skill("") });
-    const missing = async () => (await heldFolder(folder, env)).missing!;
-    const first = await missing();
-    expect(first.helpers).toBe(false);
-    put(folder, { [SHARED]: '{"env":{"A":"1"}}', [SKILL]: skill("model: x\n") });
-    expect(await missing()).toEqual(first);
-    put(folder, { ".claude/commands/cook.md": "Cook." });
-    const second = await missing();
-    expect(second.helpers).toBe(true);
-    expect(second.mark).not.toBe(first.mark);
-    put(folder, { ".claude/commands/clean.md": "Clean." });
-    expect(await missing()).toEqual(second);
-    put(folder, { [LOCAL]: '{"env":{}}' });
-    expect((await missing()).mark).not.toBe(second.mark);
+  const NEAR = '{"mcpServers":{"near":{}}}';
+  const PLUGIN = ".claude/skills/packed/.claude-plugin/plugin.json";
+
+  it.each<[Files, string[] | undefined]>([
+    [{}, undefined],
+    [{ [SHARED]: '{"model":"x"}', ".mcp.json": NEAR }, undefined],
+    [{ [SHARED]: '{"env":{}}', [SKILL]: skill("") }, []],
+    [{ [SHARED]: '{"env":{}}', ".mcp.json": NEAR }, ["tools"]],
+    [{ [SHARED]: '{"env":{}}', ".mcp.json": '{"mcpServers":{}}' }, []],
+    [{ ".mcp.json": "{" }, ["tools"]],
+    [{ [LOCAL]: '{"env":{}}', ".mcp.json": NEAR }, ["tools"]],
+    [{ [LOCAL]: '{"env":{}}', ".claude/commands/cook.md": "Cook." }, []],
+    [{ [SHARED]: '{"env":{}}', ".claude/agents/in/cook.md": "Cook." }, ["helpers"]],
+    [{ [SHARED]: '{"env":{}}', ".claude/agents/cook.txt": "Cook." }, []],
+    [{ [SHARED]: '{"env":{}}', ".claude/commands/cook.md": "Cook." }, ["commands"]],
+    [{ [PLUGIN]: "{}" }, ["plugins"]],
+    [{ [SHARED]: '{"env":{}}', [SKILL]: skill(""), ".claude/skills/menus/bin/a": "" }, []],
+    [
+      {
+        [PLUGIN]: "{}",
+        ".mcp.json": NEAR,
+        ".claude/commands/cook.md": "Cook.",
+        ".claude/agents/cook.md": skill("hooks: x\n"),
+      },
+      ["helpers", "commands", "tools", "plugins"],
+    ],
+  ])("#5080: names what is missing, and only that, %#", async (files, missing) => {
+    const { folder, env } = bot(files);
+    expect((await heldFolder(folder, env)).missing).toEqual(missing);
   });
 
   it.each([
@@ -630,8 +645,8 @@ const EDIT = ["Edit", { file_path: "/tmp/a.txt", old_string: "a", new_string: "b
 const AS_IS = "as Claude Code asks";
 
 describe("a bot that asks before changes", () => {
-  it("#5080: starts and asks as it always has, on any version", async () => {
-    const e = await session({ [SKILL]: skill("") }, { version: "1.0.0" });
+  it("#5080: starts and asks as it always has, on the oldest version it runs on", async () => {
+    const e = await session({ [SKILL]: skill("") }, { version: ASKS_FIRST_FROM });
     await e.turn();
     const [options] = e.opened;
     expect(options!.settings).toEqual({ fastMode: false });
@@ -942,7 +957,7 @@ describe("a bot that asks before changes", () => {
     expect(await e.says(...LS)).toBe("ask");
     expect(await e.says("Skill", { skill: "menus:menus" })).toBe(AS_IS);
     expect(notices(e)).toEqual([
-      { kind: "folder_settings_off", helpers: false, mark: expect.any(String) },
+      { kind: "folder_settings_off", helpers: false, mark: "none", missing: [] },
     ]);
   });
 
@@ -986,7 +1001,12 @@ describe("a bot that asks before changes", () => {
       ...tools,
     });
     await all.turn();
-    expect(notices(all)).toMatchObject([{ kind: "folder_settings_off", helpers: true }]);
+    expect(notices(all)).toEqual([
+      {
+        ...{ kind: "folder_settings_off", helpers: false },
+        ...{ mark: "commands,tools", missing: ["commands", "tools"] },
+      },
+    ]);
     const plain = await session({});
     await plain.turn("/far", true);
     expect(await plain.says(...LS)).toBe("ask");
@@ -1049,7 +1069,7 @@ describe("a bot that asks before changes", () => {
       expect(e.opened).toHaveLength(2);
       expect(e.opened[1]).toMatchObject({ resume: "s", settingSources: ["user", "local"] });
       expect(await e.says(...LS)).toBe("ask");
-      expect(notices(e)).toMatchObject([{ kind: "folder_settings_off", helpers: false }]);
+      expect(notices(e)).toMatchObject([{ kind: "folder_settings_off", missing: [] }]);
       expect(e.events.some(({ type }) => type === "turn_ended")).toBe(false);
     }
   });

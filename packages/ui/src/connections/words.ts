@@ -121,17 +121,21 @@ export const sendOf = (account: GoogleAccount, botId: string): "ask" | "stale" |
 export const mayAsk = (account: GoogleAccount, canAsk: boolean): boolean =>
   canAsk && account.offered.includes("draft");
 
-/** Send email's line: what is recorded, or else why it can't be set, or how. */
+/**
+ * Send email's line: what is recorded, or else why it can't be set, or how. Not `onModel`: the bot's
+ * model may not use an account, which the page says once, and no line here says to choose Ask.
+ */
 export function sendWords(
   account: GoogleAccount,
   bot: Pick<Bot, "id" | "name">,
   canAsk: boolean,
+  onModel = true,
 ): { text: string; renew: boolean } {
   const send = sendOf(account, bot.id);
   if (send === "ask") return { text: ACCESS_WORDS.sendApproval, renew: false };
   if (!account.offered.includes("draft")) return { text: ACCESS_WORDS.notHeld, renew: false };
   if (!canAsk) return { text: ACCESS_WORDS.sendNotHere, renew: false };
-  if (send === "stale") return { text: ACCESS_WORDS.sendRenew(bot.name), renew: true };
+  if (send === "stale" && onModel) return { text: ACCESS_WORDS.sendRenew(bot.name), renew: true };
   return { text: ACCESS_WORDS.sendApproval, renew: false };
 }
 

@@ -760,12 +760,13 @@ async function triedAgain(lockTool: InstallLock): Promise<void> {
     const left = records.names().length;
     hold(left === 0, `the ${agent} install that failed left ${left} starts on record`);
     fails = false;
+    hops.length = 0;
     const second = await press();
     const version = await programRuns(person, agent);
     const starts = installersOf(running.started).length - before;
     hold(
       second === "installed" && version !== undefined && starts === 2,
-      `the second press for ${agent} answered ${second} after ${starts} starts`,
+      `the second press for ${agent} answered ${second} after ${starts} starts; its fetch got ${hops.join(", ") || "no answer"}`,
     );
     proved(
       `an installer of ${agent} that ends with an error leaves no start on record, and a second press starts it again: ${second} (${version})`,

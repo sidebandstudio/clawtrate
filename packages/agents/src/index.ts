@@ -1,5 +1,10 @@
 export type * from "./adapter.ts";
-export { COULD_NOT_LOOK, MAX_SUBSCRIPTION_WINDOWS, STOP_TASKS_WAIT_MS } from "./adapter.ts";
+export {
+  COULD_NOT_LOOK,
+  FOLDER_PARTS,
+  MAX_SUBSCRIPTION_WINDOWS,
+  STOP_TASKS_WAIT_MS,
+} from "./adapter.ts";
 export type { Clock } from "./clock.ts";
 export type { AgentTransport, ProgramExit } from "./transport.ts";
 export { OpenWork } from "./settle.ts";

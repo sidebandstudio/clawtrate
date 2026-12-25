@@ -13,6 +13,7 @@ import {
   type StartProgram,
 } from "../../src/index.ts";
 import type { HoldPoint } from "../../src/replay/player.ts";
+import { ASKS_EVERY_TIME_FROM } from "../../src/claude/version.ts";
 import { loadRecording } from "../recordings.ts";
 
 /**
@@ -88,7 +89,7 @@ export function play(
     run: replay.run,
     log: (line) => logged.push(line),
     newUuid: options.newUuid ?? recordedUuids(recording),
-    ...(options.startProgram && { startProgram: options.startProgram }),
+    startProgram: options.startProgram ?? saysVersion(() => ASKS_EVERY_TIME_FROM),
   });
   return { recording, player, replay, adapter, logged };
 }

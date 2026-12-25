@@ -244,6 +244,7 @@ import {
   engineIdOf,
   engineRemoveBots,
   engineRemoveSubscription,
+  engineSettled,
   engineRequests,
   engineSend,
   engineSendFiles,
@@ -2170,6 +2171,8 @@ describe("the iOS app", () => {
       // A skipped run opens no task: its row is not a button, and its id sits on its inner line.
       const skipped = { text: `.*${lit(", Skipped: Its last run has not finished.")}` };
       await steps("engine-routine-run-again", [
+        // The engine holds the run's turn: the page says so, with the routine still paused.
+        scrollTo({ text: lit("Running once. It stays paused.") }, "UP"),
         scrollTo(run, "UP"),
         tap(run),
         scrollTo(skipped, "DOWN", 120_000),
@@ -5086,6 +5089,61 @@ describe("the iOS app", () => {
     },
   );
 
+  it(
+    "on the engine: #5574: on iPhone, the Settled list ends with Show 3 more, which puts the three oldest under the newest 50 and leaves the list where it is",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Otto"]));
+      const [otto] = await engineBots(url, credential, ["Otto"]);
+      const keys = await engineSettled(url, credential, otto!, 53);
+      const older = { id: "archived-older" };
+      const row = (n: number) => ({ id: `archived-task-${keys[n]}` });
+      launch({ fresh: true, engine: true });
+      await picturedSteps("engine-settled-older", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${otto}` }),
+        ...openBotTasks(otto!),
+        scrollTo({ id: "archived-toggle" }, "DOWN"),
+        tap({ id: "archived-toggle" }),
+        waitFor(row(0), 20_000),
+        scrollTo({ ...older, text: "Show 3 more" }, "DOWN", 60_000),
+        see(row(49)),
+        notSee({ text: "Showing the 50 most recent." }),
+        still,
+        capture("engine-settled-older"),
+        tap(older),
+        waitFor(row(50), 20_000),
+        // The rows that were there stay where they were.
+        see(row(49)),
+        waitGone(older, 20_000),
+        scrollTo(row(52), "DOWN"),
+        still,
+        capture("engine-settled-older-added"),
+      ]);
+      // At the largest text size the row still ends the list, whole.
+      try {
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ engine: true });
+        await steps("engine-settled-older-ax5", [
+          waitFor({ id: "home" }, 120_000),
+          homeRow({ id: `bot-${otto}` }),
+          ...openBotTasks(otto!),
+          scrollTo({ id: "archived-toggle" }, "DOWN", 120_000),
+          tap({ id: "archived-toggle" }),
+          waitFor(row(0), 20_000),
+          scrollTo({ ...older, text: "Show 3 more" }, "DOWN", 180_000),
+          still,
+        ]);
+        await shoot("engine-settled-older-ax5");
+      } finally {
+        await reset(() => textSize("large"));
+      }
+    },
+  );
+
   // The menu's Settle row, read with the note under it.
   const SETTLE_ROW = "Settle, .*";
 
@@ -7577,6 +7635,76 @@ describe("the iOS app", () => {
   );
 
   it(
+    "#1985: on the engine: on iPhone at the largest text size, a one-word bot name and task title longer than a line take one line on Home's rows, Recent and Tasks, never breaking inside the word",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // The accessible names hold whole words, wherever the lines broke. A word longer than its
+      // line is where a break inside a word shows: broken only at a space, the word is one line
+      // ending in "…"; broken inside it, the word takes two lines or more.
+      const WORD_BOT = "Mediaboxbackupsandcertificates";
+      const WORD_TITLE = "Mediaboxbackupdrivefillinguptoo";
+      onTestFinished(() => engineRemoveBots(url, credential, [WORD_BOT, "Jo"]));
+      // Short names in the same places, one line at any size: the controls.
+      const [word, jo] = await engineBots(url, credential, [WORD_BOT, "Jo"]);
+      // Made one after another, so Recent lists them newest first: long, short, Jo's.
+      const joLog = await engineNewTask(url, credential, jo!, "Log");
+      const short = await engineNewTask(url, credential, word!, "Log");
+      const long = await engineNewTask(url, credential, word!, WORD_TITLE);
+      /** Each element's height, and that its accessible name starts with the whole words. */
+      const heightOf = async (id: string, whole: string) => {
+        const view = (await layout()).get(id)?.[0];
+        expect(view?.text.startsWith(whole)).toBe(true);
+        return view!.y2 - view!.y1;
+      };
+      const recent = (key: string) => ({ id: `recent-${lit(key)}` });
+      launch({ fresh: true, engine: true });
+      try {
+        await steps("1985-word-home", [waitFor({ id: "home" }, 120_000), waitFor(recent(joLog))]);
+        await shoot("1985-word-home");
+        textSize("accessibility-extra-extra-extra-large");
+        // Recent's rows differ only in their title or their bot's name.
+        await steps("1985-word-recent-long", [
+          scrollTo(recent(long), "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        await shoot("1985-word-recent-largest");
+        const longRow = await heightOf(`recent-${long}`, `${WORD_TITLE}, ${WORD_BOT}, `);
+        await steps("1985-word-recent-short", [
+          scrollTo(recent(short), "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        const shortRow = await heightOf(`recent-${short}`, `Log, ${WORD_BOT}, `);
+        await steps("1985-word-recent-jo", [
+          scrollTo(recent(joLog), "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        const joRow = await heightOf(`recent-${joLog}`, "Log, Jo, ");
+        await steps("1985-word-home-largest", [homeRow({ id: `bot-name-${word}` })]);
+        const name = await heightOf(`bot-name-${word}`, WORD_BOT);
+        await shoot("1985-word-home-largest");
+        await steps("1985-word-home-control", [homeRow({ id: `bot-name-${jo}` })]);
+        const line = await heightOf(`bot-name-${jo}`, "Jo");
+        expect(name).toBeLessThan(1.5 * line);
+        expect(Math.abs(longRow - shortRow), "Recent's title").toBeLessThan(0.5 * line);
+        expect(Math.abs(shortRow - joRow), "Recent's bot name").toBeLessThan(0.5 * line);
+        await steps("1985-word-tasks", [
+          scrollTo({ id: `bot-${word}` }, "UP", LARGEST_TEXT_SCROLL_MS),
+          ...openBotTasks(word!),
+          scrollTo({ id: `task-title-${lit(long)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        const title = await heightOf(`task-title-${long}`, WORD_TITLE);
+        await shoot("1985-word-tasks-largest");
+        await steps("1985-word-tasks-control", [
+          scrollTo({ id: `task-title-${lit(short)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        expect(title).toBeLessThan(1.5 * (await heightOf(`task-title-${short}`, "Log")));
+      } finally {
+        await reset(() => textSize("large"));
+      }
+    },
+  );
+
+  it(
     "on the engine: hidden controls: a task has no Computer row, Settings no Home and chats, Usage only the limits, and the composer no skill to attach; a held message still offers Reply",
     { tags: ["engine"] },
     async () => {
@@ -8186,16 +8314,33 @@ describe("the iOS app", () => {
         // The foot keeps to its share of the sheet, and the accounts scroll into reach above it.
         const picking = await atRest("the accounts", ["new-bot", "new-bot-foot"]);
         const [foot] = picking.get("new-bot-foot")!;
-        expect(foot!.y2 - foot!.y1).toBeLessThanOrEqual(picking.get("new-bot")![0]!.y2 * 0.36);
-        const codex = { id: "new-bot-account", text: ".*Codex.*" };
+        const [sheet] = picking.get("new-bot")!;
+        expect(foot!.y2 - foot!.y1).toBeLessThanOrEqual((sheet!.y2 - sheet!.y1) * 0.36);
+        // At the list's end the last account shows whole between the header and the foot, and the
+        // list has room for each account. Maestro counts a row behind the foot as in view, so the
+        // list is swiped to its end instead of scrolled to a row.
+        await steps("engine-new-bot-account-end-ax5", [
+          {
+            repeat: {
+              times: 6,
+              commands: [{ swipe: { start: "50%,50%", end: "50%,15%", duration: 400 } }],
+            },
+          },
+          still,
+        ]);
+        const end = await atRest("the accounts' end", ["new-bot-body", "new-bot-account"]);
+        const [list] = end.get("new-bot-body")!;
+        const rows = end.get("new-bot-account")!;
+        const last = rows.at(-1)!;
+        expect(last.y1).toBeGreaterThanOrEqual(list!.y1);
+        expect(last.y2).toBeLessThanOrEqual(list!.y2);
+        // The last account can be the shortest: its title fits one line with no check mark beside it.
+        for (const row of rows)
+          expect(row.y2 - row.y1, row.text).toBeLessThanOrEqual(list!.y2 - list!.y1);
         await steps("engine-new-bot-account-chosen-ax5", [
-          scrollTo(codex, "DOWN", LARGEST_TEXT_SCROLL_MS),
-          tap(codex),
+          tap({ id: "new-bot-account", text: lit(last.text) }),
         ]);
         await shoot("engine-new-bot-account-chosen-ax5", "dark");
-        const chosen = await atRest("Codex chosen", ["new-bot-account", "new-bot-foot"]);
-        const [row] = chosen.get("new-bot-account")!.filter((box) => /Codex/.test(box.text));
-        expect(row!.y2).toBeLessThanOrEqual(chosen.get("new-bot-foot")![0]!.y1);
         await steps("engine-new-bot-ax5-close", [
           tap({ id: "new-bot-back" }),
           tap({ id: "new-bot-close" }),
@@ -8245,7 +8390,7 @@ describe("the iOS app", () => {
         const composer = await layout();
         const [plus] = composer.get("attach")!;
         const [line] = composer.get("composer-field")!;
-        expect(Math.abs((plus!.y1 + plus!.y2) / 2 - (line!.y1 + line!.y2) / 2)).toBeLessThan(8);
+        expect(Math.abs((plus!.y1 + plus!.y2) / 2 - (line!.y1 + line!.y2) / 2)).toBeLessThan(2);
       } finally {
         await reset(
           () => textSize("large"),
@@ -11436,6 +11581,100 @@ describe("the iOS app", () => {
       ]);
       await shootPostures("engine-used-up-moved");
       await largest("engine-used-up-moved-largest", moved);
+    },
+  );
+
+  it(
+    "#5516: on the engine: on iPhone, a run its subscription's usage limit stopped offers Try again at the reset, which waits with Cancel until Cancel offers it again, whole at the largest text size",
+    { tags: ["engine"] },
+    async () => {
+      const { url, credential } = ownEngine();
+      onTestFinished(() => engineRemoveBots(url, credential, ["Tarragon"]));
+      // Tarragon runs on a subscription of this check's own, where its agent stops at the limit,
+      // which it says resets hours from now.
+      const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-allotment-"));
+      onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+      const {
+        made: [allotment],
+      } = await engineSubscription(url, credential, "Allotment", home);
+      onTestFinished(
+        async () => void (await engineRemoveSubscription(url, credential, allotment!)),
+      );
+      const [tarragon] = await engineBots(url, credential, ["Tarragon"], ENGINE_LIMITED);
+      await engineCommand(url, credential, "bot.update", {
+        botId: tarragon,
+        subscription: allotment,
+      });
+      const key = await engineTask(url, credential, tarragon!, "Plan the beds", "Reset check");
+      const open = [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${tarragon}` }),
+        ...openBotTasks(tarragon!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+      ];
+      const tryAt = { id: "turn-error-try-at-reset", text: "Try again at .+" };
+      const waits = { id: "turn-error-waits", text: "Trying again at .+" };
+      const cancel = { id: "turn-error-cancel-at-reset" };
+      launch({ fresh: true, engine: true });
+      await steps("engine-try-at-reset", [
+        ...open,
+        scrollTo(tryAt, "DOWN", 120_000),
+        still,
+        notSee({ id: waits.id }),
+      ]);
+      await shootPostures("engine-try-at-reset");
+      await steps("engine-trying-at-reset", [
+        tap(tryAt),
+        waitFor(waits, 30_000),
+        see(cancel),
+        notSee({ id: tryAt.id }),
+        still,
+      ]);
+      await shootPostures("engine-trying-at-reset");
+      // The task's row in the bot's list while its message waits: a picture of its dot.
+      if (await shoot()) {
+        await steps("engine-trying-at-reset-tasks", [
+          navBack(),
+          waitFor({ id: `bot-tasks-${tarragon}` }),
+          still,
+        ]);
+        await shoot("engine-trying-at-reset-tasks");
+      }
+      // At the largest text size the card is taller than the chat, which opens at its end: the
+      // line that it waits and Cancel are above. They wrap inside the chat's column, as wide as the
+      // composer. Nothing is pressed at this size, where the composer can cover a button.
+      try {
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ engine: true });
+        await steps("engine-trying-at-reset-largest", [
+          ...open,
+          waitFor({ id: "turn-error" }, 120_000),
+          ...scrollToChat(cancel, "UP", 60_000),
+        ]);
+        const boxes = await layout();
+        const column = boxes.get("composer")?.[0];
+        expect(column, "composer").toBeDefined();
+        for (const id of [waits.id, cancel.id]) {
+          expect(boxes.get(id), id).toBeDefined();
+          for (const box of boxes.get(id)!) {
+            expect(box.x1, id).toBeGreaterThanOrEqual(column!.x1 - 1);
+            expect(box.x2, id).toBeLessThanOrEqual(column!.x2 + 1);
+          }
+        }
+        await shoot("engine-trying-at-reset-largest");
+      } finally {
+        await reset(() => textSize("large"));
+      }
+      launch({ engine: true });
+      await steps("engine-try-at-reset-cancel", [
+        ...open,
+        scrollTo(cancel, "DOWN", 120_000),
+        still,
+        tap(cancel),
+        waitFor(tryAt, 30_000),
+        notSee({ id: waits.id }),
+      ]);
     },
   );
 

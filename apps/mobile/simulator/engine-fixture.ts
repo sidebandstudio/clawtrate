@@ -2036,6 +2036,22 @@ export function engineNewTask(url: string, credential: string, botId: string, la
   });
 }
 
+/** `count` tasks of the bot's, each settled after the one before: resolves with their keys, newest first. */
+export function engineSettled(url: string, credential: string, botId: string, count: number) {
+  return asOwner(url, credential, async (client) => {
+    const keys: string[] = [];
+    for (let n = 1; n <= count; n += 1) {
+      const { made } = await client.command("task.create", { botId, title: `Old check ${n}` });
+      const taskId = (made as string[])[0]!;
+      // The engine lists settled tasks by when they were settled: one a millisecond keeps them in order.
+      await new Promise((done) => setTimeout(done, 2));
+      await client.command("task.archive", { taskId, stop: false });
+      keys.unshift(taskId);
+    }
+    return keys;
+  });
+}
+
 /** The bot's tasks as its owner's client shows them, its main one among them, once it has `count`. */
 export function engineTasks(url: string, credential: string, botId: string, count = 1) {
   return asOwner(url, credential, (client) =>

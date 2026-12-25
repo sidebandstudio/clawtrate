@@ -444,7 +444,7 @@ export class ClaudeSession implements AgentSession {
     const { missing, servers } = this.#setup;
     const notice: NoticeEvent["notice"] | undefined =
       missing !== undefined
-        ? { kind: "folder_settings_off", ...missing }
+        ? { kind: "folder_settings_off", helpers: false, mark: missing.join() || "none", missing }
         : this.#asks.strict && servers.length > 0
           ? { kind: "folder_tools_off" }
           : this.#asks.folderAsks

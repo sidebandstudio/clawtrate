@@ -54,6 +54,7 @@ import {
   stoppedWithLines,
   type HandoffLine,
   turnErrorOf,
+  usageLimitReason,
   REASON_UNDER_DETAILS,
   shortReason,
   type Resend,
@@ -1235,7 +1236,7 @@ function RunEndingCard({
           </button>
         </p>
       ) : limited ? (
-        <p className="turn-error-reason">{RUNS_ON_WORDS.turnUsageLimit}</p>
+        <p className="turn-error-reason">{usageLimitReason(run.error!)}</p>
       ) : reasonInView && reason === REASON_UNDER_DETAILS ? null : (
         <p className="turn-error-reason">{short ?? reason}</p>
       )}
