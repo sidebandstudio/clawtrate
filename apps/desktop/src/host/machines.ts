@@ -59,6 +59,7 @@ import { compareVersions } from "@clawtrate/engine/version";
 import {
   CHECK_WAIT_MS,
   connect,
+  FORWARD_TIMEOUT_MS,
   foundMachines,
   install,
   isName,
@@ -506,7 +507,7 @@ type Held = {
 type Watching = {
   trying(): boolean;
   onCheck(page: string | null): void;
-  /** Set while a dial is waited for: a check holds it, or doesn't any more. */
+  /** Set while a dial is waited for: a check holds it, or it opened. */
   held(asks: boolean): void;
   end(): void;
 };
@@ -1579,8 +1580,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /**
    * Dials `url`: let in by `engineId`, refused as a session that engine ended, or anything else. Once
    * that engine says it waits for a yes, it goes on until the wait ends there, or `signal` or a
-   * Cancel ends it here, and says how it ended. A dial that Tailscale's check holds (`watching`) waits
-   * for that, until `by` at most, and then has its own time again.
+   * Cancel ends it here, and says how it ended. `openMs`: how long it has to open where it signs in
+   * first, before its own time starts; a check that Tailscale holds it for (`watching`) has its own
+   * wait, until `by` at most.
    */
   const joined = (
     next: EngineClient,
@@ -1588,6 +1590,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     engineId: string,
     signal: AbortSignal,
     watching: Watching,
+    openMs = joinWaitMs,
     by = Infinity,
   ) =>
     new Promise<"in" | "ended" | "mismatch" | "failed" | keyof typeof NOT_LET_IN>((resolve) => {
@@ -1624,7 +1627,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           );
         else if (status === "reconnecting") end("failed");
       });
-      let timer = setTimeout(aborted, joinWaitMs);
+      let timer = setTimeout(aborted, openMs);
       watching.held = (asks) => {
         if (waited) return;
         clearTimeout(timer);
@@ -1732,16 +1735,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /**
    * Dials the engine a connect leads to: through its forward's socket, or over a stream of its own
    * each time. With `key`, it opens only at an engine that shows it (`keyedSocket`). A stream's dial
-   * signs in first, and `watching` hears of the check that holds it. Once that try is over nobody
-   * would see one, and it ends soon instead.
+   * signs in first, in the forward's own time, and `watching` hears of the check that holds it. Once
+   * that try is over nobody would see one, and it has no time for it.
    */
   const wayIn = ({ socketPath, dial }: ConnectRoute, watching: Watching) => {
     const plain =
       socketPath !== null
         ? (address: string) => open(socketPath, address)
         : (address: string) => {
-            const limitMs = joinWaitMs + (watching.trying() ? CHECK_WAIT_MS : 0);
-            return throughStream(dial, address, limitMs, () => watching.onCheck(null));
+            const limitMs = FORWARD_TIMEOUT_MS + (watching.trying() ? CHECK_WAIT_MS : 0);
+            return throughStream(dial, address, limitMs, () => {
+              watching.onCheck(null);
+              watching.held(false);
+            });
           };
     return (address: string, key?: string, found?: (what: KeyFound | null) => void) =>
       key === undefined
@@ -1802,6 +1808,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const { engineId, ended, pair } = made;
     const way = wayIn(made, watching);
     const url = engineUrl(`127.0.0.1:${made.enginePort}`);
+    const openMs = pair === undefined ? joinWaitMs : FORWARD_TIMEOUT_MS;
     const held: Held = {
       close: made.close,
       dial: (link) =>
@@ -1858,7 +1865,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     }
     const signedIn = () =>
       !given && !another && machine.kept !== null && !machine.revoked ? machine.kept.device : null;
-    if (pairsOnPress && (signedIn() === null || known === undefined)) {
+    // As over a socket, the code's answer also says the key of an engine whose key isn't kept yet.
+    if ((pairsOnPress && signedIn() === null) || (why !== "auto" && known === undefined)) {
       const failed = await madeCode();
       if (failed !== null) return failed;
     }
@@ -1867,7 +1875,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     let pairs = device === null && pairsOnPress;
     if (device !== null) {
       next = deviceClient(device, dial);
-      const outcome = await joined(next, url, engineId, signal, watching);
+      const outcome = await joined(next, url, engineId, signal, watching, openMs);
       if (outcome !== "in") {
         if (outcome === "mismatch") machine.mismatch = next.state.connection.error;
         next.stop();
@@ -1919,7 +1927,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         readsProgress: true,
         showsServiceWaits: true,
       });
-      const outcome = await joined(pairing, url, engineId, signal, watching, sendBy);
+      const outcome = await joined(pairing, url, engineId, signal, watching, openMs, sendBy);
       if (outcome === "in" && paired !== null) {
         next = pairing;
         device = paired;

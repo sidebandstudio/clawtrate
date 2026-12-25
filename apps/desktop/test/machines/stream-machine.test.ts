@@ -3,11 +3,13 @@
 import type { SecretBox } from "@clawtrate/core/node";
 import type { ClawtrateState } from "@clawtrate/core";
 import { createEngineClient, type EngineSocket } from "@clawtrate/engine-client";
+import { once } from "node:events";
 import { rmSync } from "node:fs";
 import type { Transport } from "@clawtrate/machines";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { WebSocket } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { sealedMachineStore, withMachines } from "../../src/host/machines.ts";
 import { withOtherComputer } from "../../src/host/other-computer.ts";
@@ -160,6 +162,47 @@ it("#2195: a dial that Tailscale's check holds shows its page and waits past a d
   expect(runtime.checkLink()).toBeNull();
   await connected();
   expect(fake.dials).toHaveLength(1);
+});
+
+it("#2195: a sign-in longer than the join's own wait, with nothing shown of it, still gets in, by a code and by the session kept", async () => {
+  const { fake, runtime, run, connected } = await pc({ signInMs: 900 }, { joinWaitMs: 500 });
+  expect((await run(() => runtime.add("box"))).status).toBe("done");
+  await connected();
+  expect((await run(() => runtime.connectAgain())).status).toBe("done");
+  await connected();
+  expect(fake.codes).toHaveLength(1);
+});
+
+it("#2195: once a stream opened, an engine that says nothing has the join's own wait and no more", async () => {
+  const silent = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  onTestFinished(() => void silent.close());
+  await once(silent, "listening");
+  const { port: leadsTo } = silent.address() as AddressInfo;
+  const { runtime, run } = await pc({ leadsTo, key: undefined }, { joinWaitMs: 500 });
+  const start = Date.now();
+  expect((await run(() => runtime.add("box"))).status).toBe("stopped");
+  expect(Date.now() - start).toBeLessThan(5_000);
+});
+
+it("#2195: a removal of a computer with no key kept checks the key said over SSH before it signs in there", async () => {
+  const { box, fake, runtime, shows, kept } = await added({ key: undefined });
+  expect(await kept()).not.toHaveProperty("key");
+  const asked: (string | undefined)[] = [];
+  const other = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  other.on("connection", (socket, request) => {
+    asked.push(request.url);
+    socket.terminate();
+  });
+  onTestFinished(() => void other.close());
+  await once(other, "listening");
+  const { port: leadsTo } = other.address() as AddressInfo;
+  fake.say.down = true;
+  await fake.drop();
+  await shows((state) => state.connection.status !== "connected");
+  Object.assign(fake.say, { down: false, key: box.owner.engineKey!, leadsTo });
+  await runtime.remove();
+  // The page an engine shows its key at, and never the one a sign-in goes to.
+  expect(asked).toEqual(["/key"]);
 });
 
 it("#2195: a code that a check held near its five minutes is never sent, and the next press sends a new one", async () => {

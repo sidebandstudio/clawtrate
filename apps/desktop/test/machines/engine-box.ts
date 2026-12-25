@@ -36,6 +36,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { connect as dial, createServer, Server, type Socket } from "node:net";
 import { join } from "node:path";
+import { setTimeout as later } from "node:timers/promises";
 import { onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { saysWhere } from "../../../../test/says-where.ts";
@@ -441,13 +442,15 @@ export type Say = {
   /** The port its engine says it is on, in place of its own: the test dials it by its own. */
   port?: number;
   /** The engine's key, as `pair` says it with a code; an engine from before says none. */
-  key?: string;
+  key?: string | undefined;
   /** The owner of the engine that makes the codes `pair` says, in place of the box's own. */
   owner?: EngineClient;
   /** The port each forward leads to, in place of its engine's. */
   leadsTo?: number;
   /** As on Windows: each forward is dialled by a stream of its own, and nothing is held. */
   streams?: boolean;
+  /** How long each such stream signs in before it leads anywhere, with nothing said meanwhile. */
+  signInMs?: number;
   /** Holds each forward until it settles, as a machine still starting holds the first connection. */
   hold?: Promise<void>;
   /**
@@ -708,11 +711,13 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
               host: "box.example",
               port: say.leadsTo ?? box.engine.port,
               lookup: (_host, options, done) =>
-                void Promise.resolve(asked?.answered).then((outcome) => {
-                  if (outcome === "expired" || say.down) stream.destroy();
-                  else if (options.all) done(null, [{ address: "127.0.0.1", family: 4 }]);
-                  else done(null, "127.0.0.1", 4);
-                }),
+                void Promise.resolve(asked?.answered ?? later(say.signInMs ?? 0)).then(
+                  (outcome) => {
+                    if (outcome === "expired" || say.down) stream.destroy();
+                    else if (options.all) done(null, [{ address: "127.0.0.1", family: 4 }]);
+                    else done(null, "127.0.0.1", 4);
+                  },
+                ),
             });
             stream.on("error", () => {});
             dials.push(stream);
