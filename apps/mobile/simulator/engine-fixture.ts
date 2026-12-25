@@ -1188,6 +1188,9 @@ export async function serveEngine() {
       ownerSecret: credential,
       agents: new Map([["codex", agent]]),
       env: {},
+      // Bringing bots over finds no home here, never the person's own: a check names the folder
+      // of a made-up one (`engineBroughtOver`).
+      importFrom: { home, env: {} },
       computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
     });
     served = { url: `ws://127.0.0.1:${engine.port}/ws`, credential };
@@ -2665,6 +2668,35 @@ export function engineLearnedSkill(url: string, credential: string, botId: strin
       ),
     );
     return key;
+  });
+}
+
+/**
+ * Brings Pebble over from the made-up OpenClaw home in the folder `path` (`makeHome`), as its owner
+ * does from a folder they chose, on Codex: resolves with Pebble's id once the import has ended.
+ */
+export function engineBroughtOver(url: string, credential: string, path: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
+    await freeName(client, session, "Pebble");
+    const [home] = await session.apply({ type: "importHomes", path });
+    const { bots } = await session.apply({ type: "importPreview", home: home!.id, path });
+    const { importId } = await session.apply({
+      type: "importStart",
+      home: home!.id,
+      path,
+      bots: bots.filter((bot) => bot.name === "Pebble").map((bot) => bot.source),
+      agent: "codex",
+    });
+    const end = Date.now() + SETTLE_MS;
+    for (;;) {
+      const result = await session.apply({ type: "importResult", importId: importId! });
+      const botId = result.status === "done" ? result.bots[0]?.botId : null;
+      if (botId) return botId;
+      if (result.status !== "running" || Date.now() > end)
+        throw new Error(`Pebble didn't come over: ${JSON.stringify(result)}`);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
   });
 }
 

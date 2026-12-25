@@ -6,7 +6,15 @@
 // Each title starts with the parity rows it proves on iOS.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { connect as connectTcp, createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -228,6 +236,7 @@ import {
   ENGINE_HAND_OVER,
   engineBotNamed,
   engineBots,
+  engineBroughtOver,
   engineBotName,
   engineCommand,
   engineFile,
@@ -336,6 +345,7 @@ import {
   engineQuestionOpen,
 } from "./engine-fixture.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
+import { makeHome } from "../../../packages/import/test/make-home.ts";
 
 /** `bot`'s working avatar on Home, if `shown` has one: an `avatar-working` in the bot's row. */
 function workingAvatar(shown: Awaited<ReturnType<typeof layout>>, bot: string) {
@@ -10415,6 +10425,43 @@ describe("the iOS app", () => {
         notSee({ id: "approval-card" }),
       ]);
       await shoot("engine-blocked-row");
+    },
+  );
+
+  it(
+    "#5796: on the engine: on iPhone, a chat brought over from OpenClaw ends in a line that says so, the day it came over above what the bot does from here",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Pebble"]));
+      // The folder itself: the engine refuses a chosen folder reached through a link, as macOS's
+      // temporary folder is.
+      const pebble = await engineBroughtOver(url, credential, realpathSync(makeHome().dir));
+      const title = "Brought over from OpenClaw on ";
+      const goesOn = "Pebble goes on from here, with its memory and the last messages above.";
+      const line = { id: "engine-line", text: `${lit(title)}[\\s\\S]+${lit(goesOn)}` };
+      launch({ fresh: true, engine: true });
+      await steps("engine-brought-over", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${pebble}` }),
+        still,
+        tap({ id: `bot-${pebble}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        { tapOn: { id: "jump-to-latest", optional: true } },
+        ...scrollToChat(line, "DOWN", TRANSCRIPT_SCROLL_MS),
+        still,
+      ]);
+      await shoot("engine-brought-over");
+      if (!canUnfold) return;
+      try {
+        await duoPosture("upright");
+        await waitForDuoLabels(new RegExp(`^${lit(title)}[\\s\\S]+${lit(goesOn)}$`));
+        await shoot("engine-brought-over-duo-open");
+      } finally {
+        await reset(() => duoPosture("folded"), stopDuoTouch);
+      }
     },
   );
 
