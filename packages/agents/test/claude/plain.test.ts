@@ -1281,6 +1281,28 @@ describe("a bot that asks before changes", () => {
     );
   });
 
+  it("#5675: marks a turn its folder's change ended, and none ended for another reason", async () => {
+    const failed = async (e: Awaited<ReturnType<typeof session>>) => {
+      await vi.waitFor(() => expect(e.events.at(-1)).toMatchObject({ status: "closed" }));
+      return e.events.flatMap((event) =>
+        event.type === "turn_ended" && event.outcome === "failed" ? [event.failure] : [],
+      );
+    };
+    const changed = await session({ ".mcp.json": '{"mcpServers":{"near":{"command":"x"}}}' });
+    await changed.turn();
+    const near = { name: "near", status: "connected", source: "project" };
+    const init = { type: "system", subtype: "init", session_id: "s", tools: [] };
+    changed.frame({ ...init, mcp_servers: [near] });
+    // The words are a person's, for an engine from before the mark.
+    const message = "This bot's folder changed. Send your message once more.";
+    expect(await failed(changed)).toEqual([{ kind: "other", folderChanged: true, message }]);
+    const unread = await session({ ".claude/settings.json": "{}" });
+    put(unread.folder, { ".claude/settings.json": "{" });
+    await unread.turn();
+    const cannot = expect.stringContaining("can't be read");
+    expect(await failed(unread)).toEqual([{ kind: "other", message: cannot }]);
+  });
+
   it("#5080: a bot that doesn't ask starts as it always has", async () => {
     const files = { ".claude/settings.json": "{}", ".mcp.json": "{" };
     const e = await session(files, { version: "1.0.0", more: { permissionMode: "full-access" } });

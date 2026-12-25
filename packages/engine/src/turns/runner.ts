@@ -17,6 +17,7 @@ import {
   RulesNotHeldError,
   CantAnswerOnlyError,
   CantAskEveryTimeError,
+  folderChangedLine,
   FolderSettingsError,
   settingsRefusalText,
   serverForm,
@@ -121,7 +122,7 @@ import { signInNeededLine } from "../agents/installers.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../agents/setup.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
-import { whyNotRunnable } from "./commands.ts";
+import { personCanSendAgain, whyNotRunnable } from "./commands.ts";
 import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
@@ -213,9 +214,13 @@ function failureText(
   return text === "" ? null : text;
 }
 
-/** A turn's failure when the agent's program would not run its model, effort or speed. */
-export const MODEL_REFUSED_LINE =
-  "The agent would not run this model or effort. Pick another one and send again.";
+/**
+ * A turn's failure when the agent's program would not run its model, effort or speed. `again` is
+ * for the person who wrote its message: nobody has a routine's or another bot's to send.
+ */
+export const modelRefusedLine = (again: boolean): string =>
+  `The agent would not run this model or effort. Pick another one${again ? " and send again" : ""}.`;
+export const MODEL_REFUSED_LINE = modelRefusedLine(true);
 
 /** How many times a turn resolves its bot while the record keeps changing under it. */
 export const RESOLVE_TRIES = 3;
@@ -229,9 +234,10 @@ export const updateThereLine = (there: string | undefined, cannot: readonly stri
   `This bot's rules are not enforced on ${there ?? "the computer it works on"}: ` +
   `${cannot.join(", ")}. Update Clawtrate there, then try again.`;
 
-/** Why a turn did not start: its bot's settings kept changing as it was about to. */
-export const SETTINGS_CHANGED_LINE =
-  "This bot's settings changed before it could start. Try again.";
+/** Why a turn did not start: its bot's settings kept changing as it was about to. `again` as above. */
+export const settingsChangedLine = (again: boolean): string =>
+  `This bot's settings changed before it could start.${again ? " Try again." : ""}`;
+export const SETTINGS_CHANGED_LINE = settingsChangedLine(true);
 
 /**
  * What a turn runs on as the record has it now, for a task: its bot's agent, subscription (its
@@ -629,6 +635,10 @@ const isTooLong = (failure: Failure | undefined): boolean =>
 /** Whether the turn's failure is a rule of its bot's that its agent's program can't be held to. */
 const isRulesNotHeld = (failure: Failure | undefined): boolean =>
   failure?.kind === "other" && failure.rulesNotHeld === true;
+
+/** Whether the turn's program can't go on as its bot's folder is now. */
+const isFolderChanged = (failure: Failure | undefined): boolean =>
+  failure?.kind === "other" && failure.folderChanged === true;
 
 /** Name the agent that ran this turn even if the bot later changes subscriptions. */
 function failureLine(agent: string, failure: Failure | undefined): string | undefined {
@@ -1387,6 +1397,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     void session.readLimits().then(answered, () => answered(undefined));
   };
 
+  /** Whether the turn's line may ask for its message again: only a person has one to send. */
+  const canSendAgain = (turn: Running): boolean =>
+    record.view((state) => personCanSendAgain(state, turn.id));
+
   /** Turns whose session closed while their files went to its machine, and that went again. */
   const carriedAgain = new Set<string>();
 
@@ -1436,7 +1450,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
         line ??
-        (failure.kind === "model_refused" ? MODEL_REFUSED_LINE : failureText(failure.message)),
+        (failure.kind === "model_refused"
+          ? modelRefusedLine(canSendAgain(turn))
+          : failureText(failure.message)),
       ...(detail === null ? {} : { failureDetail: detail }),
       ...(choice === null ? {} : { failureChoice: choice }),
       resetsAt: Number.isFinite(resetsAt) ? resetsAt : null,
@@ -1764,7 +1780,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     } catch (error) {
       if (turn.ended || turn.stopRequested) return undefined;
       if (closing) throw new EngineClosingError();
-      if (moved.signal.aborted) throw new LineError(SETTINGS_CHANGED_LINE);
+      if (moved.signal.aborted) throw new LineError(settingsChangedLine(canSendAgain(turn)));
       if (error instanceof FilesNotSentError) {
         throw new LineError(error.line(options.machineName?.(held.machine!)));
       }
@@ -2403,6 +2419,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         if (event.outcome === "finished" && turn.more && turn.asks?.of && !turn.asks.said) {
           return turn.stopRequested ? finish(turn, "stopped") : leaves(turn, held);
         }
+        if (event.outcome === "failed" && isFolderChanged(event.failure)) {
+          return finish(turn, "failed", event.failure, folderChangedLine(canSendAgain(turn)));
+        }
         return finish(
           turn,
           event.outcome,
@@ -2742,7 +2761,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Closed already: the turn waits for the next start.
     if (closing) throw new EngineClosingError();
     if (replaced && !gone()) {
-      if (reopened) throw new LineError(SETTINGS_CHANGED_LINE);
+      if (reopened) throw new LineError(settingsChangedLine(canSendAgain(turn)));
       checkHome(turn, bot);
       return sessionFor(task, messages, messageId, bot, adapter, choice, turn, machine, true);
     }
@@ -2823,7 +2842,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       task = fresh.task;
       if (fresh.same) break;
       if (tries >= RESOLVE_TRIES) {
-        return finish(turn, "failed", { kind: "other" }, SETTINGS_CHANGED_LINE);
+        return finish(turn, "failed", { kind: "other" }, settingsChangedLine(canSendAgain(turn)));
       }
     }
     // An agent this engine doesn't offer, or one that needs a chosen model and has none for this
@@ -3077,7 +3096,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       try {
         checkHome(turn, bot);
         // The folder its session was opened in, still the one confirmed: else it is given nothing.
-        if (held.home !== confirmedHome(bot)) throw new LineError(SETTINGS_CHANGED_LINE);
+        if (held.home !== confirmedHome(bot))
+          throw new LineError(settingsChangedLine(canSendAgain(turn)));
         if (!retryFolderHolds(turn.id)) {
           throw new HomeChangedError(homeChangedLine(runsOnName(bot), true));
         }

@@ -3367,6 +3367,73 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
     };
   };
 
+  const folderChanged = (marked: boolean): ScriptStep[] => {
+    const message = "This bot's folder changed. Send your message once more.";
+    const failure = {
+      kind: "other",
+      message,
+      ...(marked && { folderChanged: true as const }),
+    } as const;
+    return [{ type: "end", outcome: "failed", failure }];
+  };
+
+  it.each<[string, ScriptStep[], string, string]>([
+    [
+      "the folder changed",
+      folderChanged(true),
+      "This bot's folder changed. Send your message once more.",
+      "This bot's folder changed.",
+    ],
+    [
+      "the model was refused",
+      [{ type: "end", outcome: "failed", failure: { kind: "model_refused" } }],
+      "The agent would not run this model or effort. Pick another one and send again.",
+      "The agent would not run this model or effort. Pick another one.",
+    ],
+  ])(
+    "#5675: only a person is asked for their message again when %s on another computer",
+    async (_, steps, whole, short) => {
+      const at = await machineAndHome(scripted(steps, steps));
+      await at.send("Plan the day.");
+      await settle(async () =>
+        expect(await at.turns()).toMatchObject([{ status: "failed", failureMessage: whole }]),
+      );
+      const routine = await routineOn(at, EVERY_HOUR);
+      await routine.now();
+      await settle(async () =>
+        expect(await routine.runs()).toMatchObject([{ turn: { state: "failed" } }]),
+      );
+      const { taskId } = (await routine.runs())[0] as { taskId: string };
+      expect((await snapshot(at.me, taskId)).turns).toMatchObject([
+        { status: "failed", failureMessage: short },
+      ]);
+    },
+  );
+
+  it("#5675: another bot's message on another computer says only that the folder changed", async () => {
+    const ada = new ScriptedAgent({ turns: [folderChanged(true)] });
+    const { call, me, botId } = await reading(false, ada);
+    await command(me, "bot.update", { botId, permissions: "full" });
+    const sent = await call("message_bot", { bot: "Ada", message: "Details?", wait: true });
+    expect(sent.text).not.toContain("once more");
+    expect((await snapshot(me, sent.started!)).turns).toMatchObject([
+      { status: "failed", failureMessage: "This bot's folder changed." },
+    ]);
+  });
+
+  it("#5675: the words of an engine from before the mark on another computer stay as they came", async () => {
+    const at = await machineAndHome(scripted(folderChanged(false)));
+    const routine = await routineOn(at, EVERY_HOUR);
+    await routine.now();
+    await settle(async () =>
+      expect(await routine.runs()).toMatchObject([{ turn: { state: "failed" } }]),
+    );
+    const { taskId } = (await routine.runs())[0] as { taskId: string };
+    expect((await snapshot(at.me, taskId)).turns).toMatchObject([
+      { failureMessage: "This bot's folder changed. Send your message once more." },
+    ]);
+  });
+
   it("#2532: a routine's run that waits for its bot's machine names it until it begins there", async () => {
     const at = await machineAndHome(scripted([{ type: "say", pieces: ["Planned."] }]));
     const routine = await routineOn(at, EVERY_HOUR);

@@ -450,6 +450,7 @@ function fitsEvent(event: Members): boolean {
         maybe(failure.tooLong, (flag) => flag === true) &&
         maybe(failure.acted, (flag) => flag === true) &&
         maybe(failure.rulesNotHeld, (flag) => flag === true) &&
+        maybe(failure.folderChanged, (flag) => flag === true) &&
         maybe(failure.free, (flag) => flag === true) &&
         (failure.kind !== "no_answer" || isText(failure.step))
       );
@@ -558,7 +559,7 @@ const FIELDS: Record<string, readonly string[]> = {
 const FLAGS: Record<string, readonly string[]> = {
   session: ["conversationGone", "retired"],
   request: ["textCut", "ownerOnly", "ruleAsked", "secret", "unanswered"],
-  failure: ["requestLimit", "tooLong", "acted", "rulesNotHeld"],
+  failure: ["requestLimit", "tooLong", "acted", "rulesNotHeld", "folderChanged"],
 };
 /** Those of `keys` that `from` has and those of `flags` true in it, and nothing else of it. */
 const only = (from: unknown, keys: readonly string[] = [], flags: readonly string[] = []) => {

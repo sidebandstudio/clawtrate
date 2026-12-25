@@ -792,6 +792,9 @@ export type TurnFailure =
    * `message` is the line for the person (`RulesNotHeldError`). A mark for the same reason.
    * `notKept`: the program didn't say it started with no tool but those an `ownFolderOnly` session has.
    * `notLimited`: it didn't say it started with nothing to act with, as an `answersOnly` one has to.
+   * `folderChanged`: the program can't go on as its folder is now, and starts anew with the next turn.
+   * Who began the turn decides the line for the person (`folderChangedLine`). `message` is a person's,
+   * for an engine from before the mark.
    */
   | {
       readonly kind: "other";
@@ -802,6 +805,7 @@ export type TurnFailure =
       readonly rulesNotHeld?: true;
       readonly notKept?: true;
       readonly notLimited?: true;
+      readonly folderChanged?: true;
     }
   /**
    * The program said this attempt needs a sign-in for the model it was made on, `choice`, the

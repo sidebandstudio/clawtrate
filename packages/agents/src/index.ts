@@ -56,6 +56,7 @@ export {
   TOOL_SERVER_NAME,
 } from "./engine-tools.ts";
 export {
+  folderChangedLine,
   FolderSettingsError,
   settingsRefusalOf,
   settingsRefusalText,
