@@ -23,8 +23,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "studio, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Allowed without asking":
   - heading "Allowed without asking" [level=3]

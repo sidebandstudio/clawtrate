@@ -5399,6 +5399,11 @@ button.settings-card-open:hover {
   border-top: 1px solid var(--border);
 }
 
+/* Under Settings' list, all well there (Rail.tsx); never from under the keyboard or its menu. */
+.rail-footer[data-quiet]:not(:focus-within, :has([aria-expanded="true"])) {
+  display: none;
+}
+
 @media (hover: hover) {
   .rail-all-back:hover,
   .rail-all-bots:hover,

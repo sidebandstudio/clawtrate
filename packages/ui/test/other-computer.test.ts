@@ -885,17 +885,11 @@ describe("Settings › Machines", () => {
       expect(waitStage(host, at, false, long)).toBe("opening");
     });
 
-    it("gives the rail's foot the strip's words while the engine is away", () => {
-      expect(footWords(studio({ status: "reconnecting" }), "opening")).toBe(
-        "Connecting to studio…",
-      );
-      expect(footWords(studio({ status: "connecting" }), "slow")).toBe(
-        "Still connecting to studio…",
-      );
-      expect(footWords(studio({ status: "reconnecting" }), "trying")).toBe("Trying studio again…");
-      expect(footWords({ ...thisMac, status: "reconnecting" }, "slow")).toBe(
-        "Still connecting to this Mac…",
-      );
+    it("#5506: under the computer's name the rail's foot says the wait without the name again", () => {
+      expect(footWords(studio({ status: "reconnecting" }), "opening")).toBe("Connecting…");
+      expect(footWords(studio({ status: "connecting" }), "slow")).toBe("Connecting…");
+      expect(footWords(studio({ status: "reconnecting" }), "trying")).toBe("Reconnecting…");
+      expect(footWords({ ...thisMac, status: "reconnecting" }, "slow")).toBe("Connecting…");
       expect(footWords({ ...thisMac, status: "reconnecting" }, "unreached")).toBe("Not responding");
       // Its own words otherwise: connected, another machine that stopped, a gateway.
       expect(footWords(thisMac, "opening")).toBeNull();

@@ -1054,8 +1054,8 @@ describe("F-790: the title bar's button and the window while it runs", () => {
         countdown: false,
         scene: true,
       });
-    expect(footWords(restarting.connection, "slow", true)).toBe("Restarting Clawtrate on Devbox…");
-    // Both still name the engine on this Mac.
+    expect(footWords(restarting.connection, "slow", true)).toBe("Restarting…");
+    // The strip still names the engine on this Mac.
     const own = {
       ...{ computer: "this Mac", scopes: ["owner"] },
       status: "reconnecting" as const,
@@ -1065,11 +1065,11 @@ describe("F-790: the title bar's button and the window while it runs", () => {
       text: "Engine restarting…",
       action: null,
     });
-    expect(footWords(here.connection, "slow", true)).toBe("Engine restarting…");
+    expect(footWords(here.connection, "slow", true)).toBe("Restarting…");
     // Any other wait says its own words, with Retry now as before.
     expect(
       stripFor(at(undefined, 0, "done", { status: "reconnecting" }), "dropped", null, "opening"),
     ).toMatchObject({ text: "Connecting to Devbox…", action: "retry" });
-    expect(footWords(restarting.connection, "slow")).toBe("Still connecting to Devbox…");
+    expect(footWords(restarting.connection, "slow")).toBe("Connecting…");
   });
 });

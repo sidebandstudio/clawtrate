@@ -26,8 +26,6 @@
   - status:
     - text: Clawtrate on homelab isn't the one this Mac knew, so its bots and chats may be different.
     - button "Dismiss notice"
-  - button "homelab, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "homelab Your bots":
   - button "Back to Computers": Computers

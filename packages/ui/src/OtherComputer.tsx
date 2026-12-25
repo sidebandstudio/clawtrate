@@ -49,9 +49,9 @@ import { useAnnouncer } from "./bots/parts.tsx";
 import { homeInside, otherInside } from "./computer-title.ts";
 import { CommandLine } from "./ConnectScreen.tsx";
 import { KEY_WORDS, keyLine, MakeNewKey, makesKeyHere } from "./EngineKey.tsx";
-import { restartingOn, restartingSaid } from "./engine-update.ts";
+import { restartingOn } from "./engine-update.ts";
 import { marksOnOf, PHONE_SHEET_WORDS, usePressOnAsk } from "./PhoneCodeSheet.tsx";
-import { clockTime, daysAgo, fullDate, hereOf, machineName } from "./format.ts";
+import { clockTime, daysAgo, fullDate, hereOf } from "./format.ts";
 import { ChevronIcon, CloseIcon, MachineIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { JOIN_WORDS, waitingJoin } from "./join-words.ts";
@@ -135,6 +135,7 @@ export const OTHER_WORDS = {
   /** The rail's own word for this state; and for a wait before its long stage. */
   trying: "Reconnecting…",
   connectingWord: "Connecting…",
+  restartingWord: "Restarting…",
   ended: (here: string, name: string) => `${sentence(here)} is no longer connected to ${name}`,
   endedLine:
     "It was removed there, or went unused for 30 days. To use it again, paste a new setup code.",
@@ -1797,9 +1798,10 @@ export function loadingWord(view: MachineView): string | null {
 }
 
 /**
- * The rail foot's words for the engine while it is away, as the strip says them: the wait's line,
- * or the restart of its own update (`restarting`), or this computer's own engine not responding;
- * null for anything else, which says its own.
+ * The rail foot's word for the engine while it is away, under the computer's name, so it doesn't
+ * say the name again as the strip does: the wait's, or the restart of its own update
+ * (`restarting`), or this computer's own engine not responding; null for anything else, which says
+ * its own.
  */
 export function footWords(
   connection: ConnectionState,
@@ -1808,7 +1810,7 @@ export function footWords(
 ): string | null {
   if (!connection.engine || connection.status === "connected") return null;
   if (stage === "opening" || stage === "slow" || stage === "trying")
-    return restarting ? restartingSaid(connection) : waitLine(stage, machineName(connection));
+    return restarting ? OTHER_WORDS.restartingWord : loadingWord(stage);
   return stage === "unreached" && connection.wait === undefined && connection.status !== "error"
     ? OTHER_WORDS.notResponding
     : null;

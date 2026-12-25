@@ -23,8 +23,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "Mac mini, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Add a computer":
   - button "Back to Computers": Computers
