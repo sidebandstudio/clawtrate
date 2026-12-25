@@ -1,98 +1,19 @@
 // A machine reached from a Windows PC, where each dial is an `ssh` of its own: a real engine in this
 // process, dialled by a stream each time, over a made-up transport. No `ssh` runs.
-import type { SecretBox } from "@clawtrate/core/node";
-import type { ClawtrateState } from "@clawtrate/core";
 import { createEngineClient, type EngineSocket } from "@clawtrate/engine-client";
 import { once } from "node:events";
 import { rmSync } from "node:fs";
-import type { Transport } from "@clawtrate/machines";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
-import { tempDir } from "../../../../test/temp-dir.ts";
-import { sealedMachineStore, withMachines } from "../../src/host/machines.ts";
-import { withOtherComputer } from "../../src/host/other-computer.ts";
-import { startHostRuntime } from "../../src/host/runtime.ts";
 import { machineTransport } from "../../src/main/machines/transport.ts";
 import { engineWithKey } from "../key-engine.ts";
-import { agents, boxTransport, engineBox, PKG, seedBox, until, type Say } from "./engine-box.ts";
+import { type boxTransport, until } from "./engine-box.ts";
 import { fakes } from "./fake-programs.ts";
+import { added, pc } from "./stream-pc.ts";
 
 const PAGE = "https://login.tailscale.com/a/0example1";
-const plainBox: SecretBox = {
-  available: async () => true,
-  encrypt: async (text) => Buffer.from(text, "utf8"),
-  decrypt: async (data) => Buffer.from(data).toString("utf8"),
-};
-
-/** The app on a Windows PC, and a computer with one bot, Ada, that it can reach. */
-async function pc(
-  say: Say = {},
-  more: { joinWaitMs?: number; forward?: Transport["forward"] } = {},
-) {
-  const box = await engineBox();
-  await seedBox(box.owner);
-  const fake = boxTransport(box, { streams: true, key: box.owner.engineKey!, ...say });
-  const path = join(tempDir("kept-"), "machine");
-  const local = await startHostRuntime({
-    kind: "desktop",
-    displayName: "Clawtrate Desktop",
-    version: "0.2.0",
-    engine: { home: join(tempDir("pc-"), "home"), agents: agents(), env: {} },
-  });
-  onTestFinished(() => local.stop());
-  const runtime = await withMachines({
-    computers: await withOtherComputer({
-      local,
-      store: { load: async () => null, save: async () => true },
-      open: (url) => new WebSocket(url) as unknown as EngineSocket,
-      deviceName: "Study PC",
-    }),
-    transport: { ...fake.transport, ...(more.forward && { forward: more.forward }) },
-    store: sealedMachineStore(path, plainBox),
-    pkg: PKG,
-    deviceName: "Study PC",
-    revokeWaitMs: 2_000,
-    retryFirstMs: 20,
-    quietRetryMs: 50,
-    ...(more.joinWaitMs !== undefined && { joinWaitMs: more.joinWaitMs }),
-  });
-  onTestFinished(() => runtime.close());
-  const shows = <T>(pick: (state: ClawtrateState) => T | undefined | false) =>
-    until(runtime.client.store, pick);
-  return {
-    box,
-    fake,
-    runtime,
-    shows,
-    kept: () => sealedMachineStore(path, plainBox).load(),
-    /** Presses, and how that run ends. */
-    async run(press: () => unknown) {
-      const before = runtime.client.state.connection.machine?.run;
-      press();
-      return shows(({ connection: { machine } }) => {
-        const run = machine?.run;
-        return run != null && run !== before && run.status !== "running" && run;
-      });
-    },
-    connected: () =>
-      shows(
-        (state) =>
-          state.connection.status === "connected" &&
-          state.connection.machine?.kept?.current === true &&
-          state.bots.some((bot) => bot.name === "Ada"),
-      ),
-    waiting: () => shows((state) => state.connection.machine?.check?.state === "waiting"),
-  };
-}
-/** The same, with that computer added and in use. */
-async function added(say?: Say, more?: Parameters<typeof pc>[1]) {
-  const made = await pc(say, more);
-  expect((await made.run(() => made.runtime.add("box"))).status).toBe("done");
-  await made.connected();
-  return made;
-}
 const count = (fake: ReturnType<typeof boxTransport>, call: string) =>
   fake.calls.filter((each) => each === call).length;
 

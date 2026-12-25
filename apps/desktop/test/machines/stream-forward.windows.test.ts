@@ -1,9 +1,10 @@
-// What only Windows itself can show of the way to a machine: its pipes, its processes and where it
-// finds a program. Each program is this test's own Node or a harmless one of Windows' own, copied;
-// nothing here is `ssh`, and every dial ends at a server in this process.
+// What Windows itself has to show of the way to a machine: its pipes, its processes, where it finds
+// a program, and what the app does when one ends first. Each program is this test's own Node or a
+// harmless one of Windows' own, copied; nothing here is `ssh`, and every dial ends at a server in
+// this process.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { copyFileSync } from "node:fs";
+import { copyFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -15,8 +16,9 @@ import { tempDir } from "../../../../test/temp-dir.ts";
 import { throughStream } from "../../src/host/machine-socket.ts";
 import { streamForward } from "../../src/main/machines/stream-forward.ts";
 import { endProgram, machineTransport } from "../../src/main/machines/transport.ts";
+import { added } from "./stream-pc.ts";
 
-const here = { env: process.env, home: homedir(), windows: true };
+const here = { env: process.env, home: homedir(), windows: process.platform === "win32" };
 const runs = (pid: number) => {
   try {
     return process.kill(pid, 0);
@@ -25,6 +27,80 @@ const runs = (pid: number) => {
   }
 };
 
+/**
+ * The forward to `port` by a program of its own for each dial. Once there is a file at `gone`, each
+ * ends cleanly before its output does, which one it started holds a moment longer.
+ */
+const byProgram = (port: number, gone = "") =>
+  streamForward({
+    ssh: () =>
+      spawn(
+        process.execPath,
+        [
+          "-e",
+          `const [port, gone] = process.argv.slice(1);
+           const far = require("node:net").connect(Number(port), "127.0.0.1");
+           process.stdin.pipe(far).pipe(process.stdout);
+           far.on("end", () => process.exit(0));
+           if (gone) setInterval(() => {
+             if (!require("node:fs").existsSync(gone)) return;
+             const holds = ["-e", "setTimeout(() => {}, 300)"];
+             require("node:child_process")
+               .spawn(process.execPath, holds, { stdio: ["ignore", "inherit", "ignore"] })
+               .once("spawn", () => process.exit(0));
+           }, 10);`,
+          String(port),
+          gone,
+        ],
+        { stdio: "overlapped", windowsHide: true },
+      ),
+    end: (child) => endProgram(child, here),
+    timeoutMs: 20_000,
+    checkWaitMs: 20_000,
+  });
+
+// These two run on every system, so that Windows shows what the others do.
+it.each([0, 255])(
+  "#2195: a program that ends first, with %i, ends its connection, whatever is still written to it",
+  async (code) => {
+    const child = spawn(process.execPath, ["-e", `process.exit(${code})`], {
+      stdio: "overlapped",
+      windowsHide: true,
+    });
+    const forward = streamForward({
+      ssh: () => child,
+      end: () => {},
+      timeoutMs: 20_000,
+      checkWaitMs: 20_000,
+    });
+    onTestFinished(() => forward.close());
+    const stream = (forward as { dial(): Duplex }).dial();
+    const closed = once(stream, "close");
+    const exited = once(child, "exit");
+    const { promise: read, resolve } = Promise.withResolvers<void>();
+    stream.once("end", resolve).once("close", resolve).resume();
+    await Promise.all([read, exited]);
+    // What the app's socket does once the other side ended.
+    if (!stream.destroyed) stream.write("a last word");
+    stream.end();
+    await closed;
+  },
+);
+
+it("#2195: when `ssh` ends first, the app notices, says it is connecting again, and does, with no new code", async () => {
+  const gone = join(tempDir("gone-"), "gone");
+  const { box, fake, shows, connected } = await added(undefined, {
+    forward: async (_name, port) => byProgram(port, gone),
+  });
+  const says = shows(({ connection: { status } }) => status !== "connected" && status);
+  writeFileSync(gone, "");
+  expect(await says).toBe("reconnecting");
+  rmSync(gone);
+  await connected();
+  expect(fake.codes).toHaveLength(1);
+  expect(await box.devices()).toHaveLength(1);
+});
+
 describe.runIf(process.platform === "win32")("on Windows itself", () => {
   it("#2195: a megabyte goes each way over a program's own pipes, on two connections at once", async () => {
     const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
@@ -32,17 +108,7 @@ describe.runIf(process.platform === "win32")("on Windows itself", () => {
     await once(server, "listening");
     server.on("connection", (socket) => socket.on("message", (data) => socket.send(String(data))));
     const { port } = server.address() as AddressInfo;
-    const through = `
-      const far = require("node:net").connect(${port}, "127.0.0.1");
-      process.stdin.pipe(far).pipe(process.stdout);
-      far.on("end", () => process.exit(0));`;
-    const forward = streamForward({
-      ssh: () =>
-        spawn(process.execPath, ["-e", through], { stdio: "overlapped", windowsHide: true }),
-      end: (child) => endProgram(child, here),
-      timeoutMs: 20_000,
-      checkWaitMs: 20_000,
-    });
+    const forward = byProgram(port);
     onTestFinished(() => forward.close());
     if (forward.socketPath !== null) throw new Error("No streams.");
     const text = "x".repeat(1024 * 1024);
@@ -66,8 +132,10 @@ describe.runIf(process.platform === "win32")("on Windows itself", () => {
       ],
       { stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
     );
+    onTestFinished(() => void parent.kill());
     const [line] = (await once(parent.stdout, "data")) as [Buffer];
     const child = Number(String(line));
+    onTestFinished(() => void (runs(child) && process.kill(child)));
     expect(runs(child)).toBe(true);
     endProgram(parent, here);
     await once(parent, "exit");

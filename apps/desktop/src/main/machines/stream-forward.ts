@@ -20,7 +20,8 @@ function streamOf({ stdin, stdout }: ChildProcess): Duplex {
     read: () => void stdout!.resume(),
     // One written after the program is gone goes nowhere, and its end is said by its output.
     write: (chunk, _encoding, done) => void stdin!.write(chunk, () => done()),
-    final: (done) => void stdin!.end(() => done()),
+    // Node closed it once the program is gone, and never says the end of one closed already.
+    final: (done) => (stdin!.destroyed ? done() : void stdin!.end(() => done())),
     destroy(error, done) {
       stdin!.destroy();
       stdout!.destroy();

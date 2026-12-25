@@ -216,6 +216,7 @@ describe("the forward on Windows", () => {
 it("#2195: what an `ssh` wrote before its own clean end is read whole, however late the reader is", async () => {
   const bytes = 100_000;
   const child = spawn(process.execPath, ["-e", `process.stdout.write("x".repeat(${bytes}))`]);
+  onTestFinished(() => void child.kill());
   const held = streamForward({
     ssh: () => child,
     end: () => {},
@@ -281,6 +282,7 @@ describe("programs on Windows", () => {
     endProgram(child, { env: fake.env(), home: fake.home, windows: true });
     // Another one, still running, shows that the first asked for nothing.
     const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
+    onTestFinished(() => void other.kill());
     endProgram(other, { env: fake.env(), home: fake.home, windows: true });
     await once(other, "exit");
     expect(kills(fake)).toEqual([["/PID", String(other.pid), "/T", "/F"]]);
