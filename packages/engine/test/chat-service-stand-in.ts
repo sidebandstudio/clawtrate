@@ -171,9 +171,10 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
     signedIn: [] as string[],
     /** The same at Slack; undefined from a service that doesn't say it. */
     appId: "A0CLAWTRATE" as string | undefined,
-    /** What the place a person uses the app in is called there, and a Discord channel's server. */
+    /** What the place a person uses the app in is called there. */
     placeName: "",
-    serverName: "",
+    /** What it answers once a place is linked: with a Discord channel, its server's name. */
+    linkedAs: null as unknown,
     socket: undefined as WebSocket | undefined,
     links: new Map<string, ChatServicePlace>(),
     faces: new Map<string, string>(),
@@ -442,8 +443,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
         asked.delete(call.request);
         s.links.set(call.linkId, place);
         s.faces.set(call.linkId, call.face.name);
-        const named = place.service === "discord" && place.audience === "shared" && s.serverName;
-        return void say(named ? { server: named } : null);
+        return void say(s.linkedAs);
       }
       case "face":
         if (!s.links.has(call.linkId)) return refuse("refused");

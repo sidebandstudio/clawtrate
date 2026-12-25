@@ -981,7 +981,7 @@ export function useServiceLinks({
     const to = over.to;
     void run(
       () => bridge.invoke({ type: "changeServiceLinkBot", linkId, botId: to, reviewed, stamp }),
-      movedWords(moving, botName(fromId), botName(to)),
+      movedWords(moving, group.links, botName(fromId), botName(to)),
     ).then(answered);
   };
   /** Unlinks it, or takes one that is over already (`past`) off the list. */

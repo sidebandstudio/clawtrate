@@ -365,7 +365,8 @@ function inServer(link: ServiceLink, beside: readonly ServiceLink[]): string {
   const { id, place, service, workspace } = link;
   if (service !== "discord" || place === null || workspace === null) return "";
   const twins = beside.filter((each) => each.id !== id && each.place === place);
-  return twins.length > 0 && twins.every((each) => each.workspace !== workspace)
+  return twins.length > 0 &&
+    twins.every((each) => each.workspace !== workspace && each.workspaceId !== link.workspaceId)
     ? ` in ${workspace}`
     : "";
 }
@@ -423,13 +424,15 @@ export function placeWords(
 
 /** What is said once a move is made. */
 export function movedWords(
-  link: Named & Pick<ServiceLinkPlace, "service" | "workspace">,
+  link: ServiceLink,
+  beside: readonly ServiceLink[],
   from: string,
   to: string,
 ): string {
   if (link.direct)
     return `Your ${SERVICE_NAMES[link.service]} messages now go to ${to}, not ${from}.`;
-  const where = placeWords(link);
+  const server = inServer(link, beside);
+  const where = server ? `${placeName(link)}${server}` : placeWords(link);
   return `${link.place === null ? capital(where) : where} now goes to ${to}, not ${from}.`;
 }
 

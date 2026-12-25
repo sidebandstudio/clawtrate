@@ -129,11 +129,15 @@ it("#5485: a channel's Discord server goes by its name, on one line, for whoever
   const { home } = first;
   const links = () => first.links()?.links;
   service.placeName = "#general";
-  const unnamed = await first.link(DISCORD_CHANNEL.placeId);
-  await soon(() => expect(links()).toMatchObject([{ place: "#general", workspace: null }]));
-  await first.call("unlink", { linkId: unnamed });
-  await soon(() => expect(links()).toEqual([]));
-  service.serverName = "Band\u2028site";
+  // With no name, or nothing it can read, the channel is linked all the same.
+  for (const said of [null, undefined, 5, "Bandsite", {}, { server: 5 }, { server: "\u2028" }]) {
+    service.linkedAs = said;
+    const linkId = await first.link(DISCORD_CHANNEL.placeId);
+    await soon(() => expect(links()).toMatchObject([{ place: "#general", workspace: null }]));
+    await first.call("unlink", { linkId });
+    await soon(() => expect(links()).toEqual([]));
+  }
+  service.linkedAs = { server: "Band\u2028site" };
   const linkId = await first.link(DISCORD_CHANNEL.placeId);
   const named = { place: "#general", workspace: "Band site" };
   await soon(() => expect(links()).toMatchObject([{ id: linkId, ...named }]));
