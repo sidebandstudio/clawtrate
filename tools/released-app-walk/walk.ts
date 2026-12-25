@@ -197,17 +197,6 @@ const focusApp = () => ui(app(), "focus");
 
 // ---------------------------------------------------------------- the download
 
-// Whether Safari draws pages at all here: somebody else's, a plain one of ours, and the first page.
-for (const [name, address] of [
-  ["Safari on another website", "https://example.com/"],
-  ["Safari on the docs", "https://clawtrate.dev/docs/"],
-  ["Safari on the first page", "https://clawtrate.dev/"],
-] as const)
-  await step(name, async () => {
-    execFileSync("/usr/bin/open", ["-a", "Safari", address]);
-    await sleep(9000);
-  });
-
 const zipped = () => readdirSync(DOWNLOADS).filter((name) => /^Clawtrate/.test(name));
 const downloaded = join(DOWNLOADS, "Clawtrate.app");
 
@@ -330,9 +319,13 @@ await step("opened: macOS asks first", async () => {
   const asks = async () =>
     (await windowsShown().catch(() => [])).find(({ owner }) => owner === "CoreServicesUIAgent");
   await until("macOS's question", 60, asks);
+  const agent = "name:CoreServicesUIAgent";
+  // Before it asks, it checks the app, in a window of the same program.
+  const checks = async () => (await read(agent)).some(({ text }) => text.startsWith("Verifying"));
+  await until("the end of macOS's check", 120, async () => ((await checks()) ? undefined : true));
+  log("macOS has checked the app");
   await sleep(1500);
   await picture("macos-asks");
-  const agent = "name:CoreServicesUIAgent";
   log(`macOS says:\n      ${shown(await read(agent))}`);
   for (let tries = 1; tries <= 3; tries += 1) {
     const question = await asks();
@@ -464,7 +457,7 @@ await step("Your iPhone", async () => {
   await says(/^(A phone needs a way to reach this Mac\.|Scan this with Clawtrate.*)$/, 30);
 });
 await step("Turn on, until the code", async () => {
-  await press("Turn on");
+  await press("Turn on*");
   await says(/^Scan this with Clawtrate/, 60);
 });
 await step("the TestFlight code", async () => {
@@ -508,8 +501,12 @@ await step("Have a setup code", async () => {
 // ---------------------------------------------------------------- updates
 
 await step("Settings, Updates", async () => {
-  await ui(app(), "key", "53");
-  await sleep(1000);
+  // Each Close goes back to what was under it.
+  for (let sheets = 0; sheets < 3; sheets += 1) {
+    if (!(await read(app())).some(({ text }) => text === "Close")) break;
+    await press("Close");
+    await sleep(1500);
+  }
   await press("Updates*");
   await sleep(4000);
   log(`the app says:\n      ${shown(await read(app()))}`);
