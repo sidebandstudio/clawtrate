@@ -11122,54 +11122,108 @@ describe("the iOS app", () => {
   );
 
   it(
-    "#5258: on the engine: on iPhone, a run its subscription's usage limit stopped says which one is used up and until when, and Move puts the bot on another of its agent's",
+    "#5258: on the engine: on iPhone, a run its subscription's usage limit stopped says which one is used up and until when, and Move puts the bot on another of its agent's, its long name whole at the largest text size",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const { url, credential } = engine;
+      const garden = "Riverside community garden";
       onTestFinished(() => engineRemoveBots(url, credential, ["Rampion"]));
       // Rampion runs on a subscription of this check's own, where its agent stops at the limit.
-      const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-allotment-"));
-      onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+      // While the check runs, new bots start on another of its own with a long name, so Move goes
+      // there and its label has to wrap.
+      const homes = ["allotment", "garden"].map((name) =>
+        mkdtempSync(join(tmpdir(), `clawtrate-ios-${name}-`)),
+      );
+      onTestFinished(() => {
+        for (const home of homes) rmSync(home, { recursive: true, force: true });
+      });
       const {
         made: [allotment],
-      } = await engineSubscription(url, credential, "Allotment", home);
-      onTestFinished(
-        async () => void (await engineRemoveSubscription(url, credential, allotment!)),
-      );
+      } = await engineSubscription(url, credential, "Allotment", homes[0]!);
+      const {
+        made: [riverside],
+      } = await engineSubscription(url, credential, garden, homes[1]!);
+      onTestFinished(async () => {
+        await engineCommand(url, credential, "subscription.default.set", {
+          agent: "codex",
+          subscription: "codex",
+        });
+        for (const each of [riverside!, allotment!])
+          await engineRemoveSubscription(url, credential, each);
+      });
+      await engineCommand(url, credential, "subscription.default.set", {
+        agent: "codex",
+        subscription: riverside,
+      });
       const [rampion] = await engineBots(url, credential, ["Rampion"], ENGINE_LIMITED);
       await engineCommand(url, credential, "bot.update", {
         botId: rampion,
         subscription: allotment,
       });
       const key = await engineTask(url, credential, rampion!, "Plan the beds", "Limit check");
-      launch({ fresh: true, engine: true });
-      await steps("engine-used-up-card", [
+      const open = [
         waitFor({ id: "home" }, 120_000),
         homeRow({ id: `bot-${rampion}` }),
         ...openBotTasks(rampion!),
         waitFor({ id: `task-${key}` }, 60_000),
         tap({ id: `task-${key}` }),
-        scrollTo({ id: "turn-error-move" }, "DOWN", 120_000),
+      ];
+      const move = { id: "turn-error-move", text: `Move to your ChatGPT plan.+${garden}` };
+      const moved = {
+        id: "turn-error-title",
+        text: `Rampion now runs on your ChatGPT plan.+${garden}\\.`,
+      };
+      // At the largest text size the card is taller than the chat, which opens at its end: the
+      // end of Move's label, or of the title once moved, is in view. Each wraps inside the chat's
+      // column, as wide as the composer, the title left of Dismiss, so no part of a name is cut off.
+      const largest = async (name: string, shown: typeof move) => {
+        try {
+          textSize("accessibility-extra-extra-extra-large");
+          launch({ engine: true });
+          await steps(name, [...open, waitFor(shown, 120_000), still]);
+          const boxes = await layout();
+          const column = boxes.get("composer")?.[0];
+          expect(column, "composer").toBeDefined();
+          expect(boxes.get(shown.id), shown.id).toBeDefined();
+          for (const id of ["turn-error-title", "turn-error-move", "turn-error-retry"])
+            for (const box of boxes.get(id) ?? []) {
+              expect(box.x1, id).toBeGreaterThanOrEqual(column!.x1 - 1);
+              expect(box.x2, id).toBeLessThanOrEqual(column!.x2 + 1);
+            }
+          const title = boxes.get("turn-error-title")?.[0];
+          const dismiss = boxes.get("turn-error-dismiss")?.[0];
+          if (title && dismiss) expect(title.x2).toBeLessThanOrEqual(dismiss.x1 + 1);
+          await shoot(name);
+        } finally {
+          await reset(() => textSize("large"));
+        }
+      };
+      launch({ fresh: true, engine: true });
+      await steps("engine-used-up-card", [
+        ...open,
+        scrollTo(move, "DOWN", 120_000),
         still,
         see({ id: "turn-error-title", text: "Your ChatGPT plan.+Allotment is used up until .+" }),
         notSee({ id: "turn-error-reason" }),
         notSee({ id: "turn-error-reset" }),
         notSee({ id: "turn-error-retry" }),
-        see({ id: "turn-error-move", text: "Move to your ChatGPT plan.*" }),
       ]);
       await shootPostures("engine-used-up");
+      await largest("engine-used-up-largest", move);
+      launch({ engine: true });
       await steps("engine-used-up-move", [
+        ...open,
+        scrollTo(move, "DOWN", 120_000),
+        still,
         tap({ id: "turn-error-move" }),
-        waitFor(
-          { id: "turn-error-title", text: "Rampion now runs on your ChatGPT plan.*" },
-          30_000,
-        ),
+        waitFor(moved, 30_000),
         see({ id: "turn-error-retry" }),
         notSee({ id: "turn-error-move" }),
       ]);
-      await shoot("engine-used-up-moved");
+      await shootPostures("engine-used-up-moved");
+      await largest("engine-used-up-moved-largest", moved);
     },
   );
 
