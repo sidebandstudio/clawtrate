@@ -28,8 +28,9 @@ export type UpdateInstallRefusal =
   | "windows-install-pending-trial"
   | "no-installer-path"
   /**
-   * Windows: the installer's own check for a running app can't read the path of this copy's
-   * folder, which holds a single quote, so the copy updates only by running the installer.
+   * Windows: the path of this copy's folder holds a single quote, which an installer built before
+   * apps/desktop/packaging/installer.nsh had its own running-app check can't read, so the copy
+   * updates only by running the installer.
    */
   | "windows-folder-quote"
   | "artifact-changed"
