@@ -101,6 +101,7 @@ import {
   type SettingChange,
 } from "../wire/frames.ts";
 import { asMessage, BotError, isDeviceName } from "./files.ts";
+import { beginNotes, forgetNotes } from "./note-rows.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { shownList, type KeptModel } from "../agents/models.ts";
@@ -1491,6 +1492,9 @@ export const duplicateBot = (
     };
   });
 
+const worksOnNow = (db: DatabaseSync, botId: string): unknown =>
+  db.prepare("SELECT works_on FROM bots WHERE id = ?").get(botId)?.works_on;
+
 /** Where the last look at a bot's files is kept (`lookOutside` in `changes.ts`). */
 export const lastLookOf = (botId: string): string => `bot-look:${botId}`;
 export const forgetLastLook = (db: DatabaseSync, botId: string): void =>
@@ -2274,6 +2278,10 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   "bot.relocated"(db, event) {
     const { botId, worksOn } = event.payload;
     const there = typeof worksOn === "string";
+    if (!there) forgetNotes(db, String(botId));
+    else if (worksOnNow(db, String(botId)) !== worksOn) {
+      beginNotes(db, String(botId), event.occurredAt);
+    }
     db.prepare("UPDATE bots SET works_on = ?, subscription_chosen = ? WHERE id = ?").run(
       there ? worksOn : null,
       Number(!there),
@@ -2281,6 +2289,9 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     );
   },
   "machine.gone"(db, event) {
+    db.prepare(
+      "DELETE FROM bot_notes WHERE bot_id IN (SELECT id FROM bots WHERE works_on = ?)",
+    ).run(String(event.payload.machineId));
     db.prepare("UPDATE bots SET works_on = NULL, subscription_chosen = 0 WHERE works_on = ?").run(
       String(event.payload.machineId),
     );
@@ -2503,6 +2514,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     // The files it was given go with it: a bot made later under its id was given none.
     db.prepare("DELETE FROM bot_references WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM bot_changes WHERE bot_id = ?").run(id);
+    forgetNotes(db, id);
     forgetLastLook(db, id);
     forgetSaidWithout(db, id);
     forgetGoogleRead(db, id);

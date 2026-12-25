@@ -33,6 +33,7 @@ import {
   SKILL_MAX_BYTES,
   writeBotFile,
 } from "../bots/index.ts";
+import { isNoteElsewhere } from "../bots/notes.ts";
 import type { BotRow } from "../bots/record.ts";
 import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
 import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
@@ -714,6 +715,10 @@ export function importEffectHandlers(options: {
           let here: { bytes: Uint8Array | null; hash: string | null };
           if (!file.name.split("/").every((part) => PLAIN_NAME.test(part))) {
             left("fileNames");
+            continue;
+          }
+          if (isNoteElsewhere(record, botId, file.name)) {
+            left("filesKept");
             continue;
           }
           try {

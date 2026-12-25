@@ -70,6 +70,8 @@ import { asMessage, BotError, inTurns } from "./files.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
 import { keepChanges, lookOutside } from "./changes.ts";
 import { isKeptAlwaysFile, keptAlways, removeKeptAlways } from "./kept-always.ts";
+import { nameInLine } from "./make.ts";
+import { isNoteElsewhere, noteElsewhere } from "./notes.ts";
 import { undoSetting, UndoUnfinished } from "./own-settings.ts";
 import { addSkill, removalId, removeSkill, restoreSkill } from "./skill-edits.ts";
 import { splitSkill } from "./skill-file.ts";
@@ -769,7 +771,16 @@ export function botReaders(options: {
     return { botId, path, mark, limit };
   });
   return {
-    "bot.files": aboutReadyBot(record, (botId) => ({ files: listBotFiles(botsRoot, botId) })),
+    "bot.files": aboutReadyBot(record, (botId) => {
+      const files = listBotFiles(botsRoot, botId);
+      const notes = record.noteRows().of(botId)?.notes;
+      return {
+        files: files.map((file) => {
+          const taken = notes?.get(file.name);
+          return taken ? { ...file, copiedAt: taken.at } : file;
+        }),
+      };
+    }),
     // None for a bot that doesn't ask first, works on another computer or has another agent, and none
     // when the look fails or takes too long: the list of skills stands without it.
     async "bot.skills.unused"({ botId }: Payload) {
@@ -1091,6 +1102,8 @@ export function botCallers(options: {
   reopen?: (botId: string) => void;
   /** Tells the bot's running turns that its skill `name` was put back, so none takes it as its own. */
   skillMoved?: (botId: string, name: string) => void;
+  /** The name of another computer a bot works on, while it is known. */
+  machineName?: (machineId: string) => string | undefined;
 }): Record<string, DirectRequest> {
   const { record, botsRoot, shared } = options;
   const callers: Record<string, DirectRequest> = {
@@ -1105,6 +1118,13 @@ export function botCallers(options: {
       }
       const name = payloadText(payload, "name");
       const text = payloadText(payload, "text");
+      if (isNoteElsewhere(record, botId, name)) {
+        const bot = record.view((state) => state.bot(botId))!;
+        const computer = options.machineName?.(bot.worksOn!);
+        const isThere = !!record.noteRows().of(botId)?.notes?.get(name)?.hash;
+        const why = noteElsewhere(nameInLine(bot.name), computer, isThere);
+        throw new BotError("invalid", asMessage(why));
+      }
       const place = placeFor(options, caller);
       const written = writtenByPerson(place, botId, name, text, Date.now(), () =>
         writeBotFile(botsRoot, botId, name, text, hash),

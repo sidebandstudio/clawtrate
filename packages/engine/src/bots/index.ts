@@ -451,6 +451,17 @@ export interface DiskNames {
   tellsAccentsApart: boolean;
 }
 
+/** What a path is found by on such a disk: two with one key are one there. */
+export function keyOn({ tellsCaseApart, tellsAccentsApart }: DiskNames, path: string): string {
+  const spelled = (text: string) => (tellsAccentsApart ? text : text.normalize("NFD"));
+  if (tellsCaseApart) return spelled(path);
+  // As a disk folds letters: a sharp s is ss there, and an i without its dot stays apart from i.
+  const folded = spelled(path)
+    .split("\u0131")
+    .map((part) => part.toLowerCase().toUpperCase());
+  return spelled(folded.join("\u0131"));
+}
+
 /** Which names the disk under `root` holds, tried with a folder of its own there. */
 export function diskNames(root: string): DiskNames {
   const name = `${CREATING}case-\u00e9 :?-${randomUUID()}`;
