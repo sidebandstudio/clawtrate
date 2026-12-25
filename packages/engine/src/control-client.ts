@@ -188,12 +188,15 @@ export function askOn(
       if (failed instanceof Error) reject(failed);
       else resolve(failed);
     });
-    socket.on("end", () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")) as ControlAnswer);
-      } catch {
-        reject(new UnreadableAnswerError());
-      }
-    });
+    // Only once ready: TLS tells of an end before its handshake here first, then as an error.
+    socket.once(ready, () =>
+      socket.on("end", () => {
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")) as ControlAnswer);
+        } catch {
+          reject(new UnreadableAnswerError());
+        }
+      }),
+    );
   });
 }

@@ -4,8 +4,11 @@
 // cases at the end need a real Windows disk, its access lists and its shells, and run only there.
 // The home check's own judgments, from the facts Windows gives, are in `home-windows.test.ts`.
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import {
+  chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -17,7 +20,7 @@ import {
 import { connect as connectTcp, createServer as createTcpServer, type Socket } from "node:net";
 import { join, win32 } from "node:path";
 import { Writable } from "node:stream";
-import { connect as connectTls, createServer as createTlsServer } from "node:tls";
+import { connect as connectTls, createServer as createTlsServer, type TLSSocket } from "node:tls";
 import { execFileSync, spawnSync } from "node:child_process";
 import { ScriptedAgent, type AgentAdapter } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -34,6 +37,7 @@ import {
   CONTROL_FILE_NEW,
   CONTROL_TLS,
   controlFileText,
+  controlProof,
   parseControlFile,
 } from "../src/control-windows.ts";
 import {
@@ -42,6 +46,8 @@ import {
   readHomeFacts,
   type WindowsHomeCheck,
 } from "../src/home-windows.ts";
+import { LAN_NOT_ON_WINDOWS } from "../src/lan/key.ts";
+import { refusalJson } from "../src/refusal.ts";
 import { defaultServeHome, runPair, runServe, runSharingOff, runStatus } from "../src/serve.ts";
 import { windowsWord } from "../src/shell-word.ts";
 import { startEngine } from "../src/start.ts";
@@ -182,8 +188,38 @@ function rawExchange(port: number, text: string | Buffer, waitMs = 1500): Promis
   });
 }
 
-/** Asks the engine on `port` over TLS with `key`, and gives the answer's text, or the error. */
-function tlsAsk(port: number, key: Buffer, request: object): Promise<string> {
+/** A connection to the engine on `port` with `key`, once its handshake is over. */
+async function tlsTo(port: number, key: Buffer): Promise<TLSSocket> {
+  const socket = connectTls({
+    ...CONTROL_TLS,
+    host: "127.0.0.1",
+    port,
+    pskCallback: () => ({ psk: key, identity: IDENTITY }),
+    checkServerIdentity: () => undefined,
+  });
+  onTestFinished(() => void socket.destroy());
+  await once(socket, "secureConnect");
+  return socket;
+}
+
+/** Sends `request` on `socket` and gives every byte that comes back before it closes. */
+function sendOn(socket: TLSSocket, request: object): Promise<string> {
+  let text = "";
+  socket.on("data", (chunk: Buffer) => (text += String(chunk)));
+  socket.on("error", () => {});
+  socket.on("end", () => socket.end());
+  socket.write(`${JSON.stringify(request)}\n`);
+  return new Promise((resolve) => socket.once("close", () => resolve(text)));
+}
+
+const proofsIn = (home: string) =>
+  readdirSync(home).filter((name) => name.startsWith("control.proof"));
+
+/**
+ * Asks the engine on `port` over TLS with `key`, its proof file made in `home` as a command makes
+ * it, and gives the answer's text, or the error.
+ */
+function tlsAsk(home: string, port: number, key: Buffer, request: object): Promise<string> {
   return new Promise((resolve) => {
     let text = "";
     const socket = connectTls({
@@ -193,7 +229,10 @@ function tlsAsk(port: number, key: Buffer, request: object): Promise<string> {
       pskCallback: () => ({ psk: key, identity: IDENTITY }),
       checkServerIdentity: () => undefined,
     });
-    socket.on("secureConnect", () => socket.write(`${JSON.stringify(request)}\n`));
+    socket.on("secureConnect", () => {
+      writeFileSync(controlProof(home, socket), "", { flag: "wx" });
+      socket.write(`${JSON.stringify(request)}\n`);
+    });
     socket.on("data", (chunk: Buffer) => (text += String(chunk)));
     socket.on("error", (error: NodeJS.ErrnoException) => resolve(`error: ${error.code}`));
     socket.on("end", () => resolve(text));
@@ -352,6 +391,131 @@ describe("serve on Windows", () => {
     expect(all.includes(real.key.toString("base64url"))).toBe(false);
   }, 60_000);
 
+  it("#2107: a program that ends the connection at once is no engine, whenever it does", async () => {
+    const { personHome, home } = homes();
+    const { check } = homeCheck();
+    mkdirSync(home);
+    const ways: Record<string, (socket: Socket) => void> = {
+      "as it connects": (socket) => socket.end(),
+      "once it has heard something": (socket) => socket.once("data", () => socket.end()),
+      "cut off": (socket) => socket.destroy(),
+    };
+    for (const [way, hangUp] of Object.entries(ways)) {
+      const taker = createTcpServer((socket) => {
+        socket.on("error", () => {});
+        hangUp(socket);
+      });
+      await new Promise<void>((resolve) => taker.listen(0, "127.0.0.1", resolve));
+      onTestFinished(() => void taker.close());
+      const { port } = taker.address() as { port: number };
+      writeFileSync(join(home, CONTROL_FILE), controlFileText({ port, key: randomBytes(32) }));
+      expect(await status(personHome, home, check), way).toMatch(/^refused: No engine is running/);
+    }
+  });
+
+  it("#2107: a program that has the key but made no file in the home gets no answer, and nothing is done", async () => {
+    const { personHome, home } = homes();
+    const { check } = homeCheck();
+    await serveWindows(personHome, home, check);
+    const { port, key } = entryIn(home);
+    const argv = ["--home", home, "--host", HOST];
+    expect(codeOf(await command(runPair, personHome, argv, check))).not.toBe("");
+    const sharing = async () =>
+      (JSON.parse(await tlsAsk(home, port, key, { request: "status" })) as { sharing: boolean })
+        .sharing;
+    // Setup: the same connection with its file is answered.
+    expect(await sharing()).toBe(true);
+    for (const request of ["sharing-off", "status", "code"])
+      expect(await sendOn(await tlsTo(port, key), { request }), request).toBe("");
+    // Nor does another connection's file do, though that one is open and could use it.
+    const [one, other] = [await tlsTo(port, key), await tlsTo(port, key)];
+    expect(controlProof(home, one)).not.toBe(controlProof(home, other));
+    writeFileSync(controlProof(home, one), "");
+    expect(await sendOn(other, { request: "sharing-off" })).toBe("");
+    expect(await sendOn(one, { request: "status" })).toContain('"ok":true');
+    // A link or a folder in the file's place isn't the file, and what it leads to stays.
+    const kept = join(personHome, "kept");
+    mkdirSync(kept);
+    writeFileSync(join(kept, "mine"), "mine");
+    const linked = await tlsTo(port, key);
+    symlinkSync(kept, controlProof(home, linked), "junction");
+    expect(await sendOn(linked, { request: "sharing-off" })).toBe("");
+    expect(readFileSync(join(kept, "mine"), "utf8")).toBe("mine");
+    expect(await sharing()).toBe(true);
+  });
+
+  it("#2107: connections that made no file take none of the places, and are cut in time", async () => {
+    const { personHome, home } = homes();
+    const { check } = homeCheck();
+    await serveWindows(personHome, home, check);
+    const { port, key } = entryIn(home);
+    const idle = await Promise.all(Array.from({ length: 8 }, () => tlsTo(port, key)));
+    const cut = idle.map((socket) => {
+      socket.on("error", () => {});
+      socket.resume();
+      return once(socket, "close");
+    });
+    expect(await status(personHome, home, check)).toContain("listens on 127.0.0.1:");
+    expect(idle.filter((socket) => !socket.destroyed)).toHaveLength(8);
+    await Promise.all(cut);
+  }, 15_000);
+
+  it("#2107: no proof file stays: a command's, an ended client's, or one from before a start", async () => {
+    const { personHome, home } = homes();
+    const { check } = homeCheck();
+    const first = await serveWindows(personHome, home, check);
+    expect(await status(personHome, home, check)).toContain("listens on 127.0.0.1:");
+    expect(proofsIn(home)).toEqual([]);
+    const { port, key } = entryIn(home);
+    const ended = await tlsTo(port, key);
+    writeFileSync(controlProof(home, ended), "");
+    expect(proofsIn(home)).toHaveLength(1);
+    ended.destroy();
+    await expect.poll(() => proofsIn(home)).toEqual([]);
+    await first.stop();
+    // One left as both ended, beside a file that only looks like it.
+    writeFileSync(join(home, `control.proof-${"0".repeat(64)}`), "");
+    writeFileSync(join(home, "control.proof-notes"), "mine");
+    await serveWindows(personHome, home, check);
+    expect(proofsIn(home)).toEqual(["control.proof-notes"]);
+  });
+
+  it("#2107: a command that can't write in the home says so, and asks for nothing", async () => {
+    const { personHome, home } = homes();
+    const { check } = homeCheck();
+    await serveWindows(personHome, home, check);
+    const argv = ["--home", home, "--host", HOST];
+    expect(codeOf(await command(runPair, personHome, argv, check))).not.toBe("");
+    // The home as a program in a sandbox has it: to read, not to add to.
+    const everyone = "*S-1-1-0";
+    if (WINDOWS) execFileSync("icacls", [home, "/deny", `${everyone}:(WD,AD)`]);
+    else chmodSync(home, 0o500);
+    const undo = () => {
+      if (WINDOWS) execFileSync("icacls", [home, "/remove:d", everyone]);
+      else chmodSync(home, 0o700);
+    };
+    onTestFinished(undo);
+    const line = `The engine takes requests only from a program that can write in ${home}, and this one can't. Run the command in a terminal of your own, outside any sandbox.`;
+    expect(await command(runSharingOff, personHome, ["--home", home], check)).toBe(
+      `refused: ${line}`,
+    );
+    const failed = await askControl(home, { request: "sharing-off" }, "win32", check).catch(
+      (error: unknown) => error,
+    );
+    expect(refusalJson(failed)).toBe('{"refused":"home"}\n');
+    undo();
+    expect(await status(personHome, home, check)).toContain("Sharing is on");
+  });
+
+  it("#2107: pair --lan says the local network isn't there on Windows yet", async () => {
+    const { personHome, home } = homes();
+    const { check } = homeCheck();
+    await serveWindows(personHome, home, check);
+    expect(await command(runPair, personHome, ["--home", home, "--lan"], check)).toBe(
+      `refused: ${LAN_NOT_ON_WINDOWS}`,
+    );
+  });
+
   it("#2107: a connection that doesn't prove the key, as a web page's, is never answered or acted on", async () => {
     const { personHome, home } = homes();
     const { check } = homeCheck();
@@ -361,7 +525,7 @@ describe("serve on Windows", () => {
       codeOf(await command(runPair, personHome, ["--home", home, "--host", HOST], check)),
     ).not.toBe("");
     // Setup: with the key, a request is answered.
-    expect(await tlsAsk(port, key, { request: "status" })).toContain('"sharing":true');
+    expect(await tlsAsk(home, port, key, { request: "status" })).toContain('"sharing":true');
     const attempts = [
       // A page's fetch, and its WebSocket.
       `POST / HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Type: text/plain\r\n\r\n{"request":"sharing-off"}\n`,
@@ -374,11 +538,13 @@ describe("serve on Windows", () => {
       const back = await rawExchange(port, text);
       expect(back.includes('"ok"')).toBe(false);
     }
-    expect(await tlsAsk(port, randomBytes(32), { request: "sharing-off" })).toMatch(/^error: /);
+    expect(await tlsAsk(home, port, randomBytes(32), { request: "sharing-off" })).toMatch(
+      /^error: /,
+    );
     // A browser's own fetch fails without reading anything.
     await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow();
     // Sharing is still on: none of them turned it off or made a code.
-    const after = await tlsAsk(port, key, { request: "status" });
+    const after = await tlsAsk(home, port, key, { request: "status" });
     expect(after).toContain('"sharing":true');
   }, 30_000);
 
@@ -427,10 +593,14 @@ describe("serve on Windows", () => {
     expect(
       codeOf(await command(runPair, personHome, ["--home", home, "--host", HOST], check)),
     ).not.toBe("");
-    expect(JSON.parse(await tlsAsk(real.port, real.key, { request: "status" })).sharing).toBe(true);
+    expect(JSON.parse(await tlsAsk(home, real.port, real.key, { request: "status" })).sharing).toBe(
+      true,
+    );
     const replayed = await rawExchange(real.port, sharingOff);
     expect(replayed.includes('"ok"')).toBe(false);
-    expect(JSON.parse(await tlsAsk(real.port, real.key, { request: "status" })).sharing).toBe(true);
+    expect(JSON.parse(await tlsAsk(home, real.port, real.key, { request: "status" })).sharing).toBe(
+      true,
+    );
   }, 30_000);
 
   it("#2107: an engine too slow for the handshake is said to give no answer, never to be stopped", async () => {
@@ -598,6 +768,67 @@ describe("the control file", () => {
   });
 });
 
+/**
+ * Reads the control file, then makes a file in the home and one in a folder open to everyone, with
+ * the write-restricted token that Codex's `unelevated` sandbox gives its commands: the person's own,
+ * whose writes must also be allowed to Everyone or to a SID of the sandbox's own
+ * (`create_token_with_caps_from` in its `token.rs`; the sign-in's SID, there too, is on no home's list).
+ */
+const RESTRICTED = `param($Home_, $Shared)
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+public static class Restricted {
+  [StructLayout(LayoutKind.Sequential)]
+  struct Entry { public IntPtr Sid; public uint Attributes; }
+  [DllImport("kernel32.dll")]
+  static extern IntPtr GetCurrentProcess();
+  [DllImport("advapi32.dll", SetLastError = true)]
+  static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+  [DllImport("advapi32.dll", SetLastError = true)]
+  static extern bool CreateRestrictedToken(IntPtr token, uint flags, uint disabled, IntPtr disable,
+    uint deleted, IntPtr delete, uint restricted, Entry[] restrict, out IntPtr made);
+  [DllImport("advapi32.dll", SetLastError = true)]
+  static extern bool ImpersonateLoggedOnUser(IntPtr token);
+  [DllImport("advapi32.dll", SetLastError = true)]
+  static extern bool RevertToSelf();
+  static void Check(bool done) { if (!done) throw new Win32Exception(); }
+  static string Try(Action what) {
+    try { what(); return "done"; } catch (Exception error) { return error.GetType().Name; }
+  }
+  public static string[] Run(string control, string home, string shared) {
+    string[] names = { "S-1-5-21-111-222-333-444", "S-1-1-0" };
+    Entry[] entries = new Entry[names.Length];
+    for (int i = 0; i < names.Length; i++) {
+      SecurityIdentifier sid = new SecurityIdentifier(names[i]);
+      byte[] bytes = new byte[sid.BinaryLength];
+      sid.GetBinaryForm(bytes, 0);
+      entries[i].Sid = Marshal.AllocHGlobal(bytes.Length);
+      Marshal.Copy(bytes, 0, entries[i].Sid, bytes.Length);
+    }
+    IntPtr own, made;
+    Check(OpenProcessToken(GetCurrentProcess(), 0xF01FF, out own));
+    // DISABLE_MAX_PRIVILEGE, LUA_TOKEN and WRITE_RESTRICTED.
+    Check(CreateRestrictedToken(own, 0x1 | 0x4 | 0x8, 0, IntPtr.Zero, 0, IntPtr.Zero,
+      (uint)entries.Length, entries, out made));
+    Check(ImpersonateLoggedOnUser(made));
+    try {
+      return new string[] {
+        "read: " + Try(delegate { File.ReadAllText(control); }),
+        "home: " + Try(delegate { File.Create(home).Dispose(); }),
+        "shared: " + Try(delegate { File.Create(shared).Dispose(); })
+      };
+    } finally { RevertToSelf(); }
+  }
+}
+'@
+[Restricted]::Run((Join-Path $Home_ 'control.json'), (Join-Path $Home_ 'control.proof-test'), (Join-Path $Shared 'made'))
+`;
+
 // On a real Windows disk, with real access lists and shells. Each home is a temporary folder of the
 // test's.
 describe.runIf(WINDOWS)("serve and its home check on a real Windows disk", () => {
@@ -706,6 +937,45 @@ describe.runIf(WINDOWS)("serve and its home check on a real Windows disk", () =>
       );
       rmSync(win32.join(home, name));
     }
+  }, 180_000);
+
+  it("#2107: takes a home whose record has a second name, as a restore cut short leaves it", async () => {
+    const home = win32.join(scratch(), "home");
+    await checkWindowsHome(home, "serve");
+    writeFileSync(win32.join(home, "record.sqlite"), "x");
+    linkSync(win32.join(home, "record.sqlite"), win32.join(home, "record.second"));
+    expect(await checkWindowsHome(home, "serve")).toEqual({ home, found: "ready" });
+  }, 120_000);
+
+  it("#2107: a program that may write nothing of the person's reads the key, and can make no file in the home", async () => {
+    const home = win32.join(scratch(), "home");
+    await serveWindows(scratch(), home, checkWindowsHome);
+    const shared = win32.join(scratch(), "shared");
+    mkdirSync(shared);
+    execFileSync("icacls", [shared, "/grant", "*S-1-1-0:(OI)(CI)M"], { stdio: "ignore" });
+    const script = win32.join(scratch(), "restricted.ps1");
+    writeFileSync(script, RESTRICTED);
+    const said = execFileSync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        script,
+        home,
+        shared,
+      ],
+      { encoding: "utf8" },
+    );
+    // The folder open to everyone shows that the refusal in the home is the token's.
+    expect(said.trim().split(/\r?\n/)).toEqual([
+      "read: done",
+      "home: UnauthorizedAccessException",
+      "shared: done",
+    ]);
+    expect(proofsIn(home)).toEqual([]);
   }, 180_000);
 
   it("#2107: refuses a home on a drive subst made for a folder, and makes nothing in it", async () => {

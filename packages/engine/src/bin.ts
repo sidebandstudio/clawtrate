@@ -241,8 +241,9 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     process.once("SIGINT", () => stop.abort());
     // A Windows console gives Ctrl+C (SIGINT), Ctrl+Break and the closing of its window, after
     // which Windows ends the process within seconds; the control file goes first as the engine
-    // closes. Task Manager's End task, signing out and shutting down give nothing: the file stays, a command finds nothing that
-    // proves the key behind it and says no engine runs, and the next start replaces it.
+    // closes. Task Manager's End task, signing out and shutting down give nothing: the file stays,
+    // a command finds nothing that proves the key behind it and says no engine runs, and the next
+    // start replaces it.
     if (platform === "win32") {
       process.once("SIGBREAK", () => stop.abort());
       process.once("SIGHUP", () => stop.abort());

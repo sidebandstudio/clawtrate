@@ -1,9 +1,10 @@
 // The control channel on Windows (#2107): a port of 127.0.0.1 the system picks, and a key, both new
 // at each start and written to `control.json` in the home, which only this account can open
 // (`home-windows.ts`). Any program on the computer can connect to the port, so the connection is TLS
-// with that key as its pre-shared key, and is told nothing until its handshake has proved the key.
-// After that the request and answer are the control socket's own (`control.ts`). Why not a named
-// pipe, and what this keeps out, is in `docs/decisions.md`.
+// with that key as its pre-shared key, and is told nothing until its handshake has proved the key
+// and it has made a file in the home (`controlProof`): a program in a sandbox may read the key but
+// write nothing there. After that the request and answer are the control socket's own
+// (`control.ts`). Why not a named pipe, and what this keeps out, is in `docs/decisions.md`.
 import { randomBytes } from "node:crypto";
 import {
   closeSync,
@@ -11,13 +12,14 @@ import {
   linkSync,
   lstatSync,
   openSync,
+  readdirSync,
   readFileSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import type { AddressInfo, Socket } from "node:net";
 import { join } from "node:path";
-import { connect, createServer } from "node:tls";
+import { connect, createServer, type TLSSocket } from "node:tls";
 import {
   askOn,
   controlFailure,
@@ -26,6 +28,7 @@ import {
   type ControlAnswer,
   type ControlRequest,
 } from "./control-client.ts";
+import { Refusal } from "./refusal.ts";
 
 /** The file in the home that names the engine's port and holds the key. */
 export const CONTROL_FILE = "control.json";
@@ -46,6 +49,40 @@ export const CONTROL_TLS = {
   maxVersion: "TLSv1.2",
   ciphers: "ECDHE-PSK-CHACHA20-POLY1305",
 } as const;
+
+/** A proof file's name: `controlProof`. */
+const PROOF = /^control\.proof-[0-9a-f]{64}$/;
+/**
+ * The empty file a client makes in `home` to show that it can write there, before it sends its
+ * request: the engine serves no connection without it, and removes it. Both sides take its name from
+ * the connection's own TLS keys (RFC 5705), so it is never sent, no other connection has the same
+ * one, and nothing in between can have a client make another's. Directly in the home, which no bot
+ * works in.
+ */
+export const controlProof = (home: string, socket: TLSSocket): string => {
+  const said = socket.exportKeyingMaterial(32, "EXPERIMENTAL clawtrate-engine", Buffer.alloc(0));
+  return join(home, `control.proof-${said.toString("hex")}`);
+};
+
+/** Whether the proof file at `path` is there; it is removed if so. */
+function takeProof(path: string): boolean {
+  try {
+    if (foundAt(path)?.isFile() !== true) return false;
+  } catch {
+    return false;
+  }
+  removeProof(path);
+  return true;
+}
+
+/** One that can't go now, held open by another program, goes at the next start (`removeLeft`). */
+function removeProof(path: string): void {
+  try {
+    unlinkSync(path);
+  } catch {
+    // Gone already, or left: it holds nothing, and proves nothing for another connection.
+  }
+}
 
 /** What the control file holds. */
 export interface ControlEntry {
@@ -97,9 +134,10 @@ const notOurs = (path: string) =>
  * Removes what an engine that ended without closing left: `control.json` only in the form an engine
  * writes it, and `control.json.new`, which a start cut short leaves part-written, as any file.
  * Anything else, or a file another program holds open, fails the start and stays. Both are looked
- * at before either goes, so a start refused for what is there leaves the home as it found it.
+ * at before either goes, so a start refused for what is there leaves the home as it found it. Proof
+ * files left by an engine and a client that both ended go too.
  */
-function removeLeft(path: string, fresh: string): void {
+function removeLeft(home: string, path: string, fresh: string): void {
   const left = [path, fresh].filter((each) => {
     const found = foundAt(each);
     if (found === undefined) return false;
@@ -110,6 +148,7 @@ function removeLeft(path: string, fresh: string): void {
     return true;
   });
   for (const each of left) unlinkSync(each);
+  for (const name of readdirSync(home)) if (PROOF.test(name)) removeProof(join(home, name));
 }
 
 /** The connections to serve, and to cut when the channel closes (`controlConnections`). */
@@ -120,7 +159,8 @@ export interface ControlConnections {
 
 /**
  * Listens on a port of 127.0.0.1 the system picks, and writes it with a new key to
- * `<home>/control.json`; each connection whose handshake proves the key goes to `connections`.
+ * `<home>/control.json`; each connection whose handshake proves the key, and whose client has made
+ * its proof file by the time it sends anything, goes to `connections`. Any other is cut unanswered.
  * Called only once the home's lock is held, so a control file there is no running engine's. The
  * file is written as `control.json.new`, then given its name with a hard link, which never replaces
  * a file put there meanwhile. On close it is removed first, while it is still the file this start
@@ -133,7 +173,7 @@ export async function startWindowsControl(
 ): Promise<{ close(): Promise<void> }> {
   const path = join(home, CONTROL_FILE);
   const fresh = join(home, CONTROL_FILE_NEW);
-  removeLeft(path, fresh);
+  removeLeft(home, path, fresh);
   const key = randomBytes(KEY_BYTES);
   /** Every connection, its handshake ended or not, to be cut when the channel closes. */
   const raw = new Set<Socket>();
@@ -144,7 +184,21 @@ export async function startWindowsControl(
       handshakeTimeout: deadlineMs,
       pskCallback: (_socket, identity) => (identity === IDENTITY ? key : null),
     },
-    (socket) => connections.serve(socket),
+    (socket) => {
+      const proof = controlProof(home, socket);
+      socket.on("error", () => socket.destroy());
+      const late = setTimeout(() => socket.destroy(), deadlineMs);
+      socket.once("readable", () => {
+        clearTimeout(late);
+        if (takeProof(proof)) connections.serve(socket);
+        else socket.destroy();
+      });
+      // One whose client ended before it asked leaves no file either.
+      socket.once("close", () => {
+        clearTimeout(late);
+        takeProof(proof);
+      });
+    },
   );
   server.on("connection", (socket: Socket) => {
     raw.add(socket);
@@ -209,6 +263,9 @@ export async function startWindowsControl(
   return { close };
 }
 
+const cannotWrite = (home: string) =>
+  `The engine takes requests only from a program that can write in ${home}, and this one can't. Run the command in a terminal of your own, outside any sandbox.`;
+
 /** The port and key in `<home>/control.json`; with no file there, `NoEngineError`. */
 function readControlFile(home: string): ControlEntry {
   const path = join(home, CONTROL_FILE);
@@ -223,7 +280,8 @@ function readControlFile(home: string): ControlEntry {
 /**
  * Sends `request` to the engine serving `home` on Windows, whose home has been checked, and
  * resolves with its answer, waiting `waitMs` for it. The request is sent only once the handshake has
- * proved that what answers holds the key, and nothing sent before that is read. With no control
+ * proved that what answers holds the key, and once this has made its proof file in the home; one that
+ * can't is refused here. Nothing the engine sends before that is read. With no control
  * file there, nothing listening at its port, or a program there that ends the handshake without the
  * key, it rejects with `NoEngineError`. A handshake not over within `deadlineMs` is `NoAnswerError`:
  * the engine may only be slow, and nothing there said it isn't the engine.
@@ -251,12 +309,24 @@ export function askWindowsControl(
     checkServerIdentity: () => undefined,
   });
   let secured = false;
+  let proof: string | undefined;
   const handshake = setTimeout(() => socket.destroy(new NoAnswerError()), deadlineMs);
   socket.once("secureConnect", () => {
     secured = true;
     clearTimeout(handshake);
+    // Before `askOn` sends the request, whose listener comes after this one.
+    const path = controlProof(home, socket);
+    try {
+      closeSync(openSync(path, "wx", 0o600));
+      proof = path;
+    } catch (error) {
+      socket.destroy(new Refusal(cannotWrite(home), "home", { cause: error }));
+    }
   });
-  socket.once("close", () => clearTimeout(handshake));
+  socket.once("close", () => {
+    clearTimeout(handshake);
+    if (proof !== undefined) removeProof(proof);
+  });
   return askOn(socket, "secureConnect", request, waitMs, (error, answerRead) => {
     const failed = controlFailure(error, answerRead);
     const said = failed instanceof NoEngineError || failed instanceof NoAnswerError;

@@ -24,6 +24,7 @@ import { hostName } from "./devices/devices.ts";
 import { MARK_HEAR_MS, type TerminalWay } from "./devices/mark.ts";
 import { MARK_WORDS } from "./devices/mark-words.ts";
 import { isDeviceName, type ShellLan } from "./wire/frames.ts";
+import { LAN_NOT_ON_WINDOWS } from "./lan/key.ts";
 import { LAN_NO_ADDRESS, lanPortTaken, type LanSetUp } from "./lan/lan.ts";
 import { Refusal } from "./refusal.ts";
 import { shellWord, windowsWord } from "./shell-word.ts";
@@ -862,6 +863,7 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
         "usage",
       );
     }
+    if (platform === "win32") throw new Refusal(LAN_NOT_ON_WINDOWS, "lan");
     return pairLan(home, values, options);
   }
   if (values.here === true) {
