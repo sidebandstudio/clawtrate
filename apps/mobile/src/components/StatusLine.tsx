@@ -180,7 +180,13 @@ export function StatusLine({
       </View>
       <View style={{ flexShrink: 1 }} onLayout={measured}>
         <Txt testID="running-text" size={S["text-base"]} color={line.warn ? "warn" : "text-muted"}>
-          {view.phrase}
+          {line.text}
+          {line.nothingNew && (
+            // As the desktop draws it: its own words after the phrase, a size down, plain.
+            <Txt size={S["text-md"]} color="text-muted">
+              {` · ${line.nothingNew}`}
+            </Txt>
+          )}
         </Txt>
         {moves && line.shimmer && box.width > 0 && (
           <Light text={line.text} width={box.width} height={box.height} />
