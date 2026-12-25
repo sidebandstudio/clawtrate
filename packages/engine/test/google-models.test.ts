@@ -50,8 +50,13 @@ const CANT =
   "Otto can't use your Google account on this model. Its maker may use chats to improve its AI.";
 const TOOL_CANT =
   "You can't use a Google account on this model. Its maker may use chats to improve its AI.";
-const wontRun = (on: string) =>
-  `Otto has read your calendar, so it can't run on ${on}. Choose another model.`;
+/** Of an agent no model of which may, by its name. */
+const heldFrom = (agent: string) =>
+  `Otto has read your calendar, and ${agent} may use chats to improve its AI. To use ${agent}, make a new bot.`;
+const turnOffFor = (agent: string) =>
+  `Turn off Otto's Google access first. ${agent} may use chats to improve its AI.`;
+const wontRun = (on: string, change = "model") =>
+  `Otto has read your calendar, so it can't run on ${on}. Choose another ${change}.`;
 
 /**
  * Otto, on OpenCode's paid model unless changed; an account of the owner's; and the engine's own
@@ -212,6 +217,8 @@ async function connected() {
 const hasRead = (s: { record: ReturnType<typeof testRecord> }, botId = "otto") =>
   expect(s.record.countCalendarRead("one", botId)).toBe(true);
 
+const RUNS_ELSEWHERE =
+  "Another of your chats is running on a model that can't use a Google account. Try again when it has finished.";
 const DRAFT = { to: ["ferry@example.com"], subject: "Plans", body: "Hello" };
 
 describe("who may", () => {
@@ -391,13 +398,19 @@ describe("a bot moved from another computer", () => {
 describe("turning access on", () => {
   it("#5570: is refused for a bot whose own model may not, for each ability, and Off never is", async () => {
     const s = await connected();
-    for (const on of [{ model: FREE }, { model: "other/large" }, { agent: "kiro", model: "k-1" }]) {
+    const onKiro =
+      "Otto can't use your Google account on Kiro. Kiro may use chats to improve its AI.";
+    for (const [on, why] of [
+      [{ model: FREE }, CANT],
+      [{ model: "other/large" }, CANT],
+      [{ agent: "kiro", model: "k-1" }, onKiro],
+    ] as const) {
       s.stands(on);
       for (const capability of ["read", "calendar-read", "draft"]) {
-        expect(s.grant(capability)).toBe(CANT);
+        expect(s.grant(capability)).toBe(why);
         expect(s.grant(capability, "off")).toBeNull();
       }
-      expect(s.grant("send", "ask")).toBe(CANT);
+      expect(s.grant("send", "ask")).toBe(why);
     }
     s.stands({ model: PAID });
     expect(s.grant("calendar-read")).toBeNull();
@@ -405,6 +418,9 @@ describe("turning access on", () => {
 });
 
 describe("choosing", () => {
+  /** The ways that choose an agent none of whose models may, not one model. */
+  const WHOLE = ["agent", "relocate"];
+
   /** Every way to choose a model or an agent that may not. */
   const choices = (s: Awaited<ReturnType<typeof setup>>, taskId: string) => ({
     model: () => s.refusal("bot.update", { botId: "otto", model: FREE }),
@@ -426,7 +442,7 @@ describe("choosing", () => {
     hasRead(s);
     const before = s.row();
     for (const [way, choose] of Object.entries(choices(s, taskId))) {
-      expect(choose(), way).toBe(HELD);
+      expect(choose(), way).toBe(WHOLE.includes(way) ? heldFrom("Kiro") : HELD);
     }
     expect(s.row()).toEqual(before);
     expect(s.record.view((state) => state.task(taskId))!.model).toBeNull();
@@ -439,7 +455,7 @@ describe("choosing", () => {
     const taskId = s.chat();
     expect(s.grant("draft")).toBeNull();
     for (const [way, choose] of Object.entries(choices(s, taskId))) {
-      expect(choose(), way).toBe(TURN_OFF);
+      expect(choose(), way).toBe(WHOLE.includes(way) ? turnOffFor("Kiro") : TURN_OFF);
     }
     expect(s.grant("draft", "off")).toBeNull();
     expect(choices(s, taskId).chat()).toBeNull();
@@ -486,7 +502,9 @@ describe("choosing", () => {
 });
 
 describe("the start of a run of a bot that has read", () => {
-  const failed = (on: string) => ({ status: "failed", failureMessage: wontRun(on) });
+  const failed = (on: string, change?: string) => ({
+    ...{ status: "failed", failureMessage: wontRun(on, change) },
+  });
 
   it("#5570: runs on a model that may", async () => {
     const s = await setup();
@@ -508,7 +526,7 @@ describe("the start of a run of a bot that has read", () => {
     const s = await setup();
     const taskId = s.chat();
     hasRead(s);
-    s.listed("opencode", [model(PAID, true, "Paid")]);
+    s.listed("opencode", [model(PAID, true, "Paid"), model("opencode/other", false)]);
     expect(await s.run(taskId)).toMatchObject(failed("Paid"));
     s.nothingSent();
   });
@@ -518,7 +536,7 @@ describe("the start of a run of a bot that has read", () => {
     s.listed("kiro", [model("k-1")]);
     s.stands({ agent: "kiro", model: "k-1" });
     hasRead(s);
-    expect(await s.run(s.chat())).toMatchObject(failed("Kiro"));
+    expect(await s.run(s.chat())).toMatchObject(failed("Kiro", "subscription"));
     s.nothingSent();
   });
 
@@ -572,7 +590,9 @@ describe("the start of a run of a bot that has read", () => {
     // As a start does with a turn whose words never went out.
     s.ok("turns.recover", {});
     await s.drained();
-    expect(s.record.snapshot(taskId).turns).toEqual([expect.objectContaining(failed("Paid"))]);
+    expect(s.record.snapshot(taskId).turns).toEqual([
+      expect.objectContaining(failed("Paid", "subscription")),
+    ]);
     s.nothingSent();
   });
 
@@ -598,7 +618,7 @@ describe("the start of a run of a bot that has read", () => {
 
 describe("a call of the Google tools", () => {
   /** A turn of the bot running on `on`, whatever the bot is set to. */
-  async function running(on: string) {
+  async function running(on: string, subscriptionId = "opencode") {
     const s = await connected();
     for (const capability of ["read", "calendar-read", "draft"])
       expect(s.grant(capability)).toBeNull();
@@ -606,7 +626,7 @@ describe("a call of the Google tools", () => {
     const taskId = s.chat();
     s.ok("message.send", { taskId, text: "Hello" });
     const turnId = s.record.snapshot(taskId).turns[0]!.id;
-    s.ok("turn.begin", { turnId, subscriptionId: "opencode", model: on });
+    s.ok("turn.begin", { turnId, subscriptionId, model: on });
     return { ...s, call: (name: string, input?: Frame) => s.call(name, input, taskId, turnId) };
   }
 
@@ -623,6 +643,33 @@ describe("a call of the Google tools", () => {
     }
     expect(s.fake.api).toEqual([]);
     expect(s.reads()).toEqual([]);
+  });
+
+  it("#5570: in a turn on an agent closed as a whole, the bot is told so by the agent's name", async () => {
+    const s = await running("k-1", "kiro");
+    expect(await s.call("read_calendar")).toEqual({
+      text: "You can't use a Google account on Kiro. Kiro may use chats to improve its AI.",
+      refused: true,
+    });
+  });
+
+  it("#5570: reads nothing while another chat of the bot runs on a model that may not, and reads once that run is over", async () => {
+    const s = await running(PAID);
+    const other = s.chat();
+    s.ok("message.send", { taskId: other, text: "Hello" });
+    const turnId = s.record.snapshot(other).turns[0]!.id;
+    s.ok("turn.begin", { turnId, subscriptionId: "opencode", model: FREE });
+    s.fake.api.length = 0;
+    for (const name of ["read_calendar", "read_gmail"]) {
+      expect(await s.call(name), name).toEqual({ text: RUNS_ELSEWHERE, refused: true });
+    }
+    expect(s.fake.api).toEqual([]);
+    expect(s.reads()).toEqual([]);
+    // Nothing is read for a draft.
+    expect(await s.call("save_gmail_draft", DRAFT)).toMatchObject({ refused: false });
+    s.ok("turn.end", { turnId, status: "finished" });
+    expect(await s.call("read_calendar")).toMatchObject({ refused: false });
+    expect(s.reads()).toEqual(["calendar"]);
   });
 
   it("#5570: goes on in a turn on a model that may, also when the bot's setting has changed since", async () => {
@@ -665,8 +712,9 @@ describe("what the app is told", () => {
     expect(before.of("codex")).not.toHaveProperty("noGoogle");
     expect(before.of("kiro").noGoogle).toBe(true);
     hasRead(s);
-    expect((await shown(s)).otto.google).toEqual({ choice: HELD });
+    const agents = { kiro: heldFrom("Kiro"), copilot: heldFrom("GitHub Copilot") };
+    expect((await shown(s)).otto.google).toEqual({ choice: HELD, agents });
     s.stands({ model: FREE });
-    expect((await shown(s)).otto.google).toEqual({ choice: HELD, access: CANT });
+    expect((await shown(s)).otto.google).toEqual({ choice: HELD, agents, access: CANT });
   });
 });

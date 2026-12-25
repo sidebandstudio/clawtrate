@@ -141,7 +141,7 @@ export function RunsOnSheet({
   // Why the bot can't have the subscription: only bots on some models can use a Google account.
   const held = (account: GatewayAccount) =>
     account.noGoogle && !(chosen && account.id === binding.account)
-      ? bot?.google?.choice
+      ? (bot?.google?.agents?.[account.provider] ?? bot?.google?.choice)
       : undefined;
   const [moving, setMoving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

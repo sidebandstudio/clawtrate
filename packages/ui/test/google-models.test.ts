@@ -40,13 +40,14 @@ afterEach(async () => {
 
 const WHY =
   "Turn off Otto's Google access first. This model's maker may use chats to improve its AI.";
+const KIRO = "Turn off Otto's Google access first. Kiro may use chats to improve its AI.";
 const CANT =
   "Otto can't use your Google account on this model. Its maker may use chats to improve its AI.";
 const OTTO = {
   ...{ id: "otto", name: "Otto", emoji: null, avatarUrl: null, theme: null, model: null },
   ...{ isDefault: false, permissions: "full" },
 } as Bot;
-const HELD: Bot = { ...OTTO, google: { choice: WHY } };
+const HELD: Bot = { ...OTTO, google: { choice: WHY, agents: { kiro: KIRO } } };
 
 const read = { gatewayId: "gw", target: 1, connectedAt: 9 };
 const connection = {
@@ -208,12 +209,12 @@ describe("Runs on", () => {
     const { root, sent } = await sheet(HELD);
     const kiro = row(root, "kiro");
     expect(kiro.props["aria-disabled"]).toBe(true);
-    expect(textOf(kiro)).toContain(WHY);
+    expect(textOf(kiro)).toContain(KIRO);
     await press(kiro);
     expect(sent).toEqual([]);
     const codex = row(root, "codex");
     expect(codex.props["aria-disabled"]).toBeUndefined();
-    expect(textOf(codex)).not.toContain(WHY);
+    expect(textOf(codex)).not.toMatch(/Google|improve/);
     // The one it is on is never greyed.
     expect(row(root, "opencode").props["aria-disabled"]).toBeUndefined();
     await press(codex);
@@ -256,7 +257,7 @@ describe("where it works", () => {
   it("#5570: a held bot isn't offered an agent there with no model it can have, and Move waits", async () => {
     const { choice, go } = await sheet(HELD);
     expect(choice.props).toMatchObject({ "aria-disabled": true, "aria-checked": false });
-    expect(textOf(choice)).toContain(WHY);
+    expect(textOf(choice)).toContain(KIRO);
     expect(go.props.disabled).toBe(true);
   });
 
@@ -264,7 +265,7 @@ describe("where it works", () => {
     const { choice, go } = await sheet(OTTO);
     expect(choice.props["aria-disabled"]).toBeUndefined();
     expect(choice.props["aria-checked"]).toBe(true);
-    expect(textOf(choice)).not.toContain(WHY);
+    expect(textOf(choice)).not.toMatch(/Google|improve/);
     expect(go.props.disabled).toBe(false);
   });
 });

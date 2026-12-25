@@ -220,7 +220,7 @@ function MoveSheet({
       to === null
         ? accounts.accounts.find((each) => each.id === account)?.noGoogle
         : modelsThere(machines, to, agent)?.every((each) => each.noGoogle);
-    return none ? bot.google?.choice : undefined;
+    return none ? (bot.google?.agents?.[agent] ?? bot.google?.choice) : undefined;
   };
   const taken = choices.some((each) => each.account === chosen && held(each) === undefined);
   const canMove = sheet.canMove && taken && !busy;

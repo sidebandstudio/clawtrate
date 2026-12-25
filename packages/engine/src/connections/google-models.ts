@@ -3,10 +3,17 @@
 // message, so a bot that has read an account keeps a mark for good, and from then on runs only on
 // those models. The mark says what it read. It outlives the account and the bot's access.
 import type { DatabaseSync } from "node:sqlite";
-import { entryFor, mayUseGoogle, type KeptModel } from "../agents/models.ts";
+import {
+  closedToGoogle,
+  entryFor,
+  mayUseGoogle,
+  noModelMayUseGoogle,
+  type KeptModel,
+} from "../agents/models.ts";
+import { AGENTS, type BotAgent } from "../bots/bot.ts";
 import type { BotRow } from "../bots/record.ts";
 import { readMeta, writeMeta } from "../schema.ts";
-import type { StateView } from "../types.ts";
+import type { StateView, Turn } from "../types.ts";
 import { AGENT_NAMES, isKnown, type ShellBot } from "../wire/frames.ts";
 
 /** What a bot has read of a Google account, in the order the words name it. */
@@ -61,29 +68,47 @@ function modelsFor(state: StateView, { agent, subscription, worksOn }: RunsOn) {
 export const mayUseGoogleOn = (state: StateView, on: RunsOn): boolean =>
   mayUseGoogle(on.agent, on.model, null) || mayUseGoogle(on.agent, on.model, modelsFor(state, on));
 
-/** Why access isn't turned on for the bot `name` on its model. */
-export const cantUseGoogle = (name: string): string =>
-  `${name} can't use your Google account on this model. Its maker may use chats to improve its AI.`;
+const nameOf = (agent: string): string => (isKnown(agent) ? AGENT_NAMES[agent] : agent);
+
+/** Where a bot can't use an account and why: on its model, or on an agent that is closed as a whole. */
+const onWhat = (agent?: string): string =>
+  agent !== undefined && closedToGoogle(agent)
+    ? `on ${nameOf(agent)}. ${nameOf(agent)} may use chats to improve its AI.`
+    : "on this model. Its maker may use chats to improve its AI.";
+
+/** Why access isn't turned on for the bot, on what it runs on. */
+export const cantUseGoogle = ({ name, agent }: Pick<BotRow, "name" | "agent">): string =>
+  `${name} can't use your Google account ${onWhat(agent)}`;
 
 /** The same to the bot itself, as it calls a tool. It names no account. */
-export const CANT_USE_GOOGLE =
-  "You can't use a Google account on this model. Its maker may use chats to improve its AI.";
+export const botCantUseGoogle = (agent?: string): string =>
+  `You can't use a Google account ${onWhat(agent)}`;
+
+/** To the bot, one of whose other chats runs on a model that may not (`runsMayUseGoogle`). */
+export const RUNS_ELSEWHERE =
+  "Another of your chats is running on a model that can't use a Google account. Try again when it has finished.";
 
 const readWords = (read: readonly GoogleRead[]): string => `your ${read.join(" and ")}`;
 
 /**
  * Why a model that may not use a Google account can't be chosen for the bot, whichever it is: it has
- * read one, or its access to one is on. Undefined for every other bot, which may choose any.
+ * read one, or its access to one is on. Undefined for every other bot, which may choose any. With
+ * `agent`, one that is closed as a whole (`closedToGoogle`), why that agent can't.
  */
 export function heldToGoogleModels(
   state: StateView,
   { id, name }: Pick<BotRow, "id" | "name">,
+  agent?: string,
 ): string | undefined {
+  const whole = agent === undefined ? undefined : nameOf(agent);
   const read = state.googleReads(id);
-  if (read.length > 0)
-    return `${name} has read ${readWords(read)}, and this model's maker may use chats to improve its AI. Make a new bot for it.`;
+  if (read.length > 0) {
+    const why = `${whole ?? "this model's maker"} may use chats to improve its AI.`;
+    const way = whole === undefined ? "Make a new bot for it." : `To use ${whole}, make a new bot.`;
+    return `${name} has read ${readWords(read)}, and ${why} ${way}`;
+  }
   return state.googleAccessOn(id)
-    ? `Turn off ${name}'s Google access first. This model's maker may use chats to improve its AI.`
+    ? `Turn off ${name}'s Google access first. ${whole ?? "This model's maker"} may use chats to improve its AI.`
     : undefined;
 }
 
@@ -104,8 +129,11 @@ export function googleChoiceRefused(
     to.subscription === was.subscription &&
     to.model === was.model &&
     to.worksOn === was.worksOn;
-  return same || mayUseGoogleOn(state, to) ? undefined : heldToGoogleModels(state, row);
+  if (same || mayUseGoogleOn(state, to)) return undefined;
+  return heldToGoogleModels(state, row, closedToGoogle(to.agent) ? to.agent : undefined);
 }
+
+const CLOSED: readonly BotAgent[] = AGENTS.filter(closedToGoogle);
 
 /** What the shell says of it for a bot, `accounts` for a viewer that sees the accounts (`ShellBot`). */
 export function shownGoogle(
@@ -114,9 +142,15 @@ export function shownGoogle(
   accounts: boolean,
 ): ShellBot["google"] {
   const choice = heldToGoogleModels(state, bot);
-  const access = accounts && !mayUseGoogleOn(state, bot) ? cantUseGoogle(bot.name) : undefined;
+  const access = accounts && !mayUseGoogleOn(state, bot) ? cantUseGoogle(bot) : undefined;
   if (choice === undefined && access === undefined) return undefined;
-  return { ...(choice !== undefined && { choice }), ...(access !== undefined && { access }) };
+  const agents = Object.fromEntries(
+    CLOSED.map((agent) => [agent, heldToGoogleModels(state, bot, agent)!]),
+  );
+  return {
+    ...(choice !== undefined && { choice, agents }),
+    ...(access !== undefined && { access }),
+  };
 }
 
 /** Why a run of the bot doesn't start on `model`, `models` being the list it runs by. */
@@ -132,29 +166,46 @@ export function googleRunRefused(
   if (read.length === 0) return undefined;
   // Where the agent has models that may, the one it runs on is what to change.
   const named = agent === "opencode" ? (entryFor(models, model)?.name ?? model) : undefined;
-  const on = named ?? (isKnown(agent) ? AGENT_NAMES[agent] : agent);
+  const change = noModelMayUseGoogle(agent, models) ? "subscription" : "model";
   const bot = state.bot(botId)?.name ?? "This bot";
-  return `${bot} has read ${readWords(read)}, so it can't run on ${on}. Choose another model.`;
+  return `${bot} has read ${readWords(read)}, so it can't run on ${named ?? nameOf(agent)}. Choose another ${change}.`;
+}
+
+/** What a turn began on, whatever its bot is set to since; undefined for a subscription now gone. */
+function beganOn(state: StateView, row: BotRow, turn: Turn): RunsOn | undefined {
+  const subscription = turn.subscriptionId ?? row.subscription;
+  const agent = state.subscription(subscription)?.agent;
+  if (agent === undefined) return undefined;
+  return { agent, subscription, model: turn.model ?? null, worksOn: turn.worksOn ?? null };
 }
 
 /**
- * Whether every turn of `turnIds` runs on a model that may use a Google account, by what each began
- * on and never by what its bot is set to since. With none, by what the bot is set to.
+ * Whether every run of the bot under way does, in whichever chat. While one doesn't, the bot reads
+ * no account: what it read would be in the files that run can open. None begins there afterwards.
  */
-export function turnsMayUseGoogle(
+export function runsMayUseGoogle(state: StateView, botId: string): boolean {
+  const row = state.bot(botId);
+  if (row === undefined) return false;
+  return state.runningTurnsOf(botId).every((turn) => {
+    const on = beganOn(state, row, turn);
+    return on !== undefined && mayUseGoogleOn(state, on);
+  });
+}
+
+/**
+ * Why a call made in `turnIds` can't use a Google account, by the model each of them began on; with
+ * none, by what the bot is set to. Undefined when it can.
+ */
+export function googleCallRefused(
   state: StateView,
   botId: string,
   turnIds: readonly (string | undefined)[],
-): boolean {
+): string | undefined {
   const row = state.bot(botId);
-  if (row === undefined) return false;
+  if (row === undefined) return botCantUseGoogle();
   const turns = turnIds.flatMap((id) => (id === undefined ? [] : (state.turn(id) ?? [])));
-  if (turns.length === 0) return mayUseGoogleOn(state, row);
-  return turns.every((turn) => {
-    const subscription = turn.subscriptionId ?? row.subscription;
-    const agent = state.subscription(subscription)?.agent;
-    if (agent === undefined) return false;
-    const model = turn.model ?? null;
-    return mayUseGoogleOn(state, { agent, subscription, model, worksOn: turn.worksOn ?? null });
-  });
+  for (const on of turns.length === 0 ? [row] : turns.map((turn) => beganOn(state, row, turn))) {
+    if (on === undefined || !mayUseGoogleOn(state, on)) return botCantUseGoogle(on?.agent);
+  }
+  return undefined;
 }

@@ -2801,11 +2801,12 @@ export interface ShellBot {
   /**
    * Of the rule that only bots on some models can use a Google account, for a viewer that manages
    * bots, in the engine's words. `choice`: why it can't be given a model or a subscription marked
-   * `noGoogle`, which it can't as it has read an account or its access to one is on. `access`, for
-   * the owner alone: why its access can't be turned on, on the model it has now. Absent where
+   * `noGoogle`, which it can't as it has read an account or its access to one is on; `agents`, the
+   * same of each agent none of whose models it can have. `access`, for the owner alone: why
+   * its access can't be turned on, on the model it has now. Absent where
    * neither holds, and from an engine from before the rule, which holds no bot to it.
    */
-  google?: { choice?: string; access?: string };
+  google?: { choice?: string; agents?: Partial<Record<BotAgent, string>>; access?: string };
   /** Null is the agent's own default. */
   model: string | null;
   /**

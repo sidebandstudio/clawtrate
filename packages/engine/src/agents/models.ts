@@ -56,6 +56,10 @@ export function mayUseGoogle(
   );
 }
 
+/** Whether no model of the agent's ever may: what is said of one is then said of the agent itself. */
+export const closedToGoogle = (agent: string): boolean =>
+  agent !== "opencode" && !mayUseGoogle(agent, null, null);
+
 /** The program's list as the record keeps it; null when the program gave none. */
 export function shellModels(given: readonly AgentModel[] | undefined): KeptModel[] | null {
   if (!Array.isArray(given)) return null;

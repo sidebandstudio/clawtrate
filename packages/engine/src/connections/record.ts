@@ -556,7 +556,7 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
     if (mode !== "off" && !account.scopes.includes(required[capability])) return unavailable;
     if (!state.grantCurrent(connectionId, botId, reviewed))
       return { refused: "The bot or account has changed." };
-    if (mode !== "off" && !mayUseGoogleOn(state, bot)) return { refused: cantUseGoogle(bot.name) };
+    if (mode !== "off" && !mayUseGoogleOn(state, bot)) return { refused: cantUseGoogle(bot) };
     // Draft's Off turns Send off with it.
     const stopsSend = mode === "off" && (capability === "send" || capability === "draft");
     // Even an explicit Off with no grant row supersedes earlier choices.

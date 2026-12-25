@@ -1452,7 +1452,10 @@ describe("the shell and the connection", () => {
     const frame = shell("Garden");
     const folded = (more: object) =>
       foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
-    const google = { choice: "Turn off Ada's Google access first.", access: "Ada can't use it." };
+    const google = {
+      ...{ choice: "Turn off Ada's Google access first.", access: "Ada can't use it." },
+      agents: { kiro: "Not on Kiro." },
+    };
     expect(folded({ google }).google).toEqual(google);
     expect(folded({})).not.toHaveProperty("google");
   });

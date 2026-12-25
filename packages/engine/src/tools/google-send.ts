@@ -24,7 +24,7 @@ import {
   mailMessageWithFiles,
   MAX_ADDRESSES,
 } from "../connections/google-api.ts";
-import { CANT_USE_GOOGLE, turnsMayUseGoogle } from "../connections/google-models.ts";
+import { botCantUseGoogle, googleCallRefused } from "../connections/google-models.ts";
 import type { GrantUse } from "../connections/record.ts";
 import type { AccessReport } from "../connections/log.ts";
 import { DECLINE, MAIL_SEND } from "../turns/commands.ts";
@@ -66,12 +66,10 @@ const leading = (address: string): string => (address === THE_ACCOUNT ? "The acc
 
 /** Why the bot may not ask to send from an account now. */
 function refusal(
-  why: Exclude<GrantUse, "ask" | "allow" | "off"> | "changed" | "model",
+  why: Exclude<GrantUse, "ask" | "allow" | "off"> | "changed",
   address: string,
 ): string {
   switch (why) {
-    case "model":
-      return CANT_USE_GOOGLE;
     case "stale":
       return `Your permission to send Gmail from ${address} was given before your agent changed or you were set up again, so it no longer applies. Only the owner can set it again.`;
     case "unconfirmed":
@@ -98,11 +96,15 @@ export function wordsMay(context: ToolContext, connectionId: string): boolean {
 }
 
 /**
- * Whether the task's running turn, and the call's own when that is another, run on models that may
- * use a Google account (`connections/google-models.ts`).
+ * Why the task's running turn, or the call's own when that is another, can't use a Google account on
+ * its model (`connections/google-models.ts`); undefined when they can.
  */
-export const modelMay = ({ record, botId, taskId, turnId }: ToolContext): boolean =>
-  record.view((state) => turnsMayUseGoogle(state, botId, [state.runningTurn(taskId)?.id, turnId]));
+export const modelRefuses = ({ record, botId, taskId, turnId }: ToolContext): string | undefined =>
+  record.view((state) => googleCallRefused(state, botId, [state.runningTurn(taskId)?.id, turnId]));
+
+/** The same, said of a call that was refused for it. */
+export const modelRefused = (context: ToolContext): string =>
+  modelRefuses(context) ?? botCantUseGoogle();
 
 /** Whether the bot has access to the account for this, whatever became of that access since. */
 export const hasAccess = (
@@ -500,7 +502,7 @@ export function sendGmail(use: GoogleUse) {
       const grantNow = (
         since?: number | null,
       ): Exclude<GrantUse, "allow"> | "changed" | "model" => {
-        if (!modelMay(context)) return "model";
+        if (modelRefuses(context) !== undefined) return "model";
         // `since`: the grant this call began under. One with none hears nothing of the account.
         const began = since !== undefined;
         if (!began && (context.noAccess || !hasAccess(context, connectionId, "send"))) return "off";
@@ -583,6 +585,7 @@ export function sendGmail(use: GoogleUse) {
         if (!wordsMay(context, connectionId)) return refuse(askable(context));
         const why = grantNow();
         if (why === "off") return refuse(askable(context));
+        if (why === "model") return refuse(modelRefused(context));
         if (why !== "ask") return refuse(refusal(why, from));
         const since = record.view((state) => state.grantSince(connectionId, botId, "send"));
         turnId = runningTurn(context);
@@ -697,6 +700,7 @@ export function sendGmail(use: GoogleUse) {
           mark("refused");
           if (now === "disconnected") return refuse(gone());
           if (now === "off") return refuse(turnedOff());
+          if (now === "model") return refuse(modelRefused(context));
           return refuse(refusal(now === "stale" ? "changed" : now, named()));
         }
         if (renamed()) {
@@ -754,8 +758,8 @@ export function sendGmail(use: GoogleUse) {
         if (last !== "ask") {
           mark("refused");
           if (last === "off") return refuse(turnedOff());
-          if (last === "disconnected") return refuse(gone());
-          return refuse(refusal(last === "model" ? last : "changed", named()));
+          if (last === "model") return refuse(modelRefused(context));
+          return refuse(last === "disconnected" ? gone() : refusal("changed", named()));
         }
         if (renamed()) {
           mark("voided");

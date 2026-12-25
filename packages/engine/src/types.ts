@@ -378,6 +378,8 @@ export interface StateView
   turn(id: string): Turn | undefined;
   /** The task's running turn, if it has one. */
   runningTurn(taskId: string): Turn | undefined;
+  /** The running turns of the bot's tasks. */
+  runningTurnsOf(botId: string): Turn[];
   /** The task's turns running or queued, oldest first. */
   activeTurns(taskId: string): Turn[];
   /** The tasks with a turn running or queued, or a retry that hasn't run. */

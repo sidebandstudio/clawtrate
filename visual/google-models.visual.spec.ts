@@ -18,6 +18,7 @@ import {
 const SETTINGS = `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=admin`;
 const WHY =
   "Turn off Otto's Google access first. This model's maker may use chats to improve its AI.";
+const KIRO = "Turn off Otto's Google access first. Kiro may use chats to improve its AI.";
 const CANT =
   "Otto can't use your Google account on this model. Its maker may use chats to improve its AI.";
 
@@ -25,7 +26,7 @@ const CANT =
 async function onOpenCode(page: Page, held: boolean) {
   await onEngine(page);
   await page.evaluate(
-    (why) => {
+    (google) => {
       const { clawtrateFixture: fixture } = window as unknown as {
         clawtrateFixture: ClawtrateBridge & {
           setState(change: (state: ClawtrateState) => ClawtrateState): void;
@@ -47,7 +48,7 @@ async function onOpenCode(page: Page, held: boolean) {
         const next = {
           ...state,
           bots: state.bots.map((bot) =>
-            bot.name === "Otto" && why !== null ? { ...bot, google: { choice: why } } : bot,
+            bot.name === "Otto" && google !== null ? { ...bot, google } : bot,
           ),
           accounts: {
             ...accounts,
@@ -75,7 +76,7 @@ async function onOpenCode(page: Page, held: boolean) {
       fixture.getState = () => fold(getState());
       fixture.setState((state) => ({ ...state }));
     },
-    held ? WHY : null,
+    held ? { choice: WHY, agents: { kiro: KIRO } } : null,
   );
 }
 
@@ -100,7 +101,7 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       const sheet = page.getByRole("dialog", { name: "Otto runs on" });
       const kiro = sheet.getByRole("radio", { name: /Kiro/ });
       await expect(kiro).toBeDisabled();
-      await expect(kiro).toContainText(WHY);
+      await expect(kiro).toContainText(KIRO);
       await expect(sheet.getByRole("radio", { name: /Codex/ })).toBeEnabled();
       await picture(page, `google-models-runs-on-dark-${size.name}.png`);
       // Pressed all the same, it moves nothing.

@@ -10,7 +10,7 @@
 import { z } from "zod";
 import { KeychainUnavailable, type GoogleUse } from "../connections/accounts.ts";
 import { googleDay, MAX_CALENDAR_READS } from "../connections/log.ts";
-import { CANT_USE_GOOGLE } from "../connections/google-models.ts";
+import { RUNS_ELSEWHERE, runsMayUseGoogle } from "../connections/google-models.ts";
 import type { GrantUse } from "../connections/record.ts";
 import {
   draftMessage,
@@ -32,7 +32,8 @@ import {
   elsewhere,
   hasAccess,
   heldFor,
-  modelMay,
+  modelRefused,
+  modelRefuses,
   notTheirs,
   openFor,
   readRefused,
@@ -87,6 +88,7 @@ const DAY_MS = 86_400_000;
 type Why =
   | Exclude<GrantUse, "allow">
   | "model"
+  | "runs-elsewhere"
   | "changed"
   | "changed-after-draft"
   | "asks"
@@ -112,11 +114,11 @@ const nextGoogleDay = (): string =>
     .toLocaleTimeString("en-US", { timeZone: ownZone(), hour: "numeric", minute: "2-digit" })
     .replace(/\s/gu, " ");
 
-function refusal(why: Exclude<Why, "off">, ability: Ability, address: string): string {
+function refusal(why: Exclude<Why, "off" | "model">, ability: Ability, address: string): string {
   const what = ABILITY[ability];
   switch (why) {
-    case "model":
-      return CANT_USE_GOOGLE;
+    case "runs-elsewhere":
+      return RUNS_ELSEWHERE;
     case "ask":
       return `The owner set ${address} to ask before you ${what}. Clawtrate can't ask yet, so this was refused.`;
     case "stale":
@@ -167,10 +169,12 @@ const told = (
   ability: Ability,
   named: string,
   began = false,
-): string =>
-  why === "off" || (why === "someone-else" && !began)
+): string => {
+  if (why === "model") return modelRefused(context);
+  return why === "off" || (why === "someone-else" && !began)
     ? usable(context, ability)
     : refusal(why, ability, named);
+};
 
 /**
  * Why the bot may not use the account now, for every word in the call's turn and in the running one,
@@ -184,14 +188,18 @@ function blockedNow(
   connectionId: string,
   began = false,
 ): Why | undefined {
-  if (!modelMay(context)) return "model";
+  if (modelRefuses(context) !== undefined) return "model";
   if (!began && (context.noAccess || !hasAccess(context, connectionId, ability))) return "off";
   // The words before the grant.
   if (!wordsMay(context, connectionId)) return "someone-else";
   // A confirmed disconnect under way stops the account here, as its record does.
   if (use.stopping(connectionId)) return "disconnected";
   const why = context.record.view((s) => s.grantUse(connectionId, context.botId, ability, began));
-  return why === "allow" ? undefined : why;
+  if (why !== "allow") return why;
+  const reads = ability !== "draft";
+  return reads && !context.record.view((state) => runsMayUseGoogle(state, context.botId))
+    ? "runs-elsewhere"
+    : undefined;
 }
 
 /**
@@ -706,9 +714,10 @@ export function withAccount(
   context: ToolContext,
 ): Record<string, unknown> {
   const capability = usedFor(tool);
-  if (capability !== undefined && !modelMay(context)) {
+  const closed = capability === undefined ? undefined : modelRefuses(context);
+  if (closed !== undefined) {
     refusedAccess(context.record, context.botId, tool, input);
-    return refuse(CANT_USE_GOOGLE);
+    return refuse(closed);
   }
   if (capability === undefined || input.account !== undefined) return input;
   const { held, theirs, usable: open } = within(context, capability);

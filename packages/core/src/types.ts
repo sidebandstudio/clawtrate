@@ -542,10 +542,11 @@ export type Bot = {
   };
   /**
    * Only bots on some models can use a Google account. On the engine, in its words: why the bot can't
-   * be given a model or a subscription marked `noGoogle` (`choice`), and why its access can't be
-   * turned on with the model it has (`access`). Absent for a bot neither is about.
+   * be given a model or a subscription marked `noGoogle` (`choice`, or for an agent closed as a whole
+   * its line in `agents`), and why its access can't be turned on with the model it has (`access`).
+   * Absent for a bot neither is about.
    */
-  google?: { choice?: string; access?: string };
+  google?: { choice?: string; agents?: Record<string, string>; access?: string };
   /** On the engine, what the bot does without asking, as the person answered "Always allow". */
   allowed?: AllowedAction[];
   /**
