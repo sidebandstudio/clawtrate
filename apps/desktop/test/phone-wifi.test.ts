@@ -673,6 +673,33 @@ describe("#2112: With Tailscale, on the desktop host", () => {
     // Never sharing turned off, nor a device removed.
     expect(calls).toEqual([["tunnel.off", {}]]);
   });
+
+  it("#2112: Turn off is pending, never off, while Tailscale may still add the engine's entry", async () => {
+    const { engine, calls } = tailscaleEngineOf({
+      "tunnel.off": () => ({ result: "failed", reason: "pending" }),
+    });
+    expect(await answerPhoneWifiCommand(tailscaleOffCommand, engine, () => true)).toEqual({
+      kind: "pending",
+    });
+    expect(calls).toEqual([["tunnel.off", {}]]);
+  });
+
+  it("#2112: a code that arrives while the app quits is not given, nor its phone kept for Remove", async () => {
+    const code = Promise.withResolvers<unknown>();
+    const { engine, calls, paired } = tailscaleEngineOf({
+      "tunnel.on": () => ({ result: "on", host: TAILNET }),
+      "device.code.create": () => code.promise,
+      "device.revoke": () => null,
+    });
+    const asked = engine.tailscaleCode(ENGINE_ID, () => true);
+    await vi.waitFor(() => expect(calls.at(-1)?.[0]).toBe("device.code.create"));
+    engine.stop();
+    code.resolve(tunnelMade());
+    expect(await asked).toEqual({ kind: "failed", reason: "refused" });
+    paired("code-tailscale", "device-tailscale");
+    expect(await engine.remove("device-tailscale", () => true)).toEqual({ kind: "failed" });
+    expect(calls.map(([kind]) => kind)).toEqual(["tunnel.on", "device.code.create"]);
+  });
 });
 
 describe("#2112: a new phone code on this computer", () => {

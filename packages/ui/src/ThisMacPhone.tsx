@@ -77,8 +77,9 @@ export const TAILSCALE_WORDS = {
   row: "With Tailscale",
   rowLine: "Connects from anywhere when it uses Tailscale too.",
   rowOn: "It's on, so your devices can connect from anywhere with Tailscale.",
+  rowOnNoKey: "It's on, but Clawtrate can't make a code without its key.",
   rowInfo: (here: string) =>
-    `Turn on adds one secure address for ${here} to Tailscale. Only devices on your Tailscale network can reach it, and each still needs a setup code.`,
+    `Turn on adds one secure address for ${here} to Tailscale. Only devices on your Tailscale network can reach it, and each still needs a setup code. The address stays in Tailscale after you quit Clawtrate, until you turn it off.`,
   turnOn: "Turn on",
   turningOn: "Turning on…",
   makeCode: "Make a code",
@@ -113,6 +114,9 @@ export const TAILSCALE_WORDS = {
     `Devices that connect with Tailscale can't reach ${here} until you turn it on again. They aren't removed.`,
   turnOffChoice: "Turn off",
   turnOffFailed: "Couldn't turn off Tailscale. It may still be on. Press Try again.",
+  offPending: "Turning off Tailscale…",
+  offPendingLine:
+    "Tailscale may still add the address. If it does within two minutes of you turning it on, Clawtrate removes it.",
   left: {
     changed: (here: string) =>
       `The address for ${here} was changed outside Clawtrate, so Clawtrate left it as it is.`,
@@ -147,6 +151,7 @@ export function tailscaleOffLine(
   here: string,
 ): string {
   if (answer.kind === "left") return TAILSCALE_WORDS.left[answer.entry](here);
+  if (answer.kind === "pending") return TAILSCALE_WORDS.offPendingLine;
   const { reason } = answer;
   return reason === "failed" || reason === "slow" || reason === "busy" || reason === "refused"
     ? TAILSCALE_WORDS.turnOffFailed
@@ -501,10 +506,15 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
   const [askingKey, setAskingKey] = useState(false);
   const here = connection.computer ?? "this Mac";
   const wifi = connection.lan?.on === true;
-  const tunnel = connection.tunnel?.on === true ? connection.tunnel : null;
+  // Shown while Tailscale may still add the address after Turn off, too: it isn't off yet.
+  const tunnel =
+    connection.tunnel?.on === true || connection.tunnel?.offPending === true
+      ? connection.tunnel
+      : null;
   const listening = connection.lan?.listening === true;
   const problem = knownProblem(connection.lan);
-  // While the look runs long, or when it couldn't tell, Tailscale's line says so, on or off.
+  // While the look runs long, or when it couldn't tell, Tailscale's line says so, on or off,
+  // except while Turn off still waits: its own line stays.
   const looking = useTailscaleLook(connection);
   const lookLine = looking === null ? null : tailscaleLookLine(looking, tunnel !== null);
   const offButton = (
@@ -560,7 +570,15 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
             {tunnel === null && offButton}
           </div>
         )}
-        {tunnel !== null && (
+        {tunnel?.offPending === true && (
+          <div className="settings-card-row" data-testid="tailscale-sharing">
+            <span className="settings-card-text">
+              <span className="settings-card-title other-wrap">{TAILSCALE_WORDS.offPending}</span>
+              <small>{TAILSCALE_WORDS.offPendingLine}</small>
+            </span>
+          </div>
+        )}
+        {tunnel !== null && tunnel.offPending !== true && (
           <div className="settings-card-row" data-testid="tailscale-sharing">
             <span className="settings-card-text">
               <span className="settings-card-title other-wrap">
@@ -999,7 +1017,15 @@ function TailscaleRow({
         <span className="settings-card-title other-wrap">
           {TAILSCALE_WORDS.row} <InfoTip id={infoId} about={TAILSCALE_WORDS.row} />
         </span>
-        <small>{tunnel.on && !unsure ? TAILSCALE_WORDS.rowOn : TAILSCALE_WORDS.rowLine}</small>
+        <small>
+          {tunnel.offPending === true
+            ? TAILSCALE_WORDS.offPendingLine
+            : tunnel.on && !unsure
+              ? step.kind === "no-key"
+                ? TAILSCALE_WORDS.rowOnNoKey
+                : TAILSCALE_WORDS.rowOn
+              : TAILSCALE_WORDS.rowLine}
+        </small>
       </span>
       <button
         type="button"
@@ -1135,7 +1161,8 @@ export type TailscaleOffStep =
 /**
  * Turn off Tailscale: only the engine's own entry comes down, and every device stays. It closes
  * once the entry is off; when it couldn't be, it stays and says why, with Try again; when the entry
- * was changed outside Clawtrate or never Clawtrate's, it says so, and leaves it.
+ * was changed outside Clawtrate or never Clawtrate's, it says so, and leaves it; while Tailscale may
+ * still be adding it, it says so, with Close, never that it is off.
  */
 function TurnOffTailscale({
   connection,
@@ -1182,7 +1209,8 @@ export function TurnOffTailscaleBody({
   onCancel: () => void;
   onTurnOff: () => void;
 }) {
-  const left = step.kind === "ended" && step.answer.kind === "left";
+  // Nothing to try again: the entry was left, or the engine removes it once it shows.
+  const left = step.kind === "ended" && step.answer.kind !== "failed";
   return (
     <div className="b-confirm">
       <h2 id="tailscale-off-title" tabIndex={-1}>

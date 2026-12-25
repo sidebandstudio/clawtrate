@@ -345,6 +345,27 @@ test.describe("#2112: With Tailscale, refused once and then made, and the rest o
         await expect(ask.getByRole("button")).toHaveText(["Close"]);
         await picture(page, `this-pc-tailscale-off-left-dark-${size.name}.png`);
       });
+
+      test("Turn off Tailscale while Tailscale may still add the address: never off, with Close", async ({
+        page,
+      }) => {
+        const pending =
+          "Tailscale may still add the address. If it does within two minutes of you turning it on, Clawtrate removes it.";
+        const settings = await computer(page, "off-pending", "dark");
+        await settings.getByRole("button", { name: "Turn off Tailscale…" }).click();
+        const ask = page.getByTestId("tailscale-off");
+        await ask.getByRole("button", { name: "Turn off", exact: true }).click();
+        await expect(ask.getByTestId("tailscale-off-ended")).toHaveText(pending);
+        await expect(ask.getByRole("button")).toHaveText(["Close"]);
+        await picture(page, `this-pc-tailscale-off-pending-dark-${size.name}.png`);
+        await ask.getByRole("button", { name: "Close" }).click();
+        await expect(ask).toHaveCount(0);
+        const card = settings.getByTestId("this-mac-sharing");
+        await expect(card.getByText("Turning off Tailscale…")).toBeVisible();
+        await expect(card.getByText(pending)).toBeVisible();
+        await expect(card.getByRole("button", { name: "Turn off Tailscale…" })).toHaveCount(0);
+        await picture(page, `this-pc-tailscale-sharing-pending-dark-${size.name}.png`);
+      });
     });
 });
 

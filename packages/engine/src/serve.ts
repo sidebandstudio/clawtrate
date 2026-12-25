@@ -1202,6 +1202,12 @@ export async function runTunnelOn(options: ControlCommandOptions): Promise<void>
   );
 }
 
+/** Why `tunnel off` removed nothing; with `pending`, what the engine still does. */
+const offFailed = (reason: unknown): string =>
+  reason === "pending"
+    ? "The entry the engine added does not show yet, so nothing was removed. The engine removes it if it shows within two minutes of the add."
+    : `${tunnelReason(reason)}${reason === "slow" ? "" : " Nothing was removed."}`;
+
 /** Removes the engine's own entry on Tailscale, and names what it leaves for a person to remove. */
 export async function runTunnelOff(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, false);
@@ -1210,7 +1216,7 @@ export async function runTunnelOff(options: ControlCommandOptions): Promise<void
   const off = await ask(where, { request: "tunnel-off" });
   const lines =
     off.result === "failed"
-      ? [`${tunnelReason(off.reason)}${off.reason === "slow" ? "" : " Nothing was removed."}`]
+      ? [offFailed(off.reason)]
       : off.removed === true
         ? ["The engine's entry on Tailscale is removed."]
         : off.entry === "not-ours"
