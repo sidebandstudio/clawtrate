@@ -420,6 +420,7 @@ test.describe("theme panel behaviour", () => {
       });
     const html = page.locator("html");
     const visit = async (theme: "dark" | "light") => {
+      // The page's clock: set above.
       await page.goto(`/?${SCENE}&theme=${theme}`);
       await page.locator(".app").waitFor();
       await drawn();
