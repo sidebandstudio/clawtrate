@@ -1166,7 +1166,10 @@ async function finishInstall(
         installed: true,
         running,
         unit: system.file,
-        ...(retried && isHeld(answer) && { held: { why: answer.why } }),
+        ...(retried &&
+          isHeld(answer) && {
+            held: { why: answer.why, ...(answer.copyGone === true && { copyGone: true }) },
+          }),
         ...(lingering !== undefined && lingerJson(options.user, lingering)),
         ...notCarried,
       }),

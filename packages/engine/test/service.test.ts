@@ -1204,6 +1204,30 @@ describe("a service whose engine stays closed to apps", () => {
       expect(Object.keys(JSON.parse(opened.said) as object)).not.toContain("held");
     });
 
+    it(`#5664: ${platform}: install says why it is still closed when the copy to put back is gone, and never how to go back`, async () => {
+      const { again } = await installed(platform);
+      // The record as the migration left it: the version before can't read it.
+      const gone = { ...HELD, schema: HELD.reads, copyGone: true } as const;
+      const { said, stopped, failed } = await again(gone, [gone]);
+      expect(failed).toBeUndefined();
+      expect(stopped).toBe(1);
+      expect(said).toContain(
+        "\nIt tried again. The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed. It could not put its record back as it was before the update, because the copy it made first is gone or can't be used.",
+      );
+      expect(said).toContain("If it still can't start, install a newer version once there is one.");
+      expect(said).not.toMatch(/update --back|go back|open to apps now|is starting|pair/);
+      const json = await again(gone, [gone], { json: true });
+      expect(json.stopped).toBe(1);
+      expect(JSON.parse(json.said)).toMatchObject({ installed: true, running: true });
+      expect((JSON.parse(json.said) as { held: object }).held).toEqual({
+        why: "failing",
+        copyGone: true,
+      });
+      // With the copy there, nothing says it is gone.
+      const kept = await again(HELD, [HELD], { json: true });
+      expect((JSON.parse(kept.said) as { held: object }).held).toEqual({ why: "failing" });
+    });
+
     it(`#5664: ${platform}: install waits for a start that changes the record, and never stops it`, async () => {
       const { again } = await installed(platform);
       const opened = await again(HELD, [undefined, SETTLING, OPEN], { watchMs: 5_000 });
