@@ -164,6 +164,8 @@ function windowsOnly(file: string, text: string): { line: number; name: string }
   if (!/win32|windows/i.test(text)) return [];
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const constants = new Map<string, ts.Expression | undefined>();
+  /** Names taken out of `process` as its platform. */
+  const platforms = new Set<string>();
   const gates: { line: number; name: string }[] = [];
   type Value = boolean | string | undefined;
   const on = (node: ts.Expression, system: string, seen: string[] = []): Value => {
@@ -172,8 +174,9 @@ function windowsOnly(file: string, text: string): { line: number; name: string }
     if (node.kind === ts.SyntaxKind.NullKeyword || node.kind === ts.SyntaxKind.FalseKeyword)
       return false;
     if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
-    if (node.getText() === "process.platform") return system;
+    if (/^(process\.platform|(\w+\.)?platform\(\))$/.test(node.getText())) return system;
     if (ts.isIdentifier(node)) {
+      if (platforms.has(node.text)) return system;
       const given = constants.get(node.text);
       return given && !seen.includes(node.text)
         ? on(given, system, [...seen, node.text])
@@ -238,6 +241,13 @@ function windowsOnly(file: string, text: string): { line: number; name: string }
     ts.forEachChild(node, (child) => visit(child, act));
   };
   visit(source, (node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isObjectBindingPattern(node.name) &&
+      node.initializer?.getText() === "process"
+    )
+      for (const { name, propertyName } of node.name.elements)
+        if ((propertyName ?? name).getText() === "platform") platforms.add(name.getText());
     // A name declared twice can't be worked out.
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name))
       constants.set(node.name.text, constants.has(node.name.text) ? undefined : node.initializer);
@@ -417,7 +427,7 @@ describe("the windows job's gate", () => {
       );
     expect(
       missing,
-      "These cases run only on Windows, and no step of the windows job runs them. Move each to a file named <what>.windows.test.ts beside its own: the windows job runs every such file whole, with no other change",
+      "These cases run only on Windows, and no step of the windows job runs them. Move each to a file named <what>.windows.test.ts beside its own: the windows job runs every such file whole, with no other change. If a case runs on another system too, write its condition with process.platform, which this check can read",
     ).toEqual([]);
   });
 
