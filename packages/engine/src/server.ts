@@ -1755,11 +1755,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const yours = isYours(to, given.payload.startedBy as string | null);
       return { ...event, payload: { ...event.payload, yours } };
     }
-    if (event.kind === "import.messages")
+    if (event.kind === "import.messages") {
+      // Asked first: the record can't be read again inside a read of it.
+      const reader = viewerOf(to);
       return {
         ...event,
-        payload: record.view((state) => movedFor(state, event.payload, viewerOf(to))),
+        payload: record.view((state) => movedFor(state, event.payload, reader)),
       };
+    }
     if (viewer === undefined) return event;
     if (event.kind === "file.put")
       return { ...event, payload: record.view((state) => putFor(state, given, viewer)) };

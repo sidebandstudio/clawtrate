@@ -210,7 +210,15 @@ async function engine(
     callers: uploads.callers,
   });
   const peer = await owner(server.port);
-  return { home, profile, record, botsRoot, worker, opened, agent, peer };
+  /** A phone of the person's, paired and connected. */
+  const phone = async (): Promise<Peer> => {
+    const { code } = (await ask(peer, "call", "device.code.create", {})) as { code: string };
+    const paired = await connect(server.port);
+    paired.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Phone" } });
+    expect(await paired.next()).toMatchObject({ t: "welcome" });
+    return paired;
+  };
+  return { home, profile, record, botsRoot, worker, opened, agent, peer, phone };
 }
 
 type Engine = Awaited<ReturnType<typeof engine>>;
@@ -2484,6 +2492,25 @@ describe("a bot's main chat", () => {
     ]);
     expect(e.agent.started).toHaveLength(1);
     expect(treeHash(made.root)).toEqual(before);
+  });
+
+  it("#5492: new messages of a chat brought over reach a paired phone that has it open", async () => {
+    const made = makeHome();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const { id: taskId } = mainTask(e, (await importAll(e)).bots[0]?.botId as string);
+    const phone = await e.phone();
+    phone.send({ t: "follow", stream: "task", taskId });
+    await until(phone, ({ t }) => t === "task.snapshot");
+    appendToMain(made, "m5", MORE);
+    expect((await importAll(e)).status).toBe("done");
+    const { events } = await until(phone, ({ t }) => t === "task.events");
+    const [{ kind, payload }] = events as [Frame];
+    expect(kind).toBe("import.messages");
+    const said = (payload as { messages: Frame[] }).messages.map(({ role, text }) => [role, text]);
+    expect(said).toEqual([
+      ["person", "And tomorrow?"],
+      ["bot", "Nothing yet."],
+    ]);
   });
 
   it("comes over as a chat of its own when the person already talked in the main task", async () => {

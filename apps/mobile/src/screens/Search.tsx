@@ -11,7 +11,7 @@
 
 import { MAX_SEARCH_QUERY_CHARS, type ClawtrateState } from "@clawtrate/core";
 import { Host, Picker, Text as UIText } from "@expo/ui/swift-ui";
-import { pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
+import { ignoreSafeArea, pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
 import {
   useContext,
@@ -508,7 +508,13 @@ export function Search({
               if (scope !== now_.scope) void Haptics.selectionAsync().catch(() => {});
               search.choose(scope);
             }}
-            modifiers={[pickerStyle("segmented"), tint(c.accent)]}
+            modifiers={[
+              pickerStyle("segmented"),
+              tint(c.accent),
+              // The frame keeps the row clear of the vertical bar. UIKit also gives the bar's inset to
+              // the list beside the chat, which never reaches it, and that would narrow the control.
+              ignoreSafeArea({ regions: "container", edges: "horizontal" }),
+            ]}
           >
             {SCOPES.map((scope) => (
               <UIText key={scope.id} modifiers={[tag(scope.id)]}>

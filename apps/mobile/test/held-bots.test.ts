@@ -260,6 +260,8 @@ async function draw(
     /** Home's work-first rows: All tasks with `allTasks`; New task and the toggle call these. */
     work?: { allTasks: boolean; start: (botId: string) => void; toggle: () => void };
     connection?: Partial<ConnectionState>;
+    /** The sample bots' Home, which shows no connection. */
+    sample?: boolean;
   } = {},
 ): Promise<Drawn> {
   const arrangements = createArrangements(settings());
@@ -268,6 +270,7 @@ async function draw(
   const runtime = made.chat.runtime({
     arrangements,
     redactExcerpt: (text: string) => text,
+    ...(options.sample && { sample: { leave: () => {}, readsStore: settings() } }),
   } as never);
   const newTasks: string[] = [];
   const profiles: string[] = [];
@@ -846,5 +849,28 @@ describe("#3475: Home's top in the system's navigation bar", () => {
         .findAllByType(NativeBar)
         .flatMap((bar) => (bar.props as BarProps).items.map((item) => item.id)),
     ).toEqual(expect.arrayContaining(["settings-button", "search-button", "home-new-task"]));
+  });
+
+  it("#1435: on the open Duo, the vertical bar's Settings shows the system bar's connection dot and says the same, and the sample bots show none", async () => {
+    const work = { allTasks: false, start: vi.fn(), toggle: vi.fn() };
+    const vertical = async (options: Parameters<typeof draw>[1]) =>
+      (await draw(await phone(), { ...options, shape: DUO_FOLDED, work })).renderer.root
+        .findAllByType(NativeBar)
+        .flatMap((bar) => (bar.props as BarProps).items)
+        .find((item) => item.id === "settings-button")!;
+    for (const connection of [
+      { status: "connected" },
+      { status: "connecting", retryAt: null },
+      { status: "reconnecting", retryAt: 1 },
+      { status: "disconnected" },
+    ] as const) {
+      const [system] = (await inBar({ connection })).left();
+      const item = await vertical({ connection });
+      expect(item.badge, connection.status).toBe(system!.badge!.style.backgroundColor);
+      expect([item.label, item.value].join(", ")).toBe(system!.accessibilityLabel);
+    }
+    const [sampleSystem] = (await inBar({ sample: true })).left();
+    expect(sampleSystem!.badge).toBeUndefined();
+    expect(await vertical({ sample: true })).not.toHaveProperty("badge");
   });
 });

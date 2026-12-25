@@ -1259,6 +1259,7 @@ export function Home({
                     {
                       label: sample ? "Settings" : settingsButtonLabel(state),
                       ...(!sample && settingsValue !== undefined && { value: settingsValue }),
+                      ...(!sample && { badge: settingsDot }),
                     },
                   ),
                   ...(!work && sort

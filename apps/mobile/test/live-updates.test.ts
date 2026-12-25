@@ -28,6 +28,7 @@ import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { homeModel } from "../src/lists.ts";
 import { panesFor, statusPane } from "../src/navigation.ts";
+import type { ChatMenu } from "../src/presentation/chat-menu.ts";
 import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
 import { GATEWAY_APPEARANCE, gatewayState } from "../src/presentation/gateway-state.ts";
 import {
@@ -527,9 +528,10 @@ describe("F-665: iPhone connection notices keep the conversation readable", () =
     const listHeader = draw(() => Top({ state: shown, showStatus: statusPane(split) === "list" }));
     state.slots.length = 0;
     const more = byId(draw(chat(withTask(connected(), transcript()))), "chat-more");
-    (more?.props.onChoose as (event: unknown) => void)({
-      nativeEvent: { id: "details", offer: (more?.props.menu as { offer: number }).offer },
-    });
+    const { offer, rows } = more?.props.menu as ChatMenu;
+    const details = rows.find((row) => row.id === "details");
+    expect(details?.title).toBe("Task details");
+    (more?.props.onChoose as (event: unknown) => void)({ nativeEvent: { id: details!.id, offer } });
     state.phase = "dropped";
     const screen = draw(chat(shown));
     const isStrip = (element: Element) => element.type === "StatusStrip";

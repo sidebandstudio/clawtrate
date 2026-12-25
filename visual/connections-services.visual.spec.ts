@@ -1678,7 +1678,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         const linked = page.getByTestId("link-done");
         await expect(linked).toContainText("Send Clawtrate a message in Discord to ask Otto.");
         const own = linked.getByRole("link", { name: "Open Discord", exact: true });
-        await expect(own).toHaveAttribute("href", "https://discord.com/channels/@me");
+        await expect(own).toHaveAttribute("href", "https://discord.com/users/900000000000000001");
         await expect(own).toBeFocused();
         await picture(page, name("linked-direct"));
         await linked.getByRole("button", { name: "Done" }).click();
