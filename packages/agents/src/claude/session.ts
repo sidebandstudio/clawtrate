@@ -66,6 +66,7 @@ import {
   FolderSettingsError,
   type FolderSetup,
   folderSkillName,
+  inWorktree,
   isFolderSkill,
   NOTHING_SET,
   startsAlike,
@@ -73,7 +74,7 @@ import {
 import { AsyncQueue } from "./queue.ts";
 import { isLookName, mayStartAnother } from "./looks-settings.ts";
 import { TheirHooks } from "./their-hooks.ts";
-import { asksEveryTimeOn, goodFor, skillCommandsOn } from "./version.ts";
+import { asksEveryTimeOn, goodFor, skillCommandsOn, worktreesOn } from "./version.ts";
 import { conversationUsed, loopUsed } from "./usage.ts";
 import type { Clock } from "../clock.ts";
 
@@ -101,6 +102,8 @@ const UPDATE_TO_ASK: TurnFailure = {
   kind: "other",
   message: "Update Claude Code to use Ask before changes.",
 };
+/** The same where it works in a git worktree, which that program is too old for. */
+const UPDATE_FOR_WORKTREE: TurnFailure = { ...UPDATE_TO_ASK, tooOldToAsk: true };
 /** Said when a call of a bot that asks ran with no answer that lets it. */
 const NOT_CHECKED: TurnFailure = {
   kind: "other",
@@ -321,6 +324,8 @@ export class ClaudeSession implements AgentSession {
             isOwnSkill: (name) => this.#inTime(isFolderSkill(input.cwd, input.env, name), false),
             hold: () => this.#hold(),
             holds: () => this.#fitsFolder(),
+            worktrees: () => this.#worktrees(),
+            needsNewer: (cwd) => this.#needsNewer(cwd),
             answeredElsewhere: () => this.#answeredElsewhere(),
             startsAnother: (programs, cwd) => this.#startsAnother(programs, cwd),
             theirs: (signal) => this.#theirs.of(signal, () => this.#waitedForTheirs()),
@@ -453,7 +458,7 @@ export class ClaudeSession implements AgentSession {
     if (this.#turn !== turn || turn.stopping) return undefined;
     if (again) this.#startAgain(turn);
     else if (!starts) return UPDATE_TO_ASK;
-    else if (!held) return FOLDER_CHANGED;
+    else if (!held) return this.#cantHold();
     if (this.#turn === turn) this.#saySetup();
     return undefined;
   }
@@ -469,7 +474,26 @@ export class ClaudeSession implements AgentSession {
         : FOLDER_CHANGED;
     }
     if (startsAlike(this.#setup, this.#started)) return false;
-    return asksEveryTimeOn(await this.#readVersion()) || FOLDER_CHANGED;
+    return asksEveryTimeOn(await this.#readVersion()) || (await this.#cantHold());
+  }
+
+  /** Why the program can't go on in the bot's folder. */
+  async #cantHold(): Promise<TurnFailure> {
+    return (await this.#needsNewer(this.#input.cwd)) ? UPDATE_FOR_WORKTREE : FOLDER_CHANGED;
+  }
+
+  /** Whether a call in `cwd` runs in a git worktree, on a program known to be too old for that. */
+  async #needsNewer(cwd: string): Promise<boolean> {
+    const { cwd: folder, env } = this.#input;
+    const looked = inWorktree(folder, env, cwd).catch(() => false);
+    if (!(await this.#inTime(looked, false))) return false;
+    const version = await this.#deps.readVersion();
+    return goodFor(version) !== undefined && !worktreesOn(version);
+  }
+
+  /** Whether the program that runs is new enough to work in a git worktree. */
+  async #worktrees(): Promise<boolean> {
+    return worktreesOn(this.#version?.said ?? (await this.#deps.readVersion()));
   }
 
   /** Asks the program its version, right before a start that goes by it. */
@@ -765,11 +789,13 @@ export class ClaudeSession implements AgentSession {
         const turnId = this.#turnOf(hookInput.agent_id);
         const within = this.#within(hookInput.agent_id);
         if (hookInput.hook_event_name === "PreToolUse") this.#theirs.starts(hookInput.tool_use_id);
-        return this.#asks.beforeTool(
+        const answer = await this.#asks.beforeTool(
           input.ownFolderOnly === true ? turnId : (this.#turn?.id ?? null),
           hookInput,
           { turnId, within, signal },
         );
+        if (this.#asks.needsNewer) this.#stopRun(this.#turn, UPDATE_FOR_WORKTREE);
+        return answer;
       },
       beforeAsking: async (hookInput) => this.#asks.beforeAsking(hookInput),
       // The bot's folder is looked at before the next call, as a call can have changed it.
@@ -1249,10 +1275,11 @@ export class ClaudeSession implements AgentSession {
     const again = await this.#lookAgain();
     // Asked already where the folder has it start otherwise.
     if (again === false && startsByVersion(this.#input)) await this.#readVersion();
+    const unheld = again === false && !held ? await this.#cantHold() : undefined;
     if (turn) turn.choosing = false;
     if (this.#state.status === "closed") return;
     if (typeof again === "object") return this.#folderChanged(this.#turn, again);
-    if (!again && !held) return this.#folderChanged(this.#turn);
+    if (unheld !== undefined) return this.#folderChanged(this.#turn, unheld);
     if (again && asksBeforeChanges(this.#input)) this.#asks.startedStrict();
     this.#startAnew(this.#turn);
   }

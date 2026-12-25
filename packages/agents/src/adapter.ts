@@ -810,6 +810,7 @@ export type TurnFailure =
    * `folderChanged`: the program can't go on as its folder is now, and starts anew with the next turn.
    * Who began the turn decides the line for the person (`folderChangedLine`). `message` is a person's,
    * for an engine from before the mark.
+   * `tooOldToAsk`: the program is too old for a bot that asks before changes to go on where it works.
    */
   | {
       readonly kind: "other";
@@ -826,6 +827,7 @@ export type TurnFailure =
       readonly notKept?: true;
       readonly notLimited?: true;
       readonly folderChanged?: true;
+      readonly tooOldToAsk?: true;
     }
   /**
    * The program said this attempt needs a sign-in for the model it was made on, `choice`, the

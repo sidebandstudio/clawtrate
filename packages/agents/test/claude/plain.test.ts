@@ -23,6 +23,7 @@ import {
   NOT_OWN_SKILL,
   NOT_THIS_RUN,
   SKILL_COMMAND_ASKS,
+  WORKTREE_NEEDS_NEWER,
 } from "../../src/claude/asks.ts";
 import type { QueryLike } from "../../src/claude/launch.ts";
 import { LOOK_MS, THEIR_HOOKS_WAIT_MS } from "../../src/claude/session.ts";
@@ -35,7 +36,12 @@ import {
   type AgentEvent,
   type OpenSessionInput,
 } from "../../src/index.ts";
-import { ASKS_FIRST_FROM } from "../../src/claude/version.ts";
+import {
+  ASKS_EVERY_TIME_FROM,
+  ASKS_FIRST_FROM,
+  asksEveryTimeOn,
+  WORKTREES_FROM,
+} from "../../src/claude/version.ts";
 import { claude, saysVersion } from "./harness.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -849,6 +855,8 @@ describe("a bot that asks before changes", () => {
         isOwnSkill: async () => true,
         hold: async () => holds,
         holds: async () => true,
+        worktrees: async () => true,
+        needsNewer: async () => false,
         answeredElsewhere: async () => false,
         startsAnother: async () => false,
         theirs: async () => ({}),
@@ -1480,6 +1488,97 @@ describe("what the person said, for a bot that asks before changes", () => {
       expect(await e.says(...call, given), JSON.stringify(call)).toBe("ask");
   });
 
+  const INTO_WORKTREE: Call[] = [
+    ["EnterWorktree", {}],
+    ["EnterWorktree", { name: "plan" }],
+    ["EnterWorktree", { path: "trees/plan" }],
+    ["Agent", { prompt: "x", description: "y", isolation: "worktree" }],
+    ["Task", { prompt: "x", isolation: "worktree" }],
+  ];
+  it.each([ASKS_FIRST_FROM, "2.1.336"])(
+    "#5648: on %s, is told that a git worktree needs a newer Claude Code, with no card, and goes on",
+    async (version) => {
+      const e = await started({ version });
+      for (const call of INTO_WORKTREE) {
+        expect(await e.says(...call), JSON.stringify(call)).toBe(WORKTREE_NEEDS_NEWER);
+        const helper = { agent_id: "h", agent_type: "general-purpose" };
+        expect(await e.says(...call, helper)).toBe(WORKTREE_NEEDS_NEWER);
+      }
+      expect(WORKTREE_NEEDS_NEWER).toContain(`Claude Code ${WORKTREES_FROM} or later`);
+      expect(requests(e)).toEqual([]);
+      expect(await e.says(...LS)).toBe(AS_IS);
+      expect(await e.says("Agent", { prompt: "x", description: "y" })).toBe(AS_IS);
+      expect(await e.says("ExitWorktree", { action: "keep" })).toBe("ask");
+      expect(await e.says(...EDIT)).toBe("ask");
+      expect(e.applied).toEqual([]);
+      expect(e.events.some(({ type }) => type === "turn_ended")).toBe(false);
+    },
+  );
+
+  it("#5648: from the version that takes a git worktree on, asks before one", async () => {
+    expect(asksEveryTimeOn(WORKTREES_FROM)).toBe(true);
+    expect(WORKTREES_FROM).toBe(ASKS_EVERY_TIME_FROM);
+    const e = await started({ version: WORKTREES_FROM });
+    for (const call of INTO_WORKTREE)
+      expect(await e.says(...call), JSON.stringify(call)).toBe("ask");
+  });
+
+  const WORKTREE = { ".git": "gitdir: /work/.git/worktrees/plan\n" };
+  const UPDATE = {
+    kind: "other",
+    tooOldToAsk: true,
+    message: "Update Claude Code to use Ask before changes.",
+  };
+  const failure = async (e: Session) => {
+    await vi.waitFor(() => expect(e.events.at(-1)).toMatchObject({ status: "closed" }));
+    return e.events.flatMap((event) =>
+      event.type === "turn_ended" && event.outcome === "failed" ? [event.failure] : [],
+    );
+  };
+
+  it("#5648: in a git worktree already there, only reads on an older one, and the run says to update it", async () => {
+    const e = await started({ version: "2.1.336" });
+    const cwd = join(e.folder, "trees", "plan");
+    put(cwd, WORKTREE);
+    expect(await e.says("Read", { file_path: join(cwd, "a.txt") }, { cwd })).toBe(AS_IS);
+    expect(e.events.some(({ type }) => type === "turn_ended")).toBe(false);
+    expect(await e.says(...EDIT, { cwd })).toBe(WORKTREE_NEEDS_NEWER);
+    expect(await failure(e)).toEqual([UPDATE]);
+    expect(requests(e)).toEqual([]);
+  });
+
+  it("#5648: says so too when a helper came by the git worktree and the bot itself goes on", async () => {
+    const e = await started({ version: "2.1.336" });
+    const cwd = join(e.folder, "trees", "plan");
+    put(cwd, WORKTREE);
+    const helper = { cwd, agent_id: "h", agent_type: "Explore" };
+    expect(await e.says("Read", { file_path: join(cwd, "a.txt") }, helper)).toBe(AS_IS);
+    expect(await e.says(...EDIT)).toBe(WORKTREE_NEEDS_NEWER);
+    expect(await failure(e)).toEqual([UPDATE]);
+  });
+
+  it("#5648: says it at the next message where the bot's folder became one, and of other settings what it did", async () => {
+    for (const [files, said] of [
+      [WORKTREE, UPDATE],
+      [{ ".claude/settings.json": "{}" }, { kind: "other", folderChanged: true }],
+    ] as const) {
+      const e = await session({}, { version: "2.1.336" });
+      put(e.folder, files);
+      await e.turn();
+      expect(await failure(e)).toMatchObject([said]);
+    }
+  });
+
+  it("#5648: one new enough works on in a git worktree, and asks before each step", async () => {
+    const e = await started({ version: WORKTREES_FROM });
+    const cwd = join(e.folder, "trees", "plan");
+    put(cwd, WORKTREE);
+    expect(await e.says(...LS, { cwd })).toBe("ask");
+    expect(await e.says(...EDIT, { cwd })).toBe("ask");
+    expect(e.applied).toEqual([{ disableAllHooks: true }]);
+    expect(e.events.some(({ type }) => type === "turn_ended")).toBe(false);
+  });
+
   it("#5080: refuses a helper that works elsewhere", async () => {
     const e = await started();
     for (const more of [{ isolation: "remote" }, { team_name: "plans" }])
@@ -1829,6 +1928,8 @@ describe("what the person said, for a bot that asks before changes", () => {
       isOwnSkill: async () => true,
       hold: async () => true,
       holds: async () => true,
+      worktrees: async () => true,
+      needsNewer: async () => false,
       answeredElsewhere: async () => false,
       startsAnother: async () => false,
       theirs: () => Promise.reject(new Error("no")),
