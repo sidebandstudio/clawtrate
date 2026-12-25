@@ -25,7 +25,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -1730,7 +1730,7 @@ describe("#3873: a bot installs an agent's program", () => {
     const shown = await e.when((each) => openCard(each) !== undefined);
     const { id: requestId, turnId, prompt } = openCard(shown)!;
     expect(prompt).toBe(
-      "Install Codex on the bot's computer? This downloads and runs OpenAI's own installer from https://chatgpt.com/codex/install.ps1. Clawtrate can't uninstall it.",
+      "Install Codex on the bot's computer? This downloads and runs OpenAI's own installer from https://chatgpt.com/codex/install.ps1. It adds Codex's folder to your PATH, so codex works in a terminal. Clawtrate can't uninstall it.",
     );
     expect(e.stand.fetched).toEqual([]);
     expect(e.stand.launches).toEqual([]);
@@ -1742,8 +1742,15 @@ describe("#3873: a bot installs an agent's program", () => {
     e.stand.children[0]!.exit(0);
     await e.launched(2);
     e.stand.looks.codex = SIGNED_OUT;
+    // The PATH was changed by something else meanwhile: the line says that too.
+    const { CLAWTRATE_INSTALLER: script } = e.stand.launches[1]!.env;
+    writeFileSync(join(dirname(script!), "path.txt"), "1|ExpandString|%A%");
     e.stand.children[1]!.exit(0);
-    expect(said(await e.ended(1)).map(({ text }) => text)).toEqual([INSTALLED]);
+    await e.launched(3);
+    e.stand.children[2]!.exit(82);
+    expect(said(await e.ended(1)).map(({ text }) => text)).toEqual([
+      `${INSTALLED} Codex's installer or another program changed the PATH on the bot's computer. Clawtrate left it as it is.`,
+    ]);
   });
 
   it("#3873: a bot chooses only between Claude Code and Codex, and no address, version or option of its own reaches the install", async () => {

@@ -113,8 +113,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Not on this PC. Set up downloads and runs Anthropic's own installer from https://claude.ai/install.ps1.",
       );
       await expect(agentRow(page, "codex")).toContainText(
-        "Not on this PC. Set up downloads and runs OpenAI's own installer from https://chatgpt.com/codex/install.ps1.",
+        "Not on this PC. Set up downloads and runs OpenAI's own installer from https://chatgpt.com/codex/install.ps1. It adds Codex's folder to your PATH, so codex works in a terminal.",
       );
+      await expect(agentRow(page, "claude")).not.toContainText("PATH");
       await expect(shown.getByRole("button", { name: "Set up both" })).toBeVisible();
       await expect(shown.getByText("Clawtrate can't install it")).toHaveCount(0);
       await picture(page, "before", size.name);
@@ -218,21 +219,61 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(codex.getByRole("button", { name: "Sign in" })).toBeVisible();
     });
 
-    test("#2109: with administrator rights the row says why nothing ran, and shows the maker's own line", async ({
+    for (const [reason, why, says] of [
+      [
+        "as-administrator",
+        "with administrator rights",
+        "Clawtrate doesn't run an installer as administrator.",
+      ],
+      [
+        "path-refused",
+        "with a PATH that can't be added to",
+        "Clawtrate couldn't add Codex's folder to your PATH.",
+      ],
+    ] as const)
+      test(`#2109: ${why} the row says why nothing ran, and shows the maker's own line`, async ({
+        page,
+      }) => {
+        await welcome(page);
+        await setUp(page, "codex", { result: "failed", reason });
+        const codex = agentRow(page, "codex");
+        await expect(codex).toContainText(says);
+        await expect(codex).toContainText(
+          "Run OpenAI's command in PowerShell, then press Check again.",
+        );
+        await expect(codex.locator("code")).toHaveText(COMMANDS.codex);
+        await codex.getByRole("button", { name: "Check again" }).click();
+        await expect
+          .poll(() => calls(page))
+          .toContainEqual({ type: "refreshAccounts", fresh: true });
+        await expect(codex).toContainText(says);
+      });
+
+    test("#2109: a PATH that something else changed during the install is said on the row, installed or not", async ({
       page,
     }) => {
+      const says =
+        "Codex's installer or another program changed your PATH. Clawtrate left it as it is.";
       await welcome(page);
-      await setUp(page, "claude", { result: "failed", reason: "as-administrator" });
-      const claude = agentRow(page, "claude");
-      const says = "Clawtrate doesn't run an installer as administrator.";
-      await expect(claude).toContainText(says);
-      await expect(claude).toContainText(
-        "Run Anthropic's command in PowerShell, then press Check again.",
-      );
-      await expect(claude.locator("code")).toHaveText(COMMANDS.claude);
-      await claude.getByRole("button", { name: "Check again" }).click();
-      await expect.poll(() => calls(page)).toContainEqual({ type: "refreshAccounts", fresh: true });
-      await expect(claude).toContainText(says);
+      const codex = agentRow(page, "codex");
+      await setUp(page, "codex", {
+        result: "failed",
+        reason: "installer-failed",
+        pathChanged: true,
+      });
+      await expect(codex).toContainText("Its installer stopped with an error.");
+      await expect(codex).toContainText(says);
+      // It was about that install, so the next press takes it away.
+      await answers(page, { installAgent: "hold" });
+      await codex.getByRole("button", { name: "Try again" }).click();
+      await expect(codex).toContainText("Checking Codex…");
+      await expect(codex).not.toContainText(says);
+      await welcome(page);
+      await setUp(page, "codex", { result: "installed", pathChanged: true });
+      await agents(page, [row("claude", "not-found"), row("codex", "not-signed-in")]);
+      await expect(codex.getByRole("button", { name: "Sign in" })).toBeVisible();
+      await expect(codex).toContainText(says);
+      await picture(page, "path-changed", size.name);
     });
 
     test("#2109: an answer lost with the connection: the page follows the installer the engine still runs, and sends nothing again", async ({

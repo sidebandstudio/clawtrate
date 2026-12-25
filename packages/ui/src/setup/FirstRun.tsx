@@ -33,6 +33,7 @@ import {
   DEVICE_START,
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
+  installerNote,
   scriptAddress,
   SIGN_IN_ACCOUNTS,
 } from "./first-run-words.ts";
@@ -54,6 +55,8 @@ interface Done {
   install?: "pending" | "no-answer" | Failure | undefined;
   /** The engine showed this install's installer running while it was pending. */
   installerRan?: true | undefined;
+  /** Something else changed the person's PATH while it ran, on Windows. */
+  pathChanged?: true | undefined;
   signIn?: "pending" | "started" | "running" | "failed" | "no-key-store" | undefined;
   /** Why it couldn't start, in the engine's words, where it gives them. */
   signInLine?: string | undefined;
@@ -883,8 +886,8 @@ export function followSetUp<T extends SetUpPress>(row: EngineAgent, press: T): T
 /** Whether the installer can't be run here at all, so the row leads with the maker's command. */
 const byCommandOnly = (
   install: Done["install"],
-): install is "blocked-by-policy" | "as-administrator" =>
-  install === "blocked-by-policy" || install === "as-administrator";
+): install is "blocked-by-policy" | "as-administrator" | "path-refused" =>
+  install === "blocked-by-policy" || install === "as-administrator" || install === "path-refused";
 
 /** How a press of Set up, or an install before it, came to nothing; undefined when none did. */
 export const installEnd = (row: EngineAgent, install: Done["install"]): Failure | undefined => {
@@ -1041,12 +1044,13 @@ export function FirstRun({
     // open row says so.
     if (done[agent]?.install === "pending" || row?.installing) return;
     if (!row?.canInstall) return;
-    mark(agent, { install: "pending" });
+    mark(agent, { install: "pending", pathChanged: undefined });
     bridge.invoke({ type: "installAgent", agent }).then(
       (end) =>
         mark(agent, {
           install: end.result === "failed" ? end.reason : undefined,
           installerRan: undefined,
+          pathChanged: end.pathChanged,
         }),
       () => mark(agent, { install: "no-answer", installerRan: undefined }),
     );
@@ -1507,11 +1511,8 @@ export function FirstRun({
       );
     } else if (state === "not-found") {
       const missing = ready ? W.notHere(computer) : W.planNotHere(facts.plan, computer);
-      const address = row.canInstall ? scriptAddress(row.installCommand) : undefined;
-      line =
-        address === undefined
-          ? missing
-          : `${missing} ${W.runsInstaller(W.setUp, facts.maker, address)}`;
+      const note = installerNote(W.setUp, row);
+      line = note === undefined ? missing : `${missing} ${note}`;
       end = (
         <Button primary={lead === agent} onClick={() => install(agent)}>
           {W.setUp}
@@ -1542,6 +1543,11 @@ export function FirstRun({
           <div className="fr-grow">
             <p className="fr-name">{facts.name}</p>
             <p className="fr-line">{line}</p>
+            {mine.pathChanged && (
+              <p className="fr-line" role="status">
+                {W.pathChanged(facts.name)}
+              </p>
+            )}
           </div>
           {end}
         </div>

@@ -402,12 +402,12 @@ export const attemptsOf = (root: string, agent: BotAgent): string[] =>
 
 /**
  * An attempt's folder whose installer has ended, removed only as `prepareAttempt` makes it: with
- * the script `name` in it, a plain file, or nothing yet. With anything else in it, it stays.
+ * nothing in it but plain files of `names`, its script first. With anything else in it, it stays.
  */
-export function removeEnded(folder: string, name: string = SCRIPT): void {
+export function removeEnded(folder: string, names: readonly string[] = [SCRIPT]): void {
   const inside = readdirSync(folder, { withFileTypes: true });
-  if (inside.some((entry) => entry.name !== name || !entry.isFile())) return;
-  if (inside.length > 0) unlinkSync(join(folder, name));
+  if (inside.some((entry) => !names.includes(entry.name) || !entry.isFile())) return;
+  for (const { name } of inside) unlinkSync(join(folder, name));
   rmdirSync(folder);
 }
 

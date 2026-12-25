@@ -25,11 +25,14 @@ const PLACE = `${COMPUTERS}, ${ROW}`;
 
 export const INSTALL_WORDS = {
   /** `from`, on Windows: whose installer is downloaded and run, and from where. */
-  card: (program: string, from?: { maker: string; url: string }) =>
+  card: (program: string, from?: { maker: string; url: string; onPath?: true }) =>
     `Install ${program} on the bot's computer? ` +
     (from === undefined
       ? ""
-      : `This downloads and runs ${from.maker}'s own installer from ${from.url}. `) +
+      : `This downloads and runs ${from.maker}'s own installer from ${from.url}. ` +
+        (from.onPath
+          ? `It adds ${program}'s folder to your PATH, so ${program.toLowerCase()} works in a terminal. `
+          : "")) +
     "Clawtrate can't uninstall it.",
   /** The line; `signIn` is what the look after the install found. */
   installed: (bot: string, program: string, signIn: string | undefined) =>
@@ -39,6 +42,10 @@ export const INSTALL_WORDS = {
       : signIn === "ready"
         ? " It's signed in already."
         : ""),
+  /** After either, on Windows: which of the two it was can't be told. */
+  pathChanged: (program: string) =>
+    ` ${program}'s installer or another program changed the PATH on the bot's computer. ` +
+    "Clawtrate left it as it is.",
   /** Said to the bot, and in the task when the run was over before the install was. */
   failed: {
     "not-supported": (program) =>
@@ -65,6 +72,9 @@ export const INSTALL_WORDS = {
     "blocked-by-policy": (program) =>
       `A security setting on the bot's computer didn't let ${program}'s installer run. ` +
       `${COMPUTERS} shows ${program}'s own command, ${ROW}.`,
+    "path-refused": (program) =>
+      `Clawtrate couldn't add ${program}'s folder to the PATH on the bot's computer, so nothing ` +
+      `was installed. ${COMPUTERS} shows ${program}'s own command, ${ROW}.`,
     "as-administrator": (program) =>
       `Clawtrate has administrator rights on the bot's computer, and it doesn't run ` +
       `${program}'s installer with them. ${COMPUTERS} shows ${program}'s own command, ${ROW}.`,
@@ -78,7 +88,8 @@ export const INSTALL_LINE_DECIDERS: Record<string, Decider> = {
   /**
    * The engine's, once an install the bot `botId` began from its task `taskId` ended, also after
    * the run that began it; no client sends it. Its line, and nothing else: `failed` is why it
-   * didn't install, else `signIn` is the agent's state as the look after it found it.
+   * didn't install, else `signIn` is the agent's state as the look after it found it. With
+   * `pathChanged` it says that too.
    */
   "agent.install.said"(state, command, newId) {
     const bot = state.bot(text(command, "botId") ?? "");
@@ -110,9 +121,10 @@ export const INSTALL_LINE_DECIDERS: Record<string, Decider> = {
             messageId: newId(),
             role: "system",
             text:
-              failed === undefined
+              (failed === undefined
                 ? INSTALL_WORDS.installed(bot.name, program, text(command, "signIn"))
-                : INSTALL_WORDS.failed[failed](program),
+                : INSTALL_WORDS.failed[failed](program)) +
+              (command.payload.pathChanged === true ? INSTALL_WORDS.pathChanged(program) : ""),
             status: "whole",
             ordinal: (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1,
             change,

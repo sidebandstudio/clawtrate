@@ -347,11 +347,39 @@ describe("#1649: Get help's repairs, on iPhone", () => {
     await act(async () =>
       engine("$env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex"),
     );
-    expect(textOf(view!.root)).toContain(`${says} https://chatgpt.com/codex/install.ps1.`);
+    expect(textOf(view!.root)).toContain(
+      `${says} https://chatgpt.com/codex/install.ps1. It adds Codex's folder to your PATH, so codex works in a terminal.`,
+    );
     expect(sent("installAgent")).toEqual([]);
     // A Mac's is as it was.
     await act(async () => engine("curl -fsSL https://chatgpt.com/codex/install.sh | sh"));
     expect(textOf(view!.root)).not.toContain(says);
+  });
+
+  it("#2109: on iPhone, an install after which the PATH isn't as Clawtrate left it says so, installed or not", async () => {
+    const checks = engineHelpChecks(
+      answer({ agents: [{ agent: "codex", state: "not-found", signInCommand: null }] }),
+      PHONE,
+    );
+    const path =
+      "Codex's installer or another program changed your PATH. Clawtrate left it as it is.";
+    for (const [end, words] of [
+      [{ result: "installed" }, path],
+      [
+        { result: "failed", reason: "installer-failed" },
+        `${W.didntInstall("Codex")} ${INSTALL_ENDS["installer-failed"]!("Codex", COMPUTER)} ${path}`,
+      ],
+    ] as const) {
+      native.announced.length = 0;
+      send.mockImplementation(async (command) =>
+        command.type === "installAgent" ? { ...end, pathChanged: true } : undefined,
+      );
+      await open(checks);
+      await press("help-program-fix");
+      expect(textOf(view!.root)).toContain(words);
+      expect(native.announced).toEqual([words]);
+      await act(async () => view!.unmount());
+    }
   });
 
   it("#5405: on iPhone, an install another copy already runs is said as being installed, not as one that didn't finish", async () => {

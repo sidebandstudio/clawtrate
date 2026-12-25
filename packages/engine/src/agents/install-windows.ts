@@ -24,7 +24,17 @@
 // ask, in a window nobody sees. `docs/decisions.md` has the reasons.
 //
 // Any refusal, and any answer the holder doesn't expect, ends it with `POLICY_REFUSED`. It writes
-// no policy to a scope that lasts, takes no mark off a file and tries nothing a second way. Once the
+// no policy to a scope that lasts, takes no mark off a file and tries nothing a second way.
+//
+// Codex's script puts its folder on the person's PATH, and writes the whole of it back with every
+// %VARIABLE% filled in. It leaves the PATH alone where the folder is on it. So for Codex the holder
+// puts the folder there first, with nothing else changed (`PATH_ADD`), once PowerShell has let the
+// script through and before its first line. A PATH that can't be read or added to ends the holder
+// with `PATH_REFUSED`, the script not run. What was there is kept in the attempt's folder. After the
+// installer has ended, however it ended, the engine starts one more fixed piece of PowerShell that
+// puts right what has to be (`settlePathLaunch`).
+//
+// Once the
 // installer has run, its failure is `INSTALLER_FAILED`, never 1: PowerShell itself ends with 1 where
 // it runs none of the holder, as when an antivirus refuses its code.
 import { createHash } from "node:crypto";
@@ -35,9 +45,13 @@ import { ATTEMPT, LOCK_BUSY, type InstallerSpec } from "./install.ts";
 import { windowsPlaces } from "./installers.ts";
 
 /** The agents the engine installs on Windows, each from its maker's own Windows script. A person is
- * told its `maker` and its `url` before anything is fetched. */
+ * told its `maker` and its `url` before anything is fetched, and with `onPath` that its folder is put
+ * on their PATH. */
 export const WINDOWS_INSTALLERS: Readonly<
-  Record<"claude" | "codex", Pick<InstallerSpec, "url" | "hosts" | "env"> & { maker: string }>
+  Record<
+    "claude" | "codex",
+    Pick<InstallerSpec, "url" | "hosts" | "env"> & { maker: string; onPath?: true }
+  >
 > = {
   claude: {
     maker: "Anthropic",
@@ -50,6 +64,7 @@ export const WINDOWS_INSTALLERS: Readonly<
     url: "https://chatgpt.com/codex/install.ps1",
     hosts: ["chatgpt.com", "releases.openai.com"],
     env: { CODEX_NON_INTERACTIVE: "1" },
+    onPath: true,
   },
 };
 
@@ -65,6 +80,12 @@ export const NOT_HELD = 78;
 export const INSTALLER_FAILED = 79;
 /** The session has administrator rights: nothing ran. */
 export const AS_ADMINISTRATOR = 80;
+/** The person's PATH can't be read, or Codex's folder can't be put on it: nothing ran. */
+export const PATH_REFUSED = 81;
+/** `settlePathLaunch`: something but the holder changed the person's PATH, and that was left. */
+export const PATH_CHANGED = 82;
+/** The person's PATH as it was before Codex's folder was put on it, in its attempt's folder. */
+export const WINDOWS_PATH_KEPT = "path.txt";
 
 /** A path on a local drive, plain: no `..`, no stream, nothing PowerShell or a list would split. */
 const plainDrivePath = (path: string): boolean =>
@@ -140,6 +161,81 @@ const POLICY_KEYS = [
   "Software\\Policies\\Microsoft\\Windows\\PowerShell",
   "Software\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell",
 ];
+
+/** The longest value Windows lets an environment variable have. */
+const PATH_MAX_CHARS = 32_766;
+
+/**
+ * The person's own PATH in the registry (`HKEY_CURRENT_USER\\Environment`), never the PC's: read as
+ * it is stored, with its %VARIABLES% and its kind, and written the same way. `Kind` is empty where
+ * there is none. Every read is of the registry, and each write comes right after one.
+ */
+const PATH_CODE = [
+  "$bin=$env:LOCALAPPDATA+'\\Programs\\OpenAI\\Codex\\bin'",
+  "$key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true)",
+  "function Read-Path {",
+  "if ($key.GetValueNames() -notcontains 'Path') {return @{Text='';Kind=''}}",
+  "$kind=[string]$key.GetValueKind('Path')",
+  "if ('String','ExpandString' -notcontains $kind) {throw 'not text'}",
+  "@{Text=[string]$key.GetValue('Path','','DoNotExpandEnvironmentNames');Kind=$kind}",
+  "}",
+  "function Write-Path($to) {",
+  "if ($to.Kind -eq '') {$key.DeleteValue('Path')} else {$key.SetValue('Path',$to.Text,$to.Kind)}",
+  // Tells every window that the environment changed, as the script's own write would: .NET does
+  // with any variable set for the person. This one is never there, and nothing is written for it.
+  "try {[Environment]::SetEnvironmentVariable('CLAWTRATE_PATH_CHANGED',$null,'User')} catch {}",
+  "}",
+  "function Test-Text($one,$other) {[string]::Equals($one,$other,'Ordinal')}",
+  "function Test-Same($one,$other) {$one.Kind -eq $other.Kind -and (Test-Text $one.Text $other.Text)}",
+  // As the script reads it: with the variables of this process filled in.
+  "function Get-Filled($of) {if ($of.Kind -eq 'ExpandString') {[Environment]::ExpandEnvironmentVariables($of.Text)} else {$of.Text}}",
+  // The folder in front, and every character after it as it was.
+  "function Add-Bin($to) {@{Text=$bin+$(if ($to.Text -ne '') {';'+$to.Text});Kind=$(if ($to.Kind) {$to.Kind} else {'ExpandString'})}}",
+];
+
+/** Puts Codex's folder on the person's PATH, unless it is there by the script's own measure. */
+const PATH_ADD = [
+  ...PATH_CODE,
+  "if ($bin -match '[%;]') {throw 'a folder no PATH can hold'}",
+  "$kept=[IO.Path]::GetDirectoryName($file)+'\\" + WINDOWS_PATH_KEPT + "'",
+  "for ($try=0; ; $try++) {",
+  "if ($try -eq 5) {throw 'it keeps changing'}",
+  "$was=Read-Path",
+  "$there=@((Get-Filled $was).Split(';') | Where-Object {$_.TrimEnd('\\') -eq $bin}).Count -gt 0",
+  "$ours=if ($there) {$was} else {Add-Bin $was}",
+  `if ($ours.Text.Length -gt ${PATH_MAX_CHARS} -or (Get-Filled $ours).Length -gt ${PATH_MAX_CHARS}) {throw 'too long'}`,
+  "$text=[string][int]!$there+'|'+$was.Kind+'|'+$was.Text",
+  "[IO.File]::WriteAllText($kept,$text,[Text.Encoding]::Unicode)",
+  "if (!(Test-Text ([IO.File]::ReadAllText($kept)) $text)) {throw 'not kept whole'}",
+  // Read again: what another program wrote meanwhile isn't lost.
+  "if (Test-Same (Read-Path) $was) {break}",
+  "}",
+  "if (!$there) {Write-Path $ours}",
+];
+
+/** `settlePathLaunch`'s code: what `PATH_ADD` kept against what is there now. */
+const PATH_SETTLE = [
+  "$ErrorActionPreference='Stop'",
+  "try {",
+  ...PATH_CODE,
+  "$added,$kind,$text=[IO.File]::ReadAllText($env:CLAWTRATE_PATH_KEPT).Split([char[]]'|',3)",
+  "$was=@{Text=$text;Kind=$kind}",
+  "$ours=if ($added -eq '1') {Add-Bin $was} else {$was}",
+  // The folder goes again only where the holder put it and Codex isn't in it.
+  "$out=$added -eq '1' -and ![IO.File]::Exists($bin+'\\codex.exe')",
+  "$want=if ($out) {$was} else {$ours}",
+  "$now=Read-Path",
+  "if ((Test-Same $now $was) -or (Test-Same $now $want)) {exit 0}",
+  // As the holder left it, or with its variables filled in and nothing else: put as it should be.
+  "if (Test-Text (Get-Filled $now) (Get-Filled $ours)) {Write-Path $want; exit 0}",
+  // Something else changed it: that stays. Only the holder's own entry is taken out of it.
+  "if ($out) {",
+  "$left=[Collections.Generic.List[string]]$now.Text.Split(';')",
+  "if ($left.Remove($bin)) {Write-Path @{Text=$left -join ';';Kind=$now.Kind}}",
+  "}",
+  `exit ${PATH_CHANGED}`,
+  "} catch {exit 1}",
+].join("\n");
 
 /** The holder's code: fixed text with single quotes only, the same for every attempt of `agent`. */
 export const holderCode = (agent: keyof typeof WINDOWS_INSTALLERS): string =>
@@ -240,8 +336,13 @@ export const holderCode = (agent: keyof typeof WINDOWS_INSTALLERS): string =>
     "$global:LASTEXITCODE=0",
     // PowerShell asks its policy as it puts this pipeline together; then the first command runs,
     // before a line of the installer. The policy is an environment variable, so what the
-    // installer starts would get it: it goes first.
-    "if ($unset) {& {begin {Remove-Item Env:PSExecutionPolicyPreference}} | & $file} else {& $file}",
+    // installer starts would get it: it goes first. A script that is refused changes no PATH.
+    "& {begin {",
+    "if ($unset) {Remove-Item Env:PSExecutionPolicyPreference}",
+    ...(WINDOWS_INSTALLERS[agent].onPath
+      ? ["try {", ...PATH_ADD, `} catch {exit ${PATH_REFUSED}}`]
+      : []),
+    "}} | & $file",
     `if ($LASTEXITCODE -ne 0) {exit ${INSTALLER_FAILED}}`,
     "exit 0",
     "} catch {",
@@ -317,4 +418,15 @@ export const closeFolderLaunch = (installer: WindowsInstaller, folder: string): 
   args: [folder, "/inheritance:r", "/grant:r", "*S-1-3-4:(OI)(CI)F", "*S-1-5-18:(OI)(CI)RX", "/q"],
   env: { ...installer.env },
   cwd: dirname(folder),
+});
+
+/**
+ * The start that puts the person's PATH right once Codex's installer has ended, from what the holder
+ * kept in `kept`. It ends with 0, or with `PATH_CHANGED` where something else changed the PATH.
+ */
+export const settlePathLaunch = (installer: WindowsInstaller, kept: string): ProgramLaunch => ({
+  command: installer.powershell,
+  args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", PATH_SETTLE],
+  env: { ...installer.env, CLAWTRATE_PATH_KEPT: kept },
+  cwd: dirname(kept),
 });

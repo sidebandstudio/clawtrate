@@ -100,6 +100,10 @@ import {
 import {
   INTERNET_ZONE,
   AS_ADMINISTRATOR,
+  PATH_CHANGED,
+  PATH_REFUSED,
+  settlePathLaunch,
+  WINDOWS_PATH_KEPT,
   NOT_HELD,
   POLICY_REFUSED,
   WINDOWS_INSTALLERS,
@@ -136,6 +140,8 @@ export const INSTALL_LIMIT_MS = 15 * 60_000;
 export const INSTALL_HOLD_MS = 10 * 60_000;
 /** How long a try of an install's lock may take: then it is ended, and says nothing of the lock. */
 export const LOCK_TRY_MS = 10_000;
+/** The longest the PowerShell that puts the person's PATH right may take on Windows. */
+export const PATH_SETTLE_MS = 60_000;
 /** How often a sign-in under way looks again, and for how long at most it is waited on. */
 export const SIGN_IN_LOOK_MS = 5_000;
 /** How long the looks go on once a sign-in's program says it completed, before it has failed. */
@@ -383,7 +389,7 @@ export const awayStarter =
 
 export const spawnAwayProgram: StartAwayProgram = awayStarter();
 
-export type InstallAnswer =
+export type InstallAnswer = (
   | { result: "already" | "installed" }
   | {
       result: "failed";
@@ -392,12 +398,14 @@ export type InstallAnswer =
        * engine) or before this engine was; `unfinished`: one on record that did not finish;
        * `cannot-start`: nothing ran. `startState` says how the two are told apart. On Windows
        * only: `blocked-by-policy`, a security setting of the PC didn't let the installer run;
-       * `as-administrator`, the engine has administrator rights, which an installer isn't given; and
+       * `as-administrator`, the engine has administrator rights, which an installer isn't given;
+       * `path-refused`, Codex's folder can't be put on the person's PATH, so nothing ran; and
        * `too-long`, the engine ended it at its time limit.
        */
       reason:
         | "blocked-by-policy"
         | "as-administrator"
+        | "path-refused"
         | "too-long"
         | "timed-out"
         | "installer-failed"
@@ -407,7 +415,11 @@ export type InstallAnswer =
         | "not-supported"
         | "download-failed"
         | "cannot-start";
-    };
+    }
+) & {
+  /** On Windows: while it ran, something but the engine changed the person's PATH. That was left. */
+  pathChanged?: true;
+};
 
 export type SignInAnswer =
   | { result: "already" }
@@ -1535,7 +1547,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const takeUp = async (): Promise<void> => {
     if (windowsInstall !== undefined)
       for (const agent of kinds)
-        for (const folder of scriptsOf(agent)) quietly(() => removeEnded(folder, WINDOWS_SCRIPT));
+        for (const folder of scriptsOf(agent))
+          quietly(() => removeEnded(folder, [WINDOWS_SCRIPT, WINDOWS_PATH_KEPT]));
     if (!canInstallHere || !installLock.tellsRunning) return;
     for (const agent of kinds) {
       if (INSTALLERS[agent] === undefined) continue;
@@ -1721,19 +1734,41 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   };
 
   /**
+   * On Windows, the person's PATH put right once Codex's installer has ended, where the holder began
+   * to add to it. True when something else changed it meanwhile. One that can't be started or doesn't
+   * end in time leaves it: at worst Codex's folder stays on it, and the next install goes on from it.
+   */
+  const settlePath = async (script: string): Promise<boolean> => {
+    const kept = join(dirname(script), WINDOWS_PATH_KEPT);
+    if (!existsSync(kept)) return false;
+    try {
+      const child = setUp!.start(settlePathLaunch(windowsInstall!, kept));
+      const cancel = clock.after(PATH_SETTLE_MS, () => void child.end());
+      const { code } = await child.exited;
+      cancel();
+      return code === PATH_CHANGED;
+    } catch {
+      return false;
+    }
+  };
+
+  /**
    * The install of `agent` on Windows, in the order a Mac's goes: a look that finds no program;
    * the maker's Windows script fetched and saved, with the internet's mark, to a new folder of its
    * own that only the person can write to; a fresh look; and the start, which lets only
    * the command built here through. The holder takes the lock itself (`install-windows.ts`). Its
-   * time limit and the engine's close end it, and everything the installer started with it.
+   * time limit and the engine's close end it, and everything the installer started with it. However
+   * it ended, the person's PATH is put right before its folder goes (`settlePath`).
    */
   const installWindows = async (
     agent: BotAgent,
     stopped: () => boolean,
     began: () => void,
   ): Promise<InstallAnswer> => {
-    const failed = (reason: Extract<InstallAnswer, { result: "failed" }>["reason"]) =>
-      ({ result: "failed", reason }) as const;
+    const failed = (
+      reason: Extract<InstallAnswer, { result: "failed" }>["reason"],
+      pathChanged = false,
+    ): InstallAnswer => ({ result: "failed", reason, ...(pathChanged && { pathChanged }) });
     if (windowsInstall === undefined || (agent !== "claude" && agent !== "codex"))
       return failed("cannot-start");
     const first = await look(defaultTarget(agent));
@@ -1784,8 +1819,17 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return failed("cannot-start");
     }
     installersRunning.add(agent);
-    windowsInstallers.add(child);
-    void child.exited.then(() => windowsInstallers.delete(child));
+    let settling: Promise<boolean> | undefined;
+    const settle = () => (settling ??= settlePath(script));
+    // The engine's close ends the installer, then waits for the PATH.
+    const held: SetUpChild = {
+      exited: child.exited,
+      end: async () => {
+        await child.end();
+        await settle();
+      },
+    };
+    windowsInstallers.add(held);
     began();
     changed();
     try {
@@ -1797,25 +1841,31 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       cancel();
       if (ended === "closed" || ended === "late") {
         // Ended by its own handle: Windows then closes its job, and its processes end.
-        await child.end();
+        await held.end();
         removeFolder();
         if (ended === "closed") return failed("cannot-start");
         installersRunning.delete(agent);
         await look(defaultTarget(agent));
-        return failed("too-long");
+        return failed("too-long", await settle());
       }
+      const pathChanged = await settle();
+      const failedSo = (reason: Parameters<typeof failed>[0]) => failed(reason, pathChanged);
       installersRunning.delete(agent);
       removeFolder();
       // 1 is PowerShell's own end where it ran none of the holder (`INSTALLER_FAILED`).
       if (!ended.started || ended.code === NOT_HELD || ended.code === 1)
-        return failed("cannot-start");
-      if (ended.code === AS_ADMINISTRATOR) return failed("as-administrator");
-      if (ended.code === LOCK_BUSY) return failed("busy");
-      if (ended.code === POLICY_REFUSED) return failed("blocked-by-policy");
+        return failedSo("cannot-start");
+      if (ended.code === AS_ADMINISTRATOR) return failedSo("as-administrator");
+      if (ended.code === LOCK_BUSY) return failedSo("busy");
+      if (ended.code === POLICY_REFUSED) return failedSo("blocked-by-policy");
+      if (ended.code === PATH_REFUSED) return failedSo("path-refused");
       const after = await look(defaultTarget(agent));
-      if (ended.code !== 0) return failed("installer-failed");
-      return after.state === "not-found" ? failed("still-not-found") : { result: "installed" };
+      if (ended.code !== 0) return failedSo("installer-failed");
+      return after.state === "not-found"
+        ? failedSo("still-not-found")
+        : { result: "installed", ...(pathChanged && { pathChanged }) };
     } finally {
+      windowsInstallers.delete(held);
       installersRunning.delete(agent);
       changed();
     }

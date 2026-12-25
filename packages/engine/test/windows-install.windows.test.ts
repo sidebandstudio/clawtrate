@@ -28,11 +28,15 @@ import { LOCK_BUSY, prepareAttempt, removeAttempt } from "../src/agents/install.
 import {
   closeFolderLaunch,
   AS_ADMINISTRATOR,
+  holderCode,
   installerSum,
   INSTALLER_FAILED,
   INTERNET_ZONE,
   NOT_HELD,
+  PATH_REFUSED,
   POLICY_REFUSED,
+  settlePathLaunch,
+  WINDOWS_PATH_KEPT,
   WINDOWS_SCRIPT,
   windowsInstaller,
   windowsInstallLaunch,
@@ -112,7 +116,8 @@ let made = 0;
 /**
  * PowerShell lines to run before the holder's: from when it reads its policies until it sets one,
  * this one process finds the test's own two hives, empty but for what `lines` puts in them, where
- * the machine's and the person's registry are (`RegOverridePredefKey`). The commands are still
+ * the machine's and the person's registry are (`RegOverridePredefKey`). The person's stays until it
+ * ends, so nothing of it reaches the real one, whose PATH Codex's holder adds to. The commands are still
  * Windows' own, called by their full names, and what the first says is kept. PowerShell remembers a
  * group policy it read as it started; its own switch for tests makes it read again.
  */
@@ -141,7 +146,7 @@ function Get-ExecutionPolicy {
   $all
 }
 function Set-ExecutionPolicy {
-  Use-Hives ([IntPtr]::Zero) ([IntPtr]::Zero)
+  Use-Hives ([IntPtr]::Zero) $person.Handle.DangerousGetHandle()
   Microsoft.PowerShell.Security\\Set-ExecutionPolicy @args
 }
 `;
@@ -154,19 +159,8 @@ function Set-ExecutionPolicy {
   };
 }
 
-/** Every policy each of `given`'s hives holds, once the PowerShell that used them has ended. */
-function kept({ installer, home }: ReturnType<typeof profile>, given: readonly Scopes[]): string[] {
-  const line = `
-${HIVES}
-foreach ($file in ${given.flatMap(({ hives }) => hives.map((each) => `'${each}'`)).join(",")}) {
-  $hive=Open-Hive $file
-  @(foreach ($at in '${GROUP_POLICY}','${OWN_POLICY}') {
-    $key=$hive.OpenSubKey($at)
-    if ($key) {$key.GetValueNames() | Sort-Object | ForEach-Object {"$_=$($key.GetValue($_))"}}
-  }) -join ' '
-}`;
-  const file = join(home, "kept.ps1.txt");
-  writeFileSync(file, line);
+/** What Windows PowerShell prints for the lines in `file`. */
+function run({ installer }: ReturnType<typeof profile>, file: string): string {
   const { stdout, stderr, status } = spawnSync(
     installer.powershell,
     [
@@ -176,7 +170,23 @@ foreach ($file in ${given.flatMap(({ hives }) => hives.map((each) => `'${each}'`
     { env: { ...installer.env }, encoding: "utf8" },
   );
   expect(status, stderr).toBe(0);
-  const rows = stdout.trimEnd().split(/\r?\n/u);
+  return stdout;
+}
+
+/** Every policy each of `given`'s hives holds, once the PowerShell that used them has ended. */
+function kept(place: ReturnType<typeof profile>, given: readonly Scopes[]): string[] {
+  const line = `
+${HIVES}
+foreach ($file in ${given.flatMap(({ hives }) => hives.map((each) => `'${each}'`)).join(",")}) {
+  $hive=Open-Hive $file
+  @(foreach ($at in '${GROUP_POLICY}','${OWN_POLICY}') {
+    $key=$hive.OpenSubKey($at)
+    if ($key) {$key.GetValueNames() | Sort-Object | ForEach-Object {"$_=$($key.GetValue($_))"}}
+  }) -join ' '
+}`;
+  const file = join(place.home, "kept.ps1.txt");
+  writeFileSync(file, line);
+  const rows = run(place, file).trimEnd().split(/\r?\n/u);
   return given.map((_, at) => `${rows[at * 2]}|${rows[at * 2 + 1] ?? ""}`);
 }
 const NOTHING_SET =
@@ -230,6 +240,19 @@ async function holder(
   onTestFinished(() => child.end());
   return { child, path };
 }
+
+/**
+ * What Codex's script does with the person's PATH, in the same .NET calls: read with its variables
+ * filled in, and written back whole as plain text unless its folder is on it. `$case` may ask for
+ * the write although it is.
+ */
+const CODEX_PATH = `
+$folder=$env:LOCALAPPDATA+'\\Programs\\OpenAI\\Codex\\bin'
+$user=[Environment]::GetEnvironmentVariable('Path','User')
+$on=@("$user".Split(';') | Where-Object {$_.TrimEnd('\\') -ieq $folder}).Count -gt 0
+if ($on -and $case.does.rewrites) {[Environment]::SetEnvironmentVariable('Path',$user,'User')}
+if (!$on) {[Environment]::SetEnvironmentVariable('Path',$(if ($user) {"$folder;$user"} else {$folder}),'User')}
+`;
 
 /** A script line that leaves a file named `name` in the profile: proof that the script ran. */
 const leave = (name: string) => `[IO.File]::WriteAllText("$env:USERPROFILE\\${name}", 'ran')`;
@@ -556,7 +579,7 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
         "Start-Sleep -Seconds 600",
       ].join("\n");
       const policy = { extra: { PSExecutionPolicyPreference: "Bypass" } };
-      const first = await holder(place, "codex", script, policy);
+      const first = await holder(place, "claude", script, policy);
       const childFile = join(place.home, "child.txt");
       await until(() => expect(existsSync(childFile)).toBe(true));
       const started = Number(readFileSync(childFile, "utf8"));
@@ -571,7 +594,7 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
       onTestFinished(() => own.end());
       expect(await own.started).toBe(true);
       // While the first holds the install, another of the same agent runs nothing.
-      const second = await holder(place, "codex", leave("second.txt"), policy);
+      const second = await holder(place, "claude", leave("second.txt"), policy);
       expect((await second.child.exited).code).toBe(LOCK_BUSY);
       expect(existsSync(join(place.home, "second.txt"))).toBe(false);
       await first.child.end();
@@ -583,9 +606,229 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
       expect(ownEnd).toBe("running");
       // Once it has ended, the next one holds the install and runs.
       rmSync(childFile);
-      const third = await holder(place, "codex", leave("third.txt"), policy);
+      const third = await holder(place, "claude", leave("third.txt"), policy);
       expect((await third.child.exited).code).toBe(0);
       expect(existsSync(join(place.home, "third.txt"))).toBe(true);
+    },
+    SLOW,
+  );
+
+  it(
+    "#2109: the person's own PATH comes out of Codex's install as it was stored, with Codex's folder in front, and as it was after one that failed; what else changed it meanwhile stays",
+    () => {
+      const place = profile();
+      const bin = join(place.env.LOCALAPPDATA, "Programs", "OpenAI", "Codex", "bin");
+      // An empty entry, a variable nobody has set, other letters, and a character that sorts as none.
+      const own =
+        "%USERPROFILE%\\AppData\\Local\\Microsoft\\WindowsApps;%PNPM_HOME%;;C:\\Tools\\\\;%NOPE%\\x;D:\\Zubehör\\日本;C:\\a|b\u00ad";
+      const filled = own.replace("%USERPROFILE%", place.home);
+      const long = (length: number) =>
+        "C:\\some folder\\bin;%NOPE%\\x;".repeat(1200).slice(0, length);
+      const other = ";E:\\other\\%NEW%";
+      const X = "ExpandString";
+      interface Case {
+        /** The PATH before, its kind empty where there is none. */
+        was: [text: string, kind: string];
+        /** What the stand-in does: puts the program in the folder, writes the PATH back filled in
+         * although the folder is on it, or puts another in its place. */
+        does?: { program?: true; rewrites?: true; replaces?: string };
+        /** What another program adds to the PATH while it runs. */
+        other?: string;
+        /** Without the engine's two steps: the stand-in alone. */
+        alone?: true;
+        ends: [text: string, kind: string];
+        how: string;
+      }
+      const program = { program: true } as const;
+      const cases: Record<string, Case> = {
+        installed: { was: [own, X], does: program, ends: [`${bin};${own}`, X], how: "0" },
+        failed: { was: [own, X], ends: [own, X], how: "0" },
+        long: { was: [long(3000), X], does: program, ends: [`${bin};${long(3000)}`, X], how: "0" },
+        "near Windows' limit": {
+          ...{ was: [long(32_000), X], does: program },
+          ...{ ends: [`${bin};${long(32_000)}`, X], how: "0" },
+        },
+        "too long once added to": {
+          ...{ was: [long(32_760), X], does: program, ends: [long(32_760), X], how: "refused" },
+        },
+        "not text": { was: ["5", "DWord"], does: program, ends: ["5", "DWord"], how: "refused" },
+        "none before": { was: ["", ""], does: program, ends: [bin, X], how: "0" },
+        "none before, failed": { was: ["", ""], ends: ["", ""], how: "0" },
+        "plain text": {
+          ...{ was: ["C:\\a;%B%", "String"], does: program },
+          ...{ ends: [`${bin};C:\\a;%B%`, "String"], how: "0" },
+        },
+        "there before": {
+          ...{ was: [`${own};${bin}\\`, X], does: program, ends: [`${own};${bin}\\`, X], how: "0" },
+        },
+        "there before, failed": { was: [`${bin};${own}`, X], ends: [`${bin};${own}`, X], how: "0" },
+        "there by a variable": {
+          was: ["%LOCALAPPDATA%\\Programs\\OpenAI\\Codex\\bin;%NOPE%", X],
+          does: program,
+          ends: ["%LOCALAPPDATA%\\Programs\\OpenAI\\Codex\\bin;%NOPE%", X],
+          how: "0",
+        },
+        "written back filled in": {
+          was: [own, X],
+          does: { program: true, rewrites: true },
+          ends: [`${bin};${own}`, X],
+          how: "0",
+        },
+        "written back filled in, failed": {
+          ...{ was: [own, X], does: { rewrites: true }, ends: [own, X], how: "0" },
+        },
+        "replaced by the installer": {
+          was: [own, X],
+          does: { program: true, replaces: "C:\\only" },
+          ends: ["C:\\only", "String"],
+          how: "82",
+        },
+        "another program's": {
+          ...{ was: [own, X], does: program, other },
+          ...{ ends: [`${bin};${own}${other}`, X], how: "82" },
+        },
+        "another program's, failed": {
+          ...{ was: [own, X], other, ends: [`${own}${other}`, X], how: "82" },
+        },
+        "another program's, there before, failed": {
+          was: [`${bin};${own}`, X],
+          other,
+          ends: [`${bin};${own}${other}`, X],
+          how: "82",
+        },
+        "another program's, filled in": {
+          was: [own, X],
+          does: { program: true, rewrites: true },
+          other,
+          ends: [`${bin};${filled}${other}`, "String"],
+          how: "82",
+        },
+        // The control: the same stand-in, without the engine's steps, spoils it.
+        "the installer alone": {
+          ...{ was: [own, X], does: program, alone: true },
+          ...{ ends: [`${bin};${filled}`, "String"], how: "ran" },
+        },
+      };
+      const at = (name: string) => join(place.home, name);
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(at("cases.json"), JSON.stringify(Object.values(cases)));
+      // The engine's own code: what the holder does before the script, and what follows it.
+      const code = holderCode("codex");
+      const from = code.indexOf("$bin=$env:LOCALAPPDATA");
+      const add = code.slice(from, code.indexOf(`} catch {exit ${PATH_REFUSED}}`, from));
+      const settle = settlePathLaunch(place.installer, at("path.txt"))
+        .args.at(-1)!
+        .replaceAll(/\bexit (\d+)/gu, "return $1");
+      writeFileSync(
+        at("table.ps1.txt"),
+        `
+$ErrorActionPreference='Stop'
+${HIVES}
+$person=Open-Hive '${at("table.dat")}'
+$code=$hives::RegOverridePredefKey([IntPtr]::new(-2147483647),$person.Handle.DangerousGetHandle())
+if ($code -ne 0) {throw "no stand-in: $code"}
+$store=$person.CreateSubKey('Environment')
+$program='${join(bin, "codex.exe")}'
+$file='${at(WINDOWS_SCRIPT)}'
+$env:CLAWTRATE_PATH_KEPT='${at("path.txt")}'
+function Get-Raw {[string]$store.GetValue('Path','','DoNotExpandEnvironmentNames')}
+function Get-RawKind {if ($store.GetValueNames() -contains 'Path') {[string]$store.GetValueKind('Path')} else {''}}
+$cases=[IO.File]::ReadAllText('${at("cases.json")}') | ConvertFrom-Json
+$all=foreach ($case in $cases) {
+  $store.DeleteValue('Path',$false)
+  if ($case.was[1]) {$store.SetValue('Path',$case.was[0],$case.was[1])}
+  if ([IO.File]::Exists($program)) {[IO.File]::Delete($program)}
+  $how='ran'
+  if (!$case.alone) {try {& {
+${add}
+  }} catch {$how='refused'}}
+  if ($how -eq 'ran') {
+    if ($case.other) {$store.SetValue('Path',(Get-Raw)+$case.other,(Get-RawKind))}
+${CODEX_PATH}
+    if ($case.does.replaces) {[Environment]::SetEnvironmentVariable('Path',$case.does.replaces,'User')}
+    if ($case.does.program) {[IO.File]::WriteAllText($program,'')}
+    if (!$case.alone) {$how=[string](& {
+${settle}
+    })}
+  }
+  $how+'|'+(Get-RawKind)+'|'+(Get-Raw)
+}
+[IO.File]::WriteAllLines('${at("ends.txt")}',[string[]]$all)
+`,
+      );
+      run(place, at("table.ps1.txt"));
+      const ends = readFileSync(at("ends.txt"), "utf8").split(/\r?\n/u);
+      expect(Object.fromEntries(Object.keys(cases).map((name, n) => [name, ends[n]]))).toEqual(
+        Object.fromEntries(
+          Object.entries(cases).map(([name, { ends, how }]) => [
+            name,
+            `${how}|${ends[1]}|${ends[0]}`,
+          ]),
+        ),
+      );
+    },
+    SLOW,
+  );
+
+  it(
+    "#2109: Codex's folder is on the person's PATH before the installer's first line, never for one that a policy refuses, and goes again when the engine ends the installer half-way",
+    async () => {
+      const place = profile();
+      const bin = join(place.env.LOCALAPPDATA, "Programs", "OpenAI", "Codex", "bin");
+      const own = "%USERPROFILE%\\bin;%NOPE%\\x";
+      const has =
+        `$own=$person.CreateSubKey('Environment'); $own.SetValue('Path','${own}','ExpandString'); ` +
+        "$own.SetValue('STAND_IN','yes')";
+      const open = scopes(place, has);
+      const refusing = scopes(place, has, set("$person", OWN_POLICY, "'RemoteSigned'"));
+      const script = [
+        "$ErrorActionPreference='Stop'",
+        // Nothing here may write to the real one.
+        "if ([Environment]::GetEnvironmentVariable('STAND_IN','User') -ne 'yes') {throw 'no stand-in'}",
+        "$case=$null",
+        CODEX_PATH,
+        leave("stalled.txt"),
+        "Start-Sleep -Seconds 600",
+      ].join("\n");
+      const first = await holder(place, "codex", script, { before: open.before, beside: 1 });
+      const second = await holder(place, "codex", leave("never.txt"), {
+        ...{ before: refusing.before, beside: 2 },
+      });
+      expect((await second.child.exited).code).toBe(POLICY_REFUSED);
+      expect(existsSync(join(place.home, "never.txt"))).toBe(false);
+      expect(existsSync(join(dirname(second.path), WINDOWS_PATH_KEPT))).toBe(false);
+      await until(() => expect(existsSync(join(place.home, "stalled.txt"))).toBe(true));
+      await first.child.end();
+      /** Each hive's PATH and its kind, with `code` run on the first before they are read. */
+      const code = settlePathLaunch(
+        place.installer,
+        join(dirname(first.path), WINDOWS_PATH_KEPT),
+      ).args.at(-1)!;
+      const file = join(place.home, "after.ps1.txt");
+      writeFileSync(
+        file,
+        `
+${HIVES}
+$env:CLAWTRATE_PATH_KEPT='${join(dirname(first.path), WINDOWS_PATH_KEPT)}'
+$person=Open-Hive '${open.hives[1]}'
+$other=Open-Hive '${refusing.hives[1]}'
+if ($hives::RegOverridePredefKey([IntPtr]::new(-2147483647),$person.Handle.DangerousGetHandle()) -ne 0) {throw 'no stand-in'}
+function Show($hive) {
+  $key=$hive.OpenSubKey('Environment')
+  [string]$key.GetValueKind('Path')+' '+$key.GetValue('Path','','DoNotExpandEnvironmentNames')
+}
+$lines=@((Show $other),(Show $person))
+$lines+=[string](& {
+${code.replaceAll(/\bexit (\d+)/gu, "return $1")}
+})
+$lines+=Show $person
+[IO.File]::WriteAllLines('${join(place.home, "after.txt")}',[string[]]$lines)
+`,
+      );
+      run(place, file);
+      expect(readFileSync(join(place.home, "after.txt"), "utf8").trimEnd().split(/\r?\n/u)).toEqual(
+        [`ExpandString ${own}`, `ExpandString ${bin};${own}`, "0", `ExpandString ${own}`],
+      );
     },
     SLOW,
   );

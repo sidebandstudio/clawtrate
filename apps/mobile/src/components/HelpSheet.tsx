@@ -58,10 +58,9 @@ import {
   OUTCOME_WORDS,
 } from "../../../../packages/ui/src/help-prompt.ts";
 import {
-  AGENT_FACTS,
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
-  scriptAddress,
+  installerNote,
 } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
@@ -250,13 +249,15 @@ export function HelpSheet({
     if (fix === "install") {
       setDoing({ key, step: "busy", words: W.installing(name) });
       void send({ type: "installAgent", agent }).then((end) => {
+        const path = end.pathChanged ? W.pathChanged(name) : undefined;
         if (end.result !== "failed") {
-          setDoing(null);
+          if (path === undefined) setDoing(null);
+          else said(key, path);
           return checkAgain();
         }
         const title = end.reason === "busy" ? W.beingInstalled(name) : W.didntInstall(name);
         const why = INSTALL_ENDS[end.reason]?.(name, machineName(state.connection));
-        said(key, why ? `${title} ${why}` : title);
+        said(key, [title, why, path].filter(Boolean).join(" "));
       }, refused);
       return;
     }
@@ -460,9 +461,7 @@ export function HelpSheet({
                   offered === "install"
                     ? state.engineAgents?.find((each) => each.agent === agent)
                     : undefined;
-                const address = installs?.canInstall
-                  ? scriptAddress(installs.installCommand)
-                  : undefined;
+                const before = installs && installerNote("Install", installs);
                 const spoken = [check.line, check.instead, check.reason, from].filter(Boolean);
                 return (
                   // The engine checks each of its programs under one id.
@@ -496,15 +495,7 @@ export function HelpSheet({
                         spacing={8}
                         modifiers={[padding({ leading: MARK_WIDTH + MARK_GAP })]}
                       >
-                        {installs === undefined || address === undefined
-                          ? null
-                          : note(
-                              W.runsInstaller(
-                                "Install",
-                                AGENT_FACTS[installs.agent].maker,
-                                address,
-                              ),
-                            )}
+                        {before === undefined ? null : note(before)}
                         {held?.step === "device" || held?.step === "paste"
                           ? null
                           : bordered(

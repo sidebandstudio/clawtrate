@@ -57,6 +57,8 @@ import {
   holderCode,
   installerSum,
   INTERNET_ZONE,
+  settlePathLaunch,
+  WINDOWS_PATH_KEPT,
   WINDOWS_SCRIPT,
   windowsInstallCheck,
   windowsInstaller,
@@ -77,6 +79,7 @@ import {
   MODELS_EMPTY_KEEP_MS,
   MODELS_KEEP_MS,
   INSTALL_HOLD_MS,
+  PATH_SETTLE_MS,
   LOCK_TRY_MS,
   INSTALL_LIMIT_MS,
   LOOK_AGAIN_MS,
@@ -3364,10 +3367,11 @@ describe("an install on Windows", () => {
         "Set-ExecutionPolicy Bypass -Scope Process -Force",
       ]);
       expect(code.match(/Bypass/gu)).toHaveLength(1);
-      expect(code.match(/& \$file/gu)).toHaveLength(2);
+      expect(code.match(/& \$file/gu)).toHaveLength(1);
       for (const never of [
         ...["RemoteSigned", "Unrestricted", "AllSigned", "Unblock", "Zone.Identifier", "RunAs"],
-        ...["SetValue", "CreateSubKey", "New-ItemProperty", "Set-ItemProperty", "reg add", '"'],
+        ...["CreateSubKey", "New-ItemProperty", "Set-ItemProperty", "reg add", '"'],
+        ...(agent === "claude" ? ["SetValue", "DeleteValue", "'Path'"] : []),
       ])
         expect(code).not.toContain(never);
       // Each refusal whole, in its order: any other answer of Windows' is a refusal too.
@@ -3388,7 +3392,8 @@ describe("an install on Windows", () => {
         "{'EnableScripts','ExecutionPolicy' -contains $_}).Count -gt 0) {$unset=$false}",
         "if ($unset) {Set-ExecutionPolicy Bypass -Scope Process -Force}\n} catch {exit 77}",
         // Gone before a line of the installer, so nothing it starts is given it.
-        "if ($unset) {& {begin {Remove-Item Env:PSExecutionPolicyPreference}} | & $file} else {& $file}",
+        "& {begin {\nif ($unset) {Remove-Item Env:PSExecutionPolicyPreference}\n",
+        "}} | & $file",
       ].map((step) => code.indexOf(step));
       expect(order).toEqual([...order].toSorted((a, b) => a - b));
       expect(order).not.toContain(-1);
@@ -3397,6 +3402,107 @@ describe("an install on Windows", () => {
       expect(code.trimEnd().endsWith("exit 79\n}")).toBe(true);
       expect(code).not.toMatch(/exit 1\b/u);
     }
+  });
+
+  it("#2109: only Codex's installer is preceded by a change to the PATH: the person's own, read as it is stored, its folder put in front of it, and only once the script may run", () => {
+    const code = holderCode("codex");
+    const right = settlePathLaunch(
+      windowsInstaller(WINDOWS_ENV, "C:\\elsewhere", () => true)!,
+      "C:\\x\\path.txt",
+    );
+    for (const each of [code, right.args.at(-1)!]) {
+      expect(each).toContain("$bin=$env:LOCALAPPDATA+'\\Programs\\OpenAI\\Codex\\bin'");
+      expect(each).toContain(
+        "[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true)",
+      );
+      expect(each).toContain("$key.GetValue('Path','','DoNotExpandEnvironmentNames')");
+      // One place writes it, as the kind it had, and none writes the PC's.
+      expect(each.match(/SetValue\(/gu)).toHaveLength(1);
+      expect(each).toContain("$key.SetValue('Path',$to.Text,$to.Kind)");
+      for (const never of ["LocalMachine.", "'Machine'", "SetEnvironmentVariable('Path'", '"'])
+        expect(each).not.toContain(never);
+    }
+    const order = [
+      "Set-ExecutionPolicy Bypass -Scope Process",
+      "& {begin {",
+      "[IO.File]::WriteAllText($kept,$text,[Text.Encoding]::Unicode)",
+      // Read again with nothing in between: what another program wrote isn't lost.
+      "if (Test-Same (Read-Path) $was) {break}\n}\nif (!$there) {Write-Path $ours}\n} catch {exit 81}\n}} | & $file",
+    ].map((step) => code.indexOf(step));
+    expect(order).toEqual([...order].toSorted((a, b) => a - b));
+    expect(order).not.toContain(-1);
+    expect(right.args.at(-1)).toContain("$now=Read-Path\nif (");
+  });
+
+  it("#2109: however Codex's installer ended, the engine puts the person's PATH right before the attempt's folder goes, and says when something else changed it", async () => {
+    /** An install of Codex whose holder kept the PATH it found, as `PATH_ADD` does. */
+    const begun = async () => {
+      const e = windowsInstallWork();
+      const installing = e.call("agent.install", { agent: "codex" });
+      await until(() => expect(e.stand.children).toHaveLength(1));
+      const folder = dirname(e.stand.launches[0]!.env.CLAWTRATE_INSTALLER!);
+      writeFileSync(join(folder, WINDOWS_PATH_KEPT), "1|ExpandString|%A%");
+      /** The PowerShell that puts it right, once it has started. */
+      const settling = async () => {
+        await until(() => expect(e.stand.children).toHaveLength(2));
+        expect(e.stand.launches[1]).toStrictEqual(
+          settlePathLaunch(
+            windowsInstaller(WINDOWS_ENV, "C:\\elsewhere", () => true)!,
+            join(folder, WINDOWS_PATH_KEPT),
+          ),
+        );
+        expect(existsSync(join(folder, WINDOWS_PATH_KEPT))).toBe(true);
+        return e.stand.children[1]!;
+      };
+      return { ...e, installing, settling };
+    };
+    for (const [code, answer] of [
+      [0, { result: "installed" }],
+      [79, { result: "failed", reason: "installer-failed" }],
+      [81, { result: "failed", reason: "path-refused" }],
+      [77, { result: "failed", reason: "blocked-by-policy" }],
+    ] as const)
+      for (const [settled, more] of [
+        [0, {}],
+        [82, { pathChanged: true }],
+      ] as const) {
+        const e = await begun();
+        if (code === 0) e.install("codex");
+        e.stand.children[0]!.exit(code);
+        (await e.settling()).exit(settled);
+        expect(await e.installing).toEqual({ value: { ...answer, ...more } });
+        expect(e.attempts()).toEqual([]);
+      }
+    // At the time limit the engine ends the installer first.
+    const late = await begun();
+    late.clock.advance(INSTALL_LIMIT_MS);
+    const after = await late.settling();
+    expect(late.stand.children[0]!.ends).toBe(1);
+    after.exit(82);
+    expect(await late.installing).toEqual({
+      value: { result: "failed", reason: "too-long", pathChanged: true },
+    });
+    // As the engine closes, too: the close waits for it.
+    const closing = await begun();
+    let closed = false;
+    const close = closing.work.close().then(() => (closed = true));
+    const last = await closing.settling();
+    expect(closing.stand.children[0]!.ends).toBeGreaterThan(0);
+    await settle();
+    expect(closed).toBe(false);
+    last.exit(0);
+    await close;
+    expect(closing.attempts()).toEqual([]);
+    // One that never ends is ended.
+    const slow = await begun();
+    slow.stand.children[0]!.exit(79);
+    const stuck = await slow.settling();
+    await settle();
+    slow.clock.advance(PATH_SETTLE_MS);
+    expect(await slow.installing).toEqual({
+      value: { result: "failed", reason: "installer-failed" },
+    });
+    expect(stuck.ends).toBe(1);
   });
 
   it("#2109: an engine started under a PowerShell policy has one set: it says so and fetches nothing", async () => {
@@ -3420,6 +3526,7 @@ describe("an install on Windows", () => {
     };
     left("attempt-claude-AbC123", WINDOWS_SCRIPT);
     left("attempt-codex-AbC123");
+    left("attempt-codex-DeF456", WINDOWS_SCRIPT, WINDOWS_PATH_KEPT);
     left("attempt-codex-XyZ789", WINDOWS_SCRIPT, "notes.txt");
     left("other", WINDOWS_SCRIPT);
     const { attempts } = windowsInstallWork({ cwd });
@@ -3499,6 +3606,7 @@ describe("an install on Windows", () => {
       [75, "busy"],
       [78, "cannot-start"],
       [80, "as-administrator"],
+      [81, "path-refused"],
       [79, "installer-failed"],
       // PowerShell's own, where it ran none of the holder.
       [1, "cannot-start"],

@@ -96,7 +96,9 @@ export const installAgent = defineTool({
     if (programs.isInstalling(agent)) return refuse(failed.busy(program));
 
     /** The line that says how it ended; the text of it. */
-    const say = (ended: { signIn: string | undefined } | { failed: string }): string => {
+    const say = (
+      ended: ({ signIn: string | undefined } | { failed: string }) & { pathChanged?: true },
+    ): string => {
       const { receipt, events } = context.commit("agent.install.said", {
         ...{ botId, taskId, agent },
         ...ended,
@@ -137,15 +139,22 @@ export const installAgent = defineTool({
       // One that ends with the engine, or whose task is gone by then, has nowhere to say it.
       void installing
         .then((ended) => {
-          if (ended.result === "installed") say({ signIn: signIn() });
-          else if (ended.result === "failed") say({ failed: why(ended.reason) });
+          const { pathChanged } = ended;
+          const more = pathChanged && { pathChanged };
+          if (ended.result === "installed") say({ signIn: signIn(), ...more });
+          else if (ended.result === "failed") say({ failed: why(ended.reason), ...more });
         })
         .catch(() => undefined);
       return refuse(INSTALL_TOOL_WORDS.leftGoing(program));
     }
     if (answer.result === "already") return already();
-    if (answer.result === "failed") return refuse(failed[why(answer.reason)](program));
-    const said = say({ signIn: signIn() });
+    const { pathChanged } = answer;
+    if (answer.result === "failed")
+      return refuse(
+        failed[why(answer.reason)](program) +
+          (pathChanged ? INSTALL_WORDS.pathChanged(program) : ""),
+      );
+    const said = say({ signIn: signIn(), ...(pathChanged && { pathChanged }) });
     context.checks?.repaired(context, (bot) => bot.agent === agent);
     return `${said} The task shows a line saying so.${signInNext(context, programs, agent)}`;
   },
