@@ -729,8 +729,8 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
               [
                 `a person's repair of the kind${when}`,
                 {
-                  ...{ was: ["%USERPROFILE%\\go\\bin", "String"], ...does, repairs: true },
-                  ...{ ends: [`${front}%USERPROFILE%\\go\\bin`, X], how: "82" },
+                  ...{ was: ["C:\\Tools;%NOPE%", "String"], ...does, repairs: true },
+                  ...{ ends: [`${front}C:\\Tools;%NOPE%`, X], how: "82" },
                 },
               ],
             ];
