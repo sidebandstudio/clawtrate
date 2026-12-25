@@ -1176,6 +1176,7 @@ export function Home({
     </>
   );
   const { dot, label: status } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
+  const settingsDot = dotColor(c, dot === "disconnected" ? "off" : dot);
   const heading = machine && (
     <View
       style={{
@@ -1257,6 +1258,7 @@ export function Home({
                     {
                       label: sample ? "Settings" : settingsButtonLabel(state),
                       ...(!sample && settingsValue !== undefined && { value: settingsValue }),
+                      ...(!sample && { badge: settingsDot }),
                     },
                   ),
                   ...(!work && sort
@@ -1293,9 +1295,7 @@ export function Home({
                       // The system's badge in place of the round button's dot.
                       badge: {
                         value: " ",
-                        style: {
-                          backgroundColor: dotColor(c, dot === "disconnected" ? "off" : dot),
-                        },
+                        style: { backgroundColor: settingsDot },
                       },
                     }),
                   },

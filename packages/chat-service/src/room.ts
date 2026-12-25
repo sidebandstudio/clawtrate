@@ -56,6 +56,8 @@ export interface Parts {
   engine(id: string): EnginePort;
   installation(id: string): InstallationPort;
   listener: ListenerPort;
+  /** For a test that can't wait as long as `CHAT_PRESS_MS`. */
+  pressMs?: number | undefined;
   /** What everybody together has used of the host's day. */
   day: { full(): Promise<boolean> };
 }
@@ -90,6 +92,9 @@ export interface LinkRequest {
 /** Whether something runs once the engine took it. */
 export const begins = (delivery: ChatDelivery): boolean =>
   "text" in delivery || (delivery.kind === "press" && delivery.press === "new-chat");
+/** A press on Post or Don't post, which settles the answer on a card. */
+export const settles = (delivery: ChatDelivery) =>
+  delivery.kind === "press" && (delivery.press === "post" || delivery.press === "dont");
 /** Something an engine is at work on: ids, and where its sign stands. Never a word of it. */
 export interface Run {
   linkId: string;
@@ -110,8 +115,17 @@ export interface EnginePort {
   unrevoked(service: ChatServiceName, workspaceId: string): Promise<void>;
   /** It has, or the sign-in is someone else's now, after `end` said that it hadn't yet. */
   revoked(service: ChatServiceName, workspaceId: string): Promise<void>;
-  /** The first place of a request. `later`: the person has mentioned the app in another one since. */
-  placeSeen(request: string, place: ChatServicePlace, at: number, later: boolean): Promise<void>;
+  /**
+   * The first place of a request. `later`: the person has mentioned the app in another one since.
+   * `name` is passed on and kept nowhere here.
+   */
+  placeSeen(
+    request: string,
+    place: ChatServicePlace,
+    at: number,
+    later: boolean,
+    name: string,
+  ): Promise<void>;
   /** Slack doesn't let the app read this link's channel any more. */
   readOver(linkId: string): Promise<void>;
   openLink(request: string, cookie: string | null): Promise<LinkRequest | null>;

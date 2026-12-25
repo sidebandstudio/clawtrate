@@ -1,7 +1,7 @@
 name: engine-proofs
 
 # The engine against the real programs, on GitHub's hosted runners, which are discarded after each
-# job: `serve` and `pair`, the install of each agent's program (macOS), the start and stop of its
+# job: `serve` and `pair`, the install of each agent's program, the start and stop of its
 # own sign-in, and the service (`packages/engine/proofs/clean-runner.ts`). Then, on macOS, that the
 # Claude Code it installed asks before commands and the web for a bot that has them on Ask first
 # (`packages/agents/test/claude/hooks-real.test.ts`): with no account, a stand-in for the API and a

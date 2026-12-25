@@ -293,7 +293,7 @@ describe("F-790: the engine's update, drawn", () => {
       expect(shown).not.toContain("clawtrate-engine");
       expect(closed).toContain("Other ways</summary>");
       expect(closed!.replace(/<[^>]*>/g, "")).toContain(
-        "Run this in Terminal on Devbox.clawtrate-engine updateCopy",
+        "Run this in Terminal on Devbox.~/.local/bin/clawtrate-engine updateCopy",
       );
     }
     expect(draw(at({ phase: "failed", reason: "no-feed", asked: true }))).not.toContain("<details");
@@ -418,10 +418,32 @@ describe("the engine is asked before Update engine is offered", () => {
       [new EngineRefusal("not allowed"), "This device isn't allowed to update the engine."],
     ] as const)
       expect(await card(() => Promise.reject(refusal))).toEqual({
-        text: `${title}${why}Other waysRun this in Terminal on Devbox.clawtrate-engine updateCopy`,
+        text: `${title}${why}Other waysRun this in Terminal on Devbox.~/.local/bin/clawtrate-engine updateCopy`,
         buttons: ["Copy"],
         calls: ["engine.update.check"],
       });
+  });
+});
+
+describe("#5474: the command under Other ways", () => {
+  it("names the program with its folder, and by its name alone only on this Mac's background engine without its launcher", () => {
+    const draw = (backgroundEngine?: ClawtrateState["connection"]["backgroundEngine"]) => {
+      const state = at({ phase: "failed", reason: "not-supported", asked: true });
+      const connection = { ...state.connection, ...(backgroundEngine && { backgroundEngine }) };
+      const bridge = { getState: () => ({ ...state, connection }), subscribe: () => () => {} };
+      return renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: bridge as unknown as ClawtrateBridge,
+          children: createElement(EngineUpdate, { engine: behind }),
+        }),
+      ).replace(/<[^>]*>/g, "");
+    };
+    const whole = ".~/.local/bin/clawtrate-engine updateCopy";
+    expect(draw()).toContain(whole);
+    expect(draw({ state: "open", app: "on", launcher: true })).toContain(whole);
+    expect(draw({ state: "open", app: "on" })).toContain(".clawtrate-engine updateCopy");
+    // The bots are on another computer's engine: this Mac's says nothing of it.
+    expect(draw({ state: "open", app: "beside" })).toContain(whole);
   });
 });
 

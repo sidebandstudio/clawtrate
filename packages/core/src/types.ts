@@ -350,6 +350,12 @@ export type MachineWait = {
 export type KeyFound = "other" | "none";
 
 /**
+ * On a computer reached on the local network that didn't answer: macOS seems to hold this app back
+ * from that network. It does until the person allows it, and says so to nobody but them.
+ */
+export type HeldBack = { heldBack?: true };
+
+/**
  * Why the host stopped trying another machine: it didn't answer (`unreachable`), or, over SSH, the
  * host isn't a known one yet (`runOnce`: the line to run once), its key can't be checked, or it
  * refused the sign-in; or its engine didn't show the key this app knows it by (`key`), so nothing was
@@ -357,7 +363,7 @@ export type KeyFound = "other" | "none";
  */
 export type WaitGaveUp =
   | { why: "key"; found: KeyFound }
-  | { why: "unreachable" }
+  | ({ why: "unreachable" } & HeldBack)
   | { why: "host-unknown"; runOnce: string }
   | { why: "key-not-kept" }
   | { why: "sign-in-failed" };
@@ -2313,6 +2319,8 @@ export type ClawtrateState = {
   botHomes?: BotHome[];
   /** Another device was marked as the owner's own: said once, then dismissed. */
   deviceMarked?: MarkedNotice;
+  /** A press paired anew with that computer's engine, as its key was another: said once. */
+  newEngine?: { id: string; name: string };
   /** Another device joined as this person: said until they close it or the device is gone. */
   deviceJoined?: JoinedNotice;
   computerUseUndo?: ComputerUseUndo;

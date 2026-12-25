@@ -8,6 +8,7 @@ import { taskInSync, type SyncPhase } from "./live-flags.ts";
 import {
   lineText,
   OTHER_WORDS,
+  LocalNetworkButton,
   unreachedWords,
   waitLine,
   type WaitStage,
@@ -74,8 +75,11 @@ export function useSyncPhase(state: ClawtrateState, taskKey: string | null): Syn
   return phase;
 }
 
+/** The strip's explanation while what is on screen loads again after a reconnect. */
+export const CATCHING_UP = "catching up";
+
 export type Strip = {
-  /** `busy`: OpenClaw updating or restarting as it should, grey with its pulse. */
+  /** `busy`: what goes on by itself and needs nothing from the person, grey with its pulse. */
   tone: "warn" | "danger" | "ok" | "off" | "busy";
   /** The state. It keeps its place beside the action and shortens only after the explanation. */
   text: string;
@@ -99,6 +103,8 @@ export type Strip = {
   countdown: boolean;
   /** The wait for the engine: its bot at work beside the line, in place of the dot. */
   scene?: true;
+  /** Beside its action, a button opens System Settings (`LocalNetworkButton`). */
+  settings?: true;
   /** The whole line shows, on as many rows as it needs, and the band grows with it. */
   whole?: true;
 };
@@ -139,6 +145,9 @@ export function stripFor(
       more: unreached.code ? OTHER_WORDS.runOnce(unreached.code) : lineText(unreached.line),
       action: "tryAgain",
       countdown: false,
+      // What to check on the local network is more than one row.
+      ...(otherComputer?.lan && { whole: true as const }),
+      ...(unreached.settings && { settings: true as const }),
     };
   // This Mac's background bots, the app on them: their engine stopped.
   if (backgroundStopped(connection))
@@ -202,7 +211,7 @@ export function stripFor(
         };
       }
       return {
-        tone: "warn",
+        tone: "busy",
         text: "Reconnecting",
         more: "showing saved messages",
         action: "retry",
@@ -269,7 +278,7 @@ export function stripFor(
       };
     }
     // Back, but bots, tasks or the open task have not loaded again yet.
-    return { tone: "warn", text: "Connected", more: "catching up", action: null, countdown: false };
+    return { tone: "busy", text: "Connected", more: CATCHING_UP, action: null, countdown: false };
   }
   if (phase === "synced") {
     return { tone: "ok", text: "Synced", more: null, action: null, countdown: false };
@@ -361,6 +370,7 @@ export function StatusStrip({
         data-testid="status-strip"
         {...(scene ? { "data-scene": "" } : {})}
         {...(strip.whole ? { "data-whole": "" } : {})}
+        {...(strip.settings ? { "data-settings": "" } : {})}
         title={strip.more ? `${text} · ${strip.more}` : text}
       >
         {scene ? (
@@ -379,7 +389,12 @@ export function StatusStrip({
           ) : (
             <strong {...(scene ? { className: "wait-line" } : {})}>{text}</strong>
           )}
-          {strip.more && <span>· {strip.more}</span>}
+          {strip.more && (
+            <span>
+              <span className="strip-between">· </span>
+              {strip.more}
+            </span>
+          )}
         </span>
         {/* On a phone the button is its chevron alone, so the strip stays one line and its
             state stays whole; its name is the same everywhere. */}
@@ -396,6 +411,7 @@ export function StatusStrip({
             <ChevronIcon className="strip-short" />
           </button>
         )}
+        {strip.settings && <LocalNetworkButton />}
         {strip.action && (
           <button
             type="button"

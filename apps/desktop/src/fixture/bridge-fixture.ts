@@ -1582,6 +1582,11 @@ export function createFixtureBridge(
         // Answered as a delayed answer, so a test can hold a close while the page moves on.
         return new Promise<void>((resolve) => deferred(resolve, 0));
       }
+      case "dismissNewEngine": {
+        const { newEngine: _said, ...rest } = state;
+        set(rest);
+        return;
+      }
       case "dismissDeviceJoined": {
         const { deviceJoined: _closed, ...rest } = state;
         set(rest);

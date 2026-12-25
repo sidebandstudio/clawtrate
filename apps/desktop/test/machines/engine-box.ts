@@ -298,10 +298,10 @@ export async function engineBox(
     | "markTerminal"
     | "markAdministrator"
     | "markProgram"
-  > = {},
+  > & { home?: string; port?: number } = {},
 ) {
   // Short, for the control socket's path when there is one.
-  const home = join(tempDir("box-"), options.control ? "h" : "home");
+  const home = options.home ?? join(tempDir("box-"), options.control ? "h" : "home");
   const started = (port?: number) =>
     startEngine({
       home,
@@ -419,6 +419,8 @@ export type Say = {
   port?: number;
   /** The engine's key, as `pair` says it with a code; an engine from before says none. */
   key?: string;
+  /** The owner of the engine that makes the codes `pair` says, in place of the box's own. */
+  owner?: EngineClient;
   /** The port each forward leads to, in place of its engine's. */
   leadsTo?: number;
   /** Holds each forward until it settles, as a machine still starting holds the first connection. */
@@ -540,7 +542,7 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
         case "pair": {
           const made = (await (say.pair === "door"
             ? doorCode(box.home)
-            : box.owner.call("device.code.create", { host: null }))) as {
+            : (say.owner ?? box.owner).call("device.code.create", { host: null }))) as {
             code: string;
             expiresAt: number;
           };

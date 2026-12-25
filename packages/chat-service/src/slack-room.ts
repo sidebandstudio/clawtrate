@@ -497,7 +497,7 @@ export class SlackRoom extends InstallationRoom {
     }
     if (action.type !== "block_actions" || !Array.isArray(action.actions)) return;
     const pressed = record(action.actions[0]);
-    const [linkId, card] = typeof pressed?.value === "string" ? pressed.value.split(" ") : [];
+    const [linkId, card, of] = typeof pressed?.value === "string" ? pressed.value.split(" ") : [];
     const press = pressOf(pressed?.action_id);
     if (!press || !cardId(linkId) || !cardId(card)) return;
     const link = this.host.kept
@@ -532,7 +532,7 @@ export class SlackRoom extends InstallationRoom {
       this.#deliver(link, spot, sharedOutside(action, action.channel), {
         eventId: pressId,
         sentAt: now,
-        threadId: thread ?? "",
+        threadId: thread ?? stableId(of) ?? "",
         kind: "press",
         card,
         press,
@@ -860,7 +860,13 @@ export class SlackRoom extends InstallationRoom {
               user: link.senderId,
               text: toSlackText(what.text),
               attachments: [
-                { blocks: [onlyYou(note), buttons(link.linkId, what.card, ["post", "dont"])] },
+                // A card that stands beside its thread, and not in it, still says which that is.
+                {
+                  blocks: [
+                    onlyYou(note),
+                    buttons(link.linkId, what.card, ["post", "dont"], thread),
+                  ],
+                },
               ],
               ...(seen && inThread),
               ...look,
@@ -1155,12 +1161,12 @@ const onlyYou = (note: string) => ({
   type: "context",
   elements: [{ type: "plain_text", text: `${LINES.onlyYou()}${note && ` ${note}`}` }],
 });
-const buttons = (linkId: string, card: string, presses: ChatPress[]) => ({
+const buttons = (linkId: string, card: string, presses: ChatPress[], thread?: string | null) => ({
   type: "actions",
   elements: presses.map((press) => ({
     type: "button",
     action_id: press,
-    value: `${linkId} ${card}`,
+    value: [linkId, card, thread].filter(Boolean).join(" "),
     text: { type: "plain_text", text: LINES[press]() },
     ...(press !== "dont" && { style: "primary" }),
   })),

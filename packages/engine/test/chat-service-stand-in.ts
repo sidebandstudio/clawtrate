@@ -6,6 +6,7 @@
 import {
   CHAT_FILE_MAX_BYTES,
   CHAT_FRAME_MAX_BYTES,
+  CHAT_PRESS_MS,
   CHAT_PROTOCOL,
   CHAT_CARD_MAX,
   CHAT_PART_MAX,
@@ -74,6 +75,8 @@ export const DISCORD_DIRECT: ChatServicePlace = {
   senderId: "100000000000000001",
   audience: "private",
 };
+/** The app's own id at Discord, as a sign-in there gives it. */
+export const DISCORD_APP = "400000000000000004";
 export const DISCORD_CHANNEL: ChatServicePlace = {
   ...DISCORD_DIRECT,
   workspaceId: "200000000000000002",
@@ -166,7 +169,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
     /** Every connection tried, and the engine ids that signed in, in order. */
     tried: 0,
     signedIn: [] as string[],
-    /** The app's id at Slack, as a sign-in there gives it; undefined from a service that doesn't. */
+    /** The same at Slack; undefined from a service that doesn't say it. */
     appId: "A0CLAWTRATE" as string | undefined,
     /** What the place a person uses the app in is called there. */
     placeName: "",
@@ -272,6 +275,9 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
         kind: "message",
         text: "Is the light on?",
         files: [],
+        ...((press === "post" || press === "dont") && {
+          until: Date.now() + s.ahead + CHAT_PRESS_MS,
+        }),
         ...over,
       });
       return eventId;
@@ -411,7 +417,10 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
                 ...(s.appId !== undefined && { appId: s.appId }),
                 places: [{ place: DIRECT, name: "" }],
               }
-            : { workspace: "", person: "Ana", places: [{ place: DISCORD_DIRECT, name: "" }] },
+            : {
+                ...{ workspace: "", person: "Ana", appId: DISCORD_APP },
+                places: [{ place: DISCORD_DIRECT, name: "" }],
+              },
         );
       }
       case "link": {
@@ -531,6 +540,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
           JSON.stringify({
             t: "ready",
             engineId,
+            at: Date.now() + s.ahead,
             links,
             ended,
             stopped: [],
@@ -557,7 +567,11 @@ export type ChatStandIn = Awaited<ReturnType<typeof chatService>>;
 export type Said = string | readonly ScriptStep[];
 
 /** The real time and timers, and any step ahead of them a test takes. */
-export function steppedClock(): ServerClock & { advance(ms: number): void } {
+export function steppedClock(): ServerClock & {
+  advance(ms: number): void;
+  /** The times something is set for. */
+  due(): number[];
+} {
   let ahead = 0;
   const timers = new Set<{ at: number; fire: () => void }>();
   const now = () => Date.now() + ahead;
@@ -578,6 +592,7 @@ export function steppedClock(): ServerClock & { advance(ms: number): void } {
         timers.delete(timer);
       };
     },
+    due: () => [...timers].map(({ at }) => at),
     advance(ms) {
       ahead += ms;
       for (const timer of [...timers].sort((a, b) => a.at - b.at))

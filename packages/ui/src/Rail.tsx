@@ -152,6 +152,7 @@ import {
 } from "./selection.ts";
 import type { SettingsSection } from "./Settings.tsx";
 import { backgroundFoot, backgroundUpdating } from "./background-engine.ts";
+import { connectionDot } from "./connection-dot.ts";
 import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
 import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
@@ -183,6 +184,7 @@ import {
   OTHER_WORDS,
   useHeldChatLink,
   useWait,
+  type WaitStage,
 } from "./OtherComputer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { chatLinkTarget, LINK_WORDS, type ChatDelivery } from "./chat-links.ts";
@@ -242,22 +244,20 @@ export function presenceWords(
 }
 
 /**
- * The footer dot: the gateway's presence, never a single task's trouble. OpenClaw updating or
- * restarting as it should is `busy`: grey, with the pulse.
+ * The footer dot: the gateway's presence, never a single task's trouble. Whatever goes on by itself,
+ * as it should, is `busy`: grey, with the pulse.
  */
 function presenceDot(
   connection: ConnectionState,
+  stage: WaitStage,
   catchingUp: boolean,
   updating: UpdatingHere | null,
 ): string {
-  if (updating && ordinaryUpdate(updating)) return "busy";
-  // Another computer's engine being reached again needs nothing from the person: grey, as its card.
-  if (
-    connection.otherComputer?.current &&
-    (connection.status === "reconnecting" || connection.status === "connecting")
-  )
-    return "busy";
-  return connection.status === "connected" && catchingUp ? "connecting" : connection.status;
+  // One that takes longer than it should stays amber.
+  if (updating) return ordinaryUpdate(updating) ? "busy" : connection.status;
+  return connection.status === "connected" && catchingUp
+    ? "busy"
+    : connectionDot(connection, stage);
 }
 
 function RunTime({ start }: { start: number }) {
@@ -1387,7 +1387,10 @@ export const Rail = memo(function Rail({
     : null;
   // The name given on this device, or else the address (titlebar.md, section 4).
   const gateway = engineAt?.computer ?? connection.gatewayName ?? address;
-  const dot = away ? "error" : saved ? "busy" : presenceDot(connection, catchingUp, updating);
+  const dot =
+    saved && connection.status === "connected"
+      ? "busy"
+      : presenceDot(connection, wait.stage, catchingUp, updating);
   const onScreenKey = routinesOpen ? null : (selection.task?.key ?? null);
   const manual = roster.prefs.sort === "manual";
   const sortLabel = SORT_ORDERS.find((order) => order.id === roster.prefs.sort)!.label;

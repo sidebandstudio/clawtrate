@@ -366,6 +366,9 @@ export function keepWork(options: {
           name: typeof id === "string" ? options.name(id) : undefined,
         }));
         if (bots.some((bot) => bot.name === undefined)) return { refused: NOT_OURS };
+        // Those that left here already come first: whatever the others can, they finish.
+        const left = new Set(own.unconfirmed().map((bot) => bot.id));
+        bots.sort((a, b) => Number(left.has(b.id)) - Number(left.has(a.id)));
         const moving: ShellMove = {
           id: randomUUID(),
           bots: bots as ShellMove["bots"],

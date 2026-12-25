@@ -1,8 +1,8 @@
-// Slack and Discord in Settings › Connections (#4187): a row on the list for each workspace or
-// server while the engine keeps a link there, also one that ended or is still being removed, and
-// Add an app for a service with none; a page for each, with its links, Change bot and Unlink, and,
-// while one answers, what a linked bot can do there; and linking, one step at a time, as the engine
-// says it stands. Nothing shows unless the engine offers the service.
+// Slack and Discord in Settings › Connections (#4187): a row on the list for each Slack workspace,
+// and one for Discord, while the engine keeps a link there, also one that ended or is still being
+// removed, and Add an app for a service with none; a page for each, with its links, Change bot and
+// Unlink, and, while one answers, what a linked bot can do there; and linking, one step at a time,
+// as the engine says it stands. Nothing shows unless the engine offers the service.
 
 import type {
   Bot,
@@ -50,13 +50,14 @@ import {
   Means,
   MoreSheet,
   MoveConfirm,
-  OpenInSlack,
+  OpenPlace,
   ownLinkAt,
   PickBot,
   TurnOnConfirm,
 } from "./ServiceDialogs.tsx";
 import { ServiceMark } from "./service-marks.tsx";
 import {
+  apart,
   askUseMeans,
   endedNote,
   filesWords,
@@ -70,7 +71,7 @@ import {
   SERVICE_NAMES,
   SERVICE_WORDS,
   troubleLine,
-  workspaceTitle,
+  whereWords,
 } from "./service-words.ts";
 import { ACCESS_WORDS, changeFailed } from "./words.ts";
 import "./services.css";
@@ -81,7 +82,7 @@ import "./services.css";
  */
 export type AskedService = { service: ChatServiceName | null; back?: boolean };
 
-/** A service's page: one workspace or server, or the service alone while nothing is linked there. */
+/** A service's page: a Slack workspace's, or the service's own: Discord's, or before anything is linked. */
 type ServicePage = { service: ChatServiceName; workspaceId: string | null };
 /** What is open over a page. */
 type Over =
@@ -105,20 +106,22 @@ export type ServiceApp = {
   note: string | null;
   open: () => void;
 };
-/** A workspace or server on the list: the bots that answer there, and its page. */
+/** A Slack workspace, or Discord, on the list: where that is, the bots that answer there, its page. */
 export type ServicePlace = {
   key: string;
   service: ChatServiceName;
-  workspace: string;
+  where: string;
   bots: readonly Bot[];
+  /** Where one of those bots answers. */
+  whereBot: (botId: string) => string;
   open: () => void;
 };
 
 /** A service's name for a row. Two workspaces are two rows, so it says which it is too. */
-export const PlaceName = ({ service, workspace }: Pick<ServicePlace, "service" | "workspace">) => (
+export const PlaceName = ({ service, where }: Pick<ServicePlace, "service" | "where">) => (
   <>
     <span aria-hidden="true">{SERVICE_NAMES[service]}</span>
-    <span className="visually-hidden">{`${SERVICE_NAMES[service]}, ${workspace}`}</span>
+    <span className="visually-hidden">{`${SERVICE_NAMES[service]}, ${where}`}</span>
   </>
 );
 
@@ -128,20 +131,21 @@ const switchAt = (which: "use" | "read", linkId: string) => {
   return `button${at}, ${at} button`;
 };
 
-/** Where the links are, by service and workspace, in the order the engine lists them. */
+/**
+ * Where the links are, in the order the engine lists them: by workspace in Slack. Discord gives no
+ * server's name to tell two apart by, so all of it is one.
+ */
 export function serviceGroups(state: ServiceLinksState | undefined) {
   const groups = new Map<
     string,
-    { service: ChatServiceName; workspaceId: string; links: ServiceLink[] }
+    { service: ChatServiceName; workspaceId: string | null; links: ServiceLink[] }
   >();
   for (const link of state?.links ?? []) {
     if (!state?.offered.includes(link.service)) continue;
-    const key = `${link.service}:${link.workspaceId}`;
-    const group = groups.get(key) ?? {
-      service: link.service,
-      workspaceId: link.workspaceId,
-      links: [],
-    };
+    const { service } = link;
+    const workspaceId = service === "slack" ? link.workspaceId : null;
+    const key = rowKey({ service, workspaceId });
+    const group = groups.get(key) ?? { service, workspaceId, links: [] };
     group.links.push(link);
     groups.set(key, group);
   }
@@ -536,17 +540,16 @@ export function useServiceLinks({
   const places = groups.map((group): ServicePlace => ({
     key: rowKey(group),
     service: group.service,
-    workspace: workspaceTitle(group.links[0]!),
+    where: whereWords(group.links),
     // Only the bots that still answer there.
-    bots: bots.filter((bot) =>
-      group.links.some((each) => each.botId === bot.id && each.trouble === null),
-    ),
+    bots: bots.filter((bot) => answeredBy(group.links, bot.id).length > 0),
+    whereBot: (botId) => whereWords(answeredBy(group.links, botId)),
     open: () => go({ service: group.service, workspaceId: group.workspaceId }),
   }));
   const rows = (
     <>
       {groups.map((group, at) => {
-        const { bots: answering, key, open, workspace } = places[at]!;
+        const { bots: answering, key, open, where } = places[at]!;
         const needs = groupNeeds(links, group.links);
         const stands = standing(group.service);
         return (
@@ -554,10 +557,10 @@ export function useServiceLinks({
             key={key}
             id={key}
             mark={<ServiceMark service={group.service} size={20} />}
-            name={<PlaceName service={group.service} workspace={workspace} />}
+            name={<PlaceName service={group.service} where={where} />}
             line={
               <>
-                {workspace}
+                {where}
                 {needs && (
                   <>
                     {" · "}
@@ -698,15 +701,16 @@ export function useServiceLinks({
       },
     };
 
-  const workspace = workspaceTitle(group.links[0]!);
+  const { workspace } = group.links[0]!;
+  const unreachable = outOfReach(links, group.links);
   const live = group.links.filter((each) => each.trouble === null);
+  const yours = live.filter((each) => each.by === null);
+  // What someone can do there goes by their own links, and by anyone's only where they have none.
+  const said = yours.length > 0 ? yours : live;
   // Said only where the service guarantees it, for every link that answers.
   const onlyDirect =
-    live.length > 0 && live.every((each) => each.direct && each.audience === "private");
-  const files = filesWords(
-    service,
-    live.filter((each) => each.by === null),
-  );
+    said.length > 0 && said.every((each) => each.direct && each.audience === "private");
+  const files = filesWords(service, yours);
   const chat = live.find(ownChat);
   const linkMore = chat && (
     <button
@@ -825,11 +829,12 @@ export function useServiceLinks({
     // Over already: it is only listed still, so taking it off asks nothing.
     const past = trouble === "moved" || trouble === "ended" || trouble === "unrevoked";
     const away = past ? SERVICE_WORDS.takeOff : SERVICE_WORDS.unlink;
+    const title = `${placeTitle(link)}${apart(link, group.links)}`;
     const row = (
       <SettingsRow
         icon={face ? <Avatar bot={face} className="cx-link-face" /> : undefined}
-        title={placeTitle(link)}
-        info={<OpenInSlack at={link} />}
+        title={title}
+        info={<OpenPlace at={link} name={title} />}
         line={
           <>
             {line}
@@ -846,7 +851,7 @@ export function useServiceLinks({
                 className="button"
                 data-size="sm"
                 data-move={link.id}
-                aria-label={`${SERVICE_WORDS.changeBot}, ${placeTitle(link)}`}
+                aria-label={`${SERVICE_WORDS.changeBot}, ${title}`}
                 disabled={busy}
                 onClick={() => setOver({ pick: link.id })}
               >
@@ -859,7 +864,7 @@ export function useServiceLinks({
                 className="button"
                 data-size="sm"
                 data-repair={link.id}
-                aria-label={`${SERVICE_WORDS.repair[repair](service)}, ${placeTitle(link)}`}
+                aria-label={`${SERVICE_WORDS.repair[repair](service)}, ${title}`}
                 disabled={busy || waiting || linkable.length === 0}
                 onClick={() => start(service)}
               >
@@ -871,7 +876,7 @@ export function useServiceLinks({
               className="button"
               data-size="sm"
               data-unlink={link.id}
-              aria-label={`${away}, ${placeTitle(link)}`}
+              aria-label={`${away}, ${title}`}
               disabled={busy}
               onClick={() => (past ? end(link, true) : setOver({ unlink: link.id }))}
             >
@@ -990,7 +995,10 @@ export function useServiceLinks({
       () => bridge.invoke({ type: "unlinkService", linkId, reviewed, stamp }),
       past
         ? SERVICE_WORDS.takenOff
-        : SERVICE_WORDS.unlinkDone(botName(link.botId), placeWords(link, true)),
+        : SERVICE_WORDS.unlinkDone(
+            botName(link.botId),
+            `${placeWords(link, true)}${apart(link, group.links)}`,
+          ),
     ).then((done) => {
       answered();
       // The button pressed went with its row.
@@ -1030,49 +1038,51 @@ export function useServiceLinks({
       ),
       body: (
         <SettingsPage>
-          <SettingsGroup>
-            <SettingsCard testId="service-workspace">
-              <SettingsRow
-                icon={<ServiceMark service={service} size={18} />}
-                tile
-                title={workspace}
-                // With no name the title says what it is.
-                line={
-                  group.links[0]!.workspace === null ? undefined : SERVICE_WORDS.workspace[service]
-                }
-              />
-              {outOfReach(links, group.links) && (
-                <SettingsRow
-                  icon={<WarnIcon />}
-                  title={SERVICE_WORDS.unreachable(service)}
-                  line={SERVICE_WORDS.unreachableLine}
-                  testId="service-unreachable"
-                >
-                  <button
-                    type="button"
-                    className="button"
-                    data-size="sm"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(() => bridge.invoke({ type: "retryServiceLinks", stamp }), null)
-                    }
+          {(service === "slack" || unreachable || stands) && (
+            <SettingsGroup>
+              <SettingsCard testId="service-workspace">
+                {service === "slack" && (
+                  <SettingsRow
+                    icon={<ServiceMark service={service} size={18} />}
+                    tile
+                    title={workspace ?? SERVICE_WORDS.unnamedWorkspace}
+                    // With no name the title says what it is.
+                    line={workspace === null ? undefined : SERVICE_WORDS.workspace}
+                  />
+                )}
+                {unreachable && (
+                  <SettingsRow
+                    icon={<WarnIcon />}
+                    title={SERVICE_WORDS.unreachable(service)}
+                    line={SERVICE_WORDS.unreachableLine}
+                    testId="service-unreachable"
                   >
-                    {SERVICE_WORDS.tryAgain}
-                  </button>
-                </SettingsRow>
-              )}
-              {stands && (
-                <SettingsRow
-                  icon={<LinkIcon />}
-                  title={SERVICE_WORDS.linkingName}
-                  line={stands}
-                  testId="service-linking"
-                >
-                  {waiting ? cancelButton : null}
-                </SettingsRow>
-              )}
-            </SettingsCard>
-          </SettingsGroup>
+                    <button
+                      type="button"
+                      className="button"
+                      data-size="sm"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(() => bridge.invoke({ type: "retryServiceLinks", stamp }), null)
+                      }
+                    >
+                      {SERVICE_WORDS.tryAgain}
+                    </button>
+                  </SettingsRow>
+                )}
+                {stands && (
+                  <SettingsRow
+                    icon={<LinkIcon />}
+                    title={SERVICE_WORDS.linkingName}
+                    line={stands}
+                    testId="service-linking"
+                  >
+                    {waiting ? cancelButton : null}
+                  </SettingsRow>
+                )}
+              </SettingsCard>
+            </SettingsGroup>
+          )}
           <SettingsGroup heading={SERVICE_WORDS.links} action={linkMore}>
             <SettingsCard testId="service-links">{group.links.map(linkRow)}</SettingsCard>
             {answerLine}
@@ -1094,7 +1104,7 @@ export function useServiceLinks({
                     line={SERVICE_WORDS.faceLine}
                   />
                 )}
-                {live.some((each) => !each.direct) && (
+                {said.some((each) => !each.direct) && (
                   <SettingsRow
                     icon={<EyeIcon />}
                     title={SERVICE_WORDS.channelName[service]}
@@ -1125,6 +1135,7 @@ export function useServiceLinks({
           {picking && (
             <PickBot
               link={picking}
+              where={`${placeWords(picking)}${apart(picking, group.links)}`}
               bots={bots}
               state={links}
               onPick={(to) =>
@@ -1137,7 +1148,7 @@ export function useServiceLinks({
             <MoveConfirm
               link={moving}
               title={SERVICE_WORDS.moveTitle(
-                placeWords(moving),
+                `${placeWords(moving)}${apart(moving, group.links)}`,
                 botName(moving.botId),
                 botName(over.to),
               )}
@@ -1195,11 +1206,11 @@ export function useServiceLinks({
             <Confirm
               title={SERVICE_WORDS.unlinkTitle(
                 botName(unlinking.botId),
-                placeWords(unlinking, true),
+                `${placeWords(unlinking, true)}${apart(unlinking, group.links)}`,
               )}
               text={
                 <>
-                  {SERVICE_WORDS.unlinkLine} <OpenInSlack at={unlinking} />
+                  {SERVICE_WORDS.unlinkLine} <OpenPlace at={unlinking} />
                 </>
               }
               action={SERVICE_WORDS.unlink}
@@ -1233,6 +1244,10 @@ function landOnTitle(first?: string) {
 function rowKey(page: { service: ChatServiceName; workspaceId: string | null }) {
   return page.workspaceId === null ? page.service : `${page.service}:${page.workspaceId}`;
 }
+
+/** The links in which a bot still answers. */
+const answeredBy = (links: readonly ServiceLink[], botId: string) =>
+  links.filter((each) => each.botId === botId && each.trouble === null);
 
 /** Whether links that could answer can't be reached. Once all have ended, the engine leaves too. */
 const outOfReach = ({ reachable }: ServiceLinksState, links: readonly ServiceLink[]) =>

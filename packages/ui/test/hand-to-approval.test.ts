@@ -16,12 +16,15 @@ import {
   act,
   bridgeFor,
   create,
+  setOpen,
+  setUpOpenWatch,
   setUpRailWorld,
   waitUntil,
   type Renderer,
 } from "./rail-harness.ts";
 
 setUpRailWorld();
+setUpOpenWatch();
 
 type Drawn = string | null | Drawn[] | { children: Drawn };
 type ScriptStep = Parameters<typeof engine>[0][number][number];
@@ -49,12 +52,17 @@ async function cardOf(bridge: ClawtrateBridge, key: string) {
     });
   };
   let tree!: Renderer & { toJSON(): Drawn };
+  // The card's element on the page.
+  const card = { querySelector: () => null };
   await act(() => {
     tree = create(
       createElement(BridgeProvider, {
         bridge,
         children: createElement(OpenTaskContext.Provider, { value: () => {} }, createElement(Here)),
       }),
+      {
+        createNodeMock: (element: { type: unknown }) => (element.type === "details" ? card : null),
+      },
     ) as typeof tree;
   });
   const words = (node: Drawn): string => {
@@ -69,10 +77,7 @@ async function cardOf(bridge: ClawtrateBridge, key: string) {
   return {
     state: () => details().props["data-state"],
     isOpen: () => details().props.open,
-    open: () =>
-      act(() => {
-        (details().props.onToggle as (event: unknown) => void)({ currentTarget: { open: true } });
-      }),
+    open: () => act(() => setOpen(card, true)),
     text: () => words(tree.toJSON()).replace(/\s+/g, " "),
     asked: () =>
       tree.root.findAll((node) => node.type === "section").map((node) => node.props["aria-label"]),

@@ -64,8 +64,8 @@ export function mainWindowTitle(pid: number): string {
  * its application id, which the packaged app sets to its bundle id, compared
  * without regard to case.
  * Returns null only if the search finished and no taskbar has a button with
- * that id, and undefined if the read failed, took longer than 5 seconds or
- * printed neither answer: a synchronous read blocks the event loop, so one
+ * that id, and undefined if the read failed, took longer than `OVERLAY_READ_MS`
+ * or printed neither answer: a synchronous read blocks the event loop, so one
  * that hangs would outlast any poll around it. Each read is appended to
  * `reads`, for the failure's report.
  */
@@ -110,6 +110,13 @@ export type OverlayRead = { at: string; ms: number } & (
   | { error: string }
 );
 
+/**
+ * The longest one read may take. Each starts PowerShell and loads UI Automation anew: up to 5 s on
+ * an idle runner, 14 s measured on a busy one. One cut short begins again from nothing, so a limit
+ * near that lets none of them finish.
+ */
+const OVERLAY_READ_MS = 20_000;
+
 const FOUND = "found:";
 const ABSENT = "absent";
 
@@ -134,7 +141,7 @@ foreach ($bar in $ae::RootElement.FindAll([Windows.Automation.TreeScope]::Childr
 }
 if ($null -ne $found) { $found } else { '${ABSENT}' }`,
     { CLAWTRATE_CHECK_APP_ID: appId },
-    5_000,
+    OVERLAY_READ_MS,
   ).trim();
 }
 

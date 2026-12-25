@@ -27,7 +27,8 @@ import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
-import { notYetOf } from "./background-engine.ts";
+import { backgroundFoot, notYetOf } from "./background-engine.ts";
+import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { useUsagePage } from "./settings/UsagePage.tsx";
 import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
 import type { AskedService } from "./connections/ServiceLinks.tsx";
@@ -41,6 +42,7 @@ import { NotificationsPage } from "./settings/NotificationsPage.tsx";
 import { VoicePage } from "./settings/VoicePage.tsx";
 import { useLanguages } from "./speech-languages.ts";
 import { useSpokenReplies } from "./call-offered.ts";
+import { connectionDot } from "./connection-dot.ts";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { useLastVerified, useMachineChange } from "./machine-change.ts";
@@ -373,7 +375,6 @@ export function Settings({
     flushSync(() => setPageState(null));
     (find(`[data-page="${was}"]`) ?? find("#b-section-title"))?.focus();
   };
-  const state = gatewayState(connection);
   /** Settings › Updates' OpenClaw section, brought into view with focus on its heading. */
   const toOpenClaw = () => {
     const heading = find(`#${OPENCLAW_UPDATES_HEADING}`);
@@ -512,15 +513,7 @@ export function Settings({
     return () => globalThis.removeEventListener?.("keydown", onKey);
   }, []);
 
-  const dot =
-    state === "Connected"
-      ? "connected"
-      : state === "Connecting" || state === "Pairing pending"
-        ? "connecting"
-        : state === "Offline"
-          ? "error"
-          : "disconnected";
-
+  const dot = connectionDot(connection, useWait(connection).stage);
   const toNav = (
     <button
       type="button"
@@ -639,7 +632,12 @@ export function Settings({
     hereState: (
       <span className="settings-state" data-testid="gateway-state">
         <span className="status-dot" data-status={dot} aria-hidden="true" />
-        {connection.status === "connected" ? "Running" : gatewayWords(connection)}
+        {connection.status === "connected"
+          ? "Running"
+          : (backgroundFoot(connection) ??
+            (dot === "error" && connection.status !== "error"
+              ? OTHER_WORDS.notResponding
+              : gatewayWords(connection)))}
       </span>
     ),
     toNav,
