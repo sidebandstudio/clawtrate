@@ -120,7 +120,7 @@ const BRIEF = `(tasks.started_by_bot = tasks.bot_id AND messages.role = 'person'
 
 const SEARCHED = `messages.id, messages.task_id, messages.role, messages.created_at,
     messages.check_in_id, messages.from_bot, messages.via, messages.source, messages.line_json,
-    tasks.bot_id, tasks.title,
+    tasks.bot_id, tasks.title, tasks.archived_at,
     ${BRIEF} AS brief,
     CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")} END AS hit`;
 const SEARCHED_PAGE = `WHERE messages.role <> 'system' AND (? IS NULL OR tasks.bot_id = ?)
@@ -661,6 +661,9 @@ const fold = (text: string): string => {
   return folded;
 };
 
+/** `fold` without accents, for a name, as an app matches the names of the chats it lists. */
+const foldName = (name: string): string => fold(name.normalize("NFD").replace(/\p{M}/gu, ""));
+
 /**
  * `EXCERPT_CHARS` characters of `text` around the first match of `folded` (already folded), cut
  * between whole characters; a match longer than that from its start.
@@ -691,6 +694,7 @@ const folding = new WeakSet<DatabaseSync>();
 function withFold(db: DatabaseSync): DatabaseSync {
   if (!folding.has(db)) {
     db.function("fold", { deterministic: true }, (text) => fold(String(text)));
+    db.function("fold_name", { deterministic: true }, (name) => foldName(String(name)));
     folding.add(db);
   }
   return db;
@@ -721,17 +725,23 @@ function itemForWire(item: WorkItem): { item: WorkItem; cut: boolean } {
 
 /** Each read kind, by name. Each is in the scope table. */
 export const TASK_READERS: Record<string, Reader> = {
+  /** One bot's archived tasks, the last archived first, or with `text` those named so of any bot. */
   "tasks.archived"(db, payload) {
     const botId = optionalText(payload, "botId");
+    const text = optionalText(payload, "text");
     const pages = paging(payload);
-    if (typeof botId !== "string" || pages === undefined) return { refused: "Bad read." };
-    const rows = db
+    if (botId === undefined || text === undefined || (botId ?? text) === null || !pages) {
+      return { refused: "Bad read." };
+    }
+    const named = text === null ? null : foldName(text);
+    const rows = withFold(db)
       .prepare(
-        `SELECT * FROM tasks WHERE bot_id = ? AND archived_at IS NOT NULL
+        `SELECT * FROM tasks WHERE archived_at IS NOT NULL
+           AND (? IS NULL OR bot_id = ?) AND (? IS NULL OR instr(fold_name(title), ?) > 0)
            AND (? IS NULL OR archived_at < ? OR (archived_at = ? AND id < ?))
          ORDER BY archived_at DESC, id DESC LIMIT ?`,
       )
-      .all(botId, ...afterValues(pages.after), pages.limit + 1);
+      .all(botId, botId, named, named, ...afterValues(pages.after), pages.limit + 1);
     const tasks = rows.slice(0, pages.limit).map(toTask);
     const last = tasks.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
@@ -775,6 +785,7 @@ export const TASK_READERS: Record<string, Reader> = {
       taskId: String(row.task_id),
       botId: String(row.bot_id),
       title: String(row.title),
+      ...(row.archived_at === null ? {} : { archived: true as const }),
       messageId: String(row.id),
       // Its bot's own words: a brief, or a message the bot sent from another task of its own. An app
       // from before names that bot as it names its reply.

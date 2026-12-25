@@ -321,18 +321,28 @@ export const movedLineFor = <T extends { line?: unknown }>(said: T, seesComputer
     ? { ...said, line: { ...said.line, from: ANOTHER_COMPUTER } }
     : said;
 
-/** The messages a search found as the viewer is told them: who sent each person's. */
-export function hitsFor<T extends { messageId: string }>(
+/** A Member, or a device that is nobody's, changes no chat but their own. */
+const changesNot = (viewer: Viewer, person: string | null): boolean =>
+  (viewer.standing === "member" || isNobodys(viewer)) && !isTheirs(viewer, person);
+
+/**
+ * The messages a search found as the viewer is told them: who sent each person's, and with a team,
+ * in an archived chat, whether they can't restore it. `from`: who started each chat.
+ */
+export function hitsFor<T extends { messageId: string; taskId: string; archived?: true }>(
   state: StateView,
   hits: readonly T[],
   viewer: Viewer,
-): (T & Pick<Message, "from">)[] {
+  from: () => ReadonlyMap<string, string>,
+): (T & Pick<Message, "from" | "cantChange">)[] {
   const ids = hits.map(({ messageId }) => messageId);
   // Each stands alone here.
   const whose = whoseMessages(state, ids, viewer, writerLabel);
   return hits.map((hit) => {
-    const from = whose.get(hit.messageId)?.from;
-    return { ...hit, ...(from && { from }) };
+    const sender = whose.get(hit.messageId)?.from;
+    const shut =
+      hit.archived && state.team() && changesNot(viewer, stillHere(state, from().get(hit.taskId)));
+    return { ...hit, ...(sender && { from: sender }), ...(shut && { cantChange: true as const }) };
   });
 }
 
@@ -352,11 +362,12 @@ export function chatFor<T extends Task>(
   const own = isTheirs(viewer, person);
   const nobodys = isNobodys(viewer);
   const member = viewer.standing === "member";
+  const shut = changesNot(viewer, person);
   const whose = own || nobodys ? undefined : shownAs(state, person, viewer);
   return {
     ...marked(task),
     ...(!own && { cantWrite: true as const, ...(whose && { whose }) }),
-    ...((member || nobodys) && !own && { cantChange: true as const }),
+    ...(shut && { cantChange: true as const }),
     ...((member || nobodys) && { cantDelete: true as const }),
   };
 }

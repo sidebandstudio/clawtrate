@@ -61,6 +61,7 @@ import { computerUseShown } from "../settings/ComputerUsePage.tsx";
 import { NOTIFICATIONS_DEVICE_LABELS } from "../notify.ts";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
+import { couldnt, TASK_FAILED, TASK_MENU_WORDS } from "../task-menu.ts";
 import { runsBots } from "../whose.ts";
 import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
 import {
@@ -163,6 +164,8 @@ type Opening = {
    * asked for again: until then the transcript in view is the one that failed.
    */
   reread?: boolean;
+  /** Its settled chat is being reopened, or couldn't be: nothing of its history is asked yet. */
+  reopening?: true;
 };
 
 type Row = {
@@ -633,6 +636,7 @@ export function SearchPalette({
             query: q,
             botId: null,
             readsOn: true,
+            settled: true,
             after,
             ...stamped,
           }),
@@ -671,6 +675,7 @@ export function SearchPalette({
           query: q,
           botId: null,
           readsOn: true,
+          settled: true,
           ...stamped,
         }),
         where,
@@ -962,7 +967,7 @@ export function SearchPalette({
           set(botId, { state: "pending" });
           try {
             const reply = await withDeadline(
-              bridge.invoke({ type: "searchMessages", query: q, botId, ...stamped }),
+              bridge.invoke({ type: "searchMessages", query: q, botId, settled: true, ...stamped }),
               where,
             );
             if (gen === generation.current) set(botId, { state: "done", reply });
@@ -996,7 +1001,7 @@ export function SearchPalette({
       if (stamped === null) return;
       set({ state: "pending" });
       withDeadline(
-        bridge.invoke({ type: "searchMessages", query: q, botId, ...stamped }),
+        bridge.invoke({ type: "searchMessages", query: q, botId, settled: true, ...stamped }),
         where,
       ).then(
         (reply) => gen === generation.current && set({ state: "done", reply }),
@@ -1019,7 +1024,7 @@ export function SearchPalette({
   const finishOpening = useCallback(
     (open: Opening, pressed: boolean) => {
       // A restart in the same commit leaves this effect the previous render's opening.
-      if (open.gen !== generation.current || open.reread) return;
+      if (open.gen !== generation.current || open.reread || open.reopening) return;
       const outcome = openingOutcome(
         latest.current.state,
         botName,
@@ -1147,6 +1152,39 @@ export function SearchPalette({
       } else finishOpening(open, true);
     },
     [bridge, botName, goneLine, finishOpening, load],
+  );
+  /** Reopens the settled chat of a result, as its row in Settled does, then goes on to `then`. */
+  const reopen = useCallback(
+    (rowKey: string, chat: { botId: string; key: string }, title: string, then: () => void) => {
+      const gen = generation.current;
+      const stamped = stampFor(gen);
+      if (stamped === null) return;
+      const open: Opening = {
+        rowKey,
+        key: chat.key,
+        hit: { botId: chat.botId, messageId: "", timestamp: null, said: "" },
+        sessionId: null,
+        wasListed: true,
+        status: "loading",
+        line: null,
+        gen,
+        reopening: true,
+      };
+      setOpening(open);
+      asked.current = open;
+      bridge.invoke({ type: "restoreTask", key: chat.key, ...stamped }).then(
+        () => {
+          if (gen === generation.current && asked.current === open) then();
+        },
+        (error: unknown) =>
+          setOpening((now) =>
+            now === open
+              ? { ...open, status: "failed", line: couldnt(TASK_FAILED.restore(title), error) }
+              : now,
+          ),
+      );
+    },
+    [bridge, stampFor],
   );
   useEffect(
     () => () => {
@@ -1285,12 +1323,44 @@ export function SearchPalette({
           open: () => onOpen({ kind: "task", botId: task.botId, key: task.key }),
         };
       });
+    // The engine answers these after the tasks above are drawn: they stand below, so none moves.
+    const settledRows: Row[] = (
+      (messages.status === "done" ? messages.reply.settled : undefined) ?? []
+    )
+      .filter((task) => !task.cantChange && !taskByKey.has(task.key))
+      .map((task) => {
+        const { key, botId, title } = task;
+        const rowKey = `task:${key}`;
+        return {
+          key: rowKey,
+          kind: "task",
+          name: taskRowName(
+            SEARCH_WORDS.settledTitle(title),
+            botName(botId),
+            rowTime(task.updatedAt),
+          ),
+          lead: avatar(botId),
+          first: <Marked text={title} query={query} />,
+          second: (
+            <>
+              {`${botName(botId)} · ${SEARCH_WORDS.settled}`}
+              <ResultAge at={task.updatedAt} />
+            </>
+          ),
+          hint: TASK_MENU_WORDS.restore,
+          ...nameRank(title, query),
+          open: () => reopen(rowKey, task, title, () => onOpen({ kind: "task", botId, key })),
+        };
+      });
     out.push({
       id: "tasks",
       name: "Tasks",
-      count: taskRows.length,
+      count: taskRows.length + settledRows.length,
       lines: discoveryFailed ? [SEARCH_WORDS.tasksStale] : [],
-      sections: [{ line: null, rows: rankRows(taskRows) }],
+      sections: [
+        { line: null, rows: rankRows(taskRows) },
+        ...(settledRows.length > 0 ? [{ line: null, rows: rankRows(settledRows) }] : []),
+      ],
       actions: [],
       searching: false,
     });
@@ -1431,10 +1501,19 @@ export function SearchPalette({
         const who = messageSender(sender, botName(hit.botId));
         const snippet = hit.plain ? hit.snippet : snippetText(hit.snippet);
         const rowKey = `message:${hit.sessionKey}:${hit.messageId}`;
+        // On the engine a chat that is in no list is settled: when it was searched, or since then.
+        const settled =
+          !task && (hit.settled || (state.connection.engine === true && botsById.has(hit.botId)));
         return {
           key: rowKey,
           kind: "message" as const,
-          name: messageRowName(title, sender, botName(hit.botId), hit.timestamp, snippet),
+          name: messageRowName(
+            settled ? SEARCH_WORDS.settledTitle(title) : title,
+            sender,
+            botName(hit.botId),
+            hit.timestamp,
+            snippet,
+          ),
           lead: avatar(hit.botId),
           first: (
             <>
@@ -1442,14 +1521,21 @@ export function SearchPalette({
               <span className="s-meta">
                 {" · "}
                 {who}
+                {settled && ` · ${SEARCH_WORDS.settled}`}
                 <ResultAge at={hit.timestamp} className="s-time" />
               </span>
             </>
           ),
           second: <span className="s-clamp">{snippet}</span>,
-          hint: "Go to message",
+          // Whether the chat still loads that message shows only once it is reopened.
+          hint: settled ? TASK_MENU_WORDS.restore : "Go to message",
           ...textRank(snippet, query),
-          open: () => openMessage(rowKey, hit, wasListed.has(hit.sessionKey), title),
+          open: () =>
+            settled
+              ? reopen(rowKey, { botId: hit.botId, key: hit.sessionKey }, title, () =>
+                  openMessage(rowKey, hit, true, title),
+                )
+              : openMessage(rowKey, hit, wasListed.has(hit.sessionKey), title),
         };
       });
       // A message with the query's words as typed first, then the rest, each newest first.
@@ -1742,6 +1828,7 @@ export function SearchPalette({
     onOpen,
     openMessage,
     searchMessages,
+    reopen,
     searchOlder,
     searchEach,
     retryEachBot,
@@ -1834,7 +1921,8 @@ export function SearchPalette({
                       first: SEARCH_WORDS.tryAgain,
                       open: () => {
                         // A refused first open left this view without the task. Ask for it again.
-                        if (!latest.current.state.transcripts[opening.key]) return row.open();
+                        if (opening.reopening || !latest.current.state.transcripts[opening.key])
+                          return row.open();
                         const retry: Opening = {
                           ...opening,
                           status: "loading",

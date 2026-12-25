@@ -43,6 +43,10 @@ type Hit = {
   taskId: string;
   botId: string;
   title: string;
+  /** In a settled chat; an older engine doesn't say. */
+  archived?: true;
+  /** In one this person can't reopen. */
+  cantChange?: true;
   messageId: string;
   role: string;
   checkInId?: string;
@@ -147,10 +151,10 @@ export const TASK_LIST_COMMANDS = {
   async searchMessages(command, { client }) {
     const { stamp } = command;
     if (stamp !== undefined) heldToHello(client, stamp);
-    const read = (payload: Record<string, unknown>) => {
-      if (stamp === undefined) return client.read("messages.search", payload);
+    const read = (payload: Record<string, unknown>, kind = "messages.search") => {
+      if (stamp === undefined) return client.read(kind, payload);
       heldToHello(client, stamp);
-      const once = client.readNow("messages.search", payload);
+      const once = client.readNow(kind, payload);
       if (once === null) throw new Error(NOT_CONNECTED);
       return once.then((answer) => {
         heldToHello(client, stamp);
@@ -165,7 +169,22 @@ export const TASK_LIST_COMMANDS = {
       archivedExcluded: 0,
     };
     if (command.query.trim() === "") return found;
-    // The list holds every task that is not archived: a hit in any other is left out and counted.
+    const bots = new Set(client.state.bots.map((bot) => bot.id));
+    if (command.settled && command.botId === null && command.after === undefined) {
+      const named = await read(
+        { text: command.query, limit: MAX_ARCHIVED_LISTED },
+        "tasks.archived",
+      ).catch((error: unknown) => {
+        // An older engine looks for none by name.
+        if (error instanceof EngineRefusal) return { tasks: [] };
+        throw error;
+      });
+      found.settled = (named as { tasks: Task[] }).tasks
+        .filter((task) => bots.has(task.botId))
+        .map(archived);
+    }
+    // The list holds every task that is not archived: a hit in any other is left out and counted,
+    // but for one the engine says is archived when those are asked for too.
     const shown = new Set(
       Object.values(client.state.tasksByBot).flatMap((tasks) => tasks.map((task) => task.key)),
     );
@@ -181,7 +200,11 @@ export const TASK_LIST_COMMANDS = {
       for (const hit of hits) {
         const role = ROLES[hit.role];
         if (role === undefined) continue;
-        if (!shown.has(hit.taskId)) {
+        // Offered in no search, as such a chat isn't by its name.
+        if (command.settled && hit.archived && hit.cantChange) continue;
+        const settled =
+          !shown.has(hit.taskId) && command.settled && hit.archived && bots.has(hit.botId);
+        if (!shown.has(hit.taskId) && !settled) {
           excluded.add(hit.taskId);
           continue;
         }
@@ -199,6 +222,7 @@ export const TASK_LIST_COMMANDS = {
           timestamp: hit.createdAt,
           snippet: client.hideOwnExcerpt(hit.excerpt),
           ...(hit.excerptPlain ? { plain: true as const } : {}),
+          ...(settled && { settled: true as const }),
         });
         found.titles[hit.taskId] = titleOf(hit.title);
       }

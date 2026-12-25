@@ -1877,13 +1877,15 @@ export type BridgeCommand =
    * `sessions.search` across bots, or one bot's with `botId`. On the engine, `stamp` is the
    * connection the palette asked on: refused on any other, and each page goes once. With
    * `readsOn`, from an app that reads on, the reply says how far it read (`searchedTo`), and
-   * `after` reads on from there.
+   * `after` reads on from there. With `settled`, the engine's settled chats are searched too
+   * (#5364): their messages, and in the first part their names.
    */
   | {
       type: "searchMessages";
       query: string;
       botId: string | null;
       readsOn?: true;
+      settled?: true;
       after?: SearchedTo;
       stamp?: HelloStamp;
     }
@@ -6165,6 +6167,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         query: searchQuery(command.query),
         botId: command.botId === null ? null : botId(command.botId),
         ...(command.readsOn === true && { readsOn: true }),
+        ...(command.settled === true && { settled: true }),
         ...(command.after === undefined ? {} : { after: searchedTo(command.after) }),
         ...(command.stamp === undefined ? {} : { stamp: phoneStampOf(command.stamp) }),
       };
