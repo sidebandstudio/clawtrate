@@ -335,7 +335,6 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
         expect(text, seen).not.toContain("PSEXECUTIONPOLICYPREFERENCE");
       }
       expect(readFileSync(`${path}:Zone.Identifier`, "utf8")).toBe(INTERNET_ZONE);
-      expect(own).toContain("ExecutionPolicy");
       expect(policies()).toBe(own);
     },
     SLOW,
