@@ -1493,6 +1493,23 @@ function listed(words: string[]): string {
 }
 
 /**
+ * The notice of a Stop of `run` that didn't go through (#1313), or null. Its id is that one
+ * refusal's, by when it came: once it is dismissed, the next one is said, also in the same words.
+ */
+export function stopNotice(run: Run, bot: string) {
+  if (!run.stopError) return null;
+  return {
+    id: `${run.id}:${run.stopErrorAt ?? ""}:${run.stopError}`,
+    ...(run.stopUnconfirmed
+      ? {
+          title: `${bot} may still be working.`,
+          reason: "Clawtrate couldn't confirm that it stopped.",
+        }
+      : { title: `Couldn't stop ${bot}.`, reason: run.stopError }),
+  };
+}
+
+/**
  * The lines under a stop's note: every helper run and bot run the gateway reported stopped with
  * the run, each recipient whose stop it refused or did not answer, and each message whose delivery
  * is not known (F-298). No process is named: the gateway does not say which run started one.

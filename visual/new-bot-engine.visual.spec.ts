@@ -249,10 +249,16 @@ async function freeModelsOffered(page: Page, owner: boolean) {
   );
 }
 
-/** OpenCode there, signed in, and too old for any bot (`runs`) or for one that asks (`asks`). */
-async function oldOpenCode(page: Page, programNeeds: "runs" | "asks") {
+/**
+ * OpenCode there and signed in, but too old for any bot (`runs`) or for one that asks (`asks`), or
+ * of a version no bot runs on yet.
+ */
+async function openCodeThat(
+  page: Page,
+  is: Pick<GatewayAccount, "programNeeds" | "programUntried">,
+) {
   await page.evaluate(
-    (programNeeds) =>
+    (is) =>
       (
         window as unknown as {
           clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
@@ -269,7 +275,7 @@ async function oldOpenCode(page: Page, programNeeds: "runs" | "asks") {
               provider: "opencode",
               title: "OpenCode",
               detail: "Through OpenCode on this Mac.",
-              programNeeds,
+              ...is,
             },
           ],
           models: [
@@ -278,7 +284,7 @@ async function oldOpenCode(page: Page, programNeeds: "runs" | "asks") {
           ],
         },
       })),
-    programNeeds,
+    is,
   );
 }
 
@@ -555,7 +561,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       page,
     }) => {
       const choices = await accountStep(page);
-      await oldOpenCode(page, "runs");
+      await openCodeThat(page, { programNeeds: "runs" });
       await expect(
         choices.getByRole("radio", { name: "OpenCode, Needs an update" }),
       ).toBeDisabled();
@@ -564,11 +570,24 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`new-bot-engine-needs-update-dark-${size.name}.png`);
     });
 
+    test("#5467: an OpenCode no bot runs on yet can't be chosen on Runs on, and its row says which version", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      await openCodeThat(page, { programUntried: 2 });
+      await expect(
+        choices.getByRole("radio", { name: "OpenCode, Version 2 doesn't work yet" }),
+      ).toBeDisabled();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-engine-version-2-dark-${size.name}.png`);
+    });
+
     test("an OpenCode too old to ask first says what to update, and Create waits while the bot is to ask", async ({
       page,
     }) => {
       const choices = await accountStep(page);
-      await oldOpenCode(page, "asks");
+      await openCodeThat(page, { programNeeds: "asks" });
       await choices.getByRole("radio", { name: "OpenCode" }).click();
       const line = newBot(page).getByRole("status").filter({
         hasText: "Update OpenCode on this Mac to use Ask before changes.",

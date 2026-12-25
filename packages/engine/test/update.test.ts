@@ -81,6 +81,8 @@ import {
 import { BEFORE_LAST_MIGRATION, createTask, sendMessage, taskIdOf } from "./helpers.ts";
 
 const FEED = "https://feed.example/engine/feed.json";
+/** The feed and its signature in one file, asked for first; a server without it answers 404. */
+const SIGNED = "https://feed.example/engine/feed.signed";
 const PACKAGE = "https://files.example/engine/package.tar.gz";
 const SYSTEM = "linux-x64";
 /** The team the stand-in `codesign` says signed every Node program. */
@@ -261,7 +263,7 @@ function tree(root: string, under = ""): string[] {
   });
 }
 
-type Body = Buffer | (() => Response);
+type Body = Buffer | string | (() => Response | Promise<Response>);
 
 interface Stand {
   root: string;
@@ -616,6 +618,20 @@ async function installService(s: Stand, platform: "linux" | "darwin" = "linux") 
   s.service.length = 0;
 }
 
+/** `feed` and its signature in one file, as the site writes it. */
+const inOne = (feed: Buffer, signed = signature(feed)): Buffer =>
+  Buffer.concat([Buffer.from(`${signed.toString().trimEnd()}\n`), feed]);
+/** `file` with the byte at `at` another one. */
+function changed(file: Buffer, at: number): Buffer {
+  const other = Buffer.from(file);
+  const place = at < 0 ? other.length + at : at;
+  other[place] = other[place] === 0x41 ? 0x42 : 0x41;
+  return other;
+}
+/** One file with a rightly signed feed of `size` bytes. */
+const signedPast = (feed: Buffer, size: number): Buffer =>
+  inOne(Buffer.concat([feed, Buffer.alloc(size - feed.length, 0x20)]));
+
 /** Serves `archive` as the package, with a feed for it signed by the test's key. */
 function serve(s: Stand, archive: Buffer, change: FeedChange = {}) {
   const feed = feedFor(archive, change);
@@ -644,7 +660,7 @@ describe("update", () => {
     // The version's folder is closed, as an install over SSH makes it.
     expect(lstatSync(join(s.root, "2.0.0")).mode & 0o777).toBe(0o700);
     // The feed, its signature, then the package, in that order and nothing else.
-    expect(s.fetched).toEqual([FEED, `${FEED}.sig`, PACKAGE]);
+    expect(s.fetched).toEqual([SIGNED, FEED, `${FEED}.sig`, PACKAGE]);
     expect(restarts(s)).toBe(1);
     expect(s.engine).toBe("2.0.0");
     // The new version's own answer, with nothing of the caller's environment; no codesign on Linux.
@@ -704,7 +720,7 @@ describe("update", () => {
     s.bodies.set(FEED, () => new Response(null, { status: 302, headers: { location: mirror } }));
     s.bodies.set(mirror, feed);
     expect(await s.update(["--json"])).toBeUndefined();
-    expect(s.fetched).toEqual([FEED, mirror, `${FEED}.sig`, PACKAGE]);
+    expect(s.fetched).toEqual([SIGNED, FEED, mirror, `${FEED}.sig`, PACKAGE]);
 
     const t = stand();
     serve(t, archive);
@@ -713,7 +729,96 @@ describe("update", () => {
       () => new Response(null, { status: 302, headers: { location: "http://feed.example/x" } }),
     );
     expect(await t.update(["--json"])).toBe("no-feed");
-    expect(t.fetched).toEqual([FEED]);
+    expect(t.fetched).toEqual([SIGNED, FEED]);
+  });
+
+  it("#5683: reads the feed and its signature from one file, so two of different releases beside it change nothing", async () => {
+    const s = stand();
+    const feed = serve(s, systemPackage("2.0.0"));
+    s.bodies.set(SIGNED, inOne(feed));
+    // As the site's cache can hold them for some minutes: the new feed, the signature before it.
+    s.bodies.set(`${FEED}.sig`, signature(Buffer.from("the feed before")));
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(JSON.parse(s.printed())).toEqual({ updated: true, from: "1.0.0", to: "2.0.0" });
+    expect(s.fetched).toEqual([SIGNED, PACKAGE]);
+  });
+
+  it("#5683: a feed at another name has no such file beside it, and none is asked for", async () => {
+    const s = stand();
+    const other = "https://feed.example/engine/latest.json";
+    const feed = serve(s, systemPackage("2.0.0"));
+    s.bodies.set(other, feed);
+    s.bodies.set(`${other}.sig`, signature(feed));
+    expect(await s.update(["--json"], { feed: other })).toBeUndefined();
+    expect(s.fetched).toEqual([other, `${other}.sig`, PACKAGE]);
+  });
+
+  it("#5683: takes a feed of the largest size from the one file", async () => {
+    const s = stand();
+    s.bodies.set(SIGNED, signedPast(serve(s, systemPackage("2.0.0")), 16 * 1024));
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(s.fetched).toEqual([SIGNED, PACKAGE]);
+  });
+
+  it("#5683: a redirect to an address with no such file leads to the two as well", async () => {
+    const s = stand();
+    serve(s, systemPackage("2.0.0"));
+    const moved = "https://mirror.example/feed.signed";
+    s.bodies.set(SIGNED, () => new Response(null, { status: 302, headers: { location: moved } }));
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(s.fetched).toEqual([SIGNED, moved, FEED, `${FEED}.sig`, PACKAGE]);
+  });
+
+  describe("#5683: the one file is refused, and the two beside it, though right, are never read", () => {
+    const line = (feed: Buffer) => signature(feed).toString().trimEnd();
+    it.each<[string, (feed: Buffer) => Body, string]>([
+      [
+        "signed by another key",
+        (feed) => inOne(feed, signature(feed, OTHER.privateKey)),
+        "bad-signature",
+      ],
+      ["with one byte of the feed changed", (feed) => changed(inOne(feed), -2), "bad-signature"],
+      [
+        "with one byte of the signature changed",
+        (feed) => changed(inOne(feed), 3),
+        "bad-signature",
+      ],
+      ["with an empty line before the feed", (feed) => `${line(feed)}\n\n${feed}`, "bad-signature"],
+      [
+        "with an empty line before the signature",
+        (feed) => `\n${line(feed)}\n${feed}`,
+        "bad-signature",
+      ],
+      ["with a space after the signature", (feed) => `${line(feed)} \n${feed}`, "bad-signature"],
+      ["cut in the feed", (feed) => inOne(feed).subarray(0, 200), "bad-signature"],
+      ["cut in the signature", (feed) => inOne(feed).subarray(0, 50), "bad-signature"],
+      ["with no line break at all", (feed) => `${line(feed)}${feed}`, "bad-signature"],
+      ["that is empty", () => "", "bad-signature"],
+      ["with a feed past its bound", (feed) => signedPast(feed, 16 * 1024 + 1), "no-feed"],
+      ["past both bounds", (feed) => signedPast(feed, 17 * 1024), "no-feed"],
+      ["the server fails to give", () => () => new Response(null, { status: 503 }), "no-feed"],
+      ["the server refuses", () => () => new Response(null, { status: 403 }), "no-feed"],
+      [
+        "the server says is gone for good",
+        () => () => new Response(null, { status: 410 }),
+        "no-feed",
+      ],
+      ["that never comes", () => () => Promise.reject(new Error("reset")), "no-feed"],
+      [
+        "sent on to plain http",
+        () => () =>
+          new Response(null, { status: 302, headers: { location: "http://feed.example/x" } }),
+        "no-feed",
+      ],
+    ])("%s", async (_which, body, reason) => {
+      const s = stand();
+      s.bodies.set(SIGNED, body(serve(s, systemPackage("2.0.0"))));
+      const before = tree(s.root);
+      expect(await s.update(["--json"])).toBe(reason);
+      expect(s.fetched).toEqual([SIGNED]);
+      expect(s.printed()).toBe("");
+      expect(tree(s.root)).toEqual(before);
+    });
   });
 
   it("takes a package in GNU's format", async () => {
@@ -730,7 +835,7 @@ describe("update", () => {
     expect(await s.update(["--json"])).toBeUndefined();
     expect(JSON.parse(s.printed())).toEqual({ updated: false, current: "1.0.0" });
     expect(tree(s.root)).toEqual(before);
-    expect(s.fetched).toEqual([FEED, `${FEED}.sig`]);
+    expect(s.fetched).toEqual([SIGNED, FEED, `${FEED}.sig`]);
   });
 
   describe("--check", () => {
@@ -742,7 +847,7 @@ describe("update", () => {
       expect(await s.update(["--check", "--json"])).toBeUndefined();
       expect(JSON.parse(s.printed())).toEqual({ available: "2.0.0", current: "1.0.0" });
       expect(tree(s.root)).toEqual(before);
-      expect(s.fetched).toEqual([FEED, `${FEED}.sig`]);
+      expect(s.fetched).toEqual([SIGNED, FEED, `${FEED}.sig`]);
       expect(s.service).toEqual([]);
     });
 
@@ -1055,7 +1160,7 @@ describe("update", () => {
         expect(readdirSync(outside)).toEqual([]);
         expect(s.service).toEqual([]);
         // Nothing after the signature is read from a feed that did not pass it.
-        if (reason === "bad-signature") expect(s.fetched).toEqual([FEED, `${FEED}.sig`]);
+        if (reason === "bad-signature") expect(s.fetched).toEqual([SIGNED, FEED, `${FEED}.sig`]);
         // An archive's listing is read, and refused, before `tar` sees it.
         const listed = ["climbs", "absolute", "pointing", "pax", "beside", "missing", "magic"];
         if ([...listed, "GNU", "set-", "writable", "Unicode"].some((w) => cause.includes(w))) {
@@ -1242,7 +1347,7 @@ describe("update", () => {
           ),
       );
       const first = s.update(["--json"]);
-      await expect.poll(() => s.fetched.length).toBe(1);
+      await expect.poll(() => s.fetched.length).toBe(2);
       // Its pid, and when its process started.
       expect(readFileSync(join(s.root, UPDATE_LOCK), "utf8")).toBe(
         `${process.pid} ${processStartedAt(process.pid)}\n`,
@@ -1250,7 +1355,7 @@ describe("update", () => {
       await expect(runUpdate(s.options(["--json"]))).rejects.toThrow(
         new Refusal("Another update of this engine is running; nothing is changed.", "busy"),
       );
-      expect(s.fetched).toEqual([FEED]);
+      expect(s.fetched).toEqual([SIGNED, FEED]);
       open();
       expect(await first).toBeUndefined();
       expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
@@ -1282,7 +1387,7 @@ describe("update", () => {
         const held = what === "its pid there" || what === "its pid and its start there";
         expect(await s.update(["--json"]), what).toBe(held ? "busy" : undefined);
         expect(existsSync(lock), what).toBe(held);
-        expect(s.fetched.length, what).toBe(held ? 0 : 2);
+        expect(s.fetched, what).toEqual(held ? [] : [SIGNED, FEED, `${FEED}.sig`]);
         expect(
           readdirSync(s.root).filter((name) => name.startsWith(".update-")),
           what,

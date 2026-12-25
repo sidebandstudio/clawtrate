@@ -27,11 +27,15 @@ import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { ThreadLinksContext, type ThreadLinks } from "../src/thread-links.ts";
 
+const alerts = vi.hoisted(() =>
+  vi.fn<(title: string, text: string, buttons: { text: string; onPress?: () => void }[]) => void>(),
+);
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
   const motion = (await import("./animated-native.ts")).animatedNative();
   return {
     ...motion,
+    Alert: { alert: alerts },
     View: "View",
     Text: "Text",
     Pressable: forwardRef<unknown, object>((props, ref) =>
@@ -176,6 +180,7 @@ let view: ReactTestRenderer | undefined;
 afterEach(async () => {
   await act(async () => view?.unmount());
   view = undefined;
+  alerts.mockClear();
 });
 
 /** A line drawn with the engine's state; `answer` is how its commands are answered. */
@@ -382,6 +387,45 @@ describe("a bot's move to another model on iPhone", () => {
     const undone = await draw({ ...MOVED, undone: true });
     expect(undone.words()).toBe("Otto moved Pip back to your ChatGPT plan.");
     expect(undone.buttons()).toEqual([]);
+  });
+});
+
+describe("#5616: Undo of a bot's move back to an agent that decides by itself when it asks", () => {
+  const BACK_TO_KIRO = { ...MOVED, from: { ...CODEX, agent: "kiro", subscriptionId: "kiro" } };
+  /** Pip on Claude Code, beside Kiro, which decides by itself when it asks. */
+  const onClaude = (permissions: "ask" | "full") => {
+    const state = stateWith();
+    return {
+      ...state,
+      bots: state.bots.map((each) => (each.id === "pip" ? { ...each, permissions } : each)),
+      engineAgents: [
+        { agent: "claude", canAskFirst: true },
+        { agent: "kiro", canAskFirst: false },
+      ],
+      accounts: { ...state.accounts, bindings: [{ botId: "pip", provider: "claude" }] },
+    } as unknown as ClawtrateState;
+  };
+
+  it("#5616: a bot that asks first is asked about in the Mac's words; Cancel sends nothing, and Change to Kiro sends the yes to Kiro", async () => {
+    const line = await draw(BACK_TO_KIRO, onClaude("ask"));
+    await line.press("runs-on-line-undo");
+    expect(line.sent).toEqual([]);
+    const [title, text, buttons] = alerts.mock.lastCall!;
+    expect(title).toBe("Pip won't be held to asking first on Kiro.");
+    expect(text).toBe("Kiro decides by itself when it asks.");
+    expect(buttons.map((each) => each.text)).toEqual(["Cancel", "Change to Kiro"]);
+    expect(buttons[0]!.onPress).toBeUndefined();
+    await act(async () => buttons[1]!.onPress!());
+    expect(line.sent).toEqual([
+      { type: "undoRunsOn", botId: "pip", changeId: "c1", withoutAsking: "kiro", stamp: STAMP },
+    ]);
+  });
+
+  it("#5616: a bot that works without asking goes back on the first press, with no question", async () => {
+    const line = await draw(BACK_TO_KIRO, onClaude("full"));
+    await line.press("runs-on-line-undo");
+    expect(alerts).not.toHaveBeenCalled();
+    expect(line.sent).toEqual([{ type: "undoRunsOn", botId: "pip", changeId: "c1", stamp: STAMP }]);
   });
 });
 

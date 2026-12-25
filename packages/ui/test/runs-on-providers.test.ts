@@ -1097,7 +1097,7 @@ describe("a bot whose subscription is used up", () => {
       ...emptyActivity,
       sessionKey: "agent:juniper:task",
       status: "ready",
-      items: [],
+      items: [{ id: "m1", role: "user", blocks: [] }],
       runs: [run],
       outbox: [],
       error: null,

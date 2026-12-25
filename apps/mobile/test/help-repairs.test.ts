@@ -26,6 +26,8 @@ import { RUNS_ON_WORDS } from "../../../packages/ui/src/bots/runs-on-words.ts";
 import { HELP_ASK_WORDS } from "../../../packages/ui/src/help-ask.ts";
 import { HELP_WORDS, OUTCOME_WORDS } from "../../../packages/ui/src/help-prompt.ts";
 import {
+  DEVICE_LINE,
+  DEVICE_START,
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
 } from "../../../packages/ui/src/setup/first-run-words.ts";
@@ -34,7 +36,14 @@ import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 import { sleep } from "./fixtures/waits.ts";
 
-const native = vi.hoisted(() => ({ opened: [] as string[], announced: [] as string[] }));
+const native = vi.hoisted(() => ({
+  opened: [] as string[],
+  announced: [] as string[],
+  sheet:
+    vi.fn<
+      (options: { title: string; options: string[] }, choose: (index: number) => void) => void
+    >(),
+}));
 
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
@@ -43,6 +52,7 @@ vi.mock("react-native", async () => ({
   ScrollView: "ScrollView",
   Pressable: "Pressable",
   Modal: "Modal",
+  ActionSheetIOS: { showActionSheetWithOptions: native.sheet, dismissActionSheet: () => {} },
   Linking: {
     openURL: async (url: string) => void native.opened.push(url),
   },
@@ -167,6 +177,7 @@ afterEach(async () => {
   onModel.mockReset();
   native.opened.length = 0;
   native.announced.length = 0;
+  native.sheet.mockReset();
 });
 
 async function open(checks: HelpCheck[], connection: Partial<ClawtrateState["connection"]> = {}) {
@@ -680,5 +691,89 @@ describe("#1649: Get help asks a bot to fix the problem, on iPhone", () => {
     );
     expect(byId("help-ask").props.label).toBe(HELP_ASK_WORDS.ask("Otto"));
     expect(modifierOf(byId("help-ask").props, "buttonStyle")).toBe("bordered");
+  });
+});
+
+describe("#5615: Get help signs in to Kiro on iPhone", () => {
+  /** Kiro's row as an engine that starts its sign-in from the phone gives it. */
+  const KIRO = {
+    agent: "kiro",
+    state: "not-signed-in",
+    canInstall: false,
+    canSignIn: false,
+    signsInBy: "code",
+    signInAccounts: ["google", "github", "builder-id"],
+    signInCommand: "kiro-cli login",
+  } as EngineAgent;
+  const kiroChecks = () =>
+    engineHelpChecks(
+      answer({
+        agents: [{ agent: "kiro", state: "not-signed-in", signInCommand: "kiro-cli login" }],
+        bot: { id: "pip", folderMissing: false, subscription: null },
+      }),
+      PHONE,
+    );
+  const page = "https://device.example.invalid/kiro";
+  const started = () => ({
+    result: "started",
+    id: "s-k",
+    way: "device",
+    url: page,
+    code: "KIRO-2468",
+    expiresAt: Date.now() + 600_000,
+  });
+  const withKiro = (row: EngineAgent) =>
+    act(async () => store.update((state) => ({ ...state, engineAgents: [row] })));
+  /** The system sheet's choice, by its button's words. */
+  const choose = (words: string) => {
+    const [options, chosen] = native.sheet.mock.calls[0]!;
+    return act(async () => chosen(options.options.indexOf(words)));
+  };
+
+  it("#5615: on iPhone, Sign in asks how the person signs in to Kiro, sends the account chosen, and shows the code for Amazon's page; Cancel starts nothing", async () => {
+    send.mockImplementation(async (command) =>
+      command.type === "signInAgent" ? started() : undefined,
+    );
+    await open(kiroChecks());
+    await withKiro(KIRO);
+    expect(byId("help-program-fix").props.label).toBe("Sign in");
+    await press("help-program-fix");
+    expect(native.sheet).toHaveBeenCalledOnce();
+    expect(native.sheet.mock.calls[0]![0]).toMatchObject({
+      title: "How do you sign in to Kiro?",
+      message: DEVICE_START.kiro,
+      options: ["Google", "GitHub", "AWS Builder ID", "Cancel"],
+      cancelButtonIndex: 3,
+    });
+    expect(sent("signInAgent")).toEqual([]);
+    await choose("Cancel");
+    expect(sent("signInAgent")).toEqual([]);
+    expect(byId("help-program-fix").props.label).toBe("Sign in");
+
+    native.sheet.mockReset();
+    await press("help-program-fix");
+    await choose("AWS Builder ID");
+    expect(sent("signInAgent")).toEqual([
+      { type: "signInAgent", agent: "kiro", away: true, account: "builder-id" },
+    ]);
+    expect(textOf(byId("help-sign-in-code"))).toBe("KIRO-2468");
+    expect(textOf(view!.root)).toContain(DEVICE_LINE.kiro);
+    expect(textOf(view!.root)).toContain(W.waitingForEntry);
+    expect(all("help-program-fix")).toHaveLength(0);
+    await press("help-sign-in-open");
+    expect(native.opened).toEqual([page]);
+  });
+
+  it("#5615: on iPhone, Sign in asks nothing where the engine's row lists no accounts, and sends none", async () => {
+    send.mockImplementation(async (command) =>
+      command.type === "signInAgent" ? started() : undefined,
+    );
+    await open(kiroChecks());
+    const { signInAccounts: _, ...none } = KIRO;
+    await withKiro(none);
+    await press("help-program-fix");
+    expect(native.sheet).not.toHaveBeenCalled();
+    expect(sent("signInAgent")).toEqual([{ type: "signInAgent", agent: "kiro", away: true }]);
+    expect(textOf(byId("help-sign-in-code"))).toBe("KIRO-2468");
   });
 });

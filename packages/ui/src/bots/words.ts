@@ -180,13 +180,15 @@ export const uncheckedAgent = (account: GatewayAccount): string =>
 
 /**
  * On the engine, why a new bot can't start on an account: its agent's program isn't on `computer`
- * (the one its bots run on), is too old there, isn't signed in, couldn't be checked, or has only
- * free models that nobody chose yet. Null for one it can.
+ * (the one its bots run on), is too old or not tried yet there, isn't signed in, couldn't be
+ * checked, or has only free models that nobody chose yet. Null for one it can.
  */
 export function engineState(account: GatewayAccount, computer: string): string | null {
   if (account.status === "unchecked") return uncheckedLine(account);
   if (account.status === "not-found") return `Not on ${computer}`;
   if (account.programNeeds === "runs") return "Needs an update";
+  if (account.programUntried !== undefined)
+    return `Version ${account.programUntried} doesn't work yet`;
   if (account.status === "missing") return "Not signed in";
   if (account.freeModels === "offered") return "Not set up";
   return null;
@@ -217,6 +219,8 @@ export function engineCreateLine(
   const agent = ENGINE_AGENT_NAMES[chosen.provider] ?? providerName(chosen.provider);
   if (chosen.programNeeds === "runs")
     return `${agent} on ${computer} needs an update, so it can't run this bot.`;
+  if (chosen.programUntried !== undefined && chosen.status !== "not-found")
+    return `${agent} ${chosen.programUntried} can't run this bot yet.`;
   if (chosen.status === "missing")
     return `${agent} isn't signed in on ${computer}, so it can't run this bot.`;
   if (chosen.status === "not-found")
@@ -474,6 +478,7 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
       account.keptBy === null &&
       account.freeModels !== "offered" &&
       account.programNeeds !== "runs" &&
+      account.programUntried === undefined &&
       (account.status === "ok" ||
         // The engine's, its program there with nothing said of its sign-in: usable, as OpenCode is.
         account.status === "unknown" ||

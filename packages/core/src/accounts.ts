@@ -102,6 +102,8 @@ export type GatewayAccount = {
   freeModels?: "offered";
   /** On the engine, what its program is too old for (`EngineAgent.programNeeds`). */
   programNeeds?: "runs" | "asks";
+  /** On the engine, its program's version when no bot runs on it yet (`EngineAgent.programUntried`). */
+  programUntried?: number;
   /** On the engine, while a turn on it last stopped on its usage limit: when that resets, if said. */
   out?: {
     until: number | null;

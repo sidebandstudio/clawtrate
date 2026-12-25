@@ -19,9 +19,11 @@ import {
 } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { forConversation } from "../context.ts";
+import { ProgramNeedsError } from "../find.ts";
 import { STOP_KILL_MS } from "../name.ts";
 import { OpenWork } from "../settle.ts";
 import { programEndedWords, type ProgramExit } from "../transport.ts";
+import { UntriedVersionError } from "../tried.ts";
 import { OpenAsks } from "./asks.ts";
 import type {
   ThreadBackgroundTerminal,
@@ -45,7 +47,15 @@ import {
   engineToolCall,
   ownSettingsRefusal,
 } from "./requests.ts";
-import { handshake, NoAnswerError, Rpc, saysTools, SYSTEM_CLOCK, type RpcId } from "./rpc.ts";
+import {
+  handshake,
+  NoAnswerError,
+  refuseUntriedCodex,
+  Rpc,
+  saysTools,
+  SYSTEM_CLOCK,
+  type RpcId,
+} from "./rpc.ts";
 import { Secrets } from "./scrub.ts";
 import {
   engineServer,
@@ -211,7 +221,9 @@ export class CodexSession implements AgentSession {
    */
   async open(version: string): Promise<void> {
     try {
-      this.#saysTools = saysTools((await handshake(this.#rpc, version))?.userAgent);
+      const { userAgent } = (await handshake(this.#rpc, version)) ?? {};
+      if (this.#input.permissionMode === "ask") refuseUntriedCodex(userAgent);
+      this.#saysTools = saysTools(userAgent);
       const unheld = this.#saysTools ? [] : this.#ruled.flatMap((name) => this.#toolRules(name));
       if (unheld.length > 0) {
         const line = notHeldLine("Codex", unheld.map(deniedWords));
@@ -829,7 +841,12 @@ export class CodexSession implements AgentSession {
 
   /** An error for the caller, without a secret. A missed deadline keeps its kind and step. */
   #error(error: unknown): Error {
-    if (error instanceof NoAnswerError) return error;
+    if (
+      error instanceof NoAnswerError ||
+      error instanceof ProgramNeedsError ||
+      error instanceof UntriedVersionError
+    )
+      return error;
     const message = error instanceof Error ? error.message : String(error);
     return new Error(this.#secrets.text(message));
   }
