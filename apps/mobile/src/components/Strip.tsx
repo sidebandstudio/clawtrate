@@ -28,6 +28,7 @@ import {
   stripFor,
   stripText,
   taskSyncAfter,
+  type Strip,
   type SyncPhase,
 } from "../presentation/strip.ts";
 import { createContext, useContext, useEffect, useLayoutEffect, useState } from "react";
@@ -69,8 +70,7 @@ export const StatusAnnouncement = createContext<ReturnType<typeof createStatusAn
   null,
 );
 
-const TONE: Record<"warn" | "danger" | "off", DotTone> = {
-  warn: "connecting",
+const TONE: Record<Strip["tone"], DotTone> = {
   danger: "error",
   off: "off",
 };

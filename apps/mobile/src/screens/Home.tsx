@@ -8,6 +8,7 @@ import {
 import { LIST_WORDS, listNote } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -62,6 +63,7 @@ import {
   SettingsButton,
   settingsButtonLabel,
   settingsButtonValue,
+  settingsDotTone,
   Top,
 } from "../components/Top.tsx";
 import { Button, Dot, dotColor, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
@@ -782,7 +784,7 @@ type Entry =
   | { kind: "chat"; id: string; chat: ConversationRow }
   | { kind: "chats-more"; id: string; more: MoreRow };
 
-export function Home({
+function HomeInner({
   state,
   embedded = false,
   otherMachines,
@@ -1176,7 +1178,7 @@ export function Home({
     </>
   );
   const { dot, label: status } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
-  const settingsDot = dotColor(c, dot === "disconnected" ? "off" : dot);
+  const settingsDot = dotColor(c, settingsDotTone(state));
   const heading = machine && (
     <View
       style={{
@@ -1727,3 +1729,14 @@ export function Home({
     );
   }
 }
+
+export const Home = memo(
+  HomeInner,
+  (prev, next) =>
+    prev.active === false &&
+    next.active === false &&
+    !prev.besideChat &&
+    !next.besideChat &&
+    prev.state.connection.target === next.state.connection.target &&
+    prev.state.connection.gatewayId === next.state.connection.gatewayId,
+);

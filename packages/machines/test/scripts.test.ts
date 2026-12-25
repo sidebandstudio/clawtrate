@@ -1,7 +1,7 @@
 // The package's scripts themselves, run with `sh -c` on this computer in a scratch home. The `PATH`
 // holds only links to the standard tools the scripts name and stand-ins made here: no real `curl`
 // or `wget` is on it, so nothing can reach the network.
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -506,5 +506,21 @@ describe("the scripts", () => {
       expect(script).not.toMatch(/['\n\r!]/);
       expect(script).not.toContain("\\\\");
     }
+  });
+
+  it("#5582: each that runs the engine's program ends with 127 where there is none, in macOS's sh too", () => {
+    const s = scratch();
+    const runs = /exec (?="\$HOME\/)/;
+    const those = SCRIPTS.filter((script) => runs.test(script));
+    expect(those.length).toBeGreaterThan(5);
+    for (const script of those)
+      // As given, and as macOS's `sh` goes on from an `exec` that found nothing: with 126.
+      for (const each of [script, script.replace(runs, "exit 126; $&")]) {
+        const { status } = spawnSync("/bin/sh", ["-c", scriptCommand(each, [])], {
+          env: { HOME: s.home, PATH: s.bin },
+          timeout: 30_000,
+        });
+        expect(status, each).toBe(127);
+      }
   });
 });

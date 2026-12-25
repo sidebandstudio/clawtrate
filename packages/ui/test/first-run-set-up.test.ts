@@ -6,7 +6,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { FirstRun, followSetUp, setUpUnderWay } from "../src/setup/FirstRun.tsx";
+import { FirstRun, followSetUp, installEnd, setUpUnderWay } from "../src/setup/FirstRun.tsx";
 
 const row = (
   agent: EngineAgent["agent"],
@@ -48,6 +48,33 @@ describe("Set up under way", () => {
     for (const installing of [false, true, false])
       press = followSetUp(row("claude", "not-found", installing), press);
     expect(title(row("claude", "not-found"), press)).toBe("Installing Claude Code…");
+  });
+
+  it("#5459: a press that was busy, or got no answer, gives the row the last word once it shows that install", () => {
+    const running = row("claude", "not-found", true);
+    const cutOff = { ...row("claude", "not-found"), installUnfinished: true };
+    for (const install of ["busy", "no-answer"] as const) {
+      const press: { install?: typeof install | undefined } = { install };
+      // Nothing has changed while the row shows no install.
+      expect(followSetUp(row("claude", "not-found"), press)).toBe(press);
+      const followed = followSetUp(running, press);
+      expect(followed.install).toBeUndefined();
+      expect(title(running, followed)).toBe("Installing Claude Code…");
+      expect(installEnd(cutOff, followed.install)).toBe("unfinished");
+      expect(installEnd(row("claude", "not-signed-in"), followed.install)).toBeUndefined();
+    }
+  });
+
+  it("#5459: a press with no answer says that its install was cut off when the row does, and else that it could not start", () => {
+    const quiet = row("codex", "not-found");
+    const cutOff = { ...quiet, installUnfinished: true };
+    expect(installEnd(cutOff, "no-answer")).toBe("unfinished");
+    expect(installEnd(quiet, "no-answer")).toBe("cannot-start");
+    // What this page's own press came to says more than the engine's note of an earlier one.
+    expect(installEnd(cutOff, "download-failed")).toBe("download-failed");
+    expect(installEnd(cutOff, "pending")).toBeUndefined();
+    expect(installEnd(cutOff, undefined)).toBe("unfinished");
+    expect(installEnd(quiet, undefined)).toBeUndefined();
   });
 
   it("never shows a command shown earlier while it checks, where it has no toggle", () => {

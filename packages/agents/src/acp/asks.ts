@@ -187,6 +187,11 @@ export class OpenAsks {
     return events;
   }
 
+  /** Whether a request about the call `toolCallId` still waits for its answer. */
+  waitsOn(toolCallId: string): boolean {
+    return [...this.#byEvent.values()].some(({ ask }) => ask.toolCallId === toolCallId);
+  }
+
   /** The answered event, and the agent's reply once the last part is answered. */
   answer(
     requestId: string,

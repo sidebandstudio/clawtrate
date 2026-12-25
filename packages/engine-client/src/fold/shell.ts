@@ -347,6 +347,8 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   ...(agent.canAskFirst === undefined ? {} : { canAskFirst: agent.canAskFirst }),
   canInstall: agent.canInstall,
   canSignIn: agent.canSignIn,
+  ...(agent.signsInBy === undefined ? {} : { signsInBy: agent.signsInBy }),
+  ...(agent.signInAccounts === undefined ? {} : { signInAccounts: agent.signInAccounts }),
   installCommand: agent.installCommand,
   ...(!agent.canSignIn && agent.signInCommand !== null && { signInCommand: agent.signInCommand }),
   installing: agent.installing,

@@ -22,6 +22,7 @@ import {
   unansweredMessage,
   type Bot,
   type Run,
+  type RunError,
   type Transcript,
   type WorkMachine,
   isPersonsOwn,
@@ -83,8 +84,11 @@ export type TurnErrorRow = {
   releases: boolean;
   /** On the engine, Get help is offered: it says what the engine knows of why the run failed. */
   help: boolean;
-  /** On the engine, when a usage limit that stopped the run resets, as reported; said while ahead. */
-  resetsAt: number | null;
+  /**
+   * On the engine, a usage limit that stopped the run, as the record says: when it resets, as
+   * reported, and the subscription the run ran on (`usedUpOf`).
+   */
+  limit: Pick<RunError, "kind" | "resetsAt" | "subscription"> | null;
   /** A routine's run: the routine Run now runs, and when the run began (`failedRunOffer`). */
   routine: { id: string; at: number } | null;
 };
@@ -337,10 +341,7 @@ function turnError(
       !run.retryGatewayChanged &&
       !otherComputer &&
       (ending.kind === "not-run" || ending.kind === "failed" || ending.kind === "gateway-timeout"),
-    // The desktop says it only for a run that names no subscription, as its used-up card says the
-    // rest; the phone has no used-up card, so every such run says it here.
-    resetsAt:
-      on !== undefined && run.error?.kind === "usage-limit" ? (run.error.resetsAt ?? null) : null,
+    limit: on !== undefined && run.error?.kind === "usage-limit" ? run.error : null,
     routine:
       said.routineId === null
         ? null

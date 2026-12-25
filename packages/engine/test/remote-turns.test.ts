@@ -23,6 +23,7 @@ import {
   ASK_LABEL_MAX_CHARS,
   ASK_PROMPT_MAX_CHARS,
   CantAskEveryTimeError,
+  FolderSettingsError,
   CodexAdapter,
   COMMAND_TEXT_MAX_CHARS,
   ENGINE_TICKET,
@@ -2852,6 +2853,28 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(changed.opened).toEqual([]);
   });
 
+  it.each([
+    [new CantAskEveryTimeError(), /Update Codex on .+ to use Ask before changes\./],
+    [
+      new FolderSettingsError(".claude/settings.json"),
+      /A settings file in .+'s folder can't be read \(\.claude\/settings\.json\)\. Fix or remove it, then try again\./,
+    ],
+    [
+      new FolderSettingsError("unchecked"),
+      /'s folder can't be checked right now\. Try again, or turn off Ask before changes\./,
+    ],
+  ])(
+    "#5080: a bot that asks before changes says why it doesn't start on another computer, %#",
+    async (error, words) => {
+      const agent = new ScriptedAgent({ turns: [], capabilities: { permissionModes: [...MODES] } });
+      agent.openSession = () => Promise.reject(error);
+      const at = await machineAndHome(agent, "permissions = 'ask'");
+      await at.send("Plan the launch.");
+      await settle(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
+      expect(JSON.stringify(await at.turns())).toMatch(words);
+    },
+  );
+
   it("#2531: the home holds the bot's rules on its own tools, whatever the program there does with them", async () => {
     const program = scripted([
       { type: "tool", id: "t1", tool: "rename_bot", input: { name: "Pip the Second" } },
@@ -3831,6 +3854,26 @@ describe("the home's remote adapter", () => {
         name: `server-${n}`,
       })),
     );
+  });
+
+  it("#5080: takes what a machine says of a bot's folder only as far as it is known", async () => {
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const open = sent[0]!;
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    const seen: AgentEvent[] = [];
+    (await opening).subscribe((event) => seen.push(event));
+    const known = [
+      { kind: "folder_asks_each" },
+      { kind: "folder_settings_off", helpers: true, mark: "a1" },
+    ];
+    for (const notice of [
+      ...known,
+      { kind: "folder_settings_off", helpers: "yes", mark: "a1" },
+      { kind: "folder_settings_off", helpers: true, mark: "n".repeat(NAME_CHARS + 1) },
+    ])
+      link.receive({ kind: "event", sid: open.sid, event: { type: "notice", notice } });
+    expect(seen.flatMap((each) => (each.type === "notice" ? [each.notice] : []))).toEqual(known);
   });
 
   it("#2531: a machine that disconnects closes its sessions, and opens none until it is back", async () => {

@@ -1,6 +1,6 @@
 - status
 - region "Allowed without asking":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Allowed without asking" [level=3]
   - paragraph: Answered with Always allow. Remove one and that bot asks again.
   - heading "Marlow" [level=4]

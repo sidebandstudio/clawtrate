@@ -508,7 +508,7 @@ describe("#3873: a bot's tools for the paired devices and sharing", () => {
     // The run goes on without the device that asked, and its line is there when it is paired again.
     const shown = await e.ended();
     expect(replies(shown)).toEqual([
-      `Ada turned off sharing. Phones and other apps are no longer paired. Sharing is off. ${LINE_AFTER}.`,
+      `Ada turned off sharing. Your other devices are no longer paired. Sharing is off. ${LINE_AFTER}.`,
     ]);
     expect(await e.sharing()).toBe(false);
     expect(await e.paired()).toEqual([]);
@@ -516,7 +516,7 @@ describe("#3873: a bot's tools for the paired devices and sharing", () => {
     const back = await e.pair("Phone");
     const seen = await snapshotWhen(back.device, e.taskId, () => true);
     expect(lines(seen)).toEqual([
-      "Ada turned off sharing. Phones and other apps are no longer paired.",
+      "Ada turned off sharing. Your other devices are no longer paired.",
     ]);
     expect(replies(seen)).toEqual(replies(shown));
   });

@@ -15,7 +15,9 @@ import {
   type BackgroundUpdateWhy,
   type ClawtrateState,
   type JoinWait,
+  type LetInWay,
   type OtherComputerAnswer,
+  phonesOut,
 } from "@clawtrate/core";
 import {
   createEngineClient,
@@ -24,6 +26,7 @@ import {
   ENGINE_ATTACHMENTS,
   ENGINE_SEND_LIMITS,
   engineLink,
+  EngineRefusal,
   engineUrl,
   handedForSave,
   isLoopback,
@@ -70,9 +73,15 @@ import {
   type KeptComputer,
   type Waits,
 } from "./other-computer.ts";
+import { tunnelHost, wifiProblem } from "./phone-wifi.ts";
 import type { EngineHostRuntime } from "./runtime.ts";
 import { isEngineFolder, LOOK_MS } from "./same-computer.ts";
 
+/**
+ * How long the engine has to turn each way in for phones on, or to make a new key: past the longest
+ * it takes, which for Tailscale is a minute (`CONTROL_WAIT_MS` in the engine's `control.ts`).
+ */
+const ASK_MS = { tailscale: 70_000, wifi: 10_000, key: 10_000 } as const;
 /** How long the pairing has for each of its two steps, on loopback. */
 export const PAIR_MS = 4_000;
 /** The longest the app's start waits for all of it; what is still under way then goes on after. */
@@ -524,6 +533,7 @@ export type ThisMacOptions = {
   serviceMs?: number;
   answersMs?: number;
   updateLookMs?: number;
+  askMs?: number;
   /** The first wait before looking again; each one that finds it away doubles it, up to `RETRY_MAX_MS`. */
   retryFirstMs?: number;
 };
@@ -562,6 +572,13 @@ export type ThisMacPress = {
   start(drawn: BackgroundEngineDrawn): Promise<BackgroundEngineAnswer>;
   /** Begins its update, and answers at once: where it stands is on the state from then on. */
   update(drawn: BackgroundEngineDrawn): Promise<BackgroundEngineAnswer>;
+  /**
+   * Turns on the one way in for phones the person was shown, and answers once it is on. The engine
+   * is asked for it by name alone: which port or address is the engine's own to choose.
+   */
+  letIn(drawn: BackgroundEngineDrawn, way: LetInWay): Promise<BackgroundEngineAnswer>;
+  /** Has the engine make a new key where its last one is gone or can't be read; else nothing changes. */
+  newKey(drawn: BackgroundEngineDrawn): Promise<BackgroundEngineAnswer>;
 };
 
 export type ThisMac = {
@@ -1167,9 +1184,9 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   let kick: (() => Promise<void>) | null = null;
   /** How a press ended; `not-offered`: what was drawn offers no such button. */
   type Done =
-    | Exclude<BackgroundEngineAnswer["kind"], "busy" | "refused" | "not-started">
+    | Exclude<BackgroundEngineAnswer["kind"], "busy" | "refused" | "not-started" | "not-let-in">
     | "not-offered"
-    | Extract<BackgroundEngineAnswer, { kind: "not-started" }>;
+    | Extract<BackgroundEngineAnswer, { kind: "not-started" | "not-let-in" }>;
   const pressed = async (
     work: (hooks: ThisMacHooks) => Promise<Done>,
   ): Promise<BackgroundEngineAnswer> => {
@@ -1451,6 +1468,38 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     })().catch(() => {});
   }
 
+  /** Turns `way` on at the engine `id`, while that engine says no phone can reach it. */
+  const phonesLetIn = async (id: string, way: LetInWay): Promise<Done> => {
+    const failed: Done =
+      way === "tailscale"
+        ? { kind: "not-let-in", tailscale: "refused" }
+        : { kind: "not-let-in", wifi: { kind: "failed" } };
+    const said = await ask(home, platform, lookMs, { request: "status" }).catch(() => null);
+    if (said?.ok !== true) return failed;
+    const ways = said as Parameters<typeof phonesOut>[0];
+    if (said.engineId !== id || !phonesOut(ways)) return "changed";
+    // Tailscale is asked for whatever the engine's last look said: it looks again itself, and says
+    // why where it still can't.
+    if (way === "wifi" && ways.lan?.on !== false) return "changed";
+    const waitMs = options.askMs ?? ASK_MS[way];
+    try {
+      if (way === "wifi") {
+        const on = await ask(home, platform, waitMs, { request: "lan-on" });
+        if (on.ok) return "done";
+        return { kind: "not-let-in", wifi: wifiProblem(new EngineRefusal(String(on.reason))) };
+      }
+      const on = await ask(home, platform, waitMs, { request: "tunnel-on" });
+      if (!on.ok) return failed;
+      const there = tunnelHost(on);
+      return "host" in there ? "done" : { kind: "not-let-in", tailscale: there.reason };
+    } catch (error) {
+      // Nothing of the error. With no answer in time it may still come on: the state then says so.
+      return way === "tailscale" && error instanceof NoAnswerError
+        ? { kind: "not-let-in", tailscale: "slow" }
+        : failed;
+    }
+  };
+
   /** From macOS 13 on, Login Items lists what runs in the background, and switches it off. */
   const loginItems = Number.parseInt(options.system ?? release(), 10) >= 22 ? true : undefined;
   /** The program that starts the engine, while it runs: a press after one that took long waits on. */
@@ -1591,6 +1640,26 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         if (status.engine.state !== "too-old" || !has.updates) return "not-offered";
         follow(program.update());
         return "done";
+      }),
+    letIn: (drawn, way) =>
+      pressed(async () => {
+        await refreshed();
+        if (!drawnNow(drawn)) return "changed";
+        const { engine: now, offer } = status;
+        if (now.state !== "open" || offer !== null) return "not-offered";
+        return phonesLetIn(now.engineId, way);
+      }),
+    newKey: (drawn) =>
+      pressed(async () => {
+        await refreshed();
+        if (!drawnNow(drawn)) return "changed";
+        const { engine: now, offer } = status;
+        if (now.state !== "open" || offer !== null) return "not-offered";
+        const waitMs = options.askMs ?? ASK_MS.key;
+        const said = await ask(home, platform, waitMs, { request: "key-renew" }).catch(() => null);
+        if (said?.ok !== true) return "failed";
+        // The command that would move the old key by hand: the app runs none, and shows none.
+        return "byHand" in said ? "old-key" : "done";
       }),
   };
 

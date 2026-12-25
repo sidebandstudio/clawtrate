@@ -109,6 +109,21 @@ describe("F-777: a question of an agent that speaks ACP", () => {
     await expect.poll(() => acp.stops).toBeGreaterThan(0);
   });
 
+  it("#5467: gets a start of its own, as any session does", async () => {
+    const { asking, acp, launches } = adapter({ ...HELD, ownStart: OPENCODE.ownStart! });
+    const asked = asking.askOnce!(input);
+    const prompt = await prompted(acp);
+    expect(launches).toHaveLength(1);
+    const { args, env } = launches[0]!;
+    expect(args.slice(0, 2)).toEqual(["acp", "--no-tools"]);
+    expect(args.join(" ")).toMatch(/ --port=\d+/u);
+    expect(env).toMatchObject({ PATH: "/usr/bin", SCRIPTED_TOOLS: "none" });
+    expect(env.OPENCODE_SERVER_PASSWORD).toMatch(/^.{32,}$/u);
+    acp.say("Amber.");
+    prompt.answer({ stopReason: "end_turn" });
+    await expect(asked).resolves.toEqual({ answer: "Amber." });
+  });
+
   it.each(["agent_thought_chunk", "agent_message_chunk"])(
     "F-787: reports the first %s once and discards thinking",
     async (sessionUpdate) => {

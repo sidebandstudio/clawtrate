@@ -131,7 +131,7 @@ test("#3873: a bot renames a paired phone with Undo, removes it and turns sharin
 
     await ask(["turn_sharing_off", {}]);
     await allow("Turn off sharing?", "Paired now: Tablet.");
-    await final("Pip turned off sharing. Phones and other apps are no longer paired.");
+    await final("Pip turned off sharing. Your other devices are no longer paired.");
     expect(await names()).toEqual([]);
   } finally {
     for (const phone of phones) phone.stop();

@@ -105,6 +105,20 @@ it("#1649: with a team, whose chats everyone reads, neither that computer nor ho
   expect(said).not.toMatch(/Spare laptop|signed out/u);
 });
 
+it("#5467: a program that isn't there is a bot's to install only where install_agent takes it", async () => {
+  for (const [agent, says] of [
+    ["codex", "install_agent, agent codex, installs it."],
+    ["kiro", "Only the person can install it."],
+  ] as const) {
+    const e = bench({
+      bots: `UPDATE bots SET agent = '${agent}', subscription = '${agent}', model = 'one',
+        model_subscription = '${agent}' WHERE id = 'kit';`,
+    });
+    Object.assign(e.program, { agent, state: "not-found" });
+    expect(await e.look(e.runs("ada"))).toContain(`isn't installed on the bot's computer. ${says}`);
+  }
+});
+
 it("#1649: a run that failed last week is told by its date and time, and not as today", async () => {
   const e = bench();
   const failed = e.clock.at;

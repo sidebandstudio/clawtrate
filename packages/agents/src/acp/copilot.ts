@@ -40,6 +40,9 @@ export function copilotModels(
 /** The variable Copilot reads "allow everything" from; any value but one that turns it on is off. */
 export const COPILOT_ALLOW_ALL_VARIABLE = "COPILOT_ALLOW_ALL";
 
+/** Copilot's own sign-in, with no flags: it opens GitHub's page in the browser. */
+export const COPILOT_SIGN_IN: readonly string[] = ["login"];
+
 export const COPILOT: AcpAgent = {
   kind: "copilot",
   name: "GitHub Copilot",
@@ -62,6 +65,12 @@ export const COPILOT: AcpAgent = {
   // "Always allow" answers later asks too, past what the person answered: only the one-time
   // choices are offered.
   permissionKinds: ["allow_once", "reject_once"],
+  // Seen on 1.0.129 up to its page: the first opens it here, the second also prints it with a code.
+  signIn: COPILOT_SIGN_IN,
+  deviceSignIn: { args: ["login", "--device-code"], host: "github.com" },
+  // GitHub's documentation: it keeps its sign-in in the system's key store, and where Linux has
+  // none it asks in the terminal whether a plain file will do. That is the person's to answer.
+  keepsInKeyStore: true,
   signInByLoad: true,
   sessionModels: copilotModels,
 };

@@ -220,6 +220,13 @@ describe("The listener and the service", () => {
     expect(heardOf({ ...heard, text: "x".repeat(4_001) })).toBeNull();
   });
 
+  it("#5485: a server is named by its id alone when the service asks what it is called", () => {
+    const call = { call: "server", server: "500000000000000001" };
+    expect(callOf({ ...call, channel: CHANNEL, extra: "x" })).toEqual(call);
+    for (const id of [undefined, 5, "", "@me", "1/roles", "../users/@me"])
+      expect(callOf({ call: "server", server: id })).toBeNull();
+  });
+
   it("#4187: a service that was taken over gets no other call, and no signature for another place", async () => {
     const taken = new WebSocketServer({ host: "127.0.0.1", port: 0 });
     try {

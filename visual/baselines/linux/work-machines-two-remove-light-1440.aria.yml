@@ -27,7 +27,7 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "MacBook Pro":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "MacBook Pro" [level=3]
   - text: Two computers have connected as MacBook Pro. That can happen after a Mac is copied to a new one. Remove MacBook Pro here, then connect the one you want to keep.
   - heading "Bots that work here" [level=4]

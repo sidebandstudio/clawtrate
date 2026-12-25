@@ -52,6 +52,15 @@ import { TurnUpdates, type QuestionChunk } from "./updates.ts";
 /** How long a stopped turn's agent has to answer its prompt before its program is ended. */
 export const CANCEL_WAIT_MS = 15_000;
 
+/** A program as one start of it gives it to a session. */
+export interface StartedProgram {
+  readonly process: AgentProcess;
+  /** What only this start of it was given, never to be shown. */
+  readonly secret?: string;
+  /** Told the version it reports as it starts, before anything else is sent: a throw refuses it. */
+  readonly reports?: (version: string) => void;
+}
+
 /**
  * How long a retired program has to end before its replacement would start. One program on a
  * conversation at a time: past this, none is started, and the session closes.
@@ -123,8 +132,9 @@ export class AcpSession implements AgentSession {
   readonly #input: OpenSessionInput;
   readonly #clock: Clock;
   #rpc: AcpRpc;
-  /** Starts the program again, for a retired process. */
-  readonly #restart: (() => AgentProcess) | undefined;
+  /** Makes the program's next start ready, for a retired process, then starts it when called. */
+  readonly #restart: (() => Promise<() => StartedProgram>) | undefined;
+  #reports: StartedProgram["reports"];
   #version = "";
   /**
    * The model the program was started held to, as it was then: undefined for an agent that is
@@ -136,7 +146,7 @@ export class AcpSession implements AgentSession {
   readonly #listeners = new Set<(event: AgentEvent) => void>();
   readonly #open = new OpenWork();
   readonly #asks = new OpenAsks();
-  readonly #secrets: Secrets;
+  #secrets: Secrets;
   #state: SessionEvent = { type: "session", status: "starting" };
   #capabilities: AgentCapabilitiesV1 = {};
   #sessionId: string | null = null;
@@ -174,22 +184,28 @@ export class AcpSession implements AgentSession {
 
   constructor(
     agent: AcpAgent,
-    process: AgentProcess,
+    started: StartedProgram,
     input: OpenSessionInput,
     clock?: Clock,
-    restart?: () => AgentProcess,
+    restart?: () => Promise<() => StartedProgram>,
     heldTo?: string | null,
   ) {
     this.#agent = agent;
-    this.#process = process;
+    this.#process = started.process;
     // A copy: a later change to the caller's object changes nothing here.
     this.#input = { ...input, env: { ...input.env } };
     this.#heldTo = heldTo;
     this.#clock = clock ?? SYSTEM_CLOCK;
     this.#restart = restart;
     this.#mode = input.mode;
-    this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
-    this.#rpc = this.#connect(process);
+    this.#reports = started.reports;
+    this.#secrets = this.#secretsWith(started.secret);
+    this.#rpc = this.#connect(started.process);
+  }
+
+  #secretsWith(own: string | undefined): Secrets {
+    const { toolServer, secrets } = this.#input;
+    return new Secrets([toolServer?.bearerToken, own, ...(secrets ?? [])]);
   }
 
   /** The protocol over `process`; it reaches the session only while it is the current one. */
@@ -291,7 +307,7 @@ export class AcpSession implements AgentSession {
     if (majors === undefined) return;
     const version = isRecord(init.agentInfo) ? text(init.agentInfo.version) : undefined;
     const major = version === undefined ? undefined : majorOf(version);
-    if (major !== undefined && majors.includes(major)) return;
+    if (major !== undefined && majors.includes(major)) return this.#reports?.(version!);
     const proven = majors.map((each) => `${each}.x`).join(" or ");
     const said = version === undefined ? "no version it can be read by" : `version ${version}`;
     throw new UnsupportedVersionError(
@@ -343,8 +359,12 @@ export class AcpSession implements AgentSession {
         why = "exit";
         throw new Error("the retired program did not end");
       }
+      const start = await this.#restart();
       if (this.#isClosed()) throw new Error("the session was closed");
-      this.#process = this.#restart();
+      const { process, secret, reports } = start();
+      this.#process = process;
+      this.#reports = reports;
+      this.#secrets = this.#secretsWith(secret);
       this.#rpc = this.#connect(this.#process);
       await this.#handshake();
       const caps = this.#capabilities;
@@ -639,6 +659,11 @@ export class AcpSession implements AgentSession {
   }
 
   async close(): Promise<void> {
+    this.#close({ outcome: "stopped" });
+  }
+
+  /** Ends the running turn as `ending` says, then the program and the session. */
+  #close(ending: Ending) {
     if (this.#state.status === "closed" || this.#notReady) return;
     // Before anything a listener hears: no turn starts from here, and a restore under way finds
     // the session closed and ends its new process.
@@ -647,7 +672,7 @@ export class AcpSession implements AgentSession {
     const turn = this.#turn;
     if (turn) {
       if (turn.dispatched) this.#rpc.notify("session/cancel", { sessionId: this.#sessionId });
-      this.#end(turn, { outcome: "stopped" });
+      this.#end(turn, ending);
     }
     this.#rpc.detach();
     this.#process.stop();
@@ -952,6 +977,10 @@ export class AcpSession implements AgentSession {
     // agent replays while it loads a conversation (no turn exists until it is loaded), are dropped.
     if (!turn?.dispatched) return;
     for (const event of turn.updates.apply(update)) this.#emit(event);
+    const ran = this.#agent.waitsForAnswer ? ranCall(update) : undefined;
+    if (ran === undefined || this.#turn !== turn || !this.#asks.waitsOn(ran)) return;
+    const message = `${this.#agent.name}'s question could no longer be answered, so its run ended.`;
+    this.#close({ failure: { kind: "other", message } });
   }
 
   #onRequest(id: RpcId, method: string, params: unknown) {
@@ -1059,11 +1088,19 @@ export class AcpSession implements AgentSession {
   }
 }
 
+/** The id of the call `update` says has run, or shows the output of. */
+function ranCall(update: Record<string, unknown>): string | undefined {
+  if (update.sessionUpdate !== "tool_call_update") return undefined;
+  const { status, content } = update;
+  const shows = status === "in_progress" && Array.isArray(content) && content.length > 0;
+  return status === "completed" || shows ? text(update.toolCallId) : undefined;
+}
+
 /**
  * Resolves once `process` itself has ended, whenever that is. A failure only of its transport (a
  * kill that failed) proves no end: then this never resolves, and the wait's bound decides.
  */
-function exitOf(process: AgentProcess): Promise<true> {
+export function exitOf(process: AgentProcess): Promise<true> {
   return new Promise((resolve) => {
     let heard = false;
     const off = process.transport.onExit((exit) => {

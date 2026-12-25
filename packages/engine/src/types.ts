@@ -331,6 +331,8 @@ export interface StateView
    * marked it so themselves, else null.
    */
   unreadOf(person: string): ReadonlyMap<string, number | null>;
+  /** Those of these tasks that may be archived many at once at `now` (`tasks/at-rest.ts`), in order. */
+  atRest(taskIds: readonly string[], now: number): string[];
   /** Everyone's reactions on each of these messages that has any, by its id, in the order given. */
   reactionsOn(messageIds: readonly string[]): ReadonlyMap<string, readonly KeptReaction[]>;
   /** Who started each chat, by its id, of those that keep someone (`chatFrom`). */

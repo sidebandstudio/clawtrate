@@ -64,13 +64,18 @@ function VisiblePicture({
   style: ReturnType<typeof pictureFrame>;
 }) {
   const { client, send, redact, previews, inlinePictures, engine } = useRuntime();
-  const [result, setResult] = useState<Read | null>(null);
+  const { artifactId } = picture;
+  const { target, gatewayId, connectedAt } = drawnOn;
+  const failureKey = JSON.stringify([taskKey, target, gatewayId, connectedAt, canLoad, artifactId]);
+  const [result, setResult] = useState<Read | null>(() => {
+    const error = inlinePictures.failed.get(failureKey);
+    return error === undefined ? null : { error };
+  });
   const [attempt, setAttempt] = useState(0);
   const [decoded, setDecoded] = useState(false);
   const [open, setOpen] = useState(false);
-  const { artifactId } = picture;
-  const { target, gatewayId, connectedAt } = drawnOn;
   useLayoutEffect(() => {
+    if (inlinePictures.failed.has(failureKey)) return;
     let visible = true;
     const load = async (): Promise<Read> => {
       if (!canLoad) return { error: "This connection can't load pictures from the gateway." };
@@ -118,7 +123,9 @@ function VisiblePicture({
       const read = await load().catch(() => ({
         error: "The picture's content could not be read.",
       }));
-      if (visible && slot.measure("pixels" in read ? read.pixels : 0)) setResult(read);
+      if (!visible) return;
+      if ("error" in read) inlinePictures.failed.set(failureKey, read.error);
+      if (slot.measure("pixels" in read ? read.pixels : 0)) setResult(read);
     });
     return () => {
       visible = false;
@@ -138,6 +145,7 @@ function VisiblePicture({
     target,
     attempt,
     canLoad,
+    failureKey,
   ]);
   const alt = picture.prompt
     ? `Picture made from the description: ${redact(picture.prompt)}`
@@ -157,6 +165,7 @@ function VisiblePicture({
           label="Try again"
           testID="bot-picture-retry"
           onPress={() => {
+            inlinePictures.failed.delete(failureKey);
             setDecoded(false);
             setOpen(false);
             setResult(null);
@@ -200,8 +209,12 @@ function VisiblePicture({
               setDecoded(true);
             }}
             onError={() => {
+              const error = "This iPhone couldn't draw the picture.";
               inlinePictures.forget(result.key);
-              setResult({ error: "This iPhone couldn't draw the picture." });
+              inlinePictures.failed.set(failureKey, error);
+              // Its pixels no longer hold a place: the next picture waiting can draw.
+              slot.measure(0);
+              setResult({ error });
             }}
           />
         )}

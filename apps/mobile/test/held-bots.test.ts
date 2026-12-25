@@ -9,7 +9,12 @@
 // name and text is invented.
 
 import "./row-gestures.ts";
-import { taskLinkMarkdown, type BridgeCommand, type ConnectionState } from "@clawtrate/core";
+import {
+  taskLinkMarkdown,
+  type BridgeCommand,
+  type ClawtrateState,
+  type ConnectionState,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { waitForScreen as settle } from "./fixtures/render.ts";
@@ -25,6 +30,8 @@ import { NavBarScreen } from "../src/components/NavBar.tsx";
 import { ScreenFrame } from "../src/components/ScreenFrame.tsx";
 import { homeWork } from "../src/lists.ts";
 import { LIGHT } from "../src/theme/tokens.ts";
+import { Dot } from "../src/components/ui.tsx";
+import { stripFor } from "../src/presentation/strip.ts";
 import { Home } from "../src/screens/Home.tsx";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import type { WindowShape } from "../src/presentation/panes.ts";
@@ -765,7 +772,45 @@ describe("#3475: Home's top in the system's navigation bar", () => {
     const connecting = await inBar({ connection: { status: "connecting", retryAt: null } });
     const [waiting] = connecting.left();
     expect(waiting!.accessibilityLabel).toMatch(/^Settings, Connecting to .+$/);
-    expect(waiting!.badge!.style.backgroundColor).toBe(LIGHT.warn);
+    expect(waiting!.badge!.style.backgroundColor).toBe(LIGHT["text-faint"]);
+  });
+
+  it("#1435: Settings' dot, in the bar and on the round button, is the strip's colour and says its state: grey while the app tries again by itself, red once it has stopped, amber only when the person must act", async () => {
+    const made = await phone();
+    const refused = { code: "UNREACHABLE", message: "Connection refused.", hint: null };
+    // The strip's dot for each of its tones (Strip.tsx).
+    const stripDot = { danger: LIGHT.danger, off: LIGHT["text-faint"] };
+    for (const [connection, color, heard] of [
+      [{ status: "connected" }, LIGHT["accent-line"], "Connected to"],
+      [{ status: "connecting", retryAt: null }, LIGHT["text-faint"], "Connecting to"],
+      [
+        { status: "reconnecting", retryAt: Date.now() + 6_000 },
+        LIGHT["text-faint"],
+        "Connecting to",
+      ],
+      [{ status: "error", retryAt: null, error: refused }, LIGHT.danger, "Can't reach"],
+      // Pairing waits for the person, and the strip says nothing of it.
+      [{ status: "pairing", retryAt: null }, LIGHT.warn, "Connecting to"],
+    ] as const) {
+      const { drawn, left } = await inBar({ connection });
+      const { state } = drawn.renderer.root.findByType("StatusStrip" as never).props as {
+        state: ClawtrateState;
+      };
+      const strip = stripFor(state, "none", null);
+      if (strip) expect(stripDot[strip.tone], connection.status).toBe(color);
+      else expect(["connected", "pairing"]).toContain(connection.status);
+      const [settings] = left();
+      expect(settings!.badge!.style.backgroundColor, connection.status).toBe(color);
+      expect(settings!.accessibilityLabel).toMatch(new RegExp(`^Settings, ${heard} .+$`));
+      const round = await draw(made, { connection });
+      const button = one(round, "settings-button");
+      expect(button.props.accessibilityValue.text).toMatch(new RegExp(`^${heard} .+$`));
+      const dot = round.renderer.root.find((node) =>
+        String(node.props.testID).startsWith("connection-dot-"),
+      );
+      const shown = dot.findByType(Dot).children[0] as ReactTestInstance;
+      expect(shown.props.style.backgroundColor, connection.status).toBe(color);
+    }
   });
 
   it("#3475: New task, Search and Settings in the bar press through to Home's own actions", async () => {

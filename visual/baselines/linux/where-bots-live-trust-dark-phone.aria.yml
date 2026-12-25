@@ -1,0 +1,24 @@
+- dialog "Connect to homelab?":
+  - heading "Connect to homelab?" [level=2]
+  - paragraph: This Mac doesn't know homelab yet. Continue only if it's yours or you trust it.
+  - group: Show its key
+  - button "Cancel"
+  - button "Connect"
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another computer? Use this Mac to work with them.
+  - button "Connect"
+  - status
+- dialog "homelab isn't connected yet.":
+  - button "Back"
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots work on a computer you choose, on your own Claude or ChatGPT plan.
+  - heading "Where your bots live" [level=3]
+  - list:
+    - listitem:
+      - heading "homelab isn't connected yet." [level=2]
+      - button "Connect"
+- status

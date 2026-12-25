@@ -1,6 +1,6 @@
 - status
 - region "Add a computer":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "Add a computer" [level=3]
   - text: Run your bots on another computer Your bots stay on this Mac. Make a code here, then use it on the other computer.
   - button "Make a code"
@@ -14,7 +14,7 @@
   - textbox "Setup code"
   - button "Paste"
   - status
-  - text: "Clawtrate is open on that computer There: Settings, Computers, Connect a phone, then Copy code. It runs there with no window In a terminal there, run"
+  - text: "Clawtrate is open on that computer On the other computer: Settings › Computers › This Mac or This PC › Connect a phone or computer, then Copy code. It runs there with no window In a terminal there, run"
   - code: ~/.local/bin/clawtrate-engine pair
   - text: and copy the link it prints.
   - button "Connect" [disabled]

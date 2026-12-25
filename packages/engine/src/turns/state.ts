@@ -99,14 +99,14 @@ const TARGET_END = `CASE WHEN h.tool <> 'message_bot' OR t.id IS NULL THEN NULL
  * The items' rows as `toItem` reads them, each a call that started a task with that task's first
  * turn, as the handoff made by this very turn's call bound it.
  */
-export const ITEMS = `SELECT items.*, (SELECT json_object(
+export const ITEMS = `SELECT items.*, CASE WHEN items.started_task_id IS NULL THEN NULL ELSE (SELECT json_object(
     'turnId', h.turn_id, 'botId', CASE WHEN h.tool = 'message_bot' THEN h.bot_id END,
     'state', CASE WHEN t.id IS NULL THEN 'gone' WHEN t.archived_at IS NOT NULL THEN 'archived' ELSE 'open' END,
     'end', ${TARGET_END},
     'files', json((SELECT m.files_json FROM turns r JOIN messages m ON m.id = r.message_id
       WHERE r.id = h.turn_id AND h.tool = 'message_bot')))
     FROM handoffs h LEFT JOIN tasks t ON t.id = h.task_id
-    WHERE h.task_id = items.started_task_id AND h.source_turn_id = items.turn_id)
+    WHERE h.task_id = items.started_task_id AND h.source_turn_id = items.turn_id) END
   AS handoff,
   CASE WHEN items.started_task_id IS NULL THEN NULL
     WHEN EXISTS (SELECT 1 FROM handoffs h WHERE h.task_id = items.started_task_id

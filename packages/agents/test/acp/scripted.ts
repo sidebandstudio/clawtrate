@@ -2,6 +2,7 @@
 // Each request the adapter sends is a call the test answers, or one a default answers; the test
 // sends the agent's updates and requests itself. Nothing here runs a program or a model.
 
+import { onTestFinished } from "vitest";
 import type { AgentEvent, AgentSession, ProgramExit } from "../../src/index.ts";
 import type { Clock } from "../../src/clock.ts";
 import type { CodexProcess } from "../../src/codex/transport.ts";
@@ -82,8 +83,11 @@ export class ScriptedAcp {
   readonly #answers = new Map<number | string, (frame: Record<string, unknown>) => void>();
   #nextId = 1000;
   #exited = false;
+  #ended: ProgramExit | undefined;
 
   constructor(capabilities: Record<string, unknown> = OPENCODE_CAPABILITIES) {
+    // No program outlives its test, nor what its start was given.
+    onTestFinished(() => this.exit({ status: "cancelled" }));
     this.on("initialize", (call) =>
       call.answer({
         protocolVersion: 1,
@@ -111,6 +115,8 @@ export class ScriptedAcp {
           return () => this.#frameListeners.delete(listener);
         },
         onExit: (listener) => {
+          // Heard at once when it has ended, as a real one's is.
+          if (this.#ended !== undefined) listener(this.#ended);
           this.#exitListeners.add(listener);
           return () => this.#exitListeners.delete(listener);
         },
@@ -183,6 +189,7 @@ export class ScriptedAcp {
   exit(exit: ProgramExit): void {
     if (this.#exited) return;
     this.#exited = true;
+    this.#ended = exit;
     for (const listener of [...this.#exitListeners]) listener(exit);
   }
 

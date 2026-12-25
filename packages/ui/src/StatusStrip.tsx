@@ -133,7 +133,7 @@ export function stripFor(
   if (unreached?.key)
     return {
       tone: "danger",
-      text: unreached.title,
+      text: unreached.title.replace(/\.$/, ""),
       more: null,
       action: "computer",
       countdown: false,
@@ -142,7 +142,7 @@ export function stripFor(
     return {
       tone: "danger",
       text: unreached.title.replace(/\.$/, ""),
-      more: unreached.code ? OTHER_WORDS.runOnce(unreached.code) : lineText(unreached.line),
+      more: lineText(unreached.line),
       action: "tryAgain",
       countdown: false,
       // What to check on the local network is more than one row.

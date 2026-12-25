@@ -154,6 +154,7 @@ export function PairedDevices({
   computer = "this computer",
   needsWayBack = false,
   joined,
+  opened = false,
   announce,
 }: {
   machine: string;
@@ -169,6 +170,8 @@ export function PairedDevices({
   needsWayBack?: boolean;
   /** The latest device the engine said has joined, by its id: the list is read again for it. */
   joined?: string | undefined;
+  /** Settings was opened for them: the heading takes the keyboard once the list is there. */
+  opened?: boolean;
   announce: ((text: string) => void) | null;
 }) {
   const bridge = useBridge();
@@ -223,6 +226,14 @@ export function PairedDevices({
     if (was.on !== boundTo || (active !== null && active !== document.body)) return;
     (renameButtons.current.get(was.id) ?? heading.current)?.focus();
   }, [pending, boundTo]);
+  const toHeading = useRef(opened);
+  const isListed = read.kind === "listed";
+  useEffect(() => {
+    if (!isListed || !toHeading.current) return;
+    toHeading.current = false;
+    heading.current?.scrollIntoView?.({ block: "start" });
+    heading.current?.focus({ preventScroll: true });
+  }, [isListed]);
   // Another connection or grant: nothing open on the last one stays.
   const [shownFor, setShownFor] = useState(boundTo);
   if (shownFor !== boundTo) {
