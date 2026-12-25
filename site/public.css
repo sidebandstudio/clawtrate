@@ -167,11 +167,28 @@ svg {
   --discord: url("assets/logos/discord-blurple.svg");
   --github: url("assets/logos/github-black.svg");
 }
+/* On paper and in a high-contrast mode the background isn't the page's own. */
+@media print, (forced-colors: active) and (prefers-color-scheme: light) {
+  :root,
+  .channel-ui,
+  .channels,
+  .out-link {
+    --discord: url("assets/logos/discord-blurple.svg");
+    --github: url("assets/logos/github-black.svg");
+  }
+}
+@media (forced-colors: active) and (prefers-color-scheme: dark) {
+  :root {
+    --discord: url("assets/logos/discord-white.svg");
+    --github: url("assets/logos/github-white.svg");
+  }
+}
 .i-discord,
 .i-github,
 .i-slack {
   display: inline-block;
   background: center / contain no-repeat;
+  print-color-adjust: exact;
 }
 .i-discord {
   background-image: var(--discord);

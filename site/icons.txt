@@ -1,19 +1,8 @@
-Each brand belongs to its owner. Its mark stands beside its name, only to say what Clawtrate works with or links to.
-
-The services' marks are their owners' own files, unchanged (assets/logos):
-Discord — the symbol, blurple and white, https://discord.com/branding
-GitHub — the Invertocat, black and white, https://brand.github.com/foundations/logo
-Gmail and Google Calendar — Google, https://www.gstatic.com/images/branding/productlogos/gmail_2026/v2/web/192px.svg
-and https://www.gstatic.com/images/branding/productlogos/calendar_2026/v2/web/192px.svg
-Slack — the icon in full color, https://slack.com/media-kit
-
-The agent programs' marks are the ones the app draws. Their credits are in
-https://github.com/sidebandstudio/clawtrate/blob/main/THIRD_PARTY_NOTICES.md
-Claude Code, Codex, GitHub Copilot and Kiro — Lobe Icons (MIT), https://github.com/lobehub/lobe-icons
+Apple, Instagram and X marks come from Simple Icons (CC0 1.0).
+The Claude and OpenAI marks use Clawtrate's existing provider artwork.
+See https://github.com/sidebandstudio/clawtrate/blob/main/THIRD_PARTY_NOTICES.md
+for the provider icon credits. Each brand belongs to its owner.
 Gemini — Google, https://www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png
-OpenCode — Simple Icons (CC0 1.0), https://simpleicons.org
-
-Apple, Claude, Instagram and X marks come from Simple Icons (CC0 1.0).
 
 Interface icons from Lucide
 ISC License
@@ -66,8 +55,11 @@ T3 Code — https://github.com/pingdotgg/t3code/blob/main/assets/prod/t3-black-w
 OpenClaw — https://openclaw.ai/favicon.svg
 Hermes Agent — https://github.com/NousResearch/hermes-agent/blob/main/assets/icon-master.svg
 Linux Tux by Larry Ewing — https://www.kernel.org/theme/images/logos/tux.png
-Google Calendar — https://ssl.gstatic.com/calendar/images/dynamiclogo_2020q4/calendar_31_2x.png
-Gmail — https://commons.wikimedia.org/wiki/File:Gmail_icon_(2020).svg
+Discord, blurple and white — https://discord.com/branding
+GitHub, black and white — https://brand.github.com/foundations/logo
+Slack — https://slack.com/media-kit
+Google Calendar — https://www.gstatic.com/images/branding/productlogos/calendar_2026/v2/web/192px.svg
+Gmail — https://www.gstatic.com/images/branding/productlogos/gmail_2026/v2/web/192px.svg
 OpenCode — Simple Icons 16.38.1 (CC0) https://simpleicons.org/icons/opencode.svg
 Claude Code, Codex, Kiro and GitHub Copilot — https://github.com/lobehub/lobe-icons
 Kiro and GitHub Copilot use the paths from @lobehub/icons-static-svg 1.106.0 as in Clawtrate’s app.
