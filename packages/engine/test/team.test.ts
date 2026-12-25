@@ -2226,6 +2226,9 @@ describe("#3617: what each role may ask for", () => {
       "task.mark",
       "task.archive",
       "task.restore",
+      // Many chats at once: each has to be theirs, as one alone has.
+      "tasks.archive",
+      "tasks.restore",
       "task.model.set",
       "call.start",
       "call.settle",
@@ -2276,6 +2279,7 @@ describe("#3617: what each role may ask for", () => {
       "checkin.get",
       "checkin.removed",
       "checkin.runs",
+      "checkin.runs.old",
       "checkins.runs",
       "work.counts",
       "bot.runs",

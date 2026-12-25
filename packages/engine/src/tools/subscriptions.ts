@@ -93,9 +93,13 @@ export const opensSignIn = (
   context: ToolContext,
   programs: ToolPrograms,
   subscription: Pick<Subscription, "agent" | "id">,
-) =>
-  agentRow(programs, subscription.agent)?.canSignIn === true &&
-  signInOpens(subscription.agent, subscription.id, context);
+) => {
+  const row = agentRow(programs, subscription.agent);
+  return (
+    (row?.canSignIn === true || row?.signsInBy === "page") &&
+    signInOpens(subscription.agent, subscription.id, context)
+  );
+};
 
 /**
  * Where the person signs a subscription of `agent` in: from Settings, on the bot's computer where

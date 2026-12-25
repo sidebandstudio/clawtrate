@@ -508,10 +508,13 @@ describe("the Claude Code adapter, against recordings", () => {
         { id: "decline", label: "Decline" },
       ],
     });
-    // The hook before each tool is used is installed, for tools and skills' shell commands.
+    // The hook before each tool is used is installed, for tools and skills' shell commands, and the
+    // one after it.
     expect(Object.keys(played.replay.opened[0]!.hooks ?? {})).toEqual([
       "PreToolUse",
       "PreSkillShellCommand",
+      "PostToolUse",
+      "PostToolUseFailure",
     ]);
     await watched.session.respond({
       requestId: (asked as { id: string }).id,

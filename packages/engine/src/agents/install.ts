@@ -13,9 +13,12 @@
 //   <lock file>` on Linux. It gets only `HOME`, `LANG`, a fixed `PATH` (the system's folders, then
 //   the person's `~/.local/bin`) and the agent's own variables. The tool takes the lock itself,
 //   without waiting, and holds it while bash runs the script; when another holds it, it starts
-//   nothing and exits 75. The lock file is one fixed path under the person's home for each agent,
-//   on macOS Claude Code's the very one the desktop app takes, so the app and an engine, or two
-//   engines, never install the same agent at once.
+//   nothing and exits 75. On Linux `systemd-run --user --scope` comes before it where the person's
+//   service manager answers: it becomes the lock tool, in a scope of its own beside the engine's
+//   service, so an engine that is stopped or started again leaves the installer running. The lock
+//   file is one fixed path under the person's home for each agent, on macOS Claude Code's the very
+//   one the desktop app takes, so the app and an engine, or two engines, never install the same
+//   agent at once.
 import { randomBytes } from "node:crypto";
 import {
   accessSync,
@@ -123,6 +126,8 @@ export interface InstallLock {
   readonly neverStarted: readonly number[];
   /** Whether the lock stays held for as long as the installer runs: a free one says that none does. */
   readonly tellsRunning: boolean;
+  /** What, before the lock tool, starts it apart from the engine's own service. */
+  readonly scope?: { readonly tool: string; readonly flags: readonly string[] };
 }
 
 /**
@@ -138,7 +143,8 @@ export interface InstallLock {
  *   start bash; 71, a system call failed before the start. A script ended by a signal is 128 and
  *   the signal's number. The folder is where a program keeps its state for one person, always
  *   under the home: `XDG_STATE_HOME` can differ between two engines, which would then take two
- *   locks.
+ *   locks. In a scope, `systemd-run` is replaced by `flock`, so each end is still `flock`'s; one
+ *   that can't make the scope ends with 1, which is why the same start tries the lock first.
  */
 export const INSTALL_LOCKS: Readonly<Partial<Record<NodeJS.Platform, InstallLock>>> = {
   darwin: {
@@ -156,6 +162,10 @@ export const INSTALL_LOCKS: Readonly<Partial<Record<NodeJS.Platform, InstallLock
     unsure: [LOCK_BUSY],
     neverStarted: [65, 66, 69, 71, 73],
     tellsRunning: true,
+    scope: {
+      tool: "/usr/bin/systemd-run",
+      flags: ["--user", "--scope", "--collect", "--quiet", "--"],
+    },
   },
 };
 
@@ -558,6 +568,18 @@ function ownedPrivately(path: string, kind: "directory" | "file"): boolean {
   );
 }
 
+/** Where `systemd-run` reaches this person's service manager: by their own number, and nowhere else. */
+const runtimeFolder = (): string => `/run/user/${process.getuid?.()}`;
+
+/** Whether that folder is there and this person's own; tests give one of theirs. */
+export const ownRuntime = (folder = runtimeFolder()): boolean => {
+  try {
+    return ownedPrivately(folder, "directory");
+  } catch {
+    return false;
+  }
+};
+
 /** Whether a program is there and may be run. */
 export const canRun = (path: string): boolean => {
   try {
@@ -608,9 +630,25 @@ const control = (text: string) =>
 const same = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((value, index) => value === b[index]);
 
+/** `launch` in a scope of its own when `scoped`, with the one variable `systemd-run` needs. */
+const inScope = (
+  { scope }: InstallLock,
+  scoped: boolean,
+  { command, args, env, ...rest }: ProgramLaunch,
+): ProgramLaunch =>
+  !scoped || scope === undefined
+    ? { command, args, env, ...rest }
+    : {
+        command: scope.tool,
+        args: [...scope.flags, command, ...args],
+        env: { ...env, XDG_RUNTIME_DIR: runtimeFolder() },
+        ...rest,
+      };
+
 /**
  * The start of an attempt's script under `lockFile`, as it must be: the person's home, the
- * language, the fixed `PATH` and the agent's own variables, and nothing of the engine's.
+ * language, the fixed `PATH` and the agent's own variables, and nothing of the engine's. `scoped`,
+ * it runs in a scope of its own.
  */
 export const installLaunch = (
   lock: InstallLock,
@@ -619,42 +657,71 @@ export const installLaunch = (
   script: string,
   home: string,
   lang: string,
-): ProgramLaunch => ({
-  command: lock.tool,
-  args: [...lock.flags, lockFile, BASH, script, ...(spec.args ?? [])],
-  env: { HOME: home, LANG: lang, PATH: installPath(home), ...spec.env },
-  cwd: dirname(script),
-});
+  scoped = false,
+): ProgramLaunch =>
+  inScope(lock, scoped, {
+    command: lock.tool,
+    args: [...lock.flags, lockFile, BASH, script, ...(spec.args ?? [])],
+    env: { HOME: home, LANG: lang, PATH: installPath(home), ...spec.env },
+    cwd: dirname(script),
+  });
 
 /**
  * A try of the lock alone: it takes a free one for as long as bash needs to end with 0, and runs
- * nothing of an installer's. A held one ends it with `LOCK_BUSY`.
+ * nothing of an installer's. A held one ends it with `LOCK_BUSY`. `scoped`, it is made as such an
+ * install starts, so any other end says that none can start that way here.
  */
 export const lockTry = (
   lock: InstallLock,
   lockFile: string,
   home: string,
   lang: string,
+  scoped = false,
+): ProgramLaunch =>
+  inScope(lock, scoped, {
+    command: lock.tool,
+    args: [...lock.flags, lockFile, BASH, "-c", "exit 0"],
+    env: { HOME: home, LANG: lang, PATH: SYSTEM_PATH },
+    cwd: dirname(lockFile),
+  });
+
+/** Linux's lock tried and waited for: it ends with 0 once it is free, `LOCK_BUSY` after `seconds`. */
+export const lockWait = (
+  lock: InstallLock,
+  lockFile: string,
+  home: string,
+  lang: string,
+  seconds: number,
 ): ProgramLaunch => ({
-  command: lock.tool,
-  args: [...lock.flags, lockFile, BASH, "-c", "exit 0"],
-  env: { HOME: home, LANG: lang, PATH: SYSTEM_PATH },
-  cwd: dirname(lockFile),
+  ...lockTry(lock, lockFile, home, lang),
+  args: ["-w", String(seconds), "-E", String(LOCK_BUSY), lockFile, BASH, "-c", "exit 0"],
 });
 
 /**
  * The check of an install's start: exactly `<lock tool> <its flags> <lockFile> /bin/bash <script>`
  * and the installer's own arguments, the script an attempt's own in `root`, run in its folder,
  * with only its variables, `HOME` the person's `home` and `PATH` the one `installPath` makes of it.
+ * `scoped`, exactly the scope's own command before all that, and `XDG_RUNTIME_DIR` this person's.
  * It throws before anything starts.
  */
 export const installCheck =
-  (lock: InstallLock, spec: InstallerSpec, lockFile: string, root: string, home: string) =>
+  (
+    lock: InstallLock,
+    spec: InstallerSpec,
+    lockFile: string,
+    root: string,
+    home: string,
+    scoped = false,
+  ) =>
   (launch: ProgramLaunch): void => {
-    const fixed = [...lock.flags, lockFile, BASH];
+    const scope = scoped ? lock.scope : undefined;
+    const [command, ...fixed] = [
+      ...(scope === undefined ? [] : [scope.tool, ...scope.flags]),
+      ...[lock.tool, ...lock.flags, lockFile, BASH],
+    ];
     const script = launch.args[fixed.length];
     const fine =
-      launch.command === lock.tool &&
+      launch.command === command &&
       same(launch.args.slice(fixed.length + 1), spec.args ?? []) &&
       same(launch.args.slice(0, fixed.length), fixed) &&
       script !== undefined &&
@@ -665,13 +732,14 @@ export const installCheck =
       dirname(dirname(script)) === root &&
       launch.windowsVerbatimArguments === undefined;
     if (!fine) throw new Error("refusing a command the install doesn't start");
-    const keys = [...FIXED_KEYS, ...Object.keys(spec.env)];
+    const own = { ...spec.env, ...(scope && { XDG_RUNTIME_DIR: runtimeFolder() }) };
+    const keys = [...FIXED_KEYS, ...Object.keys(own)];
     for (const [key, value] of Object.entries(launch.env))
       if (!keys.includes(key) || value.length > 4096 || control(value))
         throw new Error("refusing an environment variable the install doesn't pass");
     if (launch.env.HOME !== home || launch.env.PATH !== installPath(home))
       throw new Error("refusing an environment variable the install doesn't pass");
-    for (const [key, value] of Object.entries(spec.env))
+    for (const [key, value] of Object.entries(own))
       if (launch.env[key] !== value)
         throw new Error("refusing an environment variable the install doesn't pass");
     if (launch.cwd !== dirname(script))

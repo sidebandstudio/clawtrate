@@ -1,33 +1,42 @@
 // GitHub Copilot on an engine that offers it: the check-only switch turns it on here, as no
 // released build does yet. Its row has its own install line and sign-in command, never another
-// program's; the engine never runs that install or starts that sign-in; it runs on one
+// program's; its sign-in opens its page here or goes by a code; it runs on one
 // subscription; a bot on it starts on Copilot's own model and is held to its mode. A message whose
 // first word is a slash command is never sent to it, whoever sends it. No program is started: the
 // adapter here is a stand-in with the Copilot adapter's own capabilities, and the look's answer is
 // the test's.
 import { randomUUID } from "node:crypto";
+import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   AcpAdapter,
   COPILOT,
+  COPILOT_SIGN_IN,
   ScriptedAgent,
   type AgentAdapter,
   type AgentLook,
+  type DeviceSignIn,
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { COPILOT_LINES } from "../src/agents/installers.ts";
-import { startEngine, type EngineRecord, type Payload, type ShellAgent } from "../src/index.ts";
+import { COPILOT_LINES, signInNeededLine } from "../src/agents/installers.ts";
+import { SIGN_IN_DONE_WAIT_MS } from "../src/agents/setup.ts";
+import {
+  SIGN_IN_LOOK_MS,
+  startEngine,
+  type EngineRecord,
+  type Payload,
+  type ShellAgent,
+} from "../src/index.ts";
 import { ASKS_FIRST_TEXT } from "../src/situation.ts";
 import {
   AGENTS,
   isOffered,
   NOT_OFFERED_LINE,
   offerUnreleased,
-  signInNeededLine,
   SLASH_COMMAND_LINES,
   type ShellSubscription,
 } from "../src/wire/frames.ts";
@@ -45,6 +54,15 @@ const LINE = "Copilot bots don't take slash commands. Start your message with a 
 /** The Copilot adapter's own capabilities, read from it: nothing is started for that. */
 const CAPABILITIES = new AcpAdapter({ agent: COPILOT, version: "0.0.0-test" }).capabilities();
 
+/** A sign-in by a page and a code that waits; both are made up. */
+const DEVICE: DeviceSignIn = {
+  url: "https://github.com/login/device",
+  code: "MADE-UPBB",
+  ended: new Promise(() => {}),
+  exited: Promise.resolve(),
+  stop: async () => {},
+};
+
 /** Copilot as the engine sees it: the adapter's capabilities, a look, and scripted turns. */
 function copilot(look: AgentLook, turns: ScriptStep[][]) {
   const agent = new ScriptedAgent({ turns, sessionId: "ses_copilot", capabilities: CAPABILITIES });
@@ -53,6 +71,13 @@ function copilot(look: AgentLook, turns: ScriptStep[][]) {
     kind: "copilot",
     capabilities: () => agent.capabilities(),
     look: async () => look,
+    deviceSignIn: async () => ({ started: DEVICE }),
+    signInLaunch: async ({ env, cwd }) => ({
+      command: join(env.PATH!, "copilot"),
+      args: COPILOT_SIGN_IN,
+      cwd,
+      env: { ...env },
+    }),
     async openSession(input) {
       opened.push(input);
       return agent.openSession(input);
@@ -68,7 +93,13 @@ function setUpStand() {
     started,
     start: (launch: unknown) => {
       started.push(launch);
-      return { exited: new Promise<never>(() => {}), end: async () => {} };
+      const { promise: exited, resolve } = Promise.withResolvers<{
+        code: null;
+        signal: "SIGTERM";
+        started: true;
+      }>();
+      const end = async () => resolve({ code: null, signal: "SIGTERM", started: true });
+      return { exited, end };
     },
   };
 }
@@ -76,12 +107,16 @@ function setUpStand() {
 async function engineWith(adapter: AgentAdapter) {
   const setUp = setUpStand();
   const fetched: string[] = [];
+  const path = tempDir("path-");
+  writeFileSync(join(path, "copilot"), "#!/bin/sh\nexit 3\n");
+  chmodSync(join(path, "copilot"), 0o755);
+  const clock = manualClock();
   const engine = await startEngine({
     home: join(tempDir("engine-copilot-"), "home"),
     ownerSecret: SECRET,
     agents: new Map([["copilot", adapter]]),
-    env: { PATH: tempDir("path-") },
-    clock: manualClock(),
+    env: { PATH: path },
+    clock,
     setUp: {
       start: setUp.start,
       platform: "darwin",
@@ -96,7 +131,7 @@ async function engineWith(adapter: AgentAdapter) {
   onTestFinished(() => engine.close());
   const peer = await owner(engine.port);
   peer.send({ t: "follow", stream: "shell" });
-  return { engine, peer, setUp, fetched };
+  return { engine, peer, setUp, fetched, clock };
 }
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
@@ -190,7 +225,7 @@ describe("GitHub Copilot, offered", () => {
     expect(setUp.started).toEqual([]);
   });
 
-  it("there: signed in, signed out or not known, as its look says, and its sign-in left to its own command", async () => {
+  it("#5467: there: signed in, signed out or not known, as its look says, and its sign-in opened here or by a code", async () => {
     for (const [signedIn, state] of [
       [true, "ready"],
       [false, "not-signed-in"],
@@ -204,16 +239,86 @@ describe("GitHub Copilot, offered", () => {
       const { adapter } = copilot(look, []);
       const { peer, setUp } = await engineWith(adapter);
       const row = rowOf(await shellWith(peer, settled))!;
-      expect(row, state).toMatchObject({ state, signInCommand: "copilot login", canSignIn: false });
-      for (const kind of ["agent.sign-in", "agent.sign-in.away"]) {
-        const asked = await send(peer, "call", kind, { agent: "copilot" });
-        expect(asked, kind).toMatchObject({
-          ok: true,
-          value: { result: "failed", reason: "not-supported" },
-        });
-      }
-      expect(setUp.started).toEqual([]);
+      // An app that doesn't know `signsInBy` has its command to show.
+      expect(row, state).toMatchObject({
+        state,
+        signInCommand: "copilot login",
+        canSignIn: false,
+        signsInBy: "page",
+      });
+      const agent = { agent: "copilot" };
+      const by = signedIn === true ? "already" : "started";
+      const here = await send(peer, "call", "agent.sign-in", agent);
+      expect(here.value, state).toMatchObject({ result: by });
+      expect(setUp.started, state).toMatchObject(by === "started" ? [{ args: ["login"] }] : []);
+      await send(peer, "call", "agent.sign-in.stop", agent);
+      const { value } = await send(peer, "call", "agent.sign-in.away", agent);
+      expect(value, state).toMatchObject(
+        by === "already"
+          ? { result: "already" }
+          : { result: "started", way: "device", url: DEVICE.url, code: DEVICE.code },
+      );
     }
+  });
+
+  it("#5467: on a computer with no key store, no sign-in starts and the answer says so", async () => {
+    const { adapter } = copilot({ found: true, signedIn: false }, []);
+    const { peer, setUp } = await engineWith({ ...adapter, lacksKeyStore: async () => true });
+    await shellWith(peer, settled);
+    for (const kind of ["agent.sign-in", "agent.sign-in.away"]) {
+      const { value } = await send(peer, "call", kind, { agent: "copilot" });
+      expect(value, kind).toEqual({ result: "failed", reason: "no-key-store" });
+    }
+    expect(setUp.started).toEqual([]);
+  });
+
+  it("#5467: after the code, only its own look says it is signed in: it waits, then didn't finish", async () => {
+    const look = { signedIn: false, made: 0 };
+    const ends: ((end: "completed" | "failed") => void)[] = [];
+    const { adapter } = copilot({ found: true }, []);
+    const { peer, clock } = await engineWith({
+      ...adapter,
+      look: async () => {
+        look.made += 1;
+        return { found: true, signedIn: look.signedIn };
+      },
+      async deviceSignIn() {
+        const { promise: ended, resolve } = Promise.withResolvers<"completed" | "failed">();
+        ends.push(resolve);
+        return { started: { ...DEVICE, ended } };
+      },
+    });
+    await shellWith(peer, settled);
+    const start = () => send(peer, "call", "agent.sign-in.away", { agent: "copilot" });
+    const row = (match: (row: ShellAgent) => boolean) =>
+      shellWith(peer, (frame) => match(rowOf(frame)!));
+
+    /** Does `act`, and waits for the look it leads to and what the engine makes of it. */
+    const looks = async (act: () => void) => {
+      const before = look.made;
+      act();
+      await vi.waitFor(() => expect(look.made).toBeGreaterThan(before));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    };
+
+    // It says it completed and its look doesn't: still waiting, then over.
+    await start();
+    await looks(() => ends[0]!("completed"));
+    clock.advance(SIGN_IN_DONE_WAIT_MS - 1);
+    expect((await send(peer, "call", "agents.look", {})).value).toMatchObject({
+      agents: expect.arrayContaining([
+        expect.objectContaining({ agent: "copilot", signingIn: true, lastSignIn: null }),
+      ]),
+    });
+    clock.advance(1);
+    await row((each) => each.lastSignIn === "failed" && !each.signingIn);
+
+    // The look says so a moment after: signed in.
+    await start();
+    await looks(() => ends[1]!("completed"));
+    look.signedIn = true;
+    await looks(() => clock.advance(SIGN_IN_LOOK_MS));
+    await row((each) => each.state === "ready" && each.lastSignIn === "finished");
   });
 
   it("lists the models its look gave, its own marked, and runs on one subscription", async () => {
@@ -328,7 +433,7 @@ describe("GitHub Copilot, offered", () => {
 
   it("a turn it refuses for want of a sign-in says to run its own sign-in", async () => {
     expect(signInNeededLine("copilot")).toBe(
-      "GitHub Copilot isn't signed in for this model. Run copilot login in Terminal, then try again.",
+      "GitHub Copilot isn't signed in. Sign in to it in Settings, then try again.",
     );
   });
 });

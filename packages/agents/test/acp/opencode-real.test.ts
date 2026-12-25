@@ -497,6 +497,31 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
     await session.close();
   }, 60_000);
 
+  it.each([
+    ["that asks", { permissionMode: "ask" }],
+    ["on its own rules", {}],
+  ] as const)(
+    "a bot %s: a command has none of what the start was given",
+    async (_, mode) => {
+      const command = 'echo "own:$OPENCODE_SERVER_USERNAME$OPENCODE_SERVER_PASSWORD:own"';
+      providers.replies.push(
+        { call: "bash", args: { command, description: "Say it" } },
+        { say: ["Said."] },
+      );
+      const { session, heard } = await start(mode);
+      await session.startTurn({ turnId: "t1", text: words("Say it"), files: [] });
+      const asked = await heard.nextOf("request");
+      // Left open for a while: its run goes on waiting.
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      expect(heard.of("turn_ended")).toEqual([]);
+      await session.respond({ requestId: asked.id, answer: { optionId: "once" } });
+      expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+      expect(providers.seen.at(-1)!.includes("own::own")).toBe(true);
+      await session.close();
+    },
+    60_000,
+  );
+
   it("shows a command's permission request, and the person's refusal fails the call", async () => {
     providers.replies.push({ call: "bash", args: { command: "echo hi", description: "Say hi" } });
     const { session, heard } = await start();

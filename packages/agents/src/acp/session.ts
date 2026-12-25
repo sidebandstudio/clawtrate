@@ -659,6 +659,11 @@ export class AcpSession implements AgentSession {
   }
 
   async close(): Promise<void> {
+    this.#close({ outcome: "stopped" });
+  }
+
+  /** Ends the running turn as `ending` says, then the program and the session. */
+  #close(ending: Ending) {
     if (this.#state.status === "closed" || this.#notReady) return;
     // Before anything a listener hears: no turn starts from here, and a restore under way finds
     // the session closed and ends its new process.
@@ -667,7 +672,7 @@ export class AcpSession implements AgentSession {
     const turn = this.#turn;
     if (turn) {
       if (turn.dispatched) this.#rpc.notify("session/cancel", { sessionId: this.#sessionId });
-      this.#end(turn, { outcome: "stopped" });
+      this.#end(turn, ending);
     }
     this.#rpc.detach();
     this.#process.stop();
@@ -972,6 +977,10 @@ export class AcpSession implements AgentSession {
     // agent replays while it loads a conversation (no turn exists until it is loaded), are dropped.
     if (!turn?.dispatched) return;
     for (const event of turn.updates.apply(update)) this.#emit(event);
+    const ran = this.#agent.waitsForAnswer ? ranCall(update) : undefined;
+    if (ran === undefined || this.#turn !== turn || !this.#asks.waitsOn(ran)) return;
+    const message = `${this.#agent.name}'s question could no longer be answered, so its run ended.`;
+    this.#close({ failure: { kind: "other", message } });
   }
 
   #onRequest(id: RpcId, method: string, params: unknown) {
@@ -1077,6 +1086,14 @@ export class AcpSession implements AgentSession {
     }
     for (const listener of [...this.#listeners]) listener(shown);
   }
+}
+
+/** The id of the call `update` says has run, or shows the output of. */
+function ranCall(update: Record<string, unknown>): string | undefined {
+  if (update.sessionUpdate !== "tool_call_update") return undefined;
+  const { status, content } = update;
+  const shows = status === "in_progress" && Array.isArray(content) && content.length > 0;
+  return status === "completed" || shows ? text(update.toolCallId) : undefined;
 }
 
 /**

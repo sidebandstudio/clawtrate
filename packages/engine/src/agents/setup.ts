@@ -15,6 +15,7 @@ import {
   CLAUDE_HOME_VARIABLE,
   CLAUDE_SIGN_IN,
   CLAUDE_SIGN_IN_AWAY,
+  COPILOT_SIGN_IN,
   claudeSignInAddress,
   CODEX_HOME_VARIABLE,
   CODEX_SIGN_IN,
@@ -23,9 +24,10 @@ import {
   SIGN_IN_BROWSER,
   type AgentAdapter,
   type AgentLook,
-  type LookInput,
+  type DeviceSignInInput,
   type ProgramInput,
   type ProgramLaunch,
+  type SignInAccount,
 } from "@clawtrate/agents";
 import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
@@ -86,12 +88,13 @@ import {
   lockRunnable,
   lockTry,
   lockUsable,
+  lockWait,
+  ownRuntime,
   prepareAttempt,
   removeAttempt,
   removeEnded,
   startRecord,
   type InstallerGet,
-  type InstallLock,
   type Reservation,
 } from "./install.ts";
 import { installedBy, installLine, signedInBy, signInCommand } from "./installers.ts";
@@ -112,12 +115,17 @@ export const LOOK_AGAIN_MS = 5_000;
  */
 export const INSTALL_LIMIT_MS = 15 * 60_000;
 /**
- * How long a start on record counts as an install running elsewhere (`busy`); older, it is one
- * that did not finish (`unfinished`). The desktop app's ten minutes.
+ * On macOS, whose lock doesn't tell, how long a start on record counts as an install running
+ * elsewhere (`busy`); older, it is one that did not finish (`unfinished`). The desktop app's ten
+ * minutes.
  */
 export const INSTALL_HOLD_MS = 10 * 60_000;
+/** How long a try of an install's lock may take: then it is ended, and says nothing of the lock. */
+export const LOCK_TRY_MS = 10_000;
 /** How often a sign-in under way looks again, and for how long at most it is waited on. */
 export const SIGN_IN_LOOK_MS = 5_000;
+/** How long the looks go on once a sign-in's program says it completed, before it has failed. */
+export const SIGN_IN_DONE_WAIT_MS = 30_000;
 export const SIGN_IN_LIMIT_MS = 10 * 60_000;
 /** How long a program asked to stop has before it is killed, and again before it is let go. */
 export const STOP_GRACE_MS = 2_000;
@@ -194,6 +202,8 @@ export interface AgentSetUp {
   readonly canRun?: (path: string) => boolean;
   /** On Windows, how a sign-in's program is found and checked; tests give a stand-in. */
   readonly windows?: WindowsPrograms;
+  /** Whether the person's own runtime folder is there, on Linux; tests give a stand-in. */
+  readonly ownRuntime?: () => boolean;
 }
 
 /** Whether `promise` settles within `ms`. */
@@ -364,9 +374,9 @@ export type InstallAnswer =
   | {
       result: "failed";
       /**
-       * `busy`: an install of it started less than `INSTALL_HOLD_MS` ago elsewhere (another copy of
-       * the app or another engine) or here in a way that can't be told; `unfinished`: one on record
-       * that is older, which did not finish; `cannot-start`: nothing ran.
+       * `busy`: an install of it runs, started elsewhere (another copy of the app or another
+       * engine) or before this engine was; `unfinished`: one on record that did not finish;
+       * `cannot-start`: nothing ran. `startState` says how the two are told apart.
        */
       reason:
         | "timed-out"
@@ -397,7 +407,9 @@ export type SignInAnswer =
       result: "failed";
       /**
        * Away only: `no-address`, the program printed no sign-in address within
-       * `SIGN_IN_ADDRESS_WAIT_MS`; `device-off`, the device way is not on for the account.
+       * `SIGN_IN_ADDRESS_WAIT_MS`; `device-off`, the device way is not on for the account;
+       * `account-needed`, the call named none of the row's `signInAccounts`. Either way:
+       * `no-key-store`, the program has nowhere on this computer to keep a sign-in.
        */
       reason:
         | "not-found"
@@ -405,10 +417,13 @@ export type SignInAnswer =
         | "could-not-start"
         | "not-supported"
         | "no-address"
-        | "device-off";
+        | "device-off"
+        | "account-needed"
+        | "no-key-store";
       /**
        * With `signing-in`, when the one under way is for another of the agent's subscriptions: the
-       * sentence that says which. An app from before shows a sign-in that didn't finish.
+       * sentence that says which. An app from before shows a sign-in that didn't finish. With
+       * `account-needed`: where the person can choose, for an app that has no such choice.
        */
       line?: string;
       /** With that `line`: the id of the subscription the one under way is for, for the app to name. */
@@ -494,7 +509,10 @@ export interface AgentWork {
    * `signInOf` can't be called.
    */
   foundSignedIn(subscription: Subscription): boolean;
-  /** Whether an install of it is under way, from its call on; `installing` is only of its installer. */
+  /**
+   * Whether an install of it is under way, from its call on, or one it follows; `installing` is
+   * only of an installer.
+   */
   isInstalling(agent: BotAgent): boolean;
   /**
    * `agent.install` for a bot's run. Until its installer starts, aborting `signal` keeps it from
@@ -519,7 +537,8 @@ export interface AgentWork {
   /**
    * From its first moment every call is refused and starts nothing, and no timer of this module is
    * left armed. Looks and sign-ins under way end; a fetch in flight is stopped; an installer that
-   * has started is left to finish, and nothing of this engine watches or ends it.
+   * has started is left to finish, and nothing of this engine watches or ends it. On Linux, in a
+   * scope of its own, it outlives the engine's service too, and the next engine follows it.
    */
   close(): Promise<void>;
   /**
@@ -581,6 +600,17 @@ interface LookResult extends Looked {
   chosen?: boolean;
   /** Another account may be signed in, and this look didn't ask for its limits: they are asked for next. */
   askLimits?: boolean;
+  /** No program, and a start on record that did not finish. */
+  cutOff?: boolean;
+}
+
+/** An installer's `LANG` when the engine is given none. */
+const DEFAULT_LANG = "en_US.UTF-8";
+
+/** What a try of an install's lock found, and whether it was made in a scope of its own. */
+interface LockTried {
+  lock: "free" | "held" | "unknown";
+  scoped: boolean;
 }
 
 /** What the engine last saw of an agent's default subscription. */
@@ -588,7 +618,7 @@ interface Seen extends Looked {
   lookedAt: number;
   /** False when the last look did not finish: the state is an earlier one's, or `unchecked`. */
   finished: boolean;
-  /** A start on record older than `INSTALL_HOLD_MS`, and no program found. */
+  /** A start on record that did not finish (`startState`), and no program found. */
   installUnfinished: boolean;
 }
 
@@ -704,8 +734,9 @@ const agentRefusal = (value: unknown): string =>
 /**
  * Each agent kind's own sign-in as a session's program is started for it, and the way its away
  * sign-in goes: Claude Code's prints an address and takes a pasted code (`away` its arguments);
- * Codex's is the device way, in its own app-server. Every known kind has its own, so no kind's
- * sign-in can start another's program. `homeVariable` is null for a kind with one subscription.
+ * the others' is the device way, their adapter's (`deviceSignIn`). Every known kind has its own,
+ * so no kind's sign-in can start another's program. `homeVariable` is null for a kind with one
+ * subscription.
  */
 export const SIGN_INS: Readonly<
   Record<
@@ -727,7 +758,7 @@ export const SIGN_INS: Readonly<
   codex: { program: "codex", args: CODEX_SIGN_IN, homeVariable: CODEX_HOME_VARIABLE },
   opencode: { program: "opencode", args: ["auth", "login"], homeVariable: null },
   kiro: { program: "kiro-cli", args: ["login"], homeVariable: null },
-  copilot: { program: "copilot", args: ["login"], homeVariable: null },
+  copilot: { program: "copilot", args: COPILOT_SIGN_IN, homeVariable: null },
 };
 
 const sameList = (a: readonly string[], b: readonly string[]): boolean =>
@@ -944,6 +975,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    * Known by the program's own handle, never by its process id, which another program can get.
    */
   const installersAlive = new Set<BotAgent>();
+  /**
+   * Linux only: installs under way that this engine did not start, each by the wait for its lock.
+   * They show `installing` too.
+   */
+  const following = new Map<BotAgent, SetUpChild>();
   const signIns = new Map<string, SignIn>();
   /** By subscription, its last sign-in to end, until that one's program has exited. */
   const leaving = new Map<string, Leaving>();
@@ -974,6 +1010,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       const found = state.subscription(id);
       return signingInLine(found === undefined ? AGENT_NAMES[agent] : subscriptionName(found));
     });
+  /** Why a sign-in that names no account isn't started. */
+  const accountLine = (agent: Target["agent"]): string =>
+    `Sign in to ${AGENT_NAMES[agent]} on your computer in Clawtrate.`;
   /** How each subscription's last sign-in ended, with the folder it was of (null for a default). */
   const lastSignIns = new Map<string, { end: SignInEnd; identity: string | null; id: string }>();
   const listeners = new Set<() => void>();
@@ -990,14 +1029,96 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return startRecord(dirname(installLockFile(installLock, setUp!.home, spec)), spec.starts);
   };
 
+  /** Where each install's attempt folder is made: the engine's own. */
+  const installRoot = join(cwd, "installs");
+  /** The scripts left there by `agent`'s installs. */
+  const scriptsOf = (agent: BotAgent): string[] =>
+    existsSync(installRoot) ? attemptsOf(installRoot, agent) : [];
+
+  const tries = new Map<BotAgent, Promise<LockTried>>();
+  /** The programs of those tries, which end with this engine. */
+  const trying = new Set<SetUpChild>();
   /**
-   * What a start on record means, by the desktop app's rule: none; one younger than
-   * `INSTALL_HOLD_MS`, an install running (`busy`); or one older, from a time to come or that can't
-   * be read, an install that did not finish (`unfinished`).
+   * Whether `agent`'s lock is free now, on Linux, by the very start an install would have: in a
+   * scope of its own, and only when that is neither free nor held, without one, as where no service
+   * manager answers. One try at a time, so that none is ever held by another of this engine's.
    */
-  const recordState = (agent: BotAgent): "none" | "busy" | "unfinished" => {
+  const tryLock = (agent: BotAgent): Promise<LockTried> => {
+    const under = tries.get(agent);
+    if (under !== undefined) return under;
+    const tried = (async (): Promise<LockTried> => {
+      const { home, lang = DEFAULT_LANG, start, canRun: runnable = canRun } = setUp!;
+      const lock = installLock!;
+      const lockFile = installLockFile(lock, home, INSTALLERS[agent]!);
+      if (!lockUsable(lock, lockFile, runnable)) return { lock: "unknown", scoped: false };
+      const scope = lock.scope !== undefined && runnable(lock.scope.tool) && inOwnRuntime();
+      for (const scoped of scope ? [true, false] : [false]) {
+        if (closed) break;
+        const child = start(lockTry(lock, lockFile, home, lang, scoped));
+        trying.add(child);
+        const cancel = clock.after(LOCK_TRY_MS, () => void child.end());
+        const { code } = await child.exited;
+        cancel();
+        trying.delete(child);
+        if (code === 0) return { lock: "free", scoped };
+        if (code === LOCK_BUSY) return { lock: "held", scoped };
+      }
+      return { lock: "unknown", scoped: false };
+    })().catch((): LockTried => ({ lock: "unknown", scoped: false }));
+    tries.set(agent, tried);
+    void tried.then(() => tries.delete(agent));
+    return tried;
+  };
+  const inOwnRuntime = (): boolean => setUp?.ownRuntime?.() ?? ownRuntime();
+
+  /**
+   * On Linux, an install that this engine did not start and that holds its lock: its row says so
+   * until the lock is free, at most `INSTALL_LIMIT_MS` from its start. Then its script goes, and a
+   * look says what came of it.
+   */
+  const follow = (agent: BotAgent, at: number): void => {
+    const left = Math.min(at + INSTALL_LIMIT_MS - clock.now(), INSTALL_LIMIT_MS);
+    if (closed || left <= 0 || following.has(agent) || installersAlive.has(agent)) return;
+    const { home, lang = DEFAULT_LANG, start } = setUp!;
+    const lockFile = installLockFile(installLock!, home, INSTALLERS[agent]!);
+    const scripts = scriptsOf(agent);
+    let wait: SetUpChild;
+    try {
+      wait = start(lockWait(installLock!, lockFile, home, lang, Math.ceil(left / 1000)));
+    } catch {
+      return;
+    }
+    following.set(agent, wait);
+    changed();
+    void wait.exited.then(async ({ code }) => {
+      following.delete(agent);
+      if (closed) return;
+      if (code === 0) for (const folder of scripts) quietly(() => removeEnded(folder));
+      // One under way may have begun before the program was there. A wait that failed says nothing,
+      // and the next look a client asks for tries the lock again.
+      if (code === 0 || code === LOCK_BUSY) {
+        await looks.get(lookKey(defaultTarget(agent)));
+        await look(defaultTarget(agent));
+      }
+      changed();
+    });
+  };
+
+  /**
+   * What a start on record means. On Linux the lock says it: held, an install running (`busy`),
+   * which is then followed; free, one that did not finish (`unfinished`). On macOS its age does, by
+   * the desktop app's rule: one younger than `INSTALL_HOLD_MS` is `busy`; one older, from a time to
+   * come or that can't be read is `unfinished`.
+   */
+  const startState = async (agent: BotAgent): Promise<"none" | "busy" | "unfinished"> => {
     const found = startRecordOf(agent)?.read() ?? null;
     if (found === null) return "none";
+    if (installLock?.tellsRunning === true) {
+      if (installersAlive.has(agent)) return "busy";
+      const { lock } = await tryLock(agent);
+      if (lock === "held" && found !== "malformed") follow(agent, found.at);
+      return lock === "free" ? "unfinished" : "busy";
+    }
     if (found === "malformed") return "unfinished";
     const now = clock.now();
     return found.at <= now && now - found.at < INSTALL_HOLD_MS ? "busy" : "unfinished";
@@ -1013,11 +1134,19 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     kinds.map((agent): ShellAgent => {
       const seen = defaults.get(agent);
       const line = installLine(agent, platform) ?? null;
-      const canSignIn =
-        signedInBy(agent) === "engine" && agents.get(agent)?.signInLaunch !== undefined;
+      const by = signedInBy(agent);
+      const adapter = agents.get(agent);
+      const canSignIn = by === "engine" && adapter?.signInLaunch !== undefined;
+      /** Every app starts its sign-in by `canSignIn`; the others' needs one that knows `signsInBy`. */
+      const everyApp = agent === "claude" || agent === "codex";
       const looking = seen === undefined || showing.has(agent);
       // Unchecked, the engine does not know enough to offer an install or a sign-in.
       const known = looking || seen.state !== "unchecked";
+      const signsInBy = canSignIn
+        ? "page"
+        : by === "code" && adapter?.deviceSignIn !== undefined
+          ? "code"
+          : undefined;
       return {
         agent,
         state: looking ? "looking" : seen.state,
@@ -1032,14 +1161,24 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         // Only a kind whose line the engine runs; a person-run line is shown, never run here.
         canInstall: canInstallHere && known && installedBy(agent) === "engine",
         canSignIn:
+          everyApp &&
           (away ? canSignInAway : canSignInHere) &&
           (windows === undefined || startsHere.get(agent) === true) &&
           canSignIn &&
           known,
+        // The others' aren't started on Windows yet.
+        ...(!everyApp && canSignInAway && known && signsInBy !== undefined
+          ? {
+              signsInBy,
+              ...(adapter?.signInAccounts === undefined
+                ? {}
+                : { signInAccounts: [...adapter.signInAccounts] }),
+            }
+          : {}),
         installCommand: line,
-        // A sign-in the person runs is shown for them to copy.
-        signInCommand: canSignIn || signedInBy(agent) === "person" ? signInCommand(agent) : null,
-        installing: installersRunning.has(agent),
+        // For the person to copy, where they run it or an app can't start it.
+        signInCommand: canSignIn || !everyApp ? signInCommand(agent) : null,
+        installing: installersRunning.has(agent) || following.has(agent),
         installUnfinished: seen?.installUnfinished ?? false,
         signingIn: signIns.get(agent)?.child !== undefined,
         lastSignIn: lastSignIns.get(agent)?.end ?? null,
@@ -1240,7 +1379,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           read = false;
         // The version is what the program told the look before its models were read, if it did.
         const version = facts.version === null ? {} : { version: facts.version };
-        return { ...looked, ...version, finished: true, models, read, facts, chosen, askLimits };
+        const cutOff =
+          records !== undefined &&
+          looked.state === "not-found" &&
+          (await startState(target.agent)) === "unfinished";
+        const said = { models, read, facts, chosen, askLimits, cutOff };
+        return { ...looked, ...version, finished: true, ...said };
       } finally {
         // An ask with no answer above had none.
         ask.answered?.(undefined);
@@ -1253,7 +1397,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     // checked against the folder when it comes, never the raw one.
     const guarded = looking.then((result) => (stale(target) ? STALE_LOOK : result));
     looks.set(key, guarded);
-    void looking.then(({ finished, models, read, facts, chosen, askLimits, ...looked }) => {
+    void looking.then((result) => {
+      const { finished, models, read, facts, chosen, askLimits, cutOff, ...looked } = result;
       // Only its own: a look of a folder confirmed since may be under way under another key.
       if (looks.get(key) === guarded) looks.delete(key);
       if (closed) return;
@@ -1274,9 +1419,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       showing.delete(target.agent);
       // A look that did not finish keeps the last finished one's state, and changes nothing else.
       const before = defaults.get(target.agent);
-      const installUnfinished = finished
-        ? looked.state === "not-found" && recordState(target.agent) === "unfinished"
-        : (before?.installUnfinished ?? false);
+      const installUnfinished = finished ? cutOff === true : (before?.installUnfinished ?? false);
       defaults.set(target.agent, { ...looked, lookedAt, installUnfinished, finished });
       changed();
       if (askLimits === true) void look(target, false, false, true);
@@ -1356,45 +1499,32 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return defaultTarget(payload.agent);
   };
 
-  /** Where each install's attempt folder is made: the engine's own. */
-  const installRoot = join(cwd, "installs");
-
-  /** Whether an agent's lock is free now, where the lock tells that (`InstallLock.tellsRunning`). */
-  const lockFree = async (lock: InstallLock, lockFile: string): Promise<boolean> => {
-    try {
-      const { home, lang = "en_US.UTF-8", start } = setUp!;
-      return (await start(lockTry(lock, lockFile, home, lang)).exited).code === 0;
-    } catch {
-      return false;
-    }
-  };
-
   /**
-   * As the engine starts: the scripts of installs that ended with the engine before it, removed
-   * from its own folder. Each agent's lock is tried first, and held, all of that agent's stay; so
-   * do all of them where the lock doesn't tell whether an installer runs.
+   * As a Linux engine starts: each agent with a start on record, or a script left by an install,
+   * has its lock tried. Held, that install runs on and is followed; free, its scripts go.
    */
-  const clearEnded = async (): Promise<void> => {
-    if (!canInstallHere || !installLock.tellsRunning || !existsSync(installRoot)) return;
+  const takeUp = async (): Promise<void> => {
+    if (!canInstallHere || !installLock.tellsRunning) return;
     for (const agent of kinds) {
-      const spec = INSTALLERS[agent];
-      const left = spec === undefined ? [] : attemptsOf(installRoot, agent);
-      if (spec === undefined || left.length === 0) continue;
-      const lockFile = installLockFile(installLock, setUp!.home, spec);
-      if (!lockUsable(installLock, lockFile, setUp!.canRun)) continue;
-      if (!(await lockFree(installLock, lockFile))) continue;
-      for (const folder of left) quietly(() => removeEnded(folder));
+      if (INSTALLERS[agent] === undefined) continue;
+      const scripts = scriptsOf(agent);
+      const found = startRecordOf(agent)?.read() ?? null;
+      if (scripts.length === 0 && found === null) continue;
+      const { lock } = await tryLock(agent);
+      if (lock === "held" && found !== null && found !== "malformed") follow(agent, found.at);
+      if (lock === "free") for (const folder of scripts) quietly(() => removeEnded(folder));
     }
   };
   // An install waits for it, so that it never finds the lock taken by this.
-  const cleared = clearEnded().catch(() => {});
+  const takenUp = takeUp().catch(() => {});
 
   /**
    * The install of `agent`, as the desktop app's Set up does it: the lock usable; a look that
    * finds no program (one installed by hand since clears the start records and answers `already`);
-   * no installer of this engine's own still running, whatever its record's age;
+   * no installer of this engine's own still running, whatever its record's age; on Linux, the lock
+   * tried and free, by the start this install will have;
    * no start on record, or only of an install that did not finish and a `person` who asked, never
-   * a bot: a young one did not when its lock says so (`InstallLock.tellsRunning`);
+   * a bot;
    * the installer fetched and written whole to a new folder of its own; then, with no wait
    * after it, a fresh look that finds no program, the lock still usable, those old records removed
    * and the shared start record reserved for this attempt; and the start, which lets only the
@@ -1409,7 +1539,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     stopped: () => boolean,
     began: () => void,
   ): Promise<InstallAnswer> => {
-    const { home, lang = "en_US.UTF-8", fetch, canRun: runnable = canRun } = setUp!;
+    const { home, lang = DEFAULT_LANG, fetch, canRun: runnable = canRun } = setUp!;
     const spec = INSTALLERS[agent];
     const failed = (reason: Extract<InstallAnswer, { result: "failed" }>["reason"]) =>
       ({ result: "failed", reason }) as const;
@@ -1418,7 +1548,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const lockFile = installLockFile(installLock, home, spec);
     const record = startRecord(dirname(lockFile), spec.starts);
     if (!lockUsable(installLock, lockFile, runnable)) return failed("cannot-start");
-    await cleared;
+    await takenUp;
     const first = await look(defaultTarget(agent));
     if (!first.finished) return failed("cannot-start");
     // A program that is there is never installed again.
@@ -1432,15 +1562,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     }
     // Its own installer from before still runs: said before anything is fetched or set aside.
     if (installersAlive.has(agent)) return failed("busy");
-    const onRecord = recordState(agent);
-    // A start no older than an install lasts. Where the lock tells whether that one still runs, a
-    // person's request asks it: held, nothing is fetched and its record stays as it is; free, that
-    // one was ended, by a stop of its engine say, and this one takes its place.
-    if (
-      onRecord === "busy" &&
-      !(person && installLock.tellsRunning && (await lockFree(installLock, lockFile)))
-    )
-      return failed("busy");
+    // Held, nothing is fetched and any record stays as it is, whoever's install it is.
+    const tried = installLock.tellsRunning ? await tryLock(agent) : undefined;
+    if (tried?.lock === "held") return failed("busy");
+    if (tried?.lock === "unknown") return failed("cannot-start");
+    const onRecord =
+      tried === undefined ? await startState(agent) : there.length > 0 ? "unfinished" : "none";
+    if (onRecord === "busy") return failed("busy");
     if (onRecord === "unfinished" && !person) return failed("unfinished");
     let bytes: Uint8Array;
     try {
@@ -1492,9 +1620,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const release = (): void => quietly(() => record.release(reservation));
     let child: SetUpChild;
     try {
-      const launch = installLaunch(installLock, spec, lockFile, script, home, lang);
+      // As the lock was tried, while the person's runtime folder is still their own.
+      const scoped = tried?.scoped === true && inOwnRuntime();
+      const launch = installLaunch(installLock, spec, lockFile, script, home, lang, scoped);
       // The starter is given only the command built here, with only its own variables.
-      installCheck(installLock, spec, lockFile, installRoot, home)(launch);
+      installCheck(installLock, spec, lockFile, installRoot, home, scoped)(launch);
       child = setUp!.start(launch);
     } catch {
       release();
@@ -1645,7 +1775,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       );
     };
     next();
-    // Once more after its program has ended (the device way: its login completed), then no more.
+    // Once more after its program has ended (the device way: its login completed), then no more. One
+    // that says it completed is given a little longer: only a look says that it is signed in.
     void child.exited.then(async (how) => {
       if (signIn.over) return;
       // Its folder replaced: retired, with no look of the one now there.
@@ -1653,6 +1784,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       const looked = await look(target);
       if (signIn.over) return;
       const ready = looked.finished && looked.state === "ready";
+      if (!ready && how === "completed") {
+        signIn.cancel.push(
+          clock.after(SIGN_IN_DONE_WAIT_MS, () => endSignIn(target, signIn, "failed", false)),
+        );
+        return;
+      }
       endSignIn(target, signIn, ready ? "finished" : unready(signIn, how), true);
     });
   };
@@ -1708,6 +1845,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     target: Target,
     by?: string | null,
     byPage = false,
+    account?: SignInAccount,
   ): Promise<SignInAnswer> => {
     // One of a folder replaced since is retired first: it holds nothing of the folder now there.
     const held = signIns.get(target.id);
@@ -1799,7 +1937,17 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const adapter = agents.get(target.agent)!;
     const input = { env, cwd, signal: closing.signal };
     const given = target.home === undefined ? input : { ...input, home: target.home };
-    if (going.away?.way === "device") return deviceSignIn(target, going, adapter, given, release);
+    // Said before a page is opened or a code handed over that could only end in nothing.
+    const lacks = (await adapter.lacksKeyStore?.(given).catch(() => false)) === true;
+    if (going.over || closed) return { result: "failed", reason: "could-not-start" };
+    if (lacks) {
+      release();
+      return { result: "failed", reason: "no-key-store" };
+    }
+    if (going.away?.way === "device") {
+      const chosen = account === undefined ? given : { ...given, account };
+      return deviceSignIn(target, going, adapter, chosen, release);
+    }
     const away = going.away !== undefined;
     const launch = await adapter
       .signInLaunch?.(away ? { ...given, away } : given)
@@ -1894,12 +2042,15 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return { result: "started", id: going.id, way: "paste", url, expiresAt };
   };
 
-  /** Codex's away sign-in, the device way: its page and short code go only in the answer. */
+  /**
+   * An away sign-in the device way, as Codex's, Kiro's and GitHub Copilot's are: its page and
+   * short code go only in the answer.
+   */
   const deviceSignIn = async (
     target: Target,
     going: SignIn,
     adapter: AgentAdapter,
-    input: LookInput,
+    input: DeviceSignInInput,
     release: () => void,
   ): Promise<SignInAnswer> => {
     // A stop, or the engine closing, while it is still starting ends its program at once.
@@ -1970,7 +2121,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (payload.away !== undefined) return AWAY_ELSEWHERE;
     const target = signInTarget(payload);
     if (typeof target === "string") return { refused: target };
-    // A sign-in the person runs in a terminal of their own is never started here.
+    // One the person runs in a terminal of their own, or that goes by a code, is never started here.
     if (signedInBy(target.agent) !== "engine")
       return { value: { result: "failed", reason: "not-supported" } };
     if (agents.get(target.agent)?.signInLaunch === undefined) return notAvailable;
@@ -2004,7 +2155,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   return {
     list,
     signInOf,
-    isInstalling: (agent) => installs.has(agent),
+    isInstalling: (agent) => installs.has(agent) || following.has(agent),
     installUnlessStopped: (agent, signal, began) => installNow(agent, { signal, began }),
     signInUntilEnded,
     foundSignedIn({ id, homeChanged, homeIdentity }) {
@@ -2085,6 +2236,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           facts: _facts,
           chosen: _chosen,
           askLimits: _askLimits,
+          cutOff: _cutOff,
           ...state
         } = looked;
         return { value: subscriptionLook(target, state) };
@@ -2115,13 +2267,19 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (caller?.removed?.()) return NOT_YOURS;
         const target = signInTarget(payload);
         if (typeof target === "string") return { refused: target };
-        if (signedInBy(target.agent) !== "engine")
+        if (signedInBy(target.agent) === "person")
           return { value: { result: "failed", reason: "not-supported" } };
         const adapter = agents.get(target.agent);
-        const way = adapter?.deviceSignIn ?? SIGN_INS[target.agent].away;
-        if (adapter?.signInLaunch === undefined || way === undefined) return notAvailable;
+        const pastes =
+          adapter?.signInLaunch !== undefined && SIGN_INS[target.agent].away !== undefined;
+        if (adapter?.deviceSignIn === undefined && !pastes) return notAvailable;
         if (!canSignInAway) return { value: { result: "failed", reason: "not-supported" } };
-        const answer = await signIn(target, starterOf(caller));
+        const account = adapter?.signInAccounts?.find((each) => each === payload.account);
+        if (adapter?.signInAccounts !== undefined && account === undefined)
+          return {
+            value: { result: "failed", reason: "account-needed", line: accountLine(target.agent) },
+          };
+        const answer = await signIn(target, starterOf(caller), false, account);
         return closed ? CLOSING : { value: answer };
       },
       // Untraced and never kept: the code is in this frame and in one write to the program.
@@ -2168,6 +2326,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         return going.child?.end();
       });
       signIns.clear();
+      // Only the tries of a lock and the waits for one: the installs themselves go on.
+      for (const each of [...trying, ...following.values()]) ending.push(each.end());
       await Promise.all(ending);
     },
   };
