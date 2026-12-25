@@ -1670,7 +1670,13 @@ const connection = object<ConnectionState>()({
         trying: FLAG,
         failed: json(MAX_MACHINE_RESULTS_CHARS),
         unfinished: FLAG,
-        check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID }),
+        check: object<MachineCheck>()({
+          state: ENUM,
+          name: NAME,
+          key: NUMBER,
+          id: ID,
+          target: NAME,
+        }),
       }),
     ),
     run: object<MachineRun>()({
@@ -1682,7 +1688,7 @@ const connection = object<ConnectionState>()({
       again: FLAG,
       by: ID,
     }),
-    check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID }),
+    check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID, target: NAME }),
     setup: object<NonNullable<MachineState["setup"]>>()({ by: ID, removal: FLAG, join: joinWait }),
   }),
   sendLimits: object<SendLimits>()({
