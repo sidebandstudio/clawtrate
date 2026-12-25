@@ -12,6 +12,7 @@ import {
 import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
+import { botMovedLine } from "../../../packages/engine/src/bots/ask-words.ts";
 import { EngineLine } from "../src/components/EngineLine.tsx";
 import { shownEngineLine } from "../src/presentation/engine-lines.ts";
 import { FONTS } from "../src/theme/index.ts";
@@ -153,6 +154,20 @@ describe("the engine's lines on iPhone", () => {
         path: null,
         after: "",
       },
+    ]);
+  });
+
+  it("#5398: draws where a bot moved here from as a line in the engine's words, where the engine wrote it", () => {
+    const moved: Line = {
+      kind: "bot-moved",
+      botId: "fern",
+      from: "MacBook",
+      permissions: "ask",
+      routines: 1,
+    };
+    expect(whole(shownEngineLine(moved, "Fern"))).toBe(botMovedLine("Fern", moved));
+    expect(rowsFor([moved])).toEqual([
+      { kind: "engine-line", id: "0", before: botMovedLine("Ada", moved), path: null, after: "" },
     ]);
   });
 
