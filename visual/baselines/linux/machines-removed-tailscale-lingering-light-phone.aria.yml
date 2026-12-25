@@ -1,0 +1,28 @@
+- status
+- region "Computers":
+  - button "Back to settings"
+  - heading "Computers" [level=3]
+  - button "Add computer"
+  - status:
+    - text: Removed Clawtrate from homelab. Your bots and their files stay there, and its address on Tailscale may too.
+    - button "About Removed Clawtrate from homelab. Your bots and their files stay there, and its address on Tailscale may too." [expanded]
+    - note:
+      - text: "If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run this on homelab:"
+      - code: tailscale serve --https=443 --set-path=/ off
+      - button "Copy"
+      - text: "Lingering stays on. Other programs may use it. To turn it off:"
+      - code: loginctl disable-linger sam
+      - button "Copy"
+  - group "Where your bots live":
+    - heading "Where your bots live" [level=4]
+    - button "This MacYour bots This device · main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands"
+    - text: Running
+  - group "Paired with this Mac":
+    - heading "Paired with this Mac" [level=4]
+    - button "Phones and other apps Paired": Phones and other apps iPhone Paired
+    - paragraph: Open a computer to check its connection or switch to it.
+  - link "Get the iPhone app on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show QR code"
+  - status
+- status

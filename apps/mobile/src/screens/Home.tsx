@@ -8,6 +8,7 @@ import {
 import { LIST_WORDS, listNote } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -782,7 +783,7 @@ type Entry =
   | { kind: "chat"; id: string; chat: ConversationRow }
   | { kind: "chats-more"; id: string; more: MoreRow };
 
-export function Home({
+function HomeInner({
   state,
   embedded = false,
   otherMachines,
@@ -1176,6 +1177,7 @@ export function Home({
     </>
   );
   const { dot, label: status } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
+  const settingsDot = dotColor(c, dot === "disconnected" ? "off" : dot);
   const heading = machine && (
     <View
       style={{
@@ -1257,6 +1259,7 @@ export function Home({
                     {
                       label: sample ? "Settings" : settingsButtonLabel(state),
                       ...(!sample && settingsValue !== undefined && { value: settingsValue }),
+                      ...(!sample && { badge: settingsDot }),
                     },
                   ),
                   ...(!work && sort
@@ -1293,9 +1296,7 @@ export function Home({
                       // The system's badge in place of the round button's dot.
                       badge: {
                         value: " ",
-                        style: {
-                          backgroundColor: dotColor(c, dot === "disconnected" ? "off" : dot),
-                        },
+                        style: { backgroundColor: settingsDot },
                       },
                     }),
                   },
@@ -1727,3 +1728,14 @@ export function Home({
     );
   }
 }
+
+export const Home = memo(
+  HomeInner,
+  (prev, next) =>
+    prev.active === false &&
+    next.active === false &&
+    !prev.besideChat &&
+    !next.besideChat &&
+    prev.state.connection.target === next.state.connection.target &&
+    prev.state.connection.gatewayId === next.state.connection.gatewayId,
+);

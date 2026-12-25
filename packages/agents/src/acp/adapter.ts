@@ -53,6 +53,8 @@ export interface AcpAdapterOptions {
 
 /** How long a look waits to hear which of the agent's own models are free. */
 const PRICES_DEADLINE_MS = 5_000;
+/** What is kept of that answer: a hundred models with all that is known of each is about 90,000. */
+const PRICES_KEEP_CHARS = 2_000_000;
 
 export class AcpAdapter implements AgentAdapter {
   readonly kind: string;
@@ -284,14 +286,20 @@ export class AcpAdapter implements AgentAdapter {
     // A folder of its own is only ever given through the agent's own variable.
     if (input.home !== undefined && agent.homeVariable === undefined) return COULD_NOT_LOOK;
     const start = this.#options.startProgram ?? spawnProgram;
-    /** One short run of the program with `args`: what it printed, or undefined when it failed. */
-    const runOf = async (
-      args: readonly string[],
-      signal = input.signal,
-    ): Promise<string | undefined> => {
+    const resultOf = (args: readonly string[], signal = input.signal, more = {}) => {
       const launch = acpLaunch({ ...agent, args }, program, input, host);
-      const result = await runProgram(start, { ...launch, stdin: "" }, agent.name, signal);
-      return result.code === 0 ? result.stdout : undefined;
+      return runProgram(start, { ...launch, stdin: "", ...more }, agent.name, signal);
+    };
+    /** One short run of the program with `args`: what it printed, or undefined when it failed. */
+    const runOf = async (args: readonly string[]): Promise<string | undefined> => {
+      const { code, stdout } = await resultOf(args);
+      return code === 0 ? stdout : undefined;
+    };
+    /** Its own models with their prices, a long list: only whole, as one cut names too few. */
+    const pricesOf = async (args: readonly string[], signal: AbortSignal) => {
+      const kept = { keepChars: PRICES_KEEP_CHARS };
+      const { code, stdout, stdoutCut } = await resultOf(args, signal, kept);
+      return code === 0 && !stdoutCut ? stdout : undefined;
     };
     const run = async (): Promise<AgentLook> => {
       try {
@@ -324,11 +332,14 @@ export class AcpAdapter implements AgentAdapter {
         // The list stands without the prices: they never use up the look's own time.
         const limits = { deadlineMs: PRICES_DEADLINE_MS, signal: input.signal };
         const priced = models.some((model) => free?.of(model.id))
-          ? await withDeadline(agent.name, limits, (signal) => runOf(free!.args, signal)).catch(
+          ? await withDeadline(agent.name, limits, (signal) => pricesOf(free!.args, signal)).catch(
               () => undefined,
             )
           : undefined;
         const isFree = priced === undefined ? undefined : free!.read(priced);
+        // A new install's first list is the one it came with, and the next run's the current one.
+        if (isFree !== undefined && isFree.size > 0)
+          models = models.filter((model) => !free!.of(model.id) || isFree.has(model.id));
         const own = await this.#ownModel(program, input, host, runOf).catch(() => undefined);
         return {
           found: true,

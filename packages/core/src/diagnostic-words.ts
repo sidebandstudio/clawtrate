@@ -22,21 +22,28 @@ export function scrubHeld(
   mark: string,
   more: readonly (readonly [number, number])[] = [],
 ): string {
-  const spans = [...more];
-  for (const secret of secrets)
-    for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + 1))
-      spans.push([at, at + secret.length]);
-  for (let at = text.indexOf("…"); at >= 0; at = text.indexOf("…", at + 1))
-    for (const secret of secrets) {
-      let head = Math.min(at, secret.length - 1);
-      while (head >= MASK_KEEPS_START && !text.endsWith(secret.slice(0, head), at)) head -= 1;
-      let tail = secret.length - 1;
-      while (tail >= MASK_KEEPS_END && !text.startsWith(secret.slice(-tail), at + 1)) tail -= 1;
-      if (head >= MASK_KEEPS_START && tail >= MASK_KEEPS_END)
-        spans.push([at - head, at + 1 + tail]);
-      else if (head >= MASK_KEEPS_START) spans.push([at - head, at]);
-      else if (tail >= MASK_KEEPS_END) spans.push([at + 1, at + 1 + tail]);
+  if (text.length === 0 || (secrets.length === 0 && more.length === 0)) return text;
+  let spans: Array<readonly [number, number]> | null = more.length > 0 ? [...more] : null;
+  for (const secret of secrets) {
+    if (secret.length === 0) continue;
+    for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + 1)) {
+      (spans ??= []).push([at, at + secret.length]);
     }
+  }
+  if (secrets.length > 0) {
+    for (let at = text.indexOf("…"); at >= 0; at = text.indexOf("…", at + 1))
+      for (const secret of secrets) {
+        let head = Math.min(at, secret.length - 1);
+        while (head >= MASK_KEEPS_START && !text.endsWith(secret.slice(0, head), at)) head -= 1;
+        let tail = secret.length - 1;
+        while (tail >= MASK_KEEPS_END && !text.startsWith(secret.slice(-tail), at + 1)) tail -= 1;
+        if (head >= MASK_KEEPS_START && tail >= MASK_KEEPS_END)
+          (spans ??= []).push([at - head, at + 1 + tail]);
+        else if (head >= MASK_KEEPS_START) (spans ??= []).push([at - head, at]);
+        else if (tail >= MASK_KEEPS_END) (spans ??= []).push([at + 1, at + 1 + tail]);
+      }
+  }
+  if (spans === null) return text;
   let out = "";
   let end = -1;
   for (const [from, to] of spans.sort((a, b) => a[0] - b[0]))

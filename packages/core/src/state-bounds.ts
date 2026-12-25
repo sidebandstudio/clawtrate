@@ -1638,6 +1638,7 @@ const connection = object<ConnectionState>()({
     host: text(MAX_GATEWAY_URL_CHARS),
     current: FLAG,
     here: NAME,
+    lan: FLAG,
   }),
   machine: object<MachineState>()({
     kept: object<KeptMachineState>()({

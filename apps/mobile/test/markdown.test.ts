@@ -499,4 +499,36 @@ describe("the bot's markdown on iOS", () => {
     // 15-point text: "short" is narrow, "Medium heading" is 14 × 15 × 0.55 + 16, and 200 characters are capped.
     expect(columnWidths(table, 15)).toEqual([COLUMN_WIDTH.min, 132, COLUMN_WIDTH.max]);
   });
+
+  it("#5524: caches repeated un-marked parses and handles plain text alongside GFM syntax", () => {
+    const plain = "Everything looks clean and ready.";
+    const first = parseMarkdown(plain);
+    expect(first).toEqual([{ t: "p", children: [{ t: "text", text: plain }] }]);
+    expect(parseMarkdown(plain)).toBe(first);
+
+    const rich = "**Bold** and `code` with www.example.com";
+    const richFirst = parseMarkdown(rich);
+    expect(parseMarkdown(rich)).toBe(richFirst);
+    expect(richFirst[0]).toMatchObject({
+      t: "p",
+      children: [
+        { t: "strong", children: [{ t: "text", text: "Bold" }] },
+        { t: "text", text: " and " },
+        { t: "code", text: "code" },
+        { t: "text", text: " with " },
+        { t: "link", url: "http://www.example.com/" },
+      ],
+    });
+
+    // Marked ranges bypass the un-marked cache so highlights stay accurate.
+    const marked = parseMarkdown(plain, { start: 0, end: 10 });
+    expect(marked).not.toBe(first);
+    expect(marked[0]).toMatchObject({
+      t: "p",
+      children: [
+        { t: "text", text: "Everything", mark: true },
+        { t: "text", text: " looks clean and ready." },
+      ],
+    });
+  });
 });

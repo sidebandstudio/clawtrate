@@ -1,6 +1,6 @@
 // The engine's own key, made at its first start, and `/key`, by which a device checks that key
 // before it says anything, whatever carries it there. Stand-ins only: no real proxy or network.
-import { randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { errorMonitor, once } from "node:events";
 import {
   existsSync,
@@ -14,23 +14,26 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
-import { connect as connectNet, type AddressInfo } from "node:net";
+import { connect as connectNet, createServer as createNetServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
-import { connect as connectTls } from "node:tls";
+import { connect as connectTls, createServer as createTlsServer } from "node:tls";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createWebSocketStream, WebSocket, WebSocketServer } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
+import { pinnedSocket, SHOW_MS } from "../src/key-check.ts";
 import { createKeyWay, KEY_SESSION_MS } from "../src/key-way.ts";
 import { KEY_GONE, KEY_UNREADABLE } from "../src/key-words.ts";
 import {
+  certificateOf,
   type LanMaterial,
   engineKey,
   LAN_CERT_FILE,
   LAN_FOLDER,
   LAN_KEY_FILE,
+  pinOf,
 } from "../src/lan/key.ts";
 import { RECORD } from "../src/record-copy.ts";
 import { CLOSE_GRACE_MS, HELLO_DEADLINE_MS, MAX_PENDING_SOCKETS } from "../src/server.ts";
@@ -809,3 +812,62 @@ async function firstRecord(port: number): Promise<Buffer> {
   carrier.terminate();
   return record;
 }
+
+describe("a socket whose own connection shows the engine's key", () => {
+  /** A listener with a key of its own: what it was dialled for and what it was sent. */
+  async function listener() {
+    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const got = { dials: 0, bytes: "" };
+    const key = privateKey.export({ type: "pkcs8", format: "pem" }) as string;
+    const server = createTlsServer({ key, cert: certificateOf(privateKey) }, (session) => {
+      session.on("error", () => {});
+      session.on("data", (data: Buffer) => (got.bytes += data.toString()));
+    });
+    server.on("connection", () => (got.dials += 1));
+    server.on("tlsClientError", () => {});
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    const { port } = server.address() as AddressInfo;
+    return { got, url: `wss://127.0.0.1:${port}/ws`, pin: pinOf(publicKey) };
+  }
+
+  const ended = (socket: WebSocket) =>
+    new Promise<void>((resolve) => socket.once("close", () => resolve()));
+
+  it("#5423: asks for the socket only where the key is the one it knows, and says nothing at all to another", async () => {
+    const { got, url, pin } = await listener();
+    const other = vi.fn();
+    const refused = pinnedSocket(url, `${"B".repeat(42)}E`, other);
+    await ended(refused);
+    expect(other).toHaveBeenCalledOnce();
+    // Its own key: the request goes, and the wrong one's never came before it.
+    const socket = pinnedSocket(url, pin, other);
+    onTestFinished(() => socket.terminate());
+    await vi.waitFor(() => expect(got.bytes).toMatch(/^GET \/ws HTTP\/1\.1\r\n/));
+    expect(got.dials).toBe(2);
+    expect(got.bytes.match(/GET /g)).toHaveLength(1);
+    expect(other).toHaveBeenCalledOnce();
+  });
+
+  it("#5423: says why the system made no connection, and ends one that shows nothing in time", async () => {
+    const failed = vi.fn();
+    const gone = pinnedSocket(`wss://127.0.0.1:${await freePort()}/ws`, "x", undefined, {}, failed);
+    await ended(gone);
+    expect(failed).toHaveBeenCalledWith("ECONNREFUSED");
+    // One that takes the connection and never answers.
+    const silent = createNetServer((socket) => socket.on("error", () => {}));
+    silent.listen(0, "127.0.0.1");
+    await once(silent, "listening");
+    onTestFinished(() => new Promise<void>((resolve) => silent.close(() => resolve())));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const { port } = silent.address() as AddressInfo;
+    const socket = pinnedSocket(`wss://127.0.0.1:${port}/ws`, "x");
+    const closed = ended(socket);
+    vi.advanceTimersByTime(SHOW_MS - 1);
+    expect(socket.readyState).toBe(WebSocket.CONNECTING);
+    vi.advanceTimersByTime(1);
+    await closed;
+  });
+});

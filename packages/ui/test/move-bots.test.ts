@@ -25,7 +25,7 @@ import {
 } from "../../engine/src/move.ts";
 import { WORK_HELD } from "../../engine/src/work.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { MoveBotsRow, MoveSheet } from "../src/setup/MoveBots.tsx";
+import { MoveBotsRow, MoveSheet, tickedAtFirst } from "../src/setup/MoveBots.tsx";
 
 vi.mock("react", async (importOriginal) => {
   const react = await importOriginal<typeof React>();
@@ -139,6 +139,15 @@ describe("Move bots on this computer", () => {
     expect(sheet).toMatch(/data-off=""[^>]*>(?:(?!<\/li>).)*Finn/);
     expect(sheet).toContain("Move 2 bots");
     expect(sheet).not.toContain("Move again");
+  });
+
+  it("#2531: a sheet opened over a move ticks that move's bots and no other, before one of them can't go too", () => {
+    const here = [{ id: "wren" }, { id: "finn" }, { id: "pip" }];
+    const all = new Set(["wren", "finn", "pip"]);
+    expect(tickedAtFirst(undefined, here)).toEqual(all);
+    expect(tickedAtFirst(move({ state: "moved", moved: 2 }), here)).toEqual(all);
+    for (const change of [{}, { state: "stopped" }, { state: "stopped", cantGo: "pip" }] as const)
+      expect(tickedAtFirst(move(change), here)).toEqual(new Set(["wren", "pip"]));
   });
 
   it("F-713 #4464: a bot removed on the computer this one joined after it left here says so, and is not shown as moved", () => {

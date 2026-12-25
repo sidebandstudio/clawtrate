@@ -18,7 +18,7 @@ import { existsSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { checkAskFirst, checkRules } from "@clawtrate/agents";
-import { botMovedLine } from "./bots/ask-words.ts";
+import { ANOTHER_COMPUTER, botMovedLine } from "./bots/ask-words.ts";
 import { BOT_FOLDER } from "./bots/bot.ts";
 import { BotError, hashText, isDeviceName, isOwnName, PLAIN_NAME } from "./bots/files.ts";
 import {
@@ -1399,7 +1399,10 @@ export const MOVE_DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "bot.arrived", payload: { botId, machineId } }], effects: [] };
   },
 
-  /** Said once in its main chat, as the bot stands with its routines turned on again. */
+  /**
+   * Said once in its main chat, as the bot stands with its routines turned on again. Only the line
+   * names the computer: its text goes to every reader (`movedLineFor`).
+   */
   "move.said"(state, command, newId) {
     const { botId, from } = command.payload;
     const row = state.bot(String(botId));
@@ -1411,7 +1414,10 @@ export const MOVE_DECIDERS: Record<string, Decider> = {
       ...((row.rules !== null || row.askFirst.length > 0) && { rules: true as const }),
       routines: state.checkInsOn(row.id),
     };
-    const text = botMovedLine(row.name, shown);
+    const text = botMovedLine(row.name, {
+      ...shown,
+      ...(shown.from && { from: ANOTHER_COMPUTER }),
+    });
     const kind = "bot-moved";
     return {
       events: [line(state, main.id, text, newId, { kind, botId: row.id, ...shown })],

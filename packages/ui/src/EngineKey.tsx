@@ -4,7 +4,7 @@
 import type { BotHome, ConnectionState, HostInfo, KeyMissing } from "@clawtrate/core";
 import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
 import { useEffect, useRef, useState } from "react";
-import { backgroundShown, ENGINE_PROGRAM } from "./background-engine.ts";
+import { backgroundShown, ENGINE_PROGRAM, programThere } from "./background-engine.ts";
 import { Dialog } from "./bots/Dialog.tsx";
 import { useBridge } from "./bridge.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
@@ -54,9 +54,7 @@ export const keyWordsOf = (
   botHomes: readonly BotHome[] | undefined,
 ): KeyWords => {
   if (!backgroundShown(connection, botHomes)) return KEY_WORDS.there;
-  const engine = connection.backgroundEngine;
-  const launcher = engine?.state === "open" && engine.launcher === true;
-  return KEY_WORDS.background(launcher ? ENGINE_PROGRAM : "clawtrate-engine");
+  return KEY_WORDS.background(programThere(connection, botHomes));
 };
 
 /** Whether the bots are on this computer's own engine, with the desktop app as its owner. */

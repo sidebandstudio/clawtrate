@@ -114,6 +114,11 @@ export function macHostOnlyRequested(env: Env): boolean {
   return !macSigningRequested(env) && env.CLAWTRATE_PACKAGE_HOST_ONLY === "1";
 }
 
+/** What macOS shows as it asks whether the app may connect to a computer on the local network. */
+export const LAN_USAGE = {
+  NSLocalNetworkUsageDescription: "Clawtrate connects to your other computers on this network.",
+} as const;
+
 /**
  * Whether this unsigned Windows build uses fast 7z compression instead of maximum level-9
  * compression (used by pull-request CI; signed and main-branch builds keep the default).
@@ -178,7 +183,11 @@ export function builderConfig(
       // The app's alone: nested code keeps electron-builder's default entitlements.
       entitlements: APP_ENTITLEMENTS,
       // What macOS shows when the speech helper asks for the microphone and speech recognition.
-      extendInfo: { ...USAGE_STRINGS, ...(linkTeam(env) && { ClawtrateComputerLink: "1" }) },
+      extendInfo: {
+        ...USAGE_STRINGS,
+        ...LAN_USAGE,
+        ...(linkTeam(env) && { ClawtrateComputerLink: "1" }),
+      },
       notarize: signMac && notarizeWith(env) !== null,
       // A trial shares the regular app's identifier and could take its links.
       ...(!proof && { protocols: [{ name: "Clawtrate link", schemes: [CHAT_LINK_SCHEME] }] }),

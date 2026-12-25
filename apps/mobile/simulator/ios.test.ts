@@ -193,6 +193,7 @@ import {
   ENGINE_LINKED,
   ENGINE_LINKER,
   ENGINE_LINK_UPDATE,
+  ENGINE_LIMITED,
   ENGINE_NOTER,
   ENGINE_PONDERER,
   ENGINE_READER,
@@ -1114,7 +1115,15 @@ describe("the iOS app", () => {
         try {
           for (const posture of ["upright", "wide"] as const) {
             await duoPosture(posture);
-            await waitForDuoLabels({ id: "conversation-list-toggle" }, { id: "status-strip-text" });
+            // The inner display lists no frame for the transcript itself, so its first message stands in.
+            const {
+              entries: [, strip, message],
+            } = await waitForDuoLabels(
+              { id: "conversation-list-toggle" },
+              { id: "status-strip-text" },
+              { id: "turn-user" },
+            );
+            expect(strip!.frame.y + strip!.frame.height).toBeLessThanOrEqual(message!.frame.y);
             await shoot(`duo-chat-strip-${posture}`);
           }
         } finally {
@@ -2448,6 +2457,26 @@ describe("the iOS app", () => {
       const gap = line.y1 - closeButton.y2 - (70 * width) / 300;
       expect(gap).toBeGreaterThan(-12);
       expect(gap).toBeLessThan(32);
+      // #1384: the page is drawn, not only laid out: the line's box holds the white paper and the
+      // black ink of its letters.
+      let shades = "";
+      await until(
+        () => `the PDF's first line drawn, its box holding ${shades}`,
+        async () => {
+          const pixel = screen(width);
+          let ink = 0;
+          let paper = 0;
+          for (let y = line.y1; y <= line.y2; y += 1)
+            for (let x = line.x1; x <= line.x2; x += 1) {
+              const [r, g, b] = pixel(x, y);
+              if (Math.max(r, g, b) < 64) ink += 1;
+              if (Math.min(r, g, b) > 224) paper += 1;
+            }
+          shades = `${ink} points of ink and ${paper} of paper`;
+          return (ink > 20 && paper > 20) || null;
+        },
+        20_000,
+      );
       await steps("preview-share", [
         tap("Share"),
         waitFor("Save to Files", SHARE_SHEET_MS),
@@ -3793,15 +3822,16 @@ describe("the iOS app", () => {
       const { url, credential } = engine;
       const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
       const pictures = await shoot();
-      const take = async (name: string) => {
-        if (!pictures) return;
-        await shoot(`frame-${name}-${duo ? "folded" : "iphone"}`, "dark");
-        if (!canUnfold) return;
+      if (canUnfold && duoTouchTool) onTestFinished(stopDuoTouch);
+      const take = async (name: string, check?: () => Promise<void>) => {
+        if (pictures) await shoot(`frame-${name}-${duo ? "folded" : "iphone"}`, "dark");
+        if (!canUnfold || (!pictures && !check)) return;
         try {
           for (const posture of ["upright", "wide"] as const) {
             await duoPosture(posture);
             await pause(1200);
-            await shoot(`frame-${name}-${posture}`, "dark");
+            if (pictures) await shoot(`frame-${name}-${posture}`, "dark");
+            await check?.();
           }
         } finally {
           await reset(() => duoPosture("folded"));
@@ -3942,20 +3972,35 @@ describe("the iOS app", () => {
         expect(row).toBeDefined();
         const shape = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
         expect(shape).toBeDefined();
+        // The body is centred and as wide as the window less the inset away from the rail; the scope
+        // row runs from the body's edge to the rail.
         expect(Math.abs(body!.x1 + body!.x2 - shape.width)).toBeLessThanOrEqual(2);
+        const side =
+          shape.bar === "left"
+            ? shape.safe.right
+            : shape.bar === "right"
+              ? shape.safe.left
+              : Math.max(shape.safe.left, shape.safe.right);
+        expect(Math.abs(body!.x1 - side)).toBeLessThanOrEqual(2);
         const rail = shape.bar === "none" ? 0 : shape.safe[shape.bar];
-        if (rail > 0 && shape.bar === "right") {
-          expect(Math.abs(row!.x1 - body!.x1)).toBeLessThanOrEqual(2);
-          expect(row!.x2).toBeLessThanOrEqual(shape.width - rail + 2);
-          expect(row!.x2).toBeLessThan(body!.x2);
-        } else if (rail > 0 && shape.bar === "left") {
-          expect(row!.x1).toBeGreaterThanOrEqual(rail - 2);
-          expect(Math.abs(row!.x2 - body!.x2)).toBeLessThanOrEqual(2);
-          expect(body!.x1).toBeLessThan(row!.x1);
-        } else {
-          expect(Math.abs(row!.x1 + row!.x2 - shape.width)).toBeLessThanOrEqual(2);
-        }
-        await take("search");
+        expect(Math.abs(row!.x1 - (shape.bar === "left" ? rail : body!.x1))).toBeLessThanOrEqual(2);
+        expect(
+          Math.abs(row!.x2 - (shape.bar === "right" ? shape.width - rail : body!.x2)),
+        ).toBeLessThanOrEqual(2);
+        await take("search", async () => {
+          if (!duoTouchTool) return;
+          // Open, Search is the list beside the chat, whose prompt centres on the rest of the window.
+          const {
+            screen,
+            entries: [scopes, prompt],
+          } = await waitForDuoLabels({ id: "search-scopes" }, idleChat);
+          const divider = 2 * prompt!.frame.x + prompt!.frame.width - screen.width;
+          const open = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
+          const start = scopes!.frame.x - (open.bar === "left" ? open.safe.left : 0);
+          const end = divider - scopes!.frame.x - scopes!.frame.width;
+          expect(Math.abs(start - end), JSON.stringify({ start, end })).toBeLessThanOrEqual(2);
+          expect(start).toBeLessThanOrEqual(18);
+        });
 
         // Also capture the other screens that use the frame when pictures were requested.
         if (pictures) {
@@ -5351,7 +5396,7 @@ describe("the iOS app", () => {
     "on the engine: F-646 MENU: More opens an anchored chat menu",
     { tags: ["engine"] },
     async () => {
-      const { otto } = await engineGarden();
+      const { otto, disk, backup } = await engineGarden();
       const more = chatMore;
       const postures = canUnfold ? (["folded", "upright", "wide"] as const) : (["folded"] as const);
       if (canUnfold && !duoTouchTool)
@@ -5365,8 +5410,29 @@ describe("the iOS app", () => {
           waitFor(more),
           notSee({ id: "conversation-tasks" }),
         ]);
-        for (const posture of postures) {
+        for (const [index, posture] of postures.entries()) {
           if (canUnfold) await duoPosture(posture);
+          if (index > 0) {
+            // More was left open on the previous posture's anchor: the turn closes its menu, and it
+            // chose nothing, neither Task details nor Tasks.
+            await waitForDuoGone(/^Task details$/);
+            expect(hasDuoLabel(/^Back$/)).toBe(false);
+          }
+          if (posture !== "folded") {
+            // The new anchor's choice works: Tasks opens Otto's other tasks in the list's pane.
+            tapDuo({ id: "chat-more" });
+            const {
+              entries: [tasks],
+            } = await waitForDuoLabels(/^Other tasks \(\d+\)$/);
+            tapDuo({ label: tasks!.label });
+            await waitForDuoLabels(
+              { id: "back" },
+              { id: `task-${disk}` },
+              { id: `task-${backup}` },
+            );
+            tapDuo({ id: "back" });
+            await waitForDuoLabels({ id: `bot-${otto}` });
+          }
           for (const size of ["default", "ax5"] as const) {
             textSize(size === "default" ? "large" : "accessibility-extra-extra-extra-large");
             for (const appearance of ["light", "dark"] as const) {
@@ -5400,6 +5466,19 @@ describe("the iOS app", () => {
               }
               if (!tookPicture) break;
             }
+          }
+          if (index === postures.length - 1) continue;
+          // Turn the Duo with More open, at the default size: at AX5 the bot's header fills the
+          // list's pane, and the tasks Tasks opens there are below the fold.
+          textSize("large");
+          if (posture === "folded") {
+            await steps("engine-chat-menu-open-before-turning", [
+              tap(more),
+              waitFor("Other tasks \\(\\d+\\)"),
+            ]);
+          } else {
+            tapDuo({ id: "chat-more" });
+            await waitForDuoLabels(/^Task details$/);
           }
         }
       } finally {
@@ -6704,6 +6783,14 @@ describe("the iOS app", () => {
         { role: "person", draft: false, reactions: [] },
         { role: "bot", draft: true, reactions: [DRAFT_DISCARD_EMOJI] },
       ]);
+      // Opened again, the chat shows the draft as the engine keeps it: discarded.
+      await steps("engine-draft-reopen", [
+        navBack(),
+        waitFor({ id: `bot-tasks-${quill}` }),
+        tap({ id: `task-${key}` }),
+        waitFor(folded, 120_000),
+        notSee({ id: "draft-card" }),
+      ]);
       // On CI a tap here once left the folded line closed (#2237): tap again only while the card
       // hasn't opened, since a tap on the opened card's heading folds it again.
       const openFolded = tapUntilShown(folded, { id: "draft-card" }, "Open the discarded draft");
@@ -6721,6 +6808,12 @@ describe("the iOS app", () => {
         "the reaction gone from the engine",
         async () => (await emoji()).length === 0 || null,
       );
+      setPasteboard("engine-draft-copy-restored", "Before copying the restored draft");
+      await steps("engine-draft-copy-restored", [
+        scrollTo(copy, "DOWN", TRANSCRIPT_SCROLL_MS),
+        tap(copy),
+      ]);
+      expect(pasteboard()).toBe(body);
 
       await steps("engine-draft-user-stays-text", [
         navBack(),
@@ -8045,10 +8138,18 @@ describe("the iOS app", () => {
           { pressKey: "Enter" },
           tap({ id: "new-bot-next" }),
           waitFor({ id: "new-bot-back" }, 60_000),
-          // The page's own sentence says to choose; the foot's note to choose is left out here.
-          notSee(lit("Choose an account.")),
         ]);
         await shoot("engine-new-bot-account-ax5", "dark");
+        // The page's own sentence says to choose; the foot's note to choose is left out here. The
+        // note comes with the accounts, and would sit under Create, cut off where the foot ends:
+        // the layout has it, as it has the accounts, whether they show or not.
+        const choose = "Choose an account.";
+        const accounts = await waitForLayout(
+          "the accounts and Create",
+          (at) => (at.has("new-bot-account") && at.has("new-bot-create") ? at : null),
+          { accessibleText: choose, ms: 60_000 },
+        );
+        expect(accounts.get(choose), "the foot's note to choose").toBeUndefined();
         // The foot keeps to its share of the sheet, and the accounts scroll into reach above it.
         const picking = await atRest("the accounts", ["new-bot", "new-bot-foot"]);
         const [foot] = picking.get("new-bot-foot")!;
@@ -11121,6 +11222,112 @@ describe("the iOS app", () => {
   );
 
   it(
+    "#5258: on the engine: on iPhone, a run its subscription's usage limit stopped says which one is used up and until when, and Move puts the bot on another of its agent's, its long name whole at the largest text size",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const garden = "Riverside community garden";
+      onTestFinished(() => engineRemoveBots(url, credential, ["Rampion"]));
+      // Rampion runs on a subscription of this check's own, where its agent stops at the limit.
+      // While the check runs, new bots start on another of its own with a long name, so Move goes
+      // there and its label has to wrap.
+      const homes = ["allotment", "garden"].map((name) =>
+        mkdtempSync(join(tmpdir(), `clawtrate-ios-${name}-`)),
+      );
+      onTestFinished(() => {
+        for (const home of homes) rmSync(home, { recursive: true, force: true });
+      });
+      const {
+        made: [allotment],
+      } = await engineSubscription(url, credential, "Allotment", homes[0]!);
+      const {
+        made: [riverside],
+      } = await engineSubscription(url, credential, garden, homes[1]!);
+      onTestFinished(async () => {
+        await engineCommand(url, credential, "subscription.default.set", {
+          agent: "codex",
+          subscription: "codex",
+        });
+        for (const each of [riverside!, allotment!])
+          await engineRemoveSubscription(url, credential, each);
+      });
+      await engineCommand(url, credential, "subscription.default.set", {
+        agent: "codex",
+        subscription: riverside,
+      });
+      const [rampion] = await engineBots(url, credential, ["Rampion"], ENGINE_LIMITED);
+      await engineCommand(url, credential, "bot.update", {
+        botId: rampion,
+        subscription: allotment,
+      });
+      const key = await engineTask(url, credential, rampion!, "Plan the beds", "Limit check");
+      const open = [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${rampion}` }),
+        ...openBotTasks(rampion!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+      ];
+      const move = { id: "turn-error-move", text: `Move to your ChatGPT plan.+${garden}` };
+      const moved = {
+        id: "turn-error-title",
+        text: `Rampion now runs on your ChatGPT plan.+${garden}\\.`,
+      };
+      // At the largest text size the card is taller than the chat, which opens at its end: the
+      // end of Move's label, or of the title once moved, is in view. Each wraps inside the chat's
+      // column, as wide as the composer, the title left of Dismiss, so no part of a name is cut off.
+      const largest = async (name: string, shown: typeof move) => {
+        try {
+          textSize("accessibility-extra-extra-extra-large");
+          launch({ engine: true });
+          await steps(name, [...open, waitFor(shown, 120_000), still]);
+          const boxes = await layout();
+          const column = boxes.get("composer")?.[0];
+          expect(column, "composer").toBeDefined();
+          expect(boxes.get(shown.id), shown.id).toBeDefined();
+          for (const id of ["turn-error-title", "turn-error-move", "turn-error-retry"])
+            for (const box of boxes.get(id) ?? []) {
+              expect(box.x1, id).toBeGreaterThanOrEqual(column!.x1 - 1);
+              expect(box.x2, id).toBeLessThanOrEqual(column!.x2 + 1);
+            }
+          const title = boxes.get("turn-error-title")?.[0];
+          const dismiss = boxes.get("turn-error-dismiss")?.[0];
+          if (title && dismiss) expect(title.x2).toBeLessThanOrEqual(dismiss.x1 + 1);
+          await shoot(name);
+        } finally {
+          await reset(() => textSize("large"));
+        }
+      };
+      launch({ fresh: true, engine: true });
+      await steps("engine-used-up-card", [
+        ...open,
+        scrollTo(move, "DOWN", 120_000),
+        still,
+        see({ id: "turn-error-title", text: "Your ChatGPT plan.+Allotment is used up until .+" }),
+        notSee({ id: "turn-error-reason" }),
+        notSee({ id: "turn-error-reset" }),
+        notSee({ id: "turn-error-retry" }),
+      ]);
+      await shootPostures("engine-used-up");
+      await largest("engine-used-up-largest", move);
+      launch({ engine: true });
+      await steps("engine-used-up-move", [
+        ...open,
+        scrollTo(move, "DOWN", 120_000),
+        still,
+        tap({ id: "turn-error-move" }),
+        waitFor(moved, 30_000),
+        see({ id: "turn-error-retry" }),
+        notSee({ id: "turn-error-move" }),
+      ]);
+      await shootPostures("engine-used-up-moved");
+      await largest("engine-used-up-moved-largest", moved);
+    },
+  );
+
+  it(
     "#1649: on the engine: on iPhone, a failed run's Get help opens a sheet of the engine's checks with Check again, and a routine's failed run opens the same about its bot",
     { tags: ["engine"] },
     async () => {
@@ -11725,7 +11932,13 @@ describe("the iOS app", () => {
         ]),
       );
       await steps("engine-questions-open", open);
-      const resting = await waitForLayout("composer at rest", (at) => at.get("composer")?.[0]);
+      // A stalled screen read fails its wait within minutes, not at this check's 75-minute limit.
+      const bounded = { readMs: 3 * 60_000 };
+      const resting = await waitForLayout(
+        "composer at rest",
+        (at) => at.get("composer")?.[0],
+        bounded,
+      );
 
       // One question: shown in full, once, and the chat waits for you. The answer bar shows only
       // with the keyboard up, when the card may be out of view.
@@ -11774,6 +11987,7 @@ describe("the iOS app", () => {
       await waitForLayout(
         "the keyboard to close",
         (at) => at.get("composer")?.[0]?.y2 === resting.y2,
+        bounded,
       );
       await steps("engine-questions-own-answer", [
         tap({ id: "question-own" }),
@@ -11782,27 +11996,35 @@ describe("the iOS app", () => {
       ]);
       // Check focus before typeInto taps the field itself.
       const raised = resting.y2 * 0.8;
-      await waitForLayout("Own answer raises the composer", (at) => {
-        const composer = at.get("composer")?.[0];
-        return composer && composer.y2 < raised;
-      });
+      await waitForLayout(
+        "Own answer raises the composer",
+        (at) => {
+          const composer = at.get("composer")?.[0];
+          return composer && composer.y2 < raised;
+        },
+        bounded,
+      );
       await steps("engine-questions-type", [
         typeInto("composer-field", "Coast weekend"),
         notSee({ id: "mode-word" }),
       ]);
-      await waitForLayout("the question and Send above the keyboard", (at) => {
-        const question = at.get("answer-bar")?.[0];
-        const send = at.get("send")?.[0];
-        const composer = at.get("composer")?.[0];
-        return question &&
-          send &&
-          composer &&
-          composer.y2 < raised &&
-          question.y2 <= composer.y1 + 1 &&
-          send.y2 <= composer.y2 + 1
-          ? true
-          : null;
-      });
+      await waitForLayout(
+        "the question and Send above the keyboard",
+        (at) => {
+          const question = at.get("answer-bar")?.[0];
+          const send = at.get("send")?.[0];
+          const composer = at.get("composer")?.[0];
+          return question &&
+            send &&
+            composer &&
+            composer.y2 < raised &&
+            question.y2 <= composer.y1 + 1 &&
+            send.y2 <= composer.y2 + 1
+            ? true
+            : null;
+        },
+        bounded,
+      );
       await shoot("engine-question-typing");
       await picturedSteps("engine-questions-resume", [
         tap({ id: "answer-clear" }),

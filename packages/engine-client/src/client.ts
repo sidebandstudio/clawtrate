@@ -161,6 +161,8 @@ export type DeviceJoined = {
 
 /** The most marks, and the most devices joined, kept while nothing listens yet. */
 const MAX_MARKED_UNHEARD = 16;
+/** Do not cache tasks that loaded extra history pages (`loadEarlier`) past a single follow page. */
+const MAX_CACHED_MESSAGES = 100;
 
 export type EngineClientOptions = {
   /** A socket with the browser's shape, open on `url`. */
@@ -253,6 +255,11 @@ export type EngineClientOptions = {
    * that has to be updated.
    */
   waits?: true;
+  /**
+   * Keep up to this many recently closed tasks in memory so reopening one renders immediately and
+   * catches up with an incremental `after` follow instead of a full snapshot. Off (`0`) by default.
+   */
+  cacheClosedTasks?: number;
 } & (
   | { credential: string }
   /**
@@ -506,6 +513,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     liveness = false,
     here,
     waits,
+    cacheClosedTasks = 0,
   } = options;
   let credential =
     "credential" in options
@@ -546,6 +554,26 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** The followed tasks this connection told the engine no one reads. */
   const toldUnseen = new Set<string>();
   const records = new Map<string, TaskRecord>();
+  const cachedRecords = new Map<string, TaskRecord>();
+  const cacheRecord = (taskId: string, record: TaskRecord) => {
+    if (cacheClosedTasks <= 0 || record.task === null) return;
+    // Empty chats already render without a loading view (#3220); tasks with extra loaded pages or
+    // thread links (whose archived/deleted state is only refreshed on snapshot) reload fresh.
+    if (
+      record.messages.length === 0 ||
+      record.messages.length > MAX_CACHED_MESSAGES ||
+      record.messages.some((message) => message.links.length > 0)
+    )
+      return;
+    // Live pieces are ephemeral to an active follow; drop them before caching.
+    const kept = Object.keys(record.live).length > 0 ? { ...record, live: {} } : record;
+    cachedRecords.delete(taskId);
+    cachedRecords.set(taskId, kept);
+    if (cachedRecords.size > cacheClosedTasks) {
+      const oldest = cachedRecords.keys().next().value;
+      if (oldest !== undefined) cachedRecords.delete(oldest);
+    }
+  };
   let bots: readonly ShellBot[] = [];
   let subscriptions: readonly ShellSubscription[] | null = null;
   let offered: (value: unknown) => value is BotAgent = isOffered;
@@ -1125,6 +1153,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
       case "bot.purged": {
         const { botId, folder, copy } = frame;
+        for (const [taskId, cached] of cachedRecords) {
+          if (cached.task?.botId === botId) cachedRecords.delete(taskId);
+        }
         const purged = {
           botId,
           ...(folder !== undefined && { folder }),
@@ -1358,6 +1389,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     for (const wait of reaching) wait.fail(new OutcomeUnknownError());
     reaching.clear();
     records.clear();
+    cachedRecords.clear();
     forgetSendings();
     bots = [];
     pictures.forget();
@@ -1439,6 +1471,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const fresh = url !== store.get().connection.gatewayUrl && !same;
       if (fresh) {
         records.clear();
+        cachedRecords.clear();
         // What waits for its answer keeps its row while it may still go to the same engine.
         if (reconnect) forgetSendings();
         bots = [];
@@ -1497,6 +1530,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       verified = false;
       address = null;
       records.clear();
+      cachedRecords.clear();
       forgetSendings();
       bots = [];
       pictures.forget();
@@ -1702,6 +1736,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     async holds(taskId, id, after) {
       const open = follows.has(taskId);
+      // Never satisfy a send confirmation from a stale cached record.
+      cachedRecords.delete(taskId);
       client.follow(taskId, true);
       // One already open may have been read before: it is read again.
       if (open) client.reload(taskId);
@@ -1758,10 +1794,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       follows.set(taskId, openers + 1);
       if (unseen) unseenFollows.set(taskId, (unseenFollows.get(taskId) ?? 0) + 1);
       if (openers > 0) return tellUnseen(taskId);
-      // Loading, with what is still on its way to it shown.
+      const cached = cachedRecords.get(taskId);
+      if (cached !== undefined) {
+        cachedRecords.delete(taskId);
+        records.set(taskId, cached);
+      }
+      if (!ready) {
+        show(taskId);
+        return;
+      }
+      // Increment `unanswered` before `show` so a restored cached record publishes `behind: true`
+      // until the incremental follow answers.
+      const frame = followFrame(taskId);
       show(taskId);
-      if (!ready) return;
-      send(followFrame(taskId));
+      send(frame);
       tellUnseen(taskId);
     },
     unfollow(taskId, unseen = false) {
@@ -1777,6 +1823,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       follows.delete(taskId);
       unseenFollows.delete(taskId);
       toldUnseen.delete(taskId);
+      const kept = records.get(taskId);
+      if (kept !== undefined) cacheRecord(taskId, kept);
       records.delete(taskId);
       // What is on its way stays on its way: a send whose answer is lost after its task is closed
       // is still never given back, or its Try again freed, to be sent twice.
@@ -1789,6 +1837,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     reload(taskId) {
       if (!follows.has(taskId)) return;
+      cachedRecords.delete(taskId);
       records.delete(taskId);
       // Loading again, with what is on its way still shown.
       show(taskId);

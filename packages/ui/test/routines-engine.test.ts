@@ -135,6 +135,7 @@ function view(state: ClawtrateState, nav: Partial<RoutinesNav> = {}): string {
       onOpenTask: () => {},
       narrow: false,
       phone: false,
+      reading: { shown: true, kept: new Set<string>(), read: () => {} },
     }),
   );
 }

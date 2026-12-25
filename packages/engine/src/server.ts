@@ -62,6 +62,8 @@ import {
   movedFor,
   isToldApart,
   lineFor,
+  movedLineFor,
+  namesComputer,
   cantWrite,
   notTheirs,
   notWritten,
@@ -1644,9 +1646,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ),
         }
       : called;
-    const held = viewer.owner
-      ? all
-      : { ...all, messages: all.messages.filter(({ line }) => !isOwnersLine(line)) };
+    const lines = viewer.owner
+      ? all.messages
+      : all.messages.filter(({ line }) => !isOwnersLine(line));
+    const sees = seesMachines(to);
+    const held = { ...all, messages: lines.map((message) => movedLineFor(message, sees)) };
     if (!record.view((state) => state.team())) {
       if (!given.requests?.some(opensTheirs)) return held;
       const requests = record.view((state) =>
@@ -1749,9 +1753,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const seen = viewEvent(open, to, isOwners(to.scopes ?? [], to.deviceId));
     const change = seen.kind === "message.sent" ? seen.payload.change : undefined;
     const event =
-      change === undefined
+      seen.kind !== "message.sent"
         ? seen
-        : { ...seen, payload: { ...seen.payload, change: changeFor(change as SettingChange, to) } };
+        : {
+            ...seen,
+            payload: {
+              ...movedLineFor(seen.payload, seesMachines(to)),
+              ...(change !== undefined && { change: changeFor(change as SettingChange, to) }),
+            },
+          };
     if (event.kind === "call.started") {
       const yours = isYours(to, given.payload.startedBy as string | null);
       return { ...event, payload: { ...event.payload, yours } };
@@ -4119,10 +4129,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const addressed = event.payload.address !== undefined && isOwners(scopes, deviceId);
       const closed = saysAccounts(event) && accountsClosed(connection);
       const key = `${closed}:${addressed}:${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}:${connection.drafts}:${JSON.stringify(viewer)}`;
-      // A call's start, and a change of an app's own setting, say whether it is each person's own.
+      // A call's start, and a change of an app's own setting, say whether it is each person's own. A
+      // moved bot's line, and a page of a moved chat, go by who reads them, which the key hasn't got.
       const change = event.payload.change as SettingChange | undefined;
       const own =
-        event.kind === "call.started" || (change !== undefined && isAppSettingKey(change.setting));
+        event.kind === "call.started" ||
+        event.kind === "import.messages" ||
+        namesComputer(event.payload.line) ||
+        (change !== undefined && isAppSettingKey(change.setting));
       let text = own ? undefined : texts.get(key);
       if (text === undefined) {
         text = JSON.stringify({
