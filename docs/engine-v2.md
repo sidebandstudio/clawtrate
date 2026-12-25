@@ -2742,7 +2742,7 @@ And these calls: `agent.sign-in.away` answers `not-supported` on Windows, and th
 
 The `windows` job also runs every file named `<what>.windows.test.ts` whole, such as `packages/agents/test/find.windows.test.ts`, which makes Claude Code's and Codex's npm and pnpm installs on the real disk.
 
-The install runs on macOS (`/usr/bin/lockf`), Linux (`/usr/bin/flock`) and Windows (a PowerShell holder). Its Windows code is checked on Linux with a stand-in starter. The cases that run it in Windows PowerShell, `packages/engine/test/windows-install.windows.test.ts`, need a Windows runner and haven't run yet. A runner has a policy set, so they stand in registry hives of their own for a PC where none is. No runner shows a real AppLocker or antivirus refusal, or a real installer: that takes a PC whose policy was never set.
+The install runs on macOS (`/usr/bin/lockf`), Linux (`/usr/bin/flock`) and Windows (a PowerShell holder). Its Windows code is checked on Linux with a stand-in starter. CI's `windows` job runs the cases that need Windows PowerShell, `packages/engine/test/windows-install.windows.test.ts`. A runner has a policy set, so they stand in registry hives of their own for a PC where none is. No runner shows a real AppLocker or antivirus refusal, or a real installer: that takes a PC whose policy was never set.
 
 Verified by reading the code:
 
