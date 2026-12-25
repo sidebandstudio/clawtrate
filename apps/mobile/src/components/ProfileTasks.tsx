@@ -83,6 +83,7 @@ export function ProfileTasks({
                   gap={S["space-3"]}
                   name={
                     <Name
+                      testID={`profile-title-${key}`}
                       weight="medium"
                       color={row.unread || row.state === "working" ? "text" : "text-muted"}
                     >
@@ -93,6 +94,7 @@ export function ProfileTasks({
                   time={
                     row.time ? (
                       <Txt
+                        testID={`profile-time-${key}`}
                         size={S["text-xs"]}
                         color="text-faint"
                         style={{ fontVariant: ["tabular-nums"] }}
