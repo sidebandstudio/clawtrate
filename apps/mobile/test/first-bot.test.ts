@@ -11,7 +11,7 @@ import {
 import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import { impactAsync, notificationAsync } from "expo-haptics";
 import { createElement } from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createAttached } from "../src/attached.ts";
 import { FirstBot } from "../src/screens/FirstBot.tsx";
@@ -492,4 +492,36 @@ it("F-714: Not now stays on this phone for this machine alone", async () => {
   const other = await phone(["codex"], "second");
   await other.submit();
   expect(other.flow.starters).not.toBeNull();
+});
+
+/** A first bot with only OpenCode on the computer, which waits for its free models to be chosen. */
+async function onlyFree() {
+  const p = await phone(["opencode"]);
+  const { accounts } = p.read();
+  const openCode = { ...account("opencode"), status: "unknown", freeModels: "offered" } as const;
+  await p.revise({ accounts: { ...accounts, accounts: [openCode] } });
+  const words = (node: ReactTestInstance | string): string =>
+    typeof node === "string" ? node : node.children.map(words).join("");
+  return { ...p, free: () => words(p.host("first-bot-free-models")) };
+}
+
+it("#5740: a first bot with only OpenCode offers Use free models under the line on what they may do with chats, and only that press chooses them", async () => {
+  const p = await onlyFree();
+  expect(p.free()).toBe(
+    "The companies behind these models may use your chats to improve them. Don't send anything private.Use free models",
+  );
+  expect(p.flow.first?.disabled).toBe(
+    "OpenCode isn't set up on Garden Mac, so it can't run this bot.",
+  );
+  expect(p.host("send").props.disabled).toBe(true);
+  expect(p.send.mock.calls.map(([cmd]) => cmd.type)).not.toContain("useFreeModels");
+  await p.press("first-bot-free-models-use");
+  expect(p.send).toHaveBeenLastCalledWith({ type: "useFreeModels" });
+});
+
+it("#5740: on a first bot only the owner can choose OpenCode's free models; anyone else reads why", async () => {
+  const p = await onlyFree();
+  await p.revise({ connection: { ...p.read().connection, cantRunComputer: true } });
+  expect(p.free()).toBe("Not set up. Only the owner can do this.");
+  expect(() => p.host("first-bot-free-models-use")).toThrow();
 });

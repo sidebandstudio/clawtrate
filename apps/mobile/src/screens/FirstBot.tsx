@@ -19,6 +19,7 @@ import {
   CreaturePicker,
   PictureForCapture,
 } from "../components/CreaturePicker.tsx";
+import { FreeModels } from "../components/FreeModels.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { Button, Txt } from "../components/ui.tsx";
@@ -253,6 +254,13 @@ export function FirstBot({
             <Txt size={S["text-sm"]} color="text-muted">
               You can change the name and picture in Profile.
             </Txt>
+          ) : first.free ? (
+            <FreeModels
+              account={first.free}
+              connection={connection}
+              computer={machine}
+              testID="first-bot-free-models"
+            />
           ) : (
             (ready || failed) && (
               <View style={{ alignItems: "flex-start", gap: S["space-2"] }}>

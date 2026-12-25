@@ -11,6 +11,7 @@ import {
   type AvatarChoice,
   type BotCreationState,
   type BridgeCommand,
+  type GatewayAccount,
   type GatewayStamp,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
@@ -196,6 +197,13 @@ export function botAccounts({ connection, accounts }: ClawtrateState, stamp: Gat
   const answering = shared.filter((a) => on !== undefined && engineState(a, on) === null);
   return { currentRead, failed, ready, shared, on, answering };
 }
+
+/**
+ * An agent's own free models, offered and not chosen yet: a new bot waits for that choice. Never
+ * on a program too old to run a bot, which the Mac's first run asks to update first.
+ */
+export const offersFreeModels = (account: GatewayAccount) =>
+  account.freeModels === "offered" && account.programNeeds !== "runs";
 
 export function accountPlan(
   accounts: AccountsState,
