@@ -57,7 +57,7 @@
       - link "ChatGPT settings":
         - /url: https://chatgpt.com/#settings/DataControls
       - text: .
-    - paragraph: Only bots on Claude Code, Codex or OpenCode’s paid models can read your calendar. The makers of other models may use chats to improve their AI, and Clawtrate can’t check that.
+    - paragraph: Only bots on Claude Code, Codex or OpenCode’s own paid models can read your calendar. The makers of other models may use chats to improve their AI, and Clawtrate can’t check that.
     - paragraph: If you turned on the bot’s words in iPhone notifications, that preview passes through Clawtrate’s server encrypted, and only your iPhone can open it.
     - heading "What we don’t do" [level=3]
     - paragraph: We don’t sell your Google data, use it for ads or train AI with it.
