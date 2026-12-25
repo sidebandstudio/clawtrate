@@ -3201,8 +3201,9 @@ export interface ShellSubscription extends Partial<SubscriptionSignIn> {
  * `installing` or `signingIn` true, and changes once, when the result differs. A shell frame goes
  * out only when something shown changes; `lookedAt` moving alone sends none. A look that does not
  * finish (cut by its deadline, or failed in a way that says nothing of the sign-in) keeps the state
- * the last finished look gave; with none, the row is `unchecked`, and offers neither an install nor
- * a sign-in: `agents.look` is what a person asks next, and `checkFailed` says why it did not finish.
+ * the last finished look gave; with none, or with `not-found` once the program is there but could
+ * not be looked at, the row is `unchecked`, and offers neither an install nor a sign-in:
+ * `agents.look` is what a person asks next, and `checkFailed` says why it did not finish.
  * `unknown`: the program is there and the look finished, but nothing it gave says whether it is
  * signed in. A listed sign-in method, a model list, an answer to a handshake or a model that runs
  * without one never counts as signed in; `not-found` says only that the program was not found.
