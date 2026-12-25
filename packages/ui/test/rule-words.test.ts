@@ -365,6 +365,15 @@ describe("#4315: what a bot does without asking, in words", () => {
     expect(allowedRemoved("Pip", false)).toBe(`Removed. ${never}`);
   });
 
+  it("#5080: on an agent that decides by itself when it asks, neither is said, whatever the bot is set to", () => {
+    for (const asks of [true, false]) {
+      expect(allowedLead("Pip", asks, "kiro")).toBe(
+        "You answered Always allow for these. Kiro decides by itself when it asks, whatever is on this list.",
+      );
+      expect(allowedRemoved("Pip", asks, "kiro")).toBe("Removed");
+    }
+  });
+
   it("#4315: names the bots that never ask, and counts the rest past three", () => {
     const said = (names: string[]) => {
       const { named, between, after } = neverAskWords(names);

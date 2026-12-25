@@ -3,9 +3,11 @@
 import {
   initialState,
   type Bot,
+  type BotBinding,
   type BotHome,
   type ClawtrateBridge,
   type ClawtrateState,
+  type EngineAgent,
   type KeptRules,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
@@ -14,6 +16,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AllowedSection } from "../src/bots/AllowedSection.tsx";
+import { BotRules } from "../src/bots/BotRules.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { keptRuleRow } from "../src/bots/rule-words.ts";
 import { listDay } from "../src/format.ts";
@@ -48,10 +51,25 @@ const { create, act } = createRequire(import.meta.url)(
 const bot = (id: string, name: string, more: Partial<Bot> = {}): Bot =>
   ({ id, name, permissions: "ask", ...more }) as Bot;
 
+/** Those bots run on Kiro, which decides by itself when it asks. */
+const onKiro = (...bots: string[]): Pick<ClawtrateState, "engineAgents" | "accounts"> => ({
+  engineAgents: [{ agent: "kiro", canAskFirst: false }] as EngineAgent[],
+  accounts: {
+    ...initialState.accounts,
+    bindings: bots.map((botId) => ({ botId, provider: "kiro" })) as BotBinding[],
+  },
+});
+
 /** The page over `bots`, on the engine with `scopes`. */
-function draw(bots: Bot[], scopes = ["read", "operate", "manage", "owner"], homes?: BotHome[]) {
+function draw(
+  bots: Bot[],
+  scopes = ["read", "operate", "manage", "owner"],
+  homes?: BotHome[],
+  more: Partial<ClawtrateState> = {},
+) {
   const state: ClawtrateState = {
     ...initialState,
+    ...more,
     bots,
     connection: {
       ...initialState.connection,
@@ -95,6 +113,8 @@ function open(
   answer: (engine: string) => Promise<KeptRules>,
   remove?: () => Promise<never>,
   permissions: Bot["permissions"] = "ask",
+  /** On an agent that decides by itself when it asks. */
+  decides = false,
 ) {
   // The keyboard is on the Remove pressed while its row is there, and then nowhere until it is put.
   let keyboard: { isConnected: boolean } | "heading" | null = null;
@@ -108,6 +128,7 @@ function open(
   const on = (gatewayId: string, target: number): ClawtrateState => ({
     ...initialState,
     bots: [bot("scout", "Scout", { permissions, keptAlways: ["claude"] })],
+    ...(decides && onKiro("scout")),
     connection: {
       ...initialState.connection,
       status: "connected",
@@ -284,6 +305,77 @@ describe("#4315: Settings › Allowed without asking", () => {
     await free.draw();
     expect(free.text()).toContain("npm test");
     expect(free.text()).not.toContain(line);
+  });
+
+  it("#5080: on an agent that decides by itself when it asks, the list is said not to change that", () => {
+    const line = "Kiro decides by itself when it asks, whatever is on this list.";
+    const again = "Remove one and that bot asks again.";
+    const otto = bot("otto", "Otto", { allowed: [COMMAND] });
+    const pip = bot("pip", "Pip", { allowed: [SEARCH] });
+    const alone = draw([otto], undefined, undefined, onKiro("otto"));
+    expect(alone.text).toContain(line);
+    expect(alone.text).not.toContain(again);
+    expect(alone.removes).toEqual([["Otto: Run a command: git status", true]]);
+    // Beside a bot that asks first, only Otto's rows have the line.
+    const both = draw([pip, otto], undefined, undefined, onKiro("otto")).text;
+    expect(both).toContain(again);
+    expect(both.split(line)).toHaveLength(2);
+    expect(both.indexOf(line)).toBeGreaterThan(both.indexOf("Otto"));
+    expect(draw([pip, otto]).text).not.toContain(line);
+    // The Mac is Clawtrate's own to ask about.
+    const mac = draw([bot("otto", "Otto", { canUseMac: true })], undefined, undefined, {
+      ...onKiro("otto"),
+    }).text;
+    expect(mac).toContain(again);
+    expect(mac).not.toContain(line);
+  });
+
+  it("#5080: a bot on such an agent isn't said to never ask", () => {
+    const free = (id: string, name: string) => bot(id, name, { permissions: "full" });
+    const { text, links } = draw(
+      [free("pip", "Pip"), free("otto", "Otto")],
+      undefined,
+      undefined,
+      onKiro("otto"),
+    );
+    expect(text).toMatch(/Pip never asks: Ask before changes is off\.$/u);
+    expect(links).toEqual(["Pip"]);
+  });
+
+  it("#5080: and the bot's own Rules say the same over its list", () => {
+    const rules = (decides: string | undefined) =>
+      renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: {
+            getState: () => initialState,
+            subscribe: () => () => {},
+          } as unknown as ClawtrateBridge,
+          children: createElement(BotRules, {
+            bot: bot("otto", "Otto", { allowed: [COMMAND] }),
+            name: "Otto",
+            agent: "kiro",
+            decides,
+            admin: true,
+            changed: { rules: null, allowed: null },
+            save: async () => {},
+            remove: async () => {},
+            onBack: () => {},
+          }),
+        }),
+      );
+    expect(rules("kiro")).toContain(
+      "You answered Always allow for these. Kiro decides by itself when it asks, whatever is on this list.",
+    );
+    expect(rules("kiro")).not.toContain("asks again");
+    expect(rules(undefined)).toContain("Remove one and Otto asks again.");
+  });
+
+  it("#5080: what Claude Code kept isn't said to count or not on such an agent", async () => {
+    const kept = () => Promise.resolve({ rules: ["Bash(npm test)"], hash: "a" });
+    const page = open(kept, undefined, "ask", true);
+    await page.draw();
+    expect(page.text()).toContain("npm test");
+    expect(page.text()).not.toContain("These no longer count");
   });
 
   it("#4443: going to another computer with a bot of the same name shows nothing of the first one's, nor an answer that comes in late", async () => {
