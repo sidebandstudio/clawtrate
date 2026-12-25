@@ -1,5 +1,5 @@
 // One device-only Keychain item. Older installs kept just the first session here.
-import { PIN_PATTERN, isLoopback } from "@clawtrate/engine-client";
+import { PIN_PATTERN, isLoopback, savedEngineUrl } from "@clawtrate/engine-client";
 import { keptMachine } from "../kept-machine.ts";
 import type { ReadsStore } from "../reads.ts";
 import { itemName, STATE_SERVICE, type KeychainOptions } from "./keychain.ts";
@@ -18,6 +18,11 @@ export type EngineSession = {
    * welcome said it: dialled with the host's port when the host doesn't answer (#5351).
    */
   lanName?: string;
+  /**
+   * A Wi-Fi session's computer by the address that last answered, kept while `host` is its name:
+   * the way back once that name changes (#5351).
+   */
+  address?: string;
   name: string;
   engineId?: string;
 };
@@ -68,10 +73,12 @@ function sessionsIn(value: unknown): EngineSession[] {
       !valid(wifi.token)
     )
       return [];
-    // One kept before the name, or a damaged one, leaves the session as it was without it.
-    const { lanName } = value as Partial<EngineSession>;
+    // One kept before the name or the address, or a damaged one, leaves the session without it.
+    const { lanName, address } = value as Partial<EngineSession>;
     const named = typeof lanName === "string" && LAN_NAME.test(lanName) && { lanName };
-    return [{ ...base, pin: wifi.pin, token: wifi.token, ...named }];
+    const beside = typeof address === "string" &&
+      savedEngineUrl(address, false) !== null && { address };
+    return [{ ...base, pin: wifi.pin, token: wifi.token, ...named, ...beside }];
   }
   return "token" in value && valid(value.token) ? [{ ...base, token: value.token }] : [];
 }
