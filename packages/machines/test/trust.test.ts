@@ -25,8 +25,8 @@ const showing = (host = "box.example", settings = SETTINGS): Table => ({
   newKey: { line: lineFor(host), print: said },
 });
 /** What `reach` gives, and the key it hands on. */
-async function reached(table: Table, name = "box") {
-  const transport = fakeTransport(table);
+async function reached(table: Table, name = "box", localHome = "/srv/sam") {
+  const transport = { ...fakeTransport(table), localHome };
   const keys: NewKey[] = [];
   const result = await reach(transport, name, { onNewKey: (key) => void keys.push(key) });
   const { calls } = transport;
@@ -125,15 +125,18 @@ describe("a new computer's key", () => {
       const table = showing("box.example", onWindows(twoIn(home)));
       const line = `${lineFor("box.example")}\r\n`;
       const newKey = { line, print: said.replace("\n", "\r\n") };
-      const { result, keys } = await reached({ ...table, newKey });
+      const { result, keys } = await reached({ ...table, newKey }, "box", home);
       expect(result, home).toEqual({ state: "host-unknown", key: SHOWN });
       expect(keys[0]?.file, home).toBe(`${home}${OWN}`);
       const found = { stdout: `# Host box.example found: line 1 \r\n${line}` };
-      const transport = fakeTransport({
-        ...table,
-        keepKey: true,
-        known: (asked) => (asked === 0 ? { code: 1 } : found),
-      });
+      const transport = {
+        ...fakeTransport({
+          ...table,
+          keepKey: true,
+          known: (asked) => (asked === 0 ? { code: 1 } : found),
+        }),
+        localHome: home,
+      };
       expect(await keepKey(transport, "box", keys[0]!), home).toBe("kept");
       expect(transport.calls.find(({ method }) => method === "keepKey")?.args).toEqual([
         `${home}${OWN}`,
@@ -143,8 +146,16 @@ describe("a new computer's key", () => {
   });
 
   it("#2195: isn't read on Windows where a file's path can't be told whole", async () => {
-    for (const files of ["C:\\Users\\Sam Doe\\keys", "C:\\Users\\%u\\keys", "keys\\known"]) {
-      const { result, methods } = await reached(showing("box.example", onWindows(files)));
+    for (const files of [
+      "C:\\Users\\Sam Doe\\keys",
+      "C:\\Users\\%u\\keys",
+      "keys\\known",
+      // Two files in quotes, or four without them: `ssh -G` prints both so.
+      twoIn("C:/Users/Sam Doe"),
+      twoIn("D:/other people"),
+    ]) {
+      const table = showing("box.example", onWindows(files));
+      const { result, methods } = await reached(table, "box", "C:\\Users\\Sam Doe");
       expect(result, files).toEqual({ state: "host-unknown", why: "settings" });
       expect(methods, files).not.toContain("newKey");
     }
@@ -154,14 +165,15 @@ describe("a new computer's key", () => {
     const run = refused(
       "Host key for box.example has changed and you have requested strict checking.",
     );
-    const forget = async (files: string) => {
+    const forget = async (files: string, home = "C:\\Users\\sam") => {
       const table = { ...showing("", onWindows(files)), known: {}, run };
-      return ((await reached(table)).result as { forget?: string }).forget;
+      return ((await reached(table, "box", home)).result as { forget?: string }).forget;
     };
     for (const home of ["~", "C:\\Users\\sam", "C:\\Users\\Sam Doe"])
-      expect(await forget(twoIn(home)), home).toBe("ssh-keygen -R box.example");
-    // Another file of theirs, whose path would have to be quoted.
-    expect(await forget("C:\\keys\\known")).toBeUndefined();
+      expect(await forget(twoIn(home), home), home).toBe("ssh-keygen -R box.example");
+    // Another file of theirs, whose path would have to be quoted. That line would look in ssh's own.
+    for (const files of ["C:\\keys\\known", twoIn("D:/keys")])
+      expect(await forget(files), files).toBeUndefined();
   });
 
   it("#5442: comes with the line that forgets it when a known computer shows another, for its name alone", async () => {
@@ -182,6 +194,10 @@ describe("a new computer's key", () => {
     );
     expect(await forget(SETTINGS.replace("~/.ssh/known_hosts ", "~/keys/work "))).toBe(
       "ssh-keygen -R box.example -f ~/keys/work",
+    );
+    // Named as ssh's own are, somewhere else.
+    expect(await forget(SETTINGS.replaceAll("~/", "/keys/"))).toBe(
+      "ssh-keygen -R box.example -f /keys/.ssh/known_hosts",
     );
     // None where that line couldn't do it: a key taken back, one kept elsewhere, a file with no
     // plain path.

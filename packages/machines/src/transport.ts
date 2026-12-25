@@ -378,6 +378,11 @@ export interface Transport {
    * it, a name with no `User` is listed apart from one whose `User` is this account.
    */
   readonly localUser?: string;
+  /**
+   * This account's home, as the system says it: `ssh` names its own known hosts by it. Without it,
+   * only `~/.ssh/known_hosts` is known as those.
+   */
+  readonly localHome?: string;
 }
 
 // ---------------------------------------------------------------------------------------------

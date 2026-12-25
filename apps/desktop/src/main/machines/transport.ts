@@ -98,6 +98,7 @@ export function machineTransport(options: MachineTransportOptions): Transport {
 
   return {
     ...(options.localUser === undefined ? {} : { localUser: options.localUser }),
+    localHome: home,
     async run(name, command, call) {
       throwIfAborted(call.signal);
       if (badName(name)) return notStarted();

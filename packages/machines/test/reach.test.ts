@@ -296,6 +296,7 @@ describe("readResolved", () => {
       hostKeyAlias: null,
       knownHostsFiles: KNOWN_FILES,
       userKnownHostsFile: "~/.ssh/known_hosts",
+      ownKeys: true,
       noHostAuthenticationForLocalhost: false,
       proxyJump: false,
       proxyCommand: false,

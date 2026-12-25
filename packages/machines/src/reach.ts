@@ -85,7 +85,7 @@ export async function settingsOf(
   signal: StopSignal | undefined,
 ): Promise<Resolved | null> {
   const resolved = await box.resolve(callOptions(RESOLVE_TIMEOUT_MS, signal));
-  return isWhole(resolved) && resolved.code === 0 ? readResolved(resolved.stdout) : null;
+  return isWhole(resolved) && resolved.code === 0 ? readResolved(resolved.stdout, box.home) : null;
 }
 
 /** Where `ssh` goes for a name, as the person's settings have it. */
@@ -178,9 +178,6 @@ export function keyName(settings: Resolved): string {
   return (port === 22 ? host : `[${host}]:${port}`).toLowerCase();
 }
 
-/** `ssh`'s own two files, as `ssh -G` prints them: `ssh-keygen` works on the first when told none. */
-const isOwnKeyFiles = ([first = "", second]: readonly string[]) =>
-  first.endsWith("/.ssh/known_hosts") && second === `${first}2`;
 const BARE_WORD = /^[A-Za-z0-9._~/-]+$/;
 
 /**
@@ -194,9 +191,9 @@ async function forgetLine(
 ): Promise<string | null> {
   const file = settings.userKnownHostsFile;
   if (file === null || !settings.plainKeys) return null;
-  const own = isOwnKeyFiles(settings.knownHostsFiles);
-  // Of its own file on Windows, `C:\Users\me/.ssh/known_hosts`, nothing is typed.
-  if (!BARE_WORD.test(file) && !(own && DRIVE.test(file))) return null;
+  // `ssh-keygen` works on `ssh`'s own file when told none.
+  const own = settings.ownKeys;
+  if (!own && !BARE_WORD.test(file)) return null;
   const { host, port } = lookedUpAs(settings);
   const held = await box.known(host, port, [file], callOptions(KNOWN_TIMEOUT_MS, signal));
   if (!isWhole(held) || held.code !== 0) return null;
@@ -271,6 +268,8 @@ export interface Resolved {
   readonly knownHostsFiles: readonly string[];
   /** The first path `userknownhostsfile` names: where `ssh` adds a key it accepts. */
   readonly userKnownHostsFile: string | null;
+  /** The person's files are the two `ssh` has by itself. */
+  readonly ownKeys: boolean;
   /** The person's own `nohostauthenticationforlocalhost` is `yes`. */
   readonly noHostAuthenticationForLocalhost: boolean;
   /** A `proxyjump` line is there and is not `none`. */
@@ -287,8 +286,6 @@ export interface Resolved {
   readonly plainKeys: boolean;
 }
 
-/** The start of a path on Windows. */
-const DRIVE = /^[A-Za-z]:[\\/]/;
 /**
  * A path under the home or from the root, with nothing in it that `ssh` fills in or unquotes; or one
  * on Windows, where a `\` parts folders and `__PROGRAMDATA__` is the folder of every account's
@@ -296,14 +293,19 @@ const DRIVE = /^[A-Za-z]:[\\/]/;
  */
 const PLAIN_PATH = /^(?:(?:~\/|\/)[^%$"'\\]*|(?:[A-Za-z]:|__PROGRAMDATA__)[\\/][^%$"']*)$/;
 
+/** The paths of a files line, which `ssh` parts at a space and prints unquoted. */
+const pathsIn = (value: string) => value.split(" ").filter((path) => path !== "");
+
 /**
- * The paths of a files line, which `ssh` parts at a space and prints unquoted. Its own two files on
- * Windows are told even where the account's name has a space.
+ * `ssh`'s own two files, where the line names just those: by `home` as the system says it, which on
+ * Windows may hold a space. Any other path with one can't be told from two paths.
  */
-function pathsIn(value: string): string[] {
-  const own = /^(.+\/\.ssh\/known_hosts) \1(2)$/.exec(value)?.[1];
-  if (own !== undefined && DRIVE.test(own)) return [own, `${own}2`];
-  return value.split(" ").filter((path) => path !== "");
+function ownFilesIn(value: string, home: string | undefined): string[] | null {
+  for (const at of ["~", ...(home === undefined ? [] : [home])]) {
+    const [first, second] = [`${at}/.ssh/known_hosts`, `${at}/.ssh/known_hosts2`];
+    if (value === `${first} ${second}`) return [first, second];
+  }
+  return null;
 }
 
 /**
@@ -313,9 +315,9 @@ function pathsIn(value: string): string[] {
  * or fails. The two files lines are each a list of paths split at spaces, kept as given: at most
  * `KNOWN_HOSTS_FILES_LIMIT`, none longer than 1024 characters or holding a control character.
  * The last is true only for `yes`. `proxyjump` and `proxycommand` are read only for whether they
- * are set: a line there that is not `none`.
+ * are set: a line there that is not `none`. `home` is this account's, by which `ssh` names its own files.
  */
-export function readResolved(text: string): Resolved | null {
+export function readResolved(text: string, home?: string): Resolved | null {
   const values = new Map<string, string>();
   for (const line of text.split("\n")) {
     const pair = /^([a-z]+) (.*)$/.exec(line.trimEnd());
@@ -330,16 +332,17 @@ export function readResolved(text: string): Resolved | null {
   if (!USER_PATTERN.test(user) || !HOST_NAME_PATTERN.test(hostName) || port === null) return null;
   const hostKeyAlias = alias === undefined || alias === "none" ? null : alias;
   if (hostKeyAlias !== null && !HOST_NAME_PATTERN.test(hostKeyAlias)) return null;
+  const own = ownFilesIn(values.get("userknownhostsfile") ?? "", home);
+  const pathsOf = (key: string) =>
+    (key === "userknownhostsfile" ? own : null) ?? pathsIn(values.get(key) ?? "");
   const paths = (key: string) =>
-    pathsIn(values.get(key) ?? "").filter(
+    pathsOf(key).filter(
       (path) =>
         path.length <= KNOWN_HOSTS_PATH_LIMIT &&
         [...path].every((character) => character >= " " && character !== "\u007f"),
     );
   const userFiles = paths("userknownhostsfile");
-  const named = ["userknownhostsfile", "globalknownhostsfile"].flatMap((key) =>
-    pathsIn(values.get(key) ?? ""),
-  );
+  const named = ["userknownhostsfile", "globalknownhostsfile"].flatMap(pathsOf);
   const knownHostsFiles = [...userFiles, ...paths("globalknownhostsfile")].slice(
     0,
     KNOWN_HOSTS_FILES_LIMIT,
@@ -351,6 +354,7 @@ export function readResolved(text: string): Resolved | null {
     hostKeyAlias,
     knownHostsFiles,
     userKnownHostsFile: userFiles[0] ?? null,
+    ownKeys: own !== null,
     noHostAuthenticationForLocalhost: values.get("nohostauthenticationforlocalhost") === "yes",
     proxyJump: isSet(values.get("proxyjump")),
     proxyCommand: isSet(values.get("proxycommand")),
