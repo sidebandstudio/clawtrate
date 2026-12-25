@@ -102,7 +102,12 @@ import {
 } from "react-native";
 import { ScreenFrame, useScreenInsets } from "../components/ScreenFrame.tsx";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
-import { readView, viewKeys, writeView } from "../../../../packages/ui/src/actions/view-state.ts";
+import {
+  actionKey,
+  readView,
+  viewKeys,
+  writeView,
+} from "../../../../packages/ui/src/actions/view-state.ts";
 import { itemOf } from "../../../../packages/ui/src/search/rules.ts";
 import {
   askWords,
@@ -353,7 +358,17 @@ const PIN_MS = 1000;
 
 /** The transcript's start: the first of the rows whose places are kept, and where the checks scroll up to. */
 const TRANSCRIPT_START = "transcript-start";
-const rowId = (row: ConversationRow) => `${row.kind}:${row.id}`;
+/** A row's key: an action's, a thought's and a Messaged card's by its run too (`actionKey`). */
+const rowId = (row: ConversationRow) =>
+  `${row.kind}:${
+    row.kind === "action"
+      ? actionKey(row.calls[0]!)
+      : row.kind === "messaged"
+        ? actionKey({ id: row.callId, runId: row.runId })
+        : row.kind === "thought"
+          ? actionKey(row.thought.segments[0]!)
+          : row.id
+  }`;
 
 // A gateway history index changes on prepend. Keep the block within a reply or the place
 // of its files so we can find the same row after the move.

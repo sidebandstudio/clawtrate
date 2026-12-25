@@ -314,7 +314,15 @@ function entriesOf(
       // A message to another bot is its card in the column: it never folds (7.4, section 10).
       if (found && isMessagedStep(found.step))
         entries.push({ type: "card", id: block.callId, ref: { text: "", runId: found.run.id } });
-      else entries.push({ type: "action", call: callFromBlock(block, found?.step, found?.run) });
+      else
+        entries.push({
+          type: "action",
+          // Of its message's run without its step too, as another run can use the same call id.
+          call: {
+            ...(item.runId === undefined ? {} : { runId: item.runId }),
+            ...callFromBlock(block, found?.step, found?.run),
+          },
+        });
     }
   });
   return entries;
