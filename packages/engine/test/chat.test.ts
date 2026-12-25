@@ -1455,10 +1455,14 @@ it("#5494: each run counts all its program says it used, as nothing went before 
     await f.take(f.message(link));
   }
   f.steps = [used(20), HOLD];
-  await f.take(f.message(link));
-  f.commit("turn.stop", { turnId: f.record.snapshot(f.taskOf(link)).turns.at(-1)!.id });
+  f.chat.receive(f.message(link));
+  await vi.waitFor(() => expect(f.given.length).toBe(3));
+  await tick();
+  const turnId = f.db.prepare("SELECT id FROM turns WHERE status = 'running'").get()!.id;
+  f.commit("turn.stop", { turnId }, SAM);
   await f.idle();
-  expect(f.turns(f.taskOf(link))).toEqual(["finished", "finished", "stopped"]);
+  const ends = f.db.prepare("SELECT status FROM turns ORDER BY rowid").all();
+  expect(ends.map(({ status }) => status)).toEqual(["finished", "finished", "stopped"]);
   expect(
     f.db
       .prepare(
