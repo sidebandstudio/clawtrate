@@ -268,6 +268,8 @@ export class ChatServices {
   /** The addresses each card was shown at after "See it". Never written down either. */
   readonly #copies = new Map<number, ReplyToken[]>();
   #copyOver = (): void => {};
+  /** What forgets the next address whose time is over. */
+  #addressOver = (): void => {};
   /** What waits for anyone, as last told, and what looks again when a yes would come too late. */
   #waits = "[]";
   #waitOver = (): void => {};
@@ -284,6 +286,8 @@ export class ChatServices {
   /** Each event whose thread says that its bot works, or that it waits, as `chat_signs` has them. */
   readonly #signs = new Map<number, Sign>();
   #key: ChatKey | undefined;
+  /** How far the service's clock is ahead of this one, as the last connection began. */
+  #ahead = 0;
   /** While it reads what ended there: nothing is said before it knows all of that. */
   #hushed = false;
   #closed = false;
@@ -379,6 +383,7 @@ export class ChatServices {
     for (const { stop } of this.#attempts.values()) stop();
     this.#attempts.clear();
     this.#copyOver();
+    this.#addressOver();
     this.#waitOver();
     this.#listened();
     this.chat.close();
@@ -396,18 +401,20 @@ export class ChatServices {
       .map((row) => String(row.id));
   }
 
-  #ready({ ended, late = [], links, reading = [], reads, stopped }: ChatReadyHeard): void {
+  #ready({ at, ended, late = [], links, reading = [], reads, stopped }: ChatReadyHeard): void {
+    this.#ahead = at - this.#options.clock.now();
     this.#canRead = reads === true;
     // Before anything else, as anything else may send. Nothing goes until all of it is read.
     this.#hushed = true;
     try {
-      for (const each of stopped as unknown[]) {
-        const { linkId, threadId } = (each ?? {}) as Payload;
-        if (stable(linkId) && typeof threadId === "string") this.#stopped(linkId, threadId);
-      }
+      // First, as an answer that waits again with its card isn't stopped, and one on its way is.
       for (const each of late as unknown[]) {
         const { eventId, linkId } = (each ?? {}) as Payload;
         if (stable(linkId) && stable(eventId)) this.#late(linkId, eventId);
+      }
+      for (const each of stopped as unknown[]) {
+        const { linkId, threadId } = (each ?? {}) as Payload;
+        if (stable(linkId) && typeof threadId === "string") this.#stopped(linkId, threadId);
       }
     } finally {
       this.#hushed = false;
@@ -452,7 +459,10 @@ export class ChatServices {
       else this.#signOver(seq);
   }
 
-  /** Its person read there that it won't run. Of one that goes on no more is said there. */
+  /**
+   * Its person read there that it won't run. Of one that goes on no more is said there. The answer a
+   * press was about waits again, and so does its card there.
+   */
   #late(linkId: string, eventId: string): void {
     const seq = this.chat.late(linkId, eventId);
     const sign = seq !== undefined && this.#signs.get(seq);
@@ -625,7 +635,10 @@ export class ChatServices {
     }
     const { eventId, linkId } = frame;
     if (!stable(linkId) || !stable(eventId)) return;
-    if (frame.t === "late") return this.#late(linkId, eventId);
+    if (frame.t === "late") {
+      this.#late(linkId, eventId);
+      return this.#settle();
+    }
     const given = deliveredOf(frame);
     const checked =
       given?.place.service === "discord"
@@ -633,6 +646,12 @@ export class ChatServices {
           ? undefined
           : discordChecked(this.#options.config.discordKey, frame, given)
         : given;
+    // Its person reads that it won't run, or has. This goes by the service's clock, whatever this one
+    // says. One set ahead since the connection began drops good presses until the next connection,
+    // and what that took to arrive isn't counted. Only the service's own refusal of what a press
+    // posts is exact.
+    const { until = Infinity } = checked?.what.kind === "press" ? checked.what : {};
+    if (this.#options.clock.now() + this.#ahead >= until) return;
     const result = checked === undefined ? "refused" : this.#take(checked);
     this.#socket.got({ t: "got", linkId, eventId, result });
     // After that word of it, as with its last link over the engine leaves.
@@ -650,7 +669,7 @@ export class ChatServices {
         if (what.press === "new-chat")
           return this.#pressed(eventId, linkId, place, sentAt, what.card, reply);
         if (what.press === "see") return this.#see(linkId, place, what.card, reply);
-        const taken = this.chat.press(place, linkId, what.card, what.press === "post");
+        const taken = this.chat.press(place, linkId, what.card, what.press === "post", eventId);
         this.#settle();
         return taken ? "running" : "duplicate";
       }
@@ -700,7 +719,10 @@ export class ChatServices {
       ...(reply && { replyUntil: reply.until, alone: true }),
     });
     if ("seq" in received) {
-      if (reply) this.#tokens.set(received.seq, reply);
+      if (reply) {
+        this.#tokens.set(received.seq, reply);
+        this.#addresses();
+      }
       const { threadId } = place;
       const sign = { linkId, threadId, eventId, ...(reply && { reply: reply.token }) };
       this.#signs.set(received.seq, sign);
@@ -824,14 +846,40 @@ export class ChatServices {
 
   /** Shows each reply that waits for a yes once, and takes back those that are settled. */
   #cards(): void {
-    const now = this.#options.clock.now();
-    for (const [seq, reply] of this.#tokens) if (now >= reply.until) this.#tokens.delete(seq);
+    this.#addresses();
     if (this.#socket.reachable) {
       this.#showCards();
       this.#takeCards();
     }
-    for (const tokens of [this.#tokens, this.#copies])
-      for (const seq of tokens.keys()) if (this.chat.outcome(seq) !== undefined) tokens.delete(seq);
+    for (const seq of [...this.#tokens.keys(), ...this.#copies.keys()]) {
+      const outcome = this.chat.outcome(seq);
+      if (outcome === undefined) continue;
+      // The press it was settled by may still have come too late, and then it waits again.
+      if (outcome === "posted" || this.chat.pressed(seq) === undefined) this.#forget(seq);
+    }
+  }
+
+  /** Forgets each address whose time is over, by itself too: nothing else may happen by then. */
+  #addresses(): void {
+    const { clock } = this.#options;
+    const now = clock.now();
+    for (const [seq, { until }] of this.#tokens) if (until <= now) this.#tokens.delete(seq);
+    for (const [seq, all] of this.#copies) {
+      const left = all.filter(({ until }) => until > now);
+      if (left.length > 0) this.#copies.set(seq, left);
+      else this.#copies.delete(seq);
+    }
+    const kept = [...this.#tokens.values(), ...[...this.#copies.values()].flat()];
+    const next = Math.min(...kept.map(({ until }) => until));
+    this.#addressOver();
+    this.#addressOver =
+      kept.length === 0 ? () => {} : clock.after(next - now, () => this.#addresses());
+  }
+
+  /** Nothing more goes to an answer's addresses. */
+  #forget(seq: number): void {
+    this.#tokens.delete(seq);
+    this.#copies.delete(seq);
   }
 
   #showCards(): void {
@@ -903,9 +951,17 @@ export class ChatServices {
       db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
       const no = row.state === "asking" || row.outcome === "ended" || row.outcome === "expired";
       const gone = { as: "card-gone", card: String(row.answer_digest), posted: !no } as const;
-      const to = { linkId: String(row.link_id), threadId: String(row.thread_id ?? "") };
+      const eventId = this.chat.pressed(seq);
+      const to = {
+        linkId: String(row.link_id),
+        threadId: String(row.thread_id ?? ""),
+        ...(eventId !== undefined && { eventId }),
+      };
       const reply = this.#tokens.get(seq)?.token;
-      void this.#send({ ...to, ...(reply !== undefined && { reply }) }, gone);
+      void this.#send({ ...to, ...(reply !== undefined && { reply }) }, gone).then((sent) => {
+        if (this.#closed || sent === "unsent" || sent.outcome !== "posted") return;
+        if (this.chat.outcome(seq) !== undefined) this.#forget(seq);
+      });
       for (const { token, until } of this.#copies.get(seq) ?? [])
         if (now < until) void this.#send({ ...to, reply: token }, gone);
     }
