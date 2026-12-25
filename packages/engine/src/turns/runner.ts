@@ -2020,7 +2020,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       held.carriedTo = undefined;
     }
     const id = event.agentSessionId;
-    if (id === undefined || held.ownFolder !== undefined) return;
+    if (held.ownFolder !== undefined) {
+      // Of what such a session says of itself, only the model is kept, with what its run used.
+      if (event.model !== undefined) held.ranModel = event.model;
+      return;
+    }
+    if (id === undefined) return;
     // A session of a folder no longer confirmed: what it says of itself is not kept, and so never
     // as the new folder's. Checked here, and kept with the folder in the same write, nothing between.
     if (held.home !== confirmedOn(held.subscription, held.home !== null)) return;
