@@ -1263,13 +1263,14 @@ export const KIRO_SIGN_IN = { url: "https://device.example.test/kiro", code: "KI
  * signs in by a code alone, once the person has said which kind of account, as its adapter does;
  * nothing is run or fetched. `signIn` ends the sign-in under way as Kiro's program does once the
  * person is done on its page, and Kiro is signed in from then. `asked` holds the account each
- * sign-in was started with.
+ * sign-in was started with, and `stopped` each stopped one's.
  */
 export async function serveKiroEngine() {
   const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-kiro-"));
   const credential = randomBytes(32).toString("base64url");
   let signedIn = false;
   const asked: unknown[] = [];
+  const stopped: unknown[] = [];
   const underWay: (() => void)[] = [];
   const kiro: AgentAdapter = {
     kind: "kiro",
@@ -1290,7 +1291,10 @@ export async function serveKiroEngine() {
           ...KIRO_SIGN_IN,
           ended,
           exited: ended.then(() => {}),
-          stop: async () => resolve("failed"),
+          stop: async () => {
+            stopped.push(account);
+            resolve("failed");
+          },
         },
       };
     },
@@ -1319,6 +1323,7 @@ export async function serveKiroEngine() {
       url: `ws://127.0.0.1:${engine.port}/ws`,
       credential,
       asked,
+      stopped,
       signIn: () => {
         signedIn = true;
         for (const end of underWay.splice(0)) end();
