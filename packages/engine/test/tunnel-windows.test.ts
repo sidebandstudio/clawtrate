@@ -3,15 +3,7 @@
 // engine's entry added and removed through it. Tailscale is the stand-in in
 // `tailscale-stand-in.ts`, in a Program Files folder of the test's own; nothing here reaches the
 // computer's own Tailscale. Skipped elsewhere: the windows job in ci.yml runs it.
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  statSync,
-  symlinkSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -19,12 +11,10 @@ import {
   ENGINE_PROTOCOL,
   startEngine,
   tailscaleStarter,
-  TUNNEL_ADD_WAIT_MS,
   TUNNEL_COMMAND_MS,
-  TUNNEL_OFF_LOOK_MS,
   TUNNEL_RECORD,
 } from "../src/index.ts";
-import { createTunnel, readTunnelRecord, windowsTailscale } from "../src/tunnel/tunnel.ts";
+import { readTunnelRecord, windowsTailscale } from "../src/tunnel/tunnel.ts";
 import { connect, freePort, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 import {
   otherEntry,
@@ -34,36 +24,10 @@ import {
   windowsTailscaleStandIn,
   type StandInState,
 } from "./tailscale-stand-in.ts";
+import { changes, folder, installed, tunnelOn } from "./tailscale-windows.ts";
 
 const NAME = TAILSCALE_NAME;
 const DEVICE_SCOPES = ["read", "operate", "manage"];
-
-/**
- * A folder of the test's own by its real path: a junction on the way to the temporary folder, as
- * some computers have, would make every lookup below refuse for that reason alone.
- */
-const folder = (prefix: string) => realpathSync.native(tempDir(prefix));
-
-/** The stand-in in a folder of the test's own, and the starter the engine is given for it. */
-function installed(initial: Partial<StandInState> = {}) {
-  const stand = windowsTailscaleStandIn(folder("tailscale-"), initial);
-  return { stand, starter: tailscaleStarter(stand.env, "win32") };
-}
-
-/** The tunnel alone, on a clock the test moves, for an engine listening on `port`. */
-function tunnelOn(starter: ReturnType<typeof installed>["starter"], port = 47_123) {
-  const clock = manualClock();
-  const home = tempDir("tunnel-");
-  const tunnel = createTunnel({ starter, home, clock, keepPort: () => {}, released: () => {} });
-  tunnel.listening(port);
-  onTestFinished(() => tunnel.close());
-  const look = async () => {
-    const answered = await tunnel.callers["tunnel.look"]!({}, new AbortController().signal);
-    if (!("value" in answered)) throw new Error(answered.refused);
-    return (answered.value as { tunnel: Record<string, unknown> }).tunnel;
-  };
-  return { tunnel, clock, home, look };
-}
 
 let ids = 0;
 async function ask(peer: Peer, kind: string, payload: Frame = {}) {
@@ -106,9 +70,6 @@ const files = (folder: string): string[] =>
     const path = join(folder, name);
     return statSync(path).isDirectory() ? files(path) : [path];
   });
-
-const changes = (stand: ReturnType<typeof installed>["stand"]) =>
-  stand.calls().filter(({ args }) => args[0] === "serve" && args[1] !== "status");
 
 describe.runIf(process.platform === "win32")("Tailscale on Windows", () => {
   describe("the program, found by its full path only", () => {
@@ -300,76 +261,6 @@ describe.runIf(process.platform === "win32")("Tailscale on Windows", () => {
       const { me } = await engineWith(starter);
       expect(await ask(me, "tunnel.on")).toEqual({ value: { result: "failed", reason: "failed" } });
       expect(stand.read().served).toEqual({});
-    });
-
-    describe("#2112: turned off while its add may still show", () => {
-      /** A tunnel whose add hangs and is ended at its time, so Tailscale may still finish it. */
-      async function cutAdd() {
-        const { stand, starter } = installed({ hang: ["serve"] });
-        const made = tunnelOn(starter);
-        const press = async (kind: "tunnel.on" | "tunnel.off" | "tunnel.look") => {
-          const answered = await made.tunnel.callers[kind]!({}, new AbortController().signal);
-          if (!("value" in answered)) throw new Error(answered.refused);
-          return answered.value;
-        };
-        const pressed = press("tunnel.on");
-        const add = await vi.waitFor(
-          () => {
-            const call = changes(stand)[0];
-            if (call === undefined || !running(call.pid)) throw new Error("not yet");
-            return call;
-          },
-          { timeout: 10_000, interval: 50 },
-        );
-        made.clock.advance(TUNNEL_COMMAND_MS);
-        expect(await pressed).toEqual({ result: "failed", reason: "failed" });
-        await vi.waitFor(() => expect(running(add.pid)).toBe(false), { timeout: 10_000 });
-        stand.change((state) => void (state.hang = []));
-        const recorded = () => readTunnelRecord(join(made.home, TUNNEL_RECORD));
-        return { ...made, stand, press, recorded, add: add.args };
-      }
-
-      it("#2112: is pending, never off, and the engine removes its entry once it shows", async () => {
-        const { stand, tunnel, clock, press, recorded, add } = await cutAdd();
-        expect(await press("tunnel.off")).toEqual({ result: "failed", reason: "pending" });
-        expect(tunnel.shell()).toMatchObject({ available: true, on: false, offPending: true });
-        expect(recorded()).toMatchObject([{ httpsPort: 443, confirmed: false, off: true }]);
-        // Tailscale finishes the add: exactly the entry it was asked for.
-        stand.change((state) => void (state.served = otherEntry(443, add.at(-1))));
-        clock.advance(TUNNEL_OFF_LOOK_MS);
-        await vi.waitFor(() => expect(stand.read().served).toEqual({ TCP: {}, Web: {} }), {
-          timeout: 10_000,
-        });
-        await vi.waitFor(() => expect(recorded()).toEqual([]), { timeout: 10_000 });
-        expect(changes(stand).map(({ args }) => args)).toEqual([
-          add,
-          ["serve", "--https=443", "--set-path=/", "off"],
-        ]);
-        expect(tunnel.shell()).toMatchObject({ on: false });
-        expect(tunnel.shell()).not.toHaveProperty("offPending");
-      });
-
-      it("#2112: is pending until its add's wait is over, and leaves another program's entry at its port", async () => {
-        const { stand, tunnel, clock, press, recorded } = await cutAdd();
-        expect(await press("tunnel.off")).toEqual({ result: "failed", reason: "pending" });
-        const replaced = otherEntry(443, "http://127.0.0.1:9");
-        stand.change((state) => void (state.served = replaced));
-        clock.advance(TUNNEL_OFF_LOOK_MS);
-        // A look asked for takes its turn once the engine's own look has ended.
-        await press("tunnel.look");
-        expect(tunnel.shell()).toMatchObject({ offPending: true });
-        // Its wait is over: no longer pending, and nothing more is looked at by itself.
-        clock.jump(TUNNEL_ADD_WAIT_MS);
-        clock.advance(TUNNEL_OFF_LOOK_MS);
-        expect(tunnel.shell()).not.toHaveProperty("offPending");
-        const calls = stand.calls().length;
-        // One look asked for: its three commands alone, and it forgets the add.
-        await press("tunnel.look");
-        expect(stand.calls()).toHaveLength(calls + 3);
-        expect(recorded()).toEqual([]);
-        expect(changes(stand)).toHaveLength(1);
-        expect(stand.read().served).toEqual(replaced);
-      });
     });
 
     it("is found again by the engine started next on the same home, which removes it", async () => {

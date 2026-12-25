@@ -244,6 +244,7 @@ export const WINDOWS_PATHS = [
   "packages/engine/test/windows-attachments.test.ts",
   "packages/engine/test/tunnel-windows.test.ts",
   "packages/engine/test/tailscale-stand-in.ts",
+  "packages/engine/test/tailscale-windows.ts",
   "packages/engine-client/test/engine.ts",
   "test/says-where.ts",
   "packages/engine/test/files.test.ts",
