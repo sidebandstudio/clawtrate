@@ -8,6 +8,7 @@ import {
   type CrossedRefusal,
   lowPowerOf,
   macPermissionsOf,
+  signInStartOf,
   thermalStateOf,
 } from "@clawtrate/core";
 import type { DesktopHostApi } from "../preload/index.ts";
@@ -190,6 +191,7 @@ export async function createDesktopBridge(
       windowClose: {
         keepsRunning: async () => (await api.windowClose!.keepsRunning()) !== false,
         setKeepsRunning: async (on) => (await api.windowClose!.setKeepsRunning(on)) !== false,
+        signIn: async () => signInStartOf(await api.windowClose!.signIn()),
       },
     }),
   };

@@ -10,7 +10,7 @@ import type { ComputerHost } from "@clawtrate/engine";
 import type { MenuItemConstructorOptions, Rectangle } from "electron";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { duplexPair } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
@@ -19,6 +19,7 @@ import { APP_ID } from "../src/main/identity.ts";
 import type { DesktopNotifier } from "../src/main/notifications.ts";
 import { STILL_RUNNING } from "../src/main/window-close.ts";
 import type { windowFrame } from "../src/main/window-frame.ts";
+import type * as SignIn from "../src/main/sign-in-start.ts";
 import type * as Sandbox from "../src/setup/sandbox.ts";
 import { enginePackageText } from "./fixtures/engine-stand-in.ts";
 import type * as LowPower from "../src/main/low-power.ts";
@@ -2947,6 +2948,159 @@ describe("#5498: on Windows the window the person closes is put away, and Clawtr
     window.close();
     expect(window.closed).toBe(true);
     expect(recorded.quits).toBe(1);
+  });
+});
+
+describe("#5665: Windows starts Clawtrate as its person signs in", () => {
+  /** The account's startup list, in memory, and what the app did to it. */
+  const startup = { entry: null as string | null, did: [] as string[] };
+  /** A start as a person's own installed app, on that list, with these arguments. */
+  async function started(args: string[] = [], bots = ["a"]) {
+    recorded.tasks = Object.fromEntries(bots.map((id) => [id, []]));
+    const look = async (did = false) => ({
+      entry: startup.entry === null ? null : { text: startup.entry },
+      windows: "on" as const,
+      forOne: dirname(process.execPath),
+      forEveryone: null,
+      did,
+    });
+    vi.doMock("../src/main/sign-in-start.ts", async (importOriginal) => ({
+      ...(await importOriginal<typeof SignIn>()),
+      personsOwnWindowsApp: (os: string, packaged: boolean) => os === "win32" && packaged,
+      windowsStartupList: (): SignIn.StartupList => ({
+        look,
+        write(_before, command) {
+          startup.did.push("write");
+          startup.entry = command;
+          return look(true);
+        },
+        remove() {
+          startup.did.push("remove");
+          startup.entry = null;
+          return look(true);
+        },
+      }),
+    }));
+    onTestFinished(() => void vi.doUnmock("../src/main/sign-in-start.ts"));
+    await startWith("win32", args);
+    // Past the end of the start, with what it asked of the list.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const AT_SIGN_IN = ["--at-login"];
+  const says = () => {
+    const { webContents } = recorded.windows[0]!;
+    const from = { sender: webContents, senderFrame: webContents.mainFrame };
+    return recorded.handlers.get("clawtrate:window-close:sign-in")!(from);
+  };
+  /** The engine's word of which bots it has. */
+  const lists = (ids: string[]) =>
+    recorded.store!.update((state) => ({
+      ...state,
+      connection: { ...state.connection, status: "connected" },
+      discovery: {
+        ...state.discovery,
+        botsRead: { gatewayId: "here", target: 1, connectedAt: 1 },
+      },
+      bots: ids.map((id) => ({ id, name: id }) as Bot),
+    }));
+  const keepRunning = (on: boolean) =>
+    writeFileSync(join(dataDir, "window-close.json"), JSON.stringify({ keepRunning: on }));
+
+  beforeEach(() => {
+    startup.entry = null;
+    startup.did.length = 0;
+  });
+
+  it("#5665: it opens no window, is in the notification area with its engine running, and Open brings the window", async () => {
+    await started(AT_SIGN_IN);
+    expect(recorded.windows).toHaveLength(0);
+    expect(recorded.trayTip).toBe("Clawtrate");
+    expect(recorded.quits).toBe(0);
+    recorded.trayClick!();
+    expect(recorded.windows).toHaveLength(1);
+  });
+
+  it("#5665: a start of the person's own opens its window, and Windows' start beside it brings none forward", async () => {
+    await started();
+    expect(recorded.windows).toHaveLength(1);
+    const window = recorded.windows[0]!;
+    await window.listeners.get("ready-to-show")!();
+    window.close();
+    emit("second-instance", {}, ["C:/app/Clawtrate.exe", "--at-login"], "C:/");
+    expect(window.visible).toBe(false);
+    emit("second-instance", {}, ["C:/app/Clawtrate.exe"], "C:/");
+    expect(window.visible).toBe(true);
+  });
+
+  it("#5665: opened by the person while it still starts, it opens its window", async () => {
+    const held = Promise.withResolvers<void>();
+    recorded.engineReady = held.promise;
+    const starting = started(AT_SIGN_IN);
+    await vi.waitFor(() => expect(recorded.events.has("second-instance")).toBe(true));
+    await vi.waitFor(() =>
+      expect(recorded.handlers.has("clawtrate:window-close:sign-in")).toBe(true),
+    );
+    expect(recorded.windows).toHaveLength(0);
+    emit("second-instance", {}, ["C:/app/Clawtrate.exe"], "C:/");
+    held.resolve();
+    await starting;
+    expect(recorded.windows).toHaveLength(1);
+  });
+
+  it("#5665: with no icon to open it by, it opens its window", async () => {
+    recorded.failTray = true;
+    await started(AT_SIGN_IN);
+    expect(recorded.windows).toHaveLength(1);
+    expect(recorded.quits).toBe(0);
+  });
+
+  it("#5665: with Keep running off it takes away the entry left behind, and goes", async () => {
+    keepRunning(false);
+    startup.entry = `"${dirname(process.execPath)}\\Clawtrate.exe" --at-login`;
+    await started(AT_SIGN_IN);
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(startup.entry).toBeNull();
+    expect(recorded.windows).toHaveLength(0);
+  });
+
+  it("#5665: the entry comes with the first bot here, and goes with the last one and with Keep running", async () => {
+    await started([], []);
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 40));
+    await settled();
+    // Nothing is asked before the engine says which bots it has.
+    expect(startup.did).toEqual([]);
+    lists([]);
+    await settled();
+    expect(startup.entry).toBeNull();
+    lists(["a"]);
+    await vi.waitFor(() => expect(startup.did).toEqual(["write"]));
+    expect(await says()).toBe("on");
+    lists(["a", "b"]);
+    lists([]);
+    await vi.waitFor(() => expect(startup.did).toEqual(["write", "remove"]));
+    lists(["a"]);
+    await vi.waitFor(() => expect(startup.did).toEqual(["write", "remove", "write"]));
+    const { webContents } = recorded.windows[0]!;
+    const from = { sender: webContents, senderFrame: webContents.mainFrame };
+    recorded.handlers.get("clawtrate:window-close:set")!(from, false);
+    await vi.waitFor(() => expect(startup.entry).toBeNull());
+    expect(await says()).toBe("none");
+  });
+
+  it("#5665: another page is told nothing, and a build or a run that isn't a person's own touches no list", async () => {
+    await started();
+    const ask = recorded.handlers.get("clawtrate:window-close:sign-in")!;
+    expect(ask({ sender: {}, senderFrame: null })).toBeNull();
+    vi.doUnmock("../src/main/sign-in-start.ts");
+    vi.resetModules();
+    recorded.windows.length = 0;
+    const real = await import("../src/main/sign-in-start.ts");
+    const list = vi.spyOn(real, "windowsStartupList");
+    // Under the test runner it isn't, and the switch then does nothing.
+    await startWith("win32", AT_SIGN_IN);
+    expect(recorded.windows).toHaveLength(1);
+    expect(await says()).toBe("none");
+    expect(list).not.toHaveBeenCalled();
   });
 });
 

@@ -95,6 +95,14 @@ import { createSendsGoing } from "./sends-going.ts";
 import { idleInstallHold, idleInstallQuit, restartHeld } from "./update/idle-install.ts";
 import { asksForPassword } from "./mac-install.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
+import {
+  botsLiveHere,
+  personsOwnWindowsApp,
+  SIGN_IN_MARK,
+  SIGN_IN_SWITCH,
+  signInStart,
+  windowsStartupList,
+} from "./sign-in-start.ts";
 import { STILL_RUNNING, windowCloseFile, type WindowClose } from "./window-close.ts";
 import { showWindowsTray } from "./windows-tray.ts";
 import {
@@ -315,6 +323,8 @@ const TASKBAR_BUTTON_MS = 1_000;
 let windowClose: WindowClose | undefined;
 /** Takes Clawtrate's icon out of Windows' notification area; set while it is there. */
 let removeTray: (() => void) | undefined;
+/** Keeps Clawtrate's entry in Windows' startup list; set in a person's own installed app. */
+let atSignIn: ReturnType<typeof signInStart> | undefined;
 /** On Windows, a closed window is put away: the person keeps it so, and the icon is there. */
 const keepsRunning = () =>
   process.platform === "win32" &&
@@ -538,6 +548,8 @@ const macMode = computerMode(process.platform, app.isPackaged, SETUP.kind);
 const closedForUpdatePath = () => join(app.getPath("userData"), "closed-for-update");
 /** A person's own installed Mac app, which nothing automates: the only one that opens at login. */
 const realMac = process.platform === "darwin" && app.isPackaged && SETUP.kind === "production";
+/** The same on Windows: the only one that opens as its person signs in (#5665). */
+const realWindows = personsOwnWindowsApp(process.platform, app.isPackaged, SETUP.kind);
 const invitation = process.platform === "darwin" ? computerInvitation(process.argv) : null;
 const background = invitation !== null;
 if (background) app.setActivationPolicy("accessory");
@@ -1426,21 +1438,38 @@ async function startInterface(): Promise<void> {
     // Settings › General: whether closing the window keeps Clawtrate running (#5498).
     const closing = windowCloseFile(join(app.getPath("userData"), "window-close.json"));
     windowClose = closing;
+    // Whether Clawtrate opens as the person signs in follows it (#5665).
+    if (realWindows)
+      atSignIn = signInStart({
+        list: windowsStartupList(),
+        app: process.execPath,
+        keepsRunning: closing.keepsRunning,
+        bots: () => botsLiveHere(thisMac?.state ?? null),
+        once: addedOnceFile(join(app.getPath("userData"), SIGN_IN_MARK)),
+      });
     ipcMain.handle("clawtrate:window-close:get", (event) =>
       fromAppPage(event) ? closing.keepsRunning() : null,
     );
     ipcMain.handle("clawtrate:window-close:set", (event, on: unknown) => {
       if (!fromAppPage(event) || typeof on !== "boolean") return null;
-      return closing.setKeepsRunning(on) ? on : closing.keepsRunning();
+      if (!closing.setKeepsRunning(on)) return closing.keepsRunning();
+      void atSignIn?.settle();
+      return on;
     });
+    ipcMain.handle("clawtrate:window-close:sign-in", (event) =>
+      fromAppPage(event) ? (atSignIn?.settle() ?? "none") : null,
+    );
   }
   const starting = startOnEngine();
   // Opened by macOS at login (#4123), or again by its updater after a quit with no window (#4317):
-  // with no window until the person opens it, and at login with no Dock icon until then either.
+  // with no window until the person opens it, and at login with no Dock icon until then either. By
+  // Windows as the person signs in (#5665): with no window either.
   const cameBack = realMac ? cameBackClosed(closedForUpdatePath()) : null;
   const atLogin = !opensWindow(
-    realMac,
-    realMac && (cameBack !== null || app.getLoginItemSettings().wasOpenedAtLogin),
+    realMac || realWindows,
+    realMac
+      ? cameBack !== null || app.getLoginItemSettings().wasOpenedAtLogin
+      : hasSwitch(SIGN_IN_SWITCH),
   );
   if (atLogin && cameBack !== "dock") app.dock?.hide();
   const firstWindow = atLogin ? null : createWindow(ready.promise);
@@ -2029,9 +2058,22 @@ async function startInterface(): Promise<void> {
   dictation?.tell();
   serviceSettings?.tell();
   ready.resolve();
-  // At login: the window the person asked for meanwhile, the menu bar, or, with nothing to keep
-  // working here, it goes. After an update, an app that was in the Dock stays there.
-  if (atLogin) {
+  // At sign-in on Windows: the window the person asked for meanwhile, or the notification area. With
+  // no icon there to open it by, the window too. Where the person has Keep running off, it takes away
+  // the entry that a quit left behind, and goes.
+  if (atLogin && realWindows) {
+    if (openAsked || (windowClose?.keepsRunning() && !removeTray)) openWindow();
+    else if (!windowClose?.keepsRunning()) {
+      await atSignIn?.settle();
+      if (!window) {
+        app.quit();
+        return;
+      }
+    }
+  }
+  // At login on a Mac: the window the person asked for meanwhile, the menu bar, or, with nothing to
+  // keep working here, it goes. After an update, an app that was in the Dock stays there.
+  if (atLogin && realMac) {
     const next = afterLoginStart(
       openAsked,
       cameBack === "dock" || worksWithoutWindow(process.platform, menuState(), menuItem.active),
@@ -2070,6 +2112,20 @@ async function startInterface(): Promise<void> {
     const atLoginKept = () => keepAtLogin(menuState());
     batchSnapshots(thisMac.store.subscribe, atLoginKept);
     atLoginKept();
+  }
+  if (thisMac && atSignIn) {
+    // The entry at sign-in is there while bots live here (#5665): looked at once the engine says
+    // which bots it has, and again as the first one comes and the last one goes.
+    const { store } = thisMac;
+    let had: boolean | null = null;
+    const follow = () => {
+      const has = botsLiveHere(store.get());
+      if (has === null || has === had) return;
+      had = has;
+      void atSignIn?.settle();
+    };
+    batchSnapshots(store.subscribe, follow);
+    follow();
   }
   // Pictures opened before go once the window is asked for, so their removal never holds it up.
   pictures.clear();
@@ -2329,6 +2385,8 @@ if (background && !computer) {
       data.computerLink === true
     )
       return;
+    // Windows starting it as the person signs in, with it open already: nobody asked for its window.
+    if (realWindows && givesSwitch(argv, SIGN_IN_SWITCH)) return;
     promote();
     const link = linkArgument(argv);
     // With only the menu bar item up there is no window to bring forward: one opens.

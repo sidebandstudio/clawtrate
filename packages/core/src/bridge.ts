@@ -2588,11 +2588,14 @@ export type ClawtrateBridge = {
   };
   /**
    * Whether closing the window keeps Clawtrate running in the notification area, or quits it
-   * (#5498). A change answers what is kept now. Absent where the host is no Windows app.
+   * (#5498). A change answers what is kept now. `signIn` reads whether Clawtrate opens as the person
+   * signs in to Windows, which it does while this is on and bots live there (#5665). Absent where the
+   * host is no Windows app.
    */
   windowClose?: {
     keepsRunning(): Promise<boolean>;
     setKeepsRunning(on: boolean): Promise<boolean>;
+    signIn(): Promise<SignInStart>;
   };
   /**
    * Hears what a bot the person asked from this device asks of the settings the page keeps itself
@@ -2629,6 +2632,17 @@ const THERMAL_STATES: readonly ThermalState[] = [
 export const lowPowerOf = (raw: unknown): boolean => raw === true;
 
 export type MacPermission = "recording" | "accessibility";
+/**
+ * Whether Clawtrate opens as its person signs in to Windows (#5665): it does, the person has it off in
+ * Windows, they deleted it from Windows' startup list, or it is installed for everyone on the PC,
+ * where it never does. `none`: nothing to say, as with no bots there, or nothing is known.
+ */
+export type SignInStart = "on" | "off-in-windows" | "removed" | "everyone" | "none";
+const SIGN_IN_STARTS: readonly unknown[] = ["on", "off-in-windows", "removed", "everyone"];
+/** An answer from another process, read as one of them. */
+export const signInStartOf = (raw: unknown): SignInStart =>
+  SIGN_IN_STARTS.includes(raw) ? (raw as SignInStart) : "none";
+
 /** Whether macOS has given each. One the app can't tell now, or may not use, is left out. */
 export type MacPermissions = { [permission in MacPermission]?: boolean };
 

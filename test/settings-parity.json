@@ -312,7 +312,8 @@
       "spokenReplies.forCall",
       "spokenReplies.get",
       "spokenReplies.names",
-      "windowClose.keepsRunning"
+      "windowClose.keepsRunning",
+      "windowClose.signIn"
     ],
     "person": [
       "appUpdates.restart",
