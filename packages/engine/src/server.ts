@@ -58,10 +58,13 @@ import {
 } from "./devices/people.ts";
 import {
   chatFor,
+  archivable,
   hitsFor,
   movedFor,
   isToldApart,
   lineFor,
+  movedLineFor,
+  namesComputer,
   cantWrite,
   notTheirs,
   notWritten,
@@ -916,6 +919,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // Today is the engine's clock's, as it is where a run is stopped.
     "bot.runs": (payload: Payload) => recordReads["bot.runs"]!({ ...payload, now: clock.now() }),
     "bot.week": (payload: Payload) => recordReads["bot.week"]!({ ...payload, now: clock.now() }),
+    // So are the 30 days after which a run is old.
+    "checkin.runs.old": (payload: Payload) =>
+      recordReads["checkin.runs.old"]!({ ...payload, now: clock.now() }),
     ...readers,
   };
   const startId = randomUUID();
@@ -1087,7 +1093,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ...(home !== undefined && seesFolders(connection) && { home }),
           ...programs?.signInOf(each),
         })),
-        ...(programs === undefined ? {} : { agents: programs.list() }),
+        // An app without the owner's scope signs in by code (`seesAccounts` is that scope).
+        ...(programs === undefined ? {} : { agents: programs.list(!seesAccounts(connection)) }),
         offered: [...AGENTS],
         runsOnItsOwn: options.runsOnItsOwn === true,
         sharing: devices.sharing(),
@@ -1588,11 +1595,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * event, to each connection. A request itself never goes by it.
    */
   let chatsFrom: ReadonlyMap<string, string> | undefined;
+  const whoStarted = (state: StateView) => (chatsFrom ??= state.chatsFrom());
   /** Chats as `viewer` is sent them: with a team, with what they can't do in each. */
   const chatsFor = <T extends Task>(tasks: T[], viewer: Viewer): T[] =>
     record.view((state) => {
       if (!state.team()) return tasks;
-      const from = (chatsFrom ??= state.chatsFrom());
+      const from = whoStarted(state);
       const marked = marksFor(state, viewer);
       return tasks.map((task) => chatFor(state, task, viewer, from, marked));
     });
@@ -1643,9 +1651,24 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ),
         }
       : called;
-    const held = viewer.owner
-      ? all
-      : { ...all, messages: all.messages.filter(({ line }) => !isOwnersLine(line)) };
+    const lines = viewer.owner
+      ? all.messages
+      : all.messages.filter(({ line }) => !isOwnersLine(line));
+    const sees = seesMachines(to);
+    // With a team, each person's message says whose it is below.
+    const labels = sees
+      ? undefined
+      : record.view((state) => {
+          const said = lines.filter(({ role }) => role === "person").map(({ id }) => id);
+          return whoseMessages(state, said, viewer);
+        });
+    const held = {
+      ...all,
+      messages: lines.map((message) => ({
+        ...movedLineFor(message, sees),
+        ...labels?.get(message.id),
+      })),
+    };
     if (!record.view((state) => state.team())) {
       if (!given.requests?.some(opensTheirs)) return held;
       const requests = record.view((state) =>
@@ -1679,9 +1702,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return { ...held, messages, requests: named };
   };
   /** What a search of the messages found, with who sent each. */
-  const foundFor = <T extends { hits: { messageId: string }[] }>(found: T, to: Connection): T => {
+  const foundFor = <T extends { hits: Parameters<typeof hitsFor>[1] }>(
+    found: T,
+    to: Connection,
+  ) => {
     const viewer = viewerOf(to);
-    return record.view((state) => ({ ...found, hits: hitsFor(state, found.hits, viewer) }));
+    return record.view((state) => {
+      const hits = hitsFor(state, found.hits, viewer, () => whoStarted(state));
+      return { ...found, hits };
+    });
+  };
+  /** The chats a read offers to archive many at once: those this person may. */
+  const oldRunsFor = ({ taskIds }: { taskIds: string[] }, to: Connection) => {
+    const viewer = viewerOf(to);
+    return { taskIds: record.view((state) => archivable(state, taskIds, viewer)) };
   };
   /** What a bot team's chat reads of its bots' tasks, their requests and runs as `heldFor` has them. */
   type TeamChat = Partial<BotTeamEntries & BotTeamAskedList>;
@@ -1748,9 +1782,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const seen = viewEvent(open, to, isOwners(to.scopes ?? [], to.deviceId));
     const change = seen.kind === "message.sent" ? seen.payload.change : undefined;
     const event =
-      change === undefined
+      seen.kind !== "message.sent"
         ? seen
-        : { ...seen, payload: { ...seen.payload, change: changeFor(change as SettingChange, to) } };
+        : {
+            ...seen,
+            payload: {
+              ...movedLineFor(seen.payload, seesMachines(to)),
+              ...(change !== undefined && { change: changeFor(change as SettingChange, to) }),
+            },
+          };
     if (event.kind === "call.started") {
       const yours = isYours(to, given.payload.startedBy as string | null);
       return { ...event, payload: { ...event.payload, yours } };
@@ -3603,10 +3643,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               : frame.kind === "task.item" && accountsClosed(connection)
                 ? record.view((state) => closedItem(answer.value as { item: WorkItem }, state))
                 : frame.kind === "messages.search"
-                  ? foundFor(answer.value as { hits: { messageId: string }[] }, connection)
-                  : connection.dailyNotRun
-                    ? answer.value
-                    : viewCheckIns(frame.kind, answer.value);
+                  ? foundFor(answer.value as Parameters<typeof foundFor>[0], connection)
+                  : frame.kind === "checkin.runs.old"
+                    ? oldRunsFor(answer.value as { taskIds: string[] }, connection)
+                    : connection.dailyNotRun
+                      ? answer.value
+                      : viewCheckIns(frame.kind, answer.value);
           return {
             ...answer,
             value: listed
@@ -4118,10 +4160,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const addressed = event.payload.address !== undefined && isOwners(scopes, deviceId);
       const closed = saysAccounts(event) && accountsClosed(connection);
       const key = `${closed}:${addressed}:${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}:${connection.drafts}:${JSON.stringify(viewer)}`;
-      // A call's start, and a change of an app's own setting, say whether it is each person's own.
+      // A call's start, and a change of an app's own setting, say whether it is each person's own. A
+      // moved bot's line, and a page of a moved chat, go by who reads them, which the key hasn't got.
       const change = event.payload.change as SettingChange | undefined;
       const own =
-        event.kind === "call.started" || (change !== undefined && isAppSettingKey(change.setting));
+        event.kind === "call.started" ||
+        event.kind === "import.messages" ||
+        namesComputer(event.payload.line) ||
+        (change !== undefined && isAppSettingKey(change.setting));
       let text = own ? undefined : texts.get(key);
       if (text === undefined) {
         text = JSON.stringify({

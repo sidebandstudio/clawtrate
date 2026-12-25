@@ -53,7 +53,7 @@ import {
   type StartRecovery,
 } from "@clawtrate/engine-client";
 import { shownComputer } from "@clawtrate/engine/computer-name";
-import { isDeviceName } from "@clawtrate/engine/wire";
+import { isDeviceName, NO_PHONE_HOST } from "@clawtrate/engine/wire";
 import { createHash } from "node:crypto";
 import { readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
@@ -713,7 +713,8 @@ export type OtherComputerRuntime = EngineHostRuntime & {
    * `another` when the code was for another computer, which is added and leaves that one as it is.
    * It never switches, except away from that one, in use with its session ended, to another added.
    * `listed`: the engine of the computer over SSH whose page it was pasted on. A code for that one
-   * adds nothing: its session there is let go of, and the answer is `failed`.
+   * adds nothing: its session there is let go of, and the answer is `failed`. `first`: told of a
+   * computer that wasn't in the list before.
    */
   addCode(
     text: string,
@@ -722,6 +723,7 @@ export type OtherComputerRuntime = EngineHostRuntime & {
     homeId?: string,
     waits?: Waits,
     listed?: string | null,
+    first?: (homeId: string, client: EngineClient) => void,
   ): Promise<OtherComputerAnswer>;
   /**
    * Adds a computer this app has a session with already, with no code: once the change that runs is
@@ -1678,6 +1680,7 @@ export async function withOtherComputer(
     homeId?: string,
     waits: Waits = setup.waits,
     listed: string | null = null,
+    first?: (homeId: string, client: EngineClient) => void,
   ): Promise<OtherComputerAnswer> => {
     const link = parseEngineLink(text);
     if (link === null) return { kind: "invalid" };
@@ -1717,7 +1720,7 @@ export async function withOtherComputer(
       name: null,
       current: false,
     };
-    return place(kept, made, open, inUse, asked, homeId);
+    return place(kept, made, open, inUse, asked, homeId, first);
   };
   /**
    * The rest of an add, for the session `kept` there: `made` is the connection that made it just
@@ -1730,6 +1733,7 @@ export async function withOtherComputer(
     inUse: (homeId: string) => boolean,
     asked: Remote | null = null,
     homeId?: string,
+    first?: (homeId: string, client: EngineClient) => void,
   ): Promise<OtherComputerAnswer> => {
     const { host, device, engineId, lan } = kept;
     // A second code for the same engine at the same address replaces only that pairing, where it
@@ -1805,6 +1809,7 @@ export async function withOtherComputer(
     } else over?.(null);
     const added = startRemote({ ...kept, current: wasCurrent }, true);
     if (last === null || last === gone) last = added;
+    if (before === null) first?.(added.id, added.client);
     if (gone && focused === gone) focus(added);
     else refresh();
     // In use already, whatever its new connection does next. A machine over SSH may be in use over
@@ -2164,6 +2169,9 @@ export async function withOtherComputer(
       } catch (error) {
         const port = takenPort(error);
         if (port !== undefined) return { kind: "port-taken", port };
+        const listens = remote.state.connection.lan?.listening === true;
+        if (listens && error instanceof EngineRefusal && error.reason === NO_PHONE_HOST)
+          return { kind: "no-network" };
         return keyMissing(error) ?? markMissing(error) ?? { kind: "failed" };
       }
     },

@@ -187,7 +187,8 @@ describe("a bot's files on the engine", () => {
   it("#3561: reads what the bot gets at the start of its next turn, its memory labelled, and changes nothing", async () => {
     const { address, home } = await engine([]);
     const me = await peer(address);
-    const botId = await bot(me, "Ada", "Helps with the garden.");
+    // One that asks first is given its AGENTS.md in the text instead.
+    const botId = await bot(me, "Ada", "Helps with the garden.", "full");
     writeFileSync(join(home, "bots", botId, "MEMORY.md"), "- Tomatoes by the wall.\n");
 
     expect((await me.apply({ type: "readTurnContext", botId })).placeholder).toBe("[task name]");

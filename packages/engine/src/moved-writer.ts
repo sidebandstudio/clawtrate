@@ -155,14 +155,20 @@ export function writerLabel(kept: KeptWriter, owner: string): string | undefined
   }
 }
 
+/** The same to whoever isn't told the computer's name: a label then says "another computer". */
+export const withoutComputer = ({ on: _, ...kept }: KeptWriter): KeptWriter => kept;
+
 /** As a chat shows it, where one label may stand for several messages. */
 export const labelShown = (kept: KeptWriter, owner: string): string | undefined =>
   kept.by?.same ? undefined : writerLabel(kept, owner);
 
-/** The same as the bot is told it: undefined for the owner's own, and for any chat's not moved here. */
+/**
+ * The same as the bot is told it, with no computer's name, as anyone here may read what it says:
+ * undefined for the owner's own, and for any chat's not moved here.
+ */
 export function writerTold(state: StateView, { id, role }: Message): string | undefined {
   const moved = role === "person" ? state.writersOf([id]).get(id)?.moved : undefined;
-  const label = moved && writerLabel(moved, "The person's");
+  const label = moved && writerLabel(withoutComputer(moved), "The person's");
   return label !== undefined && isUnknown(moved!) ? `Someone (${label})` : label;
 }
 

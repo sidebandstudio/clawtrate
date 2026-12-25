@@ -949,10 +949,16 @@ function RunEndingCard({
   // one, only Try again is offered, for once it is put right there.
   const agent = binding?.provider;
   const missing = run.error?.kind === "not-found";
+  // One plan is all its sign-in is for: refused for want of a sign-in, it is signed out.
+  const onePlan =
+    (agent === "kiro" || agent === "copilot") &&
+    programs.engineAgents?.some((each) => each.agent === agent && each.signsInBy !== undefined);
   if (
     connection?.engine === true &&
-    (agent === "claude" || agent === "codex") &&
-    (missing || run.error?.kind === "not-signed-in")
+    (agent === "claude" || agent === "codex" || onePlan) &&
+    (missing ||
+      run.error?.kind === "not-signed-in" ||
+      (onePlan && run.error?.kind === "auth-required"))
   ) {
     const where = ranAt ?? "this computer";
     const name = AGENT_FACTS[agent].name;

@@ -30,6 +30,19 @@ export function majorOf(version: string): number | undefined {
   return match ? Number(match[1]) : undefined;
 }
 
+/** The three numbers a version such as "1.19.6" or "v2.0.1" begins with; undefined without them. */
+const numbersOf = (version: string): number[] | undefined =>
+  /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim())?.slice(1).map(Number);
+
+/** Whether `version` is `first` or newer; undefined when it cannot be read. */
+export function isFrom(version: string, first: string): boolean | undefined {
+  const parts = numbersOf(version);
+  if (parts === undefined) return undefined;
+  const from = numbersOf(first)!;
+  const differs = parts.findIndex((part, index) => part !== from[index]);
+  return differs === -1 || parts[differs]! > from[differs]!;
+}
+
 /** The protocol's error codes this adapter tells apart. */
 export const ACP_ERRORS = {
   methodNotFound: -32601,

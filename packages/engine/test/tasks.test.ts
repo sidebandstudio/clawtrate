@@ -1181,6 +1181,39 @@ describe("reads", () => {
     });
   });
 
+  it("#5364: archived tasks are found by a part of their name, of any bot, and a found message says when its task is archived", () => {
+    const record = testRecord();
+    const read = (kind: string, payload: Record<string, unknown>) =>
+      record.readers()[kind]!(payload) as { value: Record<string, Record<string, unknown>[]> };
+    const [garden, listed, trip] = ["Garden plán", "Garden beds", "Trip"].map((title, n) => {
+      const taskId = newTask(record, (n + 1) * 1000, "bot-1", title);
+      const [sent] = say(record, taskId, "Water the ferns", (n + 1) * 1000 + 1).events;
+      const turnId = sent!.payload.startsTurn as string;
+      run(record, "turn.begin", { turnId, canSteer: false });
+      run(record, "turn.end", { turnId, status: "finished" });
+      return taskId;
+    });
+    for (const taskId of [garden, trip]) run(record, "task.archive", { taskId }, 9000);
+    const named = (payload: Record<string, unknown>) =>
+      read("tasks.archived", payload).value.tasks!.map(({ id }) => id);
+    for (const text of ["gARDEN PLÁ", "garden pla"])
+      expect(named({ text }), text).toEqual([garden]);
+    expect(named({ text: "Garden", botId: "bot-1" })).toEqual([garden]);
+    expect(named({ text: "Garden", botId: "bot-2" })).toEqual([]);
+    expect(named({ text: "%" })).toEqual([]);
+    expect(read("tasks.archived", {})).toEqual({ refused: "Bad read." });
+    expect(
+      read("messages.search", { text: "ferns" }).value.hits!.map(({ taskId, archived }) => [
+        taskId,
+        archived,
+      ]),
+    ).toEqual([
+      [trip, true],
+      [listed, undefined],
+      [garden, true],
+    ]);
+  });
+
   it("scans a bounded number of messages a search, and says when it stopped early", () => {
     const path = recordPath();
     const record = testRecord(path);

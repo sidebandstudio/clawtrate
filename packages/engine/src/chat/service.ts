@@ -7,6 +7,7 @@ import type {
   ChatFailed,
   ChatFinished,
   ChatGot,
+  ChatLinked,
   ChatPlaceSeen,
   ChatRead,
   ChatReadOf,
@@ -1299,8 +1300,9 @@ export class ChatServices {
   }
 
   /**
-   * A channel in a workspace where the person's direct messages are linked: they only mention the
-   * app there. Where the service can't do it, they sign in once more, as for a first link.
+   * A channel at a service where the person's direct messages are linked: they only mention the app
+   * there, or use its command. Where the channel service can't do it, they sign in once more, as for
+   * a first link.
    */
   #channel: DirectCall = async ({ linkId }, signal, caller) => {
     const who = this.#who(caller);
@@ -1326,7 +1328,7 @@ export class ChatServices {
       this.#socket.call({ kind: "channel", linkId: link.id }, (answered) => {
         const { request, until } = valueOf<ChatBegun>(answered) ?? {};
         const live = this.#attempts.get(personId) === attempt && !signal.aborted;
-        // In the same step as the answer: the mention can be the very next frame.
+        // In the same step as the answer: the place can be the very next frame.
         if (live && lasting(request, until)) {
           attempt.request = request;
           this.#lasts(personId, attempt, until!);
@@ -1543,6 +1545,11 @@ export class ChatServices {
         (result) => {
           if (typeof result === "string" || !result.ok || this.#attempts.get(personId) !== attempt)
             return resolve(result);
+          const server = named(valueOf<ChatLinked>(result)?.server);
+          if (server !== null)
+            this.#db
+              .prepare("UPDATE chat_service_links SET workspace = ? WHERE id = ?")
+              .run(server, linkId);
           const to: ChatPlace = { ...place, threadId: null };
           // The service may have said by now that the one before is over.
           const before = this.chat.links().find(({ id }) => id === there?.id)?.id;
@@ -1773,7 +1780,7 @@ export class ChatServices {
             // Of a private conversation it is that person's own id.
             ...(mine && { placeId }),
             // Discord names a channel to whoever links it, also one that others there can't see.
-            ...(!mine && at.service === "discord" && { place: null }),
+            ...(!mine && at.service === "discord" && { place: null, workspace: null }),
             botId: link?.botId ?? String(row.bot_id),
             by: mine ? null : this.#personName(String(row.person_id)),
             linkedAt: link?.linkedAt ?? Number(row.linked_at),
@@ -1844,12 +1851,17 @@ const same = (
   link.placeId === place.placeId &&
   link.audience === place.audience;
 
-/** The same person, by the same installation of the app. */
+/**
+ * The same person, by the same installation of the app: in Slack in the same workspace, in Discord
+ * in any server, as their own conversation there is in none.
+ */
 const samePerson = (link: ChatPlace, place: ChatServicePlace): boolean =>
   link.service === place.service &&
   link.installationId === place.installationId &&
-  link.workspaceId === place.workspaceId &&
-  link.senderId === place.senderId;
+  link.senderId === place.senderId &&
+  (link.service === "discord"
+    ? place.workspaceId !== "@me"
+    : link.workspaceId === place.workspaceId);
 
 /** The id of a linking at the service, with the time it lasts until. */
 const lasting = (request: unknown, until: unknown): request is string =>

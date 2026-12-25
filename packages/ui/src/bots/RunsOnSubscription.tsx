@@ -16,6 +16,8 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CheckIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "../usage/parts.tsx";
+import { needsYes } from "./decides-itself.ts";
+import { DecidesItselfConfirm } from "./DecidesItself.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { moveLine } from "./rule-words.ts";
 import {
@@ -132,18 +134,22 @@ export function RunsOnSheet({
 }) {
   const bridge = useBridge();
   const lineOf = useSubscriptionLine();
-  const bot = useClawtrateState().bots.find((each) => each.id === botId);
+  const state = useClawtrateState();
+  const bot = state.bots.find((each) => each.id === botId);
   // Said before the press that puts it there: the bot doesn't run where it can't ask first.
   const cantAsk = (agent: string) =>
     bot && connection.askFirst && !(chosen && agent === binding.provider)
       ? moveLine(bot, agent, connection.askFirst.on, botName)
       : null;
   const [moving, setMoving] = useState<string | null>(null);
+  // The subscription pressed that needs a yes first (`DecidesItselfConfirm`).
+  const [asking, setAsking] = useState<GatewayAccount | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Where the list shown was read: a move goes with its stamp.
   const shownOn = accounts.readOn ?? shownStamp(connection);
-  const move = async (account: GatewayAccount) => {
+  const move = async (account: GatewayAccount, yes = false) => {
     if (moving !== null || (chosen && account.id === binding.account)) return;
+    if (!yes && needsYes(state, bot, account.provider)) return setAsking(account);
     setMoving(account.id);
     setError(null);
     // The same agent keeps the bot's model; another starts on that agent's own default.
@@ -159,13 +165,26 @@ export function RunsOnSheet({
           firstModel(withModelsOf(accounts, account.id), account.provider) ??
           "",
         effort: same ? binding.effort : null,
+        ...(yes && { withoutAsking: account.provider }),
         stamp: await screenStamp(bridge, shownOn),
       });
       announce(`${botName} now runs on ${providerName(account, accounts.accounts)}`);
       onClose();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
       setMoving(null);
+      const now = bridge.getState();
+      // Set to ask first since this was drawn: it asks now.
+      if (
+        !yes &&
+        needsYes(
+          now,
+          now.bots.find((each) => each.id === botId),
+          account.provider,
+        )
+      )
+        return setAsking(account);
+      setAsking(null);
+      setError(failure instanceof Error ? failure.message : String(failure));
     }
   };
   return (
@@ -263,6 +282,16 @@ export function RunsOnSheet({
           {!bot?.arriving && <p className="b-hint">{W.moves(botName)}</p>}
         </div>
       </div>
+      {asking && (
+        <DecidesItselfConfirm
+          bot={botName}
+          agent={asking.provider}
+          subscription={providerName(asking, accounts.accounts)}
+          busy={moving !== null}
+          onChange={() => void move(asking, true)}
+          onCancel={() => setAsking(null)}
+        />
+      )}
     </Dialog>
   );
 }

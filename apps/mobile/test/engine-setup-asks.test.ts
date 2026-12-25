@@ -4,14 +4,16 @@
 // taken before the refusal sends nothing, the refused one follows the bot's listed main
 // conversation, and another bot's ask stays its own. One that went and whose answer was lost
 // through a reconnect is in the main task once and offers no Retry. One refused at the bot's weekly
-// limit keeps the engine's words. The asks' pages are in new-bot.test.ts. Every name and text is
-// invented.
+// limit keeps the engine's words. An ask is kept by its engine's id and its bot's making: it stays
+// through Disconnect and Reconnect, shows on no other engine, and a bot made again under its id
+// gets none of it. The asks' pages are in new-bot.test.ts. Every name and text is invented.
 
-import type { Task } from "@clawtrate/core";
-import { createEngineSession, RETRY_FIRST_MS } from "@clawtrate/engine-client";
+import { reviewOf, type ClawtrateState, type Task } from "@clawtrate/core";
+import { createEngineSession, RETRY_FIRST_MS, type EngineClient } from "@clawtrate/engine-client";
 import { describe, expect, it, vi } from "vitest";
 import { bot, engine, peer, stamp, until } from "../../../packages/engine-client/test/engine.ts";
 import { MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
+import { botListStamp } from "../../../packages/ui/src/stamp.ts";
 import { newBotSetup } from "../src/presentation/new-bot.ts";
 import { createSetupAsks } from "../src/setup-asks.ts";
 
@@ -194,4 +196,144 @@ describe("F-627 on the engine: a new bot's setup ask", () => {
     expect(new Set(sends().map((frame) => frame.id)).size).toBe(1);
     expect(persons().map((message) => message.text)).toEqual([MADE_SETUP_ASK]);
   });
+
+  it("#1604: a refused ask stays through Disconnect and Reconnect, shows on no other engine, and goes once back on its own", async () => {
+    const home = await engine([[{ type: "say", pieces: ["Set up."] }]]);
+    const away = await engine([]);
+    let refuse = true;
+    const me = await peer(home.address, {
+      rewrite: (frame) => {
+        if (frame.kind !== "message.send" || !refuse) return;
+        refuse = false;
+        (frame.payload as Record<string, unknown>).taskId = "no-such-task";
+      },
+    });
+    const first = await bot(me, "Ada");
+    const session = createEngineSession(me.client);
+    const open = async () => {
+      const task = await listedMain(me.client, first);
+      await session.apply({ type: "openSession", key: task.key });
+      return task;
+    };
+    let ada = await open();
+    const asks = createSetupAsks(
+      me.client.store.get,
+      ((command) => session.apply(command)) as Parameters<typeof createSetupAsks>[1],
+      vi.fn(),
+    );
+    // As the app does: every change of the client's state is seen.
+    me.client.store.subscribe(asks.reconcile);
+    asks.created(first, newBotSetup(first, JOB, stamp(me.client), true, true));
+    await asks.forTask(ada, me.client.state)!.ask();
+    expect(asks.forTask(ada, me.client.state)?.state).toBe("unasked");
+
+    // Settings → Disconnect, then Reconnect: the same engine, on a new target.
+    const target = me.client.state.connection.target;
+    me.client.disconnect();
+    await me.client.connect({ url: home.address });
+    ada = await open();
+    expect(me.client.state.connection.target).toBeGreaterThan(target);
+    expect(asks.forTask(ada, me.client.state)?.state).toBe("unasked");
+
+    // Another engine answers, with a bot under the same id: the ask isn't its.
+    await me.client.connect({ url: away.address });
+    expect(await bot(me, "Ada")).toBe(first);
+    expect(asks.forTask(await listedMain(me.client, first), me.client.state)).toBeNull();
+
+    await me.client.connect({ url: home.address });
+    ada = await open();
+    const back = asks.forTask(ada, me.client.state)!;
+    expect(back.state).toBe("unasked");
+    await Promise.all([back.ask(), back.ask()]);
+    const persons = () =>
+      me.client.record(ada.key)?.messages.filter((message) => message.role === "person") ?? [];
+    await until(me.client, () => persons().length === 1);
+    expect(persons().map((message) => message.text)).toEqual([MADE_SETUP_ASK]);
+    await until(me.client, () => asks.forTask(ada, me.client.state) === null);
+  });
+
+  it("#1604: an ask kept while the bot list is missing is still offered once the list is there", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const first = await bot(me, "Ada");
+    const asks = createSetupAsks(
+      me.client.store.get,
+      vi.fn() as Parameters<typeof createSetupAsks>[1],
+      vi.fn(),
+    );
+    me.client.store.subscribe(asks.reconcile);
+    const at = stamp(me.client);
+    // The connection drops before the made line's Open: the same engine, with no list read yet.
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    asks.created(first, newBotSetup(first, JOB, at, false, true));
+
+    me.clock.advance(RETRY_FIRST_MS);
+    const ada = await listedMain(me.client, first);
+    expect(asks.forTask(ada, me.client.state)?.state).toBe("unasked");
+  });
+
+  it.each([true, false])(
+    "#1604: a bot deleted and made again under its id while the phone was away gets none of the old ask (automatic: %s)",
+    async (automatic) => {
+      const { address, clock } = await engine([]);
+      const me = await peer(address);
+      const someone = await peer(address);
+      const first = await bot(me, "Ada");
+      const second = await bot(me, "Bea", "Sorts books.");
+      const send = vi.fn();
+      const asks = createSetupAsks(
+        me.client.store.get,
+        send as Parameters<typeof createSetupAsks>[1],
+        vi.fn(),
+      );
+      me.client.store.subscribe(asks.reconcile);
+      const at = stamp(me.client);
+      asks.created(first, newBotSetup(first, JOB, at, automatic, true));
+      asks.created(second, newBotSetup(second, "Sorts books.", at, false, true));
+      const before = await listedMain(me.client, first);
+      expect(asks.forTask(before, me.client.state)?.state).toBe(automatic ? "send" : "unasked");
+
+      // The app goes to the background. Another device deletes Ada for good, makes a new Ada,
+      // which takes the same id, and a bot of its own.
+      me.client.pause();
+      const shown = await someone.apply({ type: "readBotDelete", botId: first });
+      await someone.apply({
+        type: "deleteBot",
+        botId: first,
+        stamp: stamp(someone.client),
+        deleteFiles: true,
+        reviewed: reviewOf(shown),
+        typed: "Ada",
+      });
+      clock.advance(1000);
+      expect(await bot(someone, "Ada", "Plans meals.")).toBe(first);
+      const third = await bot(someone, "Cal", "Waters plants.");
+      me.client.retry();
+
+      const remade = await listedMain(me.client, first, (state) =>
+        state.bots.some((each) => each.id === third),
+      );
+      expect(remade.key).not.toBe(before.key);
+      expect(asks.forTask(remade, me.client.state)).toBeNull();
+      expect(asks.forTask(await listedMain(me.client, second), me.client.state)?.state).toBe(
+        "unasked",
+      );
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
 });
+
+/** The bot's main task, once the bot list shown is of the connection now (and `also` holds). */
+const listedMain = (
+  client: EngineClient,
+  botId: string,
+  also: (state: ClawtrateState) => boolean = () => true,
+) =>
+  until(
+    client,
+    (state) =>
+      botListStamp(state.connection, state.discovery) !== null &&
+      also(state) &&
+      state.tasksByBot[botId]?.find((task) => task.isMain),
+  );

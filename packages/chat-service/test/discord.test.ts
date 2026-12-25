@@ -1,4 +1,4 @@
-import { chatFilePath, type ChatDelivery, type ChatStarted } from "@clawtrate/core";
+import { chatFilePath, type ChatBegun, type ChatDelivery, type ChatStarted } from "@clawtrate/core";
 import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toDiscordText } from "../src/discord.ts";
@@ -99,6 +99,15 @@ const shared = async (engine: StandInEngine, linkId = "link-1") => {
     ok: true,
   });
 };
+/** Bea took the app away in Discord at that time, and Discord says so now. */
+const takenAway = (at: number) => {
+  const event = {
+    type: "APPLICATION_DEAUTHORIZED",
+    timestamp: new Date(at).toISOString(),
+    data: { user: { id: BEA } },
+  };
+  return world.post(world.discord.request("/discord/events", { type: 1, event }, world.now()));
+};
 const send = (engine: StandInEngine, delivery: ChatDelivery, what: object, more: object = {}) =>
   engine.call({
     kind: "send",
@@ -192,6 +201,143 @@ describe("Discord", () => {
       expect(world.host.everything() + world.lines.join()).not.toMatch(/canary-|canary thread|xxx/);
       await engine.call({ kind: "cancel", request });
     }
+  });
+
+  describe("a channel, by the link of one's own direct messages", () => {
+    const CHANNEL = "600000000000000001";
+    const OTHER = "600000000000000002";
+    const place = { type: 1, name: "clawtrate", options: [{ type: 1, name: "link" }] };
+    const begin = async (engine: StandInEngine, linkId = "link-1") =>
+      (await engine.call({ kind: "channel", linkId })) as { ok: boolean; value: ChatBegun };
+    /** What the person reads after the command in that channel. */
+    const uses = async (channel = CHANNEL, user = BEA) =>
+      (await said(command(place, { channel_id: channel }, user))).value.data.content;
+    const linking = (request: string, placeId = CHANNEL) =>
+      ({ kind: "link", linkId: "link-2", request, placeId, face: FACE }) as const;
+    const places = (engine: StandInEngine) => engine.frames.filter(({ t }) => t === "place");
+
+    it("#5460: needs the command there and no new sign-in, and both links stand", async () => {
+      const engine = await world.engine({}, own);
+      await link(engine);
+      world.discord.calls.length = 0;
+      const { value } = await begin(engine);
+      expect(value).toEqual({
+        request: expect.any(String),
+        until: expect.closeTo(world.now() + 10 * 60_000, -4),
+      });
+      const channel = { id: CHANNEL, type: 0, name: "rota" };
+      expect((await said(command(place, { channel }))).value.data.content).toBe(LINES.chosen());
+      expect(await engine.seen("place")).toMatchObject({
+        request: value.request,
+        name: "#rota",
+        place: {
+          placeId: CHANNEL,
+          senderId: BEA,
+          workspaceId: "500000000000000001",
+          audience: "shared",
+        },
+      });
+      // Their own conversation isn't what this is for.
+      expect(await engine.call(linking(value.request, BEA))).toMatchObject({ why: "refused" });
+      expect(await engine.call(linking(value.request))).toMatchObject({ ok: true });
+      expect(world.discord.calls).toEqual([]);
+      const data = { type: 1, name: "ask", options: [{ type: 3, name: "question", value: "Hi" }] };
+      const direct = { guild_id: undefined, member: undefined, user: { id: BEA } };
+      await world.post(command(data, { ...direct, channel_id: "600000000000000009" }));
+      await world.post(command(data));
+      await vi.waitFor(() =>
+        expect(engine.deliveries.map(({ linkId }) => linkId)).toEqual(["link-1", "link-2"]),
+      );
+    });
+
+    it("#5460: only that person's command counts, in a server and within ten minutes", async () => {
+      const engine = await world.engine({}, own);
+      await link(engine);
+      const { value } = await begin(engine);
+      expect(await uses(CHANNEL, "800000000000000002")).toBe(LINES.notLinked());
+      const direct = { guild_id: undefined, member: undefined, user: { id: BEA } };
+      expect((await said(command(place, direct))).value.data.content).toBe(LINES.notLinked());
+      world.pass(11 * 60_000);
+      expect(await uses()).toBe(LINES.notLinked());
+      expect(await engine.call(linking(value.request))).toMatchObject({ why: "expired" });
+      expect(places(engine)).toEqual([]);
+    });
+
+    it("#5460: the first channel stays, and a command that comes twice counts once", async () => {
+      const engine = await world.engine({}, own);
+      await link(engine);
+      const { value } = await begin(engine);
+      const twice = command(place);
+      expect((await said(twice)).value.data.content).toBe(LINES.chosen());
+      expect((await said(twice)).status).toBe(400);
+      expect(await uses(OTHER)).toBe(LINES.chosenElsewhere());
+      expect(await engine.call(linking(value.request, OTHER))).toMatchObject({ why: "refused" });
+      const [first, ...more] = places(engine);
+      expect(first).toMatchObject({ place: { placeId: CHANNEL } });
+      expect(more).toEqual([{ ...first, later: true }]);
+      expect(await engine.call(linking(value.request))).toMatchObject({ ok: true });
+      // It is used up.
+      expect(await uses(OTHER)).toBe(LINES.notLinked());
+    });
+
+    it("#5460: an engine can name only its own person's direct messages, and gets nobody else", async () => {
+      const engine = await world.engine({}, own);
+      const other = await world.engine();
+      await link(engine);
+      await shared(engine, "link-3");
+      const refused = { ok: false, why: "refused" };
+      expect(await begin(other)).toMatchObject(refused);
+      expect(await begin(engine, "link-3")).toMatchObject(refused);
+      expect(await begin(engine, "link-9")).toMatchObject(refused);
+      expect(await engine.call({ kind: "channel" })).toMatchObject(refused);
+      expect(world.host.everything()).not.toMatch(/hold:|request:/);
+      // By the same name, the link of someone else.
+      const cai = "800000000000000002";
+      await world.linkDiscord(other, cai);
+      const given = { kind: "channel", linkId: "link-1", senderId: BEA };
+      expect(await other.call(given)).toMatchObject({ ok: true });
+      expect(await uses(OTHER)).toBe(LINES.notLinked());
+      expect(await uses(OTHER, cai)).toBe(LINES.chosen());
+      expect(await other.seen("place")).toMatchObject({ place: { senderId: cai } });
+    });
+
+    it.each(["before the command", "after it"])(
+      "#5460: is over once the direct messages are unlinked, %s",
+      async (when) => {
+        const engine = await world.engine({}, own);
+        await link(engine);
+        const { value } = await begin(engine);
+        if (when === "after it") expect(await uses()).toBe(LINES.chosen());
+        await engine.call({ kind: "end", linkId: "link-1" });
+        expect(await uses()).toBe(LINES.notLinked());
+        expect(await engine.call(linking(value.request))).toMatchObject({ why: "expired" });
+      },
+    );
+
+    it("#5460: begun twice, the command is for the later one", async () => {
+      const engine = await world.engine({}, own);
+      await link(engine);
+      const [first, second] = await Promise.all([begin(engine), begin(engine)]);
+      expect(await uses()).toBe(LINES.chosen());
+      expect(await engine.seen("place")).toMatchObject({ request: second.value.request });
+      expect(places(engine)).toHaveLength(1);
+      expect(await engine.call(linking(first.value.request))).toMatchObject({ why: "expired" });
+      expect(await engine.call(linking(second.value.request))).toMatchObject({ ok: true });
+    });
+
+    it("#5460: goes on after the service started again", async () => {
+      const before = await world.engine({}, own);
+      await link(before);
+      const { value } = await begin(before);
+      await world.restart();
+      expect(await uses()).toBe(LINES.chosen());
+      const engine = await world.engine({}, own);
+      expect(await engine.seen("place")).toMatchObject({
+        request: value.request,
+        place: { placeId: CHANNEL },
+      });
+      expect(await engine.call(linking(value.request))).toMatchObject({ ok: true });
+    });
   });
 
   it("#4187: a request it didn't sign, or signed long ago, is refused", async () => {
@@ -743,17 +889,24 @@ describe("Discord", () => {
     const engine = await world.engine({}, own);
     await link(engine);
     world.pass(2_000);
-    const gone = {
-      type: 1,
-      event: {
-        type: "APPLICATION_DEAUTHORIZED",
-        timestamp: new Date(world.now()).toISOString(),
-        data: { user: { id: BEA } },
-      },
-    };
-    const answer = await world.post(world.discord.request("/discord/events", gone, world.now()));
-    expect(answer.status).toBe(204);
+    expect((await takenAway(world.now())).status).toBe(204);
     expect(await engine.seen("event")).toMatchObject({ kind: "removed", why: "app-removed" });
+  });
+
+  it.each([
+    ["leaves a linking begun since", LINES.chosen()],
+    ["ends one begun before", LINES.notLinked()],
+  ])("#5531: Discord's late word that the app was taken away %s", async (does, line) => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    world.pass(2_000);
+    const earlier = world.now();
+    world.pass(2_000);
+    await signIn(engine);
+    world.pass(2_000);
+    await takenAway(does.startsWith("leaves") ? earlier : world.now());
+    const place = { type: 1, name: "clawtrate", options: [{ type: 1, name: "link" }] };
+    expect((await said(command(place))).value.data.content).toBe(line);
   });
 
   it("#4187: neither a token of a command nor a word or a name is kept or logged", async () => {

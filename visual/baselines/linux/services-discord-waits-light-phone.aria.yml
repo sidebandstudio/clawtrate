@@ -1,0 +1,26 @@
+- status
+- region "Discord":
+  - button "Back to Connections": Connections
+  - heading "Discord" [level=3]
+  - button "Manage Discord"
+  - text: Linking a bot Waiting for /clawtrate link in Discord
+  - button "Cancel"
+  - group "Links":
+    - heading "Links" [level=4]
+    - button "Link a channel" [disabled]
+    - text: Your direct messages with Clawtrate Goes to Pip.
+    - button "Change bot, Your direct messages with Clawtrate": Change bot
+    - button "Unlink, Your direct messages with Clawtrate": Unlink
+  - group "What a linked bot can do":
+    - heading "What a linked bot can do" [level=4]
+    - text: Answer from its own files Ask my bot On a message in Discord, open its menu, then Apps. You alone see the answer. Send files It reads the pictures and text files you attach yourself. Who sees the answers Only you
+    - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
+  - dialog "Use /clawtrate link in Discord":
+    - heading "Use /clawtrate link in Discord" [level=2]
+    - paragraph: Type it in the channel where you want to ask Otto.
+    - text: Otto
+    - button "Change"
+    - status: Waiting for /clawtrate link in Discord
+    - button "Cancel"
+  - status
+- status

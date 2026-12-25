@@ -39,9 +39,10 @@ import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
 import { fullDate, machineName } from "../format.ts";
 import { isNotAvailable } from "../NotAvailable.tsx";
 import { railTaskTitle } from "../rail-task-title.ts";
-import { BackIcon, ChevronIcon, ClockIcon, RowsIcon } from "../icons.tsx";
+import { ChevronIcon, ClockIcon, RowsIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
+  BackTo,
   AgentTile,
   PageAction,
   SettingsCard,
@@ -1576,19 +1577,8 @@ export function useUsagePage({
     const on = history ? accountsOf(history, bot, accounts) : [];
     return {
       title: <bdi>{names.bot(bot)}</bdi>,
-      backTo: USAGE,
       mark: <Face bot={own} className="u-title-face" />,
-      back: (
-        <button
-          type="button"
-          className="icon-button b-back"
-          data-variant="quiet"
-          aria-label={`Back to ${USAGE}`}
-          onClick={() => show(null)}
-        >
-          <BackIcon />
-        </button>
-      ),
+      back: <BackTo name={USAGE} onClick={() => show(null)} />,
       body: page(
         <>
           {read.online && own?.weekLimit !== undefined && (

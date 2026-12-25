@@ -25,7 +25,7 @@ describe("a followed task an import writes into", () => {
     const payload = { taskId, entries, from };
     record.commit({ id: "moved", kind: "import.messages", payload, at: 5000 });
     // As the engine's socket sends the page.
-    const viewer = { owner: true, person: null, standing: "owner" } as never;
+    const viewer = { owner: true, person: null, standing: "owner", scopes: ["manage"] } as never;
     const events = record.eventsAfter(held.sequence, { taskId }).map((event) => ({
       ...event,
       payload: record.view((state) => movedFor(state, event.payload, viewer)),
@@ -85,7 +85,7 @@ describe("a followed task an import writes into", () => {
     commit("import.line", { taskId, importId: "import-1", product: "openclaw" });
 
     // As the engine's socket sends each page.
-    const viewer = { owner: true, person: null, standing: "owner" } as never;
+    const viewer = { owner: true, person: null, standing: "owner", scopes: ["manage"] } as never;
     const events = record
       .eventsAfter(held.sequence, { taskId })
       .map((event) =>

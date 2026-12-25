@@ -115,3 +115,33 @@ export function createDrawn<V>(): () => (
     };
   };
 }
+
+/**
+ * Like `createDrawn`, but keeps cached entries across lazy virtualized renders until pruned by
+ * `keep(keys)` or `clear()`, so offscreen rows aren't built eagerly while removed rows still release.
+ */
+export function createKeyedDrawn<V>(): {
+  draw: (key: string, row: object, deps: readonly unknown[], make: () => V) => V;
+  keep: (keys: ReadonlySet<string>) => void;
+  clear: () => void;
+} {
+  type Drawn = { row: object; deps: readonly unknown[]; value: V };
+  const drawn = new Map<string, Drawn>();
+  return {
+    draw(key, row, deps, make) {
+      const found = drawn.get(key);
+      const kept =
+        found && sameRow(found.row, row) && same(found.deps, deps)
+          ? found
+          : { row, deps, value: make() };
+      drawn.set(key, kept);
+      return kept.value;
+    },
+    keep(keys) {
+      for (const key of drawn.keys()) if (!keys.has(key)) drawn.delete(key);
+    },
+    clear() {
+      drawn.clear();
+    },
+  };
+}

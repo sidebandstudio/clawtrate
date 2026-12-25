@@ -1,5 +1,5 @@
 - region "Updates":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Updates" [level=3]
   - heading "Clawtrate on this device" [level=4]
   - group "Update status": Clawtrate Version 0.1.0 · Clawtrate couldn't confirm that the macOS updater accepted the update. macOS may still install it when Clawtrate quits. After reopening, Clawtrate reports the version that is running.

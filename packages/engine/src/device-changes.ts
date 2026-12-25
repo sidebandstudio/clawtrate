@@ -57,7 +57,7 @@ export const DEVICE_CALLS: Readonly<Record<string, string>> = {
 const SAID: Readonly<Record<string, (bot: string, from: string, to: string) => string>> = {
   [DEVICE_NAME]: (bot, from, to) => `${bot} renamed ${from} to ${to}.`,
   [DEVICE_REMOVED]: (bot, from) => `${bot} removed ${from} from your paired devices.`,
-  [SHARING_OFF]: (bot) => `${bot} turned off sharing. Phones and other apps are no longer paired.`,
+  [SHARING_OFF]: (bot) => `${bot} turned off sharing. Your other devices are no longer paired.`,
 };
 const NOT_PAIRED = "That device isn't paired any more, so there's nothing to undo.";
 
