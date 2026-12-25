@@ -3443,6 +3443,11 @@ export interface ShellTask extends Task {
    */
   cutOff?: true;
   /**
+   * While it is `failed` on a plan's limit and that run's message waits to go again at the reset
+   * (the turn's `retry` is `scheduled`). An app from before it shows the task as failed.
+   */
+  waitsForReset?: true;
+  /**
    * With `openRequests` in it: how its last run ended, which its `status` can't say while an earlier
    * run's request keeps it waiting. Absent for a stopped run. `asks`: a request of its own is open.
    * An app from before it ignores it.

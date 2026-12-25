@@ -1275,6 +1275,18 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         };
         clawtrateFixture.setState((state) => ({
           ...state,
+          // The chat's row goes by its newest run, which finished.
+          tasksByBot: Object.fromEntries(
+            Object.entries(state.tasksByBot).map(([botId, tasks]) => [
+              botId,
+              tasks.map((task) =>
+                task.status === "failed" &&
+                state.transcripts[task.key]?.runs.some((run) => run.error?.kind === "usage-limit")
+                  ? { ...task, status: "done" as const }
+                  : task,
+              ),
+            ]),
+          ),
           transcripts: Object.fromEntries(
             Object.entries(state.transcripts).map(([key, transcript]) => {
               const run = transcript.runs.find((each) => each.error?.kind === "usage-limit");
@@ -2859,6 +2871,34 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
   });
 }
+
+test.describe("A chat whose message waits for the reset, in the list at 1440", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  test("#5612: its row and its bot are failed after Cancel, and at rest while the message waits", async ({
+    page,
+  }) => {
+    await usedUp(page, ["claude:claude"]);
+    const otto = page
+      .getByTestId("bot")
+      .and(page.getByRole("button", { name: new RegExp("^Otto\\b") }));
+    const chat = page
+      .getByRole("list", { name: "Otto's tasks" })
+      .getByTestId("task")
+      .filter({ hasText: "Disk almost full on the media box" });
+    const card = page.getByTestId("used-up");
+    await card.getByTestId("try-at-reset").click();
+    await card.getByRole("button", { name: "Cancel" }).click();
+    await expect(chat).toHaveAttribute("data-state", "failed");
+    await expect(otto).toHaveAccessibleName(/^Otto, a run failed,/);
+    await card.getByTestId("try-at-reset").click();
+    await expect(card.getByTestId("waits-for-reset")).toBeVisible();
+    await expect(chat).toBeVisible();
+    await expect(chat).not.toHaveAttribute("data-state");
+    await expect(otto).not.toHaveAccessibleName(/failed/);
+    await expect(otto.locator('.glyph[data-state="failed"]')).toHaveCount(0);
+  });
+});
 
 test.describe("Subscriptions beside the other sections, on the engine, at 1440", () => {
   test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));

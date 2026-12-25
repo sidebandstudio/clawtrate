@@ -111,6 +111,20 @@ describe("what notifies (docs/design/notifications.md, section 3)", () => {
     expect(notice?.body).toBe("Finished.");
   });
 
+  it("#5612: a failed run is told once, whatever becomes of its message's wait for the reset", () => {
+    const failed = task(A, { status: "failed" });
+    const waits = task(A, { status: "idle", waitsForReset: true });
+    expect(between(running(), failed)).toHaveLength(1);
+    expect(between(failed, waits)).toEqual([]);
+    // Cancelled, missed or not sent.
+    expect(between(waits, failed)).toEqual([]);
+    // Between two lists it failed and was asked for again: that it failed is still told.
+    expect(between(running(), waits).map(({ event }) => event)).toEqual(["failed"]);
+    // It went, and used the plan up again.
+    expect(between(waits, running())).toEqual([]);
+    expect(between(running(), failed)).toHaveLength(1);
+  });
+
   it("F-204 a question says Has a question for you., and goes to its card", () => {
     const [notice] = between(
       running(),

@@ -1,5 +1,6 @@
 import {
   historyHoldsRow,
+  lastRunFailed,
   seenThroughQuietTail,
   seenThroughSessionNotice,
   seenThroughSkillNote,
@@ -31,7 +32,7 @@ export function markSeen(seen: SeenMap, task: Task): SeenMap {
 
 /** The person's words and the reply stay quiet. A failure or a request still needs attention. */
 export const quietOnCall = (task: Task, calling: string | null) =>
-  task.key === calling && task.status !== "failed" && !waitsForPerson(task);
+  task.key === calling && !lastRunFailed(task) && !waitsForPerson(task);
 
 export type HiddenTask = Pick<Task, "key" | "updatedAt"> & { onCall?: boolean };
 
@@ -56,7 +57,7 @@ export function badgeCount(
         task.key === atHide?.key
           ? (task.updatedAt ?? 0) > (atHide.updatedAt ?? 0) ||
             // A failure can leave the person's spoken message as the last message.
-            (atHide.onCall === true && task.status === "failed")
+            (atHide.onCall === true && lastRunFailed(task))
           : isUnread(task, seen);
       if (waitsForPerson(task) || (unread && !quietOnCall(task, calling))) count += 1;
     }
@@ -88,7 +89,7 @@ export function unreadSeenOf(
   const updates = Boolean(scope.updated?.length) && scope.mainKey !== null;
   let next: SeenMap | null = null;
   for (const each of Object.values(state.tasksByBot).flat()) {
-    if (each.status === "failed") continue;
+    if (lastRunFailed(each)) continue;
     // A skill note by itself doesn't mark a task unread (F-560), nor does an update line (F-590),
     // nor the gateway's notice that a task changed (#1061).
     const loaded = state.transcripts[each.key];
