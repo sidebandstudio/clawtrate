@@ -137,6 +137,8 @@ interface Sign {
   paused?: true;
   /** What stands there says that it won't run, and its person started it in Clawtrate. */
   late?: true;
+  /** When its card first went, while nobody knows whether that arrived. */
+  unsure?: number;
 }
 
 export interface ChatServicesOptions {
@@ -214,7 +216,7 @@ const named = (value: unknown): string | null =>
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
 /** The id of what is said of a message once: the same each time, also after a restart. */
-const fixedId = (what: "last" | "new chat", { eventId, linkId }: Sign): string =>
+const fixedId = (what: "card" | "last" | "new chat", { eventId, linkId }: Sign): string =>
   createHash("sha256").update(`${what} ${linkId} ${eventId}`).digest("hex");
 const addressOf = ({ eventId, linkId, reply, threadId }: Sign) => ({
   linkId,
@@ -346,7 +348,9 @@ export class ChatServices {
     // What the engine before this one left there.
     const signs = db
       .prepare(
-        "SELECT seq, link_id, thread_id, event_id, reply_until FROM chat_signs JOIN chat_events USING (seq)",
+        `SELECT seq, link_id, thread_id, event_id, reply_until,
+           iif(c.seq IS NULL, NULL, received_at) AS unsure
+         FROM chat_signs JOIN chat_events USING (seq) LEFT JOIN chat_cards c USING (seq)`,
       )
       .all();
     for (const row of signs)
@@ -355,6 +359,7 @@ export class ChatServices {
         threadId: String(row.thread_id ?? ""),
         eventId: String(row.event_id),
         ...(row.reply_until !== null && { alone: true }),
+        ...(row.unsure !== null && { unsure: Number(row.unsure) }),
       });
     this.chat = new Chat({
       record,
@@ -855,7 +860,10 @@ export class ChatServices {
 
   // --- The card a person sees first -------------------------------------------------------------
 
-  /** Shows each reply that waits for a yes once, and takes back those that are settled. */
+  /**
+   * Shows each reply that waits for a yes once, and takes back those that are settled. One whose
+   * line was cut goes again as the same one, which the service puts up once.
+   */
   #cards(): void {
     this.#addresses();
     if (this.#socket.reachable) {
@@ -898,30 +906,36 @@ export class ChatServices {
     for (const { digest, files, link, place, seq, text } of this.chat.asking()) {
       const had = db.prepare("SELECT 1 FROM chat_cards WHERE seq = ?").get(seq);
       const { threadId } = place;
-      if (had !== undefined || threadId === null) continue;
-      db.prepare("INSERT INTO chat_cards (seq) VALUES (?)").run(seq);
+      const { unsure, ...sign } = this.#signs.get(seq) ?? { linkId: link.id, threadId: "" };
+      if (threadId === null || (had !== undefined && unsure === undefined)) continue;
+      if (unsure !== undefined) this.#signs.set(seq, sign);
+      db.prepare("INSERT OR IGNORE INTO chat_cards (seq) VALUES (?)").run(seq);
       const reply = this.#tokens.get(seq)?.token;
       const to: Sign = { linkId: link.id, threadId, ...(reply !== undefined && { reply }) };
-      const eventId = this.#signs.get(seq)?.eventId;
-      if (eventId !== undefined) to.eventId = eventId;
+      if (sign.eventId !== undefined) to.eventId = sign.eventId;
       const card = cardOf(link.service, { digest, files, text }, this.#written(seq));
-      // In a place that is the person's own, a card can't say who else would read it.
-      if (link.audience !== "shared") {
-        this.#say(to, "waiting");
-        continue;
-      }
       // Never a part of the words, or of what goes with them: what is pressed is exactly what is
       // posted.
-      if (
+      const long =
         chatLength(link.service, card.text) > CHAT_CARD_MAX[link.service] ||
-        (card.note ?? "").length > NOTE_MAX
-      ) {
-        this.#tooLong(to);
-        continue;
-      }
-      void this.#send(to, card).then((sent) => {
+        (card.note ?? "").length > NOTE_MAX;
+      // In a place that is the person's own, a card can't say who else would read it.
+      const what: ChatSend["what"] =
+        link.audience !== "shared"
+          ? { as: "status", status: "waiting" }
+          : long
+            ? { as: "status", status: "waiting", why: "too-long" }
+            : card;
+      // The same id and time each time it goes, so it stands there once.
+      const at = unsure ?? this.#options.clock.now();
+      const sendId = fixedId("card", { ...to, eventId: digest });
+      void this.#send(to, what, sendId, at).then((sent) => {
+        const signed = this.#signs.get(seq);
         // Settled meanwhile, its sign is gone already.
-        if (this.#closed || !this.#signs.has(seq)) return;
+        if (this.#closed || signed === undefined) return;
+        // Cut off on the way, it may not have arrived.
+        if (!this.#socket.reachable) return void this.#signs.set(seq, { ...signed, unsure: at });
+        if (what !== card) return;
         const failed = sent !== "unsent" && sent.outcome === "failed";
         // The card in Clawtrate is there all the same: only this place has no sign of it.
         if (failed && sent.why === "too-long") return this.#tooLong(to);
@@ -1087,8 +1101,13 @@ export class ChatServices {
     return { as: "status", status: "failed", ...failed, ...event };
   }
 
-  #send(to: Sign, what: ChatSend["what"], sendId: string = randomUUID()) {
-    const send = { sendId, at: this.#options.clock.now(), what };
+  #send(
+    to: Sign,
+    what: ChatSend["what"],
+    sendId: string = randomUUID(),
+    at = this.#options.clock.now(),
+  ) {
+    const send = { sendId, at, what };
     return this.#out.send({ ...addressOf(to), ...send });
   }
 
