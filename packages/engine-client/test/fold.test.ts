@@ -1448,6 +1448,15 @@ describe("the shell and the connection", () => {
     for (const key of ["askFirst", "canAsk"]) expect(folded({})).not.toHaveProperty(key);
   });
 
+  it("#5570: carries why a bot can't have some models, and nothing for one it isn't about", () => {
+    const frame = shell("Garden");
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    const google = { choice: "Turn off Ada's Google access first.", access: "Ada can't use it." };
+    expect(folded({ google }).google).toEqual(google);
+    expect(folded({})).not.toHaveProperty("google");
+  });
+
   it("keeps every part the shell did not change", () => {
     const first = foldShell(initialState, shell("Garden"), read);
     expect(first.tasksByBot.ada?.map((each) => [each.key, each.status])).toEqual([
