@@ -9,6 +9,7 @@ import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
 import { macLevelOf } from "./bots/mac-access.ts";
 import { markClientUse } from "./bots/make.ts";
+import { markGoogleRead, markLoggedReads } from "./connections/google-models.ts";
 import { forgetLastLook, lastLookOf, listBotRows, toShellBot } from "./bots/record.ts";
 import { withTeamChats } from "./bots/team-chat.ts";
 import { shellBotTeams } from "./bots/teams.ts";
@@ -325,9 +326,19 @@ export class EngineRecord {
     return finish;
   }
 
-  /** Counts a calendar read about to go to Google; false once the account has had the day's. */
-  countCalendarRead(connectionId: string): boolean {
-    return transaction(this.#db, () => access.countCalendarRead(this.#db, connectionId));
+  /** Counts and marks a calendar read about to go to Google; false once the account has had the day's. */
+  countCalendarRead(connectionId: string, botId: string): boolean {
+    return transaction(this.#db, () => access.countCalendarRead(this.#db, connectionId, botId));
+  }
+
+  /** The bot is about to read Gmail (`connections/google-models.ts`). */
+  markGmailRead(botId: string): void {
+    transaction(this.#db, () => markGoogleRead(this.#db, botId, ["mail"]));
+  }
+
+  /** At a start: the bots whose reads only the access log holds have their mark. */
+  markLoggedReads(): void {
+    transaction(this.#db, () => markLoggedReads(this.#db));
   }
 
   /** Someone's refused press on an email's Send, one entry for each email and device. */

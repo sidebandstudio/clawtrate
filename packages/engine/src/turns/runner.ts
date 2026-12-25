@@ -88,6 +88,7 @@ import { briefRunText, freezeBrief, handedBrief, type RunIds } from "../briefs/s
 import { worksElsewhere } from "../bots/bot.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
+import { googleRunRefused } from "../connections/google-models.ts";
 import type { lookAt } from "../bots/changes.ts";
 import {
   learnedSkills,
@@ -1390,6 +1391,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     status: "finished" | "stopped" | "failed",
     failure?: Failure,
     line?: string,
+    /** `line` says what to do instead of sending the same again (`Turn.failureDetail`). */
+    saysWhatToDo = false,
   ): void => {
     if (turn.ended) return;
     turn.ended = true;
@@ -1410,7 +1413,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? (failureText(failure?.message) ?? line ?? null)
           : isRulesNotHeld(failure)
             ? (line ?? failureText(failure?.message))
-            : null;
+            : saysWhatToDo
+              ? (line ?? null)
+              : null;
     // The model choice an authentication is asked for, or the one refused, one line; for a rule
     // its agent can't be held to, the bot's rules.
     const choice =
@@ -2901,14 +2906,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     const canSteer = adapter.capabilities().canSteer && message.via === undefined;
     const subscription = bot.subscription ?? bot.agent;
-    const { choice, fastUnavailable } =
-      machine === undefined
-        ? choiceFor(task, bot, modelsOf(bot))
-        : choiceFor(
-            ...([task, bot, machines?.models(machine, bot.agent) ?? null] as const),
-            adapter.capabilities(),
-          );
+    const models =
+      machine === undefined ? modelsOf(bot) : (machines?.models(machine, bot.agent) ?? null);
+    const { choice, fastUnavailable } = choiceFor(
+      ...([task, bot, models] as const),
+      machine === undefined ? undefined : adapter.capabilities(),
+    );
     turn.model = choice.model;
+    // What a bot read of a Google account goes with its every message, whatever started this run.
+    const notGoogles = record.view((state) =>
+      googleRunRefused(state, task.botId, bot.agent, choice.model, models),
+    );
+    if (notGoogles !== undefined)
+      return finish(turn, "failed", { kind: "other" }, notGoogles, true);
     // The subscription is kept on the turn as it begins: what it reports, and how it ends, are
     // that subscription's, whatever the bot runs on later. So are its model and folder, which a
     // restart's attempt must still be on: the folder by a digest of its path, as no path goes in

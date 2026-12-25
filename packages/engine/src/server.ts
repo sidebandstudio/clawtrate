@@ -162,6 +162,7 @@ import {
 } from "./wire/frames.ts";
 import { CALLS, CALLS_OFF } from "./calls/on.ts";
 import { CALL_NOT_SETTLEABLE, CALL_NOT_YOURS, callNamed } from "./calls/record.ts";
+import { shownGoogle } from "./connections/google-models.ts";
 import { connectedAccounts } from "./connections/record.ts";
 import {
   answersInWords,
@@ -1034,6 +1035,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const here = askedOnce(asksHere);
     const asks = (bot: WhereItRuns) => (bot.worksOn == null ? here(bot.agent) : asksFirst(bot));
     const cant = (bot: WhereItRuns) => cantChat(bot, asks(bot));
+    const sees = seesAccounts(connection);
+    const closed = accountsClosed(connection);
+    const google = (bot: ShellBot) =>
+      record.view((state) =>
+        shownGoogle(state, { ...bot, worksOn: bot.worksOn ?? null }, { accounts: sees, closed }),
+      );
     const joins = devices.joins();
     const links = options.serviceLinks?.shown(fromOf(connection.scopes ?? [], connection.deviceId));
     const member = isMember(connection);
@@ -1063,8 +1070,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ? bots.map((bot) => {
               // Read with no team too: a program that needs an update is then asked again.
               const old = bot.status !== "removed" && cant(bot) && asks(bot) === "needs-update";
+              const held = bot.status === "removed" ? undefined : google(bot);
               return {
                 ...bot,
+                ...(held !== undefined && { google: held }),
                 ...(bot.status !== "removed" && canAsk && { canAsk: canAsk(bot) }),
                 ...(you !== undefined && old && { membersCantChat: "needs-update" as const }),
               };

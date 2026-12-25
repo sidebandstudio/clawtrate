@@ -12,6 +12,7 @@ import type {
   MailState,
   ShellConnection,
 } from "../wire/frames.ts";
+import { cantUseGoogle, googleReads, mayUseGoogleOn, type GoogleRead } from "./google-models.ts";
 
 const required: Record<ConnectionCapability, ConnectionScope> = {
   read: "gmail.readonly",
@@ -143,6 +144,10 @@ export interface ConnectionView {
    * again, or set again after the account was reconnected, is another grant.
    */
   grantSince(connectionId: string, botId: string, capability: ConnectionCapability): number | null;
+  /** What the bot has read of a Google account, kept for good (`google-models.ts`). */
+  googleReads(botId: string): GoogleRead[];
+  /** Whether the bot has access to an account now: a grant that isn't Off, and still applies. */
+  googleAccessOn(botId: string): boolean;
   connection(id: string): ShellConnection | undefined;
   connections(): ShellConnection[];
   /** Every bot's Send that is not Off, on every account. */
@@ -245,6 +250,12 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
       .get(connectionId, botId, capability);
     return row ? Number(row.since) : null;
   },
+  googleReads: (botId) => googleReads(db, botId),
+  googleAccessOn: (botId) =>
+    db
+      .prepare(`SELECT 1 FROM connection_grants g JOIN bots b ON b.id = g.bot_id
+      WHERE b.id = ? AND g.since >= MAX(b.bot_sequence, b.grant_since) LIMIT 1`)
+      .get(botId) !== undefined,
   connection: (id) => shellConnections(db, id)[0],
   connections: () => shellConnections(db),
   sendGrants: () =>
@@ -545,6 +556,7 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
     if (mode !== "off" && !account.scopes.includes(required[capability])) return unavailable;
     if (!state.grantCurrent(connectionId, botId, reviewed))
       return { refused: "The bot or account has changed." };
+    if (mode !== "off" && !mayUseGoogleOn(state, bot)) return { refused: cantUseGoogle(bot) };
     // Draft's Off turns Send off with it.
     const stopsSend = mode === "off" && (capability === "send" || capability === "draft");
     // Even an explicit Off with no grant row supersedes earlier choices.

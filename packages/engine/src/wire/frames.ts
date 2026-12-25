@@ -1800,8 +1800,8 @@ export interface Turn {
    * For `model-refused` or `busy`, the program's own words beside `failureMessage`, which is the line a person
    * reads: one line, a path in them named only as one, cut to `FAILURE_TEXT_MAX_CHARS`. Not there
    * when it gave none. For `other` it is there only when `failureMessage` is such a line, which says
-   * what to do instead of sending the same again: a conversation too long to go on, or rules of the
-   * bot's to change. An app that doesn't read it there shows that line under its Details.
+   * what to do instead of sending the same again: a conversation too long to go on, rules of the
+   * bot's to change, or a model to change (`google`). An app that doesn't read it there shows that line under its Details.
    */
   failureDetail?: string;
   /**
@@ -2822,6 +2822,16 @@ export interface ShellBot {
   membersCantChat?: "needs-update";
   /** With a team, to a Member: they can't start a new main chat. An ordinary new chat they can. */
   cantStartMain?: true;
+  /**
+   * Of the rule that only bots on some models can use a Google account, for a viewer that manages
+   * bots, in the engine's words. `choice`: why it can't be given a model or a subscription marked
+   * `noGoogle`, which it can't as it has read an account or its access to one is on; `agents`, the
+   * same of each agent none of whose models it can have. `access`, for the owner alone: why
+   * its access can't be turned on, on the model it has now. With a team, only the person whose
+   * accounts these are is told why; anyone else, that it can't. Absent where neither holds, and
+   * from an older engine.
+   */
+  google?: { choice?: string; agents?: Partial<Record<BotAgent, string>>; access?: string };
   /** Null is the agent's own default. */
   model: string | null;
   /**
@@ -3126,6 +3136,8 @@ export interface ShellSubscription extends Partial<SubscriptionSignIn> {
   modelsListed: boolean;
   /** When that list was read; null while there is no list. */
   modelsAt: number | null;
+  /** None of the models a bot on it can run on may be used with a Google account (`ShellBot.google`). */
+  noGoogle?: true;
 }
 
 /**
@@ -3242,6 +3254,8 @@ export interface ShellModel {
   note?: string;
   /** The same beside the agent's own pick while that is this model: which one it picks can change. */
   pickNote?: string;
+  /** A bot on it can't use a Google account (`ShellBot.google`). */
+  noGoogle?: true;
 }
 
 /** The most models an agent's list holds; the rest are cut. */

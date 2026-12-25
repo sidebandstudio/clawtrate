@@ -29,6 +29,7 @@ export function SendRow({
   account,
   bot,
   canAsk,
+  whyNot,
   reviewed,
   busy,
   onChoose,
@@ -37,6 +38,8 @@ export function SendRow({
   bot: Bot;
   /** The engine takes an Ask from this app. */
   canAsk: boolean;
+  /** The id of the page's line saying why nothing can be turned on for the bot, where one does. */
+  whyNot?: string | undefined;
   /** The engine's state these choices are drawn on. */
   reviewed: number;
   busy: boolean;
@@ -45,8 +48,8 @@ export function SendRow({
 }) {
   const id = useId();
   const send = sendOf(account, bot.id);
-  const line = sendWords(account, bot, canAsk);
-  const chooses = send === "ask" || mayAsk(account, canAsk);
+  const line = sendWords(account, bot, canAsk, whyNot === undefined);
+  const chooses = send === "ask" || (whyNot === undefined && mayAsk(account, canAsk));
   return (
     <SettingsRow
       icon={<SendIcon />}
@@ -69,7 +72,9 @@ export function SendRow({
           onChoose={onChoose}
         />
       ) : (
-        <span data-testid="access-send">{ACCESS_WORDS.off}</span>
+        <span data-testid="access-send" aria-describedby={whyNot}>
+          {ACCESS_WORDS.off}
+        </span>
       )}
     </SettingsRow>
   );

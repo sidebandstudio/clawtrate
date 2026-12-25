@@ -937,6 +937,7 @@ describe("what the skipped jobs run", () => {
       "packages/engine/test/google.test.ts",
       "packages/engine/test/google-asks.test.ts",
       "packages/engine/test/google-tools.test.ts",
+      "packages/engine/test/google-models.test.ts",
       "test/parity.test.ts",
       ...TESTED_DOCS.values(),
     ])

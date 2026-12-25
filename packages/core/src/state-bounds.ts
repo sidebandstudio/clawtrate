@@ -1765,6 +1765,7 @@ const bot = flagged<Bot>()({
   // At most 64 names, as its rules.
   askFirst: json(MAX_BOT_RULES_CHARS),
   canAsk: json(2_048),
+  google: json(2_048),
   allowed: json(MAX_BOT_ALLOWED_CHARS),
   // A time or null for each of the 64 actions the engine keeps at most (`ALLOWED_MAX`).
   allowedAt: json(1_024),
@@ -2088,6 +2089,7 @@ const catalogModel = object<CatalogModel>()({
   supportsFast: FLAG,
   today: NAME,
   note: NAME,
+  noGoogle: FLAG,
 });
 const account = object<GatewayAccount>()({
   id: ID,
@@ -2116,6 +2118,7 @@ const account = object<GatewayAccount>()({
   ownLastSignInId: ID,
   subscription: ID,
   models: list(MAX_ACCOUNT_MODELS, catalogModel),
+  noGoogle: FLAG,
 });
 const signInMethod = object<SignInMethod>()({
   id: ID,

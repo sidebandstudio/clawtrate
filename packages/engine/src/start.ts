@@ -761,6 +761,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         payload: {},
         at: clock.now(),
       });
+    record.markLoggedReads();
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
     const elsewhereRules = (machine: string) =>

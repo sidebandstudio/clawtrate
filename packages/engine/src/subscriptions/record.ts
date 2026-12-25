@@ -8,7 +8,7 @@ import { keepSubscriptionName } from "../turns/use.ts";
 import { cleanText, MAX_SUBSCRIPTION_WINDOWS } from "@clawtrate/agents";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { shownList } from "../agents/models.ts";
+import { noModelMayUseGoogle, shownList, type KeptModel } from "../agents/models.ts";
 import { AGENTS, type BotAgent } from "../bots/bot.ts";
 import {
   identityOf,
@@ -321,6 +321,11 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
       .all()
       .map((row) => [String(row.subscription_id), row]),
   );
+  /** The list a bot on it runs by: its own, else its agent's. */
+  const runsBy = (id: string, agent: BotAgent): KeptModel[] | null => {
+    const stored = states.get(id)?.models_json ?? states.get(agent)?.models_json;
+    return stored == null ? null : (JSON.parse(String(stored)) as KeptModel[]);
+  };
   const startsHere = new Set(AGENTS.map((agent) => newBotSubscription(db, agent) ?? agent));
   return listSubscriptions(db).map(({ id, agent, name, home, homeChanged, isDefault }) => {
     const state = states.get(id);
@@ -360,7 +365,8 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
       out,
       ...(isDefault
         ? shownList(null, null)
-        : shownList(state?.models_json as string | null, state?.models_at as number | null)),
+        : shownList(state?.models_json as string | null, state?.models_at as number | null, agent)),
+      ...(noModelMayUseGoogle(agent, runsBy(id, agent)) && { noGoogle: true as const }),
     };
   });
 }

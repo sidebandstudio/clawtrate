@@ -141,6 +141,11 @@ export function RunsOnSheet({
     bot && connection.askFirst && !(chosen && agent === binding.provider)
       ? moveLine(bot, agent, connection.askFirst.on, botName)
       : null;
+  // Why the bot can't have the subscription: only bots on some models can use a Google account.
+  const held = (account: GatewayAccount, of = bot) =>
+    account.noGoogle && !(chosen && account.id === binding.account)
+      ? (of?.google?.agents?.[account.provider] ?? of?.google?.choice)
+      : undefined;
   const [moving, setMoving] = useState<string | null>(null);
   // The subscription pressed that needs a yes first (`DecidesItselfConfirm`).
   const [asking, setAsking] = useState<GatewayAccount | null>(null);
@@ -149,11 +154,17 @@ export function RunsOnSheet({
   const shownOn = accounts.readOn ?? shownStamp(connection);
   const move = async (account: GatewayAccount, yes = false) => {
     if (moving !== null || (chosen && account.id === binding.account)) return;
+    // Held since the question opened: the question goes, and the row says why.
+    if (held(account) !== undefined) return setAsking(null);
     if (!yes && needsYes(state, bot, account.provider)) return setAsking(account);
     setMoving(account.id);
     setError(null);
     // The same agent keeps the bot's model; another starts on that agent's own default.
-    const same = account.provider === binding.provider;
+    const offered = withModelsOf(accounts, account.id);
+    const only = bot?.google?.choice !== undefined;
+    const same =
+      account.provider === binding.provider &&
+      !(only && offered.models.some((each) => each.id === binding.model && each.noGoogle));
     try {
       await bridge.invoke({
         type: "changeBotAccount",
@@ -161,9 +172,7 @@ export function RunsOnSheet({
         account: account.id,
         provider: account.provider,
         model:
-          (same ? binding.model : null) ??
-          firstModel(withModelsOf(accounts, account.id), account.provider) ??
-          "",
+          (same ? binding.model : null) ?? firstModel(offered, account.provider, false, only) ?? "",
         effort: same ? binding.effort : null,
         ...(yes && { withoutAsking: account.provider }),
         stamp: await screenStamp(bridge, shownOn),
@@ -173,15 +182,9 @@ export function RunsOnSheet({
     } catch (failure) {
       setMoving(null);
       const now = bridge.getState();
+      const moved = now.bots.find((each) => each.id === botId);
       // Set to ask first since this was drawn: it asks now.
-      if (
-        !yes &&
-        needsYes(
-          now,
-          now.bots.find((each) => each.id === botId),
-          account.provider,
-        )
-      )
+      if (!yes && held(account, moved) === undefined && needsYes(now, moved, account.provider))
         return setAsking(account);
       setAsking(null);
       setError(failure instanceof Error ? failure.message : String(failure));
@@ -229,6 +232,7 @@ export function RunsOnSheet({
                     const shown = parts.filter(Boolean).join(" · ");
                     const logo = engineAgentLogo(account.provider);
                     const current = chosen && account.id === binding.account;
+                    const why = held(account);
                     return (
                       <li key={account.id}>
                         <button
@@ -237,7 +241,8 @@ export function RunsOnSheet({
                           role="radio"
                           aria-checked={current}
                           aria-describedby={stops ? stopsId : undefined}
-                          aria-disabled={!admin || undefined}
+                          aria-disabled={!admin || why !== undefined || undefined}
+                          data-held={why === undefined ? undefined : ""}
                           data-account={account.id}
                           data-b-focus={current ? "" : undefined}
                           onClick={() => {
@@ -263,6 +268,7 @@ export function RunsOnSheet({
                                 )}
                               </span>
                             )}
+                            {why && <span className="b-choice-sub b-wrap">{why}</span>}
                           </span>
                           <CheckIcon className="b-tick" />
                         </button>
