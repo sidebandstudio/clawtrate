@@ -9,6 +9,7 @@
 import { randomBytes } from "node:crypto";
 import {
   closeSync,
+  existsSync,
   fstatSync,
   linkSync,
   lstatSync,
@@ -80,7 +81,7 @@ function takeProof(path: string): boolean {
   return true;
 }
 
-/** One that can't go now, held open by another program, goes at the next start (`removeLeft`). */
+/** One that can't go now, held open by another program, goes later, at the next start at the latest. */
 function removeProof(path: string): void {
   try {
     unlinkSync(path);
@@ -88,6 +89,9 @@ function removeProof(path: string): void {
     // Gone already, or left: it holds nothing, and proves nothing for another connection.
   }
 }
+
+/** At most this many that couldn't go are remembered; any more go at the next start. */
+const MAX_KEPT_PROOFS = 1000;
 
 /** What the control file holds. */
 export interface ControlEntry {
@@ -197,6 +201,8 @@ export async function startWindowsControl(
   const raw = new Set<Socket>();
   /** Both proof files of each connection still open. */
   const proofs = new Set<string>();
+  /** Those another program held open as their connection ended, to try again. */
+  const kept = new Set<string>();
   const server = createServer(
     {
       ...CONTROL_TLS,
@@ -230,6 +236,13 @@ export async function startWindowsControl(
         for (const each of [proof, own]) {
           takeProof(each);
           proofs.delete(each);
+          if (kept.size < MAX_KEPT_PROOFS && existsSync(each)) kept.add(each);
+        }
+        // Up to the first still held, so however many there are, a connection costs one try.
+        for (const each of kept) {
+          removeProof(each);
+          if (existsSync(each)) break;
+          kept.delete(each);
         }
       });
     },
@@ -270,7 +283,7 @@ export async function startWindowsControl(
       connections.cut();
       for (const socket of raw) socket.destroy();
       // Now, as the process may end before each connection says it is closed.
-      for (const each of proofs) takeProof(each);
+      for (const each of [...proofs, ...kept]) takeProof(each);
       await stopped;
     })());
   try {
@@ -315,10 +328,23 @@ const notShown = (home: string) =>
 /** The port and key in `<home>/control.json`; with no file there, `NoEngineError`. */
 function readControlFile(home: string): ControlEntry {
   const path = join(home, CONTROL_FILE);
+  const gone = () => new NoEngineError(`${path} is not there.`);
   const found = foundAt(path);
-  if (found === undefined) throw new NoEngineError(`${path} is not there.`);
+  if (found === undefined) throw gone();
   if (!found.isFile() || found.size > MAX_CONTROL_FILE_BYTES) throw notOurs(path);
-  const entry = parseControlFile(readFileSync(path, "utf8"));
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (cause) {
+    // Removed since it was found, by an engine that stopped.
+    if (codeOf(cause) === "ENOENT") throw gone();
+    throw new Refusal(
+      `${path} can't be read, so the engine was asked nothing. Another program may have it open, such as one a bot left running. End that program or restart this computer, then try again.`,
+      "failed",
+      { cause },
+    );
+  }
+  const entry = parseControlFile(text);
   if (entry === undefined) throw notOurs(path);
   return entry;
 }

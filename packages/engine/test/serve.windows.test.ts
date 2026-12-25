@@ -279,6 +279,20 @@ function proofFiles(...instead: (() => void)[]): void {
   syncBuiltinESMExports();
   onTestFinished(undo);
 }
+/** Has reading or removing a file that `held` names fail as Windows does for one held open. */
+function heldOpen(call: "readFileSync" | "unlinkSync", held: (path: string) => boolean): void {
+  const real = fs[call] as (...given: unknown[]) => unknown;
+  const put = (used: unknown) => {
+    Object.assign(fs, { [call]: used });
+    syncBuiltinESMExports();
+  };
+  put((path: string, ...rest: unknown[]) => {
+    if (!held(String(path))) return real(path, ...rest);
+    const code = "EBUSY";
+    throw Object.assign(new Error(`${code}: resource busy or locked, open '${path}'`), { code });
+  });
+  onTestFinished(() => put(real));
+}
 const diskFull = () => {
   const code = "ENOSPC";
   throw Object.assign(new Error(`${code}: no space left on device, open 'x'`), { code });
@@ -539,6 +553,59 @@ describe("serve on Windows", () => {
     writeFileSync(join(home, "control.proof-notes"), "mine");
     await serveWindows(personHome, home, check);
     expect(proofsIn(home)).toEqual(["control.proof-notes"]);
+  });
+
+  it("#2107: proof files another program held open go once it lets go, and at the engine's stop", async () => {
+    const { personHome, home } = homes();
+    const { check } = homeCheck();
+    let tries = 0;
+    let held = true;
+    heldOpen("unlinkSync", (path) => path.includes("control.proof-") && held && ++tries > 0);
+    /** Has `count` commands' connections end, each with the engine's own file left. */
+    const endMany = async (count: number) => {
+      const { port, key } = entryIn(home);
+      const open = await Promise.all(Array.from({ length: count }, () => tlsTo(port, key)));
+      for (const socket of open) socket.destroy();
+    };
+    // Let go only after the last connection ended: the stop removes them.
+    const first = await serveWindows(personHome, home, check);
+    await endMany(3);
+    await expect.poll(() => tries).toBe(6);
+    held = false;
+    expect(proofsIn(home)).toHaveLength(3);
+    await first.stop();
+    expect(proofsIn(home)).toEqual([]);
+    // Each that ends tries its own file and one from before, however many there are.
+    await serveWindows(personHome, home, check);
+    held = true;
+    tries = 0;
+    await endMany(20);
+    await expect.poll(() => tries).toBe(40);
+    await endMany(1);
+    await expect.poll(() => tries).toBe(42);
+    expect(proofsIn(home)).toHaveLength(21);
+    // Let go while the engine runs: the next command's connection takes them all along.
+    held = false;
+    expect(await status(personHome, home, check)).toContain("listens on 127.0.0.1:");
+    await expect.poll(() => proofsIn(home)).toEqual([]);
+  });
+
+  it("#2107: a command that can't read the control file says what to do, and never that no engine runs", async () => {
+    const { personHome, home } = homes();
+    const { check } = homeCheck();
+    await serveWindows(personHome, home, check);
+    const path = join(home, CONTROL_FILE);
+    const line = `refused: ${path} can't be read, so the engine was asked nothing. Another program may have it open, such as one a bot left running. End that program or restart this computer, then try again.`;
+    let held = true;
+    heldOpen("readFileSync", (each) => held && each === path);
+    expect(await command(runSharingOff, personHome, ["--home", home], check)).toBe(line);
+    expect(await status(personHome, home, check, "--json")).toBe(line);
+    const failed = await askControl(home, { request: "status" }, "win32", check).catch(
+      (error: unknown) => error,
+    );
+    expect(refusalJson(failed)).toBe('{"refused":"failed"}\n');
+    held = false;
+    expect(await status(personHome, home, check)).toContain("listens on 127.0.0.1:");
   });
 
   it("#2107: a command that can't write in the home says so, and asks for nothing", async () => {
