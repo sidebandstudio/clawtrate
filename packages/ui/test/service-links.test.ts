@@ -286,6 +286,10 @@ describe("#4187: Slack and Discord in Connections", () => {
     expect(
       groupNeeds(state({}), [link({ service: "slack", direct: true, by: "Rae" }), channel]),
     ).toBe("sign-in-ended");
+    // As in Discord, where a channel is linked again from there too.
+    const rota = link({ service: "discord", direct: false, trouble: "app-removed" });
+    expect(groupNeeds(state({}), [link({ service: "discord" }), rota])).toBe("ended");
+    expect(groupNeeds(state({}), [rota])).toBe("app-removed");
     expect(groupNeeds(state({}), [link({}), link({ trouble: "place-gone" })])).toBe("place-gone");
     expect(groupNeeds(state({}), [link({ by: "Rae", trouble: "app-removed" })])).toBeNull();
     expect(groupNeeds(state({}), [link({ trouble: "cleanup" })])).toBeNull();
