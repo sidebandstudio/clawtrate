@@ -97,6 +97,16 @@ export const opensSignIn = (
   agentRow(programs, subscription.agent)?.canSignIn === true &&
   signInOpens(subscription.agent, subscription.id, context);
 
+/**
+ * Where the person signs a subscription of `agent` in: from Settings, on the bot's computer where
+ * an app on another one can't sign it in (a Windows engine's), as the shell shows that app.
+ */
+const signInPlace = (programs: ToolPrograms, agent: BotAgent): string =>
+  agentRow(programs, agent)?.canSignIn === true &&
+  programs.list(true).find((each) => each.agent === agent)?.canSignIn !== true
+    ? "the person signs it in from Settings on the bot's computer"
+    : "the person signs it in from Settings";
+
 /** The models the agent's own subscription's last look listed; null where it listed none. */
 function agentListed(programs: ToolPrograms, agent: BotAgent): readonly ShellModel[] | null {
   const row = agentRow(programs, agent);
@@ -350,7 +360,7 @@ export const setBotModel = defineTool({
         : `${name} is ${signInWords(signIn, undefined)}, so ${bot.name} can't answer until ` +
           (opensSignIn(context, programs, subscription)
             ? "it is signed in: open its sign-in page with sign_in_agent."
-            : "the person signs it in from Settings.");
+            : `${signInPlace(programs, subscription.agent)}.`);
     return `${runsOn} ${ready}`;
   },
 });
@@ -499,7 +509,7 @@ export const addSubscription = defineTool({
     if (added === undefined) return refuse(SUBSCRIPTION_REFUSALS.noSubscription);
     const signIn = opensSignIn(context, programs, added)
       ? `open its sign-in page now with sign_in_agent, agent ${added.agent} and subscription ${added.id}`
-      : "the person signs it in from Settings";
+      : signInPlace(programs, added.agent);
     return (
       `Added ${subscriptionName(added)}, id ${added.id}, in a new, empty folder Clawtrate made ` +
       `for it. It isn't signed in yet: ${signIn}. No bot runs on it.`
