@@ -100,6 +100,8 @@ import {
 } from "./bots/setup-ask.ts";
 import { FirstRequestLine } from "./bots/FirstRequestField.tsx";
 import {
+  chatExample,
+  FILL_EXAMPLE,
   placeOnce,
   requestNotSentWords,
   sendRequestWords,
@@ -141,6 +143,7 @@ import {
   followDraft,
   onComposerSent,
   reachable,
+  useFieldEmpty,
   type AddDraft,
   type AttachFiles,
   type NeedsYou,
@@ -1755,9 +1758,25 @@ const TranscriptView = memo(function TranscriptView({
 /**
  * A main conversation with nothing in it. A starter's (F-676) says what to ask it for, while its
  * job is still the starter's own; any other bot's, or one whose job isn't read yet, says what all do.
- * The job is the one `JobLine` takes: read on each connection, or saved since in Settings.
+ * The job is the one `JobLine` takes: read on each connection, or saved since in Settings. A bot
+ * nobody has written to offers an example of a first message (`onExample`).
  */
-function MainEmpty({ bot, connection }: { bot: Bot; connection: ConnectionState }) {
+function MainEmpty({
+  bot,
+  connection,
+  first,
+  fieldEmpty,
+  onExample,
+}: {
+  bot: Bot;
+  connection: ConnectionState;
+  /** The conversation first setup has just opened. */
+  first: boolean;
+  /** While the message field holds words, the example keeps its place unseen, so nothing moves. */
+  fieldEmpty: boolean;
+  /** Puts the words in the message field, unsent; null where no example is offered. */
+  onExample: ((words: string) => void) | null;
+}) {
   const bridge = useBridge();
   const online = connection.status === "connected";
   const at = connection.connectedAt;
@@ -1783,12 +1802,25 @@ function MainEmpty({ bot, connection }: { bot: Bot; connection: ConnectionState 
     <EmptyState
       under
       bot={bot}
-      title="Nothing here yet"
+      title={first ? "Send a message to start" : "Nothing here yet"}
       body={
-        (job && starterAsk(job, bot.name)) ??
-        `Ask ${bot.name} anything. Bigger work can go in its own task.`
+        first
+          ? null
+          : ((job && starterAsk(job, bot.name)) ??
+            `Ask ${bot.name} anything. Bigger work can go in its own task.`)
       }
-    />
+    >
+      {onExample && (
+        <button
+          type="button"
+          className="button"
+          data-away={!fieldEmpty || undefined}
+          onClick={() => onExample(chatExample(job))}
+        >
+          {FILL_EXAMPLE}
+        </button>
+      )}
+    </EmptyState>
   );
 }
 
@@ -2676,6 +2708,7 @@ export function Conversation({
     connection.status !== "connected" &&
     (stage === "opening" || stage === "slow" || stage === "trying");
   const draftScope = draftScopeOf(connection);
+  const fieldEmpty = useFieldEmpty(draftScope, task?.key ?? "");
   const exchanges = useThemeExchanges(draftScope, task?.key);
   // An older build's draft of this chat, kept under its address, moves to the engine's own scope
   // only where a machine's kept view from before proves whose it is (`provenLegacyScope`); once a
@@ -3069,6 +3102,8 @@ export function Conversation({
       transcript.outbox.length > 0 ||
       transcript.runs.some((run) => run.state !== "queued" && run.state !== "cancelled"));
 
+  const hasComposer =
+    !firstRun && !closed && !othersChat && (interactive || saved || reconnecting !== null);
   const folder = folderWords(bot);
   let body: ReactNode;
   // With a task open, what its transcript holds: its messages, its loading, or a state of its own.
@@ -3235,8 +3270,22 @@ export function Conversation({
     body = <TeamStart team={team} chat={task.teamChat!} />;
   } else if (itemCount === 0 && !hasLive && (closed || othersChat)) {
     body = <EmptyState under bot={bot} title="Nothing here yet" body={null} />;
-  } else if (itemCount === 0 && !hasLive && task.isMain === true && !firstConversation) {
-    body = <MainEmpty bot={bot} connection={connection} />;
+  } else if (itemCount === 0 && !hasLive && task.isMain === true) {
+    // Offered while nobody has written to the bot, in any of its tasks.
+    const offersExample =
+      hasComposer &&
+      setupAsk === null &&
+      !bot.archivedTasks &&
+      (tasksByBot[bot.id] ?? []).every((each) => each.key === task.key);
+    body = (
+      <MainEmpty
+        bot={bot}
+        connection={connection}
+        first={firstConversation}
+        fieldEmpty={fieldEmpty}
+        onExample={offersExample ? (words) => addDraft.current?.(words, []) : null}
+      />
+    );
   } else if (itemCount === 0 && !hasLive) {
     body = (
       <EmptyState
@@ -3316,8 +3365,6 @@ export function Conversation({
     const run = composerFor(transcript, { bot: bot.name, connected: true, chosen: null }).stoppable;
     return run && { name: `Stop ${bot.name}`, command: { type: "stopRun", key, runId: run.id } };
   };
-  const hasComposer =
-    !firstRun && !closed && !othersChat && (interactive || saved || reconnecting !== null);
   // What stands in the composer's place where it is away for good.
   const inPlace = task &&
     bot &&
