@@ -55,6 +55,18 @@ it("#4005: the Windows installer starts the verified file with the update argume
   expect(script.indexOf("ComputeHash")).toBeLessThan(script.indexOf("Process.Start"));
 });
 
+it("#308: an unsigned build starts a signed update as any other, checking its bytes and no publisher signature", async () => {
+  const run = runner("started");
+  const installer = windowsInstaller(run);
+  expect(await installer.inspect(file)).toBeNull();
+  expect(await installer.launch(file, new AbortController().signal, () => {})).toBeNull();
+  const [script] = run.mock.calls[0]!;
+  // The size and SHA-512 the signed feed named decide, so a signature the installer carries is
+  // neither needed nor refused.
+  expect(script).toContain("SHA512.Create()");
+  expect(script).not.toMatch(/Authenticode|WinVerifyTrust|wintrust|X509|signtool/i);
+});
+
 it.each([
   ["changed", "artifact-changed"],
   ["failed", "installer-failed"],
