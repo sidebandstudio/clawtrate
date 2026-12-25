@@ -3,6 +3,7 @@
 // (`writes.ts`). A Member also changes only their own chats and their own messages, removes only
 // their own files from what is still to be sent, and may stop any run. The engine refuses the rest,
 // and marks a chat and a message, so an app hides it without knowing a role.
+import { ANOTHER_COMPUTER } from "../bots/ask-words.ts";
 import { takenBack } from "../bots/team-stop.ts";
 import { waitsFor } from "../tools/put.ts";
 import type { StateView, StoredEvent } from "../types.ts";
@@ -310,6 +311,15 @@ export function lineFor(
   const works = owner ? "here" : devices.hasOwners() ? "marked" : undefined;
   return { line: { ...rest, device: name, ...(works && { works }) } };
 }
+
+/** Whether a message's line names a computer, which goes by who it is sent to (`movedLineFor`). */
+export const namesComputer = (line: unknown): boolean => isLine(line, "bot-moved");
+
+/** A message as told where a moved bot's line names its computer only if they see the computers. */
+export const movedLineFor = <T extends { line?: unknown }>(said: T, seesComputers: boolean): T =>
+  !seesComputers && isLine(said.line, "bot-moved") && said.line.from !== undefined
+    ? { ...said, line: { ...said.line, from: ANOTHER_COMPUTER } }
+    : said;
 
 /** The messages a search found as the viewer is told them: who sent each person's. */
 export function hitsFor<T extends { messageId: string }>(

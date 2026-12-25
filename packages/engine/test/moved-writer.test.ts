@@ -240,6 +240,41 @@ it("#2531: a moved chat still says who wrote each message once it moves on to an
   expect(from(messages)).toEqual({ ...named(Object.fromEntries(onStudio)), mine: undefined });
 });
 
+it.each([["the owner first"], ["the Member first"]])(
+  "#2531: with a moved chat open on several devices as its messages land, each is told what they may change, %s",
+  async (order) => {
+    const here = home();
+    addPerson(here.db, "Sam", "member", Date.now());
+    const token = addDevice(here.record, here.db, "Sam", ["read", "operate", "manage"]);
+    const { port } = await serve(here.record);
+    let peers: { member: boolean; peer: Peer }[] | undefined;
+    await moveTo(here, await all(), undefined, async (body) => {
+      if (body.entries === undefined || peers !== undefined) return;
+      // The chat is there, and none of its messages is.
+      const taskId = here.record.shell().tasks.find(({ title }) => title === "All")!.id;
+      peers = [];
+      // One by one: the engine sends in the order they connected.
+      for (const member of order === "the owner first" ? [false, true] : [true, false]) {
+        const peer = member ? await connect(port) : await owner(port);
+        if (member) peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+        peer.send({ t: "follow", stream: "task", taskId });
+        while ((await peer.next()).t !== "task.snapshot");
+        peers.push({ member, peer });
+      }
+    });
+    for (const { member, peer } of peers!) {
+      let page: Frame | undefined;
+      while (page === undefined) {
+        const events = ((await peer.next()).events ?? []) as Frame[];
+        page = events.find(({ kind }) => kind === "import.messages");
+      }
+      const said = (page.payload as Frame).messages as Message[];
+      expect(said.length).toBeGreaterThan(5);
+      for (const { cantChange = false } of said) expect(cantChange).toBe(member);
+    }
+  },
+);
+
 it("#2531: a page of a moved chat as it lands says who wrote each message, as the chat does once it is opened", async () => {
   const here = home();
   const pages: Payload[] = [];
