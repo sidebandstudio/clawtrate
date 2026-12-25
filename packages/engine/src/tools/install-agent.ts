@@ -15,6 +15,11 @@ import { ask, heldToRun, runAsks } from "./change-setting.ts";
 import { agentRow, called, opensSignIn, SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
 import { defineTool, refuse, type ToolContext, type ToolPrograms } from "./tool.ts";
 
+/** The agents a bot can install; the rest are the person's to set up. */
+const INSTALLED_BY_BOTS = ["claude", "codex"] as const;
+export const botInstalls = (agent: BotAgent): boolean =>
+  INSTALLED_BY_BOTS.some((each) => each === agent);
+
 export const INSTALL_TOOL_WORDS = {
   already: (program: string) => `${program} is on the bot's computer already.`,
   /** Told to a call whose run was stopped or ended before the installer began. */
@@ -47,7 +52,7 @@ export const installAgent = defineTool({
     "in, and whether to open its sign-in page with sign_in_agent in the same turn, or why it wasn't " +
     "installed.",
   input: {
-    agent: z.enum(["claude", "codex"]).describe("The agent to install: claude or codex."),
+    agent: z.enum(INSTALLED_BY_BOTS).describe("The agent to install: claude or codex."),
   },
   ownCard: true,
   title: ({ agent }) => AGENT_NAMES[agent],

@@ -318,7 +318,25 @@ export interface AgentAdapter {
    * The sign-in for a person at another computer by the device way, in the program a session
    * would start: a short code and a page's address to hand over, and nothing comes back.
    */
-  deviceSignIn?(input: LookInput): Promise<DeviceSignInStart>;
+  deviceSignIn?(input: DeviceSignInInput): Promise<DeviceSignInStart>;
+  /**
+   * The kinds of account its `deviceSignIn` has to be told one of, as it can't be seen that its
+   * page lets the person choose; none for any other.
+   */
+  readonly signInAccounts?: readonly SignInAccount[];
+  /**
+   * Whether the program has nowhere of this computer's to keep a sign-in, so that none can end
+   * well here without a question it asks in a terminal. Not given: nothing is known of it.
+   */
+  lacksKeyStore?(input: LookInput): Promise<boolean>;
+}
+
+/** A kind of account a program can be told to sign in with. */
+export type SignInAccount = "google" | "github" | "builder-id";
+
+export interface DeviceSignInInput extends LookInput {
+  /** One of the adapter's `signInAccounts`, for one that has them. */
+  readonly account?: SignInAccount;
 }
 
 export interface SignInInput extends LookInput {
@@ -833,7 +851,10 @@ export interface UsageEvent {
 
 /**
  * What the agent's program said of itself and not of a turn, in its own words: a warning, that a
- * tool server of the session did not start, or, for a session given the engine's `toolServer`,
+ * tool server of the session did not start, that the tool servers the bot's folder brings stay off
+ * because the bot asks first (`folder_tools_off`), that it asks about each thing for its folder's
+ * own settings (`folder_asks_each`) or works without them (`folder_settings_off`: `helpers`, and
+ * without helpers or commands in it; `mark` is another once something else is missing), or, for a session given the engine's `toolServer`,
  * that the server it has under that server's name is up (`engine_tools_ready`). Whether that
  * server is the engine's is the engine's to know: it heard from the session, or it did not. One
  * said before anyone listened is given to the first listener, at most `UNHEARD_NOTICES` of them.
@@ -843,6 +864,9 @@ export interface NoticeEvent {
   readonly notice:
     | { readonly kind: "warning"; readonly text: string }
     | { readonly kind: "tool_server_failed"; readonly name: string }
+    | { readonly kind: "folder_tools_off" }
+    | { readonly kind: "folder_asks_each" }
+    | { readonly kind: "folder_settings_off"; readonly helpers: boolean; readonly mark: string }
     | { readonly kind: "engine_tools_ready" };
 }
 

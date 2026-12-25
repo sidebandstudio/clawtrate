@@ -22,6 +22,7 @@ import {
   type FailureKind,
   type HelpAnswer,
 } from "../wire/frames.ts";
+import { botInstalls } from "./install-agent.ts";
 import { botNamed } from "./message-bot.ts";
 import { agentRow, opensSignIn, SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
 import { defineTool, NO_TURN, refuse, type ToolContext, type ToolPrograms } from "./tool.ts";
@@ -125,7 +126,7 @@ function program(
     "not-found": () =>
       found.wrong.push(
         `${name} isn't installed ${on}. ` +
-          (agentRow(programs, agent)?.canInstall === true
+          (botInstalls(agent) && agentRow(programs, agent)?.canInstall === true
             ? `install_agent, agent ${agent}, installs it.`
             : "Only the person can install it."),
       ),

@@ -168,11 +168,11 @@ async function engine(agents: Record<string, AgentAdapter>, botAgent = "codex") 
   peer.send({ t: "unfollow", stream: "shell" });
   const taskId = made(await command(peer, "task.create", { botId, title: "Stats page" }));
 
-  /** The task as the engine holds it now. */
-  const shown = async (): Promise<Frame> => {
-    peer.send({ t: "follow", stream: "task", taskId });
-    const frame = await until(peer, (each) => each.t === "task.snapshot" && each.taskId === taskId);
-    peer.send({ t: "unfollow", stream: "task", taskId });
+  /** The task, or another of the bot's, as the engine holds it now. */
+  const shown = async (id = taskId): Promise<Frame> => {
+    peer.send({ t: "follow", stream: "task", taskId: id });
+    const frame = await until(peer, (each) => each.t === "task.snapshot" && each.taskId === id);
+    peer.send({ t: "unfollow", stream: "task", taskId: id });
     return frame;
   };
   /** Sends `text` and waits for its turn to end. */
@@ -206,8 +206,8 @@ async function engine(agents: Record<string, AgentAdapter>, botAgent = "codex") 
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
   };
-  const lines = async () =>
-    ((await shown()).messages as Frame[])
+  const lines = async (id = taskId) =>
+    ((await shown(id)).messages as Frame[])
       .filter((message) => message.role === "system")
       .map((message) => message.text);
   const restart = async () => {
@@ -338,6 +338,34 @@ describe("a task's new agent conversation", () => {
     // read_task with no id reads the bot's own task in the new conversation.
     const items = (after.items as Frame[]).filter((item) => item.title === "clawtrate: read_task");
     expect(items.map((item) => item.status)).toEqual(["completed", "completed"]);
+  });
+
+  it("#5080: goes on in each chat of a bot that starts to ask first, once and with that chat's next message", async () => {
+    const codex = agent("codex", [[say("Noted.")], [say("On Friday.")], [say("At noon.")]], {
+      capabilities: RESUMES,
+    });
+    const e = await engine({ codex: codex.adapter });
+    await command(e.peer, "bot.update", { botId: e.botId, permissions: "full" });
+    const other = made(await command(e.peer, "task.create", { botId: e.botId, title: "Trip" }));
+    await e.send("The launch is on Friday");
+    await e.sendIn(other, "The trip is in May");
+
+    await command(e.peer, "bot.update", { botId: e.botId, permissions: "ask" });
+    await e.send("When is the launch?");
+    expect(codex.opened[2]).not.toHaveProperty("resumeSessionId");
+    expect(handedIn(codex.prompts[2])).toContain("The launch is on Friday");
+    e.clock.advance(SESSION_IDLE_MS);
+    await e.send("And at what time?");
+    // The same conversation from here on.
+    expect(codex.opened[3]?.resumeSessionId).toBe("codex-3");
+    expect(handedIn(codex.prompts[3])).toBeUndefined();
+    expect(await e.lines()).toEqual([carriedOnLine("codex")]);
+
+    // The other chat says nothing until it goes on too.
+    expect(await e.lines(other)).toEqual([]);
+    await e.sendIn(other, "Where to?");
+    expect(handedIn(codex.prompts[4])).toContain("The trip is in May");
+    expect(await e.lines(other)).toEqual([carriedOnLine("codex")]);
   });
 
   it("F-778 hands a quote-only message to a replacement session", async () => {

@@ -143,12 +143,17 @@ export function codexRuleArgs(
 export type ToolsOff = ReadonlyMap<string, readonly string[]>;
 
 /**
- * For a bot with rules (`ownSettingsOnly`), the settings that keep Codex to the person's own, hooks
- * included: the bot's folder is untrusted for this start alone, and no folder above it is searched.
+ * For a bot with rules or that asks before changes (`ownSettingsOnly`), the settings that keep
+ * Codex to the person's own, hooks included: the bot's folder is untrusted for this start alone,
+ * and no folder above it is searched.
  * Codex looks a folder up by its real path first, then as it is written.
  */
-function codexFolderArgs({ rules, cwd }: Pick<OpenSessionInput, "rules" | "cwd">): string[] {
-  if (!ownSettingsOnly("codex", rules)) return [];
+function codexFolderArgs({
+  rules,
+  cwd,
+  permissionMode,
+}: Pick<OpenSessionInput, "rules" | "cwd"> & Partial<OpenSessionInput>): string[] {
+  if (!ownSettingsOnly("codex", rules, permissionMode === "ask")) return [];
   const real = existsSync(cwd) ? realpathSync.native(cwd) : cwd;
   const folders = [...new Set([real, cwd])].map(
     (folder) => `${JSON.stringify(folder)}={trust_level="untrusted"}`,

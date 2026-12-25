@@ -1,6 +1,6 @@
 - status
 - region "Computer use":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Computer use" [level=3]
   - region "Finish setup":
     - heading "Finish setup" [level=4]

@@ -1,8 +1,9 @@
 // Each other device marked as the owner's own, and each that joined as this person, said once
 // (`host/device-marks.ts`), on stand-in clients.
 import type { DeviceJoined, DeviceMarked, EngineClient } from "@clawtrate/engine-client";
-import { expect, it } from "vitest";
-import { deviceJoins, deviceMarks } from "../src/host/device-marks.ts";
+import { createStore } from "@clawtrate/core";
+import { expect, it, vi } from "vitest";
+import { deviceJoins, deviceMarks, markedAlready } from "../src/host/device-marks.ts";
 
 function engine(gatewayId: string) {
   const listeners = new Set<(marked: DeviceMarked) => void>();
@@ -124,4 +125,80 @@ it("#3617: one that is gone from its engine is said no more, and the ones after 
   expect(joins.next()?.deviceId).toBe("tablet");
   studio.here();
   expect(joins.next()).toBeNull();
+});
+
+/** A computer's engine, connected or not yet, and what it answers for its devices. */
+function added(devices: () => unknown[]) {
+  const at = (hello: number, status = "connected") => ({
+    connection: { status, gatewayId: "engine-1", target: 0, hello },
+  });
+  const store = createStore(at(0, "connecting"));
+  const read = vi.fn(async () => devices());
+  const client = {
+    store,
+    get state() {
+      return store.get();
+    },
+    read,
+  } as unknown as EngineClient;
+  return { client, read, connect: (hello: number) => store.set(at(hello)) };
+}
+const soon = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+it("#4146: the devices marked on a computer just added are counted once it is connected, and said once", async () => {
+  let changes = 0;
+  const already = markedAlready(() => changes++);
+  const studio = added(() => [
+    { id: "this-mac" },
+    { id: "laptop", mayUnmark: true },
+    { id: "iphone", mayUnmark: true },
+  ]);
+  already.look("home-1", studio.client);
+  await soon();
+  expect(studio.read).not.toHaveBeenCalled();
+  studio.connect(1);
+  await soon();
+  const told = already.on("home-1")!;
+  expect(told).toMatchObject({ count: 2 });
+  expect(already.on("home-2")).toBeNull();
+  already.said("another");
+  expect(already.on("home-1")).toBe(told);
+  already.said(told.id);
+  expect(already.on("home-1")).toBeNull();
+  expect(changes).toBe(2);
+  // Connected again later: it isn't looked at again.
+  studio.connect(2);
+  await soon();
+  expect(studio.read).toHaveBeenCalledOnce();
+});
+
+it("#4146: with none marked, or an older engine, a computer just added says nothing, and a read that broke off is made again", async () => {
+  const already = markedAlready(() => {});
+  const none = added(() => [{ id: "this-mac" }, { id: "laptop" }]);
+  already.look("home-1", none.client);
+  none.connect(1);
+  await soon();
+  expect(none.read).toHaveBeenCalledOnce();
+  expect(already.on("home-1")).toBeNull();
+
+  let broke = true;
+  const cut = added(() => {
+    if (broke) throw new Error("closed");
+    return [{ id: "laptop", mayUnmark: true }];
+  });
+  already.look("home-2", cut.client);
+  cut.connect(1);
+  await soon();
+  expect(already.on("home-2")).toBeNull();
+  broke = false;
+  cut.connect(2);
+  await soon();
+  expect(already.on("home-2")).toMatchObject({ count: 1 });
+
+  const late = added(() => [{ id: "laptop", mayUnmark: true }]);
+  already.look("home-3", late.client);
+  already.stop();
+  late.connect(1);
+  await soon();
+  expect(late.read).not.toHaveBeenCalled();
 });

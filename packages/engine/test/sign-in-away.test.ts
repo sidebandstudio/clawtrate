@@ -35,6 +35,7 @@ import {
   spawnAwayProgram,
   type AwayChild,
 } from "../src/agents/setup.ts";
+import type { WindowsPrograms } from "../src/agents/windows-sign-in.ts";
 import {
   AWAY_SIGN_IN_LIMIT_MS,
   ENGINE_PROTOCOL,
@@ -236,7 +237,7 @@ async function ask(peer: Peer, kind: string, payload: Frame = {}) {
 }
 
 /** An engine's server with its agents' work, the owner following its shell, and devices to pair. */
-async function awayEngine(options: { codex?: boolean } = {}) {
+async function awayEngine(options: { codex?: boolean; windows?: WindowsPrograms } = {}) {
   const folder = realpathSync(tempDir("away-path-"));
   const cwd = realpathSync(tempDir("away-home-"));
   const path = recordPath();
@@ -267,7 +268,9 @@ async function awayEngine(options: { codex?: boolean } = {}) {
         awayChildren.push(child);
         return child;
       },
-      platform: "darwin",
+      ...(options.windows === undefined
+        ? { platform: "darwin" as const }
+        : { platform: "win32" as const, windows: options.windows }),
       home: realpathSync(tempDir("away-person-")),
       canRun: () => true,
     },
@@ -427,6 +430,39 @@ describe("the away starter", () => {
     expect(started.write("again\n")).toBe(false);
     await settle();
     expect(written.join("")).toBe(`${PASTED}\n`);
+  });
+});
+
+describe("on a Windows engine", () => {
+  it("#2108: the owner's own app is offered Sign in, a paired device is not, and its sign-in by code is refused as before", async () => {
+    const program = "C:\\Users\\someone\\.local\\bin\\claude.exe";
+    const engine = await awayEngine({
+      codex: false,
+      windows: {
+        find: async (agent) => (agent === "claude" ? program : undefined),
+        realpath: (path) => path,
+      },
+    });
+    claudeScript(engine.folder, []);
+    await engine.work.lookAll();
+    /** The Claude Code row of the next shell `peer` is sent. */
+    const shellRow = async (peer: Peer) => {
+      for (;;) {
+        const frame = await peer.next();
+        if (frame.t !== "shell") continue;
+        return (frame.agents as ShellAgent[]).find((row) => row.agent === "claude");
+      }
+    };
+    const me = await owner(engine.server.port);
+    me.send({ t: "follow", stream: "shell" });
+    expect(await shellRow(me)).toMatchObject({ state: "not-signed-in", canSignIn: true });
+    const phone = await engine.device();
+    phone.peer.send({ t: "follow", stream: "shell" });
+    expect(await shellRow(phone.peer)).toMatchObject({ state: "not-signed-in", canSignIn: false });
+    expect(await ask(phone.peer, "agent.sign-in.away", { agent: "claude" })).toEqual({
+      value: { result: "failed", reason: "not-supported" },
+    });
+    expect(engine.awayChildren).toEqual([]);
   });
 });
 

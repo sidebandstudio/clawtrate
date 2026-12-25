@@ -23,6 +23,7 @@ import { CLAUDE_PLAN_WORDS } from "./claude-plan-words.ts";
 import { Connect, keptLabel } from "./Connect.tsx";
 import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { Confirm } from "./Dialog.tsx";
+import { BackTo } from "../settings/parts.tsx";
 import { Note, StateDot } from "./parts.tsx";
 import {
   accountGroups,
@@ -38,6 +39,7 @@ import {
 
 export type SectionView = {
   title: ReactNode;
+  /** The way back above the title: a `BackTo`. */
   back: ReactNode;
   body: ReactNode;
   foot: ReactNode;
@@ -45,8 +47,6 @@ export type SectionView = {
   actions?: ReactNode;
   /** A logo or icon in front of the title. */
   mark?: ReactNode;
-  /** On a page inside a section, that section's name: its way back stands above the title. */
-  backTo?: string | undefined;
 };
 
 /** The section's page: the list, an account, the connect component, or an existing sign-in. */
@@ -181,7 +181,9 @@ export function useAccountsSection({
     return {
       view: {
         title: CLAUDE_PLAN_WORDS.title,
-        back: back("Back to accounts", () => go({ page: "list" })),
+        back: (
+          <BackTo name="Accounts" label="Back to accounts" onClick={() => go({ page: "list" })} />
+        ),
         body: (
           <ClaudePlan
             // One gateway's page: another, or the same pointed at anew, starts it again.
@@ -443,7 +445,9 @@ export function useAccountsSection({
     return {
       view: {
         title: accountName(account, accounts),
-        back: back("Back to accounts", () => go({ page: "list" })),
+        back: (
+          <BackTo name="Accounts" label="Back to accounts" onClick={() => go({ page: "list" })} />
+        ),
         body,
         foot: null,
       },

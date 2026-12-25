@@ -3,11 +3,10 @@
 // VoiceOver, focus and hover; what a row does is the page's.
 
 import {
-  cloneElement,
   createContext,
-  isValidElement,
   useContext,
   useId,
+  type ComponentProps,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -16,6 +15,7 @@ import { createPortal } from "react-dom";
 import { LogoShapes } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import codexColor from "../assets/codex-color.svg";
+import { atStart } from "../format.ts";
 import { BackIcon, CheckIcon, ChevronIcon } from "../icons.tsx";
 import "../bots/bots.css";
 import "./parts.css";
@@ -34,41 +34,56 @@ export const PAGE_TITLE: RefObject<HTMLElement | null> = {
 };
 
 /**
- * The title row: the way back, the page's mark and title, what the frame puts beside it, and the
- * page's actions at its end. A page inside a section (`backTo`, that section's name) has its way
- * back above the title, named by the section, in place of the arrow beside it.
+ * The way back of the engine's pages, `TitleRow`'s `back`: "‹ Computers", above the title. `name` is
+ * the page it leads to; a computer's as `homeInside` names it. One too long for its line is cut.
+ */
+export function BackTo({
+  name,
+  label = `Back to ${name}`,
+  ...button
+}: {
+  name: string;
+  label?: string;
+  "data-b"?: string;
+} & Pick<ComponentProps<"button">, "onClick" | "disabled">) {
+  return (
+    <button
+      type="button"
+      className="icon-button b-back"
+      data-variant="quiet"
+      aria-label={label}
+      title={label}
+      {...button}
+    >
+      <BackIcon />
+      <span>{atStart(name)}</span>
+    </button>
+  );
+}
+
+/**
+ * The title row: the way back above it, the page's mark and title, what the frame puts beside it,
+ * and the page's actions at its end.
  */
 export function TitleRow({
   back,
-  backTo,
   mark,
   title,
   actions,
   actionRef,
   children,
 }: {
+  /** A `BackTo`. */
   back: ReactNode;
-  backTo?: string | undefined;
   mark?: ReactNode;
   title: ReactNode;
   actions?: ReactNode;
   actionRef: Ref<HTMLSpanElement>;
   children?: ReactNode;
 }) {
-  const above =
-    backTo !== undefined && isValidElement<{ children?: ReactNode }>(back) ? back : null;
   return (
-    <header className="b-section-head sp-title-row" data-backline={above ? "" : undefined}>
-      {above
-        ? cloneElement(above, {
-            children: (
-              <>
-                <BackIcon />
-                <span>{backTo}</span>
-              </>
-            ),
-          })
-        : back}
+    <header className="b-section-head sp-title-row">
+      {back}
       <h3 id="b-section-title" tabIndex={-1}>
         {mark && (
           <span className="sp-title-mark" aria-hidden="true">

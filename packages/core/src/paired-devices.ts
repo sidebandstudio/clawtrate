@@ -136,6 +136,12 @@ export type OwnMarkEnd =
  */
 export type MarkedNotice = { id: string; name: string; computer: string; app: boolean };
 
+/**
+ * On a computer added just now, how many other devices are marked as the owner's own there already,
+ * to say once: `computer` is that one, as the app names it.
+ */
+export type AlreadyNotice = { id: string; computer: string; count: number };
+
 /** Who made the code a device joined with; no name: the engine's owner, who gave none. */
 export type MadeBy = { name?: string; you?: true };
 

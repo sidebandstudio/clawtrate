@@ -27,7 +27,7 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "mac-mini":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "mac-mini" [level=3]
   - text: mac-mini has no key to show Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on mac-mini first. If that doesn't help, make a new key there, in Settings › Computers or with this command in Terminal. Then paste a new setup code here. No key
   - code: ~/.local/bin/clawtrate-engine pair --new-key

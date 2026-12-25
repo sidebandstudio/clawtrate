@@ -24,7 +24,7 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "Your Claude plan":
-  - button "Back to accounts"
+  - button "Back to accounts": Accounts
   - heading "Your Claude plan" [level=3]
   - paragraph: A bot can answer through Claude Code on the Mac that runs your gateway, on your own Claude plan. Clawtrate asks Claude Code whether it is signed in; it never sees or keeps the sign-in.
   - status:

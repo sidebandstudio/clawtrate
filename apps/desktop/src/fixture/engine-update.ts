@@ -36,13 +36,30 @@ const SCENES = {
   unfinished: { phase: "failed", reason: "not-running", asked: true, detail: "unfinished" },
   unexpected: { phase: "failed", reason: "failed", asked: true, detail: "unexpected" },
   "not-available": { phase: "failed", reason: "not-available", asked: true },
+  "not-supported": { phase: "failed", reason: "not-supported", asked: true },
   root: { phase: "failed", reason: "root" },
   "not-packaged": { phase: "failed", reason: "not-packaged" },
   // An engine without the calls (switched off, or from before them): the check is still out.
   older: undefined,
+  // The same on a computer added over SSH, with no bot at work and with one, and how its update
+  // there can end.
+  "older-ssh": undefined,
+  "older-ssh-working": undefined,
+  "ssh-updating": { phase: "updating", stopsBots: true },
+  "ssh-sign-in": { phase: "failed", reason: "not-connected", asked: true, ssh: "sign-in" },
+  "ssh-no-answer": { phase: "failed", reason: "not-connected", asked: true, ssh: "no-answer" },
+  "ssh-other": { phase: "failed", reason: "not-connected", asked: true, ssh: "other" },
+  "ssh-not-back": { phase: "failed", reason: "not-running", asked: true, ssh: "ran" },
+  "ssh-down": { phase: "failed", reason: "not-running", asked: true, ssh: "down" },
 } satisfies Record<string, EngineUpdateState | undefined>;
 
-/** Whether the fixture's engine has the update's calls: all but `older`'s. */
+/** Devbox as a computer added over SSH. */
+const DEVBOX = {
+  ...{ name: "Devbox", current: true, revoked: false, removal: null },
+  ...{ id: "devbox-1", target: "devbox" },
+};
+
+/** Whether the fixture's engine has the update's calls: all but the `older` ones'. */
 let calls = true;
 
 export type EngineUpdateScene = keyof typeof SCENES;
@@ -58,12 +75,12 @@ const working = (state: ClawtrateState) =>
 
 export function engineUpdateScene(scene: EngineUpdateScene, state: ClawtrateState): ClawtrateState {
   const engineUpdate: EngineUpdateState | undefined = SCENES[scene];
-  calls = scene !== "older";
+  calls = !scene.startsWith("older");
   return {
     ...state,
-    // Ready has no bot at work; the fixture's Otto rotates logs in every other scene.
+    // These have no bot at work; the fixture's Otto rotates logs in every other scene.
     tasksByBot:
-      scene === "ready"
+      scene === "ready" || scene === "older-ssh"
         ? Object.fromEntries(
             Object.entries(state.tasksByBot).map(([botId, tasks]) => [
               botId,
@@ -79,7 +96,14 @@ export function engineUpdateScene(scene: EngineUpdateScene, state: ClawtrateStat
       ...withEngineTier(state.connection, "manage"),
       computer: "Devbox",
       serverVersion: scene === "updated" ? NEW : OLD,
-      ...(scene === "restarting" && { status: "reconnecting" as const, retryAt: null }),
+      ...(scene.includes("ssh") && {
+        machine: { kept: DEVBOX, list: [DEVBOX], run: null },
+        otherComputer: { name: "Devbox", host: "devbox", current: true, here: "this Mac" },
+      }),
+      ...(["restarting", "ssh-not-back", "ssh-down"].includes(scene) && {
+        status: "reconnecting" as const,
+        retryAt: null,
+      }),
     },
     ...(engineUpdate && { engineUpdate }),
   };
@@ -97,6 +121,7 @@ export function engineUpdateCommand(
 ): Promise<void> | undefined {
   if (
     command.type !== "updateEngine" &&
+    command.type !== "machineUpdateEngine" &&
     command.type !== "dismissEngineUpdate" &&
     command.type !== "checkEngineUpdate"
   )
@@ -106,6 +131,10 @@ export function engineUpdateCommand(
   const unanswered = { phase: "failed", reason: "not-available" } as const;
   if (command.type === "checkEngineUpdate" && phase === undefined)
     set({ ...state, engineUpdate: calls ? AVAILABLE : unanswered });
+  if (command.type === "machineUpdateEngine") {
+    set({ ...state, engineUpdate: { phase: "updating", stopsBots: true } });
+    return Promise.resolve();
+  }
   if (command.type === "updateEngine" && !calls) {
     set({ ...state, engineUpdate: { ...unanswered, asked: true } });
     return Promise.resolve();

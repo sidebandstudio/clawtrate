@@ -28,7 +28,7 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "Add a computer":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "Add a computer" [level=3]
   - text: Run your bots on another computer
   - alert: This Mac lost the key your devices check. To add a device, make a new key in Terminal, then make a new code here. Phones and other computers that check the old key must then be connected again.

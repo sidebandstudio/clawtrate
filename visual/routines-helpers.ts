@@ -98,7 +98,7 @@ export async function onEngine(page: Page): Promise<void> {
           cause: error,
         });
       }
-      if (answer === null || typeof answer !== "object") return answer;
+      if (answer === null || typeof answer !== "object" || Array.isArray(answer)) return answer;
       const each = answer as Any;
       switch (command.type) {
         case "readRoutine":

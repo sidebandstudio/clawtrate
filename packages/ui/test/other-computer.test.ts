@@ -218,7 +218,9 @@ describe("Connect to another computer", () => {
     const open = sheet(null, true);
     expect(open).not.toContain("Where do I get one?");
     expect(open).toContain("Clawtrate is open on that computer");
-    expect(open).toContain("There: Settings, Computers, Connect a phone, then Copy code.");
+    expect(open).toContain(
+      "On the other computer: Settings › Computers › This Mac or This PC › Connect a phone or computer, then Copy code.",
+    );
     expect(open).toContain("It runs there with no window");
     expect(open).toContain(
       "In a terminal there, run <code>~/.local/bin/clawtrate-engine pair</code> and copy the link it prints.",
@@ -450,6 +452,44 @@ describe("Settings › Machines", () => {
     );
   });
 
+  it("#5442: says a computer that shows another key may not be it, once, with Try again and Other ways", () => {
+    const result = { state: "ssh-failed", hostKey: true, forget: "ssh-keygen -R studio" };
+    const wait = { since: 1, failed: 1, gaveUp: { why: "other-key" as const, result } };
+    const kept = { name: "studio", current: true, revoked: false, removal: null };
+    const drawn = (failed?: object) => {
+      const each = { ...kept, id: "home-studio", target: "studio", ...(failed && { failed }) };
+      const connection = studio({
+        ...{ status: "reconnecting" as const, wait },
+        machine: { kept, list: [each as never], run: null },
+      });
+      expect(stripFor({ ...initialState, connection }, "dropped", null, "unreached")).toMatchObject(
+        { text: "This may not be studio", more: null, action: "computer" },
+      );
+      return unescape(
+        renderToStaticMarkup(
+          createElement(BridgeProvider, {
+            bridge: bridgeOf({ ...initialState, connection }),
+            children: createElement(OtherComputerCover, {
+              state: { connection, discovery: initialState.discovery },
+            }),
+          }),
+        ),
+      );
+    };
+    // Found by a try of its own, or by Try again: the same card.
+    for (const card of [drawn(), drawn(result)]) {
+      expect(card.split("This may not be studio.")).toHaveLength(2);
+      expect(card.split("It shows a different key than the one this Mac knows")).toHaveLength(2);
+      expect(card).toContain("<details");
+      expect(card).toContain(">-R</span>");
+      expect(card).toContain(">Try again<");
+    }
+    // Try again found it off: said under the card's own title.
+    const off = drawn({ state: "unreachable" });
+    expect(off).toContain("This may not be studio.");
+    expect(off).toContain("Can't reach studio.");
+  });
+
   it("covers the window while its bots load, and with no way back to an empty Mac", () => {
     const cover = (connection: ConnectionState) =>
       unescape(
@@ -617,8 +657,9 @@ describe("Settings › Machines", () => {
     it("is unreached once the host gave up, by why, and at once; Try now's new wait opens again", () => {
       for (const gaveUp of [
         { why: "unreachable" },
-        { why: "host-unknown", runOnce: "ssh studio" },
+        { why: "host-unknown" },
         { why: "key-not-kept" },
+        { why: "other-key", result: { state: "ssh-failed" } },
         { why: "sign-in-failed" },
         { why: "key", found: "other" },
         { why: "key", found: "none" },
@@ -655,10 +696,12 @@ describe("Settings › Machines", () => {
         title: "Can't reach studio.",
         line: ["Check that the computer is online."],
       });
-      expect(words({ why: "host-unknown", runOnce: "ssh studio" })).toEqual({
-        title: "studio isn't one of your known SSH hosts yet.",
-        line: ["Run this once in Terminal and accept it, then press Try again."],
-        code: "ssh studio",
+      // Connect again asks about its key.
+      expect(words({ why: "host-unknown" })).toEqual({
+        title: "studio is waiting for your OK.",
+        line: ["Press Connect to check that it's still the same computer."],
+        key: true,
+        button: "Connect",
       });
       expect(words({ why: "key-not-kept" })?.title).toBe("Can't check studio's key");
       expect(lineText(words({ why: "sign-in-failed" })!.line)).toBe(
@@ -737,9 +780,7 @@ describe("Settings › Machines", () => {
       expect(lineText(words({ why: "sign-in-failed" }).line)).toBe(
         "Check that ssh homelab works in Terminal, then press Try again.",
       );
-      expect(words({ why: "host-unknown", runOnce: "ssh homelab" }).title).toBe(
-        "homelab isn't one of your known SSH hosts yet.",
-      );
+      expect(words({ why: "host-unknown" }).title).toBe("Den is waiting for your OK.");
       const kept = words({ why: "key-not-kept" });
       expect(kept.title).toBe("Can't check Den's key");
       expect(lineText(kept.line)).toContain("homelab");

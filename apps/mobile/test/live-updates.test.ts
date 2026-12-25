@@ -918,8 +918,12 @@ describe("#652: on iPhone, only the connection says offline", () => {
       "Settings",
       "Connecting to Garden Mac",
     ]);
-    // Waiting for the next try is out of reach, as the connection screen says it.
+    // Waiting for the next try is still trying, as the strip's Reconnecting says (#1435).
     expect(heard(on({ computer: "Garden Mac", status: "reconnecting", retryAt: 1 }))).toEqual([
+      "Settings",
+      "Connecting to Garden Mac",
+    ]);
+    expect(heard(on({ computer: "Garden Mac", status: "error", retryAt: null }))).toEqual([
       "Settings",
       "Can't reach Garden Mac",
     ]);
@@ -930,6 +934,31 @@ describe("#652: on iPhone, only the connection says offline", () => {
       `Settings. Gateway ${GATEWAY_APPEARANCE.connected.label.toLowerCase()}.`,
       undefined,
     ]);
+  });
+
+  it("#1435: while the engine restarts for its update, the Settings button's dot is grey and VoiceOver hears the strip's restart words", () => {
+    const [, load] = loads[0]!;
+    for (const status of ["reconnecting", "connecting", "error"] as const) {
+      const restarting: ClawtrateState = {
+        ...load,
+        connection: {
+          ...load.connection,
+          engine: true,
+          computer: "Garden Mac",
+          status,
+          retryAt: status === "reconnecting" ? 1 : null,
+        },
+        engineUpdate: { phase: "restarting" },
+      };
+      const button = draw(() => SettingsButton({ state: restarting, onPress: () => {} }));
+      expect(stripFor(restarting, "none", null)?.text, status).toBe(
+        "Garden Mac is restarting Clawtrate…",
+      );
+      expect(byId(button, "settings-button")?.props.accessibilityValue, status).toEqual({
+        text: "Garden Mac is restarting Clawtrate…",
+      });
+      expect(byId(button, "connection-dot-off"), status).toBeDefined();
+    }
   });
 
   it("on the Settings button, on Home's rows and in a running task's line", () => {
