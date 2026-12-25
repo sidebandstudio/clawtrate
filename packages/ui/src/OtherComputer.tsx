@@ -1144,6 +1144,8 @@ export function OtherComputerSheetProvider({
     [bridge, here],
   );
   const taker = useRef<((link: string) => void) | null>(null);
+  // Counts the links and the presses that open the sheet: the latest one counts.
+  const opened = useRef(0);
   useEffect(
     () =>
       bridge.onChatLink?.((delivery) => {
@@ -1151,8 +1153,13 @@ export function OtherComputerSheetProvider({
         // Its sheet takes the window, so a chat link still waiting is offered instead of opening.
         choseElsewhere();
         // One a command printed has its engine's key: it is for the wait that shows the command.
-        if (taker.current && delivery.link.includes("&key=")) taker.current(delivery.link);
-        else setOpen({ link: delivery.link, at: delivery.id });
+        const { link } = delivery;
+        const at = ++opened.current;
+        if (taker.current && link.includes("&key=")) {
+          // A sheet about to open for a link from a moment before opens with this one.
+          setOpen((now) => (now?.link ? { ...now, link } : now));
+          taker.current(link);
+        } else setOpen({ link, at });
       }),
     [bridge],
   );
@@ -1177,7 +1184,9 @@ export function OtherComputerSheetProvider({
     };
   }, [waitingId, done]);
   const enter = useCallback<ContextType<typeof LinkEnterer>>(
-    (type, link, again, onConnected) =>
+    (type, link, again, onConnected) => {
+      // Without a link it counts once it opens the sheet: pressed twice, the first one still does.
+      const since = link ? ++opened.current : opened.current;
       void bridge
         .invoke(
           type === "otherComputerCancel"
@@ -1185,16 +1194,20 @@ export function OtherComputerSheetProvider({
             : { type: "backgroundEngineCancel" },
         )
         .then(
-          (ended) =>
-            (ended || link) && setOpen({ link: link ?? "", at: Date.now(), onConnected, again }),
+          (ended) => {
+            // Not over the sheet of a link that was opened since.
+            if ((ended || link) && since === opened.current)
+              setOpen({ link: link ?? "", at: ++opened.current, onConnected, again });
+          },
           () => {},
-        ),
+        );
+    },
     [bridge],
   );
   return (
     <SheetOpener.Provider
       value={(link = "", onConnected, again) =>
-        setOpen({ link, at: Date.now(), onConnected, again })
+        setOpen({ link, at: ++opened.current, onConnected, again })
       }
     >
       <CodeAddUnderWay.Provider value={adding}>
