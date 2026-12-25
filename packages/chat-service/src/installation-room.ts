@@ -13,7 +13,15 @@ import type {
   ChatServicePlace,
 } from "@clawtrate/core";
 import { begins, DAY, ENDED, KEEP_MS, MINUTE, minuteLimit, settles, sweep } from "./room.ts";
-import type { Delivered, FileSource, InstallationPort, Parts, RoomHost, Run } from "./room.ts";
+import type {
+  Delivered,
+  FileSource,
+  HeldRun,
+  InstallationPort,
+  Parts,
+  RoomHost,
+  Run,
+} from "./room.ts";
 import type { CallAnswer } from "./slack.ts";
 import { LINES } from "./words.ts";
 
@@ -113,6 +121,7 @@ export abstract class InstallationRoom implements InstallationPort {
    */
   protected unlinked(_link: Link, _signs: Sign[], _replaced = false): void {}
   protected abstract showAway(link: Link, sign: Sign): Promise<void>;
+  protected abstract showHeld(link: Link, sign: Sign, now: Delivered): Promise<void>;
   /** False when there is no sign-in to link with. */
   protected ready(): boolean {
     return true;
@@ -135,6 +144,7 @@ export abstract class InstallationRoom implements InstallationPort {
     return null;
   }
   async discordHeard(..._: Parameters<InstallationPort["discordHeard"]>): Promise<void> {}
+  async discordDeleted(..._: Parameters<InstallationPort["discordDeleted"]>): Promise<void> {}
   async heardFile(
     ..._: Parameters<InstallationPort["heardFile"]>
   ): ReturnType<InstallationPort["heardFile"]> {
@@ -303,6 +313,15 @@ export abstract class InstallationRoom implements InstallationPort {
           kind: "removed",
           why,
         })
+        .then((held) => {
+          // What waited for its computer has an end there too, though another bot is there now.
+          if (why !== "moved" || held.length === 0) return;
+          this.unlinked(
+            link,
+            held.flatMap((run) => this.#signOf(run) ?? []),
+            true,
+          );
+        })
         .catch(() => {}),
     );
   }
@@ -423,9 +442,17 @@ export abstract class InstallationRoom implements InstallationPort {
       if (link && sign) await this.showAway(link, sign);
     });
   }
+  async held(engineId: string, run: HeldRun, now: Delivered): Promise<void> {
+    await this.turn(`${run.linkId} ${run.threadId}`, async () => {
+      const link = this.find(engineId, run.linkId);
+      const sign = this.#signOf(run);
+      if (link && sign) await this.showHeld(link, sign, now);
+    });
+  }
   /** Null once its own address is over or forgotten: then it is nowhere. */
-  #signOf({ alone, eventId, linkId, threadId }: Run): Sign | null {
+  #signOf({ alone, eventId, linkId, reply, threadId }: HeldRun): Sign | null {
     if (!alone) return { threadId };
+    if (reply !== undefined) return { threadId, reply };
     const address = this.#addresses.get(`${linkId} ${eventId}`);
     const open = address !== undefined && address.until > this.parts.now();
     return open ? { threadId, reply: address.token } : null;
@@ -499,6 +526,22 @@ export const outcome = (answer: CallAnswer): ChatSendOutcome =>
     : answer.ok === false
       ? { outcome: "failed", why: answer.why }
       : { outcome: "uncertain" };
+
+/** What a person reads of something that doesn't run, or that waits for them. */
+export const SAID = {
+  waiting: LINES.waiting,
+  refused: LINES.refused,
+  full: LINES.busy,
+  gone: LINES.gone,
+  "not-linked": LINES.gone,
+  away: LINES.unreachable,
+  silent: LINES.unreachable,
+  duplicate: LINES.settled,
+  spent: LINES.today,
+} as const;
+/** What leaves no word where it stood: it is over, or its answer is there. */
+export const isOver = (result: Delivered): result is "duplicate" | "ended" | "taken-back" =>
+  result === "duplicate" || result === "ended" || result === "taken-back";
 
 /** What stands on a button of ours, or null for anything else. */
 export const pressOf = (value: unknown): ChatPress | null =>

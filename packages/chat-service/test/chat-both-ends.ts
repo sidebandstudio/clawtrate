@@ -17,9 +17,12 @@ const PERSON = "<@800000000000000001>";
 const SIGNED_OUT =
   "Maple couldn't answer because it's signed out. Sign in again in Clawtrate, then ask again.";
 const UNLINKED = "No bot is linked here anymore. Link one in Clawtrate › Settings › Connections.";
-const AWAY = "Maple's computer can't be reached right now. The answer comes when it's back.";
-const AWAY_ALONE =
-  "Maple's computer can't be reached right now. The answer comes when it's back, here or in Clawtrate.";
+const HELD =
+  "Maple's computer can't be reached right now. If it's back within two minutes, the answer comes here.";
+const WONT =
+  "Maple's computer can't be reached right now, so this won't run. Try again when it's awake.";
+const AWAY =
+  "Maple's computer can't be reached right now. If it's back within a day, the answer comes here or in Clawtrate.";
 const CHANGED = "This stopped because the bot's settings here changed in Clawtrate. Ask again.";
 const RESTARTED = "Maple couldn't finish this because Clawtrate restarted. Ask again.";
 /** A way to talk to the app, with how the same thing looks there. */
@@ -40,6 +43,12 @@ export interface Way {
   failed: Record<"own" | "channel", string[]>;
   /** After another bot was chosen for the place in Clawtrate while the first one worked. */
   changed: Record<"own" | "channel", string[]>;
+  /** While a question waits for its computer, after ten seconds. */
+  held: Record<"own" | "channel", string[]>;
+  /** Of those, what still stands there after it. */
+  heldStays: Record<"own" | "channel", string[]>;
+  /** What a question comes to whose computer wasn't back in time. */
+  wont: Record<"own" | "channel", string>;
   /** Once its engine has been gone for two minutes. */
   away: Record<"own" | "channel", string[]>;
   /** Of those, what still stands there once an answer or its card came. */
@@ -70,6 +79,9 @@ export const [SLACK, COMMAND, WRITTEN]: readonly [Way, Way, Way] = [
     restarted: { own: [RESTARTED], channel: [`(only you) ${RESTARTED}`] },
     failed: { own: [SIGNED_OUT], channel: [`(only you) ${SIGNED_OUT}`] },
     changed: { own: [CHANGED], channel: [`(only you) ${CHANGED}`] },
+    held: { own: [HELD], channel: [`(only you) ${HELD}`] },
+    heldStays: { own: [], channel: [`(only you) ${HELD}`] },
+    wont: { own: WONT, channel: `(only you) ${WONT}` },
     away: { own: [AWAY], channel: [`(only you) ${AWAY}`] },
     // Slack lets nobody take away what one person alone sees.
     stays: { own: [], channel: [`(only you) ${AWAY}`] },
@@ -89,10 +101,13 @@ export const [SLACK, COMMAND, WRITTEN]: readonly [Way, Way, Way] = [
     restarted: { own: [`(only you) ${RESTARTED}`], channel: [`(only you) ${RESTARTED}`] },
     failed: { own: [`(only you) ${SIGNED_OUT}`], channel: [`(only you) ${SIGNED_OUT}`] },
     changed: { own: [`(only you) ${CHANGED}`], channel: [`(only you) ${CHANGED}`] },
-    away: { own: [`(only you) ${AWAY_ALONE}`], channel: [`(only you) ${AWAY_ALONE}`] },
+    held: { own: [`(only you) ${HELD}`], channel: [`(only you) ${HELD}`] },
+    heldStays: { own: [], channel: [] },
+    wont: { own: `(only you) ${WONT}`, channel: `(only you) ${WONT}` },
+    away: { own: [`(only you) ${AWAY}`], channel: [`(only you) ${AWAY}`] },
     stays: { own: [], channel: [] },
     // Discord takes nothing more for a command by then.
-    late: [`(only you) ${AWAY_ALONE}`],
+    late: [`(only you) ${AWAY}`],
     gone: [`(only you) ${UNLINKED}`],
     stopped: [],
     posted: "(plan.txt)",
@@ -117,6 +132,9 @@ export const [SLACK, COMMAND, WRITTEN]: readonly [Way, Way, Way] = [
       channel: [`Clawtrate couldn't answer this. ${PERSON} can see why in Clawtrate.`],
     },
     changed: { own: [CHANGED], channel: ["No answer was posted."] },
+    held: { own: [`${HELD} [Stop]`], channel: ["Working on it [Stop]"] },
+    heldStays: { own: [], channel: [] },
+    wont: { own: WONT, channel: "Clawtrate couldn't answer this." },
     away: {
       own: [AWAY],
       channel: ["Clawtrate can't answer this right now. The answer comes later."],
@@ -173,7 +191,7 @@ export function talks(way: Way): void {
 
   describe(way.name, () => {
     const { at, own, working, card, ready, posted, dont, failed, restarted, unlinked } = way;
-    const { away, changed, gone, late, stays } = way;
+    const { away, changed, gone, held, heldStays, late, stays, wont } = way;
     const begins = async () => {
       const ends = await bothEnds();
       const person = at(ends);
@@ -336,12 +354,12 @@ export function talks(way: Way): void {
       const { home } = ends.engine;
       await ends.away();
       const thread = await person.types("Is the light on?");
-      const away =
-        "Maple's computer can't be reached right now, so this won't run. Try again when it's awake.";
-      await sees([own(away)]);
-      await ends.start(home);
+      await ends.waits(1);
+      await ends.alone(2 * MINUTE);
+      await sees([wont.own]);
+      await ends.start(home, 2 * MINUTE);
       await person.types("Is the light on now?", "own", { thread });
-      await sees([own(away), own(ANSWER)]);
+      await sees([wont.own, own(ANSWER)]);
       expect(await ends.chats()).toEqual([["person: Is the light on now?", `bot: ${ANSWER}`]]);
     });
 
@@ -529,15 +547,264 @@ export function talks(way: Way): void {
       },
     );
 
+    describe("a question whose computer can't be reached", () => {
+      /** Asks while its computer is gone. */
+      const asks = async (where: "own" | "channel", text = "Is the light on?") => {
+        const begun = await begins();
+        const { ends, looks, person, sees } = begun;
+        const linkId = await ends.link(person, where);
+        const before = person.sees(where);
+        ends.world.still();
+        await ends.offline();
+        const thread = await person.types(text, where);
+        await ends.waits(1);
+        await sees([...before, ...working[where]], where);
+        /** These alone stand there beside what was there before, also later. */
+        const only = async (...lines: string[]) => {
+          await sees([...before, ...lines], where);
+          await ends.quiet();
+          expect(ends.world.waiting()).toEqual([]);
+          expect(person.sees(where).toSorted()).toEqual([...before, ...lines].toSorted());
+        };
+        const answers = async (...stays: string[]) => {
+          if (where === "own") return only(...stays, own(ANSWER));
+          await looks([...before, ...stays, ...card(ANSWER)]);
+          await only(...stays, ...card(ANSWER));
+        };
+        const shows = (...lines: string[]) =>
+          expect(person.sees(where).toSorted()).toEqual([...before, ...lines].toSorted());
+        return { ...begun, answers, before, linkId, only, shows, thread };
+      };
+
+      it.each([
+        [1, "own"],
+        [9, "own"],
+        [9, "channel"],
+        [119, "own"],
+        [119, "channel"],
+      ] as const)(
+        "#5721: is answered there, once, when that is back after %i seconds (%s)",
+        async (seconds, where) => {
+          const { answers, ends, shows } = await asks(where);
+          await ends.passes(seconds * 1_000);
+          shows(...(seconds < 10 ? working : held)[where]);
+          await ends.online();
+          await answers(...(seconds < 10 ? [] : heldStays[where]));
+          await ends.passes(5 * MINUTE);
+          await ends.quiet();
+          expect(ends.given).toHaveLength(1);
+          expect(await ends.chats()).toEqual([["person: Is the light on?", `bot: ${ANSWER}`]]);
+        },
+      );
+
+      it.each(["own", "channel"] as const)(
+        "#5721: is said not to run in the place of the line before when that is back after 121 seconds, and never does (%s)",
+        async (where) => {
+          const { ends, only, person, shows, thread } = await asks(where);
+          await ends.passes(30_000);
+          shows(...held[where]);
+          await ends.passes(91_000);
+          const over = [...heldStays[where], wont[where]];
+          shows(...over);
+          await ends.online();
+          await only(...over);
+          expect(ends.given).toEqual([]);
+          if (where === "channel") return;
+          await person.types("And now?", where, { thread });
+          await only(...over, own(ANSWER));
+          expect(await ends.chats()).toEqual([["person: And now?", `bot: ${ANSWER}`]]);
+        },
+      );
+
+      it.each([
+        ["before its engine had it", "in"],
+        ["after its engine had it", "out"],
+      ] as const)("#5721: is answered once when the line was cut %s", async (_, stuck) => {
+        const { ends, person, sees } = await begins();
+        const release = ends.holds(ANSWER);
+        await ends.link(person, "own");
+        ends.sticks(stuck);
+        await person.types("Is the light on?");
+        if (stuck === "out") await soon(() => expect(ends.given).toHaveLength(1));
+        else await soon(() => expect(ends.stuck()).toContain("Is the light on?"));
+        await ends.blinks();
+        await ends.blinks();
+        await soon(() => expect(ends.given).toHaveLength(1));
+        release();
+        await sees([own(ANSWER)]);
+        await ends.quiet();
+        await ends.passes(5 * MINUTE);
+        await ends.quiet();
+        expect(person.sees()).toEqual([own(ANSWER)]);
+        expect(ends.given).toHaveLength(1);
+      });
+
+      it("#5721: is answered once when that goes again right after it was back", async () => {
+        const { ends, only } = await asks("own");
+        const release = ends.holds(ANSWER);
+        await ends.passes(20_000);
+        await ends.online();
+        await soon(() => expect(ends.given).toHaveLength(1));
+        await ends.offline();
+        await ends.passes(20_000);
+        await ends.online();
+        release();
+        await only(own(ANSWER));
+        expect(ends.given).toHaveLength(1);
+      });
+
+      it("#5721: comes before the next one there, and both before one asked once that is back", async () => {
+        const { ends, person, sees, thread } = await asks("own", "The first?");
+        ends.answer = (given) => /The \w+\?/.exec(given.slice(given.lastIndexOf("The ")))![0];
+        await person.types("The second?", "own", { thread });
+        await ends.waits(2);
+        await ends.online();
+        await person.types("The third?", "own", { thread });
+        const all = ["The first?", "The second?", "The third?"];
+        await sees(all.map(own));
+        await ends.quiet();
+        const [chat] = await ends.chats();
+        const asked = chat!.filter((line) => line.startsWith("person: "));
+        expect(asked).toEqual(all.map((text) => `person: ${text}`));
+        expect(person.sees()).toEqual(all.map(own));
+      });
+
+      it.each(way === COMMAND ? [] : ([1, 30] as const))(
+        "#5721: is never handed over once its person deleted it, and leaves nothing there (after %i seconds)",
+        async (seconds) => {
+          const { ends, only, person, sees } = await asks("own");
+          await ends.passes(seconds * 1_000);
+          await person.deletes!();
+          await sees([]);
+          await ends.waits(0);
+          await ends.online();
+          await only();
+          expect(ends.given).toEqual([]);
+        },
+      );
+
+      it.each(way === COMMAND ? [] : (["own", "channel"] as const))(
+        "#5721: is over once its person stopped it (%s)",
+        async (where) => {
+          const { ends, only, person, thread } = await asks(where);
+          await person.stops!(thread, where);
+          await ends.waits(0);
+          await ends.online();
+          await ends.quiet();
+          expect(ends.given).toEqual([]);
+          expect(person.sees(where)).not.toContain(working[where][0]);
+          await only(
+            ...person.sees(where).filter((line) => line.includes("won't run")),
+            ...way.stopped.slice(0, where === "own" ? 0 : 1),
+          );
+        },
+      );
+
+      it("#5721: is over once its person asked for a new chat there", async () => {
+        const { ends, only, person, thread } = await asks("own");
+        const [first] = ends.world.waiting();
+        await person.types("new chat", "own", { thread });
+        await soon(() => expect(ends.world.waiting()[0]?.eventId).not.toBe(first!.eventId));
+        await ends.waits(1);
+        await ends.online();
+        await only(own("New chat. What should Maple do?"));
+        expect(ends.given).toEqual([]);
+      });
+
+      it.each(["unlinks it", "chooses another bot", "turns real work on"])(
+        "#5721: never runs once its person %s in Clawtrate",
+        async (what) => {
+          const { ends, linkId, person } = await asks("own");
+          await ends.passes(1_000);
+          if (what === "unlinks it") await ends.engine.call("unlink", { linkId });
+          else if (what === "chooses another bot")
+            await ends.engine.call("bot", { linkId, was: "maple", botId: "cedar" });
+          else await ends.engine.call("use", { linkId, on: true });
+          await ends.online();
+          await ends.waits(0);
+          await ends.quiet();
+          expect(ends.given).toEqual([]);
+          const bot = what === "chooses another bot" ? "Cedar" : "Maple";
+          expect(person.sees()).toEqual(
+            what === "unlinks it"
+              ? gone
+              : [own(`${bot} can't answer right now. You can see why in Clawtrate.`)],
+          );
+        },
+      );
+
+      it.each(["its alarm", "its computer"])(
+        "#5721: is in no store, and is said not to run after the service started again, by %s",
+        async (first) => {
+          const { ends, only } = await asks("own", "canary-7f3a question");
+          const stored = () => {
+            expect(ends.world.waiting()).toHaveLength(1);
+            expect(Object.keys(ends.world.waiting()[0]!).toSorted()).toEqual(
+              [
+                "at",
+                "eventId",
+                "linkId",
+                "threadId",
+                ...(way === COMMAND ? ["alone"] : []),
+              ].toSorted(),
+            );
+            expect(ends.world.host.everything()).not.toContain("canary-7f3a");
+          };
+          stored();
+          await ends.world.restart();
+          stored();
+          // The address of a command is in no store either, so nothing can be said there.
+          const over = way === COMMAND ? working.own : [wont.own];
+          if (first === "its alarm") await ends.passes(10_000);
+          await ends.online();
+          await soon(() => expect(ends.engine.links()?.reachable).toBe(true));
+          // At Discord the listener wasn't back yet, and has it a minute later.
+          await ends.listens();
+          await ends.passes(MINUTE + 1_000);
+          await only(...over);
+          expect(ends.given).toEqual([]);
+          expect(ends.world.lines.join()).not.toContain("canary-7f3a");
+        },
+      );
+
+      it("#5721: is answered by an engine that started again meanwhile, once", async () => {
+        const { ends, person, sees } = await begins();
+        await ends.link(person, "own");
+        const { home } = ends.engine;
+        await ends.away();
+        await person.types("Is the light on?");
+        await ends.waits(1);
+        await sees(working.own);
+        await ends.start(home);
+        await sees([own(ANSWER)]);
+        await soon(async () => expect(await ends.engine.waiting()).toEqual([]));
+        await ends.quiet();
+        await ends.start(await ends.cutOff());
+        await ends.quiet();
+        expect(person.sees()).toEqual([own(ANSWER)]);
+        expect(ends.given).toHaveLength(1);
+      });
+
+      it("#5721: doesn't run again in an engine that had it, stopped and is back", async () => {
+        const { ends, person, sees } = await begins();
+        ends.answer = () => LONG_RUN;
+        await ends.link(person, "own");
+        ends.sticks("out");
+        await person.types("Is the light on?");
+        await begun(ends);
+        const home = await ends.cutOff();
+        ends.unsticks();
+        await ends.waits(1);
+        await ends.start(home);
+        await sees(restarted.own);
+        await ends.quiet();
+        await ends.passes(5 * MINUTE);
+        expect(person.sees()).toEqual(restarted.own);
+        expect(ends.given).toHaveLength(1);
+      });
+    });
+
     describe("a question whose person read that it won't run", () => {
-      const WONT =
-        "Maple's computer can't be reached right now, so this won't run. Try again when it's awake.";
-      const wont = (where: "own" | "channel"): string =>
-        where === "own"
-          ? own(WONT)
-          : way.name === "a message at Discord"
-            ? "Clawtrate couldn't answer this."
-            : `(only you) ${WONT}`;
       /** Asks `text`, and nothing the engine says of it gets through until `arrives`. */
       const asks = async (
         where: "own" | "channel",
@@ -560,10 +827,14 @@ export function talks(way: Way): void {
         const before = person.sees(where);
         const arrives = ends.sticks("out");
         const thread = await person.types(text, where);
-        if (text !== "new chat" && ahead === 0)
+        if (text !== "new chat" && ahead < 10 * MINUTE)
           await soon(() => expect(ends.given).toHaveLength(1));
-        const lines = [...before, wont(where)];
+        const lines = [...before, wont[where]];
+        /** It waited for its computer for two minutes. */
         const reads = async () => {
+          await ends.waits(1);
+          // With its clock ahead already, the engine keeps its connection.
+          await (ahead > 0 ? ends.alone : ends.passes)(2 * MINUTE + CHAT_GOT_MS);
           await sees(lines, where);
           await ends.world.host.settled();
         };
@@ -640,15 +911,6 @@ export function talks(way: Way): void {
         },
       );
 
-      it("#5338: has its run stopped at once when the computer was back before that line", async () => {
-        const { ends, only, reads, release } = await asks("own", LONG_RUN);
-        await ends.blinks();
-        release();
-        await reads();
-        await stopped(ends);
-        await only();
-      });
-
       it("#5338: reads the answer and no such line when that comes first, with the word of it lost", async () => {
         const { ends, person, release, sees } = await asks("own", ANSWER);
         await ends.blinks();
@@ -661,7 +923,7 @@ export function talks(way: Way): void {
       it.each(["own", "channel"] as const)(
         "#5338: sees the sign of the next question there until its answer, though the first one ends meanwhile (%s)",
         async (where) => {
-          const first = await asks(where, LONG_RUN);
+          const first = await asks(where, LONG_RUN, { ahead: 2 * MINUTE });
           const { arrives, ends, lines, person, sees, thread } = first;
           first.release();
           await first.reads();
@@ -716,7 +978,7 @@ export function talks(way: Way): void {
     });
 
     describe("a press on Post or Don't post", () => {
-      const WONT =
+      const CANT =
         "(only you) Maple's computer can't be reached right now, so this won't run. Try again when it's awake.";
       /** The address of a command goes with the engine that had it, and so does the way to post there. */
       const outlives = way.name !== "Discord's command";
@@ -751,8 +1013,8 @@ export function talks(way: Way): void {
           soon(() => expect(ends.engine.links()?.waiting?.map((one) => one.stands)).toEqual(all));
         /** The service gives the press up, and the person reads that it won't run. */
         const givenUp = async () => {
-          await sees([...lines, ...shown, WONT], "channel");
-          lines.push(WONT);
+          await sees([...lines, ...shown, CANT], "channel");
+          lines.push(CANT);
           ends.world.pressMs = undefined;
         };
         const waits = async () => {
@@ -879,8 +1141,8 @@ export function talks(way: Way): void {
             await ends.offline();
             await press();
             await person.stops!(thread, "channel");
-            await soon(() => expect(person.sees("channel")).toContain(WONT));
-            lines.push(WONT);
+            await soon(() => expect(person.sees("channel")).toContain(CANT));
+            lines.push(CANT);
             await ends.online();
           } else {
             const arrives = ends.sticks(how === "stuck on the way in" ? "in" : "out");

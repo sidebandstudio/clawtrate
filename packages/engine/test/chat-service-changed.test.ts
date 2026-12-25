@@ -255,3 +255,20 @@ it("#4187: a change is told of once, also over a cut and a restart of the engine
     new Set([JSON.stringify(CHANGED)]),
   );
 });
+
+it.each([true, false])(
+  "#5721: a message from before the switch changed never runs, also after a restart (turned on: %s)",
+  async (on) => {
+    const f = await linked([say("It is on.")], { on: !on });
+    const sentAt = f.engine.clock.now() - 1;
+    await f.engine.call("use", { linkId: f.linkId, on });
+    expect(await f.service.got(f.service.deliver(f.linkId, { sentAt }))).toBe("refused");
+    const { home } = f.engine;
+    await f.engine.close();
+    const again = await chatEngine(f.service, { home, answer: () => [say("It is on.")] });
+    await soon(() => expect(again.links()?.reachable).toBe(true));
+    expect(await f.service.got(f.service.deliver(f.linkId, { sentAt }))).toBe("refused");
+    const now = again.clock.now() + 1;
+    expect(await f.service.got(f.service.deliver(f.linkId, { sentAt: now }))).toBe("running");
+  },
+);

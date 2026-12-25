@@ -812,7 +812,13 @@ describe("A mention in a server", () => {
     engine.socket.terminate();
     await engine.closed;
     // The engine never had it, so there is nothing to see in Clawtrate.
-    await line(LINES.serverCouldnt());
+    const message = server.message();
+    server.gateway.happen("MESSAGE_CREATE", message);
+    await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.serverWorking()]));
+    await soon(() => expect(server.world.waiting()).toHaveLength(1));
+    server.world.pass(2 * MINUTE);
+    await server.world.host.tick();
+    await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.serverCouldnt()]));
   });
 
   it("#4187: an engine can post nowhere but where its person was heard", async () => {

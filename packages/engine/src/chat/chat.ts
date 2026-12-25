@@ -24,7 +24,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { localPerson } from "../connections/record.ts";
 import type { EngineRecord } from "../record.ts";
-import { ENGINE_ID, readMeta, transaction } from "../schema.ts";
+import { ENGINE_ID, readMeta, transaction, writeMeta } from "../schema.ts";
 import type { ServerClock } from "../server.ts";
 import { stateView } from "../state.ts";
 import { titleFrom } from "../tasks/commands.ts";
@@ -356,6 +356,9 @@ const linked = (link: ChatLink, place: ChatPlace): boolean =>
 const chatIn = ({ service, audience }: ChatPlace, threadId: string | null): string =>
   service === "discord" && audience === "private" ? "" : (threadId ?? "");
 
+/** Where the record keeps when a link's switch for real work last changed. */
+const usedAt = (linkId: string): string => `chat_use_at:${linkId}`;
+
 /** Who sees the reply to a message, or undefined when its place isn't one the link hears. */
 function heardAs(link: ChatLink, message: ChatMessage): ChatLink["audience"] | undefined {
   if (!linked(link, { ...message, audience: link.audience })) return undefined;
@@ -595,6 +598,7 @@ export class Chat {
     this.#endChanged(linkId, "AND message_id IN (SELECT id FROM messages WHERE work IS NOT NULL)");
     transaction(this.#db, () => {
       this.#db.prepare("UPDATE chat_links SET work = work + 1 WHERE id = ?").run(linkId);
+      writeMeta(this.#db, usedAt(linkId), this.#options.clock.now());
       this.#db.prepare("DELETE FROM chat_threads WHERE link_id = ?").run(linkId);
     });
     this.sweep();
@@ -810,6 +814,8 @@ export class Chat {
       provedAt === undefined ||
       !Number.isSafeInteger(provedAt) ||
       provedAt < link.linkedAt ||
+      // One that waited for this engine was asked under the old setting.
+      provedAt < Number(readMeta(db, usedAt(link.id)) ?? 0) ||
       provedAt <= now - EVENTS_KEPT_MS ||
       // A clock this far ahead proves nothing.
       provedAt > now + LATE_MS ||

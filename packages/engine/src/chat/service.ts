@@ -25,6 +25,7 @@ import {
   CHAT_TEXT_MAX_BYTES,
   chatFileIsTheirs,
   chatLength,
+  wantsNewChat,
 } from "@clawtrate/core/chat-service";
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -67,7 +68,6 @@ import {
   discordChecked,
   isChatEnded,
   slackWords,
-  wantsNewChat,
   type Delivered,
 } from "./service-in.ts";
 import { chatKey, type ChatKey } from "./service-key.ts";
