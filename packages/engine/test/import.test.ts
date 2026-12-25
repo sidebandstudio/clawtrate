@@ -1,12 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
+  existsSync,
   linkSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -24,7 +27,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type * as Import from "@clawtrate/import";
 import { readOpenClawHome, summarize } from "@clawtrate/import";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { GUIDES_SECTION, withSection } from "../../core/src/guides.ts";
 import { PUBLISHED_SECTIONS } from "../../core/test/guides-published.ts";
@@ -76,6 +79,19 @@ import { CHAT_CHANGED, CHAT_WRITTEN_IN } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { openTestRecord } from "./helpers.ts";
 import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+
+// One import waits for more than a hundred flushes to the disk, one after another, and a CI runner's
+// disk can stall for seconds. On Linux the homes here are kept in memory, where a flush returns at
+// once. A test that leaves something behind fails the removal of their folder.
+beforeAll(() => {
+  if (!existsSync("/dev/shm")) return;
+  const folder = mkdtempSync("/dev/shm/ctu-import-");
+  vi.stubEnv("TMPDIR", folder);
+  return () => {
+    vi.unstubAllEnvs();
+    rmdirSync(folder);
+  };
+});
 
 // A caller without the scopes in `drop`, for the tests that need one.
 const scopes = vi.hoisted(() => ({ drop: [] as string[] }));

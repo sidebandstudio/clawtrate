@@ -367,6 +367,7 @@ type TurnView = Pick<
   | "conversationUsage"
   | "turn"
   | "runningTurn"
+  | "runningTurnsOf"
   | "activeTurns"
   | "tasksAtWork"
   | "turnsAt"
@@ -428,6 +429,13 @@ export function turnView(db: DatabaseSync): TurnView {
     turn: (id) => turn(`${TURNS} WHERE id = ?`, id),
     runningTurn: (taskId) =>
       turn(`${TURNS} WHERE task_id = ? AND status = 'running' LIMIT 1`, taskId),
+    runningTurnsOf: (botId) =>
+      db
+        .prepare(
+          `${TURNS} WHERE status = 'running' AND task_id IN (SELECT id FROM tasks WHERE bot_id = ?)`,
+        )
+        .all(botId)
+        .map(toTurn),
     activeTurns: (taskId) =>
       db
         .prepare(`${TURNS} WHERE task_id = ? AND status IN ('queued', 'running') ORDER BY rowid`)

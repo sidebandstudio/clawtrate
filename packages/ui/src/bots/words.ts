@@ -433,8 +433,10 @@ export function firstModel(
   accounts: AccountsState,
   provider: string,
   availableOnly = false,
+  /** Only one a bot that is held to it can have (`CatalogModel.noGoogle`). */
+  held = false,
 ): string | null {
-  const models = modelsOf(accounts, provider);
+  const models = modelsOf(accounts, provider).filter((each) => !held || !each.noGoogle);
   const own = defaultRef(accounts);
   if (
     own &&
@@ -567,10 +569,15 @@ export function effortFor(model: CatalogModel | undefined, keep?: string | null)
 /** Under "Codex picks" in a model menu, the model it runs now: "GPT A today". */
 export const todayNote = (name: string): string => `${name} today`;
 
-/** Under a model in a menu: that it can't be chosen, else the model it runs now and what to know. */
+/**
+ * Under a model in a menu: that it can't be chosen, else the model it runs now and what to know.
+ * `held`: why the bot can't have one marked `noGoogle` (`Bot.google.choice`).
+ */
 export function modelNote(
-  model: Pick<CatalogModel, "available" | "today" | "note">,
+  model: Pick<CatalogModel, "available" | "today" | "note" | "noGoogle">,
+  held?: string,
 ): string | undefined {
+  if (held !== undefined && model.noGoogle) return held;
   if (!model.available) return "Not available";
   const says = [
     ...(model.today ? [todayNote(model.today)] : []),

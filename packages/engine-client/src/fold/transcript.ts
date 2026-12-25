@@ -191,7 +191,11 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
     case "folder-asks-each":
       return { kind: line.kind };
     case "folder-settings-off":
-      return { kind: line.kind, helpers: line.helpers };
+      return {
+        kind: line.kind,
+        // A line from before `missing` says only this.
+        missing: line.missing ?? (line.helpers ? ["helpers", "commands"] : []),
+      };
     case "blocked":
       return { kind: line.kind, what: line.what, rule: line.rule };
     case "bot-made": {

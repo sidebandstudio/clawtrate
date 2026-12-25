@@ -32,6 +32,7 @@ import { appearanceStore } from "./appearance/store.ts";
 import { readPreference, writePreference } from "./preferences.ts";
 import { designerSession } from "./appearance/designer/session.ts";
 import { designerProgress } from "./appearance/designer/progress.ts";
+import { ignoreHeldKeys } from "./held-keys.ts";
 import { screenFor } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
@@ -188,6 +189,8 @@ export function App({
   }, []);
   useInputAndMotion();
   useEffect(() => watchTypedWords(document), []);
+  // On every screen, dialogs and menus included, a held key presses no button (#5578).
+  useLayoutEffect(() => ignoreHeldKeys(window), []);
   const setupPage = useOpenOverWindow(!!windowMenu);
   // Cmd/Ctrl+Z runs the Undo on offer (#3355).
   useUndoShortcut();

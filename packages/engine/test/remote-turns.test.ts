@@ -3678,6 +3678,25 @@ describe("the home's remote adapter", () => {
     expect(mark()).toBeUndefined();
   });
 
+  it("#5570: prices missing from that computer's next list are as it last said them", () => {
+    const { hub, link } = linked();
+    const says = (models: object[]) =>
+      link.receive({
+        ...{ kind: "agents", agents: { opencode: CODEX_THERE }, signIns: { opencode: "ready" } },
+        models: { opencode: models },
+      });
+    const prices = () =>
+      hub.models("machine-1", "opencode")?.map(({ id, free }) => [id, free] as const);
+    says([{ id: "opencode/paid", free: false }]);
+    says([{ id: "opencode/paid" }, { id: "opencode/new" }]);
+    expect(prices()).toEqual([
+      ["opencode/paid", false],
+      ["opencode/new", undefined],
+    ]);
+    says([{ id: "opencode/paid", free: true }]);
+    expect(prices()).toEqual([["opencode/paid", true]]);
+  });
+
   /** A session opened there, with each event it heard kept, and its turns and tool requests. */
   const opened = async (more: Partial<OpenSessionInput> = {}, hub?: MachineHub) => {
     const at = linked(hub);
@@ -3866,11 +3885,15 @@ describe("the home's remote adapter", () => {
     const known = [
       { kind: "folder_asks_each" },
       { kind: "folder_settings_off", helpers: true, mark: "a1" },
+      { kind: "folder_settings_off", helpers: false, mark: "a", missing: ["commands", "tools"] },
     ];
     for (const notice of [
       ...known,
       { kind: "folder_settings_off", helpers: "yes", mark: "a1" },
       { kind: "folder_settings_off", helpers: true, mark: "n".repeat(NAME_CHARS + 1) },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: "tools" },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: ["tools", "a word"] },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: Array(5).fill("tools") },
     ])
       link.receive({ kind: "event", sid: open.sid, event: { type: "notice", notice } });
     expect(seen.flatMap((each) => (each.type === "notice" ? [each.notice] : []))).toEqual(known);

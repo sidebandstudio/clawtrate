@@ -24,6 +24,7 @@ import {
   mailMessageWithFiles,
   MAX_ADDRESSES,
 } from "../connections/google-api.ts";
+import { botCantUseGoogle, googleCallRefused } from "../connections/google-models.ts";
 import type { GrantUse } from "../connections/record.ts";
 import type { AccessReport } from "../connections/log.ts";
 import { DECLINE, MAIL_SEND } from "../turns/commands.ts";
@@ -93,6 +94,17 @@ export function wordsMay(context: ToolContext, connectionId: string): boolean {
     return [...turns].every((turnId) => wordsMayUse(state, turnId, connector));
   });
 }
+
+/**
+ * Why the task's running turn, or the call's own when that is another, can't use a Google account on
+ * its model (`connections/google-models.ts`); undefined when they can.
+ */
+export const modelRefuses = ({ record, botId, taskId, turnId }: ToolContext): string | undefined =>
+  record.view((state) => googleCallRefused(state, botId, [state.runningTurn(taskId)?.id, turnId]));
+
+/** The same, said of a call that was refused for it. */
+export const modelRefused = (context: ToolContext): string =>
+  modelRefuses(context) ?? botCantUseGoogle();
 
 /** Whether the bot has access to the account for this, whatever became of that access since. */
 export const hasAccess = (
@@ -487,7 +499,10 @@ export function sendGmail(use: GoogleUse) {
           }),
         );
       };
-      const grantNow = (since?: number | null): Exclude<GrantUse, "allow"> | "changed" => {
+      const grantNow = (
+        since?: number | null,
+      ): Exclude<GrantUse, "allow"> | "changed" | "model" => {
+        if (modelRefuses(context) !== undefined) return "model";
         // `since`: the grant this call began under. One with none hears nothing of the account.
         const began = since !== undefined;
         if (!began && (context.noAccess || !hasAccess(context, connectionId, "send"))) return "off";
@@ -570,6 +585,7 @@ export function sendGmail(use: GoogleUse) {
         if (!wordsMay(context, connectionId)) return refuse(askable(context));
         const why = grantNow();
         if (why === "off") return refuse(askable(context));
+        if (why === "model") return refuse(modelRefused(context));
         if (why !== "ask") return refuse(refusal(why, from));
         const since = record.view((state) => state.grantSince(connectionId, botId, "send"));
         turnId = runningTurn(context);
@@ -684,6 +700,7 @@ export function sendGmail(use: GoogleUse) {
           mark("refused");
           if (now === "disconnected") return refuse(gone());
           if (now === "off") return refuse(turnedOff());
+          if (now === "model") return refuse(modelRefused(context));
           return refuse(refusal(now === "stale" ? "changed" : now, named()));
         }
         if (renamed()) {
@@ -741,6 +758,7 @@ export function sendGmail(use: GoogleUse) {
         if (last !== "ask") {
           mark("refused");
           if (last === "off") return refuse(turnedOff());
+          if (last === "model") return refuse(modelRefused(context));
           return refuse(last === "disconnected" ? gone() : refusal("changed", named()));
         }
         if (renamed()) {

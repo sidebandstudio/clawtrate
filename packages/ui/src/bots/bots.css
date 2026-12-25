@@ -712,6 +712,16 @@ button.b-choice:hover {
   cursor: default;
 }
 
+/* One this bot can't have, with why under its name. */
+button.b-choice[data-held] {
+  background: transparent;
+  color: var(--text-faint);
+}
+
+.b-choice[data-held] .b-agent-logo {
+  opacity: 0.5;
+}
+
 .b-choice-text {
   display: grid;
   flex: 1;
