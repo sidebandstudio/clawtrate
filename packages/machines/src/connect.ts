@@ -41,6 +41,27 @@ export const CODE_PATTERN = /^[A-Z2-7]{20}$/;
 export const EXPIRES_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /**
+ * Whether `status` on the box itself says that no engine runs there, and none is starting. False for
+ * everything else, SSH that doesn't get in included. `onCheck` and an abort are as in `connect`.
+ */
+export async function saysStopped(
+  transport: Transport,
+  name: string,
+  options: { signal?: StopSignal; onCheck?: (link: string | null) => void } = {},
+): Promise<boolean> {
+  const { signal, onCheck } = options;
+  const box = boxNamed(transport, name);
+  if (box === null) return false;
+  const status = await box.run(
+    scriptCommand(STATUS_SCRIPT, []),
+    callOptions(STATUS_TIMEOUT_MS, signal, onCheck),
+  );
+  answered(status, onCheck);
+  const said = isWhole(status) && status.code !== 255 ? lastJsonObject(status.stdout) : null;
+  return said?.running === false && said.starting !== true;
+}
+
+/**
  * `onCheck` hears each page Tailscale SSH asks the person to verify at, and null once the call
  * that asked has come back whole, as its check was answered, before its answer is read.
  *

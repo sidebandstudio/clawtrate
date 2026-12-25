@@ -1,7 +1,7 @@
 // install, keepRunning, connect, update and remove against a made-up transport: each state by its
 // own cause, the order of calls, and that nothing follows a failure.
 import { describe, expect, it } from "vitest";
-import { connect } from "../src/connect.ts";
+import { connect, saysStopped } from "../src/connect.ts";
 import { install } from "../src/install.ts";
 import { keepRunning } from "../src/keep.ts";
 import { remove } from "../src/remove.ts";
@@ -422,6 +422,27 @@ describe("connect", () => {
     ]) {
       const transport = fakeTransport(connectTable(status));
       expect(await connect(transport, "box")).toEqual({ state: "not-running" });
+      expect(runs(transport)).toEqual([STATUS]);
+    }
+  });
+
+  it("#5484: says that no engine runs only where status itself does, by the same line, and dials nothing", async () => {
+    const no = { running: false, home: "/srv/sam/.clawtrate-engine" };
+    for (const [status, says] of [
+      [json(no, { code: 1 }), true],
+      [json({ ...no, service: "stopped" }, { code: 1 }), true],
+      [json({ ...no, starting: true }, { code: 1 }), false],
+      [json({ refused: "failed" }, { code: 1 }), false],
+      [json({ running: true, port: 4790, engineId: ENGINE_ID }), false],
+      [{ stdout: "Welcome\n", code: 1 }, false],
+      [{ code: 127 }, false],
+      // SSH doesn't get in, or is cut.
+      [json(no, { code: 255 }), false],
+      [json(no, { code: null }), false],
+      [json(no, { code: 1, timedOut: true }), false],
+    ] as const) {
+      const transport = fakeTransport(connectTable(status));
+      expect(await saysStopped(transport, "box"), JSON.stringify(status)).toBe(says);
       expect(runs(transport)).toEqual([STATUS]);
     }
   });

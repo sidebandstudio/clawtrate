@@ -19,7 +19,9 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  repeatsAlone,
   settingsPage,
+  settle,
   SIZES,
   THEMES,
 } from "./fixture.ts";
@@ -319,6 +321,40 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.name === 
         await expect(remove).toHaveCount(0);
         await expect(more).toHaveCount(0);
         await expect(settings.locator("#b-section-title")).toBeFocused();
+      });
+
+      test("#5578: a held Enter or Space makes nobody an Owner, and new presses do", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, { listPeople: listed(PEOPLE) });
+        await page.evaluate(() => {
+          const scene = window as unknown as Scene & { roles: unknown[] };
+          scene.roles = [];
+          const { invoke } = scene.clawtrateFixture;
+          scene.clawtrateFixture.invoke = (command) => {
+            if (command.type === "setPersonRole") scene.roles.push(command);
+            return invoke(command);
+          };
+        });
+        const roles = () =>
+          page.evaluate(() => (window as unknown as { roles: { role: string }[] }).roles);
+        await settings.getByRole("button", { name: "More for Kit" }).click();
+        await page.getByRole("menuitem", { name: "Change role" }).click();
+        const role = page.getByTestId("people-role");
+        const ask = page.getByTestId("people-owner");
+        // Enter on a choice sends the form it is in, as Enter on its button does.
+        await role.getByRole("radio", { name: "Owner" }).check();
+        await repeatsAlone(page, "Enter");
+        await settle(page);
+        await expect(ask).toHaveCount(0);
+        await page.keyboard.press("Enter");
+        const yes = ask.getByRole("button").last();
+        await yes.focus();
+        for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
+        await settle(page);
+        expect(await roles()).toEqual([]);
+        await page.keyboard.press("Enter");
+        await expect.poll(roles).toMatchObject([{ role: "owner" }]);
       });
 
       test("#3617: while the engine is away the last list stays with nothing to press, and a list that couldn't be read says so", async ({

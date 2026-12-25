@@ -24,6 +24,11 @@
   border-top: 0;
 }
 
+/* A time stands out from its card: lighter than a dark one, darker than a light one. */
+.notifications-page .quiet-hours-time .input {
+  background: light-dark(var(--bg-inset), var(--bg-hover));
+}
+
 /* The time "Until…" opened, under a bot's name; this device's under its own, as quiet hours' are. */
 .notifications-page .sp-row:has(.avatar) + .off-until {
   padding-left: 68px;

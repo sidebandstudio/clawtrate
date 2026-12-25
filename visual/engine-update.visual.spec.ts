@@ -1,4 +1,4 @@
-// The engine's own update from the desktop app (F-790): the title bar's "Engine update" button and
+// The engine's own update from the desktop app (F-790): the title bar's "Update Devbox" button and
 // its panel, the same card in Settings › Updates, the window's line while the engine restarts, and
 // the rail's notice once it is back, at each step the engine's client keeps (`engineupdate=`,
 // apps/desktop/src/fixture/engine-update.ts). Devbox's engine is 0.0.9, the app 0.1.0. Dark at 1440
@@ -69,14 +69,14 @@ async function openUpdates(page: Page) {
 
 /** While a wait for the bots can still be ended, the button opens its card as before. */
 async function waiting(page: Page) {
-  await expect(button(page)).toHaveAccessibleName("Engine update");
+  await expect(button(page)).toHaveAccessibleName("Update Devbox");
   await expect(button(page)).not.toHaveAttribute("aria-disabled");
   await expect(panel(page)).toHaveCount(0);
 }
 
-/** The button reads "Updating engine…" and reopens the in-progress update. */
+/** The button reads "Updating Devbox…" and reopens the in-progress update. */
 async function updating(page: Page) {
-  await expect(button(page)).toHaveAccessibleName("Updating engine…");
+  await expect(button(page)).toHaveAccessibleName("Updating Devbox…");
   await expect(button(page)).toBeEnabled();
   await expect(button(page)).toHaveAttribute("data-state", "engine-updating");
 }
@@ -136,7 +136,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     test("F-790: ready: Update engine, in one grey sentence", async ({ page }) => {
       await open(page, "ready");
-      await expect(button(page)).toHaveAccessibleName("Engine update");
+      await expect(button(page)).toHaveAccessibleName("Update Devbox");
       const surface = await openPanel(page);
       await expect(surface).toContainText("Engine 0.0.9 is behind Clawtrate 0.1.0");
       await expect(surface.locator("small")).toHaveText([
@@ -182,7 +182,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(surface, shot("starter"));
       await report(page, { phase: "updated", from: "0.0.9", to: "0.1.0" });
       await expect(art).toHaveAttribute("data-phase", "updated");
-      await expect(button(page)).toHaveAccessibleName("Engine updated");
+      await expect(button(page)).toHaveAccessibleName("Devbox updated");
       await expect(art.locator("text")).toHaveText("0.1.0");
       await expect(lights).toHaveAttribute("opacity", "0.86");
       await expect(surface.getByRole("status")).toHaveText("Engine updated to 0.1.0.");
@@ -250,7 +250,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await waiting(page);
       let surface = await openPanel(page);
       await expect(surface.locator(".settings-card-title")).toHaveText([
-        "The engine updates once Otto finishes.",
+        "Clawtrate on Devbox updates once Otto finishes.",
       ]);
       await expect(surface.getByRole("button")).toHaveText(["Update now", "Cancel"]);
       await expect(filled(surface)).toHaveCount(0);
@@ -272,14 +272,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.keyboard.press("Escape");
       // Settings › Updates shows the same card.
       await openUpdates(page);
-      await expect(card(page)).toContainText("Updating the engine on Devbox…");
+      await expect(card(page)).toContainText("Updating Clawtrate on Devbox…");
     });
 
     test("older: an engine without the calls is asked, and the command is under Other ways", async ({
       page,
     }) => {
       await open(page, "older");
-      await expect(button(page)).toHaveAccessibleName("Engine update");
+      await expect(button(page)).toHaveAccessibleName("Update Devbox");
       const surface = await openPanel(page);
       const row = surface.locator(".engine-update");
       await expect(row.locator(".settings-card-title")).toHaveText(
@@ -345,7 +345,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await open(page, scene);
         const surface = await openPanel(page);
         const row = surface.locator(".engine-update");
-        await expect(row.locator(".settings-card-title")).toHaveText("Couldn't update the engine.");
+        await expect(row.locator(".settings-card-title")).toHaveText(
+          "Couldn't update Clawtrate on Devbox.",
+        );
         await expect(row.getByRole("status").locator("small")).toHaveText([
           line,
           "Otto is working, so updating now stops it.",
@@ -401,12 +403,37 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await expect(row.getByRole("status").locator("small")).toHaveText([
         "Its bots and chats are still there. Clawtrate keeps looking for it.",
+        "If its disk is full, make some room first.",
       ]);
       await expect(row.getByRole("button")).toHaveText(["Try again"]);
       await picture(surface, shot("ssh-down"));
+      const again = row.getByRole("button", { name: "Try again" });
+      // Where it stands once the panel is all the way in.
+      await surface.evaluate((el) => Promise.all(el.getAnimations().map((each) => each.finished)));
+      const place = await again.boundingBox();
       await otherWays(row);
+      // It says that once, above the button, which stays where it was.
+      await expect(row.getByText("If its disk is full")).toHaveCount(1);
+      expect(await again.boundingBox()).toEqual(place);
       await expect(row.getByText("~/.local/bin/clawtrate-engine update")).toBeVisible();
       await picture(surface, shot("ssh-down-ways"));
+    });
+
+    test("#5484: over SSH: an update that still runs there is said as the reason, not as a failure", async ({
+      page,
+    }) => {
+      await open(page, "ssh-busy");
+      const surface = await openPanel(page);
+      const row = surface.locator(".engine-update");
+      await expect(row.locator(".settings-card-title")).toHaveText(
+        "Clawtrate on Devbox isn't answering yet.",
+      );
+      await expect(row.getByRole("status").locator("small")).toHaveText([
+        "An install or update is still running there.",
+      ]);
+      await expect(row.getByRole("button")).toHaveText(["Try again"]);
+      await expect(row.getByText("Other ways")).toHaveCount(0);
+      await picture(surface, shot("ssh-busy"));
     });
 
     test("#5412: over SSH: an engine that isn't back is looked for, with nothing to press, and its version shows once it answers", async ({
@@ -416,7 +443,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const surface = await openPanel(page);
       const row = surface.locator(".engine-update");
       await expect(row.locator(".settings-card-title")).toHaveText(
-        "The engine on Devbox isn't answering yet.",
+        "Clawtrate on Devbox isn't answering yet.",
       );
       await expect(row.getByRole("status").locator("small")).toHaveText([
         "Clawtrate keeps looking for it. Check that Devbox is on and online.",
@@ -433,7 +460,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await updating(page);
       await openUpdates(page);
       await expect(card(page)).toHaveAttribute("aria-busy", "true");
-      await expect(card(page)).toContainText("Updating the engine on Devbox…");
+      await expect(card(page)).toContainText("Updating Clawtrate on Devbox…");
       await expect(card(page)).toContainText("Downloading and checking the new version.");
       await expect(card(page).locator(".engine-scene svg")).toBeVisible();
       await expect(card(page).getByRole("button")).toHaveCount(0);
@@ -454,7 +481,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           .click();
       }
       const strip = page.getByTestId("status-strip");
-      await expect(strip.locator("strong")).toHaveText("Engine restarting…");
+      await expect(strip.locator("strong")).toHaveText("Restarting Clawtrate on Devbox…");
       await expect(strip).toHaveAttribute("data-tone", "busy");
       // The client tries again every second by itself: nothing to press.
       await expect(strip.getByRole("button")).toHaveCount(0);
@@ -462,7 +489,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, shot("restarting"));
       await openUpdates(page);
       await expect(card(page)).toHaveAttribute("aria-busy", "true");
-      await expect(card(page)).toContainText("Restarting the engine…");
+      await expect(card(page)).toContainText("Restarting Clawtrate on Devbox…");
       await expect(card(page).locator(".engine-scene svg")).toBeVisible();
       await picture(page.locator(".settings-updates"), shot("restarting-updates"));
     });
@@ -518,19 +545,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ],
       [
         "no-feed",
-        "Couldn't update the engine.",
+        "Couldn't update Clawtrate on Devbox.",
         "Couldn't reach the update server.",
         ["Try again"],
       ],
       [
         "cut-off",
-        "Couldn't update the engine.",
+        "Couldn't update Clawtrate on Devbox.",
         "The update on Devbox was cut off. Try again to finish it.",
         ["Try again"],
       ],
       [
         "no-room",
-        "Couldn't update the engine.",
+        "Couldn't update Clawtrate on Devbox.",
         [
           "There isn't enough free space on Devbox to back up your data before the update. Free up about 2 GB, then try again.",
           "Devbox still runs the version it had.",
@@ -539,7 +566,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ],
       [
         "disk-full",
-        "Couldn't update the engine.",
+        "Couldn't update Clawtrate on Devbox.",
         [
           "There isn't enough free space on Devbox for the update. Make some room, then try again.",
           "Devbox still runs the version it had.",
@@ -548,44 +575,44 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ],
       [
         "unfinished",
-        "Couldn't update the engine.",
+        "Couldn't update Clawtrate on Devbox.",
         "An earlier update on Devbox isn't finished. Try again in a minute.",
         ["Try again"],
       ],
       [
         "unexpected",
-        "Couldn't update the engine.",
+        "Couldn't update Clawtrate on Devbox.",
         "Something went wrong while updating Devbox. Try again in a minute.",
         ["Try again"],
       ],
       [
         "not-available",
-        "Couldn't update the engine.",
+        "Couldn't update Clawtrate on Devbox.",
         "This engine is too old to update from here.",
         [],
       ],
       [
         "not-supported",
-        "Couldn't update the engine.",
+        "Couldn't update Clawtrate on Devbox.",
         "Devbox can't update its engine from the app.",
         [],
       ],
       [
         "root",
-        "Couldn't update the engine.",
+        "Couldn't update Clawtrate on Devbox.",
         "The engine runs as an administrator account, so it can't update itself.",
         [],
       ],
       [
         "not-packaged",
-        "Couldn't update the engine.",
+        "Couldn't update Clawtrate on Devbox.",
         "This engine wasn't installed from a release, so update it the way it was installed.",
         [],
       ],
     ] as const)
       test(`F-790: ${scene}: says how it ended and what is left to do`, async ({ page }) => {
         await open(page, scene);
-        await expect(button(page)).toHaveAccessibleName("Engine update");
+        await expect(button(page)).toHaveAccessibleName("Update Devbox");
         const surface = await openPanel(page);
         const row = surface.locator(".engine-update");
         await expect(row.locator(".settings-card-title")).toHaveText(title);
@@ -621,7 +648,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             .and(page.getByRole("button", { name: /^Otto\b/ }))
             .click();
         const strip = page.getByTestId("status-strip");
-        await expect(strip.locator("strong")).toHaveText("Engine restarting…");
+        await expect(strip.locator("strong")).toHaveText("Restarting Clawtrate on Devbox…");
         await expect(strip).toHaveAttribute("data-tone", "busy");
         await expect(strip).toHaveAttribute("data-scene", "");
         await expect(strip.getByRole("button")).toHaveCount(0);

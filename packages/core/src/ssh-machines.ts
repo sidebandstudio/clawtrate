@@ -159,6 +159,8 @@ export type MachineCheck = {
   key: number;
   /** The id of the machine kept here that it is for; absent while that machine is first added. */
   id?: string;
+  /** In place of `id` then: the name `ssh` reaches it by, which an Add again takes. */
+  target?: string;
 };
 
 /** The most machines the window is told of. */

@@ -9,6 +9,7 @@ import { waitsFor } from "../tools/put.ts";
 import type { StateView, StoredEvent } from "../types.ts";
 import { routineMark, type ShownCheckIn } from "../checkins/state.ts";
 import { wordsPutBack } from "../checkins/bot-changes.ts";
+import type { UnreadRoutine } from "../checkins/unread.ts";
 import { reworded } from "../checkins/words.ts";
 import {
   broughtMarks,
@@ -107,7 +108,7 @@ export function cantWrite(
 /**
  * With a team, why what a request would write is refused, for every role: words, files and work in a
  * chat that isn't theirs, and what a routine that isn't theirs says, also by Undo of a bot's change
- * to it, or Run now of it. A device that is nobody's is refused any other change too
+ * to it, or Run now or Keep of it. A device that is nobody's is refused any other change too
  * (`nobodysChange`). `computer` is the bots' own, for such a device. Undefined for any other, and
  * for what isn't there.
  */
@@ -135,7 +136,8 @@ export function notWritten(
       ? unmarkedChanges(computer)
       : undefined;
   const given = kind === "checkin.line.undo" ? wordsPutBack(state, payload.messageId) : payload;
-  const runs = kind === "checkin.run";
+  // Its unread runs are its person's alone, and so is keeping it on all the same.
+  const runs = kind === "checkin.run" || kind === "checkin.keep";
   if (given === undefined || (!runs && kind !== "checkin.update" && given === payload))
     return other;
   const checkIn = state.checkIn(String(given.checkInId));
@@ -400,6 +402,22 @@ export const archivable = (state: StateView, taskIds: string[], viewer: Viewer):
           !isNobodys(viewer) &&
           notTheirs(state, viewer.person, "task.archive", { taskId }) === undefined,
       );
+
+/**
+ * Of the routines whose runs were left unread, the viewer's own, whose chats are theirs too: whether
+ * someone else read theirs is told to nobody.
+ */
+export const unreadFor = (
+  state: StateView,
+  routines: UnreadRoutine[],
+  viewer: Viewer,
+): Omit<UnreadRoutine, "person">[] =>
+  routines.flatMap(({ person, ...routine }) =>
+    !state.team() ||
+    (isTheirs(viewer, person) && isTheirs(viewer, routinePerson(state, { id: routine.checkInId })))
+      ? [routine]
+      : [],
+  );
 
 /** A page of a moved chat as the viewer is told it: who sent each person's message. */
 export function movedFor(state: StateView, payload: Payload, viewer: Viewer): Payload {

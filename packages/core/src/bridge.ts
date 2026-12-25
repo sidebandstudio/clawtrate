@@ -106,6 +106,7 @@ import {
   type PhoneTailscaleCode,
   type PhoneWifiCode,
   type SharingOff,
+  type TailscaleLook,
   type TailscaleOff,
   type WifiOn,
 } from "./phone-wifi.ts";
@@ -233,12 +234,14 @@ import {
   type RoutineFields,
   type RoutineRevision,
   type RoutineRemove,
+  type RoutineKeep,
   type RoutineRestore,
   type RoutineRunNow,
   type RoutineSchedule,
   type RoutineSaveCheck,
   type RoutineWrite,
   type RunConversation,
+  type UnreadRoutine,
 } from "./routines.ts";
 import {
   MAX_SEARCH_QUERY_CHARS,
@@ -396,6 +399,11 @@ export type BridgeCommand =
    */
   | { type: "phoneTailscaleCode"; engineId: string }
   | { type: "phoneTailscaleOff"; engineId: string }
+  /**
+   * The same engine made to look at Tailscale as the Sharing card or the phone's sheet opens, unless
+   * it just did. It turns nothing on or off; what it saw comes in the state.
+   */
+  | { type: "phoneTailscaleLook"; engineId: string }
   /**
    * Bots on a machine reached over SSH (`ssh-machines.ts`), answered by the desktop host on its
    * engine: list the person's machines, add one by its SSH name (its progress is in
@@ -904,6 +912,11 @@ export type BridgeCommand =
    * engine refuses.
    */
   | { type: "readOldRuns"; id: string }
+  /**
+   * On the engine: the routines whose last runs their person left unread, at least 5 over at least
+   * 14 days, which only told them something. An older engine refuses.
+   */
+  | { type: "readUnreadRoutines" }
   /** On the engine: a page of every routine's runs, or one bot's, newest first, from `offset`. */
   | { type: "readRoutineHistory"; botId: string | null; offset: number }
   /** Every routine's runs that started from `from` to `to` (epoch ms), for the calendar. */
@@ -996,6 +1009,8 @@ export type BridgeCommand =
       listedOn: number;
       stamp: GatewayStamp;
     }
+  /** On the engine: keep a routine on as it is, so its unread runs are counted anew. */
+  | { type: "keepRoutine"; id: string; listedOn: number; stamp: GatewayStamp }
   | {
       type: "runRoutineNow";
       id: string;
@@ -1029,6 +1044,8 @@ export type BridgeCommand =
    * or start or stop the program's own sign-in there. Nothing the person types goes with them.
    */
   | { type: "installAgent"; agent: EngineAgentKind }
+  /** Its bots may use OpenCode's free models: the person's choice, once told what that means. */
+  | { type: "useFreeModels" }
   /**
    * On the engine, its own update from its signed feed, as `engineUpdate` in the state shows it:
    * check for a newer version; update, at once with `now`, which stops the bots' running turns, or
@@ -2055,6 +2072,7 @@ export type BridgeResultByType = {
   sharingOff: SharingOff;
   phoneTailscaleCode: PhoneTailscaleCode;
   phoneTailscaleOff: TailscaleOff;
+  phoneTailscaleLook: TailscaleLook;
   machinesFound: FoundMachine[];
   machineAdd: MachineResult;
   machineConnectAgain: MachineResult;
@@ -2174,6 +2192,7 @@ export type BridgeResultByType = {
   readBotRoutines: BotRoutines;
   readRoutineRuns: RoutineRuns;
   readOldRuns: string[];
+  readUnreadRoutines: UnreadRoutine[];
   readRoutineHistory: RoutineHistory;
   readCalendarRuns: CalendarRuns;
   readRunConversation: RunConversation;
@@ -2186,6 +2205,7 @@ export type BridgeResultByType = {
   readRoutine: Routine | null;
   updateRoutine: RoutineWrite;
   setRoutineEnabled: RoutineWrite;
+  keepRoutine: RoutineKeep;
   runRoutineNow: RoutineRunNow;
   removeRoutine: RoutineRemove;
   restoreRoutine: RoutineRestore;
@@ -2201,6 +2221,7 @@ export type BridgeResultByType = {
   claudeCodeSetUp: ClaudeCodeSetUpState;
   findAccounts: void;
   installAgent: AgentInstallEnd;
+  useFreeModels: void;
   checkEngineUpdate: void;
   updateEngine: void;
   dismissEngineUpdate: void;
@@ -4075,6 +4096,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "readOldRuns":
       return { type: "readOldRuns", id: id(command.id, "routine id") };
+    case "readUnreadRoutines":
+      return { type: "readUnreadRoutines" };
     case "readRoutineHistory":
       return {
         type: "readRoutineHistory",
@@ -4195,6 +4218,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "keepRoutine":
+      return {
+        type: "keepRoutine",
+        id: id(command.id, "routine id"),
+        listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "removeRoutine":
     case "restoreRoutine":
       return {
@@ -4277,10 +4307,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "findAccounts":
     case "recheckSignIn":
+    case "useFreeModels":
       return { type: command.type };
     case "installAgent": {
       const { agent } = command;
-      if (agent !== "claude" && agent !== "codex" && agent !== "kiro" && agent !== "copilot")
+      if (
+        agent !== "claude" &&
+        agent !== "codex" &&
+        agent !== "opencode" &&
+        agent !== "kiro" &&
+        agent !== "copilot"
+      )
         throw new Error("invalid agent");
       return { type: command.type, agent };
     }
@@ -5152,6 +5189,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: "phoneRemove", deviceId: command.deviceId };
     case "phoneTailscaleCode":
     case "phoneTailscaleOff":
+    case "phoneTailscaleLook":
       if (typeof command.engineId !== "string" || command.engineId.length > MAX_ID_CHARS)
         throw new Error("Invalid engine.");
       return { type: command.type, engineId: command.engineId };

@@ -141,6 +141,10 @@ function accountOf(
     ...(subscription.isDefault ? {} : { nameMax: SUBSCRIPTION_NAME_MAX_CHARS }),
     ...(subscription.startsHere ? { startsHere: true as const } : {}),
     ...(subscription.homeChanged ? { homeChanged: true as const } : {}),
+    // A look under way says nothing of them: what was known stays.
+    ...((found?.state === "looking" ? own?.freeModels : found?.freeModels) === "offered"
+      ? { freeModels: "offered" as const }
+      : {}),
     ...(subscription.out
       ? {
           out: {
@@ -165,6 +169,7 @@ function accountOf(
       : {}),
     subscription: subscription.id,
     ...(models === null ? {} : { models }),
+    ...(subscription.noGoogle === true && { noGoogle: true as const }),
   };
 }
 
@@ -184,6 +189,7 @@ const catalogOf = (agent: BotAgent, model: ShellModel): CatalogModel => ({
   defaultLevel: model.defaultEffort,
   supportsFast: model.fast,
   ...(model.note === undefined ? {} : { note: model.note }),
+  ...(model.noGoogle === true && { noGoogle: true as const }),
 });
 
 /**
@@ -235,6 +241,7 @@ function listModels(agent: BotAgent, listed: readonly ShellModel[]): CatalogMode
         defaultEffort: own?.defaultEffort ?? null,
         fast: own?.fast === true,
         ...(starts?.pickNote === undefined ? {} : { note: starts.pickNote }),
+        ...(starts?.noGoogle === true && { noGoogle: true as const }),
       }),
       ...(own ? { today: own.name } : {}),
     },

@@ -9,6 +9,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
 import { schedule, seedBot, seedCommand, seedRoutine, seedTask } from "./seed.ts";
+import { turnEnded } from "./turn-ended.ts";
 import { BUDGET, budgetHtml, budgetJsx } from "../tools/budget-page.ts";
 
 const HTML_PAGE = budgetHtml();
@@ -109,6 +110,7 @@ async function budgetOn(page: Page, bot: string) {
   await showTask(page, bot, "Club budget");
   await ask(page);
   await expectSet(page, false);
+  await turnEnded(page, bot);
   await budget(page).toggle.click();
   await expectSet(page, true);
 }
@@ -185,6 +187,7 @@ test("#3865 the same page made again is a result of its own and starts clean", a
   await expect(sheets(page)).toHaveCount(2);
   await expectSet(page, false, 1);
   await expectSet(page, true, 0);
+  await turnEnded(page, "Sorrelby");
   await budget(page, 1).toggle.click();
   await budget(page, 0).toggle.click();
   await expectSet(page, true, 1);
@@ -225,6 +228,7 @@ test("#3918 a write past the most keys a page keeps throws, and the values set b
   const seeds = surface.getByRole("switch", { name: "Order seeds" });
   const plot = surface.getByRole("textbox", { name: "Plot name" });
   await expect(seeds).not.toBeChecked({ timeout: 30_000 });
+  await turnEnded(page, "Quillmere");
   await seeds.click();
   await plot.fill("North bed");
   await surface.getByRole("button", { name: "Fill storage" }).click();
@@ -393,8 +397,7 @@ test("#3925 a page scrolled away until other pages take its frame is as it was l
   await showTask(page, "Hawthorn", "Club budget");
   await ask(page, ASK_FOUR);
   await expect(sheets(page)).toHaveCount(4, { timeout: 30_000 });
-  // Until the turn is over its pages' message can still be drawn again.
-  await expect(page.getByRole("button", { name: "Stop Hawthorn" })).toHaveCount(0);
+  await turnEnded(page, "Hawthorn");
   const { sheet, toggle } = budget(page);
   await sheet.scrollIntoViewIfNeeded();
   await expectSet(page, false);

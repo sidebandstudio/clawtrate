@@ -14,6 +14,7 @@ import {
   drawsDraftCard,
   askUserQuestionId,
   callFromBlock,
+  callSteps,
   callsOf,
   callFromStep,
   groupFeed,
@@ -24,6 +25,7 @@ import {
   readingContextOf,
   retentionAccount,
   type ActionCall,
+  type CallSteps,
   type RetentionAccount,
   runLineOf,
   staysInView,
@@ -169,7 +171,10 @@ function useFeeds(): Feeds {
   return feeds;
 }
 
-/** Every call of the task's runs, by tool call id, with its run. */
+/**
+ * Every call of the task's runs, by tool call id, with its run: for an action, which names its call
+ * alone, so of an id two runs made, the later run's.
+ */
 function stepIndex(runs: Run[]): Map<string, { step: Step; run: Run }> {
   const index = new Map<string, { step: Step; run: Run }>();
   for (const run of runs)
@@ -185,12 +190,12 @@ function stepIndex(runs: Run[]): Map<string, { step: Step; run: Run }> {
 function runOfItem(
   item: TranscriptItem,
   previousUser: string | null,
-  index: Map<string, { step: Step; run: Run }>,
+  index: CallSteps,
   runs: Run[],
 ): Run | undefined {
   for (const block of item.blocks) {
     if (block.kind === "tool-call") {
-      const found = index.get(block.callId);
+      const found = index.get(block.callId, item.runId);
       if (found) return found.run;
     }
   }
@@ -372,7 +377,7 @@ export function placeFiles(
 function itemEntries(
   item: TranscriptItem,
   run: Run | undefined,
-  index: Map<string, { step: Step; run: Run }>,
+  index: CallSteps,
   skip: ReadonlySet<string>,
   cards: CardsFor,
   tally: Tally,
@@ -434,7 +439,7 @@ function itemEntries(
           : { id: `${item.id}:r${i}`, text: block.text, startedAt: null, endedAt: null },
       });
     } else if (!skip.has(block.callId)) {
-      const found = index.get(block.callId);
+      const found = index.get(block.callId, run?.id);
       // Calls the engine holds that history's rows here no longer do come first, in the run's order.
       if (record && found) record.before(found.step, entries);
       record?.drawn.add(block.callId);
@@ -805,7 +810,7 @@ export function ActionScope({
   const { placement, startedTasks, lateQuestions } = scope;
 
   const feeds = useMemo(() => {
-    const index = stepIndex(transcript.runs);
+    const index = callSteps(transcript);
     // On the engine a card goes where it arrived among the rows (`placeCards`), one a call names
     // too: its call doesn't draw it again.
     const taken = new Set<string>(
@@ -888,7 +893,7 @@ export function ActionScope({
     for (const item of transcript.items) {
       if (item.role === "user") previousUser = item.id;
       if (item.role !== "assistant") {
-        if (item.followsCall) runOf.set(item.id, index.get(item.followsCall)?.run);
+        if (item.followsCall) runOf.set(item.id, index.get(item.followsCall, item.intoRun)?.run);
         continue;
       }
       const run = runOfItem(item, previousUser, index, transcript.runs);
@@ -961,7 +966,7 @@ export function ActionScope({
       const drawnCalls = ids.flatMap((id) => {
         const entry = tally.entryOf(run.id, id);
         if (entry?.type === "action") return [entry.call];
-        const found = index.get(id);
+        const found = index.get(id, run.id);
         return found ? [callFromStep(found.step, found.run)] : [];
       });
       accounts.set(run.id, { account, calls: drawnCalls });

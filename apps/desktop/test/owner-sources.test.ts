@@ -138,6 +138,8 @@ const ALLOWED: Record<string, string> = {
     "one drawing of a team's chat, two for each retained step",
   "packages/core/src/open-chat.ts:openChat>starts":
     "one drawing of a team's chat, one for each retained run",
+  "packages/core/src/action-feed.ts:callSteps>byCall":
+    "one drawing of a task's chat, one for each retained tool step",
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "apps/desktop/src/main/sends-going.ts:SENDS":
     "static, the commands that carry a person's words to a bot",

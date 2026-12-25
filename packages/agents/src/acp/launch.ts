@@ -160,6 +160,18 @@ export interface AcpAgent {
    */
   readonly permissionKinds?: readonly string[];
   /**
+   * For a program that says when its own free models are used up outside the protocol: what is
+   * asked of it while a turn on one of those models is quiet. Not given: nothing is asked.
+   */
+  readonly freeLimit?: {
+    /** Whether `model` is one of its own. */
+    readonly of: (model: string) => boolean;
+    /** The one path asked, for the conversations in the folder `cwd`. */
+    readonly path: (cwd: string) => string;
+    /** What the answer says of the conversation `id`; undefined unless its turn can't go on. */
+    readonly read: (answer: unknown, id: string, now: number) => FreeLimit | undefined;
+  };
+  /**
    * What each start of the program gets of its own: the arguments after `args`, and the variables
    * over the session's, `env`. Not given: every start is the same.
    */
@@ -211,6 +223,11 @@ export interface AcpAgent {
 /** Whether `env` sets npm's variable `name`, which npm reads in any case. */
 export const setsForNpm = (env: Readonly<Record<string, string>>, name: string): boolean =>
   Object.keys(env).some((key) => key.toLowerCase() === name);
+
+/** The program's own free models are used up: `until` when, in milliseconds since the epoch. */
+export interface FreeLimit {
+  readonly until?: number;
+}
 
 /** The agent's program: `programPath`, or the first on the session's PATH; undefined when none. */
 export async function findAcpProgram(

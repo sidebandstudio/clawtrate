@@ -1479,10 +1479,16 @@ export type TaskLine =
   | { kind: "folder-asks-each" }
   /**
    * `folder-settings-off`: the bot asks before changes and works without settings in its folder that
-   * don't go with it; `helpers`: and without the helpers and commands there. Once a task, and again
-   * when something else is missing. The sentence is `folderSettingsOffText`.
+   * don't go with it, and without what `missing` names of the folder, and some or all of its
+   * `skills`. A line from before `missing` has `helpers` alone: without helpers and commands. Once a
+   * task, and again when something else is missing. The sentence is `folderSettingsOffText`.
    */
-  | { kind: "folder-settings-off"; helpers: boolean }
+  | {
+      kind: "folder-settings-off";
+      helpers: boolean;
+      missing?: readonly ("helpers" | "commands" | "tools" | "plugins")[];
+      skills?: "some" | "all";
+    }
   /**
    * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,
    * and the `rule` that refused it, each one line cut to `LINE_BLOCKED_CHARS`. A row in the chat,
@@ -1671,6 +1677,8 @@ export const REFERENCE_THERE = "A file of that name is there already.";
 export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
 /** A turn's `failureChoice` when a rule of its bot's that its agent can't be held to stopped it. */
 export const RULES_CHOICE = "rules";
+/** A turn's `failureChoice` when what is used up is its agent's own free models, not the agent. */
+export const FREE_MODELS_CHOICE = "free-models";
 /** `not-found`: the bot's agent program is not on the engine's computer. */
 /** `model-refused`: the agent's program would not run the turn's model, effort or speed. */
 /**
@@ -1800,15 +1808,17 @@ export interface Turn {
    * For `model-refused` or `busy`, the program's own words beside `failureMessage`, which is the line a person
    * reads: one line, a path in them named only as one, cut to `FAILURE_TEXT_MAX_CHARS`. Not there
    * when it gave none. For `other` it is there only when `failureMessage` is such a line, which says
-   * what to do instead of sending the same again: a conversation too long to go on, or rules of the
-   * bot's to change. An app that doesn't read it there shows that line under its Details.
+   * what to do instead of sending the same again: a conversation too long to go on, rules of the
+   * bot's to change, or a model to change (`google`). An app that doesn't read it there shows that line under its Details.
    */
   failureDetail?: string;
   /**
    * For `auth-required`, the model choice the agent said needs signing in, as the turn named it
    * (an agent's own model id, which may name its provider). For `model-refused`, the model the turn
    * asked for, when it named one. For `other`, `RULES_CHOICE` when a rule of the bot's its agent
-   * can't be held to stopped it: what to change is the bot's rules. Not there for any other failure.
+   * can't be held to stopped it: what to change is the bot's rules. For `usage-limit`,
+   * `FREE_MODELS_CHOICE` when it is the limit of the agent's own free models. Not there for any
+   * other failure.
    */
   failureChoice?: string;
   /** When a usage limit resets, in milliseconds since the epoch. */
@@ -2525,9 +2535,23 @@ export const folderAsksEachText = (bot: string): string =>
   `${bot} asks about every command, because its folder has Claude Code settings of its own.`;
 
 /** A `folder-settings-off` line's sentence, of the task's bot. */
-export const folderSettingsOffText = (bot: string, helpers: boolean): string =>
-  `${bot}'s folder has Claude Code settings that don't go with Ask before changes. ${bot} works ` +
-  `without them${helpers ? ", and without the folder's helpers and commands" : ""}.`;
+export function folderSettingsOffText(
+  bot: string,
+  {
+    helpers,
+    missing = helpers ? ["helpers", "commands"] : [],
+    skills,
+  }: Extract<TaskLine, { kind: "folder-settings-off" }>,
+): string {
+  const parts: string[] = missing.map((part) => (part === "tools" ? "connected tools" : part));
+  const some = skills === "some" && parts.length === 0 ? "some of " : "";
+  if (skills) parts.push(skills === "all" || some ? "skills" : "some of its skills");
+  const all = parts.join(", ").replace(/, (?=[^,]*$)/u, " and ");
+  return (
+    `${bot}'s folder has Claude Code settings that don't go with Ask before changes. ${bot} works ` +
+    `without them${all && `, and without ${some}the folder's ${all}`}.`
+  );
+}
 
 /** `full`: the bot never asks. `ask`: it asks before acting. */
 export const PERMISSIONS = ["full", "ask"] as const;
@@ -2822,6 +2846,16 @@ export interface ShellBot {
   membersCantChat?: "needs-update";
   /** With a team, to a Member: they can't start a new main chat. An ordinary new chat they can. */
   cantStartMain?: true;
+  /**
+   * Of the rule that only bots on some models can use a Google account, for a viewer that manages
+   * bots, in the engine's words. `choice`: why it can't be given a model or a subscription marked
+   * `noGoogle`, which it can't as it has read an account or its access to one is on; `agents`, the
+   * same of each agent none of whose models it can have. `access`, for the owner alone: why
+   * its access can't be turned on, on the model it has now. With a team, only the person whose
+   * accounts these are is told why; anyone else, that it can't. Absent where neither holds, and
+   * from an older engine.
+   */
+  google?: { choice?: string; agents?: Partial<Record<BotAgent, string>>; access?: string };
   /** Null is the agent's own default. */
   model: string | null;
   /**
@@ -3126,6 +3160,8 @@ export interface ShellSubscription extends Partial<SubscriptionSignIn> {
   modelsListed: boolean;
   /** When that list was read; null while there is no list. */
   modelsAt: number | null;
+  /** None of the models a bot on it can run on may be used with a Google account (`ShellBot.google`). */
+  noGoogle?: true;
 }
 
 /**
@@ -3242,6 +3278,8 @@ export interface ShellModel {
   note?: string;
   /** The same beside the agent's own pick while that is this model: which one it picks can change. */
   pickNote?: string;
+  /** A bot on it can't use a Google account (`ShellBot.google`). */
+  noGoogle?: true;
 }
 
 /** The most models an agent's list holds; the rest are cut. */
@@ -3265,6 +3303,11 @@ export interface ShellAgent {
    * at the screen.
    */
   signedOutBecause?: "unreachable";
+  /**
+   * With `unknown` only: the program isn't signed in, and all it can run are its own free models.
+   * `chosen` once the person said to use them (`settings.freeModels`); until then `offered`.
+   */
+  freeModels?: "offered" | "chosen";
   /**
    * The program's version as the last finished look learned it (Claude Code's `--version`), one
    * line; not there when the look learns none, as Codex's does not.
@@ -3354,6 +3397,11 @@ export interface EngineSettings {
    * off, as it starts.
    */
   t3Code?: true;
+  /**
+   * The person said to use OpenCode's free models on this computer, once told what may happen to
+   * their chats there. Absent until then.
+   */
+  freeModels?: true;
 }
 
 /** What `t3code.look` answers: nothing else about T3 Code, such as where it is. */

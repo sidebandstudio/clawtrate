@@ -10,6 +10,9 @@ export const runsComputer = (
   connection: Pick<ConnectionState, "cantRunComputer" | "onlyReads">,
 ): boolean => connection.cantRunComputer !== true && connection.onlyReads !== true;
 
+/** Said beside what only an owner may do on the engine's computer (`cantRunComputer`). */
+export const OWNER_DOES = "Only the owner can do this.";
+
 /** Said in place of updates to a person the engine keeps from its computer (`cantRunComputer`). */
 export const OWNER_UPDATES = "Only the owner can install updates.";
 

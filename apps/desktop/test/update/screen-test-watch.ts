@@ -1,6 +1,5 @@
 // Only linked by the standalone update check. Times setting up the watch on a
-// verified download, which comes between its read-backs and the installer's
-// inspection, for the step log.
+// verified download, which comes between its two read-backs, for the step log.
 import { dirname } from "node:path";
 import { watchUpdateFile as watch } from "../../src/main/update-file-watch.ts";
 import { timeStepSync } from "./screen-test-steps.ts";

@@ -12,6 +12,7 @@ import type {
   PhoneTailscaleCode,
   PhoneWifiCode,
   SharingOff,
+  TailscaleLook,
   TailscaleOff,
   TailscaleProblem,
   WifiOn,
@@ -295,6 +296,28 @@ export async function tailscaleOff(
   return { kind: "failed", reason: result === "failed" ? reasonOf(OFF_REASONS, reason) : "failed" };
 }
 
+/**
+ * A screen's look at Tailscale as it opens: the engine looks, unless it just did, and its shell
+ * shows what it saw. A look that couldn't read Tailscale (`failed`) tells nothing of the entry.
+ */
+export async function tailscaleLook(
+  engine: OwnerCalls,
+  target: () => boolean,
+): Promise<TailscaleLook> {
+  if (!target()) return { kind: "failed", reason: "refused" };
+  let looked: unknown;
+  try {
+    looked = await engine.call("tunnel.look", {});
+  } catch (error) {
+    return { kind: "failed", reason: thrown(error) };
+  }
+  const { tunnel } = (looked ?? {}) as Record<string, unknown>;
+  const { available, reason } = (tunnel ?? {}) as Record<string, unknown>;
+  if (typeof available !== "boolean" || (!available && reason === "failed"))
+    return { kind: "failed", reason: "failed" };
+  return { kind: "looked" };
+}
+
 /** The host's side of the three, on this computer's engine. */
 export interface PhoneWifiHost {
   code(caller: () => boolean): Promise<PhoneWifiCode>;
@@ -308,6 +331,8 @@ export interface PhoneWifiHost {
    */
   tailscaleCode(engineId: string, caller: () => boolean): Promise<PhoneTailscaleCode>;
   tailscaleOff(engineId: string, caller: () => boolean): Promise<TailscaleOff>;
+  /** A look at Tailscale on that engine, beside either ask: it changes nothing. */
+  tailscaleLook(engineId: string, caller: () => boolean): Promise<TailscaleLook>;
   renewKey(caller: () => boolean): Promise<EngineKeyRenewal>;
   /** Stops following the engine's word that a code was redeemed. */
   stop(): void;
@@ -393,6 +418,8 @@ export function phoneWifiHost(engine: OwnerEngine, shown?: ShownView): PhoneWifi
       oneAtATime({ kind: "failed", reason: "busy" }, () =>
         tailscaleOff(engine, phoneTarget(engine, local(caller), engineId)),
       ),
+    tailscaleLook: (engineId, caller) =>
+      tailscaleLook(engine, phoneTarget(engine, local(caller), engineId)),
     renewKey: (caller) => renewKey(engine, caller),
     stop() {
       unfollow();

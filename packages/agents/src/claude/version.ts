@@ -10,6 +10,15 @@ export const ANSWERS_ONLY_FROM = "2.1.337";
 /** The oldest version a whole session was checked on (`test/claude/hooks-real.test.ts`). */
 export const ASKS_EVERY_TIME_FROM = "2.1.337";
 
+/** The oldest version a bot that asks before changes runs on. */
+export const ASKS_FIRST_FROM = "2.1.299";
+
+/**
+ * The oldest version tried where the hook answers for each command of a skill
+ * (`PreSkillShellCommand`). A bot whose rules refuse commands runs none of a skill's on an older one.
+ */
+export const SKILL_COMMANDS_FROM = "2.1.358";
+
 /** How long the program has to say its version before a session; a look has its own limit. */
 export const VERSION_READ_MS = 10_000;
 
@@ -33,7 +42,15 @@ export const answersOnlyOn = (version: string | undefined): boolean =>
 export const asksEveryTimeOn = (version: string | undefined): boolean =>
   isFrom(ASKS_EVERY_TIME_FROM, version);
 
-/** The same, with a no for a known older version said as "needs-update": a newer one can. */
+/** Whether `version` is `ASKS_FIRST_FROM` or later; false for any that isn't three numbers. */
+export const asksFirstOn = (version: string | undefined): boolean =>
+  isFrom(ASKS_FIRST_FROM, version);
+
+/** Whether `version` is `SKILL_COMMANDS_FROM` or later; false for any that isn't three numbers. */
+export const skillCommandsOn = (version: string | undefined): boolean =>
+  isFrom(SKILL_COMMANDS_FROM, version);
+
+/** As `asksEveryTimeOn`, with a no for a known older version said as "needs-update". */
 export const askingOn = (version: string): boolean | "needs-update" =>
   asksEveryTimeOn(version) || (partsOf(version) === undefined ? false : "needs-update");
 

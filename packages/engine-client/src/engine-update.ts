@@ -86,6 +86,17 @@ const failureOf = (error: unknown): Failed => {
   return error.reason === "not allowed" ? { phase: "failed", reason: "not-allowed" } : UNEXPECTED;
 };
 
+/** Whether the chats were read on the connection open now, not kept from an earlier one. */
+export const chatsReadNow = ({ connection, discovery }: ClawtrateState): boolean => {
+  const read = discovery.tasksRead;
+  return (
+    read !== null &&
+    read.gatewayId === connection.gatewayId &&
+    read.target === connection.target &&
+    read.connectedAt === connection.connectedAt
+  );
+};
+
 /** Whether a bot is at work: a restart now would stop it. */
 export const botsAtWork = (state: ClawtrateState): boolean =>
   Object.values(state.tasksByBot).some((tasks) =>
