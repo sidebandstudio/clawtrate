@@ -39,6 +39,7 @@ import { DOCS_URL } from "../help-prompt.ts";
 import {
   CheckIcon,
   CloseIcon,
+  HelpIcon,
   LockIcon,
   PointerIcon,
   ScreenIcon,
@@ -109,6 +110,7 @@ export const computerUseWords = {
   lead: (mac: string, mayChange: boolean) =>
     `A bot asks before it uses ${mac}, unless ${mayChange ? "you turn it on here" : "it’s on below"}. You stay in control of each session.`,
   guide: "How it works",
+  permissionsGuide: "How Mac permissions work",
   bots: (mac: string) => `Bots on ${mac}`,
   noBots: "No bots yet.",
   // Every bot works on another computer.
@@ -227,12 +229,28 @@ const PERMISSIONS: [MacPermission, string, string, typeof ScreenIcon][] = [
   ["accessibility", W.accessibility, W.accessibilityLine, PointerIcon],
 ];
 
-/** Each permission macOS answered for: a press opens its page in System Settings. */
-function MacPermissionRows({ read }: { read: MacPermissions }) {
+/**
+ * Each permission: a press opens its page in System Settings. They stand there from the start and say
+ * On or Off once macOS answers, so nothing under them moves.
+ */
+function MacPermissionRows({ read }: { read: MacPermissions | null }) {
   const permissions = useBridge().macPermissions!;
   return (
     <SettingsGroup
       heading={W.macPermissions}
+      action={
+        <a
+          className="icon-button cu-help"
+          data-variant="quiet"
+          aria-label={W.permissionsGuide}
+          title={W.permissionsGuide}
+          href={COMPUTER_USE_GUIDE}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <HelpIcon />
+        </a>
+      }
       foot={
         <span className="cu-lock">
           <LockIcon aria-hidden="true" />
@@ -242,7 +260,7 @@ function MacPermissionRows({ read }: { read: MacPermissions }) {
     >
       <SettingsCard testId="computer-use-permissions">
         {PERMISSIONS.map(([key, title, line, Mark]) => {
-          const given = read[key];
+          const given = read?.[key];
           return (
             <SettingsOpenRow
               key={key}
@@ -703,6 +721,7 @@ export function ComputerUsePage({
   /** Closes Settings and opens a bot's main chat; null where there is no chat to show. */
   openBot?: ((botId: string) => void) | null;
 }) {
+  const bridge = useBridge();
   const state = useClawtrateState();
   const { connection, bots } = state;
   const running = macSession(state);
@@ -710,7 +729,7 @@ export function ComputerUsePage({
   const mac = availableMac(connection);
   const shown = macOf(connection);
   const listed = macBots(bots);
-  const own = onOwnMac(state, useBridge());
+  const own = onOwnMac(state, bridge);
   // Said only once this Mac's engine has given its bots: there are none, or all work elsewhere.
   const none =
     own && listed.length === 0 && botListStamp(connection, state.discovery) !== null
@@ -734,6 +753,7 @@ export function ComputerUsePage({
   const read = useMacPermissions(reads);
   const answered =
     read !== null && (read.recording !== undefined || read.accessibility !== undefined);
+  const asking = reads && read === null && bridge.macPermissions !== undefined;
   const offer = answered ? macOffer(read) : null;
   // The setup card belongs to the computer it was opened on: it closes once another is in use.
   const [settingUp, setSettingUp] = useState<string | null>(null);
@@ -749,7 +769,9 @@ export function ComputerUsePage({
               <MacPicture />
               <div className="cu-hero-words">
                 <h4 id="cu-hero-head">{offer ? offer.title : W.head(shown)}</h4>
-                <p>{offer ? W.setUpLine : W.lead(shown, mac !== undefined)}</p>
+                <p data-reads={answered || asking ? "" : undefined}>
+                  {offer ? W.setUpLine : W.lead(shown, mac !== undefined)}
+                </p>
                 {/* The guide stays the same link in both, so the keyboard can land on it. */}
                 <div className="cu-hero-actions" data-offer={offer ? "" : undefined}>
                   {offer && (
@@ -757,7 +779,6 @@ export function ComputerUsePage({
                       type="button"
                       className="button"
                       data-variant="primary"
-                      data-size="sm"
                       data-testid="computer-use-set-up"
                       onClick={() => setSettingUp(connection.gatewayId)}
                     >
@@ -780,6 +801,16 @@ export function ComputerUsePage({
             </div>
           </section>
         </div>
+        {answered || asking ? (
+          <MacPermissionRows read={read} />
+        ) : (
+          <div className="sp-group">
+            <p className="sp-group-foot cu-lock">
+              <LockIcon aria-hidden="true" />
+              <span>{W.permissions(shown)}</span>
+            </p>
+          </div>
+        )}
         {listed.length > 0 && (
           <SettingsGroup heading={W.bots(shown)} foot={foot.join(" ")}>
             <SettingsCard>
@@ -793,16 +824,6 @@ export function ComputerUsePage({
           <SettingsGroup heading={W.bots(shown)}>
             <p className="sp-group-foot">{none.line}</p>
           </SettingsGroup>
-        )}
-        {answered ? (
-          <MacPermissionRows read={read} />
-        ) : (
-          <div className="sp-group">
-            <p className="sp-group-foot cu-lock">
-              <LockIcon aria-hidden="true" />
-              <span>{W.permissions(shown)}</span>
-            </p>
-          </div>
         )}
         <SettingsGroup heading={W.session} headingRef={session}>
           <SettingsCard>
