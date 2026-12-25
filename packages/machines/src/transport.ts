@@ -82,7 +82,7 @@ export interface Answer {
 
 /**
  * The options that refuse what `ssh` would otherwise ask about, so a host key is only ever checked,
- * never taken.
+ * never taken. On `newKey`, after `SSH_NEW_KEY_OPTIONS`, whose own value for it stands.
  * - `StrictHostKeyChecking=yes`: a host that is not already among the person's known hosts is
  *   refused, never added. This, not the package's own lookup, is what keeps a key from being taken.
  * - `UpdateHostKeys=no`: no key the host offers is ever written to the known hosts.
@@ -103,7 +103,30 @@ export const SSH_SAFE_OPTIONS = [
 ] as const;
 
 /**
- * Not shown; on every `run` and `forward`. They keep `ssh` silent and keep anything of this
+ * On `newKey` only, first of all: the one call that takes a key it doesn't know, into an empty file
+ * of the app's own that nothing else reads (`UserKnownHostsFile=<that file>`, given beside these).
+ * - `StrictHostKeyChecking=accept-new`: `ssh` writes the key it was shown to that file.
+ * - `GlobalKnownHostsFile=/dev/null`, `CheckHostIP=no`: that file holds this one key and no other.
+ * - `PreferredAuthentications=none`, `PubkeyAuthentication=no`: it offers the computer no key or
+ *   password. `ssh`'s first request there still names the user, and a computer on the way is signed
+ *   in to as ever. `-N`: no command runs there.
+ */
+export const SSH_NEW_KEY_OPTIONS = [
+  "-o",
+  "StrictHostKeyChecking=accept-new",
+  "-o",
+  "GlobalKnownHostsFile=/dev/null",
+  "-o",
+  "CheckHostIP=no",
+  "-o",
+  "PreferredAuthentications=none",
+  "-o",
+  "PubkeyAuthentication=no",
+  "-N",
+] as const;
+
+/**
+ * Not shown; on every `run`, `forward` and `newKey`. They keep `ssh` silent and keep anything of this
  * computer's from going to the box.
  * - `BatchMode=yes`: no prompt of any kind; a sign-in that needs one fails.
  * - `PasswordAuthentication=no`, `KbdInteractiveAuthentication=no`: no password is ever tried.
@@ -269,8 +292,9 @@ export interface Transport {
    * of `files`, `<host>` being `hostName` when `port` is 22 and `[hostName]:port` otherwise. `files`
    * are the paths `resolve`'s `userknownhostsfile` and `globalknownhostsfile` lines name, as given;
    * each is handed to the lookup as its own argument, a leading `~/` meaning the person's home as
-   * `ssh` reads it. Code 0 when any file holds the host, 1 when none does. A file that is not there
-   * is "not found" in it, never a failure. Nothing is added or changed. The package passes the host
+   * `ssh` reads it. Code 0 when any file holds the host, 1 when none does, and 255 when none that
+   * could be read does and one couldn't. A file that is not there is "not found" in it, never a
+   * failure. Nothing is added or changed. The package passes the host
    * key alias as `hostName` when the settings set one.
    */
   known(
@@ -279,6 +303,23 @@ export interface Transport {
     files: readonly string[],
     options: CallOptions,
   ): Promise<Answer>;
+  /**
+   * `ssh <SSH_NEW_KEY_OPTIONS> -o UserKnownHostsFile=<file> <SSH_SAFE_OPTIONS> <SSH_QUIET_OPTIONS>
+   * <SSH_RUN_OPTIONS> -- <name>`: the known-hosts text `ssh` wrote of the key the computer named
+   * `name` shows, reached as `run` reaches it, and what `ssh-keygen -l -E sha256 -f <file>` says of
+   * it; null when it wrote none in time, or `ssh-keygen -F <host> -f <file>` doesn't find `host` there,
+   * as `ssh` writes it (`[host]:port` off port 22): the line may name it by a hash. `file` is empty, in a folder the transport made fresh and
+   * closed, and is gone once this settles. `ssh` is ended as soon as the key is there: it offers no key or
+   * password, and runs nothing there.
+   */
+  newKey(name: string, host: string, options: CallOptions): Promise<ShownText | null>;
+  /**
+   * Adds `line` at the end of the known-hosts file `file` (as `resolve` names it, a leading `~/`
+   * meaning the person's home) in one write, on a line of its own: whether it did. Nothing in the
+   * file is read past its last byte, changed or removed. A file that isn't there is made, closed to
+   * others, and so is `~/.ssh`, as `ssh` makes both.
+   */
+  keepKey(file: string, line: string): Promise<boolean>;
   /**
    * `ssh <SSH_SAFE_OPTIONS> <SSH_QUIET_OPTIONS> <SSH_FORWARD_OPTIONS>
    * -L <socketPath>:<FORWARD_HOST>:<remotePort> -- <name>`: `ssh` creates the Unix socket at
@@ -353,8 +394,12 @@ export interface Reached {
  * the known hosts.
  * - `bad-name`: the name is not a plain alias or `user@host` of allowed characters; nothing ran.
  * - `root`: the settings sign in as `root`; refused before anything is dialled.
- * - `host-unknown`: `ssh` failed and the host is not among the person's known hosts; `runOnce` is
- *   the line to run once in a terminal.
+ * - `host-unknown`: `ssh` refused the host because it is not among the person's known hosts. `key`:
+ *   the one it shows, read on a connection of its own, for the person to say yes to (`trust.ts`).
+ *   `why`, when there is none to say yes to: it couldn't be read (`unread`) or kept (`unsaved`), the
+ *   person's settings keep their keys where the package can't look or add (`settings`), or it was a
+ *   computer on the way that `ssh` doesn't know (`jump`; `via`, its name, when the settings name
+ *   one). Neither, when nobody asked for the key.
  * - `key-not-kept`: as `host-unknown`, but the machine's own settings keep no key, so running `ssh`
  *   once cannot help: the known-hosts file `ssh` adds keys to (the first `userknownhostsfile`) is
  *   `/dev/null` or `none`, or the host is `localhost` or a loopback address, reached directly (no
@@ -365,15 +410,42 @@ export interface Reached {
  *   did not answer in time.
  * - `ssh-failed`: any other failure, including an answer that could not be read. `hostKey`: `ssh`
  *   refused the key of a host it knows, as when that key changed, so only the person can go on.
+ *   `revoked`: that key was taken back. `forget`: the line that removes the known key, for a person
+ *   who knows why it changed. `jump`: the
+ *   key is that of a computer on the way.
  */
+/** `Transport.newKey`'s: the line `ssh` wrote of a key, and `ssh-keygen`'s own of the same file. */
+export interface ShownText {
+  readonly line: string;
+  readonly print: string;
+}
+
+/** A computer's key as a person sees it: its kind and fingerprint, as `ssh` itself writes them. */
+export interface ShownKey {
+  readonly type: string;
+  readonly fingerprint: string;
+}
+
 export type ReachFailure =
   | { readonly state: "bad-name" }
   | { readonly state: "root" }
-  | { readonly state: "host-unknown"; readonly runOnce: string }
+  | {
+      readonly state: "host-unknown";
+      readonly key?: ShownKey;
+      readonly why?: "unread" | "unsaved" | "settings" | "jump";
+      readonly via?: string;
+    }
   | { readonly state: "key-not-kept" }
   | { readonly state: "sign-in-failed" }
   | { readonly state: "unreachable" }
-  | { readonly state: "ssh-failed"; readonly hostKey?: true };
+  | {
+      readonly state: "ssh-failed";
+      readonly hostKey?: true;
+      readonly forget?: string;
+      readonly revoked?: true;
+      readonly why?: "jump";
+      readonly via?: string;
+    };
 
 export type ReachResult = Reached | ReachFailure;
 
@@ -638,15 +710,16 @@ export type PhoneCodeResult =
   | { readonly state: "bad-name" };
 
 /**
- * `update`: `updated` with `changed` false when the box's engine is the package's version or newer
- * and nothing was done; with `changed` true when it was installed and its service installed again.
- * Otherwise the state install or keeping it running stopped at, `not-installed` included (the
- * program was not there to start its service).
+ * `update`, as the engine's own `update --json` answered: `updated`; `current`, nothing newer is out;
+ * or `refused`, for one of its words, `missing` how many bytes more have to be free. `cut-off`: it
+ * ended before it answered. `no-answer`: it began, and the connection ended first, so it may go on
+ * there. `not-reached`: `ssh` never got in, and nothing was started.
  */
 export type UpdateResult =
-  | { readonly state: "updated"; readonly version: string; readonly changed: boolean }
-  | Exclude<InstallResult, { readonly state: "installed" }>
-  | Exclude<KeepRunningResult, { readonly state: "running" }>;
+  | { readonly state: "updated"; readonly from: string; readonly to: string }
+  | { readonly state: "current"; readonly version: string }
+  | { readonly state: "refused"; readonly reason: string; readonly missing?: number }
+  | { readonly state: "cut-off" | "no-answer" | "not-reached" | "not-installed" | "bad-name" };
 
 /** Where a removal stopped: at `reach`, `ssh` never got in, and nothing was removed. */
 export type RemoveStep =

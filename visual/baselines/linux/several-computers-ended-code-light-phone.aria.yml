@@ -1,6 +1,6 @@
 - status
 - region "studio Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "studio Your bots" [level=3]
   - text: This Mac is no longer connected to studio It was removed there, or went unused for 30 days. To use it again, paste a new setup code.
   - button "Paste a setup code"

@@ -20,6 +20,8 @@ export interface ProgramCall {
   readonly keepChars?: number;
   /** For a streamed question, pass chunks on instead of collecting stdout. */
   readonly onStdout?: (chunk: string) => void;
+  /** The same for its standard error. */
+  readonly onStderr?: (chunk: string) => void;
   /** The arguments are already quoted for `cmd.exe`. */
   readonly windowsVerbatimArguments?: true;
 }
@@ -84,6 +86,7 @@ export const programStarter =
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => {
       if (stopped) return;
+      if (call.onStderr) return call.onStderr(chunk);
       if (stderr.length < MAX_OUTPUT_CHARS) stderr += chunk;
     });
     // A write after the program ended fails here instead of throwing.

@@ -27,7 +27,7 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "This Mac Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "This Mac Your bots" [level=3]
   - text: Bots work while Clawtrate is open and this Mac is awake. Running
   - button "Bring your bots over None found on this Mac yet"
@@ -46,7 +46,7 @@
         - paragraph: Studio
         - text: Not connected
     - paragraph: "Start the move on that computer first: it shows as connected here while it waits. Its bots join your list as they arrive."
-  - heading "Phones and other apps" [level=4]
+  - heading "Phones and other computers" [level=4]
   - text: Connecting a phone isn't available yet.
   - region "Paired devices":
     - heading "Paired devices" [level=4]

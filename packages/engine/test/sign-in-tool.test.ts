@@ -1230,14 +1230,14 @@ describe("#4127: a sign-in that didn't finish is a failed card with its reason",
     expect(e.stand.launches).toEqual([]);
   });
 
-  it("#4127: OpenCode and Kiro are the person's to sign in to, and an unknown agent is refused", async () => {
+  it("#4127: OpenCode is the person's to sign in to, Kiro needs a code, and an unknown agent is refused", async () => {
     const e = await engineWith({
       [ASK]: [signIn("opencode", "opencode"), signIn("kiro", "kiro"), signIn("other", "someone")],
     });
     await e.say(ASK);
     expect(replies(await e.ended(1))).toEqual([
       "Only the person can sign in to OpenCode, from Terminal on the bot's computer.",
-      "Only the person can sign in to Kiro, from Terminal on the bot's computer.",
+      "This sign-in needs a code. Use Settings.",
       "That agent isn't listed. Call list_subscriptions for the ids.",
     ]);
     expect(e.stand.launches).toEqual([]);
@@ -1293,7 +1293,8 @@ describe("#4127: a refusal before the card", () => {
     owner = true;
     await lasts("codex", contextOf(first), NOT_THE_OWNER);
     // What the agent and the engine alone decide.
-    await lasts("kiro", contextOf(first), SIGN_IN_WORDS.inTerminal("Kiro"));
+    await lasts("opencode", contextOf(first), SIGN_IN_WORDS.inTerminal("OpenCode"));
+    await lasts("kiro", contextOf(first), SIGN_IN_WORDS.needsCode);
     await lasts("someone", contextOf(first), SIGN_IN_WORDS.noAgent);
     await lasts("codex", contextOf(first, {}), SUBSCRIPTION_REFUSALS.noPrograms);
     expect(opened).toBe(0);
@@ -1452,8 +1453,8 @@ describe("#4127: what the sign-in shows stays on its page", () => {
     const device = await e.pairDevice();
     await e.say(ASK);
     let shown = await e.when((each) => openCard(each) !== undefined);
-    // One the person signs in to in Terminal, and one that isn't there, ask for nothing.
-    expect(refusal(shown, "kiro")).toBe(SIGN_IN_WORDS.inTerminal("Kiro"));
+    // One the person signs in to with a code, and one that isn't there, ask for nothing.
+    expect(refusal(shown, "kiro")).toBe(SIGN_IN_WORDS.needsCode);
     expect(refusal(shown, "other")).toBe(SIGN_IN_WORDS.noAgent);
     expect(shown.requests).toMatchObject([
       { status: "open", prompt: "Open Codex's sign-in page on the bot's computer" },

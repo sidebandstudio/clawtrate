@@ -1,6 +1,6 @@
 - status
 - region "Details":
-  - button "Back to this Mac"
+  - button "Back to this Mac": This Mac
   - heading "Details" [level=3]
   - term: Version
   - definition: 0.1.0

@@ -616,6 +616,10 @@ export const ROUTINE_COMMANDS = {
     byStart.set(`${command.id}\n${nextOffset}`, page.next);
     return { runs: page.runs.map(runOf), nextOffset };
   },
+  async readOldRuns(command, { client }) {
+    const old = await client.read("checkin.runs.old", { checkInId: command.id });
+    return (old as { taskIds: string[] }).taskIds;
+  },
   async readRoutineHistory(command, { client }) {
     const byStart = historyCursors.get(client) ?? new Map<string, Cursor>();
     historyCursors.set(client, byStart);

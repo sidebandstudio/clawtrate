@@ -25,10 +25,14 @@ import {
   TRUE_COMMAND,
   TUNNEL_OFF_SCRIPT,
   TUNNEL_ON_SCRIPT,
+  UPDATE_BEGUN,
+  UPDATE_NOW_SCRIPT,
+  UPDATE_SCRIPT,
   type Answer,
   type ReleasePackage,
   type Transport,
 } from "@clawtrate/machines";
+import { createHash } from "node:crypto";
 import { connect as dial, createServer, Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { onTestFinished, vi } from "vitest";
@@ -299,6 +303,7 @@ export async function engineBox(
     | "markAdministrator"
     | "markProgram"
   > & { home?: string; port?: number } = {},
+  runs = agents(),
 ) {
   // Short, for the control socket's path when there is one.
   const home = options.home ?? join(tempDir("box-"), options.control ? "h" : "home");
@@ -306,7 +311,7 @@ export async function engineBox(
     startEngine({
       home,
       ownerSecret: SECRET,
-      agents: agents(),
+      agents: runs,
       env: {},
       computer: { host: "box", os: "Ubuntu 24.04", arch: "x64" },
       ...options,
@@ -396,12 +401,29 @@ export type Say = {
   proof?: Partial<Answer>;
   /** Whether the host is among the known hosts. */
   known?: boolean;
+  /**
+   * The computer's own SSH key, by a word of the test's (`hostKey`): `ssh` lets nothing through
+   * until that key, and no other, is among the known ones (`kept`). Without it, it is known.
+   */
+  shows?: string;
+  /** What the computer shows once its key was read: another one answers in its place. */
+  thenShows?: string;
+  /** Holds the reading of its key until it settles. */
+  reading?: Promise<void>;
+  /** The known hosts can't be written. */
+  unwritable?: boolean;
+  /** It is reached through another computer. */
+  jump?: boolean;
   /** The install script's `result`. */
   install?: string;
   /** `service install`'s answer. */
   service?: Record<string, unknown>;
   /** The engine there doesn't run. */
   stopped?: boolean;
+  /** Another engine's id, in place of its own, as `status` there says it. */
+  engineId?: string;
+  /** What the engine's own update there prints as it ends, or that it is cut off; it has begun. */
+  update?: Promise<object | "cut">;
   /** The removal script's lines. */
   remove?: Record<string, string>;
   /** The box is off the network: every `ssh` fails as one that can't connect, or in these words. */
@@ -441,6 +463,16 @@ export const doorCode = (home: string, host: string | null = null) =>
 export const PHONE_HOST = ["box", "tail1234", "ts", "net"].join(".");
 export const PHONE_CODE = "PHONECODEABCDEFGH234";
 
+/** A made-up key, as a known-hosts line for the box has it, and as a person is shown it. */
+export function hostKey(word: string) {
+  const blob = Buffer.from(`ssh-ed25519 ${word}`.padEnd(40, "."));
+  const print = createHash("sha256").update(blob).digest("base64").replace(/=+$/, "");
+  return {
+    line: `box.example ssh-ed25519 ${blob.toString("base64")}`,
+    key: { type: "ssh-ed25519", fingerprint: `SHA256:${print}` },
+  };
+}
+
 const answer = (partial: Partial<Answer> = {}): Answer => ({
   code: 0,
   stdout: "",
@@ -455,12 +487,23 @@ const json = (value: unknown) => answer({ stdout: `${JSON.stringify(value)}\n` }
 /**
  * A transport whose box is `box`, answering as `say` says at each call (a test may change it). It
  * records what ran, by a short name (`true`, `look`, `install`, `service`, `tunnel-on`, `status`,
- * `forward`, `pair`, `phone`, `close`, `tunnel-off`, `uninstall`, `remove`), each code `pair` made, and what
- * the box's engine let in when removal started.
+ * `forward`, `pair`, `phone`, `update` (`--now`), `update-waits`, `close`, `tunnel-off`,
+ * `uninstall`, `remove`; `key`, its SSH key read), each code `pair` made, what the box's engine let
+ * in when removal started, and the lines in the known hosts (`kept`).
  */
 export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Say = {}) {
   const calls: string[] = [];
   const codes: string[] = [];
+  const kept: string[] = [];
+  /** `ssh`'s own words for the key shown, when it isn't one it knows. */
+  const refusal = () => {
+    if (say.shows === undefined || kept.includes(hostKey(say.shows).line)) return null;
+    const why =
+      kept.length === 0
+        ? "No ED25519 host key is known for box.example and you have requested strict checking."
+        : "Host key for box.example has changed and you have requested strict checking.";
+    return answer({ code: 255, stderr: `${why}\r\nHost key verification failed.\r\n` });
+  };
   const devicesAtRemoval: { id: string; name: string }[][] = [];
   /** Each forward held: its socket, and how it ends by itself. */
   const forwards: { front: Awaited<ReturnType<typeof socketInFront>>; end(): void }[] = [];
@@ -476,6 +519,8 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
     [scriptCommand(TUNNEL_OFF_SCRIPT, [])]: "tunnel-off",
     [scriptCommand(SERVICE_UNINSTALL_SCRIPT, [])]: "uninstall",
     [scriptCommand(REMOVE_SCRIPT, [])]: "remove",
+    [scriptCommand(UPDATE_NOW_SCRIPT, [])]: "update",
+    [scriptCommand(UPDATE_SCRIPT, [])]: "update-waits",
   };
   const installing = scriptCommand(INSTALL_SCRIPT, []);
   /** Each `onCheck` a call was given, as `ssh` could still call it late. */
@@ -494,6 +539,8 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
               ? say.down
               : "ssh: connect to host box.example port 22: refused\n",
         });
+      const refused = refusal();
+      if (refused) return refused;
       if (say.check && step === (say.check.at ?? "status")) {
         const { link, answered } = say.check;
         const signal = options.signal!;
@@ -535,7 +582,7 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
               : {
                   running: true,
                   port: say.port ?? box.engine.port,
-                  engineId: box.engine.engineId,
+                  engineId: say.engineId ?? box.engine.engineId,
                   version: "1.4.0",
                 },
           );
@@ -582,6 +629,21 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
                 host: PHONE_HOST,
                 expiresAt: "2026-12-10T12:05:00.000Z",
               });
+        case "update":
+        case "update-waits": {
+          const said = await new Promise<object | "cut">((resolve, reject) => {
+            const signal = options.signal!;
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            void say.update!.then(resolve);
+          });
+          const begun = `${UPDATE_BEGUN}\n`;
+          return said === "cut"
+            ? answer({ code: 255, stdout: begun })
+            : answer({
+                code: "refused" in said ? 1 : 0,
+                stdout: `${begun}${JSON.stringify(said)}\n`,
+              });
+        }
         case "tunnel-off":
           devicesAtRemoval.push(await box.devices());
           return answer();
@@ -595,16 +657,37 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
     async resolve() {
       const user = say.user ?? "sam";
       return answer({
-        stdout: `user ${user}\nhostname box.example\nport 22\nuserknownhostsfile ~/.ssh/known_hosts\n`,
+        stdout: `user ${user}\nhostname box.example\nport 22\nuserknownhostsfile ~/.ssh/known_hosts\n${say.jump ? "proxyjump gate\n" : ""}`,
       });
     },
     async known() {
-      return answer({ code: say.known === false ? 1 : 0 });
+      if (say.shows === undefined) return answer({ code: say.known === false ? 1 : 0 });
+      if (kept.length === 0) return answer({ code: 1 });
+      return answer({ stdout: `# Host box.example found: line 1\n${kept.join("\n")}\n` });
+    },
+    async newKey(_name, _host, { signal }) {
+      calls.push("key");
+      if (say.reading)
+        await Promise.race([
+          say.reading,
+          new Promise((_, reject) =>
+            signal?.addEventListener("abort", () => reject(signal.reason), { once: true }),
+          ),
+        ]);
+      if (say.down || say.shows === undefined) return null;
+      const { line, key } = hostKey(say.shows);
+      if (say.thenShows !== undefined) say.shows = say.thenShows;
+      return { line, print: `256 ${key.fingerprint} box.example (ED25519)\n` };
+    },
+    async keepKey(_file, line) {
+      if (say.unwritable) return false;
+      kept.push(line);
+      return true;
     },
     async forward() {
       calls.push("forward");
       if (say.hold) await say.hold;
-      if (say.down) return { state: "forward-failed", answer: answer({ code: 255 }) };
+      if (say.down || refusal()) return { state: "forward-failed", answer: answer({ code: 255 }) };
       const front = await socketInFront(say.leadsTo ?? box.engine.port);
       let end: (answer: Answer) => void = () => {};
       const ended = new Promise<Answer>((resolve) => (end = resolve));
@@ -633,5 +716,5 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
     await forward.front.close();
     forward.end();
   };
-  return { transport, say, calls, codes, devicesAtRemoval, forwards, drop, onChecks };
+  return { transport, say, calls, codes, kept, devicesAtRemoval, forwards, drop, onChecks };
 }

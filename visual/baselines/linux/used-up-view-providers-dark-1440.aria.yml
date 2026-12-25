@@ -27,7 +27,7 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "Claude Code":
-  - button "Back to Providers"
+  - button "Back to Providers": Providers
   - heading "Claude Code" [level=3]
   - text: Used up until 7:20 PM
   - term: Plan

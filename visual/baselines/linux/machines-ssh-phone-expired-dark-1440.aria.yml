@@ -27,16 +27,16 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "homelab Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "homelab Your bots" [level=3]
   - text: Connected · over SSH
   - button "What your bots run on"
   - button "Bring your bots over None found on homelab yet"
-  - heading "Phones and other apps" [level=4]
-  - text: Connect a phone Makes a setup code for homelab.
+  - heading "Phones and other computers" [level=4]
+  - text: Connect a phone or computer Makes a setup code for homelab.
   - button "Make a code"
-  - dialog "Connect a phone":
-    - heading "Connect a phone" [level=2]
+  - dialog "Connect a phone or computer":
+    - heading "Connect a phone or computer" [level=2]
     - button "Close"
     - status: This code has expired.
     - button "Make a new code"

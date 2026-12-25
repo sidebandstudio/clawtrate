@@ -250,13 +250,13 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(page.getByTestId("link-link-discord-direct")).toContainText(
           "Your direct messages with Clawtrate",
         );
-        // Discord names no server: two channels of one name are told apart by opening them there.
-        for (const [link, server] of [
-          ["link-discord", "880000000000000001/880000000000000002"],
-          ["link-discord-other", "880000000000000011/880000000000000012"],
+        // Two channels of one name are told apart by their servers, and lead each to its own.
+        for (const [link, called, server] of [
+          ["link-discord", "Harbour Press", "880000000000000001/880000000000000002"],
+          ["link-discord-other", "Night crew", "880000000000000011/880000000000000012"],
         ]) {
           const place = page.getByTestId(`link-${link}`);
-          await expect(place).toContainText("#rota");
+          await expect(place).toContainText(`#rota in ${called}`);
           await expect(place.getByRole("link", { name: "Open in Discord" })).toHaveAttribute(
             "href",
             `https://discord.com/channels/${server}`,
@@ -273,11 +273,14 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           .getByTestId("link-link-discord")
           .getByRole("button", { name: /^Unlink/ })
           .click();
-        await page
-          .getByTestId("confirm")
-          .getByRole("button", { name: "Unlink", exact: true })
-          .click();
+        const confirm = page.getByTestId("confirm");
+        await expect(confirm.getByRole("heading")).toHaveText(/ from #rota in Harbour Press\?$/);
+        await picture(page, name("servers-unlink"));
+        await confirm.getByRole("button", { name: "Unlink", exact: true }).click();
         await expect(linked.locator('[data-testid^="link-"]')).toHaveCount(2);
+        // One alone needs no more than its name.
+        await expect(page.getByTestId("link-link-discord-other")).toContainText("#rota");
+        await expect(page.getByTestId("link-link-discord-other")).not.toContainText("Night crew");
         await page.getByRole("button", { name: "Back to Connections" }).click();
         await expect(discord).toContainText("Direct messages and #rota");
         // A bot's own page says where that bot answers.
@@ -562,13 +565,75 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await engineStep(page, "back");
         await expect(confirm.getByRole("heading")).toHaveText("Let Otto answer you in Slack?");
 
-        // Discord has its own command, and a conversation that ended is linked again first.
+        // With no direct messages linked there is nothing to link one from, nor once their link ended.
         await connections(page, "linked", theme);
         await service(page, "discord", "Discord");
         await expect(more).toHaveCount(0);
         await connections(page, "removed", theme);
         await service(page, "slack:T0HARBOUR", "Slack");
         await expect(more).toHaveCount(0);
+      });
+
+      test("#5460: from linked direct messages in Discord a channel is linked with /clawtrate link typed there, and no page in the browser", async ({
+        page,
+      }) => {
+        await connections(page, "answers", theme);
+        await service(page, "discord", "Discord");
+        const more = page.getByRole("button", { name: "Link a channel", exact: true });
+        await more.click();
+        const card = page.getByTestId("link-command");
+        await expect(card.getByRole("heading")).toHaveText("Use /clawtrate link in Discord");
+        await expect(card).toContainText("Type it in the channel where you want to ask Otto.");
+        const waits = "Waiting for /clawtrate link in Discord";
+        await expect(card.getByRole("status")).toHaveText(waits);
+        await expect(page.getByTestId("service-linking")).toContainText(waits);
+        await picture(page, name("discord-waits"));
+        await engineStep(page, "expired");
+        await page.getByTestId("link-expired").getByRole("button", { name: "Start again" }).click();
+        // The same once more, and not Add to Discord.
+        await expect(card).toBeVisible();
+        await engineStep(page, "mentioned");
+        const confirm = page.getByTestId("link-confirm");
+        await expect(confirm.getByRole("heading")).toHaveText("Let Otto answer in #rota?");
+        await expect(confirm.getByRole("link", { name: "Open in Discord" })).toBeVisible();
+        await confirm.getByRole("button", { name: "Link", exact: true }).click();
+        await page.getByTestId("link-done").getByRole("button", { name: "Done" }).click();
+        const links = page.getByTestId("service-links");
+        await expect(links).toContainText("Your direct messages with Clawtrate");
+        await expect(links).toContainText("#rota");
+        expect(await sentTypes(page)).toEqual([
+          "linkServiceChannel",
+          "linkServiceChannel",
+          "confirmServiceLink",
+        ]);
+
+        // Where the engine can only go over Discord's own page, the page says that.
+        await connections(page, "answers", theme, { says: "wait" });
+        await service(page, "discord", "Discord");
+        await more.click();
+        await expect(card).toHaveCount(0);
+        await expect(page.getByTestId("service-linking")).toContainText(
+          "Press Authorize in your browser, then Go back to Clawtrate.",
+        );
+        await expect(more).toBeDisabled();
+      });
+
+      test('#5460: "…" links another channel in Discord the same way, with no second sign-in', async ({
+        page,
+      }) => {
+        await connections(page, "answers", theme);
+        await service(page, "discord", "Discord");
+        await page.getByRole("button", { name: "Manage Discord" }).click();
+        const more = page.getByTestId("service-more");
+        await expect(more).toContainText("Ask a bot in another Discord channel.");
+        await expect(more.getByRole("button")).toHaveText(["", "Link a channel"]);
+        await picture(page, name("discord-more"));
+        await more.getByRole("button", { name: "Link a channel" }).click();
+        await expect(more).toHaveCount(0);
+        await expect(page.getByTestId("link-command").getByRole("heading")).toHaveText(
+          "Use /clawtrate link in Discord",
+        );
+        expect(await sentTypes(page)).toEqual(["linkServiceChannel"]);
       });
 
       test("#4187: when the time runs out a card says that nothing was linked, with one button to start again", async ({
@@ -1252,7 +1317,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
                   if (each.id !== "link-discord") return each;
                   // As the engine says someone else's: with no name and no id of its place.
                   const { placeId: _, ...theirs } = each;
-                  return { ...theirs, place: null, by: "Rae" };
+                  return { ...theirs, place: null, workspace: null, by: "Rae" };
                 }),
             },
           })),

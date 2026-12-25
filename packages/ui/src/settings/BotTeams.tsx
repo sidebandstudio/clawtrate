@@ -32,6 +32,7 @@ import {
 } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
+import { asksFirstNow } from "../bots/decides-itself.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { Select } from "../bots/parts.tsx";
 import {
@@ -156,7 +157,8 @@ export function BotTeamsSection({
 }) {
   const bridge = useBridge();
   // Undefined until the engine has said which teams it keeps: nothing says there are none.
-  const { botTeams, bots, connection, tasksByBot } = useClawtrateState();
+  const state = useClawtrateState();
+  const { botTeams, bots, connection, tasksByBot } = state;
   const teams = botTeams ?? NO_TEAMS;
   const [chosen, setChosen] = useState<string | null>(null);
   useEffect(() => {
@@ -437,7 +439,7 @@ export function BotTeamsSection({
                           {team.route === "open"
                             ? TEAM_PAGE_WORDS.messagesOpen(lead.name)
                             : TEAM_PAGE_WORDS.messages(lead.name)}
-                          {lead.bot?.permissions === "ask" && (
+                          {lead.bot && asksFirstNow(state, lead.bot) && (
                             <span className="sp-team-why">
                               {TEAM_PAGE_WORDS.leadAsks(lead.name)}
                             </span>
@@ -697,6 +699,10 @@ export function BotTeamSheet({
   const lead =
     mayLead.find((each) => each.id === leadId) ?? (leadGone ? null : (mayLead[0] ?? null));
 
+  const engineAgents = useClawtrateSelector((state) => state.engineAgents);
+  const bindings = useClawtrateSelector((state) => state.accounts.bindings);
+  const leadAsks =
+    lead?.bot != null && asksFirstNow({ engineAgents, accounts: { bindings } }, lead.bot);
   const mayBeOpen = useClawtrateSelector((state) => state.connection.botTeamOpen === true);
   const [route, setRoute] = useState<TeamChat["route"]>(team?.route ?? "lead");
   const [error, setError] = useState<{ at: "name" | "bots" | "save"; text: string } | null>(null);
@@ -995,7 +1001,7 @@ export function BotTeamSheet({
                   }}
                   testId="team-lead"
                 />
-                {lead?.bot?.permissions === "ask" && (
+                {lead && leadAsks && (
                   <p className="b-hint">{TEAM_PAGE_WORDS.leadAsks(lead.name)}</p>
                 )}
               </div>

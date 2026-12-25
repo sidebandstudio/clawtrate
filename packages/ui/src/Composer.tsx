@@ -1422,6 +1422,7 @@ export function Composer({
       return;
     }
     if (stoppable === null) return;
+    // One the engine refused or never answered is told on the run (`Run.stopError`), as a notice.
     void bridge.send({ type: "stopRun", key: taskKey, runId: stoppable }).catch(() => {});
     onAnnounce("Stopping");
   }, [bridge, taskKey, onAnnounce, onNotice, teamName, stoppable]);

@@ -8,10 +8,11 @@ import { useState, type ReactNode, type RefObject } from "react";
 import { runsComputer } from "../access.ts";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { computerLabel, machineName } from "../format.ts";
 import { CheckIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
+import { needsYes, notHeldTo } from "./decides-itself.ts";
 import { Dialog } from "./Dialog.tsx";
 import { Select } from "./parts.tsx";
 import { requestBotSettings } from "./settings-request.ts";
@@ -207,6 +208,10 @@ function MoveSheet({
     nameOf: providerName,
   });
   const canMove = sheet.canMove && !busy;
+  const state = useClawtrateState();
+  const agent = choices.find((each) => each.account === chosen)?.agent;
+  // Said above the button: pressing it is the yes.
+  const held = agent !== undefined && canMove && needsYes(state, bot, agent) ? agent : null;
   const move = async () => {
     if (!canMove || chosen === null) return;
     setBusy(true);
@@ -217,6 +222,7 @@ function MoveSheet({
         botId: bot.id,
         worksOn: to,
         account: chosen,
+        ...(held !== null && { withoutAsking: held }),
         stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
       });
       onMoved(name);
@@ -286,6 +292,11 @@ function MoveSheet({
               {line}
             </p>
           ))}
+          {held !== null && (
+            <p className="b-hint" role="status" id="b-move-held">
+              {notHeldTo(bot.name, held)}
+            </p>
+          )}
           {away === null && error !== null && (
             <p className="b-field-error" role="alert">
               {error}
@@ -299,6 +310,7 @@ function MoveSheet({
             data-variant="primary"
             data-size="lg"
             disabled={!canMove}
+            aria-describedby={held === null ? undefined : "b-move-held"}
             onClick={() => void move()}
             data-testid="move-bot-confirm"
           >

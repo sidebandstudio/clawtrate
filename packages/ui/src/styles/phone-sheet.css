@@ -87,6 +87,13 @@
   margin-top: 4px;
 }
 
+/* One under the other on a narrow window, Copy code stays under the line that speaks of it. */
+@media (max-width: 687px) {
+  .phone-sheet[data-screen="code"] .b-actions.phone-sheet-foot {
+    flex-direction: column;
+  }
+}
+
 .phone-sheet .b-actions.phone-sheet-foot > .button:only-of-type {
   margin-left: auto;
   margin-right: auto;

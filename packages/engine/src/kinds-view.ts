@@ -61,6 +61,8 @@ const LISTS: Readonly<Record<string, { list: string; by: "agent" | "botId" | "su
   "machine.models": { list: "agents", by: "agent" },
   "connection.log": { list: "entries", by: "agent" },
   "messages.search": { list: "hits", by: "botId" },
+  // Those named so of any bot.
+  "tasks.archived": { list: "tasks", by: "botId" },
   "checkins.list": { list: "checkIns", by: "botId" },
   // What the bots asked from a bot team's chat said and asked for, and where each stands.
   "botTeam.entries": { list: "entries", by: "botId" },
