@@ -22,11 +22,13 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+type Closing = "keep" | "quit" | null;
+
 /**
- * Settings › General on the engine, with Windows' choice as `closing` gives it, or none, and with
- * `refused` a host that can't save a change.
+ * The chat on the engine, with Windows' choice as `closing` gives it, or none, and with `refused` a
+ * host that can't save a change.
  */
-async function general(page: Page, theme: Theme, closing: "keep" | "quit" | null, refused = false) {
+async function chat(page: Page, theme: Theme, closing: Closing, refused = false) {
   const choice =
     (closing === null ? "" : `&window-close=${closing}`) +
     (refused ? "&window-close-save=fails" : "");
@@ -36,6 +38,11 @@ async function general(page: Page, theme: Theme, closing: "keep" | "quit" | null
     `scene=main&${OTTO_DISK}&panel=closed&engine=on${windows}${choice}`,
     theme,
   );
+}
+
+/** Settings › General there. */
+async function general(page: Page, theme: Theme, closing: Closing, refused = false) {
+  await chat(page, theme, closing, refused);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings
@@ -119,8 +126,10 @@ test.describe("Keep running on Windows, pressed", () => {
   test("#5498: search finds General by the switch's name, only where the app has it", async ({
     page,
   }) => {
-    const search = async (closing: "keep" | null) => {
-      await general(page, "dark", closing);
+    // From the chat, so the switch shows only once the result is pressed.
+    const search = async (closing: Closing) => {
+      await chat(page, "dark", closing);
+      await expect(settingsPage(page)).toHaveCount(0);
       await page.keyboard.press("ControlOrMeta+k");
       await page.getByRole("combobox").fill("window closes");
       return page.getByRole("option", { name: "Setting General", exact: true });
