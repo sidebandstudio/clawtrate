@@ -56,10 +56,17 @@ async function send(peer: Peer, t: "command" | "call", kind: string, payload: Fr
 /** An engine on `home` whose OpenCode is the made-up one, asked of its limit only when `asks`. */
 async function engineOn(
   home: string,
-  { look = { found: true, onlyFree: true, models: FREE }, asks = true, env = {} } = {} as {
+  {
+    look = { found: true, onlyFree: true, models: FREE },
+    asks = true,
+    env = {},
+    startEnv = () => ({}),
+  } = {} as {
     look?: AgentLook;
     asks?: boolean;
     env?: Record<string, string>;
+    /** More for the `nth` start of the program. */
+    startEnv?: (nth: number) => Record<string, string>;
   },
 ) {
   chmodSync(FAKE, 0o755);
@@ -81,7 +88,8 @@ async function engineOn(
     },
     start: (launch) => {
       launches.push(launch);
-      return spawnCodex(launch, ((...args: Parameters<typeof spawn>) => {
+      const given = { ...launch, env: { ...launch.env, ...startEnv(launches.length) } };
+      return spawnCodex(given, ((...args: Parameters<typeof spawn>) => {
         const child = spawn(...args);
         pids.push(child.pid!);
         ends.push(new Promise((resolve) => child.once("close", resolve)));
@@ -257,4 +265,57 @@ describe("a bot on OpenCode's free models, once they are used up", () => {
     await send(peer, "command", "message.send", { taskId, text: "used up until later" });
     expect(await ended(peer)).toMatchObject(USED_UP);
   });
+});
+
+it("#5080: a bot that asks first says when OpenCode didn't take its rules, and the same message goes on a new program", async () => {
+  const { peer, pids } = await engineOn(join(tempDir("engine-free-"), "home"), {
+    startEnv: (nth) => (nth === 1 ? { FAKE_RULE_AFTER: "bash" } : {}),
+  });
+  const { botId, taskId } = await otto(peer);
+  await send(peer, "command", "bot.update", { botId, permissions: "ask" });
+  await send(peer, "command", "message.send", { taskId, text: "Hello" });
+  const end = await ended(peer);
+  expect(end).toMatchObject({
+    ...{ status: "failed", failureKind: "other" },
+    failureMessage:
+      "OpenCode didn't take the rules for Ask before changes, so nothing was sent. Try again, or let Otto run on something else.",
+  });
+  expect(end).not.toHaveProperty("failureDetail");
+  await vi.waitFor(() => expect(running(pids[0]!)).toBe(false), 5_000);
+  await send(peer, "command", "message.send", { taskId, text: "Hello" });
+  expect(await ended(peer)).toMatchObject({ status: "finished" });
+  expect(pids).toHaveLength(2);
+});
+
+it("#5080: a bot's chat says once what it works without on OpenCode while it asks first, and again once that was off", async () => {
+  const { peer } = await engineOn(join(tempDir("engine-free-"), "home"));
+  const { botId, taskId } = await otto(peer);
+  /** What the chat says of it, as it is opened anew. */
+  const said = async () => {
+    peer.send({ t: "unfollow", stream: "task", taskId });
+    peer.send({ t: "follow", stream: "task", taskId });
+    const { messages } = await until(peer, (frame) =>
+      frame.t === "task.snapshot"
+        ? (frame as unknown as { messages: { role: string; text: string; line: unknown }[] })
+        : undefined,
+    );
+    return messages.filter(({ text }) => text.includes("asks before changes"));
+  };
+  // In words of its own, with no kind of line an older app wouldn't show.
+  const line = {
+    ...{ role: "system", line: null },
+    text: "While Otto asks before changes, it works without helpers on OpenCode.",
+  };
+  for (const [permissions, lines] of [
+    ["full", []],
+    ["ask", [line]],
+    ["ask", [line]],
+    ["full", [line]],
+    ["ask", [line, line]],
+  ] as const) {
+    await send(peer, "command", "bot.update", { botId, permissions });
+    await send(peer, "command", "message.send", { taskId, text: "Hello" });
+    expect(await ended(peer)).toMatchObject({ status: "finished" });
+    expect(await said()).toMatchObject(lines);
+  }
 });

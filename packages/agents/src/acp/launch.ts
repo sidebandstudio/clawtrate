@@ -1,13 +1,45 @@
 // How an ACP agent's program is found and started. What differs between agents is in its
 // `AcpAgent`; the rest is the same for every one.
 
-import type { AgentModel, OpenSessionInput, PermissionMode, ProgramLaunch } from "../adapter.ts";
+import type {
+  AgentModel,
+  AskPart,
+  OpenSessionInput,
+  PermissionMode,
+  ProgramLaunch,
+} from "../adapter.ts";
 import { isProgram, programOnPath } from "../find.ts";
 import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "../codex/launch.ts";
 import type { QuestionForm } from "./asks.ts";
 import type { SettingName } from "./config.ts";
 import type { PrintedSignIn } from "./device-sign-in.ts";
 import type { LocalAccess, OwnFile } from "./local-access.ts";
+import type { OpenCodeRule } from "./opencode-rules.ts";
+
+/**
+ * How a turn's text goes to a program that has commands of its own. Every agent says one:
+ *
+ * - `only`: the commands a turn may run, in lower case. A turn whose text starts with "/" and the
+ *   name of any other, whatever its case and the space before it, is not sent, so a command a
+ *   later version adds is refused until it is named here.
+ * - `"words"`: every message is read as words. One whose first character is no letter and no digit
+ *   has `WORDS_LEAD` before it.
+ * - `asWritten`: a turn goes as it is, and why that is right for this program.
+ */
+export type OwnCommands =
+  | { readonly only: readonly string[] }
+  | "words"
+  | { readonly asWritten: string };
+
+/** The commands a turn may run in `agent`'s program; undefined for one that isn't held to a list. */
+export const commandsSent = ({ ownCommands }: AcpAgent): readonly string[] | undefined =>
+  typeof ownCommands === "object" && "only" in ownCommands ? ownCommands.only : undefined;
+
+/** Whether `agent` reads every message as words: also one that says nothing of its commands. */
+export const readsWords = ({ ownCommands }: AcpAgent): boolean => typeof ownCommands !== "object";
+
+/** The line before a message to an agent that reads every one as words. */
+export const WORDS_LEAD = "Message:\n";
 
 /** One agent that speaks ACP: its program and what it does differently. */
 export interface AcpAgent {
@@ -37,12 +69,14 @@ export interface AcpAgent {
   /**
    * The environment that binds every model call of the program to `model`, for this process only;
    * undefined when `model` cannot be bound. An agent without one is not bound. `engineAsks`: the
-   * engine's own tools it asks about itself, so the program doesn't.
+   * engine's own tools it asks about itself, so the program doesn't. `theirs`: what the person's
+   * own settings forbid (`rulesInForce`).
    */
   readonly bind?: (
     model: string,
     permissionMode?: PermissionMode,
     engineAsks?: readonly string[],
+    theirs?: readonly OpenCodeRule[],
   ) => Readonly<Record<string, string>> | undefined;
   /**
    * The permission modes the binding holds the program to: given one, every call asks as it says,
@@ -50,6 +84,34 @@ export interface AcpAgent {
    * say, and a session given a mode is refused.
    */
   readonly permissionModes?: readonly PermissionMode[];
+  /**
+   * For a program that runs each conversation as one of several agents, offered as its session's
+   * mode: for a permission mode, the one every prompt goes out in, set and confirmed before it, in
+   * a conversation taken up again too. For another permission mode a conversation keeps the one it
+   * is in, or goes on in the first the program offers once that one is gone.
+   */
+  readonly sessionModes?: Partial<Record<PermissionMode, string>>;
+  /** What a bot that asks first does without on it, said before each prompt. */
+  readonly asksWithout?: readonly AskPart[];
+  /**
+   * How such a program says which rules it runs that mode by: what is asked of it before every
+   * prompt, and whether the answer says they are the ones the start's own variables, `env`, give.
+   */
+  readonly rulesInForce?: {
+    /** The paths asked, for the conversation `id` in the folder `cwd`. */
+    readonly paths: (cwd: string, id: string) => readonly string[];
+    /**
+     * Whether they are, by their answers in that order, for the program as it was started;
+     * undefined where one says nothing of it.
+     * `theirs` is what the start was bound with; when the person's settings, as this start read
+     * them, forbid something else, that: the program has to start again with it.
+     */
+    readonly read: (
+      answers: readonly unknown[],
+      launch: Pick<ProgramLaunch, "cwd" | "env">,
+      theirs: readonly OpenCodeRule[],
+    ) => boolean | { readonly theirs: readonly OpenCodeRule[] } | undefined;
+  };
   /**
    * For an agent held to a permission mode by how it starts rather than by a binding: for each mode
    * it offers, the arguments after `args` and the variables over the session's that start it so.
@@ -60,14 +122,8 @@ export interface AcpAgent {
       { readonly args: readonly string[]; readonly env: Readonly<Record<string, string>> }
     >
   >;
-  /**
-   * For a program that runs one of its own commands from a prompt whose text starts with "/" and
-   * the command's name, whatever its case and the space before it, where one can change what it
-   * does without asking: the commands a turn may run so, in lower case. A turn whose text starts
-   * with any other is not sent, so a command a later version adds is refused until it is named
-   * here. Not given: a turn goes as written.
-   */
-  readonly commandsInText?: readonly string[];
+  /** What becomes of a turn whose text could start with a command of the program's own. */
+  readonly ownCommands: OwnCommands;
   /**
    * How a look reads the sign-in of a program with no command for it: by loading a conversation
    * that can't exist (`NO_CONVERSATION`). Refused with the protocol's auth-required code, it is

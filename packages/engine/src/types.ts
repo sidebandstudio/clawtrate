@@ -219,6 +219,10 @@ export interface StateView
    * bot's, a check-in's, an import's or the first message of a task a bot started.
    */
   sentByClient(id: string): boolean;
+  /** Whether the task is its bot's main one or began with a person's words: no routine's, no other bot's. */
+  begunByPerson(taskId: string): boolean;
+  /** What the bot works without while it asks first, as a chat of its said last (`turn.asks-without`). */
+  saidWithout(botId: string): string | undefined;
   /**
    * The first message (`turns/first-message.ts`) of the newest message the person sent into the
    * turns `turnIds` that was given, else of the turn's own message.
