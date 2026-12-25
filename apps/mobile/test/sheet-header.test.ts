@@ -6,12 +6,13 @@ import { SheetHeader } from "../src/components/SheetHeader.tsx";
 import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import type { WindowShape } from "../src/presentation/panes.ts";
 
+const dimensions = vi.hoisted(() => ({ width: 466, height: 678, fontScale: 1, scale: 3 }));
 vi.mock("react-native", () => ({
   StyleSheet: { absoluteFill: {} },
   View: "View",
   Text: "Text",
   Pressable: "Pressable",
-  useWindowDimensions: () => ({ width: 466, height: 678, fontScale: 1, scale: 3 }),
+  useWindowDimensions: () => dimensions,
 }));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaListener: "SafeAreaListener",
@@ -137,3 +138,26 @@ it.each<[string, WindowShape | null]>([
     await act(async () => screen.unmount());
   },
 );
+
+it("#5747: at the largest text size on the regular iPhone, the title is whole on its own row under Cancel and the filled button", async () => {
+  dimensions.fontScale = 3.12;
+  try {
+    const { screen, host } = await draw(null);
+    const row = host("rename-header");
+    const title = host("rename-title");
+    expect(row.findAll((node) => String(node.type) === "Pressable")).toHaveLength(2);
+    expect(row.findAll((node) => node === title)).toEqual([]);
+    // In tree order, which is top to bottom here: the button row, then the title's row.
+    const titleRow = viewOf(title);
+    expect(screen.root.findAll((node) => node === row || node === titleRow)).toEqual([
+      row,
+      titleRow,
+    ]);
+    expect(style(title)).not.toHaveProperty("flex");
+    expect(title.props.numberOfLines).toBeUndefined();
+    expect(title.props.accessibilityRole).toBe("header");
+    await act(async () => screen.unmount());
+  } finally {
+    dimensions.fontScale = 1;
+  }
+});
