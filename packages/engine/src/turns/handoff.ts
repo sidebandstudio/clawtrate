@@ -274,8 +274,8 @@ interface ChangeRow {
 
 /**
  * The handoff for a new conversation of `taskId`'s agent: what was said in the task before the turn
- * of the message `before`, as its agent's programs were given it, after the last line that says a
- * conversation was brought over (which the bot starts fresh from); undefined when nothing was. What
+ * of the message `before`, as its agent's programs were given it, but not what a line says was
+ * brought over from another app (which the bot starts fresh from); undefined when nothing was. What
  * was said while that message waited, such as the answer to the one ahead of it, comes after it in
  * the task and is in it. So is what was said in an earlier attempt at it, marked as that. Not in it
  * is a message whose own run still waits, which gives it then, nor any of `without`.
@@ -294,25 +294,22 @@ export function taskHandoff(
 ): string | undefined {
   const { taskId } = input;
   const task = record.view((state) => state.task(taskId));
-  const read = record.givenMessages(taskId, HANDOFF_READ_MESSAGES);
-  if (task === undefined || read === undefined) return undefined;
+  if (task === undefined) return undefined;
+  const { messages: read, earlier } = record.saidHere(taskId, HANDOFF_READ_MESSAGES);
   const attempts = new Set(
     record.view((state) => state.turnsOfMessage(input.before)).map((turn) => turn.id),
   );
   const waiting = record.view((state) => state.waitingMessages(taskId));
   const isSaid = (message: Message): boolean =>
     message.id !== input.before && !waiting.has(message.id) && !input.without?.has(message.id);
-  const brought = read.messages.findLastIndex((message) => message.line?.kind === "fresh-start");
   // A returned result the agent has yet to see goes in its own note, even if this program
   // can resume the conversation. A fresh one should not be given it twice.
   const messages = record.view((state) =>
-    read.messages
-      .slice(brought + 1)
-      .filter(
-        (message) =>
-          isSaid(message) &&
-          (message.fromTask === undefined || message.role !== "bot" || state.given(message.id)),
-      ),
+    read.filter(
+      (message) =>
+        isSaid(message) &&
+        (message.fromTask === undefined || message.role !== "bot" || state.given(message.id)),
+    ),
   );
   const entryOf = (message: Message): HandoffEntry => ({
     id: message.id,
@@ -336,7 +333,6 @@ export function taskHandoff(
     .filter((message) => message.role !== "system")
     .map(entryOf)
     .filter((entry) => entry.text.trim() !== "" || entry.files.length > 0);
-  const earlier = brought === -1 && read.earlier;
   // Past the messages read, the opening is read on its own, and kept as one among them is.
   const first = earlier ? record.openingMessage(taskId) : undefined;
   const opening = first === undefined || !isSaid(first) ? undefined : entryOf(first);
