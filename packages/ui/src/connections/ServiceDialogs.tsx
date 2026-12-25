@@ -26,6 +26,7 @@ import { flushSync } from "react-dom";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
+import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
 import { CheckIcon, CloseIcon } from "../icons.tsx";
 import { ServiceMark } from "./service-marks.tsx";
 import { clockTime } from "../format.ts";
@@ -120,7 +121,7 @@ function Facts({ rows }: { rows: [string, ReactNode][] }) {
 function cannotWords(state: ServiceLinksState, botId: string): string | undefined {
   const why = state.cannotLink.find((each) => each.botId === botId)?.why;
   // Any other reason, one of a newer engine's too, is only that it can't be now.
-  return why && SERVICE_WORDS.cannot[why === "codex" ? why : "other"];
+  return why && SERVICE_WORDS.cannot(ENGINE_AGENT_NAMES[why]);
 }
 
 /**

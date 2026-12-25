@@ -1095,6 +1095,20 @@ it("#4187: only an Owner links a bot, from a device that may manage, and nothing
   expect(f.record.view((state) => state.ownerPerson())).toBeNull();
 });
 
+it("#5851: says which agent keeps a bot from being linked, and nothing of one that can be", async () => {
+  const f = await open();
+  const kiro = { agent: "kiro", subscription: "kiro", model: null, effort: null };
+  f.commit("bot.update", { botId: "maple", ...kiro }, APP);
+  expect(f.chat.notLinkable("maple")).toBeUndefined();
+  f.limits = false;
+  expect(f.chat.notLinkable("maple")).toBe("kiro");
+  expect(f.chat.notLinkable("cedar")).toBe("codex");
+  f.limits = true;
+  f.db.exec("UPDATE bots SET works_on = 'mac-2' WHERE id = 'maple'");
+  expect(f.chat.notLinkable("maple")).toBe("other");
+  expect(f.chat.notLinkable("nobody")).toBe("other");
+});
+
 it("#4187: only a bot here, on an agent that can be held to only answering, is linked", async () => {
   const f = await open();
   f.limits = false;

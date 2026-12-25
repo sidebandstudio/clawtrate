@@ -1837,10 +1837,10 @@ export class ChatServices {
       offered: [...offered, ...new Set(kept)],
       reachable: this.#socket.reachable,
       links,
-      cannotLink: this.#state
-        .bots()
-        .filter(({ id }) => !this.chat.linkable(id))
-        .map(({ agent, id }) => ({ botId: id, why: agent === "codex" ? "codex" : "other" })),
+      cannotLink: this.#state.bots().flatMap(({ id: botId }) => {
+        const why = this.chat.notLinkable(botId);
+        return why === undefined ? [] : [{ botId, why }];
+      }),
       // Only where it began: no other device can go on with it.
       linking:
         (attempt?.device === device ? attempt.step : undefined) ??
