@@ -5,8 +5,8 @@
   - text: Connected · over SSH
   - button "Bring your bots over None found on homelab yet"
   - text: Mark this Mac as yours homelab doesn't ask for a password in Terminal, so it can't confirm that you're its owner. Turn the password for sudo back on there to mark a device as yours.
-  - heading "Phones and other apps" [level=4]
-  - text: Connect a phone Makes a setup code for homelab.
+  - heading "Phones and other computers" [level=4]
+  - text: Connect a phone or computer Makes a setup code for homelab.
   - button "Make a code"
   - region "Paired devices":
     - heading "Paired devices" [level=4]

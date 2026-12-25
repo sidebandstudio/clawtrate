@@ -4,20 +4,20 @@
   - heading "This PC Your bots" [level=3]
   - text: Bots work while Clawtrate is open and this PC is awake. Running
   - button "Bring your bots over None found on this PC yet"
-  - heading "Phones and other apps" [level=4]
-  - text: Connect a phone Makes a setup code to scan.
+  - heading "Phones and other computers" [level=4]
+  - text: Connect a phone or computer Makes a setup code to scan or copy.
   - button "Make a code"
-  - dialog "Connect a phone":
-    - heading "Connect a phone" [level=2]
+  - dialog "Connect a phone or computer":
+    - heading "Connect a phone or computer" [level=2]
     - button "Close"
     - status:
       - paragraph: iPhone is connected
       - paragraph: It can do everything in Clawtrate on this PC.
-    - paragraph: If that wasn't your phone, remove it.
+    - paragraph: If that wasn't yours, remove it.
     - button "Remove"
     - button "Done"
   - heading "Sharing" [level=4]
-  - text: Reachable with Tailscale Phones on your Tailscale network.
+  - text: Reachable with Tailscale Devices on your Tailscale network.
   - button "Turn off Tailscale…"
   - button "Turn off sharing…"
   - region "Paired devices":

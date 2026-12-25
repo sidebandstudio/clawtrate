@@ -4,8 +4,8 @@
   - heading "This Mac Your bots" [level=3]
   - text: Bots work while this Mac is awake. Running
   - button "Bring your bots over None found on this Mac yet"
-  - heading "Phones and other apps" [level=4]
-  - text: Connect a phone Makes a setup code for this Mac.
+  - heading "Phones and other computers" [level=4]
+  - text: Connect a phone or computer Makes a setup code for this Mac.
   - button "Make a code"
   - text: "To remove every phone and app at once, including this one, run this in Terminal:"
   - code: ~/.local/bin/clawtrate-engine sharing off

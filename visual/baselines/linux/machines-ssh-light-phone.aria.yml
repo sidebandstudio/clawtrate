@@ -9,7 +9,7 @@
     - button "This Mac Bots here work while Clawtrate is open and this Mac is awake."
   - group "Paired with homelab":
     - heading "Paired with homelab" [level=4]
-    - button "Phones and other apps Paired": Phones and other apps iPhone Paired
+    - button "Phones and other computers Paired": Phones and other computers iPhone Paired
     - paragraph: Open a computer to check its connection or switch to it.
   - link "Get the iPhone app on TestFlight":
     - /url: https://testflight.apple.com/join/eHGeScRV

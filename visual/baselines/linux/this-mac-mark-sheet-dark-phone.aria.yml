@@ -16,7 +16,7 @@
     - code: sudo -k …
     - button "Copy command"
     - status
-  - heading "Phones and other apps" [level=4]
+  - heading "Phones and other computers" [level=4]
   - text: Connecting a phone isn't available yet.
   - region "Paired devices":
     - heading "Paired devices" [level=4]

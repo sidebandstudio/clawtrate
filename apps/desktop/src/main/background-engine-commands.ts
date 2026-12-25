@@ -1,5 +1,5 @@
 // This Mac's background engine's buttons, on the desktop host. Connect can turn that engine's
-// sharing on and make a device's session there, Start and Update run its program, Let phones in
+// sharing on and make a device's session there, Start and Update run its program, Let devices in
 // opens it to phones, and each of the others restarts the app, so they are answered here and not by
 // a window's session: only for the app's own page while it is still there (`caller`), only by a
 // launch that looks for that engine at all, and always as a value.

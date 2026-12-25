@@ -911,9 +911,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await settings.getByTestId("settings-your-phone").click();
       const card = settings.getByTestId("let-phones-in");
       await expect(card.locator("small")).toHaveText(
-        "Once you let phones in, they can connect from anywhere with Tailscale.",
+        "Once you let devices in, they can connect from anywhere with Tailscale.",
       );
-      await expect(card.getByRole("button", { name: "Let phones in" })).toBeVisible();
+      await expect(card.getByRole("button", { name: "Let devices in" })).toBeVisible();
       const off = settings.getByTestId("in-terminal");
       await expect(off).toHaveCount(1);
       await expect(off).toContainText(
@@ -932,7 +932,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // Without Tailscale, the Wi-Fi.
       await drop(page, WITH_PROGRAM, { ...NOT_YET, tunnel: { on: false, available: false } });
       await expect(card.locator("small")).toHaveText(
-        "Once you let phones in, they can connect on the same Wi-Fi as this Mac.",
+        "Once you let devices in, they can connect on the same Wi-Fi as this Mac.",
       );
       await picture(page, `background-phones-wifi-dark-${size.name}.png`);
       // Let in: the engine says so, and the code's row takes the button's place.
@@ -949,13 +949,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `background-phones-dark-${size.name}.png`);
     });
 
-    test("#4124: Let phones in says that it runs, is one press, and gives its place to the code's row once phones can get in", async ({
+    test("#4124: Let devices in says that it runs, is one press, and gives its place to the code's row once phones can get in", async ({
       page,
     }) => {
       const { settings, card } = await phonesOut(page, "phones-out");
       await hold(page);
-      await card.getByRole("button", { name: "Let phones in" }).click();
-      const under = card.getByRole("button", { name: "Letting phones in…" });
+      await card.getByRole("button", { name: "Let devices in" }).click();
+      const under = card.getByRole("button", { name: "Letting devices in…" });
       await expect(under).toHaveAttribute("aria-disabled", "true");
       await under.click({ force: true });
       await expect
@@ -976,7 +976,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.getByRole("button", { name: "Make a code" })).toBeVisible();
       await expect(settings.locator("#b-section-title")).toBeFocused();
       await expect(
-        settings.getByRole("status").filter({ hasText: "Phones can connect now." }),
+        settings.getByRole("status").filter({ hasText: "Devices can connect now." }),
       ).toHaveCount(1);
     });
 
@@ -984,7 +984,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       page,
     }) => {
       const { settings, card } = await phonesOut(page, "phones-out", "tailscale-not-running");
-      await card.getByRole("button", { name: "Let phones in" }).click();
+      await card.getByRole("button", { name: "Let devices in" }).click();
       await expect(card.getByRole("alert")).toHaveText(
         "Tailscale isn't running on this Mac. Open it, then press Try again.",
       );
@@ -1000,7 +1000,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.getByRole("alert")).toBeVisible();
       await hold(page);
       await card.getByRole("button", { name: "Use Wi-Fi instead" }).click();
-      const under = card.getByRole("button", { name: "Letting phones in…" });
+      const under = card.getByRole("button", { name: "Letting devices in…" });
       await expect(under).toBeFocused();
       await expect(card.getByRole("alert")).toHaveCount(0);
       await expect(card.locator("small")).toContainText("on the same Wi-Fi");
@@ -1020,21 +1020,21 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       [
         "wifi-key-gone",
         "key-gone",
-        "This Mac lost the key your devices check. To let phones in, make a new key.",
+        "This Mac lost the key your devices check. To let devices in, make a new key.",
       ],
     ] as const)
       test(`#4124: on the Wi-Fi, the page says why phones weren't let in and what to do next, until it is opened again (${name})`, async ({
         page,
       }) => {
         const { settings, card } = await phonesOut(page, "phones-out-wifi", answer);
-        await card.getByRole("button", { name: "Let phones in" }).click();
+        await card.getByRole("button", { name: "Let devices in" }).click();
         await expect(card.getByRole("alert")).toHaveText(words);
         await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
         await expect(card.locator("code")).toHaveCount(0);
         await picture(page, `background-phones-${name}-dark-${size.name}.png`);
         await settings.getByRole("button", { name: "Back to Computers" }).click();
         await settings.getByTestId("settings-your-phone").click();
-        await expect(card.getByRole("button", { name: "Let phones in" })).toBeVisible();
+        await expect(card.getByRole("button", { name: "Let devices in" })).toBeVisible();
         await expect(card.getByRole("alert")).toHaveCount(0);
       });
 
@@ -1042,7 +1042,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       page,
     }) => {
       const { settings, card } = await phonesOut(page, "phones-out-wifi", "wifi-key-gone");
-      await card.getByRole("button", { name: "Let phones in" }).click();
+      await card.getByRole("button", { name: "Let devices in" }).click();
       await card.getByRole("button", { name: "Make a new key" }).click();
       const ask = page.getByTestId("new-key");
       await expect(ask.getByRole("heading")).toHaveText("Make a new key?");
@@ -1060,7 +1060,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.getByRole("button", { name: "Make a code" })).toBeVisible();
     });
 
-    test("#4124: with Tailscale not there and the Wi-Fi already on, no button offers to let phones in", async ({
+    test("#4124: with Tailscale not there and the Wi-Fi already on, no button offers to let devices in", async ({
       page,
     }) => {
       const { settings, card } = await phonesOut(page, "phones-out");

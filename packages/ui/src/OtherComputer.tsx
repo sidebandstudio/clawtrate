@@ -92,10 +92,11 @@ export const OTHER_WORDS = {
   thatComputer: "that computer",
   where: "Where do I get one?",
   openThere: "Clawtrate is open on that computer",
-  openThereLine: "There: Settings, Computers, Connect a phone, then Copy code.",
+  openThereLine:
+    "On the other computer: Settings › Computers › This Mac or This PC › Connect a phone or computer, then Copy code.",
   noWindow: "It runs there with no window",
-  phones: "Phones and other apps",
-  phone: "Connect a phone",
+  phones: "Phones and other computers",
+  phone: "Connect a phone or computer",
   phoneLine: (name: string) => `Makes a setup code for ${name}.`,
   makeCode: "Make a code",
   copyCode: "Copy code",
@@ -2193,7 +2194,7 @@ export function OtherPhone({
       <div className="facts settings-card" data-testid="other-phone">
         <div className="settings-card-row">
           <span className="settings-card-text">
-            <span className="settings-card-title">{OTHER_WORDS.phone}</span>
+            <span className="settings-card-title other-wrap">{OTHER_WORDS.phone}</span>
             {code === "expired" ? (
               <small role="status">{PHONE_SHEET_WORDS.expired}</small>
             ) : (

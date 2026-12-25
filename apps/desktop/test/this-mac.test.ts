@@ -2646,7 +2646,7 @@ describe("starting and updating this Mac's background engine", () => {
   });
 });
 
-describe("letting phones in to this Mac's background engine", () => {
+describe("letting devices in to this Mac's background engine", () => {
   /** What its status says of the two ways in: none on, and Tailscale there. */
   const OUT = {
     tunnel: { on: false, available: true },
@@ -2695,7 +2695,7 @@ describe("letting phones in to this Mac's background engine", () => {
     return { here, now, asked, socket };
   }
 
-  it("#4124: Let phones in asks the engine for the one way it names, with nothing added", async () => {
+  it("#4124: Let devices in asks the engine for the one way it names, with nothing added", async () => {
     const at = mac();
     const { here, now, asked } = await joined(at);
     // What else a page put on it goes nowhere.
@@ -2753,7 +2753,7 @@ describe("letting phones in to this Mac's background engine", () => {
     expect(asked()).toEqual([]);
   });
 
-  it("#4124: each way Tailscale can't let phones in says why, with nothing of the engine's words", async () => {
+  it("#4124: each way Tailscale can't let devices in says why, with nothing of the engine's words", async () => {
     const { here, now, asked } = await joined(mac());
     const ends = [
       ...(
@@ -2788,7 +2788,7 @@ describe("letting phones in to this Mac's background engine", () => {
     expect(asked()).toHaveLength(ends.length + 1);
   });
 
-  it("#4124: each way the Wi-Fi can't let phones in says why, with nothing of the engine's words", async () => {
+  it("#4124: each way the Wi-Fi can't let devices in says why, with nothing of the engine's words", async () => {
     const { here, now } = await joined(mac());
     now.said = NO_TAILSCALE;
     const ends = [

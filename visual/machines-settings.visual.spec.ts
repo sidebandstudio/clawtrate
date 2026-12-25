@@ -347,7 +347,7 @@ for (const theme of ["dark", "light"] as const) {
         for (const [state, line, button] of [
           [
             "no-phone",
-            "Your phone can't reach homelab yet. Check that Tailscale is on and signed in on homelab, then press Try again.",
+            "Your other devices can't reach homelab yet. Check that Tailscale is on and signed in on homelab, then press Try again.",
             "Try again",
           ],
           ["not-installed", "Clawtrate isn't installed on homelab any more.", "Install again"],
@@ -356,11 +356,7 @@ for (const theme of ["dark", "light"] as const) {
             "Clawtrate isn't running on homelab. Press Try again to start it there.",
             "Try again",
           ],
-          [
-            "phone-code-failed",
-            "Couldn't make a code for your phone. Press Try again.",
-            "Try again",
-          ],
+          ["phone-code-failed", "Couldn't make a code. Press Try again.", "Try again"],
         ] as const)
           test(`the SSH machine's phone: ${state}`, async ({ page }) => {
             const card = await phonePage(page, { kind: "refused", state, at: "pair" });

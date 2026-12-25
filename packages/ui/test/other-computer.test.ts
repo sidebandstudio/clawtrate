@@ -218,7 +218,9 @@ describe("Connect to another computer", () => {
     const open = sheet(null, true);
     expect(open).not.toContain("Where do I get one?");
     expect(open).toContain("Clawtrate is open on that computer");
-    expect(open).toContain("There: Settings, Computers, Connect a phone, then Copy code.");
+    expect(open).toContain(
+      "On the other computer: Settings › Computers › This Mac or This PC › Connect a phone or computer, then Copy code.",
+    );
     expect(open).toContain("It runs there with no window");
     expect(open).toContain(
       "In a terminal there, run <code>~/.local/bin/clawtrate-engine pair</code> and copy the link it prints.",

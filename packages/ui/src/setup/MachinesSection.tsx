@@ -698,7 +698,7 @@ export function MachinePhoneRow({
     <div className="facts settings-card" data-testid="machine-phone">
       <div className="settings-card-row">
         <span className="settings-card-text">
-          <span className="settings-card-title">{OTHER_WORDS.phone}</span>
+          <span className="settings-card-title other-wrap">{OTHER_WORDS.phone}</span>
           {stop === null ? (
             <small>{settingUp ? W.phoneSettingUp(name) : OTHER_WORDS.phoneLine(name)}</small>
           ) : (
@@ -760,6 +760,8 @@ function MachinePhone({
   const { connection, botHomes } = useClawtrateState();
   const [code, setCode] = useState<MadeCode | null>(null);
   const [asking, setAsking] = useState(false);
+  /** Opened from Settings › Your iPhone, where only a phone is meant. */
+  const [forPhone, setForPhone] = useState(false);
   const [refused, setRefused] = useState<Refused | "failed" | null>(null);
   // Only the newest ask's answer is taken; a closed sheet takes none.
   const asked = useRef(0);
@@ -802,13 +804,22 @@ function MachinePhone({
   };
   const press = () => {
     if (busy) return;
+    setForPhone(false);
     if (stop?.button !== "install") return make(stop?.button === "retry");
     if (busyLine !== null) return onTurnedAway();
     setRefused(null);
     void bridge.send({ type: "machineAdd", name: target, by: THIS_WINDOW });
   };
   // Your iPhone only makes a code: Try again and Install again wait for a press of their own.
-  usePressOnAsk(ask, !busy && stop === null, () => make(false), onAsked);
+  usePressOnAsk(
+    ask,
+    !busy && stop === null,
+    () => {
+      setForPhone(true);
+      make(false);
+    },
+    onAsked,
+  );
   const close = () => {
     asked.current++;
     setAsking(false);
@@ -835,6 +846,7 @@ function MachinePhone({
             code={{ ...machineCode(code, target), marksOn: marksOnOf(code, connection) }}
             machine={name}
             joined={joined}
+            forPhone={forPhone}
             making={asking}
             // The code stays on screen while the new one is made.
             onNewCode={() => make(false)}
@@ -971,7 +983,7 @@ export function MachinePage({
     place: () => document.querySelector<HTMLElement>("#b-section-title"),
     announce,
   });
-  // Let phones in goes once one can: the keyboard then has this page's title.
+  // Let devices in goes once one can: the keyboard then has this page's title.
   const letInHeld = useHeldPress({
     said:
       phones && (connection.tunnel?.on === true || connection.lan?.listening === true)
