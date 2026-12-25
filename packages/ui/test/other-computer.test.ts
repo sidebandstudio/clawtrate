@@ -233,7 +233,7 @@ describe("Connect to another computer", () => {
       "This code couldn't be used. It may have been used already. Make a new one on that computer.",
     );
     expect(connectProblem({ kind: "unreachable", name: "studio" }, "this PC").line).toBe(
-      "Could not reach studio from this PC.",
+      "Can't reach studio from this PC.",
     );
     // Any other failure names the computer, with the reason under it when there is one.
     expect(connectProblem({ kind: "failed", name: "studio", reason: "Why." }, "this Mac")).toEqual({
@@ -242,6 +242,64 @@ describe("Connect to another computer", () => {
     });
     expect(connectProblem({ kind: "failed", name: "studio" }, "this Mac")).toEqual({
       line: "Couldn't connect to studio.",
+    });
+  });
+
+  it("#5423: a code for the same Wi-Fi says beforehand that the Mac may ask, and only where it does", () => {
+    const link = "clawtrate://pair?host=studio.example.net&code=ABCDEFGHIJKLMNOPQRST";
+    const read = { kind: "read", host: "studio.local:4791", here: false, lan: true } as const;
+    const asks = "If this Mac asks to find devices on local networks, choose Allow.";
+    expect(sheet({ ...read, asks: true }, false, link)).toContain(asks);
+    expect(sheet(read, false, link)).toContain("It leads to studio on your Wi-Fi.");
+    const address = [192, 168, 1, 20].join(".");
+    expect(sheet({ ...read, host: `${address}:4791` }, false, link)).toContain(
+      "It leads to a computer on your Wi-Fi.",
+    );
+    expect(sheet(read, false, link)).not.toContain("choose Allow");
+  });
+
+  it("#5423: a computer on the same Wi-Fi that didn't answer says what to check, and offers System Settings where macOS may be the cause", () => {
+    const away = { kind: "unreachable", name: "studio", lan: true } as const;
+    const check = "Check that it's awake with Clawtrate open, and on the same Wi-Fi as this Mac.";
+    const line = "Can't reach studio from this Mac.";
+    expect(connectProblem(away, "this Mac")).toEqual({ line, reason: check });
+    // With the name of the button that is there.
+    const off = (button: string) =>
+      `Clawtrate may be switched off for your local network. Switch it on in System Settings › Privacy & Security › Local Network, then press ${button}.`;
+    expect(connectProblem({ ...away, heldBack: true }, "this Mac")).toEqual({
+      line,
+      reason: off("Connect"),
+      settings: true,
+    });
+
+    // The same later, on its page, over its chats and in place of them.
+    const lost = (gaveUp: WaitGaveUp) =>
+      studio({
+        status: "reconnecting",
+        wait: { since: 1, failed: 3, gaveUp },
+        otherComputer: {
+          name: "studio",
+          host: "studio.local:4791",
+          current: true,
+          here: "this Mac",
+          lan: true,
+        },
+      });
+    const title = "Can't reach studio.";
+    expect(unreachedWords(lost({ why: "unreachable" }))).toEqual({ title, line: [check] });
+    expect(unreachedWords(lost({ why: "unreachable", heldBack: true }))).toEqual({
+      title,
+      line: [off("Try again")],
+      settings: true,
+    });
+    const strip = (gaveUp: WaitGaveUp) =>
+      stripFor({ ...initialState, connection: lost(gaveUp) }, "dropped", null, "unreached");
+    const over = { text: "Can't reach studio", action: "tryAgain", whole: true };
+    expect(strip({ why: "unreachable" })).toMatchObject({ ...over, more: check });
+    expect(strip({ why: "unreachable" })).not.toHaveProperty("settings");
+    expect(strip({ why: "unreachable", heldBack: true })).toMatchObject({
+      ...over,
+      settings: true,
     });
   });
 
@@ -356,7 +414,7 @@ describe("an engine at this computer's own address", () => {
       });
     expect(line("localhost", "this PC").line).toContain("at localhost on this PC.");
     expect(line("studio.example.net")).toEqual({
-      line: "Could not reach studio.example.net from this Mac.",
+      line: "Can't reach studio.example.net from this Mac.",
     });
   });
 });

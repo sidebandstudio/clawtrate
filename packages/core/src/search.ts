@@ -49,6 +49,9 @@ export type MessageHit = {
   plain?: true;
 };
 
+/** On the engine, the last message a search read: it goes on with the ones sent before it. */
+export type SearchedTo = { at: number; id: string };
+
 export type MessageSearch = {
   hits: MessageHit[];
   /** The matched tasks' titles from the reply's `sessions` rows, by key. */
@@ -59,6 +62,10 @@ export type MessageSearch = {
   indexing: boolean;
   /** Tasks whose archived transcript content was not searched. */
   archivedExcluded: number;
+  /** For an app that reads on, those tasks by key, so the parts of one search count each once. */
+  excluded?: string[];
+  /** For an app that reads on, how far it read, when there are older messages. */
+  searchedTo?: SearchedTo;
 };
 
 export type RoutineHit = {

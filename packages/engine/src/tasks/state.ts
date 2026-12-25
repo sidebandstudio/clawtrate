@@ -801,7 +801,10 @@ export const TASK_READERS: Record<string, Reader> = {
     const full = rows.length > pages.limit;
     const stoppedEarly = !full && scanned.length === SEARCH_SCAN_ROWS;
     const end = full ? rows[pages.limit - 1] : stoppedEarly ? scanned.at(-1) : undefined;
-    return { value: { hits, next: end === undefined ? null : cursor(end), stoppedEarly } };
+    // `quick`: a page takes as long with a large record (`messages_by_time`), so an app may read on
+    // through the whole of it by itself.
+    const next = end === undefined ? null : cursor(end);
+    return { value: { hits, next, stoppedEarly, quick: true } };
   },
 
   "task.history"(db, payload) {
