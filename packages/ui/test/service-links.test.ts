@@ -84,11 +84,11 @@ describe("#4187: Slack and Discord in Connections", () => {
     expect(placeWords(link({ service: "discord", place: "#rota", direct: false }))).toBe(
       "#rota in Discord",
     );
-    expect(movedWords(link({}), "Otto", "Pip")).toBe(
+    expect(movedWords(link({}), [], "Otto", "Pip")).toBe(
       "Your Slack messages now go to Pip, not Otto.",
     );
     expect(
-      movedWords(link({ service: "discord", place: "#rota", direct: false }), "Pip", "Otto"),
+      movedWords(link({ service: "discord", place: "#rota", direct: false }), [], "Pip", "Otto"),
     ).toBe("#rota in Discord now goes to Otto, not Pip.");
   });
 
@@ -176,7 +176,7 @@ describe("#4187: Slack and Discord in Connections", () => {
     expect(whereWords([channel("#rota")])).toBe("#rota");
     // A thread's name begins as its person wrote it.
     expect(whereWords([channel("late shift")])).toBe("late shift");
-    expect(movedWords(channel("late shift"), "Pip", "Otto")).toBe(
+    expect(movedWords(channel("late shift"), [], "Pip", "Otto")).toBe(
       "late shift in Discord now goes to Otto, not Pip.",
     );
     expect(whereWords([{ ...channel("#rota"), place: null }])).toMatch(/^The channel you linked/);
@@ -187,7 +187,10 @@ describe("#4187: Slack and Discord in Connections", () => {
       "Direct messages and 2 more",
     );
     // Two of one name, by their servers where those are known.
-    const general = (workspace: string) => ({ ...channel("#general"), id: workspace, workspace });
+    const general = (workspace: string) => ({
+      ...channel("#general"),
+      ...{ id: workspace, workspaceId: workspace, workspace },
+    });
     expect(whereWords([general("Bandsite"), general("Test")])).toBe(
       "#general in Bandsite and #general in Test",
     );
@@ -218,8 +221,15 @@ describe("#4187: Slack and Discord in Connections", () => {
   it("#5485: of two Discord channels with one name each says its server, or its time where that doesn't tell them apart", () => {
     const linkedAt = new Date(2026, 11, 22, 22, 10).getTime();
     const tonight = new Date(2026, 11, 22, 23, 5).getTime();
-    const general = (id: string, workspace: string | null) =>
-      link({ service: "discord", direct: false, place: "#general", id, workspace, linkedAt });
+    const general = (
+      id: string,
+      workspace: string | null,
+      workspaceId = `server-${id}`,
+    ): ServiceLink =>
+      link({
+        ...{ service: "discord", direct: false, place: "#general" },
+        ...{ id, workspace, workspaceId, linkedAt },
+      });
     const [here, there] = [general("a", "Bandsite"), general("b", "Test")];
     const said = (one: ServiceLink, all: ServiceLink[]) => [
       placeTitleBeside(one, all, tonight).replace(/\s/gu, " "),
@@ -235,6 +245,16 @@ describe("#4187: Slack and Discord in Connections", () => {
     const unnamed = general("b", null);
     expect(said(unnamed, [here, unnamed])).toEqual(time);
     expect(said(here, [here, unnamed])[0]).toBe("#general in Bandsite");
+    // Two in one server, also where its name came with only one of them, and a third elsewhere.
+    const beside = general("c", null, here.workspaceId);
+    expect(said(here, [here, beside, there])).toEqual(time);
+    expect(said(there, [here, beside, there])[0]).toBe("#general in Test");
+    expect(movedWords(there, [here, beside, there], "Pip", "Otto")).toBe(
+      "#general in Test now goes to Otto, not Pip.",
+    );
+    expect(movedWords(here, [here, beside], "Pip", "Otto")).toBe(
+      "#general in Discord now goes to Otto, not Pip.",
+    );
     // A Slack page is one workspace's already.
     const slack = (id: string) => ({ ...general(id, "Harbour"), service: "slack" as const });
     expect(said(slack("a"), [slack("a"), slack("b")])[0]).toBe(time[0]);

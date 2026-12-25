@@ -7,6 +7,7 @@ import type {
   ChatFailed,
   ChatFinished,
   ChatGot,
+  ChatLinked,
   ChatPlaceSeen,
   ChatRead,
   ChatReadOf,
@@ -1544,10 +1545,11 @@ export class ChatServices {
         (result) => {
           if (typeof result === "string" || !result.ok || this.#attempts.get(personId) !== attempt)
             return resolve(result);
-          if (result.value !== null && "server" in result.value)
+          const server = named(valueOf<ChatLinked>(result)?.server);
+          if (server !== null)
             this.#db
               .prepare("UPDATE chat_service_links SET workspace = ? WHERE id = ?")
-              .run(named(result.value.server), linkId);
+              .run(server, linkId);
           const to: ChatPlace = { ...place, threadId: null };
           // The service may have said by now that the one before is over.
           const before = this.chat.links().find(({ id }) => id === there?.id)?.id;
