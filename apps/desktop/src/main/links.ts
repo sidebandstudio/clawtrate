@@ -3,7 +3,9 @@
 // app, or a second copy that hands over, with the command the scheme is
 // registered with, `"<app>" -- "%1"`. Each link is validated here, and only the
 // latest is held until the window takes it. The renderer gets its values, never
-// the raw link. `clawtrate://open` has none: the renderer gets only that it came.
+// the raw link, which only the copy in Applications may get
+// (`move-to-applications.ts`). `clawtrate://open` has none: the renderer gets only
+// that it came.
 
 import { CHAT_LINK_SCHEME, deliverChatLink, type ChatLinkDelivery } from "@clawtrate/core";
 import { givenSetupLink } from "./other-computer-commands.ts";
@@ -42,6 +44,7 @@ export function givesSwitch(argv: readonly string[], name: string): boolean {
 export class LinkInbox {
   private next = 1;
   private held: ChatLinkDelivery | null = null;
+  private raw: string | null = null;
   private readonly arrived: () => void;
 
   /** `arrived` tells the window a link is waiting. */
@@ -54,19 +57,27 @@ export class LinkInbox {
     const link = givenSetupLink(raw);
     const id = this.next++;
     this.held = link === null ? deliverChatLink(id, raw) : { id, status: "pair", link };
+    this.raw = raw;
     this.arrived();
   }
 
   /** The person is back from Slack or Discord: the window shows that service's page. */
   back({ engine, service }: ServiceBack): void {
     this.held = { id: this.next++, status: "connections", service, engine };
+    this.raw = null;
     this.arrived();
+  }
+
+  /** The waiting link as the system gave it, for a Clawtrate that opens in this one's place. */
+  waiting(): string | null {
+    return this.raw;
   }
 
   /** The waiting link, once. */
   take(): ChatLinkDelivery | null {
     const held = this.held;
     this.held = null;
+    this.raw = null;
     return held;
   }
 }

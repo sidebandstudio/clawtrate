@@ -4,7 +4,7 @@
 // `moveToApplicationsFolder`: that asks for a password, compares no versions and deletes the
 // original (docs/decisions.md, "Moving to Applications").
 import { execFile, spawn } from "node:child_process";
-import { constants, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { constants, existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { access, lstat, mkdir, mkdtemp, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -385,6 +385,34 @@ export function takeMoved(path: string, openAtLogin: () => void): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Keeps the link this copy was opened with and hasn't shown for the one in Applications, just before
+ * it quits. In a file only this person can read: a link can carry a pairing code, and every user of
+ * the Mac can read a command line.
+ */
+export function keepLink(path: string, link: string | null): void {
+  try {
+    rmSync(path, { force: true });
+    if (link !== null) writeFileSync(path, link, { mode: 0o600, flag: "wx" });
+  } catch {
+    // The copy opens without it.
+  }
+}
+
+const LINK_MS = 60_000;
+
+/** That link, gone from the disk before it is used; unread for any other copy, or once a minute old. */
+export function takeLink(path: string, inApplications: boolean): string | null {
+  try {
+    const age = Math.abs(Date.now() - lstatSync(path).mtimeMs);
+    const link = inApplications && age < LINK_MS ? readFileSync(path, "utf8") : null;
+    rmSync(path, { force: true });
+    return link;
+  } catch {
+    return null;
   }
 }
 

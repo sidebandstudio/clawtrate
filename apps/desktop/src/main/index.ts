@@ -93,11 +93,13 @@ import {
   APPLICATIONS_PLACE,
   applicationsMover,
   askAtStart,
+  keepLink,
   keepMoved,
   macRun,
   movedLine,
   moveWhenAsked,
   openAfterQuit,
+  takeLink,
   takeMoved,
   translocated,
   watchArrival,
@@ -1288,6 +1290,7 @@ const mover = () => {
   });
 };
 const movedPath = () => join(app.getPath("userData"), "moved-to-applications");
+const keptLinkPath = () => join(app.getPath("userData"), "link-to-open");
 
 const moveHost = (): MoveHost => {
   let agreed: string[] = [];
@@ -1325,6 +1328,7 @@ const moveHost = (): MoveHost => {
       const atLogin = moved && app.getLoginItemSettings().status === "enabled";
       if (moved && keepMoved(movedPath(), atLogin) && atLogin)
         app.setLoginItemSettings({ openAtLogin: false });
+      if (!endingSession) keepLink(keptLinkPath(), links.waiting());
       if (!endingSession) openAfterQuit(APPLICATIONS_PLACE);
       quitNow();
     },
@@ -2393,6 +2397,9 @@ if (background && !computer) {
     app.on("activate", promote);
     app.on("open-file", promote);
   }
+  // Before any other link, which is newer: only the latest is held.
+  const keptLink = realMac ? takeLink(keptLinkPath(), macApp === APPLICATIONS_PLACE) : null;
+  if (keptLink !== null) links.receive(keptLink);
   // macOS: a link opened while the app runs, or the one that launched it, which
   // can come before the window exists.
   app.on("open-url", (event, url) => {
