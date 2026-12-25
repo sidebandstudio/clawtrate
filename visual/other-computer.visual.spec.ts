@@ -13,7 +13,9 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  repeatsAlone,
   settingsPage,
+  settle,
   SIZES,
 } from "./fixture.ts";
 
@@ -91,6 +93,41 @@ async function pasteSheet(page: Page) {
     .click();
   return settings;
 }
+
+test.describe("Bots on another computer, with a key held", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  test("#5578: Enter held since a setup link was opened elsewhere connects to nothing, and a new Enter connects once", async ({
+    page,
+  }) => {
+    await open(page);
+    const asked = () =>
+      page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { sent: { type: string }[] };
+        };
+        return clawtrateFixture.sent.filter(({ type }) => type === "otherComputerConnect").length;
+      });
+    await page.evaluate((link) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { openLink(link: string): void };
+      };
+      clawtrateFixture.openLink(link);
+    }, LINK);
+    const sheet = page.getByTestId("other-computer");
+    const code = sheet.getByRole("textbox", { name: "Setup code" });
+    await expect(code).toHaveValue(LINK);
+    await expect(code).toBeFocused();
+    await expect(sheet.getByText("It leads to studio.example.net")).toBeVisible();
+    await repeatsAlone(page, "Enter");
+    await settle(page);
+    expect(await asked()).toBe(0);
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect.poll(asked).toBe(1);
+    await expect(sheet).toHaveCount(0);
+  });
+});
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`Bots on another computer at ${size.name}`, () => {

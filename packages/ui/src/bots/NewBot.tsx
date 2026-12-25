@@ -1114,6 +1114,8 @@ export function NewBot({
       onKeyDown={(event) => {
         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
           event.preventDefault();
+          // A held key makes no bot (#5578).
+          if (event.repeat) return;
           if (optional) void create();
           else toAccount();
         }

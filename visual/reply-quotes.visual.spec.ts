@@ -1,6 +1,14 @@
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, TranscriptItem } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, settle, showList, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  repeatsAlone,
+  settle,
+  showList,
+  SIZES,
+} from "./fixture.ts";
 import { onEngine, OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
 
 const repeated = "bubbles drift up";
@@ -87,6 +95,29 @@ async function select(page: Page, which = "first") {
     { which, repeated },
   );
 }
+
+test.describe("reply quotes, with a key held", () => {
+  test.use(contextFor(SIZES.find((size) => size.name === "1440")!));
+
+  test("#5578: held Cmd/Ctrl+Enter in a quote's comment sends nothing, held Enter adds nothing, and a new press sends once", async ({
+    page,
+  }) => {
+    await open(page);
+    await select(page);
+    await quote(page).click();
+    await comment(page).fill("Slower, please.");
+    for (const command of [true, false]) {
+      await repeatsAlone(page, "Enter", command);
+      await settle(page);
+      await expect(comment(page)).toHaveValue("Slower, please.");
+      await expect(page.locator('[data-message="sent"]')).toHaveCount(0);
+      await expect(draft(page)).toHaveCount(0);
+    }
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(page.locator('[data-message="sent"]')).toHaveCount(1);
+    await expect(comment(page)).toHaveCount(0);
+  });
+});
 
 for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
   test.describe("reply quotes " + size.name + " dark", () => {

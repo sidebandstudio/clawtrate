@@ -236,6 +236,21 @@ test("#5578: a held Enter or Space doesn't press Deny either, and a new press do
   await expect.poll(() => decided(page)).toEqual(["deny"]);
 });
 
+test("#5578: a held Enter or Space opens no fold, and a new Space does", async ({ page }) => {
+  await scene(page, "approval-pending");
+  const fold = page.getByTestId("transcript").locator(".request-full");
+  const open = () => fold.evaluate((each) => (each as HTMLDetailsElement).open);
+  const before = await open();
+  await fold.locator(":scope > summary").focus();
+  for (const key of ["Enter", " "] as const) {
+    await repeatsAlone(page, key);
+    await settle(page);
+    expect(await open()).toBe(before);
+  }
+  await page.keyboard.press("Space");
+  await expect.poll(open).toBe(!before);
+});
+
 test("#5578: Enter held on after Always allow… opened its form doesn't press Allow and save there", async ({
   page,
 }) => {
