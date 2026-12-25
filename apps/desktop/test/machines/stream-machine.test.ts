@@ -4,6 +4,7 @@ import type { SecretBox } from "@clawtrate/core/node";
 import type { ClawtrateState } from "@clawtrate/core";
 import { createEngineClient, type EngineSocket } from "@clawtrate/engine-client";
 import { rmSync } from "node:fs";
+import type { Transport } from "@clawtrate/machines";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -11,8 +12,10 @@ import { tempDir } from "../../../../test/temp-dir.ts";
 import { sealedMachineStore, withMachines } from "../../src/host/machines.ts";
 import { withOtherComputer } from "../../src/host/other-computer.ts";
 import { startHostRuntime } from "../../src/host/runtime.ts";
+import { machineTransport } from "../../src/main/machines/transport.ts";
 import { engineWithKey } from "../key-engine.ts";
 import { agents, boxTransport, engineBox, PKG, seedBox, until, type Say } from "./engine-box.ts";
+import { fakes } from "./fake-programs.ts";
 
 const PAGE = "https://login.tailscale.com/a/0example1";
 const plainBox: SecretBox = {
@@ -22,11 +25,14 @@ const plainBox: SecretBox = {
 };
 
 /** The app on a Windows PC, and a computer with one bot, Ada, that it can reach. */
-async function pc(say: Say = {}, more: { joinWaitMs?: number; path?: string } = {}) {
+async function pc(
+  say: Say = {},
+  more: { joinWaitMs?: number; forward?: Transport["forward"] } = {},
+) {
   const box = await engineBox();
   await seedBox(box.owner);
   const fake = boxTransport(box, { streams: true, key: box.owner.engineKey!, ...say });
-  const path = more.path ?? join(tempDir("kept-"), "machine");
+  const path = join(tempDir("kept-"), "machine");
   const local = await startHostRuntime({
     kind: "desktop",
     displayName: "Clawtrate Desktop",
@@ -41,7 +47,7 @@ async function pc(say: Say = {}, more: { joinWaitMs?: number; path?: string } = 
       open: (url) => new WebSocket(url) as unknown as EngineSocket,
       deviceName: "Study PC",
     }),
-    transport: fake.transport,
+    transport: { ...fake.transport, ...(more.forward && { forward: more.forward }) },
     store: sealedMachineStore(path, plainBox),
     pkg: PKG,
     deviceName: "Study PC",
@@ -94,6 +100,23 @@ it("#2195: a computer is added from a Windows PC with one code, made once the wa
   expect(fake.codes).toHaveLength(1);
   expect((await box.devices()).map(({ name }) => name)).toEqual(["Study PC"]);
   expect(await kept()).toMatchObject({ name: "box", key: box.owner.engineKey });
+});
+
+it("#2195: the app's own transport carries an Add and a new connection, by a stand-in `ssh -W` for each", async () => {
+  const program = fakes(undefined, true);
+  const { box, fake, connected } = await added(undefined, {
+    forward: machineTransport({ env: program.env(), home: program.home, platform: "win32" })
+      .forward,
+  });
+  // One asks whether the engine is there, and one brings the code.
+  const dialled = () => program.calls().filter(({ args }) => args.includes("-W")).length;
+  expect(dialled()).toBe(2);
+  expect(fake.codes).toHaveLength(1);
+  await box.restart();
+  await vi.waitFor(() => expect(dialled()).toBeGreaterThanOrEqual(4));
+  await connected();
+  expect(fake.codes).toHaveLength(1);
+  expect(await box.devices()).toHaveLength(1);
 });
 
 it("#2195: it connects again by itself, with no code, once a connection drops and once the engine there restarts", async () => {
