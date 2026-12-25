@@ -315,7 +315,7 @@ it("#5230: Use Ada's own is gone while the bot needs a model chosen, but for an 
 });
 
 /** A bot's own Model page, on Garden Large with `binding`; `manage` false: who may not change bots. */
-async function botPage(binding: Partial<BotBinding>, manage = true) {
+async function botPage(binding: Partial<BotBinding>, manage = true, models = MODELS) {
   const store = createStore({
     ...initialState,
     connection: {
@@ -328,7 +328,7 @@ async function botPage(binding: Partial<BotBinding>, manage = true) {
     discovery: { ...initialState.discovery, botsRead: read },
     accounts: {
       ...initialState.accounts,
-      models: MODELS,
+      models,
       bindings: [
         {
           botId: bot.id,
@@ -453,4 +453,64 @@ it("#1649: every group of rows on a chat's and a bot's Model page sits on the ap
   await act(async () => view?.unmount());
   await botPage({});
   expect(cards()).toEqual([card]);
+});
+
+/** The agent's models where its default runs a free model today, and one more of them is listed. */
+const NOTED: CatalogModel[] = [
+  { ...MODELS[0]!, note: "Free. The model's maker may use your chats." },
+  MODELS[1]!,
+  MODELS[2]!,
+  {
+    ...MODELS[2]!,
+    id: "big-pickle",
+    name: "Big Pickle",
+    note: "Free. Its maker may use your chats.",
+  },
+];
+/** Each model row's lines: its name, then the grey one under it, if any. */
+const rowLines = () =>
+  byId("task-model-choice").map((row) =>
+    row.findAllByType("Text" as never).map((each) => textOf(each)),
+  );
+
+it("#5406: a model with a note shows it under its name, in grey, in a chat's Model list and a bot's", async () => {
+  const shown = [
+    ["Codex picks", "Garden Large today · Free. The model's maker may use your chats."],
+    ["Garden Large"],
+    ["Garden Small"],
+    ["Big Pickle", "Free. Its maker may use your chats."],
+  ];
+  await picker(own, true, NOTED);
+  expect(rowLines()).toEqual(shown);
+  const line = byId("task-model-choice")[3]!.findAllByType("Text" as never)[1]!;
+  expect(modifierOf(line.props, "foregroundStyle")).toBe(themeFor("dark").c["text-muted"]);
+  await act(async () => view?.unmount());
+  await botPage({}, true, NOTED);
+  expect(rowLines()).toEqual(shown);
+});
+
+it("#5406: a model without a note has no line under its name beside one that has", async () => {
+  await picker(small, true, NOTED);
+  expect(rowLines().map((lines) => lines.length)).toEqual([2, 1, 1, 2]);
+  await act(async () => view?.unmount());
+  await botPage({ modelChoice: "made" }, true, NOTED);
+  expect(rowLines()).toEqual([
+    ["Garden Large"],
+    ["Garden Small"],
+    ["Big Pickle", "Free. Its maker may use your chats."],
+  ]);
+});
+
+it("#5406: VoiceOver reads a model's note after its name, in a chat's Model list and a bot's", async () => {
+  const spoken = [
+    "Codex picks, Garden Large today · Free. The model's maker may use your chats.",
+    "Garden Large",
+    "Garden Small",
+    "Big Pickle, Free. Its maker may use your chats.",
+  ];
+  await picker(own, true, NOTED);
+  expect(choices()).toEqual(spoken);
+  await act(async () => view?.unmount());
+  await botPage({}, true, NOTED);
+  expect(choices()).toEqual(spoken);
 });

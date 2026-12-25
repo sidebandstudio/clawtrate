@@ -3351,10 +3351,16 @@ export interface ShellTask extends Task {
    */
   waitsForOthers?: true;
   /**
-   * While it is `failed` because its latest run's machine disconnected before that run's end was
-   * known (`machine-away`): a notification says only that.
+   * While it is `failed`, or its `lastRun` is, because that run's machine disconnected before its
+   * end was known (`machine-away`): a notification says only that.
    */
   cutOff?: true;
+  /**
+   * With `openRequests` in it: how its last run ended, which its `status` can't say while an earlier
+   * run's request keeps it waiting. Absent for a stopped run. `asks`: a request of its own is open.
+   * An app from before it ignores it.
+   */
+  lastRun?: { turnId: string; status: "finished" | "failed"; asks?: true };
   /**
    * The machine bots work on its next queued run is bound to, by its session's id, to a connection
    * with `manage` alone (`Shell.machines`): that run waits for it there, and runs nowhere else.
@@ -4256,6 +4262,11 @@ export interface DeviceSummary {
   activeAt?: number;
   /** Only the owner on the engine's own computer sees which pairings they marked. */
   ownerDevice?: true;
+  /**
+   * To a device of the owner's that manages the others: this other one is marked as the owner's, and
+   * the one asking may take that back (`device.owner.unmark`).
+   */
+  mayUnmark?: true;
   /**
    * With a team, whose it is, for someone else's than the owner's: by name, and `you` for the
    * person who asks.

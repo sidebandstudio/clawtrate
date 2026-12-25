@@ -4,7 +4,7 @@ import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { STARTER_BOTS } from "../packages/core/src/starter-bots.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { DOCK_FROM } from "../packages/ui/src/layout.ts";
-import { contextFor, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, NOW, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 import { markReadingLine, readingLineSamples, watchReadingLine } from "./reading-line.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -356,6 +356,7 @@ test.describe("the rail", () => {
   }) => {
     const context = await browser.newContext(contextFor(WIDE, "dark"));
     const page = await context.newPage();
+    await page.clock.setFixedTime(NOW);
     await page.goto(`/?scene=main&${OTTO_DISK}`);
     await page.evaluate(() => localStorage.setItem("clawtrate.theme", "light"));
     // Hold the app's bundle: until it runs, only the page's head and stylesheet draw.
@@ -404,11 +405,13 @@ test.describe("the rail", () => {
       javaScriptEnabled: false,
     });
     const bare = await noScript.newPage();
+    // The page's own clock: no script runs.
     await bare.goto(`/?scene=main&${OTTO_DISK}`);
     expect(await scheme(bare)).toBe("dark");
     await noScript.close();
 
     // The system is light here, the address names no theme and nothing is stored.
+    await page.clock.setFixedTime(NOW);
     await page.goto(`/?scene=main&${OTTO_DISK}`);
     await page.locator(".app").waitFor();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");

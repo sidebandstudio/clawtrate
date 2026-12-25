@@ -530,17 +530,6 @@ export function handedOverEntries(transcript: Transcript): HandedOverEntry[] {
   return entries;
 }
 
-/** The gateway's label is the only thing that puts a picture behind the disclosure. */
-export function splitBotFiles(files: readonly BotAttachment[]) {
-  const shown: BotAttachment[] = [];
-  const lookedAt: ChatPicture[] = [];
-  for (const file of files) {
-    if (file.picture?.lookedAt) lookedAt.push(file.picture);
-    else shown.push(file);
-  }
-  return { shown, lookedAt };
-}
-
 /** A bot's turn with each of its files under the bubble of the row that carried it, the rest at its end. */
 function placeFiles(
   item: TranscriptItem,

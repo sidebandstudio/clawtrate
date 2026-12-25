@@ -189,7 +189,8 @@ const planOutLine = (checkIn: CheckIn, plan: PlanOut): string =>
  * (null: no run is left, so it turns off); without, it stays where it was. `away`: why the
  * machine its bot works on couldn't run it when it came due. `pastLimit`: why its bot's limit skips
  * it, when nothing else does, with the lines that says in the bot's chat; `week`, for its weekly
- * limit. `out`: its bot's plan, used up at `at`, when the run came due.
+ * limit. `out`: its bot's plan, used up at `at`, when the run came due. `ends`: the turn that only
+ * waits for an answer, which gives way to this run where it is the last run's and waits for no approval.
  */
 function run(
   state: StateView,
@@ -202,6 +203,7 @@ function run(
   away?: string,
   pastLimit?: { reason: string; lines: NewEvent[]; week: boolean },
   out?: { plan: PlanOut; at: number },
+  ends?: string,
 ): Decision {
   const events: NewEvent[] = [];
   let effects: NewEffect[] = [];
@@ -256,6 +258,21 @@ function run(
   let turnId: string | null = null;
   const last = state.lastSentRun(checkIn.id);
   const lastTurn = last?.turnId == null ? undefined : state.turn(last.turnId);
+  // In one chat it can be queued behind the run that gave way to it, which may ask for an approval.
+  const ahead = lastTurn?.status === "queued" ? state.runningTurn(lastTurn.taskId) : lastTurn;
+  const open =
+    ahead?.status === "running" && !ahead.stopRequested
+      ? state.openRequests(ahead.taskId).filter((request) => request.turnId === ahead.id)
+      : [];
+  // Only for a run that is sent: where this one is skipped for another reason, that one waits on.
+  const givesWay =
+    lastTurn?.id === ends &&
+    open.length > 0 &&
+    open.every((request) => request.kind === "question") &&
+    ready(state, checkIn.botId) &&
+    unrunnable === undefined &&
+    pastLimit === undefined &&
+    out === undefined;
   if (unrunnable !== undefined && needsSubscription(state.bot(checkIn.botId)!)) {
     // Nothing is made for it, as for a failure, but nothing failed: no subscription is chosen yet.
     // It comes first, so nothing of it counts as missed either.
@@ -274,13 +291,10 @@ function run(
     // Nothing is made for it: it would only wait for the machine, and never runs elsewhere.
     status = "skipped-away";
     reason = away;
-  } else if (lastTurn?.status === "queued" || lastTurn?.status === "running") {
+  } else if (!givesWay && (lastTurn?.status === "queued" || lastTurn?.status === "running")) {
     status = "skipped-busy";
-    const waiting =
-      lastTurn.status === "running" &&
-      !lastTurn.stopRequested &&
-      state.openRequests(lastTurn.taskId).some((request) => request.turnId === lastTurn.id);
-    reason = waiting ? "the last run is waiting for you." : "Its last run has not finished.";
+    reason =
+      open.length > 0 ? "the last run is waiting for you." : "Its last run has not finished.";
   } else if (
     next !== undefined &&
     checkIn.purpose === "brief" &&
@@ -355,7 +369,10 @@ function run(
     status,
     reason,
   };
-  events.push({ kind: "checkin.ran", payload: { checkInId: checkIn.id, run: ran, fields } });
+  // The tools end that turn's question calls on it (`tools/server.ts`).
+  const gaveWay = givesWay && status === "sent" ? { ends } : {};
+  const payload = { checkInId: checkIn.id, run: ran, fields, ...gaveWay };
+  events.push({ kind: "checkin.ran", payload });
   return { events, effects };
 }
 
@@ -804,7 +821,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
 
   /**
    * The scheduler's: a run that is due, with `away`, the name of its bot's machine when that isn't
-   * connected, or when `two` computers have connected on its join. Its command id is made from the
+   * connected, or when `two` computers have connected on its join, and `ends`, the last run's turn
+   * when that only waits for an answer. Its command id is made from the
    * check-in and the slot, so the same run is decided once; a slot the schedule has moved past does
    * nothing.
    */
@@ -835,7 +853,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const pastLimit = week ? { ...week, week: true } : daily && { ...daily, week: false };
     const plan = planOut(state, checkIn, command.at);
     const out = plan && { plan, at: command.at };
-    return run(state, checkIn, slot, due, newId, next, tooSoon, away, pastLimit, out);
+    const ends = text(command.payload, "ends");
+    return run(state, checkIn, slot, due, newId, next, tooSoon, away, pastLimit, out, ends);
   },
 
   /**

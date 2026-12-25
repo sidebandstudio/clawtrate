@@ -17,6 +17,7 @@ import { ScriptedAgent } from "../../../packages/agents/src/index.ts";
 import {
   createEngineClient,
   DEVICE_SESSION_ENDED,
+  RETRY_FIRST_MS,
   type EngineClient,
   type EngineSocket,
 } from "../../../packages/engine-client/src/index.ts";
@@ -1436,9 +1437,10 @@ describe("a Wi-Fi pairing's computer by its own name on the local network", () =
 
   /**
    * A computer on the phone's network: the pin of the key it shows, and where it answers the engine
-   * it is and the `lan` its welcome says.
+   * it is and the `lan` its welcome says, and how long it takes to answer a dial. A dial to a host
+   * with none at it is never answered.
    */
-  type Computer = { pin: string; engine?: string; lan?: ReturnType<typeof lanOf> };
+  type Computer = { pin: string; engine?: string; lan?: ReturnType<typeof lanOf>; slow?: number };
   type SocketEvent = Parameters<Parameters<PinnedSockets["addListener"]>[1]>[0];
 
   /**
@@ -1457,6 +1459,7 @@ describe("a Wi-Fi pairing's computer by its own name on the local network", () =
     const computers = network(address);
     const listeners = new Set<(event: SocketEvent) => void>();
     const open = new Map<string, { where: string; socket: WebSocket }>();
+    const answering = new Map<string, ReturnType<typeof setTimeout>>();
     /** Each pinned dial's address and pin, and where each frame the phone sent went. */
     const dialled: [string, string][] = [];
     const sentTo: string[] = [];
@@ -1472,27 +1475,35 @@ describe("a Wi-Fi pairing's computer by its own name on the local network", () =
         dialled.push([url, pin]);
         const where = new URL(url).host;
         const computer = computers[where];
-        if (computer?.engine === undefined || computer.pin !== pin)
+        if (computer === undefined) return;
+        if (computer.engine === undefined || computer.pin !== pin)
           return void setTimeout(() => emit({ id, kind: "failed" }));
-        const socket = new WebSocket(computer.engine);
-        open.set(id, { where, socket });
-        socket.on("open", () => emit({ id, kind: "open" }));
-        socket.on("message", (data) => {
-          const frame = JSON.parse(String(data)) as { t: string };
-          const lan = frame.t === "welcome" && computers[where]?.lan;
-          emit({ id, kind: "message", data: JSON.stringify(lan ? { ...frame, lan } : frame) });
-        });
-        socket.on("close", () => {
-          open.delete(id);
-          emit({ id, kind: "closed" });
-        });
+        const answer = (engine: string) => {
+          const socket = new WebSocket(engine);
+          open.set(id, { where, socket });
+          socket.on("open", () => emit({ id, kind: "open" }));
+          socket.on("message", (data) => {
+            const frame = JSON.parse(String(data)) as { t: string };
+            const lan = frame.t === "welcome" && computers[where]?.lan;
+            emit({ id, kind: "message", data: JSON.stringify(lan ? { ...frame, lan } : frame) });
+          });
+          socket.on("close", () => {
+            open.delete(id);
+            emit({ id, kind: "closed" });
+          });
+        };
+        if (computer.slow === undefined) answer(computer.engine);
+        else answering.set(id, setTimeout(answer, computer.slow, computer.engine));
       },
       sendSetupSocket: async (id, data) => {
         const { where, socket } = open.get(id)!;
         sentTo.push(where);
         socket.send(data);
       },
-      closeSetupSocket: async (id) => open.get(id)?.socket.close(),
+      closeSetupSocket: async (id) => {
+        clearTimeout(answering.get(id));
+        open.get(id)?.socket.close();
+      },
     };
     let ids = 0;
     const plain = vi.fn();
@@ -1521,11 +1532,13 @@ describe("a Wi-Fi pairing's computer by its own name on the local network", () =
     );
     await ios.engineSessions.save({ ...joined[0]!, host: WIFI, pin: PIN, ...kept });
     let phone: Runtime | null = null;
-    /** The app started afresh on what it keeps, as at a launch. */
-    const launch = async () => {
+    /** The app started afresh on what it keeps, as at a launch, `starting` just before it starts. */
+    const launch = async (starting?: () => void) => {
       phone?.client.stop();
       vi.resetModules();
-      phone = (await import("../src/runtime.ts")).startRuntime();
+      const { startRuntime } = await import("../src/runtime.ts");
+      starting?.();
+      phone = startRuntime();
       return phone;
     };
     onTestFinished(() => {
@@ -1543,6 +1556,8 @@ describe("a Wi-Fi pairing's computer by its own name on the local network", () =
       launch,
       item: () => item,
       kept: () => ios.engineSessions.read(),
+      /** Each socket the phone dialled, in order. */
+      sockets: () => dial.mock.results.map(({ value }) => value as WebSocketLike),
       /** Every connection to the computers ends, as when the phone leaves the network. */
       drop: () => {
         for (const { socket } of open.values()) socket.close();
@@ -1571,21 +1586,23 @@ describe("a Wi-Fi pairing's computer by its own name on the local network", () =
     ]);
   });
 
+  /** The sessions a Keychain item holding `kept` reads as. */
+  const read = (kept: object) =>
+    createEngineSessions(
+      {
+        getItem: () => JSON.stringify([kept]),
+        setItemAsync: async () => {},
+        deleteItemAsync: async () => {},
+      },
+      7,
+      createSecrets().learn,
+      settings(),
+    ).read();
+
   it("#5351: a session kept before the name reads as it was, and a damaged name is let go of", () => {
     const token = randomBytes(32).toString("base64url");
     const record = { host: WIFI, id: "device-1", name: "iPhone", wifi: { pin: PIN, token } };
     const session = { host: WIFI, id: "device-1", name: "iPhone", pin: PIN, token };
-    const read = (kept: object) =>
-      createEngineSessions(
-        {
-          getItem: () => JSON.stringify([kept]),
-          setItemAsync: async () => {},
-          deleteItemAsync: async () => {},
-        },
-        7,
-        createSecrets().learn,
-        settings(),
-      ).read();
     expect(read(record)).toEqual([session]);
     expect(read({ ...record, lanName: "studio.local" })).toEqual([
       { ...session, lanName: "studio.local" },
@@ -1690,5 +1707,125 @@ describe("a Wi-Fi pairing's computer by its own name on the local network", () =
     });
     expect(wifi.dialled.every(([url]) => url === urlOf(WIFI))).toBe(true);
     expect(wifi.item()).toBe(before);
+  });
+
+  it("#5351: an address that doesn't answer has 5 seconds before the name is dialled", async () => {
+    const { OTHER_WAY_MS } = await import("../src/runtime.ts");
+    expect(OTHER_WAY_MS).toBe(5_000);
+    const wifi = await onWifi(
+      (engine) => ({ [NAMED]: { pin: PIN, engine, lan: lanOf("studio.local") } }),
+      { lanName: "studio.local" },
+    );
+    // The phone's timers stand in from its start to the next dial, with no turn of the event loop
+    // between: the engine in this process keeps its own.
+    const phone = await wifi.launch(() =>
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }),
+    );
+    try {
+      vi.advanceTimersByTime(OTHER_WAY_MS - 1);
+      expect(wifi.dialled).toEqual([[urlOf(WIFI), PIN]]);
+      expect(wifi.sockets()[0]!.readyState).toBe(0);
+      vi.advanceTimersByTime(1);
+      expect(wifi.sockets()[0]!.readyState).not.toBe(0);
+      await whenState(phone.client.store, (state) => state.connection.status === "reconnecting");
+      vi.advanceTimersByTime(RETRY_FIRST_MS);
+      expect(wifi.dialled).toEqual([
+        [urlOf(WIFI), PIN],
+        [urlOf(NAMED), PIN],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+    await connected(phone);
+  });
+
+  it("#5351: with no other way to try, an address that doesn't answer is waited on as before", async () => {
+    const wifi = await onWifi(() => ({}));
+    const phone = await wifi.launch(() =>
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }),
+    );
+    try {
+      vi.advanceTimersByTime(60_000);
+      expect(wifi.dialled).toEqual([[urlOf(WIFI), PIN]]);
+      expect(wifi.sockets()[0]!.readyState).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(phone.client.state.connection.status).toBe("connecting");
+  });
+
+  it("#5351: a Mac slower than 5 seconds on both ways still connects", async () => {
+    const { OTHER_WAY_MS } = await import("../src/runtime.ts");
+    const slow = OTHER_WAY_MS + 1_000;
+    const wifi = await onWifi(
+      (engine) => ({
+        [WIFI]: { pin: PIN, engine, slow },
+        [NAMED]: { pin: PIN, engine, slow, lan: lanOf("studio.local") },
+      }),
+      { lanName: "studio.local" },
+    );
+    const phone = await wifi.launch(() =>
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }),
+    );
+    try {
+      vi.advanceTimersByTime(OTHER_WAY_MS);
+      await whenState(phone.client.store, (state) => state.connection.status === "reconnecting");
+      vi.advanceTimersByTime(RETRY_FIRST_MS);
+      expect(wifi.dialled).toEqual([
+        [urlOf(WIFI), PIN],
+        [urlOf(NAMED), PIN],
+      ]);
+      // The name is waited on as long as the system waits, so the slow Mac answers there.
+      vi.advanceTimersByTime(slow - 1);
+      expect(wifi.sockets()[1]!.readyState).toBe(0);
+      vi.advanceTimersByTime(1);
+    } finally {
+      vi.useRealTimers();
+    }
+    await connected(phone);
+    expect(wifi.dialled).toHaveLength(2);
+  });
+
+  it("#5351: once the name answered, the address is kept beside it and tried after it", async () => {
+    const wifi = await onWifi(
+      (engine) => ({
+        [WIFI]: { pin: PIN },
+        [NAMED]: { pin: PIN, engine, lan: lanOf("studio.local") },
+      }),
+      { lanName: "studio.local" },
+    );
+    await connected(await wifi.launch());
+    await vi.waitFor(() =>
+      expect(wifi.kept()).toEqual([
+        expect.objectContaining({ host: NAMED, address: WIFI, lanName: "studio.local" }),
+      ]),
+    );
+    // Where an app from before the address reads the session: it goes on by the name.
+    expect(JSON.parse(wifi.item()!)).toEqual([
+      expect.objectContaining({ host: NAMED, lanName: "studio.local", wifi: expect.anything() }),
+    ]);
+
+    // The computer is renamed: nothing answers at its old name, and its address answers again.
+    wifi.computers[WIFI] = { ...wifi.computers[NAMED]!, lan: lanOf("den.local") };
+    delete wifi.computers[NAMED]!.engine;
+    await connected(await wifi.launch());
+    expect(wifi.dialled.slice(2)).toEqual([
+      [urlOf(NAMED), PIN],
+      [urlOf(WIFI), PIN],
+    ]);
+    await vi.waitFor(() =>
+      expect(wifi.kept()).toEqual([expect.objectContaining({ host: WIFI, lanName: "den.local" })]),
+    );
+    expect(wifi.kept()[0]).not.toHaveProperty("address");
+  });
+
+  it("#5351: the address kept beside the name reads back, and a damaged one is let go of", () => {
+    const token = randomBytes(32).toString("base64url");
+    const base = { host: NAMED, id: "device-1", name: "iPhone", lanName: "studio.local" };
+    const record = { ...base, wifi: { pin: PIN, token } };
+    const session = { ...base, pin: PIN, token };
+    expect(read({ ...record, address: WIFI })).toEqual([{ ...session, address: WIFI }]);
+    for (const address of ["localhost:4410", "", "studio local:4410", 4])
+      expect(read({ ...record, address })).toEqual([session]);
   });
 });

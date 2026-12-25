@@ -1297,6 +1297,17 @@ export function deviceCalls(
       if (!devices.setOwnerDevice(id, false)) return { refused: NO_SUCH_DEVICE };
       return { value: null };
     },
+    // From any device of the owner's that manages the others, on whichever computer it is.
+    "device.owner.unmark"(payload) {
+      const id = deviceId(payload);
+      if (
+        id === undefined ||
+        Object.keys(payload).length !== 1 ||
+        !devices.setOwnerDevice(id, false)
+      )
+        return { refused: NO_SUCH_DEVICE };
+      return { value: null };
+    },
     // Whether the calling device is marked as the owner's own, and if not, where its code could be
     // given: in the administrator's Terminal, or in the owner's app on the engine's own computer.
     "device.owner.get"(payload, caller) {

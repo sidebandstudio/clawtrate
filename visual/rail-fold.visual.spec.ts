@@ -482,6 +482,7 @@ test.describe("F-626: a hundred bots", () => {
   test("with 100 bots, the fold and the unfold start in the press's own turn, move only the shell's parts and the pictures in view, and write nothing until they rest", async ({
     page,
   }) => {
+    // The page's own clock: the press and its frames are measured as the browser draws them.
     await page.goto(`/?scene=main&${OTTO_DISK}&theme=dark`);
     await page.locator(".app").waitFor();
     await crowd(page, 100);

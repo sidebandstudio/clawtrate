@@ -222,6 +222,30 @@ function openRequests(db: DatabaseSync): {
   return { asks, open };
 }
 
+/** How the last run of a task with these open requests ended (`ShellTask.lastRun`). */
+function lastRunOf(
+  db: DatabaseSync,
+  taskId: string,
+  open: readonly ShellOpenRequest[],
+): Pick<ShellTask, "lastRun" | "cutOff"> | undefined {
+  if (open.length === 0) return undefined;
+  const last = stmt(
+    db,
+    `SELECT turns.id, turns.status, turns.failure_kind FROM turns
+       JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
+     WHERE turns.task_id = ? AND turns.status IN ('finished', 'failed', 'stopped')
+     ORDER BY turns.rowid DESC LIMIT 1`,
+  ).get(taskId);
+  if (last === undefined || last.status === "stopped") return undefined;
+  const turnId = String(last.id);
+  const status = last.status === "failed" ? "failed" : "finished";
+  const asks = open.some((each) => each.turnId === turnId);
+  return {
+    lastRun: { turnId, status, ...(asks && { asks }) },
+    ...(last.failure_kind === "machine-away" && { cutOff: true }),
+  };
+}
+
 /** An open request as the list carries it, from its row; `running` while its turn still is. */
 function askingOf(row: Row, running: boolean): ShellAsking {
   const kept =
@@ -427,6 +451,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
       ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
       ...openRequestsOf(row, open.get(String(row.id)) ?? []),
+      ...lastRunOf(db, String(row.id), open.get(String(row.id)) ?? []),
       activityAt: row.activity_at === null ? null : Number(row.activity_at),
       ...(routines.has(String(row.id)) && { routine: routines.get(String(row.id))! }),
       ...(runs.has(String(row.id)) && { routineRun: runs.get(String(row.id))! }),

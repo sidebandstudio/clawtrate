@@ -8,6 +8,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   type Stats,
@@ -1023,6 +1024,29 @@ describe("#4124: pair by the administrator", () => {
     expect(servedCommand(root, "/srv/engine", person)).toBeUndefined();
     expect(servedCommand(root, `${person}-other/h`, person)).toBeUndefined();
     expect(servedCommand(root, person, person)).toBeUndefined();
+  });
+
+  it("#4146: in a home folder that is a link the program is named too, with its launcher or without", () => {
+    const at = realpathSync(tempDir("person-"));
+    const [folder, person] = [join(at, "disk"), join(at, "person")];
+    mkdirSync(join(folder, ".clawtrate-engine", "program", "1.0.0", "bin"), { recursive: true });
+    symlinkSync(folder, person);
+    const home = join(person, ".clawtrate-engine");
+    // Node says its own program's path with every link followed.
+    const root = join(folder, ".clawtrate-engine", "program");
+    writeFileSync(join(root, "1.0.0", "bin", "clawtrate-engine"), "");
+    symlinkSync("1.0.0", join(root, "current"));
+    const program = join(root, "current", "bin", "clawtrate-engine");
+    expect(servedProgram(root, home, person)).toBe(program);
+    expect(servedCommand(root, home, person)).toBe(
+      "sudo ~/.clawtrate-engine/program/current/bin/clawtrate-engine pair --home ~/.clawtrate-engine",
+    );
+    mkdirSync(join(folder, ".local", "bin"), { recursive: true });
+    symlinkSync(program, launcherFile(person));
+    expect(servedProgram(root, home, person)).toBe(launcherFile(person));
+    expect(servedCommand(root, home, person)).toBe(TYPED);
+    // Beside that folder is outside it, as before.
+    expect(servedCommand(root, `${folder}-other/h`, person)).toBeUndefined();
   });
 
   it("#3873: what turns sharing off is typed as Settings has it, with the folder only where it isn't the default", () => {

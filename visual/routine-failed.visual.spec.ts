@@ -1,6 +1,6 @@
 // Run now on a routine's failed run, in its chat and on its page under Routines.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, SIZES } from "./fixture.ts";
+import { contextFor, expect, NOW, SIZES } from "./fixture.ts";
 import { onEngine, OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
 
 const NAME = "Nightly backup check";
@@ -16,6 +16,7 @@ const ran = (page: Page) =>
 for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((each) => each.phone)!])
   test.describe(`#5276: a routine's failed run, ${size.name}`, () => {
     test.use({ ...contextFor(size, "dark"), timezoneId: "UTC" });
+    test.beforeEach(({ page }) => page.clock.setFixedTime(NOW));
 
     test("#5276: its card in the chat runs the routine, and doesn't offer Try again", async ({
       page,

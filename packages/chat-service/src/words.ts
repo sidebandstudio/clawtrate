@@ -70,6 +70,8 @@ export const LINES = {
     `No bot of yours is linked here, ${person}. You can link one in Clawtrate, in Settings.`,
   serverNewChat: () => "New chat. Ask again here.",
   noThread: () => "Clawtrate can't open a thread here. Someone who runs this server can allow it.",
+  /** To whoever named the role that Discord made for the app. */
+  pickApp: () => "To ask Clawtrate, pick the one marked APP in the list.",
 } as const;
 
 /** What a person reads alone of what waits for them. A reason this service doesn't know adds none. */
