@@ -114,7 +114,8 @@ async function mounted(bot: Bot, child: ReactElement, workMachines: WorkMachine[
     tree = create(createElement(BridgeProvider, { bridge, children: child }));
   });
   trees.push(tree);
-  return { root: tree.root, sent, drawn: () => JSON.stringify(tree.toJSON()) };
+  const drawn = () => JSON.stringify((tree as unknown as { toJSON(): unknown }).toJSON());
+  return { root: tree.root, sent, drawn };
 }
 
 type Choice = { value: string; label: string; disabled?: boolean; note?: string };
