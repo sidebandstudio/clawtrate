@@ -249,7 +249,8 @@ export const toItem = (row: Row): WorkItem => ({
   ...askedOfRow(row),
   ...(row.started_at == null ? {} : { startedAt: Number(row.started_at) }),
   ...(row.ended_at == null ? {} : { endedAt: Number(row.ended_at) }),
-  ...(row.changes_json == null
+  // A command's are what its program says of it, for `checkins/unread.ts` alone.
+  ...(row.changes_json == null || row.kind === "command"
     ? {}
     : { changes: JSON.parse(String(row.changes_json)) as TaskChange[] }),
   ...(row.engine_tool == null ? {} : { engineTool: String(row.engine_tool) }),
@@ -367,6 +368,7 @@ type TurnView = Pick<
   | "conversationUsage"
   | "turn"
   | "runningTurn"
+  | "runningTurnsOf"
   | "activeTurns"
   | "tasksAtWork"
   | "turnsAt"
@@ -428,6 +430,13 @@ export function turnView(db: DatabaseSync): TurnView {
     turn: (id) => turn(`${TURNS} WHERE id = ?`, id),
     runningTurn: (taskId) =>
       turn(`${TURNS} WHERE task_id = ? AND status = 'running' LIMIT 1`, taskId),
+    runningTurnsOf: (botId) =>
+      db
+        .prepare(
+          `${TURNS} WHERE status = 'running' AND task_id IN (SELECT id FROM tasks WHERE bot_id = ?)`,
+        )
+        .all(botId)
+        .map(toTurn),
     activeTurns: (taskId) =>
       db
         .prepare(`${TURNS} WHERE task_id = ? AND status IN ('queued', 'running') ORDER BY rowid`)
@@ -1304,7 +1313,12 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       // An item first reported already done was never seen start: it has an end and no start.
       event.payload.status === "running" ? event.occurredAt : null,
       event.payload.status === "running" ? null : event.occurredAt,
-      event.payload.changes === undefined ? null : JSON.stringify(event.payload.changes),
+      event.payload.changes !== undefined
+        ? JSON.stringify(event.payload.changes)
+        : // A command said to have only read is kept as one that changed no file.
+          event.payload.onlyReads === true
+          ? "[]"
+          : null,
       typeof event.payload.engineTool === "string" ? event.payload.engineTool : null,
       typeof event.payload.engineTool !== "string"
         ? null
@@ -1441,7 +1455,10 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     if (changed.changes !== 1) throw new Error(`${event.kind} names no started task`);
   },
   "request.skipped"(db, event) {
-    db.prepare("UPDATE requests SET status = 'skipped' WHERE turn_id = ? AND id = ?").run(
+    db.prepare(
+      "UPDATE requests SET status = 'skipped', answered_by = ? WHERE turn_id = ? AND id = ?",
+    ).run(
+      speakerColumns(db, event.payload.speaker)[0],
       value(event, "turnId"),
       value(event, "requestId"),
     );

@@ -1,22 +1,21 @@
-// Who runs an agent's install line decides what the engine offers and does: a kind whose line the
-// person runs is never offered an install here, and an install asked for it starts nothing.
+// A kind the engine has no installer for is offered no install, and an install asked for it starts
+// nothing.
 import { realpathSync } from "node:fs";
 import type { AgentAdapter, ProgramLaunch } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import type * as Installers from "../src/agents/installers.ts";
+import type * as Install from "../src/agents/install.ts";
 import { createAgentWork } from "../src/agents/setup.ts";
 import { subscriptionDeciders } from "../src/index.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
-// Codex as if its line were the person's, as OpenCode's is.
-vi.mock("../src/agents/installers.ts", async (actual) => ({
-  ...(await actual<typeof Installers>()),
-  installedBy: () => "person",
+vi.mock("../src/agents/install.ts", async (actual) => ({
+  ...(await actual<typeof Install>()),
+  INSTALLERS: {},
 }));
 
-describe("a kind whose install line the person runs", () => {
+describe("a kind the engine has no installer for", () => {
   it("is offered no install, and an install asked for it starts and fetches nothing", async () => {
     const cwd = tempDir("engine-home-");
     const record = testRecord(recordPath(), {

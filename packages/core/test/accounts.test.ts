@@ -156,12 +156,12 @@ describe("the bounds", () => {
 
 describe("an agent's install", () => {
   it("#5467: is asked for each agent the engine installs, and for no other", () => {
-    for (const agent of ["claude", "codex", "kiro", "copilot"])
+    for (const agent of ["claude", "codex", "opencode", "kiro", "copilot"])
       expect(parseBridgeCommand({ type: "installAgent", agent })).toEqual({
         type: "installAgent",
         agent,
       });
-    for (const agent of ["opencode", "", 4])
+    for (const agent of ["openclaw", "", 4])
       expect(() => parseBridgeCommand({ type: "installAgent", agent })).toThrow("invalid agent");
   });
 });

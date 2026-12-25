@@ -179,13 +179,15 @@ export const uncheckedAgent = (account: GatewayAccount): string =>
   ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider);
 
 /**
- * On the engine, why an account can't answer: its agent's program isn't on `computer` (the one
- * its bots run on), isn't signed in, or couldn't be checked. Null for one that can.
+ * On the engine, why a new bot can't start on an account: its agent's program isn't on `computer`
+ * (the one its bots run on), isn't signed in, couldn't be checked, or has only free models that
+ * nobody chose yet. Null for one it can.
  */
 export function engineState(account: GatewayAccount, computer: string): string | null {
   if (account.status === "unchecked") return uncheckedLine(account);
   if (account.status === "not-found") return `Not on ${computer}`;
   if (account.status === "missing") return "Not signed in";
+  if (account.freeModels === "offered") return "Not set up";
   return null;
 }
 
@@ -217,6 +219,8 @@ export function engineCreateLine(
   if (chosen.status === "not-found")
     return `${agent} isn't on ${computer}, so it can't run this bot.`;
   if (chosen.status === "unchecked") return uncheckedLine(chosen);
+  if (chosen.freeModels === "offered")
+    return `${agent} isn't set up on ${computer}, so it can't run this bot.`;
   return null;
 }
 
@@ -433,8 +437,10 @@ export function firstModel(
   accounts: AccountsState,
   provider: string,
   availableOnly = false,
+  /** Only one a bot that is held to it can have (`CatalogModel.noGoogle`). */
+  held = false,
 ): string | null {
-  const models = modelsOf(accounts, provider);
+  const models = modelsOf(accounts, provider).filter((each) => !held || !each.noGoogle);
   const own = defaultRef(accounts);
   if (
     own &&
@@ -454,7 +460,10 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
   const eligible = accounts.accounts.filter(
     (account) =>
       account.keptBy === null &&
+      account.freeModels !== "offered" &&
       (account.status === "ok" ||
+        // The engine's, its program there with nothing said of its sign-in: usable, as OpenCode is.
+        account.status === "unknown" ||
         account.status === "static" ||
         account.status === "expiring" ||
         (account.status === "expired" && account.type === "oauth")),
@@ -567,10 +576,15 @@ export function effortFor(model: CatalogModel | undefined, keep?: string | null)
 /** Under "Codex picks" in a model menu, the model it runs now: "GPT A today". */
 export const todayNote = (name: string): string => `${name} today`;
 
-/** Under a model in a menu: that it can't be chosen, else the model it runs now and what to know. */
+/**
+ * Under a model in a menu: that it can't be chosen, else the model it runs now and what to know.
+ * `held`: why the bot can't have one marked `noGoogle` (`Bot.google.choice`).
+ */
 export function modelNote(
-  model: Pick<CatalogModel, "available" | "today" | "note">,
+  model: Pick<CatalogModel, "available" | "today" | "note" | "noGoogle">,
+  held?: string,
 ): string | undefined {
+  if (held !== undefined && model.noGoogle) return held;
   if (!model.available) return "Not available";
   const says = [
     ...(model.today ? [todayNote(model.today)] : []),

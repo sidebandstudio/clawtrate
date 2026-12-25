@@ -595,6 +595,17 @@ describe("parseBridgeCommand for routines", () => {
     for (const command of [settle, undo])
       expect(() => parseBridgeCommand({ ...command, stamp: undefined })).toThrow();
   });
+
+  it("#5463: the routines nobody opens are read together, and one is kept on by its id, on the list it was shown from", () => {
+    expect(parseBridgeCommand({ type: "readUnreadRoutines", id: "daily" })).toEqual({
+      type: "readUnreadRoutines",
+    });
+    const stamp = { gatewayId: "gw-1", target: 1 };
+    const keep = { type: "keepRoutine", id: "daily", listedOn: 2, stamp };
+    expect(parseBridgeCommand({ ...keep, enabled: false })).toEqual(keep);
+    for (const wrong of [{ id: "" }, { listedOn: undefined }, { stamp: undefined }])
+      expect(() => parseBridgeCommand({ ...keep, ...wrong })).toThrow();
+  });
 });
 
 describe("parseBridgeCommand for a reaction", () => {

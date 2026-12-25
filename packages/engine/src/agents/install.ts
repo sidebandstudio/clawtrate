@@ -43,7 +43,7 @@ import { request as httpsRequest } from "node:https";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { ProgramLaunch } from "@clawtrate/agents";
 import type { BotAgent } from "../wire/frames.ts";
-import { COPILOT_VERSION, KIRO_VERSION } from "./installers.ts";
+import { COPILOT_VERSION, KIRO_VERSION, OPENCODE_VERSION } from "./installers.ts";
 
 /** Where an agent's installer is fetched from, and the variables and arguments its script needs
  *  besides the fixed ones. */
@@ -61,7 +61,7 @@ export interface InstallerSpec {
   readonly starts: string;
 }
 
-/** The installers the engine runs: only a kind whose line is the engine's (`installedBy`) has one. */
+/** The installers the engine runs: a kind with none here is offered no install. */
 export const INSTALLERS: Readonly<Partial<Record<BotAgent, InstallerSpec>>> = {
   claude: {
     url: "https://claude.ai/install.sh",
@@ -79,6 +79,17 @@ export const INSTALLERS: Readonly<Partial<Record<BotAgent, InstallerSpec>>> = {
     env: { CODEX_NON_INTERACTIVE: "1" },
     lock: "codex-install.lock",
     starts: "codex-install-starts",
+  },
+  opencode: {
+    url: "https://opencode.ai/install",
+    // The address's own host, and the branches of OpenCode's own repository, one of which serves
+    // the script.
+    hosts: ["opencode.ai", "raw.githubusercontent.com/anomalyco/opencode/refs/heads/"],
+    env: {},
+    // Its folder is on the agents' PATH (`installerFolders`), never added to a shell profile.
+    args: ["--version", OPENCODE_VERSION, "--no-modify-path"],
+    lock: "opencode-install.lock",
+    starts: "opencode-install-starts",
   },
   kiro: {
     url: "https://cli.kiro.dev/install",

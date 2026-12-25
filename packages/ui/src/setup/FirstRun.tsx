@@ -63,6 +63,8 @@ interface Done {
   /** The sign-in's own mark, from its start's answer, where the engine gives one. */
   attempt?: string | undefined;
   command?: boolean;
+  /** Use free models was pressed and not answered yet, or why it was refused. */
+  freeModels?: "pending" | { line: string | undefined } | undefined;
   /** Presses of Sign in on another computer: each starts the sign-in by code. */
   awayPress?: number;
 }
@@ -250,6 +252,10 @@ type Held =
 /** Whether the engine can start the sign-in of `row`'s agent, in any way. */
 const startsSignIn = (row: EngineAgent | undefined): boolean =>
   row !== undefined && (row.canSignIn || row.signsInBy !== undefined);
+
+/** An agent that needs nothing more here: signed in, or its free models are chosen. */
+const isReady = (row: EngineAgent | undefined): boolean =>
+  row?.state === "ready" || row?.freeModels === "chosen";
 
 /** The agent's own sign-in command, behind Other ways, for a sign-in that didn't finish. */
 function SignInCommand({
@@ -1032,8 +1038,8 @@ export function FirstRun({
     if (followed !== undefined && followed !== press) mark(each.agent, followed);
   }
   // An open row that is Ready closes; after Set up both, the next one opens at its step.
-  if (open !== null && find(open)?.state === "ready") {
-    setOpen(queue.find((each) => each !== open && find(each)?.state !== "ready") ?? null);
+  if (open !== null && isReady(find(open))) {
+    setOpen(queue.find((each) => each !== open && !isReady(find(each))) ?? null);
     setQueue(queue.filter((each) => each !== open));
   }
 
@@ -1097,6 +1103,13 @@ export function FirstRun({
     mark(agent, { signIn: undefined, attempt: undefined });
     void bridge.invoke({ type: "stopAgentSignIn", agent }).catch(() => {});
   };
+  const chooseFreeModels = (agent: EngineAgentKind) => {
+    mark(agent, { freeModels: "pending" });
+    bridge.invoke({ type: "useFreeModels" }).then(
+      () => mark(agent, { freeModels: undefined }),
+      (failure) => mark(agent, { freeModels: { line: messageOf(failure) } }),
+    );
+  };
   const checkAgain = (agent: EngineAgentKind) => {
     // Such a refusal stands until the program is found: the maker's command stays in view.
     const ended = done[agent]?.install;
@@ -1119,9 +1132,11 @@ export function FirstRun({
   };
 
   // One that can run a bot: ready, or one set up by hand that is there with nothing said of its
-  // sign-in, which its row shows as Installed.
+  // sign-in, which its row shows as Installed. One with only free models needs them chosen first.
   const ready = agents.some(
-    (each) => each.state === "ready" || (BY_HAND.includes(each.agent) && each.state === "unknown"),
+    (each) =>
+      isReady(each) ||
+      (BY_HAND.includes(each.agent) && each.state === "unknown" && each.freeModels === undefined),
   );
   // One is ready: a look at the others later says nothing of setting one up.
   if (ready && settingUp) setSettingUp(false);
@@ -1199,12 +1214,21 @@ export function FirstRun({
       : title;
   };
 
+  const shell = computer === "this PC" ? "PowerShell" : "Terminal";
+  /** OpenCode's own sign-in, to any provider: its command behind Other ways, with `more` under it. */
+  const ownSignIn = (row: EngineAgent, more?: ReactNode) =>
+    row.signInCommand && (
+      <OtherWays line={W.anotherProvider(shell)}>
+        <Code line={row.signInCommand} />
+        {more}
+      </OtherWays>
+    );
+
   const openSteps = (row: EngineAgent): ReactNode => {
     const { agent } = row;
     const facts = AGENT_FACTS[agent];
     const mine = done[agent] ?? {};
     const primary = lead === agent;
-    const shell = computer === "this PC" ? "PowerShell" : "Terminal";
     if (row.state === "not-found") {
       const underWay = setUpUnderWay(row, mine);
       const installing = underWay !== null;
@@ -1320,7 +1344,7 @@ export function FirstRun({
           <Step
             n={2}
             at="later"
-            title={W.signIn}
+            title={agent === "opencode" ? W.useFreeModels : W.signIn}
             line={installing && startsSignIn(row) ? W.signInLater(facts.account) : undefined}
           />
         </>
@@ -1332,7 +1356,35 @@ export function FirstRun({
       mine.signIn === "started" ||
       mine.signIn === "running";
     let second: ReactNode;
-    if (!startsSignIn(row))
+    if (row.freeModels !== undefined) {
+      const refused = typeof mine.freeModels === "object" && mine.freeModels.line;
+      second = (
+        <Step n={2} at="now" title={W.useFreeModels} line={W.freeModelsLine}>
+          {refused && (
+            <p className="fr-line" role="alert">
+              {refused}
+            </p>
+          )}
+          <div className="fr-acts">
+            <Button
+              primary={primary}
+              disabled={mine.freeModels === "pending"}
+              onClick={() => chooseFreeModels(agent)}
+            >
+              {W.useFreeModels}
+            </Button>
+          </div>
+          {ownSignIn(
+            row,
+            <div className="fr-acts">
+              <Button primary={false} onClick={() => checkAgain(agent)}>
+                {W.checkAgain}
+              </Button>
+            </div>,
+          )}
+        </Step>
+      );
+    } else if (!startsSignIn(row))
       second = (
         <Step n={2} at="now" title={W.signIn} line={W.signInThere(facts.name)}>
           <div className="fr-acts">
@@ -1432,16 +1484,18 @@ export function FirstRun({
   const byHandRow = (row: EngineAgent, fold?: Fold) => {
     const { agent, state } = row;
     const facts = AGENT_FACTS[agent];
+    const signsIn = agent === "opencode" && state === "not-signed-in";
     const command =
       state === "not-found"
         ? row.installCommand
-        : state === "not-signed-in"
+        : state === "not-signed-in" && !signsIn
           ? row.signInCommand
           : null;
     let line: ReactNode;
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
     else if (state === "not-found") line = W.notYet(computer);
+    else if (signsIn) line = W.noFreeModels;
     else if (state === "not-signed-in") line = W.signInByHand;
     else if (state === "unchecked") line = W.unchecked(facts.name);
     else {
@@ -1475,6 +1529,7 @@ export function FirstRun({
             <Code line={command} />
           </div>
         )}
+        {signsIn && <div className="fr-by-hand">{ownSignIn(row)}</div>}
       </li>
     );
   };
@@ -1484,7 +1539,9 @@ export function FirstRun({
     const { agent, state } = row;
     // One the engine can install, or sign in to, is set up like any other for that step.
     const byEngine =
-      (state === "not-found" && row.canInstall) || (state === "not-signed-in" && startsSignIn(row));
+      (state === "not-found" && row.canInstall) ||
+      (state === "not-signed-in" && startsSignIn(row)) ||
+      row.freeModels !== undefined;
     if (BY_HAND.includes(agent) && !byEngine) return byHandRow(row, fold);
     const facts = AGENT_FACTS[agent];
     const mine = done[agent] ?? {};
@@ -1495,14 +1552,14 @@ export function FirstRun({
       !row.installing &&
       !row.installUnfinished &&
       mine.install === undefined;
-    const isOpen = open === agent && state !== "ready" && state !== "looking" && !idle;
+    const isOpen = open === agent && !isReady(row) && state !== "looking" && !idle;
     const step = row.state === "not-found" ? 1 : 2;
     let line: ReactNode;
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
     else if (isOpen) line = W.step(step);
-    else if (state === "ready") {
-      line = plan(agent);
+    else if (isReady(row)) {
+      line = row.freeModels === "chosen" ? W.usesFreeModels : plan(agent);
       end = (
         <span className="fr-state fr-ready" role="status">
           <i className="fr-dot" data-tone="ok" />
@@ -1526,6 +1583,13 @@ export function FirstRun({
       end = (
         <Button primary={lead === agent} onClick={() => signIn(agent)}>
           {W.signIn}
+        </Button>
+      );
+    } else if (row.freeModels === "offered") {
+      line = away ? W.installedOn(computer) : W.installed;
+      end = (
+        <Button primary={lead === agent} onClick={() => setOpen(agent)}>
+          {W.setUp}
         </Button>
       );
     } else {

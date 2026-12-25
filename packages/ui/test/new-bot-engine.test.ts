@@ -121,6 +121,7 @@ function draw(
     homes?: BotHome[];
     botHomes?: BotHome[];
     botHomeId?: string;
+    canSetUp?: boolean;
   } = {},
 ) {
   // First setup keeps the person's choice for the gateway it was made on.
@@ -162,6 +163,7 @@ function draw(
         state,
         info: { readOnly: false } as never,
         first,
+        canSetUp: more.canSetUp ?? false,
         onClose: () => {},
         onCreated: () => {},
       }),
@@ -238,6 +240,61 @@ describe("New bot on the engine", () => {
     const chosen = draw({ engine: true, chosen: "codex:codex" }, [unchecked]);
     expect(createLine(chosen)).toBe("Couldn't check Codex.");
     expect(create(chosen)).toContain("disabled");
+  });
+
+  describe("with OpenCode found with only its own free models", () => {
+    const free = account("opencode:opencode", {
+      title: "OpenCode",
+      detail: "Through OpenCode on this Mac.",
+      status: "unknown",
+      freeModels: "offered",
+    });
+    const models = { accounts: { models: [model("opencode", "OpenCode picks")] } };
+    const OWNERS = "Not set up. Only the owner can do this.";
+
+    it("#5467: until they are chosen it can't be chosen, and Set up beside it leads to that step", () => {
+      for (const first of [false, true]) {
+        const html = draw({ engine: true, first }, [CODEX, free], { ...models, canSetUp: true });
+        const row = radios(html).find(({ name }) => name?.startsWith("OpenCode"));
+        expect(row).toEqual({ name: "OpenCode, Not set up", checked: false, disabled: true });
+        expect(html).toMatch(/<button[^>]*aria-label="Set up OpenCode"[^>]*>Set up<\/button>/);
+        expect(html).not.toContain(OWNERS);
+      }
+      // Alone, it is never picked for the person, and Create stays off.
+      for (const first of [false, true]) {
+        const alone = draw({ engine: true, first }, [free], { ...models, canSetUp: true });
+        expect(radios(alone).map(({ checked }) => checked)).toEqual([false]);
+        expect(createLine(alone)).toBe("No agent is ready on this Mac yet.");
+      }
+      const held = draw({ engine: true, chosen: free.id }, [free], { ...models, canSetUp: true });
+      expect(create(held)).toContain("disabled");
+    });
+
+    it("#5467: a person who isn't an Owner is told so, with nothing to press", () => {
+      const html = draw({ engine: true }, [CODEX, free], {
+        ...models,
+        connection: { cantRunComputer: true },
+      });
+      expect(radios(html).find(({ name }) => name?.startsWith("OpenCode"))?.name).toBe(
+        `OpenCode, ${OWNERS}`,
+      );
+      expect(html).toContain(`>${OWNERS}<`);
+      expect(html).not.toContain(">Set up<");
+    });
+
+    it("#5467: once they are chosen, or it is signed in to a provider, a bot can start on it, the first one too", () => {
+      const { freeModels: _freeModels, ...open } = free;
+      for (const first of [false, true]) {
+        const html = draw({ engine: true, first, chosen: open.id }, [open], {
+          ...models,
+          canSetUp: true,
+        });
+        expect(radios(html)[0]).toEqual({ name: "OpenCode", checked: true, disabled: false });
+        expect(create(html)).toBeDefined();
+        expect(html).not.toContain(">Set up<");
+      }
+      expect(radios(draw({ engine: true, first: true }, [open], models))[0]?.checked).toBe(true);
+    });
   });
 
   it("F-034: reopens a draft kept on Connect an account at its Runs on step, the draft kept", () => {

@@ -612,6 +612,55 @@ describe("several computers", () => {
     expect(shown()).toBeUndefined();
   });
 
+  it("#4146: a computer added over SSH or with a code says how many devices are marked there already, once, while it is in use", async () => {
+    const local = await thisMac();
+    const { box, transport } = await twoBoxes();
+    const studio = await codeComputer("studio", "Cy");
+    const markOn = async ({ engine, owner }: Pick<typeof studio, "engine" | "owner">) => {
+      const { code } = (await owner.call("device.code.create", {})) as { code: string };
+      const laptop = createEngineClient({
+        open: (url) => new WebSocket(url) as unknown as EngineSocket,
+        pair: { code, name: "Laptop" },
+        onPaired() {},
+      });
+      onTestFinished(() => laptop.stop());
+      void laptop.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
+      await until(laptop.store, (state) => state.connection.status === "connected");
+      const devices = (await owner.read("devices.list", {})) as { id: string; name: string }[];
+      const { code: mark } = (await laptop.call("device.owner.ask", {})) as { code: string };
+      await owner.call("device.owner.set", {
+        deviceId: devices.find(({ name }) => name === "Laptop")!.id,
+        ownerDevice: true,
+        code: mark,
+      });
+    };
+    await markOn(box);
+    await markOn(studio);
+    const files = keptFiles();
+    const runtime = await app(local, transport, files);
+    const shown = () => runtime.client.state.markedAlready;
+    const say = async () => {
+      const said = await until(runtime.client.store, (state) => state.markedAlready);
+      const session = runtime.session({});
+      await session.apply({ type: "dismissDeviceMarked", id: said.id });
+      session.dispose();
+      expect(shown()).toBeUndefined();
+      return said;
+    };
+    await addMachine(runtime, "box");
+    expect(await say()).toMatchObject({ computer: "box", count: 1 });
+    expect((await runtime.connect(await studio.link())).kind).toBe("connected");
+    const said = await until(runtime.client.store, (state) => state.markedAlready);
+    expect(said).toMatchObject({ computer: "studio", count: 1 });
+    // On another computer it waits, and none is marked on that one.
+    await addMachine(runtime, "mini");
+    expect(shown()).toBeUndefined();
+    expect(runtime.useBotHome(entries(runtime).find(({ name }) => name === "studio")!.id)).toBe(
+      true,
+    );
+    expect((await say()).id).toBe(said.id);
+  });
+
   it("a third that fails to connect leaves the working entries and the one in use", async () => {
     const local = await thisMac();
     const { box, mini, fakes } = await twoBoxes();
@@ -2212,6 +2261,39 @@ describe("#4082: connect any computer over SSH again from its own page", () => {
     expect(listed(runtime).box?.check).toBeUndefined();
     expect(listed(runtime).mini?.check).toMatchObject({ state: "waiting", id: miniId });
     expect(runtime.client.state.botHomeId).toBe(miniId);
+  });
+
+  it("#5651: a first Add whose check ended is made again on that computer, by the name ssh knows, with the one in use left alone", async () => {
+    const { box, mini, fakes } = await twoBoxes();
+    const transport = routed({ box: fakes.box, "mini.local": fakes.mini });
+    const runtime = await app(await thisMac(), transport, keptFiles());
+    await addMachine(runtime, "box");
+    const ran = fakes.box.calls.length;
+    const link = "https://login.tailscale.com/a/made-up-mini";
+    fakes.mini.say.check = { link, answered: Promise.resolve("expired"), at: "true" };
+    runtime.add("mini.local");
+    expect((await ended(runtime, "mini.local")).status).toBe("stopped");
+    const check = runtime.client.state.connection.machine?.check;
+    expect(check).toMatchObject({ state: "ended", name: "mini", target: "mini.local" });
+    expect(check).not.toHaveProperty("id");
+
+    // While another change runs, it starts nothing.
+    const name = check!.target!;
+    const gone = Promise.withResolvers<void>();
+    void runtime.setup.run(undefined, () => gone.promise, true);
+    const before = fakes.mini.calls.length;
+    expect(await press(runtime, { type: "machineAdd", name })).toEqual({ state: "busy" });
+    expect(fakes.mini.calls.length).toBe(before);
+    gone.resolve();
+    await until(runtime.client.store, (state) => state.connection.machine?.setup === undefined);
+
+    delete fakes.mini.say.check;
+    expect(await press(runtime, { type: "machineAdd", name })).toEqual({ state: "started" });
+    await until(runtime.client.store, () => listed(runtime)["mini.local"]?.current);
+    expect(runtime.client.state.connection.machine?.check).toBeUndefined();
+    expect(await mini.devices()).toHaveLength(1);
+    expect(await box.devices()).toHaveLength(1);
+    expect(fakes.box.calls.length).toBe(ran);
   });
 
   it("#4082: Retry on a computer not in use says it connects, with its own check, until that try ends", async () => {

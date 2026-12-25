@@ -51,6 +51,7 @@ const SCENES = {
   "ssh-other": { phase: "failed", reason: "not-connected", asked: true, ssh: "other" },
   "ssh-not-back": { phase: "failed", reason: "not-running", asked: true, ssh: "ran" },
   "ssh-down": { phase: "failed", reason: "not-running", asked: true, ssh: "down" },
+  "ssh-busy": { phase: "failed", reason: "busy", asked: true, ssh: "ran" },
 } satisfies Record<string, EngineUpdateState | undefined>;
 
 /** Devbox as a computer added over SSH. */
@@ -100,7 +101,7 @@ export function engineUpdateScene(scene: EngineUpdateScene, state: ClawtrateStat
         machine: { kept: DEVBOX, list: [DEVBOX], run: null },
         otherComputer: { name: "Devbox", host: "devbox", current: true, here: "this Mac" },
       }),
-      ...(["restarting", "ssh-not-back", "ssh-down"].includes(scene) && {
+      ...(["restarting", "ssh-not-back", "ssh-down", "ssh-busy"].includes(scene) && {
         status: "reconnecting" as const,
         retryAt: null,
       }),

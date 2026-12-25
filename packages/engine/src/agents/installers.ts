@@ -10,14 +10,13 @@ import { AGENT_NAMES, SIGN_IN_COMMANDS, type KnownAgent } from "../wire/frames.t
 type InstallSystem = "posix" | "windows";
 
 /**
- * Each known kind's own lines, and who runs them: the engine, with the steps in `install.ts`, or
- * the person, who copies the line and then asks the engine to look again. Every kind has its own,
- * so no kind is ever given another program's line.
+ * Each known kind's own lines, shown as text. Every kind has its own, so no kind is ever given
+ * another program's line. The engine does the same with the steps in `install.ts`.
  *
- * OpenCode's is the person's, one line on every system, pinned to the major version its adapter
- * is built for: the OpenCode that its general instructions install now is a later major under the
- * same program name, whose routing and ACP behaviour are not assumed. It needs npm where the bot
- * runs. The engine never runs it, so an installed copy is never changed, overwritten or downgraded.
+ * OpenCode's is its maker's own script too (opencode.ai/docs, "Install"), for a version of the
+ * major its adapter is built for: the OpenCode that its general instructions install now is a later
+ * major under the same program name, whose routing and ACP behaviour are not assumed. On Windows it
+ * is the npm package, pinned to that major.
  *
  * Kiro's are its maker's own install script for each system, as Kiro's installation page gives them
  * (kiro.dev/docs/getting-started/installation, the CLI tab).
@@ -26,15 +25,19 @@ type InstallSystem = "posix" | "windows";
  * (docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli), so nothing needs npm where the
  * bot runs. On Windows it is the npm package, pinned to the major version its adapter is for.
  *
- * The engine installs one fixed version of these two, `KIRO_VERSION` and `COPILOT_VERSION`: the
- * newest that was seen to install and start with no terminal. Kiro's newest can come as a Mac app
+ * The engine installs one fixed version of these three, `OPENCODE_VERSION`, `KIRO_VERSION` and
+ * `COPILOT_VERSION`: the newest that was seen to install and start with no terminal. Kiro's newest can come as a Mac app
  * that its script puts in Applications and opens, and Copilot's as a major its adapter isn't for.
  */
+export const OPENCODE_VERSION = "1.19.6";
 export const KIRO_VERSION = "3.14.0";
 export const COPILOT_VERSION = "v1.0.129";
 
-/** OpenCode's line, the same on macOS, Linux and Windows: copied by the person, never run here. */
-export const OPENCODE_LINE = "npm install -g opencode-ai@1";
+/** OpenCode's lines. */
+export const OPENCODE_LINES: Readonly<Record<InstallSystem, string>> = {
+  posix: `curl -fsSL https://opencode.ai/install | bash -s -- --version ${OPENCODE_VERSION}`,
+  windows: "npm install -g opencode-ai@1",
+};
 
 /** Kiro's lines. */
 export const KIRO_LINES: Readonly<Record<InstallSystem, string>> = {
@@ -48,30 +51,19 @@ export const COPILOT_LINES: Readonly<Record<InstallSystem, string>> = {
   windows: "npm install -g @github/copilot@1",
 };
 
-const INSTALLERS: Readonly<
-  Record<KnownAgent, { by: "engine" | "person"; lines: Readonly<Record<InstallSystem, string>> }>
-> = {
+const LINES: Readonly<Record<KnownAgent, Readonly<Record<InstallSystem, string>>>> = {
   claude: {
-    by: "engine",
-    lines: {
-      posix: "curl -fsSL https://claude.ai/install.sh | bash",
-      windows: "irm https://claude.ai/install.ps1 | iex",
-    },
+    posix: "curl -fsSL https://claude.ai/install.sh | bash",
+    windows: "irm https://claude.ai/install.ps1 | iex",
   },
   codex: {
-    by: "engine",
-    lines: {
-      // CODEX_NON_INTERACTIVE skips the script's question at its end.
-      posix: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
-      windows: "$env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex",
-    },
+    // CODEX_NON_INTERACTIVE skips the script's question at its end.
+    posix: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
+    windows: "$env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex",
   },
-  opencode: {
-    by: "person",
-    lines: { posix: OPENCODE_LINE, windows: OPENCODE_LINE },
-  },
-  kiro: { by: "engine", lines: KIRO_LINES },
-  copilot: { by: "engine", lines: COPILOT_LINES },
+  opencode: OPENCODE_LINES,
+  kiro: KIRO_LINES,
+  copilot: COPILOT_LINES,
 };
 
 /** Who starts a kind's sign-in, and how: see `SIGNED_IN_BY`. */
@@ -96,16 +88,11 @@ const SIGNED_IN_BY: Readonly<Record<KnownAgent, SignedInBy>> = {
 export const signedInBy = (agent: KnownAgent): SignedInBy => SIGNED_IN_BY[agent];
 
 /**
- * A turn's line when its agent refused it for want of a sign-in: where the person signs in, with
- * the agent's own command (`signInCommand`) for one signed in from a terminal.
+ * A turn's line when its agent refused it for want of a sign-in: where the person signs in, or
+ * finds the agent's own command for it.
  */
-export const signInNeededLine = (agent: KnownAgent): string => {
-  const how =
-    SIGNED_IN_BY[agent] === "person"
-      ? `Run ${SIGN_IN_COMMANDS[agent]} in Terminal`
-      : "Sign in to it in Settings";
-  return `${AGENT_NAMES[agent]} isn't signed in. ${how}, then try again.`;
-};
+export const signInNeededLine = (agent: KnownAgent): string =>
+  `${AGENT_NAMES[agent]} isn't signed in. Sign in to it in Settings, then try again.`;
 
 const systemOf = (platform: NodeJS.Platform): InstallSystem | undefined =>
   platform === "darwin" || platform === "linux"
@@ -117,11 +104,8 @@ const systemOf = (platform: NodeJS.Platform): InstallSystem | undefined =>
 /** The line an install of `agent` runs on `platform`; none on a system it has no line for. */
 export function installLine(agent: KnownAgent, platform: NodeJS.Platform): string | undefined {
   const system = systemOf(platform);
-  return system === undefined ? undefined : INSTALLERS[agent].lines[system];
+  return system === undefined ? undefined : LINES[agent][system];
 }
-
-/** Who runs `agent`'s install line: the engine, or the person, who then asks it to look again. */
-export const installedBy = (agent: KnownAgent): "engine" | "person" => INSTALLERS[agent].by;
 
 /** The command a person runs to sign in to `agent`'s program on its own computer, as text. */
 export const signInCommand = (agent: KnownAgent): string => SIGN_IN_COMMANDS[agent];
@@ -161,7 +145,10 @@ export function installerFolders(
   platform: NodeJS.Platform,
   home: string,
 ): string[] {
-  if (platform !== "win32") return [posix.join(variable(env, "HOME", false) ?? home, ".local/bin")];
+  if (platform !== "win32") {
+    const own = variable(env, "HOME", false) ?? home;
+    return [posix.join(own, ".local/bin"), posix.join(own, ".opencode/bin")];
+  }
   const { profile, local } = windowsPlaces(env, home);
   return [
     win32.join(profile, ".local", "bin"),

@@ -439,8 +439,8 @@ describe("on a Windows engine", () => {
     const engine = await awayEngine({
       codex: false,
       windows: {
-        find: async (agent) => (agent === "claude" ? program : undefined),
-        realpath: (path) => path,
+        find: async (agent, env) => (agent === "claude" ? { path: program, env } : undefined),
+        realpath: async (path) => path,
       },
     });
     claudeScript(engine.folder, []);
@@ -463,6 +463,30 @@ describe("on a Windows engine", () => {
       value: { result: "failed", reason: "not-supported" },
     });
     expect(engine.awayChildren).toEqual([]);
+  });
+
+  it("#2108: a look asked for answers each app as its shell shows it: Sign in for the owner's own app, none for a paired device", async () => {
+    const program = "C:\\Users\\someone\\.local\\bin\\claude.exe";
+    const engine = await awayEngine({
+      codex: false,
+      windows: {
+        find: async (agent, env) => (agent === "claude" ? { path: program, env } : undefined),
+        realpath: async (path) => path,
+      },
+    });
+    claudeScript(engine.folder, []);
+    const claudeRow = (answer: { value?: unknown }) =>
+      (answer.value as { agents: ShellAgent[] }).agents.find((row) => row.agent === "claude");
+    const me = await owner(engine.server.port);
+    expect(claudeRow(await ask(me, "agents.look", { fresh: true }))).toMatchObject({
+      state: "not-signed-in",
+      canSignIn: true,
+    });
+    const phone = await engine.device();
+    expect(claudeRow(await ask(phone.peer, "agents.look", { fresh: true }))).toMatchObject({
+      state: "not-signed-in",
+      canSignIn: false,
+    });
   });
 });
 

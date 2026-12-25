@@ -463,10 +463,14 @@ const megabytes = (bytes: number): number => Math.ceil(bytes / (1024 * 1024));
 const clause = (reason: string): string => reason.trim().replace(/[.]+$/, "");
 
 /** What the app says when its engine holds its record closed, from what the engine said of it. */
-export function heldDetail(held: Omit<EngineHeld, "type" | "code">): string {
+export function heldDetail(
+  held: Omit<EngineHeld, "type" | "code">,
+  platform: NodeJS.Platform = process.platform,
+): string {
   if (held.why === "no-copy") {
     if (held.needed !== undefined && held.free !== undefined) {
-      return `Clawtrate needs ${megabytes(held.needed)} MB free to keep a copy of its records before this update changes them, and this Mac has ${megabytes(held.free)} MB. Nothing was changed. Free some space, then try again.`;
+      const here = platform === "darwin" ? "this Mac" : "this computer";
+      return `Clawtrate needs ${megabytes(held.needed)} MB free to keep a copy of its records before this update changes them, and ${here} has ${megabytes(held.free)} MB. Nothing was changed. Free some space, then try again.`;
     }
     const detail = held.reason === undefined ? "" : ` (${clause(held.reason)})`;
     return `Clawtrate couldn't keep a copy of its records before this update changes them${detail}, so nothing was changed. Try again, or reinstall the version of Clawtrate you had before.`;
@@ -491,7 +495,7 @@ export function tryAgainWhenHeld(
     type: "error",
     title: START_FAILED,
     message: START_FAILED,
-    detail: heldDetail(held),
+    detail: heldDetail(held, platform),
     buttons: ["Try again", quitWord(platform)],
     defaultId: 0,
     cancelId: 1,

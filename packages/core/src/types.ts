@@ -30,7 +30,7 @@ import { initialUsage, type UsageState } from "./usage.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { MachineResult, MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined, TunnelState } from "./phone-wifi.ts";
-import type { JoinedNotice, MarkedNotice } from "./paired-devices.ts";
+import type { AlreadyNotice, JoinedNotice, MarkedNotice } from "./paired-devices.ts";
 import type { EngineWork } from "./move-bots.ts";
 import type { ComputerAsks } from "./computer-asks.ts";
 import type { Joining, JoinWait } from "./joining.ts";
@@ -540,6 +540,13 @@ export type Bot = {
     connected: boolean | "needs-update" | "needs-update-there";
     shellAndWeb?: "needs-update-there";
   };
+  /**
+   * Only bots on some models can use a Google account. On the engine, in its words: why the bot can't
+   * be given a model or a subscription marked `noGoogle` (`choice`, or for an agent closed as a whole
+   * its line in `agents`), and why its access can't be turned on with the model it has (`access`).
+   * Absent for a bot neither is about.
+   */
+  google?: { choice?: string; agents?: Record<string, string>; access?: string };
   /** On the engine, what the bot does without asking, as the person answered "Always allow". */
   allowed?: AllowedAction[];
   /**
@@ -1476,6 +1483,11 @@ export type EngineAgent = {
   installUnfinished: boolean;
   /** Signed out where this session can't reach the program's sign-in: it goes by code. */
   signedOutBecause?: "unreachable";
+  /**
+   * With `unknown`: not signed in, and all it can run are its own free models, which the person has
+   * `chosen` to use here or not yet (`offered`).
+   */
+  freeModels?: "offered" | "chosen";
   /** The program's version, when the look learned it. */
   version?: string;
   signingIn: boolean;
@@ -1866,8 +1878,12 @@ export type EngineLine =
   | { kind: "folder-tools-off" }
   /** `folder-asks-each`: it asks about every command, for its folder's own settings. */
   | { kind: "folder-asks-each" }
-  /** `folder-settings-off`: it works without those; `helpers`: and without helpers and commands. */
-  | { kind: "folder-settings-off"; helpers: boolean }
+  /** `folder-settings-off`: it works without those, and `missing` and `skills` of its folder. */
+  | {
+      kind: "folder-settings-off";
+      missing: readonly ("helpers" | "commands" | "tools" | "plugins")[];
+      skills?: "some" | "all";
+    }
   /**
    * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,
    * and the `rule` that refused it as the engine names it (`no mcp__mail__send`, `only habits.md`).
@@ -2360,6 +2376,8 @@ export type ClawtrateState = {
   deviceMarked?: MarkedNotice;
   /** A press paired anew with that computer's engine, as its key was another: said once. */
   newEngine?: { id: string; name: string };
+  /** The computer in use was added just now, with devices marked already: said once, then dismissed. */
+  markedAlready?: AlreadyNotice;
   /** Another device joined as this person: said until they close it or the device is gone. */
   deviceJoined?: JoinedNotice;
   computerUseUndo?: ComputerUseUndo;

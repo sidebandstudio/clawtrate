@@ -1,5 +1,10 @@
 export type * from "./adapter.ts";
-export { COULD_NOT_LOOK, MAX_SUBSCRIPTION_WINDOWS, STOP_TASKS_WAIT_MS } from "./adapter.ts";
+export {
+  COULD_NOT_LOOK,
+  FOLDER_PARTS,
+  MAX_SUBSCRIPTION_WINDOWS,
+  STOP_TASKS_WAIT_MS,
+} from "./adapter.ts";
 export type { Clock } from "./clock.ts";
 export type { AgentTransport, ProgramExit } from "./transport.ts";
 export { OpenWork } from "./settle.ts";
@@ -75,7 +80,14 @@ export {
   SIGN_IN_BROWSER,
 } from "./claude/launch.ts";
 export { blockedBy, HELPER_TOOLS, QUIET_TOOLS, WEB_TOOLS } from "./claude/asks.ts";
-export { CODEX_HOME_VARIABLE, CODEX_PLANS, CODEX_SIGN_IN, findCodex } from "./codex/launch.ts";
+export {
+  CODEX_HOME_VARIABLE,
+  CODEX_PLANS,
+  CODEX_SIGN_IN,
+  codexStartEnv,
+  findCodex,
+  findCodexProgram,
+} from "./codex/launch.ts";
 export {
   cleanName,
   NAME_DEADLINE_MS,

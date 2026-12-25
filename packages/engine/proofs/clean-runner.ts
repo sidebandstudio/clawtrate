@@ -52,7 +52,12 @@ import {
   type InstallerGet,
   type InstallLock,
 } from "../src/agents/install.ts";
-import { COPILOT_VERSION, installLine, KIRO_VERSION } from "../src/agents/installers.ts";
+import {
+  COPILOT_VERSION,
+  installLine,
+  KIRO_VERSION,
+  OPENCODE_VERSION,
+} from "../src/agents/installers.ts";
 import { setUpStarter, STOP_GRACE_MS } from "../src/agents/setup.ts";
 import { PIN_PATTERN } from "../src/lan/key.ts";
 import { realEngineOptions } from "../src/real.ts";
@@ -82,6 +87,8 @@ interface Proven {
   readonly signIn: boolean;
   /** Its sign-in goes by a page and a code: what `agent.sign-in.away` is given beside the agent. */
   readonly byCode?: Readonly<Record<string, string>>;
+  /** Runs with no sign-in too, so its look says nothing of one. */
+  readonly runsWithout?: true;
 }
 
 /** The agents this proof installs, in this order. */
@@ -99,6 +106,21 @@ const AGENTS = {
     home: [".claude", ".claude.json"],
     unlisted: [".cache/claude", ".local/state/claude"],
     signIn: true,
+  },
+  opencode: {
+    program: ".opencode/bin/opencode",
+    version: OPENCODE_VERSION,
+    makes: [],
+    home: [
+      ".opencode",
+      ".config/opencode",
+      ".local/share/opencode",
+      ".local/state/opencode",
+      ".cache/opencode",
+    ],
+    unlisted: [],
+    signIn: false,
+    runsWithout: true,
   },
   kiro: {
     program: ".local/bin/kiro-cli",
@@ -123,6 +145,17 @@ const AGENTS = {
 type BotAgent = keyof typeof AGENTS;
 const KINDS = Object.keys(AGENTS) as BotAgent[];
 const proven = (agent: BotAgent): Proven => AGENTS[agent];
+/**
+ * Whether a finished look says of `agent` what it has to with nobody signed in: one that runs
+ * without a sign-in has only its free models then, which wait for the person's choice.
+ */
+const saysNoSignIn = (agent: BotAgent, row: { state: string; freeModels?: string }): boolean =>
+  proven(agent).runsWithout
+    ? row.state === "unknown" && row.freeModels === "offered"
+    : row.state === "not-signed-in";
+/** What a row says of an agent, for a line that says why something isn't proven. */
+const saidOf = ({ state, freeModels }: { state: string; freeModels?: string }): string =>
+  freeModels === undefined ? state : `${state}, free models ${freeModels}`;
 /** Those a released engine offers, as the service runs one; read before the rest are offered here. */
 const RELEASED = KINDS.filter(isOffered);
 
@@ -516,7 +549,7 @@ const maybeSystem = (home: string, path: string): boolean => {
   return (
     parts[0] === "Library" &&
     parts[1] !== "LaunchAgents" &&
-    !parts.some((part) => /claude|codex|anthropic|openai|kiro|copilot/i.test(part))
+    !parts.some((part) => /claude|codex|anthropic|openai|opencode|kiro|copilot/i.test(part))
   );
 };
 
@@ -760,12 +793,13 @@ async function triedAgain(lockTool: InstallLock): Promise<void> {
     const left = records.names().length;
     hold(left === 0, `the ${agent} install that failed left ${left} starts on record`);
     fails = false;
+    hops.length = 0;
     const second = await press();
     const version = await programRuns(person, agent);
     const starts = installersOf(running.started).length - before;
     hold(
       second === "installed" && version !== undefined && starts === 2,
-      `the second press for ${agent} answered ${second} after ${starts} starts`,
+      `the second press for ${agent} answered ${second} after ${starts} starts; its fetch got ${hops.join(", ") || "no answer"}`,
     );
     proved(
       `an installer of ${agent} that ends with an error leaves no start on record, and a second press starts it again: ${second} (${version})`,
@@ -939,8 +973,8 @@ async function restartedMidway(lockTool: InstallLock): Promise<void> {
     });
     const version = await programRuns(person, agent);
     hold(
-      row.state === "not-signed-in" && !row.installUnfinished && version !== undefined,
-      `after its install went on, the look says ${row.state} of ${agent}, whose program ${version === undefined ? "does not run" : `says ${version}`}`,
+      saysNoSignIn(agent, row) && !row.installUnfinished && version !== undefined,
+      `after its install went on, the look says ${saidOf(row)} of ${agent}, whose program ${version === undefined ? "does not run" : `says ${version}`}`,
     );
     hold(records.names().length === 0, `the ${agent} install left its start on record`);
     hold(scripts().length === 0, `the ${agent} install left ${scripts().join(", ")}`);
@@ -1035,7 +1069,7 @@ async function installing(home: string): Promise<void> {
       const now = reached.row(agent);
       return now !== undefined && !now.installing && now.state !== "looking" ? now : undefined;
     });
-    hold(row.state === "not-signed-in", `after the install, the ${agent} row is ${row.state}`);
+    hold(saysNoSignIn(agent, row), `after the install, the ${agent} row is ${saidOf(row)}`);
     const launches = installersOf(started).slice(before);
     const launch = launches[0];
     const script = launch?.args[wantedStart.length];
@@ -1074,7 +1108,7 @@ async function installing(home: string): Promise<void> {
         .map(([name, value]) => `${name}=${value}`)
         .join(
           " ",
-        )} and no terminal; the row showed installing, its look now finds the program, not signed in, and the program runs (${version})`,
+        )} and no terminal; the row showed installing, its look now finds the program, with no sign-in, and the program runs (${version})`,
     );
     const apps = applications();
     hold(apps === appsBefore, `the install of ${agent} changed Applications, now ${apps}`);

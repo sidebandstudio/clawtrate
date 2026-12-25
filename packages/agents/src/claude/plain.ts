@@ -10,9 +10,9 @@
 
 import { lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { FOLDER_PARTS, type FolderPart } from "../adapter.ts";
 import { folderInstructions, givenRules, rulesTogether, type GivenRules } from "./given.ts";
 
 /** What `.claude` may hold: words for the bot, and what Claude Code writes there and doesn't load. */
@@ -369,6 +369,16 @@ async function helpersAreHeld(path: string, left: Left): Promise<boolean> {
   return true;
 }
 
+/** Whether a text lies in or below the folder `path`. */
+async function holdsText(path: string, left: Left): Promise<boolean> {
+  for (const name of await namesAt(path, left)) {
+    if (/\.md$/iu.test(name)) return true;
+    const at = join(path, name);
+    if ((await lstat(at)).isDirectory() && (await holdsText(at, left))) return true;
+  }
+  return false;
+}
+
 /** Whether no skill in the folder `path` is a plugin: one can bring what no list here holds. */
 async function noPlugins(path: string, left: Left): Promise<boolean> {
   const isPlugins = (name: string) => /^\.claude/iu.test(name);
@@ -402,20 +412,26 @@ export interface GivenSkill {
   readonly names: readonly string[];
 }
 
-/** The skills in the folder `path` that can be given so, and the places of those that can't. */
+/**
+ * The skills in the folder `path` that can be given so, the names of those that can't, and whether
+ * one there is a plugin, which is none of either.
+ */
 async function skillsToGive(path: string, left: Left) {
   const given: GivenSkill[] = [];
   const not: string[] = [];
+  let plugins = false;
   for (const name of (await namesAt(path, left)).toSorted()) {
     const at = join(path, name);
     if (name.startsWith(".") || !(await ledTo(at))?.isDirectory()) continue;
     const parts = (await namesAt(at, left)).map((part) => part.toLowerCase());
+    const plugin = parts.includes(".claude-plugin");
+    if (plugin) plugins = true;
     if (!parts.includes("skill.md")) continue;
     const alone =
       !parts.some((part) => part.startsWith(".claude") || PLUGIN_PARTS.has(part)) &&
       (await isHeld(() => helpersAreHeld(join(at, "agents"), left)));
     if (!alone) {
-      not.push(at);
+      if (!plugin) not.push(name);
       continue;
     }
     const text = await readFile(join(at, "SKILL.md"), "utf8").catch(() => "");
@@ -424,7 +440,7 @@ async function skillsToGive(path: string, left: Left) {
     const called = header.exec(text.split(/\r?\n---[ \t]*(?:\r?\n|$)/u, 1)[0]!)?.[1] ?? name;
     given.push({ path: at, names: [...new Set([`${name}:${name}`, `${name}:${called}`])] });
   }
-  return { given, not };
+  return { given, not, plugins };
 }
 
 /** The names of the tool servers a `.mcp.json` brings. */
@@ -469,8 +485,10 @@ export interface FolderSetup {
   readonly rules: GivenRules;
   readonly skills: readonly GivenSkill[];
   readonly instructions: string;
-  /** What is missing then: whether helpers or commands are, and a mark that is another once it is. */
-  readonly missing?: { readonly helpers: boolean; readonly mark: string };
+  /** What else of the folder the bot does without then; none where nothing is left out. */
+  readonly missing?: readonly FolderPart[];
+  /** Whether some or all of the folder's skills are left out, where any is. */
+  readonly skillsOut?: "some" | "all";
 }
 
 /** Of a folder that is plain, or that its program was started in as if it was. */
@@ -508,6 +526,7 @@ export async function heldFolder(
   const without = new Set<Source>();
   const files: { source: Source; at: string; permissions: unknown }[] = [];
   const looked = new Set<string>();
+  const missing = new Set<FolderPart>();
   for (const each of all) {
     // Once each, by whatever way it was come to.
     const to = await leadsTo(each);
@@ -521,13 +540,16 @@ export async function heldFolder(
       if (!Object.keys(given).every((name) => HELD_SETTINGS.has(name))) without.add(source);
       files.push({ source, at: each, permissions: given.permissions });
     }
+    const read = await isHeld(async () => {
+      for (const name of await serversAt(join(each, ".mcp.json"))) servers.add(name);
+      return true;
+    });
+    // What can't be read is missing too, here and below.
+    if (!read) missing.add("tools");
     const held =
+      read &&
       (await isHeld(() => helpersAreHeld(join(own, "agents"), left))) &&
-      (await isHeld(() => noPlugins(join(own, "skills"), left))) &&
-      (await isHeld(async () => {
-        for (const name of await serversAt(join(each, ".mcp.json"))) servers.add(name);
-        return true;
-      }));
+      (await isHeld(() => noPlugins(join(own, "skills"), left)));
     if (!held) without.add("project");
   }
   // Claude Code takes one that lies in the person's home for the folder's too. Its other files there
@@ -539,37 +561,34 @@ export async function heldFolder(
         servers.add(name);
   if (without.size === 0) return { ...NOTHING_SET, servers: [...servers] };
 
+  if (servers.size > 0) missing.add("tools");
   const again: Left = { entries: ENTRIES_MAX };
-  const missing: string[] = [];
   const rules: GivenRules[] = [];
   for (const { source, at, permissions } of files) {
     const place = SETTINGS_FILES[source];
     if (!without.has(source)) continue;
-    missing.push(join(await leadsTo(at), place));
     // Claude Code takes such a path from where the bot works; a file further up may mean its own.
     const from = [...new Set([folder, real, at, await leadsTo(at)])];
     rules.push(await readAt(place, () => givenRules(permissions, from)));
   }
   const near = alone ? [real] : [...(await upFrom(real, homes))];
   const skills: GivenSkill[] = [];
-  let helpers = false;
+  let out = false;
   if (without.has("project"))
     for (const each of near) {
-      const servers = join(each, ".mcp.json");
-      if ((await entryAt(servers)) !== undefined) missing.push(servers);
-      for (const kind of ["agents", "commands"]) {
+      for (const [part, kind] of [
+        ["helpers", "agents"],
+        ["commands", "commands"],
+      ] as const) {
         const at = join(each, ".claude", kind);
-        // One that can't be read is missing too.
-        const none = async () => (await namesAt(at, again)).every((name) => name.startsWith("."));
-        if (await isHeld(none)) continue;
-        helpers = true;
-        missing.push(at);
+        if (!(await isHeld(async () => !(await holdsText(at, again))))) missing.add(part);
       }
       const found = await skillsToGive(join(each, ".claude", "skills"), again);
-      missing.push(...found.not);
+      if (found.plugins) missing.add("plugins");
       // Of two with one name the nearer one counts.
-      for (const skill of found.given)
-        if (!skills.some(({ path }) => basename(path) === basename(skill.path))) skills.push(skill);
+      const has = (name: string) => skills.some(({ path }) => basename(path) === name);
+      if (found.not.some((name) => !has(name))) out = true;
+      for (const skill of found.given) if (!has(basename(skill.path))) skills.push(skill);
     }
   const { deny, ask } = rulesTogether(rules);
   // A rule about a skill counts for it under the name it has now, too.
@@ -580,7 +599,6 @@ export async function heldFolder(
         ? [rule]
         : [rule, ...skills.map(({ path }) => `Skill(${basename(path)}:${about.trim()})`)];
     });
-  const places = missing.map((path) => relative(real, path)).toSorted();
   return {
     servers: [...servers],
     without: [...without].toSorted(),
@@ -599,10 +617,8 @@ export async function heldFolder(
         }
       },
     ),
-    missing: {
-      helpers,
-      mark: createHash("sha256").update(JSON.stringify(places)).digest("hex").slice(0, 16),
-    },
+    missing: FOLDER_PARTS.filter((part) => missing.has(part)),
+    ...(out && { skillsOut: skills.length > 0 ? "some" : "all" }),
   };
 }
 

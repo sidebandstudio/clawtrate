@@ -937,6 +937,7 @@ describe("what the skipped jobs run", () => {
       "packages/engine/test/google.test.ts",
       "packages/engine/test/google-asks.test.ts",
       "packages/engine/test/google-tools.test.ts",
+      "packages/engine/test/google-models.test.ts",
       "test/parity.test.ts",
       ...TESTED_DOCS.values(),
     ])
@@ -1157,7 +1158,14 @@ describe("what the skipped jobs run", () => {
       ],
       macos: [...tests("macos"), ...updates, ...app],
       "macos-package": app,
-      windows: [...tests("windows"), ...updates, ...app],
+      // The older records' check reads its record by path.
+      windows: [
+        ...tests("windows"),
+        ...tracked(":(glob)**/*.windows.test.ts"),
+        "packages/engine/test/fixtures/waited-handoff-74.json",
+        ...updates,
+        ...app,
+      ],
       "windows-package": ["playwright.packaged.config.ts", ...tracked("e2e-packaged/*.ts"), ...app],
       engine: [...tracked("packages/engine/scripts/*.ts"), "packages/engine/src/bin.ts", ...app],
       "e2e-engine": e2eEngineEntries,

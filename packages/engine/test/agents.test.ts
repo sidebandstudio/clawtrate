@@ -964,10 +964,15 @@ describe("the look at the agents' programs", () => {
     const { work, entry } = setUpWork({ env });
     await work.lookAll();
     expect(entry("claude").state).toBe("not-found");
-    mkdirSync(env.PATH!, { recursive: true });
-    placeProgram(env.PATH!, "claude");
-    await work.lookAll();
-    expect(entry("claude").state).toBe("not-signed-in");
+    for (const folder of env.PATH!.split(":")) {
+      mkdirSync(folder, { recursive: true });
+      placeProgram(folder, "claude");
+      await work.lookAll();
+      expect(entry("claude").state, folder).toBe("not-signed-in");
+      rmSync(folder, { recursive: true });
+      await work.lookAll();
+      expect(entry("claude").state, folder).toBe("not-found");
+    }
   });
 });
 
@@ -1106,6 +1111,27 @@ describe("an install", () => {
     expect(fetcher.asked).toEqual(["https://gh.io/copilot-install", own]);
     stand.children[0]!.exit(1);
     await installing;
+  });
+
+  it("#5467: takes OpenCode's installer only from its own address and its maker's own repository", async () => {
+    const raw = "https://raw.githubusercontent.com";
+    const own = `${raw}/anomalyco/opencode/refs/heads/dev/install`;
+    const from = (to: string) =>
+      fetchInstaller(
+        INSTALLERS.opencode!,
+        () => () => {},
+        async (url) =>
+          url.href === "https://opencode.ai/install" ? answer(302, [], to) : answer(200, [SCRIPT]),
+      );
+    await expect(from(own)).resolves.toEqual(new Uint8Array(SCRIPT));
+    for (const to of [
+      `${raw}/someone/opencode/refs/heads/dev/install`,
+      `${raw}/anomalyco/another/refs/heads/dev/install`,
+      `${raw}/anomalyco/opencode/0123456789abcdef0123456789abcdef01234567/install`,
+      `${raw}/anomalyco/opencode/refs/pull/1/head/install`,
+      "https://opencode.ai.example/install",
+    ])
+      await expect(from(to), to).rejects.toThrow("refusing to fetch");
   });
 
   it("#5467: holds an installer's first address to its path too", async () => {
@@ -1858,13 +1884,14 @@ describe("an install", () => {
       expect(() => linux(changed)).toThrow(/refusing/u);
   });
 
-  it("#5467: starts Kiro's and GitHub Copilot's installers for one fixed version, and with nothing more", () => {
+  it("#5467: starts OpenCode's, Kiro's and GitHub Copilot's installers for one fixed version, and with nothing more", () => {
     const root = "/engine/installs";
     const script = `${root}/attempt-kiro-AbC123/install.sh`;
     const home = "/people/someone";
-    const version = ["--version", "3.14.0", "--no-modify-path"];
+    const version = (fixed: string) => ["--version", fixed, "--no-modify-path"];
     for (const [agent, args, env] of [
-      ["kiro", version, {}],
+      ["opencode", version("1.19.6"), {}],
+      ["kiro", version("3.14.0"), {}],
       ["copilot", [], { VERSION: "v1.0.129" }],
     ] as const) {
       const spec = INSTALLERS[agent]!;
@@ -2889,17 +2916,24 @@ const CODEX_EXE = `${PROFILE}AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex
 /**
  * A made-up Windows computer: the program a session of each agent starts, and each file's real
  * path, a path in another letter case naming the same file unless a file has that very path, as
- * in a folder that tells case apart.
+ * in a folder that tells case apart. A session starts each program with its environment and what
+ * `added` gives for its agent, as Codex's own launcher adds its own.
  */
 function windowsComputer(
   found: Partial<Record<"claude" | "codex", string>>,
   real: Readonly<Record<string, string>> = Object.fromEntries(
     Object.values(found).map((path) => [path, path]),
   ),
+  added: Partial<Record<"claude" | "codex", Record<string, string>>> = {},
 ): WindowsPrograms {
   return {
-    find: async (agent) => found[agent as "claude" | "codex"],
-    realpath: (path) => {
+    find: async (agent, env) => {
+      const path = found[agent as "claude" | "codex"];
+      return path === undefined
+        ? undefined
+        : { path, env: { ...env, ...added[agent as "claude" | "codex"] } };
+    },
+    realpath: async (path) => {
       const file = Object.hasOwn(real, path)
         ? path
         : Object.keys(real).find((each) => each.toUpperCase() === path.toUpperCase());
@@ -2911,7 +2945,8 @@ function windowsComputer(
 
 /**
  * An agent on that computer: its look finds it signed out, and its sign-in starts what `launch`
- * gives, by default its program found as a session finds it, with a session's environment.
+ * gives, by default its program found as a session finds it, with a session's environment, as
+ * the adapters build it: what the computer adds, then a named subscription's folder.
  */
 function windowsAgent(
   kind: "claude" | "codex",
@@ -2926,12 +2961,12 @@ function windowsAgent(
     openSession: (input) => real.openSession(input),
     look: async () => ({ found: true, signedIn: false }),
     async signInLaunch(input) {
-      const command = await windows.find(kind, input.env);
-      if (command === undefined) return undefined;
+      const found = await windows.find(kind, input.env);
+      if (found === undefined) return undefined;
       const env =
-        input.home === undefined ? { ...input.env } : { ...input.env, [home]: input.home };
+        input.home === undefined ? { ...found.env } : { ...found.env, [home]: input.home };
       const args = kind === "claude" ? ["auth", "login"] : ["login"];
-      return change({ command, args, cwd: input.cwd, env });
+      return change({ command: found.path, args, cwd: input.cwd, env });
     },
   };
 }
@@ -3020,6 +3055,76 @@ describe("a sign-in on Windows", () => {
       );
       expect(stand.launches).toHaveLength(starts ? 1 : 0);
     }
+  });
+
+  it("#2108: starts Codex installed with npm, the program in its package, with what its own launcher sets, for its own and a named subscription", async () => {
+    const npm = `${PROFILE}AppData\\Roaming\\npm\\node_modules\\@openai\\codex`;
+    const program = `${npm}\\node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\bin\\codex.exe`;
+    const managed = { CODEX_MANAGED_PACKAGE_ROOT: npm, CODEX_MANAGED_BY_NPM: "1" };
+    const windows = windowsComputer({ codex: program }, undefined, { codex: managed });
+    const { cwd, env, stand, call, entry, addSubscription } = await windowsWork(windows);
+    expect(entry("codex")).toMatchObject({ state: "not-signed-in", canSignIn: true });
+    const started = { value: { result: "started", id: expect.any(String) } };
+    expect(await call("agent.sign-in", { agent: "codex" })).toEqual(started);
+    await call("agent.sign-in.stop", { agent: "codex" });
+    const named = addSubscription("codex");
+    expect(await call("agent.sign-in", { subscription: named.id })).toEqual(started);
+    expect(stand.launches).toStrictEqual([
+      { command: program, args: ["login"], cwd, env: { ...env, ...managed } },
+      {
+        command: program,
+        args: ["login"],
+        cwd,
+        env: { ...env, ...managed, CODEX_HOME: named.home },
+      },
+    ]);
+    // A sign-in that would start it with anything else is refused: without the launcher's
+    // variables, or with one more.
+    for (const change of [
+      (launch: ProgramLaunch) => ({ ...launch, env: { ...env } }),
+      (launch: ProgramLaunch) => ({
+        ...launch,
+        env: { ...launch.env, CODEX_MANAGED_BY_PNPM: "1" },
+      }),
+    ]) {
+      const other = await windowsWork(windows, change);
+      expect(await other.call("agent.sign-in", { agent: "codex" })).toEqual({
+        value: { result: "failed", reason: "could-not-start" },
+      });
+      expect(other.stand.launches).toEqual([]);
+    }
+  });
+
+  it("#2108: a look whose search for the program doesn't answer ends at the look's deadline, and offers no sign-in", async () => {
+    const answers = windowsComputer({ codex: CODEX_EXE });
+    let asked = 0;
+    let holds = true;
+    const windows: WindowsPrograms = {
+      ...answers,
+      // A PATH folder on a share that never answers.
+      find: (agent, env) => {
+        asked += 1;
+        return holds ? new Promise(() => {}) : answers.find(agent, env);
+      },
+    };
+    const agents = new Map<string, AgentAdapter>([["codex", windowsAgent("codex", windows)]]);
+    const { work, clock, entry, call } = setUpWork({ platform: "win32", windows, agents });
+    const looked = work.lookAll();
+    await until(() => expect(asked).toBe(1));
+    clock.advance(LOOK_DEADLINE_MS);
+    const ends = await Promise.race([
+      looked.then(() => "ended"),
+      new Promise((resolve) => setTimeout(resolve, 1_000, "still waiting")),
+    ]);
+    expect(ends).toBe("ended");
+    expect(entry("codex")).toMatchObject({ checkFailed: "timed-out", canSignIn: false });
+    // The setup is sound: once the search answers, the same look offers it.
+    holds = false;
+    await work.lookAll();
+    expect(entry("codex")).toMatchObject({ state: "not-signed-in", canSignIn: true });
+    expect(await call("agent.sign-in", { agent: "codex" })).toMatchObject({
+      value: { result: "started" },
+    });
   });
 
   it("#2108: is neither offered nor started where a session would start a launcher, or a program from no drive or share", async () => {

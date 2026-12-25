@@ -2,7 +2,7 @@
 // runner and tool endpoint over a scripted agent, a stand-in for Google, and the post kept here.
 // No service, agent program or account.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -51,6 +51,7 @@ import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { googleServer } from "./google-server.ts";
 import { addPerson, recordPath } from "./helpers.ts";
+import { moveTo, otherComputer } from "./moved.ts";
 import { manualClock, owner, serve, type Frame } from "./socket.ts";
 
 const T0 = Date.UTC(2026, 11, 22, 9, 0);
@@ -1739,6 +1740,10 @@ describe("a file the bot looks at", () => {
   const TEAM = { team: true };
   const IMPORTED = { imported: true };
   const REFUSED = { team: true, refused: true };
+  const SHARED = { movedFrom: "shared" } as const;
+  const OWN = { movedFrom: "own" } as const;
+  const EMPTY = { movedFrom: "shared, with no files" } as const;
+  const LINKED = { movedFrom: "shared, with a folder that can't be looked into" } as const;
   it.each([
     ["Read", "references/rota.md", ALONE, "nothing"],
     ["Read", "received/tides.md", ALONE, "nothing"],
@@ -1760,10 +1765,48 @@ describe("a file the bot looks at", () => {
     ["Read", "/bots/Otto/References/rota.md", IMPORTED, "the accounts"],
     ["Grep", "Monday", IMPORTED, "the accounts"],
     ["Read", "notes.md", IMPORTED, "nothing"],
-  ] as [string, string, { team?: true; imported?: true; refused?: true }, string][])(
+    // A bot came from an engine that others used, with files they may have given it.
+    ["Read", "references/rota.md", SHARED, "the accounts"],
+    ["Read", "received/tides.md", SHARED, "the accounts"],
+    ["Grep", "Monday", SHARED, "the accounts"],
+    ["Read", "notes.md", SHARED, "nothing"],
+    ["Read", "references/rota.md", OWN, "nothing"],
+    ["Read", "references/rota.md", EMPTY, "nothing"],
+    ["Read", "references/rota.md", LINKED, "the accounts"],
+  ] as [
+    string,
+    string,
+    {
+      team?: true;
+      imported?: true;
+      refused?: true;
+      movedFrom?:
+        | "shared"
+        | "own"
+        | "shared, with no files"
+        | "shared, with a folder that can't be looked into";
+    },
+    string,
+  ][])(
     "#4187: %s of %s closes, with %j, %s",
-    async (title, detail, { imported = false, refused = false, ...options }, closes) => {
-      const { f, linked } = await atWork(options);
+    async (
+      title,
+      detail,
+      { imported = false, refused = false, movedFrom, team = false },
+      closes,
+    ) => {
+      const { f, linked } = await atWork({ team });
+      if (movedFrom !== undefined) {
+        const from = await otherComputer();
+        if (movedFrom !== "own") addPerson(from.db);
+        const received = join(from.botsRoot, from.botId, "received");
+        if (movedFrom === LINKED.movedFrom) symlinkSync("elsewhere", received);
+        else mkdirSync(received);
+        if (movedFrom === "shared" || movedFrom === "own")
+          writeFileSync(join(received, "tides.md"), "High at nine.");
+        const { botsRoot } = f.before();
+        await moveTo({ record: f.record, botsRoot, working: true, now: f.clock.now }, from);
+      }
       const folder = join(f.before().botsRoot, linked.botId);
       const { hash, size } = addReferenceFile(folder, "rota.md", "Noor rows on Monday.", []);
       f.record.giveReference(linked.botId, "rota.md", T0, hash, size, [], imported);

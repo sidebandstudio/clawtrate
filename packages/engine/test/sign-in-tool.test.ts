@@ -324,6 +324,12 @@ async function engineWith(
       await new Promise((resolve) => setTimeout(resolve, 5));
     return id;
   };
+  // A bot starts on OpenCode only once a look has said what it can run.
+  if (options.bot?.agent === "opencode") {
+    const looked = ({ agent, state }: Frame) => agent === "opencode" && state !== "looking";
+    while (!((await shellOf(peer)).agents as Frame[]).some(looked))
+      await new Promise((resolve) => setTimeout(resolve, 5));
+  }
   const botId = await newBot("Ada");
   const bo = await newBot("Bo");
   // The look a client's following asks for is over, so a later one is a sign-in's own.

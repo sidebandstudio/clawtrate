@@ -43,11 +43,16 @@
 //   and in one kept to the bot's folder, one that fails blocks the call (`onFailure`). A session that
 //   asks every time has CLAUDE_CODE_DISABLE_CRON in its environment, so nothing Claude Code's own
 //   scheduler was given earlier in the conversation comes due there.
+//   For a bot whose rules refuse commands, `disableSkillShellExecution` on a version older than
+//   `SKILL_COMMANDS_FROM`, or on one not known: a skill's text says in a command's place that it
+//   isn't run. From there on the hook answers for each of them.
+// - env: when asking or for a bot with rules, CLAUDE_CODE_DISABLE_FILE_MENTIONS too: the bot opens
+//   a file a message names with its own tools. Claude Code knows it from `ASKS_FIRST_FROM` on.
 // - A session kept to the bot's folder (`ownFolderOnly`) has more left out: the person's settings,
 //   the instructions of the folders above, Claude Code's own memory, connectors, every tool server
 //   but the bot's (`strictMcpConfig`), a running editor and every skill but the bot's own
 //   (`ownSkills`). Prompts go as written, so an `@path` in one is never read, nor a `/command` run;
-//   one in a skill's text or arguments is only named (`CLAUDE_CODE_DISABLE_FILE_MENTIONS`). Claude
+//   one in a skill's text or arguments is only named, as it is whenever a bot asks. Claude
 //   Code itself refuses a file outside the folder (`blockReadsOutsideWorkingDirectories`), beside
 //   the hook above. The bot waits for each of its helpers and commands, as a turn ends without what
 //   still runs in the background (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`). Of Claude Code's own
@@ -249,7 +254,7 @@ export async function findClaude(
         ? explicitPath
         : undefined
       : platform === "win32"
-        ? windowsProgramOnPath("claude", CLAUDE_NPM_PROGRAM, env, files)
+        ? await windowsProgramOnPath("claude", CLAUDE_NPM_PROGRAM, env, files)
         : await programOnPath("claude", env);
   if (found !== undefined) return found;
   throw new ProgramNotFoundError(
@@ -392,15 +397,21 @@ const askRules = (askFirst: readonly string[]): string[] =>
     pattern === "shell" ? [...SHELL_TOOLS] : pattern === "web" ? [] : [pattern],
   );
 
+/** Whether the bot's rules refuse commands: its shell, or a tool that runs a skill's. */
+export const refusesCommands = ({ rules }: OpenSessionInput): boolean =>
+  rules?.deny.some((pattern) => ["shell", "Bash", "PowerShell"].includes(pattern)) === true;
+
 /**
  * The options `query` is started with. `resumeSessionId` absent starts a new conversation. `strict`:
  * how it is started in a folder that isn't plain, for a bot that asks (`heldFolder`).
+ * `skillCommands`: whether its version is one whose hook answers for a skill's commands.
  */
 export function queryOptions(
   input: OpenSessionInput,
   executable: string,
   callbacks: QueryCallbacks,
   strict?: FolderSetup,
+  skillCommands = false,
 ): Options {
   const permissionMode = claudeMode(input.permissionMode);
   const server = input.toolServer;
@@ -419,10 +430,12 @@ export function queryOptions(
     env: {
       ...claudeEnv(input.env, input.home),
       CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
+      ...((permissionMode === "default" || input.rules !== undefined) && {
+        CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+      }),
       ...(input.asksEveryTime === true && { CLAUDE_CODE_DISABLE_CRON: "1" }),
       ...(input.ownFolderOnly === true && {
         CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-        CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
         CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
         CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
         ENABLE_CLAUDEAI_MCP_SERVERS: "false",
@@ -475,6 +488,7 @@ export function queryOptions(
       ...((input.asksEveryTime === true || askFirst.length > 0 || strict !== undefined) && {
         disableAllHooks: true,
       }),
+      ...(refusesCommands(input) && !skillCommands && { disableSkillShellExecution: true }),
       ...(strict !== undefined &&
         strict.servers.length > 0 && { disabledMcpjsonServers: [...strict.servers] }),
       ...(input.ownFolderOnly === true && {
@@ -743,7 +757,7 @@ function claudePrintCall(
       "dontAsk",
     ],
     cwd: input.cwd,
-    env: claudeEnv(input.env, input.home),
+    env: { ...claudeEnv(input.env, input.home), CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" },
     stdin,
   };
 }
