@@ -10,7 +10,8 @@ if (argv[2] === "--version") {
   process.exit(0);
 }
 if (argv[2] !== "acp") process.exit(2);
-const given = (name) => argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
+const given = (name) =>
+  argv.includes(`--${name}`) ? argv[argv.indexOf(`--${name}`) + 1] : undefined;
 const SESSION = "ses_fake";
 const send = (frame) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
 const say = (text) =>

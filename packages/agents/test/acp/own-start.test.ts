@@ -67,9 +67,11 @@ describe("#5467: each OpenCode run", () => {
     for (const { args, env } of launches) {
       expect(args).toEqual([
         "acp",
-        "--hostname=127.0.0.1",
+        "--hostname",
+        "127.0.0.1",
         "--no-mdns",
-        expect.stringMatching(/^--port=[23]\d{4}$/u),
+        "--port",
+        expect.stringMatching(/^[23]\d{4}$/u),
       ]);
       expect(env).toMatchObject({ PATH: "/usr/bin", OPENCODE_SERVER_USERNAME: "opencode" });
     }
@@ -270,8 +272,8 @@ describe("#5467: npm's check of what OpenCode installs for itself", () => {
 });
 
 describe("#5467: OpenCode's version, read before each start", () => {
-  const OWN = expect.stringMatching(/^--port=[23]\d{4}$/u);
-  const LOCAL = ["acp", "--hostname=127.0.0.1", "--no-mdns", OWN];
+  const OWN = expect.stringMatching(/^[23]\d{4}$/u);
+  const LOCAL = ["acp", "--hostname", "127.0.0.1", "--no-mdns", "--port", OWN];
   const opening = async (version: string | undefined, permissionMode: PermissionMode) => {
     const calls: ProgramCall[] = [];
     const { adapter, launches } = starts(OPENCODE, undefined, (call) => {
@@ -359,9 +361,9 @@ describe("#5467: OpenCode's version, read before each start", () => {
     );
 
   it.each([
-    ["1.4.11", "1.19.6", ["acp", "--hostname=127.0.0.1", "--no-mdns", OWN], true],
-    ["", "1.19.6", ["acp", "--hostname=127.0.0.1", "--no-mdns", OWN], true],
-    ["1.19.6", "1.4.11", ["acp", "--hostname=127.0.0.1", "--no-mdns", OWN], false],
+    ["1.4.11", "1.19.6", ["acp", "--hostname", "127.0.0.1", "--no-mdns", "--port", OWN], true],
+    ["", "1.19.6", ["acp", "--hostname", "127.0.0.1", "--no-mdns", "--port", OWN], true],
+    ["1.19.6", "1.4.11", ["acp", "--hostname", "127.0.0.1", "--no-mdns", "--port", OWN], false],
   ])(
     "#5467: read as %s and reported as %s, it is started again as the reported one takes it",
     async (read, reported, args, secret) => {
