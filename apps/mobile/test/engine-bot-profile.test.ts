@@ -28,6 +28,7 @@ import { createProfileReader } from "../src/profile-read.ts";
 import { BotProfile } from "../src/screens/BotProfile.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
+import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("react-native", async () => ({
@@ -368,8 +369,10 @@ describe("a bot's profile on the engine", () => {
     const sent = chosen.sent.length;
     await pressButton(view, "memory-note-memory/watering/schedule.md");
     await waitFor(() => tree(view).includes("Water the beans on Fridays."));
-    expect(ids(view)).not.toContain("memory-list");
-    expect(view.root.findByProps({ testID: "profile-document" }).props.selectable).toBe(true);
+    expect(
+      view.root.findByProps({ testID: "profile-document" }).findByType("Markdown" as never).props
+        .text,
+    ).toBe("Water the beans on Fridays.\n");
     // Titled by the last part of its name, as on the Mac, for VoiceOver too: not by its path.
     const headers = view.root.findAll(
       (node) => (node.type as unknown) === "View" && node.props.accessibilityRole === "header",
@@ -387,6 +390,65 @@ describe("a bot's profile on the engine", () => {
     await act(async () => back.props.onPress({ nativeEvent: {} }));
     await waitFor(() => ids(view).includes("memory-list"));
     expect(chosen.sent.slice(sent).map((command) => command.type)).toEqual(["readMemory"]);
+  });
+
+  it("#1649: a note opened from the bot's Notes shows formatted, with its source a switch away", async () => {
+    const chosen = await pip();
+    const memory = join(chosen.home, "bots", chosen.botId, "memory");
+    mkdirSync(memory, { recursive: true });
+    const note = "# Seed order\n\n- Beans\n- Peas\n";
+    writeFileSync(join(memory, "seed-order.md"), note);
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-memories"));
+    await pressButton(view, "profile-memories");
+    await waitFor(() => ids(view).includes("memory-note-memory/seed-order.md"));
+    await pressButton(view, "memory-note-memory/seed-order.md");
+    await waitFor(() => ids(view).includes("profile-document"));
+    const document = () => view.root.findByProps({ testID: "profile-document" });
+    const toggle = () => view.root.findByProps({ testID: "profile-document-switch" });
+    expect(document().findByType("Markdown" as never).props.text).toBe(note);
+    expect(toggle().props.label).toBe("Source");
+    await pressButton(view, "profile-document-switch");
+    expect(document().props).toMatchObject({ selectable: true, children: note });
+    expect(toggle().props.label).toBe("Preview");
+  });
+
+  it("#1649: Back from a note opened from Memory, by button, swipe or VoiceOver, finds Memory as it was left", async () => {
+    const chosen = await pip();
+    const memory = join(chosen.home, "bots", chosen.botId, "memory");
+    mkdirSync(memory, { recursive: true });
+    writeFileSync(join(memory, "seed-order.md"), "Beans and peas.\n");
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-memories"));
+    await pressButton(view, "profile-memories");
+    await waitFor(() => ids(view).includes("memory-note-memory/seed-order.md"));
+    const list = () =>
+      view.root.find(
+        (node) => node.type === ("List" as never) && node.props.testID === "memory-list",
+      );
+    const hidden = (node: ReactTestInstance | null): boolean =>
+      !!node && (node.props.accessibilityElementsHidden === true || hidden(node.parent));
+    const scrolled = list();
+    const front = () => swipeHandlers(view.root).at(-1)!;
+    const backs = [
+      async () => {
+        const back = view.root.findAll((node) => (node.type as unknown) === "BackButton").at(-1)!;
+        await act(async () => back.props.onPress({ nativeEvent: {} }));
+      },
+      async () => (await startSwipe(front())).release(220),
+      () => act(async () => front().props.onAccessibilityEscape()),
+    ];
+    for (const back of backs) {
+      await pressButton(view, "memory-note-memory/seed-order.md");
+      await waitFor(() => tree(view).includes("Beans and peas."));
+      // The list stays under the note, out of reach, so its scroll is kept: never drawn again.
+      expect(list()).toBe(scrolled);
+      expect(hidden(scrolled)).toBe(true);
+      await back();
+      await waitFor(() => !tree(view).includes("Beans and peas."));
+      expect(list()).toBe(scrolled);
+      expect(hidden(scrolled)).toBe(false);
+    }
   });
 
   it("#4600: adding a rule keeps the rule and file limit received before the phone redraws", async () => {
