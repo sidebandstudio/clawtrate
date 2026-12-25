@@ -109,7 +109,10 @@ afterEach(async () => {
  */
 async function shows(
   said: Partial<ServiceLinksState>,
-  from: Pick<Parameters<typeof useServiceLinks>[0], "asked" | "first" | "engine"> = {
+  from: Pick<
+    Parameters<typeof useServiceLinks>[0],
+    "asked" | "first" | "engine" | "openUpdates"
+  > = {
     asked: null,
     first: null,
   },
@@ -255,22 +258,30 @@ it("#4187: once a channel in Discord is linked, the card says to use its command
 async function outdated(
   {
     behind = true,
+    mayUpdate = true,
     place = DIRECT,
     update,
   }: {
     /** Whether its engine is older than the app. */
     behind?: boolean;
+    /** Whether this person may update it, with several people on the engine. */
+    mayUpdate?: boolean;
     place?: ServiceLinkPlace;
     update?: EngineUpdateState;
   } = {},
   computer = "Devbox",
 ) {
   const engine = behind ? { computer, version: "0.0.9", app: "0.1.0" } : undefined;
+  const openUpdates = vi.fn();
   const { invoke } = await shows(
     { reachable: false, outdated: true, links: [linkIn(place)] },
-    { asked: { service: place.service }, first: null, engine },
+    { asked: { service: place.service }, first: null, engine, openUpdates },
     {
-      connection: { ...initialState.connection, status: "connected", engine: true, computer },
+      connection: {
+        ...initialState.connection,
+        ...{ status: "connected", engine: true, computer },
+        ...(!mayUpdate && { cantRunComputer: true }),
+      },
       ...(update && { engineUpdate: update }),
     },
   );
@@ -280,6 +291,7 @@ async function outdated(
     .filter(({ props }) => String(props.className).includes("engine-update"));
   return {
     invoke,
+    openUpdates,
     said: words(row),
     /** What can be pressed in that line, and beside it. */
     buttons: [row, ...updates].map((one) => one.findAllByType("button").map(words)),
@@ -312,19 +324,31 @@ it("#5859: beside that line stands the computer page's own Update button, where 
   expect(words(tree!.root)).toContain("Updating Clawtrate on Devbox…");
 });
 
-it("#5859: where the app can't update that engine the line stands alone, and the engine is still asked", async () => {
-  const alone = [[]];
-  // The app is no newer than that engine.
-  expect((await outdated({ behind: false })).buttons).toEqual(alone);
+it("#5859: where the app can't update that engine from there, the line leads to Settings › Updates", async () => {
+  const leads = [["Open Updates"]];
+  // The engine is no older than the app, as this Mac's own never is: the app itself needs the update.
+  const { buttons, openUpdates } = await outdated({ behind: false }, "this Mac");
+  expect(buttons).toEqual(leads);
+  const [button] = tree!.root
+    .findAllByType("button")
+    .filter((one) => words(one) === "Open Updates");
+  await act(() => (button!.props.onClick as (event: object) => void)({}));
+  expect(openUpdates).toHaveBeenCalledTimes(1);
   await act(() => tree!.unmount());
   const refused = { phase: "failed", reason: "not-available" } as const;
-  expect((await outdated({ update: refused })).buttons).toEqual(alone);
+  expect((await outdated({ update: refused })).buttons).toEqual(leads);
   await act(() => tree!.unmount());
   const current = { phase: "current", current: "0.0.9" } as const;
-  expect((await outdated({ update: current })).buttons).toEqual(alone);
-  await act(() => tree!.unmount());
-  // Not asked yet.
+  expect((await outdated({ update: current })).buttons).toEqual(leads);
+});
+
+it("#5859: the line stands alone while that engine is asked, and for a person who may not update it", async () => {
+  const alone = [[]];
   const { buttons, invoke } = await outdated();
   expect(buttons).toEqual(alone);
   expect(invoke.mock.calls).toEqual([[{ type: "checkEngineUpdate" }]]);
+  await act(() => tree!.unmount());
+  expect((await outdated({ update: { phase: "checking" } })).buttons).toEqual(alone);
+  await act(() => tree!.unmount());
+  expect((await outdated({ behind: false, mayUpdate: false })).buttons).toEqual(alone);
 });
