@@ -2581,6 +2581,55 @@ describe("a bot's main chat", () => {
     }
   });
 
+  it.each([
+    ["two messages", 0],
+    ["more than a new conversation is given", 250],
+  ])(
+    "#5775: a chat the person went on with keeps what was said in it when %s come over later",
+    async (_, more) => {
+      const made = makeHome();
+      const e = await engine(
+        { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
+        undefined,
+        { turns: [say("Noted."), say("Blue."), say("Still blue.")] },
+      );
+      const pebble = (await importAll(e)).bots[0]?.botId as string;
+      const { id: taskId } = mainTask(e, pebble);
+      const send = async (text: string) => {
+        await ask(e.peer, "command", "message.send", { taskId, text });
+        await e.worker.drain();
+      };
+      await send("My colour is blue.");
+      appendToMain(made, "m5", MORE);
+      if (more > 0) fillMain(made, more);
+      await importAll(e);
+
+      // Another agent's conversation is new: it has only what it is handed.
+      await ask(e.peer, "command", "bot.update", { botId: pebble, agent: "claude" });
+      await send("Which colour is mine?");
+      const handed = (e.agent.started.at(-1) as { history?: string }).history;
+      expect(handed).toContain("[The person, ");
+      expect(handed).toContain("My colour is blue.");
+      expect(handed).toContain("Noted.");
+      // Neither what was brought over before nor after, and none of it counted as left out.
+      for (const old of ["Two meetings.", "And tomorrow?", "Nothing yet.", "Line ", "left out"])
+        expect(handed).not.toContain(old);
+    },
+  );
+
+  it("#5775: a long chat's opening is the first message sent here, not one brought over", async () => {
+    const made = makeHome();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const { id: taskId } = mainTask(e, (await importAll(e)).bots[0]?.botId as string);
+    await ask(e.peer, "command", "message.send", { taskId, text: "My colour is blue." });
+    await e.worker.drain();
+    const opening = () => e.record.openingMessage(taskId)?.text;
+    expect(opening()).toBe("My colour is blue.");
+    appendToMain(made, "m5", MORE);
+    await importAll(e);
+    expect(opening()).toBe("My colour is blue.");
+  });
+
   it("leaves each main task empty for a Hermes home, which has no main chat", async () => {
     const made = makeHermesHome();
     const before = treeHash(made.root);
