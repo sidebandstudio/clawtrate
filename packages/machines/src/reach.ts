@@ -315,7 +315,8 @@ function ownFilesIn(value: string, home: string | undefined): string[] | null {
  * or fails. The two files lines are each a list of paths split at spaces, kept as given: at most
  * `KNOWN_HOSTS_FILES_LIMIT`, none longer than 1024 characters or holding a control character.
  * The last is true only for `yes`. `proxyjump` and `proxycommand` are read only for whether they
- * are set: a line there that is not `none`. `home` is this account's, by which `ssh` names its own files.
+ * are set: a line there that is not `none`. `home` is this account's, by which `ssh` names its own
+ * files.
  */
 export function readResolved(text: string, home?: string): Resolved | null {
   const values = new Map<string, string>();

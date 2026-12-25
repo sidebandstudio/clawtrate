@@ -1585,9 +1585,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   };
 
   /**
-   * Dials `url`, or `again` where `next` waits to: let in by `engineId`, refused as a session that engine ended, or anything else. Once
-   * that engine says it waits for a yes, it goes on until the wait ends there, or `signal` or a
-   * Cancel ends it here, and says how it ended. `openMs`: how long it has to open where it signs in
+   * Dials `url`, or `again` the address `next` lost: let in by `engineId`, refused as a session that
+   * engine ended, or anything else. Once that engine says it waits for a yes, it goes on until the
+   * wait ends there, or `signal` or a Cancel ends it here, and says how it ended. `openMs`: how long it has to open where it signs in
    * first, before its own time starts; a check that Tailscale holds it for (`watching`) has its own
    * wait, until `by` at most.
    */
@@ -2161,7 +2161,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         return failed("not-connected", "no-answer");
       // It is back or was updated meanwhile, or a bot started since the person was asked.
       if (down || (running !== null && running !== from)) return "not-run";
-      // Who is at work is known only of the connection the person was asked on, once its list is read.
+      // Who is at work is known only of the connection the person was asked on, once its list is
+      // read.
       const read =
         client !== null &&
         machine.client === client &&
