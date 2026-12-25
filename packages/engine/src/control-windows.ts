@@ -3,7 +3,8 @@
 // (`home-windows.ts`). Any program on the computer can connect to the port, so the connection is TLS
 // with that key as its pre-shared key, and is told nothing until its handshake has proved the key
 // and it has made a file in the home (`controlProof`): a program in a sandbox may read the key but
-// write nothing there. After that the request and answer are the control socket's own
+// write nothing there. The engine makes one too, or is asked nothing: such a program may have taken
+// an ended engine's port. After that the request and answer are the control socket's own
 // (`control.ts`). Why not a named pipe, and what this keeps out, is in `docs/decisions.md`.
 import { randomBytes } from "node:crypto";
 import {
@@ -53,16 +54,20 @@ export const CONTROL_TLS = {
 /** A proof file's name: `controlProof`. */
 const PROOF = /^control\.proof-[0-9a-f]{64}$/;
 /**
- * The empty file a client makes in `home` to show that it can write there, before it sends its
- * request: the engine serves no connection without it, and removes it. Both sides take its name from
- * the connection's own TLS keys (RFC 5705), so it is never sent, no other connection has the same
- * one, and nothing in between can have a client make another's. Directly in the home, which no bot
+ * The empty file each side of a connection makes in `home` to show the other that it can write
+ * there: the engine serves no connection without the command's, and a command sends no request
+ * without the engine's. Each removes the other's once seen. Both sides take the two names from the
+ * connection's own TLS keys (RFC 5705), so they are never sent, no other connection has the same
+ * ones, and nothing in between can have a side make another's. Directly in the home, which no bot
  * works in.
  */
-export const controlProof = (home: string, socket: TLSSocket): string => {
-  const said = socket.exportKeyingMaterial(32, "EXPERIMENTAL clawtrate-engine", Buffer.alloc(0));
+export const controlProof = (home: string, socket: TLSSocket, by: "command" | "engine"): string => {
+  const said = socket.exportKeyingMaterial(32, "EXPERIMENTAL clawtrate-engine", Buffer.from(by));
   return join(home, `control.proof-${said.toString("hex")}`);
 };
+
+/** Makes the proof file at `path`, never in the place of anything there. */
+const makeProof = (path: string): void => closeSync(openSync(path, "wx", 0o600));
 
 /** Whether the proof file at `path` is there; it is removed if so. */
 function takeProof(path: string): boolean {
@@ -130,6 +135,18 @@ const notOurs = (path: string) =>
     `${path} is not the engine's control file. It is left as it is; remove it, then start again.`,
   );
 
+/** Reads or removes what an ended engine left at `path`, or says why the engine can't start. */
+function fromLeft<T>(path: string, take: (path: string) => T): T {
+  try {
+    return take(path);
+  } catch (cause) {
+    throw new Error(
+      `An engine that ended left ${path}, and it can't be removed, so the engine did not start. Another program may have it open, such as one a bot left running. End that program or restart this computer, then start again.`,
+      { cause },
+    );
+  }
+}
+
 /**
  * Removes what an engine that ended without closing left: `control.json` only in the form an engine
  * writes it, and `control.json.new`, which a start cut short leaves part-written, as any file.
@@ -143,11 +160,12 @@ function removeLeft(home: string, path: string, fresh: string): void {
     if (found === undefined) return false;
     if (!found.isFile()) throw notOurs(each);
     if (each === fresh) return true;
-    const text = found.size <= MAX_CONTROL_FILE_BYTES ? readFileSync(each, "utf8") : "";
+    const text =
+      found.size <= MAX_CONTROL_FILE_BYTES ? fromLeft(each, (at) => readFileSync(at, "utf8")) : "";
     if (parseControlFile(text) === undefined) throw notOurs(each);
     return true;
   });
-  for (const each of left) unlinkSync(each);
+  for (const each of left) fromLeft(each, unlinkSync);
   for (const name of readdirSync(home)) if (PROOF.test(name)) removeProof(join(home, name));
 }
 
@@ -177,6 +195,8 @@ export async function startWindowsControl(
   const key = randomBytes(KEY_BYTES);
   /** Every connection, its handshake ended or not, to be cut when the channel closes. */
   const raw = new Set<Socket>();
+  /** Both proof files of each connection still open. */
+  const proofs = new Set<string>();
   const server = createServer(
     {
       ...CONTROL_TLS,
@@ -185,18 +205,32 @@ export async function startWindowsControl(
       pskCallback: (_socket, identity) => (identity === IDENTITY ? key : null),
     },
     (socket) => {
-      const proof = controlProof(home, socket);
+      const proof = controlProof(home, socket, "command");
+      const own = controlProof(home, socket, "engine");
+      // Before this returns, and so before the last of the handshake goes out: it is there once the
+      // command's side is over, and stays while the connection does.
+      let shown = false;
+      proofs.add(proof).add(own);
+      try {
+        makeProof(own);
+        shown = true;
+      } catch {
+        // A full disk, say. The command finds no file, and says so.
+      }
       socket.on("error", () => socket.destroy());
       const late = setTimeout(() => socket.destroy(), deadlineMs);
       socket.once("readable", () => {
         clearTimeout(late);
-        if (takeProof(proof)) connections.serve(socket);
+        if (shown && takeProof(proof)) connections.serve(socket);
         else socket.destroy();
       });
       // One whose client ended before it asked leaves no file either.
       socket.once("close", () => {
         clearTimeout(late);
-        takeProof(proof);
+        for (const each of [proof, own]) {
+          takeProof(each);
+          proofs.delete(each);
+        }
       });
     },
   );
@@ -235,6 +269,8 @@ export async function startWindowsControl(
       const stopped = new Promise<void>((resolve) => server.close(() => resolve()));
       connections.cut();
       for (const socket of raw) socket.destroy();
+      // Now, as the process may end before each connection says it is closed.
+      for (const each of proofs) takeProof(each);
       await stopped;
     })());
   try {
@@ -263,8 +299,18 @@ export async function startWindowsControl(
   return { close };
 }
 
-const cannotWrite = (home: string) =>
-  `The engine takes requests only from a program that can write in ${home}, and this one can't. Run the command in a terminal of your own, outside any sandbox.`;
+/** Why a command could not make its proof file: a sandbox, or what the system says. */
+const cannotWrite = (home: string, error: unknown) =>
+  ["EPERM", "EACCES"].includes(codeOf(error) ?? "")
+    ? `The engine takes requests only from a program that can write in ${home}, and this one can't. Run the command in a terminal of your own, outside any sandbox.`
+    : `The engine takes requests only from a program that can make a file in ${home}, and this one couldn't: ${(error as Error).message.split(", open")[0]}. Put that right, then try again.`;
+
+/**
+ * What answers holds the key and made no proof file: a program that took the port, or an engine that
+ * can't. Never `NoEngineError`, as the second is running.
+ */
+const notShown = (home: string) =>
+  `What answers at the engine's port has not shown that it can write in ${home}, as the engine can, so it was asked nothing. If the engine is running, stop it and see that the disk isn't full. Then start it again.`;
 
 /** The port and key in `<home>/control.json`; with no file there, `NoEngineError`. */
 function readControlFile(home: string): ControlEntry {
@@ -280,11 +326,12 @@ function readControlFile(home: string): ControlEntry {
 /**
  * Sends `request` to the engine serving `home` on Windows, whose home has been checked, and
  * resolves with its answer, waiting `waitMs` for it. The request is sent only once the handshake has
- * proved that what answers holds the key, and once this has made its proof file in the home; one that
- * can't is refused here. Nothing the engine sends before that is read. With no control
- * file there, nothing listening at its port, or a program there that ends the handshake without the
- * key, it rejects with `NoEngineError`. A handshake not over within `deadlineMs` is `NoAnswerError`:
- * the engine may only be slow, and nothing there said it isn't the engine.
+ * proved that what answers holds the key, and once this has made its proof file in the home and
+ * found the engine's; without either it is refused here. Nothing the engine sends before that is
+ * read. With no control file there, nothing listening at its port, or a program there that ends the
+ * handshake without the key, it rejects with `NoEngineError`. A handshake not over within
+ * `deadlineMs` is `NoAnswerError`: the engine may only be slow, and nothing there said it isn't the
+ * engine.
  */
 export function askWindowsControl(
   home: string,
@@ -310,18 +357,23 @@ export function askWindowsControl(
   });
   let secured = false;
   let proof: string | undefined;
+  const asked = performance.now();
   const handshake = setTimeout(() => socket.destroy(new NoAnswerError()), deadlineMs);
   socket.once("secureConnect", () => {
     secured = true;
     clearTimeout(handshake);
     // Before `askOn` sends the request, whose listener comes after this one.
-    const path = controlProof(home, socket);
+    const shown = takeProof(controlProof(home, socket, "engine"));
+    // An engine keeps its file for `deadlineMs`. A command held up for longer can't tell.
+    const late = performance.now() - asked >= deadlineMs;
+    const path = controlProof(home, socket, "command");
     try {
-      closeSync(openSync(path, "wx", 0o600));
+      makeProof(path);
       proof = path;
     } catch (error) {
-      socket.destroy(new Refusal(cannotWrite(home), "home", { cause: error }));
+      return void socket.destroy(new Refusal(cannotWrite(home, error), "home", { cause: error }));
     }
+    if (!shown) socket.destroy(late ? new NoAnswerError() : new Refusal(notShown(home), "failed"));
   });
   socket.once("close", () => {
     clearTimeout(handshake);
