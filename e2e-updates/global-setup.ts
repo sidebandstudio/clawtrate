@@ -5,6 +5,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appEnv } from "../e2e-packaged/desktop-driver.ts";
+import { prepareWindowsDesk } from "../e2e-packaged/windows.ts";
 
 export default async function globalSetup() {
   const desktop = join(import.meta.dirname, "../apps/desktop");
@@ -28,6 +29,9 @@ export default async function globalSetup() {
         killSignal: "SIGKILL",
       },
     );
+    // On Windows each app is asked to quit as at sign-out (stopElectron), through a helper made
+    // once here rather than in each worker's first stop.
+    if (process.platform === "win32") prepareWindowsDesk(dir);
   } catch (error) {
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     throw error;

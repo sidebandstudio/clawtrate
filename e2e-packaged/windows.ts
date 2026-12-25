@@ -1,6 +1,8 @@
 // What the launch check needs to ask Windows about processes, through
 // PowerShell, which every Windows has. Used only when the check runs there.
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 export type WindowsProcess = { pid: number; ppid: number; command: string };
 
@@ -192,20 +194,287 @@ foreach ($id in @(${pids.map(Number).join(", ")})) { "$id $([ClawtrateCheck.Toke
 }
 
 /**
- * Asks a process to close its windows, as the system does at sign-out; never
- * forces it. Returns taskkill's complaint if the request could not be sent.
+ * What the checks ask of Windows' desktop, in C# 5 for Windows PowerShell's Add-Type: the
+ * process's top-level windows, Windows' question at sign-out, a person's close, the place of its
+ * icon in the notification area and a press of the mouse. Compiled once a run
+ * (`prepareWindowsDesk`), since a compile can take tens of seconds while the antivirus looks.
+ */
+export const DESK_SOURCE = `
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+namespace ClawtrateCheck {
+public static class Desk {
+  delegate bool EnumProc(IntPtr hwnd, IntPtr data);
+  [StructLayout(LayoutKind.Sequential)]
+  struct IconId { public uint cbSize; public IntPtr hWnd; public uint uID; public Guid guidItem; }
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr data);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint command);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int size);
+  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, [Out] int[] rect);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref IconId icon, [Out] int[] rect);
+  static List<IntPtr> TopLevel(int pid) {
+    List<IntPtr> found = new List<IntPtr>();
+    EnumWindows(delegate (IntPtr hwnd, IntPtr data) {
+      uint owner;
+      GetWindowThreadProcessId(hwnd, out owner);
+      if (owner == (uint)pid) found.Add(hwnd);
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+  static string ClassOf(IntPtr hwnd) {
+    StringBuilder name = new StringBuilder(256);
+    GetClassName(hwnd, name, name.Capacity);
+    return name.ToString();
+  }
+  // Windows asks every top-level window at sign-out. Gives how many of the app's own windows
+  // (Chromium's, class Chrome_WidgetWin_1) answered, and how many of those said not yet.
+  public static int[] AskEndSession(int pid) {
+    int asked = 0, held = 0;
+    foreach (IntPtr hwnd in TopLevel(pid)) {
+      IntPtr answer;
+      // WM_QUERYENDSESSION for a sign-out (ENDSESSION_LOGOFF), never waiting on a window that hangs.
+      if (SendMessageTimeout(hwnd, 0x11, IntPtr.Zero, new IntPtr(0x80000000L), 0x2, 5000, out answer) == IntPtr.Zero) continue;
+      if (ClassOf(hwnd) != "Chrome_WidgetWin_1") continue;
+      asked++;
+      if (answer == IntPtr.Zero) held++;
+    }
+    return new int[] { asked, held };
+  }
+  // The visible top-level windows of the process, and of those the ones no other window owns:
+  // what a person sees of it, and its main windows.
+  public static IntPtr[] Shown(int pid, bool mainOnly) {
+    List<IntPtr> shown = new List<IntPtr>();
+    foreach (IntPtr hwnd in TopLevel(pid))
+      if (IsWindowVisible(hwnd) && (!mainOnly || GetWindow(hwnd, 4) == IntPtr.Zero)) shown.Add(hwnd);
+    return shown.ToArray();
+  }
+  // A person's close, from its caption or Alt+F4: WM_CLOSE to each main window. Gives how many.
+  public static int Close(int pid) {
+    int closed = 0;
+    foreach (IntPtr hwnd in Shown(pid, true))
+      if (PostMessage(hwnd, 0x10, IntPtr.Zero, IntPtr.Zero)) closed++;
+    return closed;
+  }
+  public static int[] RectOf(IntPtr hwnd) {
+    int[] rect = new int[4];
+    GetWindowRect(hwnd, rect);
+    return rect;
+  }
+  // Where Windows says the process's icon is (left, top, right, bottom), through Electron's own
+  // host window for it, whose icons are numbered from 2; null where it says nothing.
+  public static int[] IconRect(int pid) {
+    foreach (IntPtr hwnd in TopLevel(pid)) {
+      if (ClassOf(hwnd) != "Electron_NotifyIconHostWindow") continue;
+      for (uint id = 2; id < 10; id++) {
+        IconId icon = new IconId();
+        icon.cbSize = (uint)Marshal.SizeOf(typeof(IconId));
+        icon.hWnd = hwnd;
+        icon.uID = id;
+        icon.guidItem = Guid.Empty;
+        int[] rect = new int[4];
+        if (Shell_NotifyIconGetRect(ref icon, rect) == 0) return rect;
+      }
+    }
+    return null;
+  }
+  // A press of the mouse at x, y on the screen, as a person's.
+  public static void Press(int x, int y, bool right) {
+    SetCursorPos(x, y);
+    System.Threading.Thread.Sleep(150);
+    mouse_event(right ? 0x8u : 0x2u, 0, 0, 0, UIntPtr.Zero);
+    mouse_event(right ? 0x10u : 0x4u, 0, 0, 0, UIntPtr.Zero);
+  }
+}
+}
+`;
+
+/** The compiled helper (`DESK_SOURCE`), once a run's setup has made it. */
+const DESK_DLL = "CLAWTRATE_WINDOWS_DESK";
+
+/**
+ * Compiles the desktop helper into `dir` and names it for this process and the run's workers,
+ * which take its environment. Before anything is timed: a compile can take tens of seconds.
+ */
+export function prepareWindowsDesk(dir: string): void {
+  const dll = join(dir, "clawtrate-check-desk.dll");
+  powershell(
+    `$ErrorActionPreference = 'Stop'; Add-Type -TypeDefinition $env:CLAWTRATE_DESK_SOURCE -OutputAssembly '${dll.replaceAll("'", "''")}' -OutputType Library`,
+    { CLAWTRATE_DESK_SOURCE: DESK_SOURCE },
+    180_000,
+  );
+  process.env[DESK_DLL] = dll;
+}
+
+/** The PowerShell that loads the helper: the run's, or compiled here where there is none. */
+function desk(script: string): [string, NodeJS.ProcessEnv] {
+  const dll = process.env[DESK_DLL];
+  const load =
+    dll && existsSync(dll)
+      ? `Add-Type -Path $env:${DESK_DLL}`
+      : "Add-Type -TypeDefinition $env:CLAWTRATE_DESK_SOURCE";
+  return [
+    `$ErrorActionPreference = 'Stop'\n${load}\n${script}`,
+    { CLAWTRATE_DESK_SOURCE: DESK_SOURCE },
+  ];
+}
+
+/**
+ * Asks a process to end as Windows does at sign-out: every top-level window of it gets
+ * WM_QUERYENDSESSION for a sign-out, and Clawtrate begins its own quit at that. Closing its window
+ * no longer quits it on Windows (#5498). Never forces it. Returns why it couldn't ask, as when the
+ * app has no window yet.
  */
 export function askToClose(pid: number): string | null {
   try {
-    execFileSync("taskkill.exe", ["/PID", String(Number(pid))], {
-      stdio: "pipe",
-      timeout: 5_000,
-      killSignal: "SIGKILL",
-    });
-    return null;
+    const [script, env] = desk(`[ClawtrateCheck.Desk]::AskEndSession(${Number(pid)}) -join ' '`);
+    const [asked] = powershell(script, env, 60_000, "ignore").trim().split(" ").map(Number);
+    return asked! > 0 ? null : "no window of the app's answered";
   } catch (error) {
-    return (error as { stderr?: Buffer }).stderr?.toString().trim() || String(error);
+    return `the question could not be asked: ${readFailure(error)}`;
   }
+}
+
+/** Closes the process's main windows as a person does, with WM_CLOSE. Gives how many. */
+export function closeAsPerson(pid: number): number {
+  const [script, env] = desk(`[ClawtrateCheck.Desk]::Close(${Number(pid)})`);
+  return Number(powershell(script, env, 60_000).trim());
+}
+
+/** How many main windows of the process are visible. */
+export function windowsShown(pid: number): number {
+  const [script, env] = desk(`[ClawtrateCheck.Desk]::Shown(${Number(pid)}, $true).Count`);
+  return Number(powershell(script, env, 60_000).trim());
+}
+
+/** A press of the left mouse button at `x`, `y` on the screen, in pixels. */
+export function pressAt(x: number, y: number): void {
+  const [script, env] = desk(
+    `[void][ClawtrateCheck.Desk]::SetProcessDPIAware(); [ClawtrateCheck.Desk]::Press(${Math.round(x)}, ${Math.round(y)}, $false)`,
+  );
+  powershell(script, env, 60_000);
+}
+
+/** What `openTrayMenu` saw: where Windows put the icon, the menu's items and its picture. */
+export type TrayMenu = {
+  /** The icon's place as Windows first reported it, and once the hidden icons were shown. */
+  icon: string;
+  shownIcon: string | null;
+  items: string[];
+  /** The middle of Exit on the screen, in pixels. */
+  exit: { x: number; y: number } | null;
+  /** The open menu alone, as a PNG. */
+  png: Buffer;
+};
+
+/**
+ * Right-presses the process's own icon in the notification area, as a person does, and reads the
+ * menu it opens, which it leaves open. The icon is found where Windows says it is, through the
+ * process's own host window, so another Clawtrate's icon is never pressed. An icon Windows keeps
+ * behind "Show hidden icons" is pressed once that is open.
+ */
+export function openTrayMenu(pid: number): TrayMenu {
+  const [script, env] = desk(trayMenuScript(pid));
+  return trayMenuFrom(powershell(script, env, 120_000));
+}
+
+/** `openTrayMenu`'s PowerShell, after the helper is loaded. */
+export function trayMenuScript(pid: number): string {
+  return `
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase, System.Drawing
+[void][ClawtrateCheck.Desk]::SetProcessDPIAware()
+$ae = [Windows.Automation.AutomationElement]
+$id = ${Number(pid)}
+function Say($rect) { if ($null -eq $rect) { 'none' } else { $rect -join ',' } }
+# Whether Windows shows the icon at $rect: what is under its middle is Clawtrate's.
+function OnIcon($rect) {
+  if ($null -eq $rect -or $rect[2] -le $rect[0] -or $rect[3] -le $rect[1]) { return $false }
+  $at = New-Object Windows.Point ([int](($rect[0] + $rect[2]) / 2)), ([int](($rect[1] + $rect[3]) / 2))
+  try { return $ae::FromPoint($at).Current.Name -like 'Clawtrate*' } catch { return $false }
+}
+$rect = [ClawtrateCheck.Desk]::IconRect($id)
+'icon ' + (Say $rect)
+if (-not (OnIcon $rect)) {
+  $ignore = [Windows.Automation.PropertyConditionFlags]::IgnoreCase
+  $chevron = New-Object Windows.Automation.OrCondition -ArgumentList (, [Windows.Automation.Condition[]]@(
+    (New-Object Windows.Automation.PropertyCondition($ae::AutomationIdProperty, 'SystemTrayIcon', $ignore)),
+    (New-Object Windows.Automation.PropertyCondition($ae::NameProperty, 'Show Hidden Icons', $ignore)),
+    (New-Object Windows.Automation.PropertyCondition($ae::NameProperty, 'Notification Chevron', $ignore))))
+  $button = $null
+  foreach ($bar in $ae::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)) {
+    if ($bar.Current.ClassName -ne 'Shell_TrayWnd') { continue }
+    $button = $bar.FindFirst([Windows.Automation.TreeScope]::Descendants, $chevron)
+    if ($button) { break }
+  }
+  if (-not $button) { throw 'the icon is not on the taskbar, and it has no Show hidden icons' }
+  $box = $button.Current.BoundingRectangle
+  [ClawtrateCheck.Desk]::Press([int]($box.X + $box.Width / 2), [int]($box.Y + $box.Height / 2), $false)
+  for ($i = 0; $i -lt 20 -and -not (OnIcon $rect); $i++) {
+    Start-Sleep -Milliseconds 250
+    $rect = [ClawtrateCheck.Desk]::IconRect($id)
+  }
+  'shown ' + (Say $rect)
+  if (-not (OnIcon $rect)) { throw 'the icon is not where Windows says it is' }
+}
+$before = @([ClawtrateCheck.Desk]::Shown($id, $false))
+[ClawtrateCheck.Desk]::Press([int](($rect[0] + $rect[2]) / 2), [int](($rect[1] + $rect[3]) / 2), $true)
+$menu = $null
+for ($i = 0; $i -lt 40 -and $null -eq $menu; $i++) {
+  Start-Sleep -Milliseconds 250
+  $menu = @([ClawtrateCheck.Desk]::Shown($id, $false)) | Where-Object { $before -notcontains $_ } | Select-Object -First 1
+}
+if ($null -eq $menu) { throw 'no menu opened' }
+Start-Sleep -Milliseconds 500
+$items = @($ae::FromHandle($menu).FindAll([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition($ae::ControlTypeProperty, [Windows.Automation.ControlType]::MenuItem))))
+'items ' + (($items | ForEach-Object { $_.Current.Name }) -join '|')
+$exit = $items | Where-Object { $_.Current.Name -eq 'Exit' } | Select-Object -First 1
+if ($exit) { $box = $exit.Current.BoundingRectangle; 'exit ' + [int]($box.X + $box.Width / 2) + ',' + [int]($box.Y + $box.Height / 2) }
+$r = [ClawtrateCheck.Desk]::RectOf($menu)
+$picture = New-Object Drawing.Bitmap ($r[2] - $r[0]), ($r[3] - $r[1])
+$drawing = [Drawing.Graphics]::FromImage($picture)
+$drawing.CopyFromScreen($r[0], $r[1], 0, 0, $picture.Size)
+$bytes = New-Object IO.MemoryStream
+$picture.Save($bytes, [Drawing.Imaging.ImageFormat]::Png)
+'png ' + [Convert]::ToBase64String($bytes.ToArray())`;
+}
+
+/** What `openTrayMenu`'s script printed, line by line. */
+export function trayMenuFrom(out: string): TrayMenu {
+  const said = new Map(
+    out
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => [line.slice(0, line.indexOf(" ")), line.slice(line.indexOf(" ") + 1)]),
+  );
+  const exit = said.get("exit")?.split(",").map(Number);
+  return {
+    icon: said.get("icon") ?? "none",
+    shownIcon: said.get("shown") ?? null,
+    items: said.get("items")?.split("|") ?? [],
+    exit: exit?.length === 2 ? { x: exit[0]!, y: exit[1]! } : null,
+    png: Buffer.from(said.get("png") ?? "", "base64"),
+  };
+}
+
+/**
+ * A picture in the log, for a person to take from it: base64 in lines of 76, between a line that
+ * begins it and one that ends it, both naming it.
+ */
+export function pictureLines(name: string, png: Buffer): string[] {
+  const text = png.toString("base64");
+  const lines = [];
+  for (let at = 0; at < text.length; at += 76) lines.push(text.slice(at, at + 76));
+  return [`----- BEGIN ${name} (PNG, base64) -----`, ...lines, `----- END ${name} -----`];
 }
 
 /** Ends a process and its children by PID, for cleanup after a failure only. */

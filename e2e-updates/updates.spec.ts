@@ -1217,8 +1217,8 @@ test.describe("saved work across an update's restart", () => {
     );
 
     // The stub installer only records the hand-off: nothing is installed, and the app doesn't quit
-    // by itself. relaunch() ends it as the fixture ends every app (stopElectron): a close request on
-    // Windows and SIGTERM on macOS, each forced after 15 seconds. On macOS the run still going can
+    // by itself. relaunch() ends it as the fixture ends every app (stopElectron): Windows' question
+    // at sign-out on Windows and SIGTERM on macOS, each forced after 15 seconds. On macOS the run still going can
     // raise the quit question, so the app may end only by that forced stop. relaunch() then starts
     // the same build on the same data folder, reporting 1.1.0. This checks the first window after
     // an app ended with a run going, not a signed install or a graceful upgrade. Nothing is pressed
