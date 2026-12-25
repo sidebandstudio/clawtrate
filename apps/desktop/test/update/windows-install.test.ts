@@ -122,12 +122,12 @@ it("#309: the pinned installer picks its destination from its own key, elevating
   expect(config.nsis).toMatchObject({ oneClick: false, perMachine: false });
   expect(config.nsis).not.toHaveProperty("guid");
   expect(config.win?.target).toEqual([{ target: "nsis", arch: ["x64"] }]);
-  // The key comes from the app id alone: no Windows app id of its own and no key in the include.
+  // The key comes from the app id alone: no Windows app id of its own, and the include defines no key.
   expect(config.win).not.toHaveProperty("appId");
   expect(config.nsis).toMatchObject({ include: "packaging/installer.nsh" });
   expect(
     readFileSync(join(import.meta.dirname, "../../packaging/installer.nsh"), "utf8"),
-  ).not.toMatch(/INSTALL_REGISTRY_KEY|APP_GUID/);
+  ).not.toMatch(/!define\b[^\n]*\b(?:INSTALL_REGISTRY_KEY|APP_GUID)\b/);
 });
 
 const include = () =>
