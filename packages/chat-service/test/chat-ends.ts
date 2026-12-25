@@ -575,19 +575,21 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
     url: `https://cdn.discordapp.com/attachments/1/2/${name}?ex=1`,
   });
 
+  const opens = async (url: string) => {
+    const { there, cookie } = await world.open(url);
+    const code = `code-${(count += 1)}`;
+    discord.people.set(code, { id: BEA, global_name: "Bea" });
+    const state = there!.searchParams.get("state")!;
+    const back = await world.get(`/discord/return?${new URLSearchParams({ code, state })}`, {
+      cookie,
+    });
+    return /code=([A-Za-z0-9_-]+)"/.exec(await back.text())![1]!;
+  };
   const person: Person = {
     service: "discord",
+    opens,
     async allows(where) {
-      const request = await signsIn(ends, "discord", async (url) => {
-        const { there, cookie } = await world.open(url);
-        const code = `code-${(count += 1)}`;
-        discord.people.set(code, { id: BEA, global_name: "Bea" });
-        const state = there!.searchParams.get("state")!;
-        const back = await world.get(`/discord/return?${new URLSearchParams({ code, state })}`, {
-          cookie,
-        });
-        return /code=([A-Za-z0-9_-]+)"/.exec(await back.text())![1]!;
-      });
+      const request = await signsIn(ends, "discord", opens);
       if (where !== "own") await person.chooses(where);
       return chosen(ends, request, where === "own" ? BEA : CHANNELS[where]);
     },

@@ -32,7 +32,7 @@ import { clockTime } from "../format.ts";
 import {
   noBotsLine,
   placeTitle,
-  placeWords,
+  placeWordsBeside,
   SERVICE_NAMES,
   SERVICE_WORDS,
 } from "./service-words.ts";
@@ -442,7 +442,10 @@ export function LinkingDialog({
   const title =
     moving && confirm
       ? SERVICE_WORDS.moveTitle(
-          placeWords({ ...replaces!, place: confirm.place ?? replaces!.place }),
+          placeWordsBeside(
+            { ...replaces!, place: confirm.place ?? replaces!.place },
+            state.links.filter((each) => each.service === service),
+          ),
           from!,
           name,
         )
@@ -722,12 +725,15 @@ export function MoreSheet({
   busy,
   disabled,
   onAdd,
+  onChannel,
   onClose,
 }: {
   service: ChatServiceName;
   busy: boolean;
   disabled: boolean;
   onAdd: () => void;
+  /** Links a channel with no page to sign in on, where that is all that is left to add. */
+  onChannel?: (() => void) | undefined;
   onClose: () => void;
 }) {
   const id = useId();
@@ -755,7 +761,7 @@ export function MoreSheet({
             </span>
             <span className="sp-words">
               <span className="sp-title">{SERVICE_WORDS.another[service]}</span>
-              <span className="sp-line">{SERVICE_WORDS.permission[service]}</span>
+              {!onChannel && <span className="sp-line">{SERVICE_WORDS.permission[service]}</span>}
             </span>
             <span className="sp-value">
               <button
@@ -764,9 +770,9 @@ export function MoreSheet({
                 data-size="sm"
                 data-add={service}
                 disabled={busy || disabled}
-                onClick={onAdd}
+                onClick={onChannel ?? onAdd}
               >
-                {SERVICE_WORDS.add(service)}
+                {onChannel ? SERVICE_WORDS.linkChannel : SERVICE_WORDS.add(service)}
               </button>
             </span>
           </div>

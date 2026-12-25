@@ -89,6 +89,9 @@ import {
   type RequestAction,
   isReaction,
   type TaskLine,
+  folderAsksEachText,
+  folderSettingsOffText,
+  folderToolsOffText,
   toolsShadowedText,
 } from "../wire/frames.ts";
 import type { BotRow } from "../bots/record.ts";
@@ -175,13 +178,27 @@ export function skillLineText(line: SkillLine): string {
 type NoticeLine = Extract<
   TaskLine,
   {
-    kind: "agent-warning" | "agent-warnings" | "tool-server-failed" | "tools-shadowed" | "blocked";
+    kind:
+      | "agent-warning"
+      | "agent-warnings"
+      | "tool-server-failed"
+      | "tools-shadowed"
+      | "folder-tools-off"
+      | "folder-asks-each"
+      | "folder-settings-off"
+      | "blocked";
   }
 >;
 
 /** The line a `turn.notice` report gives, cut; undefined for one that is not. */
 function noticeLine(payload: Payload): NoticeLine | undefined {
   const { warning, more, toolServer, agent, toolsShadowed, blocked, rule } = payload;
+  if (payload.folderToolsOff === true) return { kind: "folder-tools-off" };
+  if (payload.folderAsksEach === true) return { kind: "folder-asks-each" };
+  if (typeof payload.folderSettingsOff === "object" && payload.folderSettingsOff !== null) {
+    const { helpers } = payload.folderSettingsOff as { helpers?: unknown };
+    return { kind: "folder-settings-off", helpers: helpers === true };
+  }
   // Only the two programs that say their servers' state: another server has the engine's name.
   if (toolsShadowed === "claude" || toolsShadowed === "codex") {
     return { kind: "tools-shadowed", agent: toolsShadowed };
@@ -221,6 +238,12 @@ export function noticeLineText(line: NoticeLine, bot: string): string {
       return `The tool server "${line.name}" didn't start.`;
     case "tools-shadowed":
       return toolsShadowedText(bot, AGENT_NAMES[line.agent]);
+    case "folder-tools-off":
+      return folderToolsOffText(bot);
+    case "folder-asks-each":
+      return folderAsksEachText(bot);
+    case "folder-settings-off":
+      return folderSettingsOffText(bot, line.helpers);
     case "blocked":
       return blockedText(line.what, line.rule);
   }
@@ -2447,8 +2470,10 @@ const RUNNER: Record<string, Decider> = {
 
   /**
    * What the agent's program said of itself, in one line in the task: a `warning`, a count of
-   * `more` warnings than a turn names, or a `toolServer` that did not start. The runner has taken
-   * the paths out; each is cut again here.
+   * `more` warnings than a turn names, a `toolServer` that did not start, or what the bot's folder
+   * means while it asks first: the connected tools it brings stay off (`folderToolsOff`), every
+   * command asks (`folderAsksEach`), or its settings are left out (`folderSettingsOff`). The runner
+   * has taken the paths out; each is cut again here.
    */
   "turn.notice"(state, command, newId) {
     const taskId = text(command, "taskId");

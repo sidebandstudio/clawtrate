@@ -92,10 +92,11 @@ export const OTHER_WORDS = {
   thatComputer: "that computer",
   where: "Where do I get one?",
   openThere: "Clawtrate is open on that computer",
-  openThereLine: "There: Settings, Computers, Connect a phone, then Copy code.",
+  openThereLine:
+    "On the other computer: Settings › Computers › This Mac or This PC › Connect a phone or computer, then Copy code.",
   noWindow: "It runs there with no window",
-  phones: "Phones and other apps",
-  phone: "Connect a phone",
+  phones: "Phones and other computers",
+  phone: "Connect a phone or computer",
   phoneLine: (name: string) => `Makes a setup code for ${name}.`,
   makeCode: "Make a code",
   copyCode: "Copy code",
@@ -130,9 +131,6 @@ export const OTHER_WORDS = {
   engineStoppedShort: "Engine stopped responding",
   restartEngine: "Restart engine",
   notResponding: "Not responding",
-  /** Where the line to run once can't sit in a box of its own: in the line. */
-  runOnce: (command: string) =>
-    `Run ${command} once in Terminal and accept it, then press Try again.`,
   /** The rail's own word for this state; and for a wait before its long stage. */
   trying: "Reconnecting…",
   connectingWord: "Connecting…",
@@ -437,10 +435,14 @@ export type UnreachedWords = {
   /** Beside Try again, a button opens System Settings (`LocalNetworkButton`). */
   settings?: true;
   /**
-   * Its engine didn't show its key: trying again is the app's to do, and the button is the ended
-   * card's, a new setup code or Connect again (`EndedCard`). Its command is for that computer.
+   * Its engine didn't show its key, or `ssh` knows none of the computer's, or another: trying again
+   * is the app's to do, and the button is the ended card's, a new setup code or Connect again
+   * (`EndedCard`). Its command is for that computer.
    */
   key?: true;
+  /** What that button says, in place of its own words. */
+  button?: string;
+  others?: StopWords["others"];
 };
 
 /**
@@ -467,9 +469,10 @@ export function unreachedWords(connection: ConnectionState): UnreachedWords | nu
       };
     case "host-unknown":
       return {
-        title: MACHINE_WORDS.hostUnknown(host),
-        line: [MACHINE_WORDS.hostUnknownLine],
-        code: gaveUp.runOnce,
+        title: MACHINE_WORDS.waitsForOk(name),
+        line: [MACHINE_WORDS.waitsForOkLine],
+        key: true,
+        button: MACHINE_WORDS.connect,
       };
     case "key-not-kept":
       return { title: MACHINE_WORDS.keyNotKept(name), line: [MACHINE_WORDS.keyNotKeptLine(host)] };
@@ -478,6 +481,18 @@ export function unreachedWords(connection: ConnectionState): UnreachedWords | nu
         title: MACHINE_WORDS.signInFailed(name),
         line: [MACHINE_WORDS.check, { command: `ssh ${host}` }, MACHINE_WORDS.worksThen],
       };
+    case "other-key": {
+      // As a Connect again that stops at that key says it.
+      const { title, line, others } = stopWords(
+        { name: host, step: "connect", status: "stopped", results: {} },
+        { call: "connect", result: gaveUp.result },
+        here,
+        isTailscaleHost(host),
+        true,
+        name,
+      );
+      return { title, line: line ?? [], key: true, button: MACHINE_WORDS.tryAgain, others };
+    }
     case "key": {
       const ssh = connection.machine?.kept?.current === true;
       const { line, ...words } = KEY_FOUND.words(gaveUp.found, name, ssh, other.name);
@@ -896,11 +911,27 @@ export function againOf(
 
 /** The button of a Connect again that failed: as an add says it, or Connect again where it has none. */
 export const againLabel = (failed: StopWords | null) =>
-  failed?.button === "installAgain"
-    ? MACHINE_WORDS.installAgain
-    : failed?.button === "tryAgain"
-      ? MACHINE_WORDS.tryAgain
-      : MACHINES_WORDS.connectAgain;
+  failed?.button ? MACHINE_WORDS[failed.button] : MACHINES_WORDS.connectAgain;
+
+/** What a person who knows why can do in Terminal: closed until it is asked for. */
+export function OtherWays({
+  others: { line, code },
+}: {
+  others: NonNullable<StopWords["others"]>;
+}) {
+  return (
+    <details className="b-disclosure other-ways" data-testid="other-ways">
+      <summary>
+        <ChevronIcon />
+        {MACHINE_WORDS.otherWays}
+      </summary>
+      <div className="b-disclosure-body">
+        <p>{line}</p>
+        <CommandLine command={code} label="Copy command" />
+      </div>
+    </details>
+  );
+}
 
 /** Why a Connect again failed, in a card's text: its title, its line under it, and the rest behind an "i". */
 export function AgainFailed({ words }: { words: StopWords }) {
@@ -1825,11 +1856,6 @@ export function WaitCard({
           {press}
         </div>
       )}
-      {unreached?.code && (
-        <div className="other-code">
-          <CommandLine command={unreached.code} label="Copy command" />
-        </div>
-      )}
       {nameRow}
     </div>
   );
@@ -1895,11 +1921,6 @@ function LoadingBots({
           {line}
         </p>
       </div>
-      {checked === null && unreached?.code && (
-        <div className="other-code loading-code">
-          <CommandLine command={unreached.code} label="Copy command" />
-        </div>
-      )}
       {(checked !== null || view === "unreached") && (
         <button
           type="button"
@@ -1989,12 +2010,16 @@ export function EndedCard({
   const line = useCheckLine(connection, check);
   const entry =
     ssh && connection ? connection.machine?.list?.find((each) => each.current) : undefined;
-  const { connecting, cancels, join, failed } =
+  const { connecting, cancels, join, ...last } =
     connection && ssh ? againOf(connection, entry, other.here, tailscale) : codeAgain;
+  // Its window was cancelled, and it still waits for the OK the card asks for; or it stopped at
+  // what the card says already.
+  const said = last.failed?.asked ? keyed?.button : keyed?.title === last.failed?.title;
+  const failed = said ? null : last.failed;
   // Its check that ended is what failed: said once, with Connect again's own button.
   const checked = failed === null ? line : null;
   const waits = connecting && checked === null;
-  const command = failed ? failed.code : waits || checked ? undefined : keyed?.code;
+  const { code: command, others } = failed ?? (waits || checked ? null : keyed) ?? {};
   const connectAgain = () => {
     if (busyLine !== null) return turnAway();
     clear();
@@ -2015,7 +2040,12 @@ export function EndedCard({
     ? cover
       ? OTHER_WORDS.openMachineSettings
       : againLabel(failed)
-    : (checked?.label ?? (ssh ? againLabel(failed) : OTHER_WORDS.pasteCode));
+    : (checked?.label ??
+      (failed === null && keyed?.button
+        ? keyed.button
+        : ssh
+          ? againLabel(failed)
+          : OTHER_WORDS.pasteCode));
   const press = installs
     ? onInstall
     : (checked?.press ?? onAgain ?? (ssh ? connectAgain : pasteCode));
@@ -2062,6 +2092,7 @@ export function EndedCard({
           <CommandLine command={command} label="Copy command" />
         </div>
       )}
+      {others && <OtherWays others={others} />}
       {join && <JoinWaiting join={join} computer={other.name} />}
       {(again || checked !== null || cancels) && (!waits || cancels) && (
         <div className="settings-card-row other-actions">
@@ -2135,8 +2166,11 @@ export function OtherPhone({
   const noKey = typeof code === "object" && code?.kind === "no-key" ? code : null;
   const noMark = typeof code === "object" && code?.kind === "no-mark" ? code : null;
   const marksOn = made ? marksOnOf(made, connection) : undefined;
-  // The port that stopped the last ask: the button says Try again until another answer comes.
-  const [port, setPort] = useState<number | null>(null);
+  // What stopped the last ask on this Mac: the button says Try again until another answer comes.
+  const [stop, setStop] = useState<Extract<
+    OtherComputerPhoneCode,
+    { kind: "port-taken" | "no-network" }
+  > | null>(null);
   // A code past its time is no use: Make a code takes its place.
   useEffect(() => {
     if (made === null) return;
@@ -2156,7 +2190,7 @@ export function OtherPhone({
     };
     bridge.invoke({ type: "otherComputerPhoneCode" }).then(
       (answer) => {
-        setPort(answer.kind === "port-taken" ? answer.port : null);
+        setStop(answer.kind === "port-taken" || answer.kind === "no-network" ? answer : null);
         settled(
           answer.kind === "made" || answer.kind === "no-key" || answer.kind === "no-mark"
             ? answer
@@ -2164,7 +2198,7 @@ export function OtherPhone({
         );
       },
       () => {
-        setPort(null);
+        setStop(null);
         settled("failed");
       },
     );
@@ -2175,7 +2209,7 @@ export function OtherPhone({
       <div className="facts settings-card" data-testid="other-phone">
         <div className="settings-card-row">
           <span className="settings-card-text">
-            <span className="settings-card-title">{OTHER_WORDS.phone}</span>
+            <span className="settings-card-title other-wrap">{OTHER_WORDS.phone}</span>
             {code === "expired" ? (
               <small role="status">{PHONE_SHEET_WORDS.expired}</small>
             ) : (
@@ -2194,7 +2228,7 @@ export function OtherPhone({
               aria-disabled={code === "asking" || undefined}
               onClick={make}
             >
-              {port === null ? OTHER_WORDS.makeCode : WIFI_WORDS.tryAgain}
+              {stop === null ? OTHER_WORDS.makeCode : WIFI_WORDS.tryAgain}
             </button>
           )}
         </div>
@@ -2209,9 +2243,9 @@ export function OtherPhone({
               ? cannotMark(noMark.why, other.name)
               : noKey
                 ? keyWords[noKey.why](other.name)
-                : port === null
+                : stop === null
                   ? OTHER_WORDS.problems.phone
-                  : problemLine({ kind: "port-taken", port }, hereOf(connection))}
+                  : problemLine(stop, hereOf(connection))}
           </p>
         )}
         {noKey && keyWords.command && (

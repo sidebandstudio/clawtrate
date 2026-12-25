@@ -250,12 +250,13 @@ export type ChatCall =
    */
   | { t: "call"; id: string; kind: "start"; service: ChatServiceName }
   /**
-   * The person of `linkId`, whose direct messages are linked, wants a channel of that workspace too.
-   * No page is opened: answered with `ChatBegun`, and `place` follows once that same person
-   * mentions the app in a channel. Person and workspace are the link's own, as the service holds
-   * them. It lasts ten minutes, takes the place of the person's request before it, ends with that
-   * link, and only a shared place can be linked with it. A service that can't do it answers
-   * `refused`, and the person signs in as for a first link.
+   * The person of `linkId`, whose direct messages are linked, wants a channel too: of that workspace
+   * in Slack, of any server in Discord. No page is opened: answered with `ChatBegun`, and `place`
+   * follows once that same person mentions the app in a channel, or uses `/clawtrate link` in one.
+   * Person and workspace are the link's own, as the service holds them. It lasts ten minutes, takes
+   * the place of the person's request before it, ends with that link, and only a shared place can be
+   * linked with it. A service that can't do it answers `refused`, and the person signs in as for a
+   * first link.
    */
   | { t: "call"; id: string; kind: "channel"; linkId: string }
   /**
@@ -263,7 +264,10 @@ export type ChatCall =
    * places they may link. Another engine's code, or a second use, is refused.
    */
   | { t: "call"; id: string; kind: "finish"; request: string; code: string }
-  /** The person confirmed one bot for one place. From now on it is delivered. */
+  /**
+   * The person confirmed one bot for one place. From now on it is delivered. Answered with
+   * `ChatLinked` where a server's name is known, else with null.
+   */
   | {
       t: "call";
       id: string;
@@ -370,6 +374,13 @@ export interface ChatFinished {
    * app there. A name is empty where the service gives none.
    */
   places: { place: ChatServicePlace; name: string }[];
+}
+/**
+ * What the Discord server of the channel just linked is called: only where the app was added to that
+ * server, and Discord said it in time. The service keeps it nowhere and never sends it again.
+ */
+export interface ChatLinked {
+  server: string;
 }
 /**
  * The shared place of a link being made: where the person first mentioned the app, and when. It
@@ -614,6 +625,7 @@ export type ChatAnswer =
         | ChatStarted
         | ChatBegun
         | ChatFinished
+        | ChatLinked
         | ChatSendOutcome
         | ChatRevoking
         | ChatReadsOn

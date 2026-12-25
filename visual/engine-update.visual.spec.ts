@@ -27,7 +27,7 @@ const filled = (surface: ReturnType<typeof panel>) => surface.locator('[data-var
 const sent = (page: Page) =>
   page.evaluate(() =>
     (window as unknown as { clawtrateFixture: { sent: BridgeCommand[] } }).clawtrateFixture.sent
-      .filter((command) => /EngineUpdate$|^updateEngine$/.test(command.type))
+      .filter((command) => /EngineUpdate$|pdateEngine$/.test(command.type))
       .map((command) => ({ ...command })),
   );
 
@@ -302,6 +302,132 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(types.every((type) => type === "checkEngineUpdate")).toBe(true);
     });
 
+    test("#5412: older, over SSH: Update engine goes over SSH, and with a bot at work only Update now is there", async ({
+      page,
+    }) => {
+      for (const [scene, line, press] of [
+        [
+          "older-ssh",
+          "Updating restarts the engine on Devbox for about a minute.",
+          "Update engine",
+        ],
+        ["older-ssh-working", "Otto is working, so updating now stops it.", "Update now"],
+      ] as const) {
+        await open(page, scene);
+        const surface = await openPanel(page);
+        const row = surface.locator(".engine-update");
+        await expect(row.locator(".settings-card-title")).toHaveText(
+          "Engine 0.0.9 is behind Clawtrate 0.1.0",
+        );
+        await expect(row.getByRole("status").locator("small")).toHaveText([line]);
+        await expect(row.getByRole("button")).toHaveText([press]);
+        await expect(filled(surface)).toHaveText([press]);
+        await expect(row.getByText("Other ways")).toHaveCount(0);
+        await picture(surface, shot(scene));
+        await row.getByRole("button", { name: press }).click();
+        expect((await sent(page)).at(-1)).toEqual({
+          type: "machineUpdateEngine",
+          homeId: "devbox-1",
+          // Told whom it stops.
+          ...(press === "Update now" && { stops: true }),
+        });
+        await updating(page);
+      }
+    });
+
+    test("#5412: over SSH: says that signing in failed, or that no answer came, with Try again and the command under Other ways", async ({
+      page,
+    }) => {
+      for (const [scene, line] of [
+        ["ssh-sign-in", "Clawtrate couldn't sign in to Devbox over SSH."],
+        ["ssh-no-answer", "Clawtrate couldn't get an answer from Devbox."],
+      ] as const) {
+        await open(page, scene);
+        const surface = await openPanel(page);
+        const row = surface.locator(".engine-update");
+        await expect(row.locator(".settings-card-title")).toHaveText("Couldn't update the engine.");
+        await expect(row.getByRole("status").locator("small")).toHaveText([
+          line,
+          "Otto is working, so updating now stops it.",
+        ]);
+        await expect(row.getByRole("button")).toHaveText(["Try again"]);
+        await picture(surface, shot(scene));
+        await otherWays(row);
+        await row.getByRole("button", { name: "Try again" }).click();
+        expect((await sent(page)).at(-1)).toEqual({
+          type: "machineUpdateEngine",
+          homeId: "devbox-1",
+          stops: true,
+        });
+      }
+    });
+
+    test("#5412: over SSH: a different Clawtrate there is said, with nothing to press", async ({
+      page,
+    }) => {
+      await open(page, "ssh-other");
+      const surface = await openPanel(page);
+      const row = surface.locator(".engine-update");
+      await expect(row.getByRole("status")).toHaveText(
+        "A different Clawtrate answers on Devbox now, so this Mac didn't update it.",
+      );
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await expect(row.getByText("Other ways")).toHaveCount(0);
+      await picture(surface, shot("ssh-other"));
+    });
+
+    test("#5412: over SSH: says that bots starting now are stopped while an engine updates that can't wait", async ({
+      page,
+    }) => {
+      await open(page, "ssh-updating");
+      const surface = await openPanel(page);
+      const row = surface.locator(".engine-update");
+      await expect(row.getByRole("status").locator("small")).toHaveText([
+        "Downloading and checking the new version.",
+        "Bots that start working now are stopped when the engine restarts.",
+      ]);
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await picture(surface, shot("ssh-updating"));
+    });
+
+    test("#5412: over SSH: says that neither version started, with Try again and the command under Other ways", async ({
+      page,
+    }) => {
+      await open(page, "ssh-down");
+      const surface = await openPanel(page);
+      const row = surface.locator(".engine-update");
+      await expect(row.locator(".settings-card-title")).toHaveText(
+        "Clawtrate on Devbox didn't start again after the update.",
+      );
+      await expect(row.getByRole("status").locator("small")).toHaveText([
+        "Its bots and chats are still there. Clawtrate keeps looking for it.",
+      ]);
+      await expect(row.getByRole("button")).toHaveText(["Try again"]);
+      await picture(surface, shot("ssh-down"));
+      await otherWays(row);
+      await expect(row.getByText("~/.local/bin/clawtrate-engine update")).toBeVisible();
+      await picture(surface, shot("ssh-down-ways"));
+    });
+
+    test("#5412: over SSH: an engine that isn't back is looked for, with nothing to press, and its version shows once it answers", async ({
+      page,
+    }) => {
+      await open(page, "ssh-not-back");
+      const surface = await openPanel(page);
+      const row = surface.locator(".engine-update");
+      await expect(row.locator(".settings-card-title")).toHaveText(
+        "The engine on Devbox isn't answering yet.",
+      );
+      await expect(row.getByRole("status").locator("small")).toHaveText([
+        "Clawtrate keeps looking for it. Check that Devbox is on and online.",
+      ]);
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await expect(row.getByText("Other ways")).toHaveCount(0);
+      await picture(surface, shot("ssh-not-back"));
+      await report(page, { phase: "updated", from: "0.0.9", to: "0.1.0" });
+      await expect(row.getByRole("status")).toHaveText("Engine updated to 0.1.0.");
+    });
+
     test("F-790: updating: busy, with nothing to press", async ({ page }) => {
       await open(page, "updating");
       await updating(page);
@@ -439,6 +565,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         [],
       ],
       [
+        "not-supported",
+        "Couldn't update the engine.",
+        "Devbox can't update its engine from the app.",
+        [],
+      ],
+      [
         "root",
         "Couldn't update the engine.",
         "The engine runs as an administrator account, so it can't update itself.",
@@ -464,7 +596,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(row.getByRole("button")).toHaveText([...buttons]);
         await expect(filled(surface)).toHaveText([...buttons]);
         await picture(surface, shot(scene));
-        if (scene === "not-available") await otherWays(row);
+        if (scene === "not-available" || scene === "not-supported") await otherWays(row);
         if (buttons.length === 0) return;
         await row.getByRole("button", { name: "Try again" }).click();
         // Otto is at work: Try again waits for him, as Update when it finishes does.

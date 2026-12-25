@@ -766,6 +766,45 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(notice).toHaveCount(0);
     });
 
+    test("#4146: on a computer just added, the devices marked there already are said once, and the way to them", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected`);
+      await page.evaluate(
+        ({ devices, connection }) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: {
+              invoke(command: { type: string }): Promise<unknown>;
+              setState(change: (state: ClawtrateState) => ClawtrateState): void;
+            };
+          };
+          const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+          clawtrateFixture.invoke = (command) => {
+            if (command.type === "machinesFound") return Promise.resolve([]);
+            return command.type === "pairedDevices" ? Promise.resolve(devices) : invoke(command);
+          };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, engine: true, ...connection },
+            markedAlready: { id: "already-1", computer: "homelab", count: 2 },
+          }));
+        },
+        {
+          devices: listed([OWN, { ...PHONE_NEW, mine: true }, { ...IPAD, mine: true }]),
+          connection: onBox(),
+        },
+      );
+      const notice = page.getByTestId("rail-notice");
+      await expect(notice).toContainText(
+        "2 devices are already marked as yours on homelab. Check that you know them.",
+      );
+      await picture(page, name("already"));
+      await notice.getByRole("button", { name: "See them" }).click();
+      const section = settingsPage(page).getByTestId("paired-devices");
+      await expect(section.getByRole("heading")).toBeFocused();
+      await expect(section.getByRole("button", { name: /^Not mine/ })).toHaveCount(2);
+    });
+
     const joinedAs = (page: Page, device: string) =>
       page.evaluate((called) => {
         const { clawtrateFixture } = window as unknown as {

@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { parseBridgeCommand } from "../src/bridge.ts";
+import { MAX_KEY_PRINT_CHARS } from "../src/ssh-machines.ts";
 
 describe("the rail's actions through the client", () => {
   it("F-016: the bridge keeps a section choice's write conditions and accepts legacy moves", () => {
@@ -41,6 +42,15 @@ describe("the rail's actions through the client", () => {
       expect(parseBridgeCommand(command)).toEqual(command);
   });
 
+  it("#5412: the bridge takes only the computer to update its engine over SSH, and needs one", () => {
+    const command = { type: "machineUpdateEngine", homeId: "home-1" };
+    expect(parseBridgeCommand({ ...command, command: "sh", name: "box" })).toEqual(command);
+    expect(parseBridgeCommand({ ...command, stops: true })).toEqual({ ...command, stops: true });
+    expect(parseBridgeCommand({ ...command, stops: "yes" })).toEqual(command);
+    for (const homeId of [undefined, "x".repeat(10_000), 5])
+      expect(() => parseBridgeCommand({ ...command, homeId })).toThrow();
+  });
+
   it("#4178: the bridge takes one line of up to 60 characters as a computer's name, or none", () => {
     const command = (name: unknown) => ({ type: "otherComputerRename", homeId: "home-1", name });
     for (const name of ["Den", "x".repeat(60), null])
@@ -48,4 +58,16 @@ describe("the rail's actions through the client", () => {
     for (const name of ["", "   ", "two\nlines", "x".repeat(61), 5, undefined])
       expect(() => parseBridgeCommand(command(name))).toThrow("That name can't be used.");
   });
+});
+
+it("#5442: a yes to a new computer's key crosses the bridge as its fingerprint alone, and nothing longer or else does", () => {
+  const trust = `SHA256:${"k9".repeat(21)}x`;
+  for (const command of [
+    { type: "machineAdd", name: "mac-mini", by: "w1", trust },
+    { type: "machineConnectAgain", homeId: "home-1", by: "w1", trust },
+  ]) {
+    expect(parseBridgeCommand({ ...command, line: "a known-hosts line" })).toEqual(command);
+    for (const wrong of ["x".repeat(MAX_KEY_PRINT_CHARS + 1), 7, null, { fingerprint: trust }])
+      expect(() => parseBridgeCommand({ ...command, trust: wrong })).toThrow();
+  }
 });

@@ -9,7 +9,7 @@ import type { ToolContext } from "../src/tools/tool.ts";
 import { taskHandoff } from "../src/turns/handoff.ts";
 import { memberIn } from "../src/turns/speaker.ts";
 import type { Payload } from "../src/types.ts";
-import type { Message } from "../src/wire/frames.ts";
+import type { Message, Scope } from "../src/wire/frames.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
 import { moveTo, otherComputer } from "./moved.ts";
 import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
@@ -82,6 +82,13 @@ const OTHERS = {
   "old-bot": "A bot, on MacBook",
   t3: "T3 Code, on MacBook",
 };
+/** The same to whoever isn't told the computer's name: a bot, and an app that may not see computers. */
+const UNNAMED = Object.fromEntries(
+  Object.entries(OTHERS).map(([text, label]) => [
+    text,
+    label.replace("MacBook", "another computer"),
+  ]),
+);
 
 it("#2531: a moved chat says who wrote each message, and the owner's own have no label", async () => {
   const here = home();
@@ -120,6 +127,29 @@ it("#2531: people invited after a chat moved here see its owner's messages as th
     mine: { owner: true, you: true },
   });
 });
+
+it.each([
+  { who: "a Member", person: "Sam", scopes: ["read", "operate", "manage"] },
+  { who: "a device that may only write, with no team", person: null, scopes: ["read", "operate"] },
+] as { who: string; person: string | null; scopes: Scope[] }[])(
+  "#2531: $who reads who wrote each message of a moved chat, and no computer's name",
+  async ({ person, scopes }) => {
+    const here = home();
+    const { chatOf } = await moveTo(here, await all());
+    if (person !== null) addPerson(here.db, person, "member", Date.now());
+    const token = addDevice(here.record, here.db, person, scopes);
+    const { port } = await serve(here.record);
+    const peer = await connect(port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+    const messages = await snapshot(peer, chatOf("All"));
+    expect(from(messages)).toMatchObject(named(UNNAMED));
+    const found = await read(peer, "messages.search", { text: "routine", limit: 50 });
+    expect((found.hits as Message[]).map((hit) => hit.from)).toContainEqual({
+      name: UNNAMED.routine,
+    });
+    expect(JSON.stringify([messages, found])).not.toContain("MacBook");
+  },
+);
 
 it("#2531: on an engine several people share, the owner's messages of a moved chat name the computer they are from", async () => {
   const here = home();
@@ -200,7 +230,10 @@ it("a message's label names the computer that didn't keep its writer's name, or 
       { from: { name: label }, writerUnknown: true },
     ]);
     const given = { taskId, before: "none", timeZone: "UTC", readTask: true };
-    expect(taskHandoff(here.record, given)).toContain(`[Someone (${label}), `);
+    // The bot is told no computer's name.
+    expect(taskHandoff(here.record, given)).toContain(
+      "[Someone (The other computer didn't keep the name), ",
+    );
   }
 });
 
@@ -211,8 +244,8 @@ it("#2531: a bot of a moved chat is told who wrote each message, in its history 
   const history = taskHandoff(here.record, {
     ...{ taskId, before: "none", timeZone: "UTC", readTask: true },
   })!;
-  for (const label of Object.values(OTHERS)) expect(history).toContain(label);
-  expect(history).toContain("The person's Slack account, on MacBook");
+  for (const label of Object.values(UNNAMED)) expect(history).toContain(label);
+  expect(history).toContain("The person's Slack account, on another computer");
   expect(history).not.toContain("Your Slack account");
   const context = { botId, taskId, record: here.record } as ToolContext;
   const { text } = (await readTask.run({ task_id: taskId }, context)) as { text: string };
@@ -220,8 +253,8 @@ it("#2531: a bot of a moved chat is told who wrote each message, in its history 
     each.text,
     each.from,
   ]);
-  const slack = "The person's Slack account, on MacBook";
-  expect(Object.fromEntries(told)).toEqual({ ...OTHERS, slack, mine: undefined });
+  const slack = "The person's Slack account, on another computer";
+  expect(Object.fromEntries(told)).toEqual({ ...UNNAMED, slack, mine: undefined });
 });
 
 it("#2531: a moved chat still says who wrote each message once it moves on to another engine", async () => {
@@ -241,7 +274,7 @@ it("#2531: a moved chat still says who wrote each message once it moves on to an
 });
 
 it.each([["the owner first"], ["the Member first"]])(
-  "#2531: with a moved chat open on several devices as its messages land, each is told what they may change, %s",
+  "#2531: with a moved chat open on several devices as its messages land, each is told what they may change and see, %s",
   async (order) => {
     const here = home();
     addPerson(here.db, "Sam", "member", Date.now());
@@ -271,6 +304,9 @@ it.each([["the owner first"], ["the Member first"]])(
       const said = (page.payload as Frame).messages as Message[];
       expect(said.length).toBeGreaterThan(5);
       for (const { cantChange = false } of said) expect(cantChange).toBe(member);
+      expect(from(said).ana).toEqual({
+        name: `Ana, on ${member ? "another computer" : "MacBook"}`,
+      });
     }
   },
 );
@@ -282,7 +318,7 @@ it("#2531: a page of a moved chat as it lands says who wrote each message, as th
     if (event.kind === "import.messages") pages.push(event.payload);
   });
   await moveTo(here, await all());
-  const viewer = { owner: true, person: null, standing: "owner" } as never;
+  const viewer = { owner: true, person: null, standing: "owner", scopes: ["manage"] } as never;
   const page = here.record.view((state) => movedFor(state, pages[0]!, viewer));
   expect(from(page.messages as Message[])).toMatchObject(named(OTHERS));
   expect(JSON.stringify(page)).not.toMatch(/"writer"|"others"/);

@@ -359,6 +359,19 @@ export function engineLineWords(
           `Rename or remove that server in ${program}'s settings.`,
       );
     }
+    case "folder-tools-off":
+      return plain(
+        `${bot}'s folder brings connected tools of its own. They stay off while ${bot} asks first.`,
+      );
+    case "folder-asks-each":
+      return plain(
+        `${bot} asks about every command, because its folder has Claude Code settings of its own.`,
+      );
+    case "folder-settings-off":
+      return plain(
+        `${bot}'s folder has Claude Code settings that don't go with Ask before changes. ${bot} works ` +
+          `without them${line.helpers ? ", and without the folder's helpers and commands" : ""}.`,
+      );
     case "blocked":
       return plain(blockedWords(line.what, line.rule));
     case "bot-made":

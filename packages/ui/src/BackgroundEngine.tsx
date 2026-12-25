@@ -7,11 +7,10 @@ import {
   connectionEnded,
   type BackgroundEngine,
   type BackgroundEngineAnswer,
-  type BackgroundEngineDrawn,
   type BridgeCommand,
   type ClawtrateState,
 } from "@clawtrate/core";
-import { useContext, useEffect, useRef, useState, type Ref } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { Creature } from "./Avatar.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
@@ -25,6 +24,7 @@ import {
   backgroundRow,
   BESIDE_ROW,
   botsOnScreen,
+  drawnOf,
   isBareOffer,
   RUNNING_LABELS,
   startFailedWords,
@@ -72,13 +72,6 @@ export function useBackgroundScreen(
   if (engine?.app !== "on" || elsewhere) return null;
   return are ? "bots" : covered ? "cover" : null;
 }
-
-/** What a press sends of what it was drawn on. */
-const drawnOf = (engine: BackgroundEngine): BackgroundEngineDrawn => ({
-  state: engine.state,
-  app: engine.app,
-  ...(engine.offer !== undefined && { offer: engine.offer }),
-});
 
 /** A press the host gave no answer, in its own words. */
 const FAILED: Partial<Record<BackgroundButton["send"], string>> = {
@@ -208,13 +201,14 @@ export function OpenLoginItems() {
   );
 }
 
-/** Why a press didn't go through, under what was pressed. */
-function FailedNote({ failed }: { failed: Failed | null }) {
+/** Why a press didn't go through, under what was pressed; `children`: what else can be pressed then. */
+export function FailedNote({ failed, children }: { failed: Failed | null; children?: ReactNode }) {
   if (failed === null) return null;
   return (
     <div className="form-error">
       <p role="alert">{failed.words}</p>
       {failed.loginItems && <OpenLoginItems />}
+      {children}
     </div>
   );
 }

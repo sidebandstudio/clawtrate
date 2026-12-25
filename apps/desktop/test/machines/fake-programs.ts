@@ -27,12 +27,21 @@ export interface Behaviour {
   termCode?: number;
   /** Print this banner, then wait for the test to release the sign-in. */
   hold?: string;
+  /**
+   * On a call that takes a new key: what it writes to the file it is told to keep it in, before
+   * the rest.
+   */
+  key?: string;
+  /** Starts a program of its own that holds its standard error, and stays when this one is ended. */
+  holder?: boolean;
   /** Writes each text to its standard error that many milliseconds after it starts. */
   drip?: [number, string][];
 }
 
 const SCRIPT = String.raw`
 const { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } = require("node:fs");
+const { createHash } = require("node:crypto");
+const { spawn } = require("node:child_process");
 const { createServer } = require("node:net");
 const { basename, dirname, join } = require("node:path");
 const dir = process.env.FAKE_DIR;
@@ -50,6 +59,17 @@ process.stdin.on("end", () => {
   for (const [ms, text] of said.drip || []) setTimeout(() => process.stderr.write(text), ms);
   if (program === "ssh-keygen") return keygen();
   if (args.includes("-L")) seen();
+  const takes = args.find((arg) => arg.startsWith("UserKnownHostsFile="));
+  if (takes) {
+    const file = takes.slice("UserKnownHostsFile=".length);
+    const mode = statSync(dirname(file)).mode & 0o777;
+    appendFileSync(join(dir, "taken.jsonl"), JSON.stringify({ file, mode, free: !existsSync(file) }) + "\n");
+    if (said.holder) {
+      const { pid } = spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"], { stdio: ["ignore", "ignore", "inherit"] });
+      writeFileSync(join(dir, "holder"), String(pid));
+    }
+    if (said.key !== undefined) writeFileSync(file, said.key);
+  }
   if (!said.hold) return proceed();
   process.stderr.write(said.hold);
   const gate = setInterval(() => {
@@ -68,8 +88,20 @@ function proceed() {
   process.exitCode = said.code ?? 0;
 }
 function keygen() {
+  if (args.includes("-l")) {
+    const [host, type, blob] = readFileSync(args[args.indexOf("-f") + 1], "utf8").trim().split(" ");
+    const print = createHash("sha256").update(Buffer.from(blob, "base64")).digest("base64").replace(/=+$/, "");
+    process.stdout.write("256 SHA256:" + print + " " + host + " (" + type.replace("ssh-", "").toUpperCase() + ")\n");
+    return;
+  }
   const host = args[args.indexOf("-F") + 1];
   const file = args[args.indexOf("-f") + 1];
+  let shut = false;
+  try { readFileSync(file); } catch (error) { shut = error.code === "EACCES"; }
+  if (shut) {
+    process.stderr.write("do_known_hosts: hostkeys_foreach: Permission denied\n");
+    return (process.exitCode = 255);
+  }
   if (!existsSync(file)) {
     process.stderr.write("ssh-keygen: " + file + ": No such file or directory\n");
     return (process.exitCode = 255);
@@ -108,6 +140,8 @@ export interface Fakes {
   release(): void;
   /** The stand-ins that were ended by TERM, one name a line. */
   ended(): string[];
+  /** For each call that takes a new key, its file, that folder's mode, and whether it was free. */
+  taken(): { file: string; mode: number; free: boolean }[];
   /** For each `ssh -L`, its folder's mode and whether the socket's path was free when it started. */
   forwards(): { mode: number; free: boolean }[];
 }
@@ -135,6 +169,7 @@ export function fakes(names: readonly string[] = ["ssh", "ssh-keygen", "tailscal
     calls: () => lines(join(dir, "calls.jsonl")).map((line) => JSON.parse(line)),
     release: () => writeFileSync(join(dir, "release"), ""),
     ended: () => lines(join(dir, "ended")),
+    taken: () => lines(join(dir, "taken.jsonl")).map((line) => JSON.parse(line)),
     forwards: () => lines(join(dir, "forward.jsonl")).map((line) => JSON.parse(line)),
   };
 }

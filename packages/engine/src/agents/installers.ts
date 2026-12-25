@@ -4,7 +4,7 @@
 // itself, with the limits in `install.ts` (the fetch's hosts, size and deadline, a fixed
 // environment and a lock every copy shares). No folder is ever read here.
 import { posix, win32 } from "node:path";
-import { SIGN_IN_COMMANDS, type KnownAgent } from "../wire/frames.ts";
+import { AGENT_NAMES, SIGN_IN_COMMANDS, type KnownAgent } from "../wire/frames.ts";
 
 /** The systems an installer line is given for. */
 type InstallSystem = "posix" | "windows";
@@ -19,25 +19,34 @@ type InstallSystem = "posix" | "windows";
  * same program name, whose routing and ACP behaviour are not assumed. It needs npm where the bot
  * runs. The engine never runs it, so an installed copy is never changed, overwritten or downgraded.
  *
- * Kiro's are the person's too: its maker's own install script for each system, as Kiro's
- * installation page gives them (kiro.dev/docs/getting-started/installation, the CLI tab). The
- * engine never fetches or runs them.
+ * Kiro's are its maker's own install script for each system, as Kiro's installation page gives them
+ * (kiro.dev/docs/getting-started/installation, the CLI tab).
  *
- * GitHub Copilot's is the person's, one line on every system, from its maker's npm package
- * (docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli), pinned to the major version its
- * adapter is built for, as OpenCode's is. It needs npm where the bot runs.
+ * GitHub Copilot's is its maker's own script too, from the same page as its npm package
+ * (docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli), so nothing needs npm where the
+ * bot runs. On Windows it is the npm package, pinned to the major version its adapter is for.
+ *
+ * The engine installs one fixed version of these two, `KIRO_VERSION` and `COPILOT_VERSION`: the
+ * newest that was seen to install and start with no terminal. Kiro's newest can come as a Mac app
+ * that its script puts in Applications and opens, and Copilot's as a major its adapter isn't for.
  */
+export const KIRO_VERSION = "3.14.0";
+export const COPILOT_VERSION = "v1.0.129";
+
 /** OpenCode's line, the same on macOS, Linux and Windows: copied by the person, never run here. */
 export const OPENCODE_LINE = "npm install -g opencode-ai@1";
 
-/** Kiro's lines: copied by the person, never run here. */
+/** Kiro's lines. */
 export const KIRO_LINES: Readonly<Record<InstallSystem, string>> = {
-  posix: "curl -fsSL https://cli.kiro.dev/install | bash",
+  posix: `curl -fsSL https://cli.kiro.dev/install | bash -s -- --version ${KIRO_VERSION}`,
   windows: "irm 'https://cli.kiro.dev/install.ps1' | iex",
 };
 
-/** GitHub Copilot's line, the same on every system: copied by the person, never run here. */
-export const COPILOT_LINE = "npm install -g @github/copilot@1";
+/** GitHub Copilot's lines. */
+export const COPILOT_LINES: Readonly<Record<InstallSystem, string>> = {
+  posix: `curl -fsSL https://gh.io/copilot-install | VERSION=${COPILOT_VERSION} bash`,
+  windows: "npm install -g @github/copilot@1",
+};
 
 const INSTALLERS: Readonly<
   Record<KnownAgent, { by: "engine" | "person"; lines: Readonly<Record<InstallSystem, string>> }>
@@ -61,27 +70,42 @@ const INSTALLERS: Readonly<
     by: "person",
     lines: { posix: OPENCODE_LINE, windows: OPENCODE_LINE },
   },
-  kiro: { by: "person", lines: KIRO_LINES },
-  copilot: { by: "person", lines: { posix: COPILOT_LINE, windows: COPILOT_LINE } },
+  kiro: { by: "engine", lines: KIRO_LINES },
+  copilot: { by: "engine", lines: COPILOT_LINES },
 };
 
+/** Who starts a kind's sign-in, and how: see `SIGNED_IN_BY`. */
+type SignedInBy = "engine" | "code" | "person";
+
 /**
- * Who starts each known kind's sign-in: the engine, as a plain child with no terminal, or the
- * person, in a terminal of their own. OpenCode's sign-in asks its questions in the terminal it
- * runs in, which a program the engine starts never has, so the person runs it and then asks the
- * engine to look again. Kiro's opens a browser, or shows a code in its terminal where it can't,
- * so it is the person's too, as is GitHub Copilot's, which does the same.
+ * Who starts each known kind's sign-in: the engine, as a plain child with no terminal whose page
+ * opens on its computer (`engine`), or only by a page and a short code, on its computer too
+ * (`code`); or the person, in a terminal of their own. OpenCode's sign-in asks its questions in the
+ * terminal it runs in, which a program the engine starts never has, so the person runs it and then
+ * asks the engine to look again.
  */
-const SIGNED_IN_BY: Readonly<Record<KnownAgent, "engine" | "person">> = {
+const SIGNED_IN_BY: Readonly<Record<KnownAgent, SignedInBy>> = {
   claude: "engine",
   codex: "engine",
   opencode: "person",
-  kiro: "person",
-  copilot: "person",
+  kiro: "code",
+  copilot: "engine",
 };
 
-/** Who starts `agent`'s sign-in: the engine, or the person, who then asks it to look again. */
-export const signedInBy = (agent: KnownAgent): "engine" | "person" => SIGNED_IN_BY[agent];
+/** Who starts `agent`'s sign-in, the engine or the person, who then asks it to look again. */
+export const signedInBy = (agent: KnownAgent): SignedInBy => SIGNED_IN_BY[agent];
+
+/**
+ * A turn's line when its agent refused it for want of a sign-in: where the person signs in, with
+ * the agent's own command (`signInCommand`) for one signed in from a terminal.
+ */
+export const signInNeededLine = (agent: KnownAgent): string => {
+  const how =
+    SIGNED_IN_BY[agent] === "person"
+      ? `Run ${SIGN_IN_COMMANDS[agent]} in Terminal`
+      : "Sign in to it in Settings";
+  return `${AGENT_NAMES[agent]} isn't signed in. ${how}, then try again.`;
+};
 
 const systemOf = (platform: NodeJS.Platform): InstallSystem | undefined =>
   platform === "darwin" || platform === "linux"

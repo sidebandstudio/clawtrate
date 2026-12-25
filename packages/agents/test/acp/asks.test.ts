@@ -95,6 +95,53 @@ describe("a permission request", () => {
     expect(heard.of("request").at(-1)).toMatchObject({ status: "answered" });
   });
 
+  it.each([
+    ["has run", { status: "completed" }],
+    [
+      "shows its output",
+      {
+        status: "in_progress",
+        content: [{ type: "content", content: { type: "text", text: "a" } }],
+      },
+    ],
+  ])("#5467: ends the turn when its call %s while it is still open", async (_, said) => {
+    const { acp, heard } = await turn();
+    const answered = acp.ask("session/request_permission", PERMISSION, 7);
+    acp.update({ sessionUpdate: "tool_call_update", toolCallId: "c1", ...said });
+    expect((await answered).result).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(heard.of("turn_ended")).toEqual([
+      {
+        type: "turn_ended",
+        turnId: "t1",
+        outcome: "failed",
+        failure: {
+          kind: "other",
+          message: "OpenCode's question could no longer be answered, so its run ended.",
+        },
+      },
+    ]);
+    expect(heard.of("request").at(-1)).toMatchObject({ status: "dismissed" });
+    expect(heard.events.at(-1)).toMatchObject({ type: "session", status: "closed" });
+    expect(acp.exited).toBe(true);
+  });
+
+  it.each([
+    ["is only started", "c1", { status: "in_progress" }],
+    ["is refused", "c1", { status: "failed" }],
+    ["is another one", "c2", { status: "completed" }],
+  ])("#5467: goes on waiting when a call %s", async (_, toolCallId, said) => {
+    const { acp, session, heard, prompt } = await turn();
+    const answered = acp.ask("session/request_permission", PERMISSION, 7);
+    acp.update({ sessionUpdate: "tool_call_update", toolCallId, ...said });
+    await flush();
+    expect(heard.of("turn_ended")).toEqual([]);
+    await session.respond({ requestId: "acp:7", answer: { optionId: "once" } });
+    await answered;
+    acp.update({ sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed" });
+    prompt.answer({ stopReason: "end_turn" });
+    expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+  });
+
   it("#4259 #4455: names the tool call it waits to run by that call's work item, and no item when it names no call", async () => {
     const { acp, heard } = await turn();
     acp.update({

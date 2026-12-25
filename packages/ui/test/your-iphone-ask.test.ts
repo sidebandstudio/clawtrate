@@ -238,7 +238,7 @@ describe("#4124: a phone's code on this Mac's background bots", () => {
 describe("#5146: a phone's code that another program's port stops", () => {
   const taken = { kind: "port-taken", port: 4791 } as const;
   const SENTENCE =
-    "Another program on this Mac is using port 4791. Close it, then press Try again.";
+    "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.";
   /** A device of this Mac's background engine: its Wi-Fi is on and doesn't listen. */
   const background: ConnectionState = {
     ...base,
@@ -297,6 +297,21 @@ describe("#5146: a phone's code that another program's port stops", () => {
     expect(text()).toContain("made-up-link");
     expect(button("Try again")).toBeUndefined();
     expect(textOf(row())).not.toContain("port");
+  });
+
+  it("#4124: with no network on this Mac the page says to join one, and its button reads Try again", async () => {
+    await opened();
+    await pressed("Make a code");
+    await answered({ kind: "no-network" });
+    expect(textOf(row())).toContain(
+      "This Mac isn't on a Wi-Fi or local network right now. Join one, then press Try again.",
+    );
+    expect(labels()).toEqual(["Try again"]);
+    await pressed("Try again");
+    const expiresAtMs = Date.now() + 5 * 60_000;
+    await answered({ kind: "made", link: "made-up-link", expiresAtMs });
+    expect(text()).toContain("made-up-link");
+    expect(textOf(row())).not.toContain("network right now");
   });
 
   it("#5146: the page opened anew says Make a code again", async () => {

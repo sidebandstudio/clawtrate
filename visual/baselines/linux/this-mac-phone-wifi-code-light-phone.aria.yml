@@ -1,18 +1,19 @@
 - status
 - region "This Mac Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "This Mac Your bots" [level=3]
   - text: Bots work while Clawtrate is open and this Mac is awake. Running
   - button "Bring your bots over None found on this Mac yet"
-  - heading "Phones and other apps" [level=4]
-  - text: Connect a phone Makes a setup code to scan.
+  - heading "Phones and other computers" [level=4]
+  - text: Connect a phone or computer Makes a setup code to scan or copy.
   - button "Make a code"
-  - dialog "Connect a phone":
-    - heading "Connect a phone" [level=2]
+  - dialog "Connect a phone or computer":
+    - heading "Connect a phone or computer" [level=2]
     - button "Close"
     - img "QR code of the setup code"
     - paragraph: Scan this with Clawtrate on your iPhone
     - paragraph: It leads to homelab on your Wi-Fi. Expires at 5:45 PM.
+    - paragraph: For another computer, press Copy code and paste it in Clawtrate there.
     - button "Copy code"
     - status
     - button "Make a new code"
@@ -21,7 +22,7 @@
       - /url: https://testflight.apple.com/join/eHGeScRV
     - button "Show TestFlight code"
   - heading "Sharing" [level=4]
-  - text: Reachable on your Wi-Fi Phones on the same Wi-Fi as this Mac.
+  - text: Reachable on your Wi-Fi Devices on the same Wi-Fi as this Mac.
   - button "Turn off sharing…"
   - region "Paired devices":
     - heading "Paired devices" [level=4]

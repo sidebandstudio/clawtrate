@@ -156,8 +156,8 @@ export const listDevices = defineTool({
     "Settings › Computers does: each one's name, whether it is connected or when it was last seen, " +
     "when it joined, whether the person is writing from it, and whether sharing is on. Call it only " +
     "when the person asks about their devices. It changes nothing. list_computers is another " +
-    "list: the computers that have bots of their own. Only the person connects a new phone, on that " +
-    "computer's page in Settings › Computers under Connect a phone: Make a code, On the same Wi-Fi, " +
+    "list: the computers that have bots of their own. Only the person connects a new phone or computer, " +
+    "on that computer's page in Settings › Computers under Connect a phone or computer: Make a code, On the same Wi-Fi, " +
     "Turn on or Have a secure address?",
   input: {},
   async run(_input, context) {

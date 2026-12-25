@@ -1,6 +1,6 @@
 - status
 - region "studio Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "studio Your bots" [level=3]
   - text: Connected · with a setup code
   - region "Paired devices":
