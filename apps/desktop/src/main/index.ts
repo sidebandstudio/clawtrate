@@ -1314,8 +1314,7 @@ const moveHost = (): MoveHost => {
 };
 
 /** Once, in the copy a move put in Applications, with its window up. */
-async function afterMove(atLogin: boolean): Promise<void> {
-  if (atLogin) app.setLoginItemSettings({ openAtLogin: true });
+async function afterMove(): Promise<void> {
   const up = window;
   if (up && !up.isVisible()) await new Promise<void>((shown) => up.once("show", () => shown()));
   const joined = () => backgroundEngine?.status().joined === true;
@@ -2150,8 +2149,8 @@ async function startInterface(): Promise<void> {
     atLoginKept();
   }
   if (realMac && macApp === APPLICATIONS_PLACE) void mover().clear();
-  const moved = realMac && !hidden && window ? takeMoved(movedPath()) : null;
-  if (moved) void afterMove(moved.atLogin);
+  const openAtLogin = () => app.setLoginItemSettings({ openAtLogin: true });
+  if (realMac && !hidden && window && takeMoved(movedPath(), openAtLogin)) void afterMove();
   // Pictures opened before go once the window is asked for, so their removal never holds it up.
   pictures.clear();
   if (process.env.CLAWTRATE_SCREENSHOT && window)

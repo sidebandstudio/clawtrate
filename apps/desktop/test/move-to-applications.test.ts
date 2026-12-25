@@ -142,6 +142,22 @@ describe.skipIf(process.platform === "win32")("what can be done from there", () 
     expect(await mover.look()).toBe("same");
   });
 
+  it("#5730: one that Finder still copies, or a damaged one, is neither opened nor replaced", async () => {
+    // Its main program is this app's, but its files aren't all there.
+    const { mover, trashed } = setup(
+      (_, args) => args.includes("--deep") && args.at(-1) === place(),
+    );
+    for (const there of ["1.2.0", "1.10.0"]) {
+      app(place(), there);
+      expect(await mover.look(), there).toBe("finder");
+      expect(await mover.move(() => true), there).toBe("failed");
+      expect([version(), trashed]).toEqual([there, []]);
+    }
+    // An older one is replaced, whole or not.
+    app(place(), "1.0.0");
+    expect(await mover.look()).toBe("offer");
+  });
+
   it("#5730: a newer Clawtrate in Applications stays, and so does what isn't this app", async () => {
     const { mover } = setup();
     app(place(), "1.10.0");
@@ -179,7 +195,9 @@ describe.skipIf(process.platform === "win32")("the move", () => {
   it("#5730: puts a checked copy there as Clawtrate.app, the old one in the Trash, and keeps the original", async () => {
     app(place(), "1.0.0");
     const { mover, ran, trashed } = setup();
+    expect(mover.moved()).toBe(false);
     expect(await mover.move(() => true)).toBe("moved");
+    expect(mover.moved()).toBe(true);
     expect(version()).toBe("1.2.0");
     expect(trashed).toEqual(["1.0.0"]);
     expect(names()).toEqual(["Clawtrate.app"]);
@@ -233,6 +251,14 @@ describe.skipIf(process.platform === "win32")("the move", () => {
     });
     expect(await updated.mover.move(() => true)).toBe("failed");
     expect(version()).toBe("2.0.0");
+    app(place(), "1.0.0");
+    // Or came while the person was asked about a bot at work.
+    const asked = () => {
+      app(place(), "3.0.0");
+      return true;
+    };
+    expect(await setup().mover.move(asked)).toBe("failed");
+    expect([version(), names()]).toEqual(["3.0.0", ["Clawtrate.app"]]);
     app(place(), "1.0.0");
     expect(await setup().mover.move(() => false)).toBe("stayed");
     expect([version(), names()]).toEqual(["1.0.0", ["Clawtrate.app"]]);
@@ -332,6 +358,7 @@ describe("what is asked", () => {
       look: async () => place,
       arrived: async () => place === "same" || place === "newer",
       move,
+      moved: () => move.mock.calls.length > 0,
       clear: async () => {},
     };
     const host = {
@@ -415,6 +442,37 @@ describe("what is asked", () => {
     }
   });
 
+  it("#5730: a bot that began to work once the copy was there is asked about, and a person who stays opens the copy later", async () => {
+    const { said, move, mover, host } = asking("offer", true);
+    // Agreed to before the copy took its place, not after.
+    host.mayGo.mockReturnValueOnce(true).mockReturnValueOnce(false);
+    expect(await askAtStart("offer", mover, host, once())).toBe(false);
+    expect(move).toHaveBeenCalledOnce();
+    expect(said).toEqual(["Move Clawtrate to Applications?"]);
+    expect(host.leave).not.toHaveBeenCalled();
+    // Quit and open, or Open it: the copy is told that it was moved, and takes the login item.
+    mover.look = async () => "same";
+    await moveWhenAsked(mover, host, true);
+    await moveWhenAsked(mover, host);
+    expect(host.leave.mock.calls).toEqual([[true], [true]]);
+    expect(move).toHaveBeenCalledOnce();
+  });
+
+  it("#5730: Quit and open asks before it moves when the one in Applications is gone again", async () => {
+    const stays = asking("offer", false);
+    await moveWhenAsked(stays.mover, stays.host, true);
+    expect(stays.said).toEqual(["Move Clawtrate to Applications?"]);
+    expect(stays.move).not.toHaveBeenCalled();
+    const moves = asking("offer", true);
+    await moveWhenAsked(moves.mover, moves.host, true);
+    expect(moves.move).toHaveBeenCalledOnce();
+    expect(moves.host.leave.mock.calls).toEqual([[true]]);
+    // The button Move to Applications has asked that already.
+    await moveWhenAsked(stays.mover, stays.host);
+    expect(stays.said).toHaveLength(1);
+    expect(stays.move).toHaveBeenCalledOnce();
+  });
+
   it("#5730: where a password is needed there is no Move, only Finder, said once", async () => {
     const { said, move, mover, host } = asking("finder", true);
     for (let i = 0; i < 2; i++) await askAtStart("finder", mover, host, once());
@@ -462,12 +520,26 @@ describe("what is asked", () => {
 
 it("#5730: the copy in Applications learns once that it was moved, and that it opened at login", () => {
   const path = join(dir, "moved");
-  expect(takeMoved(path)).toBeNull();
-  for (const atLogin of [true, false]) {
+  const openAtLogin = vi.fn();
+  expect(takeMoved(path, openAtLogin)).toBe(false);
+  for (const atLogin of [false, true]) {
     expect(keepMoved(path, atLogin)).toBe(true);
-    expect(takeMoved(path)).toEqual({ atLogin });
+    expect(takeMoved(path, openAtLogin)).toBe(true);
+    expect(openAtLogin).toHaveBeenCalledTimes(atLogin ? 1 : 0);
     expect(existsSync(path)).toBe(false);
   }
+});
+
+it("#5730: a start cut short before the login item is added again tries at the next one", () => {
+  const path = join(dir, "moved");
+  keepMoved(path, true);
+  const cutShort = () => {
+    throw new Error("cut short");
+  };
+  expect(takeMoved(path, cutShort)).toBe(false);
+  const openAtLogin = vi.fn();
+  expect(takeMoved(path, openAtLogin)).toBe(true);
+  expect(openAtLogin).toHaveBeenCalledOnce();
 });
 
 it("#5730: after the move, bots of the background engine that use this Mac need the other copy gone", () => {
