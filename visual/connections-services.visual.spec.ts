@@ -250,13 +250,13 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(page.getByTestId("link-link-discord-direct")).toContainText(
           "Your direct messages with Clawtrate",
         );
-        // Discord names no server: two channels of one name are told apart by opening them there.
-        for (const [link, server] of [
-          ["link-discord", "880000000000000001/880000000000000002"],
-          ["link-discord-other", "880000000000000011/880000000000000012"],
+        // Two channels of one name are told apart by their servers, and lead each to its own.
+        for (const [link, called, server] of [
+          ["link-discord", "Harbour Press", "880000000000000001/880000000000000002"],
+          ["link-discord-other", "Night crew", "880000000000000011/880000000000000012"],
         ]) {
           const place = page.getByTestId(`link-${link}`);
-          await expect(place).toContainText("#rota");
+          await expect(place).toContainText(`#rota in ${called}`);
           await expect(place.getByRole("link", { name: "Open in Discord" })).toHaveAttribute(
             "href",
             `https://discord.com/channels/${server}`,
@@ -273,11 +273,14 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           .getByTestId("link-link-discord")
           .getByRole("button", { name: /^Unlink/ })
           .click();
-        await page
-          .getByTestId("confirm")
-          .getByRole("button", { name: "Unlink", exact: true })
-          .click();
+        const confirm = page.getByTestId("confirm");
+        await expect(confirm.getByRole("heading")).toHaveText(/ from #rota in Harbour Press\?$/);
+        await picture(page, name("servers-unlink"));
+        await confirm.getByRole("button", { name: "Unlink", exact: true }).click();
         await expect(linked.locator('[data-testid^="link-"]')).toHaveCount(2);
+        // One alone needs no more than its name.
+        await expect(page.getByTestId("link-link-discord-other")).toContainText("#rota");
+        await expect(page.getByTestId("link-link-discord-other")).not.toContainText("Night crew");
         await page.getByRole("button", { name: "Back to Connections" }).click();
         await expect(discord).toContainText("Direct messages and #rota");
         // A bot's own page says where that bot answers.
@@ -1314,7 +1317,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
                   if (each.id !== "link-discord") return each;
                   // As the engine says someone else's: with no name and no id of its place.
                   const { placeId: _, ...theirs } = each;
-                  return { ...theirs, place: null, by: "Rae" };
+                  return { ...theirs, place: null, workspace: null, by: "Rae" };
                 }),
             },
           })),

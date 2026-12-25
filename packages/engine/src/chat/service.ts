@@ -1544,6 +1544,10 @@ export class ChatServices {
         (result) => {
           if (typeof result === "string" || !result.ok || this.#attempts.get(personId) !== attempt)
             return resolve(result);
+          if (result.value !== null && "server" in result.value)
+            this.#db
+              .prepare("UPDATE chat_service_links SET workspace = ? WHERE id = ?")
+              .run(named(result.value.server), linkId);
           const to: ChatPlace = { ...place, threadId: null };
           // The service may have said by now that the one before is over.
           const before = this.chat.links().find(({ id }) => id === there?.id)?.id;
@@ -1774,7 +1778,7 @@ export class ChatServices {
             // Of a private conversation it is that person's own id.
             ...(mine && { placeId }),
             // Discord names a channel to whoever links it, also one that others there can't see.
-            ...(!mine && at.service === "discord" && { place: null }),
+            ...(!mine && at.service === "discord" && { place: null, workspace: null }),
             botId: link?.botId ?? String(row.bot_id),
             by: mine ? null : this.#personName(String(row.person_id)),
             linkedAt: link?.linkedAt ?? Number(row.linked_at),

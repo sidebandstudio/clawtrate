@@ -48,6 +48,7 @@ function requestOf(call: PlainCall, origin: string): [method: string, path: stri
     ...quiet(content),
     components: button ? [buttonOf(button, origin)] : [],
   });
+  if (call.call === "server") return ["GET", `/guilds/${call.server}`];
   const messages = `/channels/${call.channel}/messages`;
   switch (call.call) {
     case "thread": {
@@ -184,7 +185,7 @@ export function createPosts(given: {
     },
     async call(call, file) {
       if (refused) return { ok: false, why: "refused" };
-      const kind = `${call.call} ${call.channel}`;
+      const kind = `${call.call} ${call.call === "server" ? call.server : call.channel}`;
       const hourly = call.call === "post" ? call.hourly : undefined;
       for (const [one, until] of rests) if (until <= now()) rests.delete(one);
       const rest = Math.max(rests.get("all") ?? 0, rests.get(kind) ?? 0) - now();
@@ -228,7 +229,8 @@ export function createPosts(given: {
       if (status === 204) return { ok: true, value: {} };
       if (status === 200 || status === 201) {
         // It is there, whether or not its id can be read.
-        return { ok: true, value: { id: (await read(response))?.id } };
+        const { id, name } = (await read(response)) ?? {};
+        return { ok: true, value: call.call === "server" ? { name } : { id } };
       }
       if (status === 400 && call.call === "thread" && (await read(response))?.code === HAS_THREAD)
         return { ok: true, value: { id: call.message } };
