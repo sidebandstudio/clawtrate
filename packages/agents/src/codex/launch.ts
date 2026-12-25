@@ -9,6 +9,7 @@ import {
   programOnPath,
   ProgramNotFoundError,
   THESE_FILES,
+  windowsPathFolders,
   type WindowsFiles,
 } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
@@ -567,8 +568,8 @@ export function refuseNul(launch: CodexLaunch): void {
 
 /**
  * Windows finds only `.exe` and `.com` without a shell; npm installs a program as `<name>.cmd`. For
- * the ACP agents' programs alone: Codex is found by `codexOnWindows`. This takes a PATH folder
- * relative to the current one too, and gives back `command` as it is when nothing is found.
+ * the ACP agents' programs alone: Codex is found by `codexOnWindows`. This looks in the same PATH
+ * folders (`windowsPathFolders`), and gives back `command` as it is when nothing is found.
  */
 export function resolveOnWindows(
   command: string,
@@ -579,10 +580,7 @@ export function resolveOnWindows(
     Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
   const extensions = (variable("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
   const named = win32.extname(command) === "" ? extensions : ["", ...extensions];
-  const folders =
-    command.includes("\\") || command.includes("/")
-      ? [""]
-      : (variable("PATH") ?? "").split(";").filter(Boolean);
+  const folders = command.includes("\\") || command.includes("/") ? [""] : windowsPathFolders(env);
   for (const folder of folders) {
     for (const extension of named) {
       const candidate = folder ? win32.join(folder, command + extension) : command + extension;

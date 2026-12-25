@@ -53,6 +53,31 @@ describe("starting Codex", () => {
     expect(line).not.toMatch(/[^^][&|<>]/);
   });
 
+  it("#2108: an ACP agent's program is looked for only in PATH folders that name their drive or share", () => {
+    const relative = {
+      ...env,
+      Path: `.;bin;\\Tools;C:Tools;"C:\\Program Files\\OpenCode";C:\\Tools`,
+    };
+    const files = [
+      "opencode.exe",
+      "bin\\opencode.exe",
+      "\\Tools\\opencode.exe",
+      "C:Tools\\opencode.exe",
+    ];
+    expect(
+      resolveOnWindows("opencode", relative, windows(...files, "C:\\Tools\\opencode.cmd")),
+    ).toBe("C:\\Tools\\opencode.CMD");
+    // A folder written in quotes is taken without them, as for Codex.
+    expect(
+      resolveOnWindows(
+        "opencode",
+        relative,
+        windows(...files, "C:\\Program Files\\OpenCode\\opencode.exe"),
+      ),
+    ).toBe("C:\\Program Files\\OpenCode\\opencode.EXE");
+    expect(resolveOnWindows("opencode", relative, windows(...files))).toBe("opencode");
+  });
+
   it("starts a codex.exe directly", async () => {
     const codex = await codexToStart(env, undefined, codexWindows("C:\\Tools\\codex.EXE"));
     const launch = codexLaunch(input, codex);
