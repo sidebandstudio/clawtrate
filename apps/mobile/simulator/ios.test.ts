@@ -7344,17 +7344,24 @@ describe("the iOS app", () => {
         LONG_TITLE,
       );
       const backup = await engineTask(url, credential, otto!, "Did the backup run?", "Log");
-      const { made } = await engineCommand(url, credential, "checkin.create", {
-        botId: otto,
-        name: LONG_ROUTINE,
-        text: "Check the certificates and the backups.",
-        schedule: { kind: "once", at: Date.now() + 30 * 24 * 3_600_000 },
-        target: "new-task",
-      });
-      const routine = made[0]!;
-      onTestFinished(async () => {
-        await engineCommand(url, credential, "checkin.remove", { checkInId: routine });
-      });
+      const at = Date.now() + 30 * 24 * 3_600_000;
+      const ottoRoutine = async (name: string) => {
+        const { made } = await engineCommand(url, credential, "checkin.create", {
+          botId: otto,
+          name,
+          text: "Check the certificates and the backups.",
+          schedule: { kind: "once", at },
+          target: "new-task",
+        });
+        const id = made[0]!;
+        onTestFinished(async () => {
+          await engineCommand(url, credential, "checkin.remove", { checkInId: id });
+        });
+        return id;
+      };
+      const routine = await ottoRoutine(LONG_ROUTINE);
+      // Its name sorts after the long one's, so it is below it in the list.
+      const tidy = await ottoRoutine("Tidy");
       /** Each element's height, and that it holds the whole string. */
       const heightOf = async (id: string, whole: string) => {
         const view = (await layout()).get(id)?.[0];
@@ -7401,25 +7408,35 @@ describe("the iOS app", () => {
         await steps("engine-long-control-title", [
           scrollTo({ id: `task-title-${backup}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
         ]);
-        expect(title).toBeGreaterThan(1.8 * (await heightOf(`task-title-${backup}`, "Log")));
+        const line = await heightOf(`task-title-${backup}`, "Log");
+        expect(title).toBeGreaterThan(1.8 * line);
         await shoot("engine-long-tasks-largest");
-        const routineRow = { id: `routine-${routine}` };
+        // The header, with the long name, reaches past the middle of the screen, where a scroll
+        // would start, so the swipes start under it.
+        const swipeTo = (id: string): Step => ({
+          repeat: {
+            times: 12,
+            while: { notVisible: { id: `routine-${id}` } },
+            commands: [{ swipe: { start: "50%,90%", end: "50%,62%", duration: 450 } }, still],
+          },
+        });
+        /** A routine row's height, and that its accessible name starts with the whole name. */
+        const rowHeightOf = async (id: string, name: string) => {
+          const view = (await layout()).get(`routine-${id}`)?.[0];
+          expect(view?.text.startsWith(`${name}, `)).toBe(true);
+          return view!.y2 - view!.y1;
+        };
         await steps("engine-long-routine-largest", [
           // Routines is in the navigation bar, above the tasks however far they scrolled.
           ...tapUntilShown({ text: "Routines" }, { id: "routines-screen" }, "Open Routines"),
-          // The header, with the long name, reaches past the middle of the screen, where a scroll
-          // would start, so the swipes start under it.
-          {
-            repeat: {
-              times: 12,
-              while: { notVisible: routineRow },
-              commands: [{ swipe: { start: "50%,90%", end: "50%,62%", duration: 450 } }, still],
-            },
-          },
+          swipeTo(routine),
         ]);
-        const routines = await layout();
-        expect(routines.get(`routine-${routine}`)?.[0]?.text.startsWith(LONG_ROUTINE)).toBe(true);
+        const routineHeight = await rowHeightOf(routine, LONG_ROUTINE);
         await shoot("engine-routines-long-largest");
+        await steps("engine-long-control-routine", [swipeTo(tidy)]);
+        // The rows differ only in their names: the long one's is taller by most of a line or
+        // more, so its name wraps. `line` is the one-line task title's height at this size.
+        expect(routineHeight - (await rowHeightOf(tidy, "Tidy"))).toBeGreaterThan(0.8 * line);
         await steps("engine-long-back-largest", [
           navBack(),
           waitFor({ id: `bot-tasks-${otto}` }),
