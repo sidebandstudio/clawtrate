@@ -23,7 +23,7 @@ import type {
   Run,
 } from "./room.ts";
 import type { CallAnswer } from "./slack.ts";
-import { LINES } from "./words.ts";
+import { FAILED, LINES } from "./words.ts";
 
 export const EVENTS_A_MINUTE = 30;
 /**
@@ -531,6 +531,7 @@ export const outcome = (answer: CallAnswer): ChatSendOutcome =>
 export const SAID = {
   waiting: LINES.waiting,
   refused: LINES.refused,
+  changed: FAILED.changed,
   full: LINES.busy,
   gone: LINES.gone,
   "not-linked": LINES.gone,

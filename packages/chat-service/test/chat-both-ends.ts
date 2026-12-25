@@ -728,14 +728,19 @@ export function talks(way: Way): void {
           else await ends.quiet();
           await ends.world.host.settled();
           expect(ends.given).toEqual([]);
-          const bot = what === "chooses another bot" ? "Cedar" : "Maple";
-          expect(person.sees()).toEqual(
-            what === "unlinks it"
-              ? gone
-              : [own(`${bot} can't answer right now. You can see why in Clawtrate.`)],
-          );
+          expect(person.sees()).toEqual(what === "unlinks it" ? gone : changed.own);
         },
       );
+
+      it("#5831: says in a channel how it ended once its person chose another bot in Clawtrate", async () => {
+        const { ends, linkId, only } = await asks("channel");
+        await ends.passes(1_000);
+        await ends.engine.call("bot", { linkId, was: "maple", botId: "cedar" });
+        await ends.online();
+        await ends.waits(0);
+        await only(...changed.channel);
+        expect(ends.given).toEqual([]);
+      });
 
       it.each(["its alarm", "its computer"])(
         "#5721: is in no store, and is said not to run after the service started again, by %s",
