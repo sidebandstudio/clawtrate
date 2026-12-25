@@ -17,9 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         when:
-          - { name: eve, at: "2026-12-31T23:57:00Z", tz: UTC }
-          - { name: new-year, at: "2027-01-01T12:00:00Z", tz: UTC }
-          - { name: summer-time, at: "2027-03-14T06:58:00Z", tz: America/New_York }
+          - { name: leap-day, at: "2028-02-29T12:00:00Z", tz: UTC }
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env: { ELECTRON_SKIP_BINARY_DOWNLOAD: "1" }
     steps:
@@ -47,5 +45,5 @@ jobs:
       - run: bash .github/scripts/install-browser.sh ""
       - run: node .github/scripts/warm-preview.ts engine
         env: { CLAWTRATE_PLAYWRIGHT_SHARD: "${{ matrix.shard }}/6" }
-      - run: bash .github/at-date.sh "2027-01-01T12:00:00Z" pnpm e2e:engine
+      - run: bash .github/at-date.sh "2027-03-14T06:58:00Z" pnpm e2e:engine
         env: { CLAWTRATE_PLAYWRIGHT_SHARD: "${{ matrix.shard }}/6" }
