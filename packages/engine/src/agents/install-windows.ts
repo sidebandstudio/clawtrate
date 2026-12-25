@@ -194,8 +194,13 @@ const PATH_CODE = [
   "function Add-Bin($to) {@{Text=$bin+$(if ($to.Text -ne '') {';'+$to.Text});Kind=$(if ($to.Kind) {$to.Kind} else {'ExpandString'})}}",
 ];
 
-/** Puts Codex's folder on the person's PATH, unless it is there by the script's own measure. */
+/**
+ * Puts Codex's folder on the person's PATH, unless it is there by the script's own measure. The
+ * write comes last. Where anything before it fails, or the write itself, nothing was added: what was
+ * kept goes, so that nobody takes the folder out for it.
+ */
 const PATH_ADD = [
+  "try {",
   ...PATH_CODE,
   "if ($bin -match '[%;]') {throw 'a folder no PATH can hold'}",
   "$kept=[IO.Path]::GetDirectoryName($file)+'\\" + WINDOWS_PATH_KEPT + "'",
@@ -212,6 +217,7 @@ const PATH_ADD = [
   "if (Test-Same (Read-Path) $was) {break}",
   "}",
   "if (!$there) {Write-Path $ours}",
+  `} catch {try {[IO.File]::Delete($kept)} catch {}; exit ${PATH_REFUSED}}`,
 ];
 
 /** `settlePathLaunch`'s code: what `PATH_ADD` kept against what is there now. */
@@ -342,9 +348,7 @@ export const holderCode = (agent: keyof typeof WINDOWS_INSTALLERS): string =>
     // installer starts would get it: it goes first. A script that is refused changes no PATH.
     "& {begin {",
     "if ($unset) {Remove-Item Env:PSExecutionPolicyPreference}",
-    ...(WINDOWS_INSTALLERS[agent].onPath
-      ? ["try {", ...PATH_ADD, `} catch {exit ${PATH_REFUSED}}`]
-      : []),
+    ...(WINDOWS_INSTALLERS[agent].onPath ? PATH_ADD : []),
     "}} | & $file",
     `if ($LASTEXITCODE -ne 0) {exit ${INSTALLER_FAILED}}`,
     "exit 0",

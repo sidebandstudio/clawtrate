@@ -3534,7 +3534,9 @@ describe("an install on Windows", () => {
       "& {begin {",
       "[IO.File]::WriteAllText($kept,$text,[Text.Encoding]::Unicode)",
       // Read again with nothing in between: what another program wrote isn't lost.
-      "if (Test-Same (Read-Path) $was) {break}\n}\nif (!$there) {Write-Path $ours}\n} catch {exit 81}\n}} | & $file",
+      "if (Test-Same (Read-Path) $was) {break}\n}\nif (!$there) {Write-Path $ours}\n} catch {",
+      // Nothing was added then, and nothing says so afterwards.
+      "try {[IO.File]::Delete($kept)} catch {}; exit 81}\n}} | & $file",
     ].map((step) => code.indexOf(step));
     expect(order).toEqual([...order].toSorted((a, b) => a - b));
     expect(order).not.toContain(-1);

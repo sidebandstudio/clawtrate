@@ -651,11 +651,14 @@ $trusted=@(foreach ($at in 'CurrentUser','LocalMachine') {
         /** What a person edits meanwhile: a text in place of another, or the value's kind. */
         edits?: [from: string, to: string];
         repairs?: true;
+        /** Windows refuses the engine's write, just as the person adds the folder themselves. */
+        denied?: true;
         /** The local application data's folder ends in a backslash. */
         slash?: true;
         /** Without the engine's two steps: the stand-in alone. */
         alone?: true;
         ends: [text: string, kind: string];
+        /** The codes of the two steps, the first only where it ended the install. */
         how: string;
       }
       const program = { program: true } as const;
@@ -668,9 +671,11 @@ $trusted=@(foreach ($at in 'CurrentUser','LocalMachine') {
           ...{ ends: [`${bin};${long(32_000)}`, X], how: "0" },
         },
         "too long once added to": {
-          ...{ was: [long(32_760), X], does: program, ends: [long(32_760), X], how: "refused" },
+          ...{ was: [long(32_760), X], does: program, ends: [long(32_760), X], how: "81" },
         },
-        "not text": { was: ["5", "DWord"], does: program, ends: ["5", "DWord"], how: "refused" },
+        "not text": { was: ["5", "DWord"], does: program, ends: ["5", "DWord"], how: "81" },
+        // Nothing was added, so the folder on it now is the person's, and stays.
+        "can't be written": { was: [own, X], denied: true, ends: [`${bin};${own}`, X], how: "81" },
         "none before": { was: ["", ""], does: program, ends: [bin, X], how: "0" },
         "none before, failed": { was: ["", ""], ends: ["", ""], how: "0" },
         "plain text": {
@@ -753,7 +758,7 @@ $trusted=@(foreach ($at in 'CurrentUser','LocalMachine') {
         // The control: the same stand-in, without the engine's steps, spoils it.
         "the installer alone": {
           ...{ was: [own, X], does: program, alone: true },
-          ...{ ends: [`${bin};${filled}`, "String"], how: "ran" },
+          ...{ ends: [`${bin};${filled}`, "String"], how: "alone" },
         },
       };
       const at = (name: string) => join(place.home, name);
@@ -761,11 +766,16 @@ $trusted=@(foreach ($at in 'CurrentUser','LocalMachine') {
       writeFileSync(at("cases.json"), JSON.stringify(Object.values(cases)));
       // The engine's own code: what the holder does before the script, and what follows it.
       const code = holderCode("codex");
-      const from = code.indexOf("$bin=$env:LOCALAPPDATA");
-      const add = code.slice(from, code.indexOf(`} catch {exit ${PATH_REFUSED}}`, from));
-      const settle = settlePathLaunch(place.installer, at("path.txt"))
-        .args.at(-1)!
-        .replaceAll(/\bexit (\d+)/gu, "return $1");
+      const ended = (text: string) => text.replaceAll(/\bexit (\d+)/gu, "return $1");
+      const from = code.indexOf("try {\n$bin=$env:LOCALAPPDATA");
+      const refuses = `exit ${PATH_REFUSED}}`;
+      const write = "function Write-Path($to) {";
+      expect(code).toContain(write);
+      const add = ended(code.slice(from, code.indexOf(refuses, from) + refuses.length)).replace(
+        write,
+        `${write}\nif ($case.denied) {$store.SetValue('Path',$bin+';'+(Get-Raw),(Get-RawKind)); throw 'denied'}`,
+      );
+      const settle = ended(settlePathLaunch(place.installer, at("path.txt")).args.at(-1)!);
       writeFileSync(
         at("table.ps1.txt"),
         `
@@ -790,21 +800,22 @@ $all=foreach ($case in $cases) {
   $store.DeleteValue('Path',$false)
   if ($case.was[1]) {$store.SetValue('Path',$case.was[0],$case.was[1])}
   if ([IO.File]::Exists($program)) {[IO.File]::Delete($program)}
-  $how='ran'
-  if (!$case.alone) {try {& {
+  [IO.File]::Delete($env:CLAWTRATE_PATH_KEPT)
+  $how=if ($case.alone) {'alone'} else {[string](& {
 ${add}
-  }} catch {$how='refused'}}
-  if ($how -eq 'ran') {
+  })}
+  if (!$how -or $case.alone) {
     if ($case.other) {$store.SetValue('Path',(Get-Raw)+$case.other,(Get-RawKind))}
     if ($case.edits) {$store.SetValue('Path',(Get-Raw).Replace($case.edits[0],$case.edits[1]),(Get-RawKind))}
     if ($case.repairs) {$store.SetValue('Path',(Get-Raw),'ExpandString')}
 ${CODEX_PATH}
     if ($case.does.replaces) {[Environment]::SetEnvironmentVariable('Path',$case.does.replaces,'User')}
     if ($case.does.program) {[IO.File]::WriteAllText($program,'')}
-    if (!$case.alone) {$how=[string](& {
-${settle}
-    })}
   }
+  # As the engine does it: the second step only where the first kept what was there.
+  if ([IO.File]::Exists($env:CLAWTRATE_PATH_KEPT)) {$how+=[string](& {
+${settle}
+  })}
   $how+'|'+(Get-RawKind)+'|'+(Get-Raw)
 }
 [IO.File]::WriteAllLines(${ps(at("ends.txt"))},[string[]]$all)
