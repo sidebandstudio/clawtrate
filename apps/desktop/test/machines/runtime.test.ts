@@ -29,7 +29,7 @@ import { withOtherComputer, sealedComputerStore } from "../../src/host/other-com
 import { startHostRuntime } from "../../src/host/runtime.ts";
 import { runsBeside, type RunsHere } from "../../src/host/same-computer.ts";
 import { answerMachineCommand } from "../../src/main/machine-commands.ts";
-import { STAYS_MS } from "../../src/host/update-over-ssh.ts";
+import { LOOK_AGAIN_MS, STAYS_MS } from "../../src/host/update-over-ssh.ts";
 import { pairedDevicesHost } from "../../src/host/paired-devices.ts";
 import { answerOtherComputerCommand } from "../../src/main/other-computer-commands.ts";
 import {
@@ -2973,6 +2973,87 @@ describe("#5412: the machine's engine updated over SSH", () => {
     await shows((each) => each?.phase === "failed" && each.ssh !== "down");
     expect(update()).toEqual({ ...DOWN, reason: "not-connected", ssh: "other" });
     await runs(0);
+  });
+
+  it("#5484: cut off with neither version up, says so once status does twice, and looks no more once SSH asked who the person is until they press; a press over an update that still runs is refused there", async () => {
+    const { box, fake, press, runs, runtime, said, session, shows, update } = await tooOld();
+    const waits = heldWaits(RESTART_WAIT_MS, LOOK_AGAIN_MS);
+    await press();
+    await runs(1);
+    const away = Promise.withResolvers<void>();
+    const restarted = box.restart(away.promise);
+    onTestFinished(async () => {
+      away.resolve();
+      await restarted;
+    });
+    await shows((each) => each?.phase === "restarting");
+    said.resolve("cut");
+    fake.say.stopped = true;
+    // Tailscale's check: nobody pressed, so its page isn't shown, and the look says nothing.
+    const link = "https://login.tailscale.com/a/made-up";
+    const answered = Promise.withResolvers<"approved">();
+    fake.say.check = { link, answered: answered.promise };
+    fake.calls.length = 0;
+    await vi.waitFor(() => {
+      waits.pass(RESTART_WAIT_MS);
+      expect(update()).toMatchObject({ phase: "failed", ssh: "ran" });
+    });
+    await vi.waitFor(() => expect(fake.calls).toEqual(["status"]));
+    for (let turns = 0; turns < 50; turns += 1) {
+      waits.pass(LOOK_AGAIN_MS);
+      await new Promise(setImmediate);
+    }
+    expect(fake.calls).toEqual(["status"]);
+    expect(runtime.checkLink()).toBeNull();
+    // Try now: the page is the person's to answer, and no look asks beside it.
+    await session.apply({ type: "retry" });
+    await vi.waitFor(() => expect(runtime.checkLink()).toBe(link));
+    for (let turns = 0; turns < 50; turns += 1) {
+      waits.pass(LOOK_AGAIN_MS);
+      await new Promise(setImmediate);
+    }
+    expect(fake.calls).toEqual(["status", "status"]);
+    delete fake.say.check;
+    answered.resolve("approved");
+    await vi.waitFor(() => {
+      waits.pass(LOOK_AGAIN_MS);
+      expect(update()).toEqual(DOWN);
+    });
+    // It does run still, and holds the engine's lock.
+    fake.say.update = Promise.resolve({ refused: "busy" });
+    await press();
+    await shows((each) => each?.phase === "failed" && each.reason === "busy");
+    expect(fake.calls.filter((call) => call.startsWith("update"))).toEqual(["update-waits"]);
+  });
+
+  it("#5484: Connect again is a press too: the looks go on after one was asked for a sign-in", async () => {
+    const { box, fake, homeId, press, runs, runtime, said, shows, update } = await tooOld();
+    const waits = heldWaits(RESTART_WAIT_MS, LOOK_AGAIN_MS);
+    await press();
+    await runs(1);
+    const away = Promise.withResolvers<void>();
+    const restarted = box.restart(away.promise);
+    onTestFinished(async () => {
+      away.resolve();
+      await restarted;
+    });
+    await shows((each) => each?.phase === "restarting");
+    said.resolve("cut");
+    fake.say.stopped = true;
+    const link = "https://login.tailscale.com/a/made-up";
+    fake.say.check = { link, answered: new Promise(() => {}) };
+    fake.calls.length = 0;
+    await vi.waitFor(() => {
+      waits.pass(RESTART_WAIT_MS);
+      expect(fake.calls).toEqual(["status"]);
+    });
+    delete fake.say.check;
+    expect(runtime.connectAgain(homeId)).toEqual({ state: "started" });
+    expect((await ended(runtime)).status).toBe("stopped");
+    await vi.waitFor(() => {
+      waits.pass(LOOK_AGAIN_MS);
+      expect(update()).toEqual(DOWN);
+    });
   });
 
   it("says why its update refused, and that it went back, as the update from the app does", async () => {
