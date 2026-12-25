@@ -13,7 +13,9 @@ export const GATEWAY_APPEARANCE = {
   disconnected: { label: "Disconnected", dot: "disconnected" },
   idle: { label: "Not connected", dot: "disconnected" },
   offline: { label: "Offline", dot: "error" },
-  connecting: { label: "Connecting", dot: "connecting" },
+  // Trying again by itself asks nothing of the person: grey, as amber is kept for what does
+  // (docs/design/standard.md, rule 13).
+  connecting: { label: "Connecting", dot: "off" },
 } as const;
 
 /** The first-level row uses the saved name or hostname. The full address has its own detail. */

@@ -22,6 +22,10 @@ export const updateOn = (computer: string) => `Update Clawtrate on ${computer}`;
 export const restartingOn = (computer: string) => `${atStart(computer)} is restarting Clawtrate…`;
 export const UPDATE_COMMAND = "clawtrate-engine update";
 
+/** The engine's update has restarted it: the drop is expected, with nothing to retry. */
+export const engineRestarting = (state: ClawtrateState) =>
+  state.connection.status !== "connected" && state.engineUpdate?.phase === "restarting";
+
 export type UpdatePress =
   | { type: "checkEngineUpdate" }
   | { type: "updateEngine"; now?: true }

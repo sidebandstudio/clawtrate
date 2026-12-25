@@ -934,6 +934,31 @@ describe("#652: on iPhone, only the connection says offline", () => {
     ]);
   });
 
+  it("#1435: while the engine restarts for its update, the Settings button's dot is grey and VoiceOver hears the strip's restart words", () => {
+    const [, load] = loads[0]!;
+    for (const status of ["reconnecting", "connecting", "error"] as const) {
+      const restarting: ClawtrateState = {
+        ...load,
+        connection: {
+          ...load.connection,
+          engine: true,
+          computer: "Garden Mac",
+          status,
+          retryAt: status === "reconnecting" ? 1 : null,
+        },
+        engineUpdate: { phase: "restarting" },
+      };
+      const button = draw(() => SettingsButton({ state: restarting, onPress: () => {} }));
+      expect(stripFor(restarting, "none", null)?.text, status).toBe(
+        "Garden Mac is restarting Clawtrate…",
+      );
+      expect(byId(button, "settings-button")?.props.accessibilityValue, status).toEqual({
+        text: "Garden Mac is restarting Clawtrate…",
+      });
+      expect(byId(button, "connection-dot-off"), status).toBeDefined();
+    }
+  });
+
   it("on the Settings button, on Home's rows and in a running task's line", () => {
     for (const [name, load] of loads) {
       expect(gatewayState(load.connection), name).toBe("connected");

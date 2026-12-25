@@ -16,7 +16,7 @@ import {
 import { detailText } from "../../../../packages/ui/src/strip-detail.ts";
 import { SIZE_TOKENS as S } from "../theme/tokens.ts";
 import { CONVERSATION_WORDS } from "./conversation-words.ts";
-import { restartingOn } from "./engine-update.ts";
+import { engineRestarting, restartingOn } from "./engine-update.ts";
 import { stripState } from "./gateway-state.ts";
 
 /**
@@ -109,7 +109,7 @@ export function taskSyncAfter(previous: TaskSync | null, state: ClawtrateState):
 }
 
 export type Strip = {
-  tone: "warn" | "danger" | "off";
+  tone: "danger" | "off";
   /** The state. It keeps its place beside the action and shortens only after the explanation. */
   text: string;
   /** The state in fewer words, for the one-pane layout. */
@@ -142,7 +142,7 @@ export function stripFor(
   const { connection, discovery } = state;
   const transcript = taskKey ? state.transcripts[taskKey] : undefined;
   // The engine's own update restarts it: the drop is expected, so nothing to retry.
-  if (connection.status !== "connected" && state.engineUpdate?.phase === "restarting")
+  if (engineRestarting(state))
     return {
       tone: "off",
       text: restartingOn(on ?? machineName(connection)),
@@ -153,7 +153,7 @@ export function stripFor(
   switch (stripState(connection)) {
     case "connecting":
       return {
-        tone: "warn",
+        tone: "off",
         text: connection.gatewayName ? `Reconnecting to ${connection.gatewayName}` : "Reconnecting",
         more: "showing saved messages",
         action: "retry",
