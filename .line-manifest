@@ -1,0 +1,5 @@
+TESTS=packages/engine/test/chat.test.ts packages/engine/test/usage-record.test.ts packages/engine/test/week-limit.test.ts
+SPECS=
+E2E=
+AGAIN=
+REAL=
