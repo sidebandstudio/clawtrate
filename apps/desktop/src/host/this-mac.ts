@@ -525,6 +525,8 @@ export type ThisMacOptions = {
    * from. No default, as `home`.
    */
   personHome: string;
+  /** The packaged app's launcher, which the engine's program is started through (`engineLauncher`). */
+  helper?: string | undefined;
   /** What the person's login shell has for a service that isn't there yet (`askLoginShell`). */
   loginShell: Parameters<typeof engineProgram>[0]["loginShell"];
   /** The app's own engine's folder. */
@@ -677,6 +679,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   const program = engineProgram({
     home,
     personHome: options.personHome,
+    helper: options.helper,
     loginShell: options.loginShell,
   });
   /** What this Mac had of the engine's program at the last look. */
