@@ -262,6 +262,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
             `https://discord.com/channels/${server}`,
           );
         }
+        // Nor by hearing one name twice.
+        const names = await linked
+          .locator("button, a")
+          .evaluateAll((all) => all.map((each) => each.getAttribute("aria-label")));
+        expect(new Set(names).size).toBe(names.length);
         await aligned(page);
         await picture(page, name("servers"));
         await page
@@ -1182,6 +1187,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           await expect(link.getByText(PERMISSION)).toHaveCount(repair ? 1 : 0);
           await expect(page.getByTestId("service-can-do")).toHaveCount(0);
           await expect(page.getByText(TRANSIT)).toBeVisible();
+          // Nothing is left there to open.
+          await expect(link.getByRole("link")).toHaveCount(0);
           await picture(page, name(scene));
           if (!repair) {
             await link.getByRole("button").click();
@@ -1217,6 +1224,41 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("unreachable"));
         await note.getByRole("button", { name: "Try again" }).click();
         await expect(note).toHaveCount(0);
+      });
+
+      test("#5454: Discord's page says too that the bots' computer can't be reached", async ({
+        page,
+      }) => {
+        await connections(page, "unreachable", theme);
+        await service(page, "discord", "Discord");
+        const note = page.getByTestId("service-unreachable");
+        await expect(note).toContainText("Discord can't reach your bots");
+        await note.getByRole("button", { name: "Try again" }).click();
+        await expect(page.getByTestId("service-workspace")).toHaveCount(0);
+      });
+
+      test("#5454: another Owner's channel in Discord changes nothing of what your page says you can do", async ({
+        page,
+      }) => {
+        await connections(page, "servers", theme);
+        await page.evaluate(() =>
+          (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+            ...state,
+            serviceLinks: {
+              ...state.serviceLinks!,
+              links: state
+                .serviceLinks!.links.filter((each) => each.id !== "link-discord-other")
+                .map(({ placeId, ...each }) =>
+                  each.id === "link-discord" ? { ...each, by: "Rae" } : { ...each, placeId },
+                ),
+            },
+          })),
+        );
+        await service(page, "discord", "Discord");
+        await expect(page.getByTestId("link-link-discord")).toContainText("Rae");
+        const can = page.getByTestId("service-can-do");
+        await expect(can).toContainText("Who sees the answers");
+        await expect(can).not.toContainText("Answer in a channel");
       });
 
       test("#4187: once Slack is signed in again, a channel that ended has only to be linked again", async ({
