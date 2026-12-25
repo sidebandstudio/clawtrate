@@ -18,6 +18,7 @@ import {
   keptAlwaysLine,
   keptRuleRemoved,
   keptRulesLead,
+  keptRulesRest,
   macRowTitle,
   neverAskWords,
 } from "./rule-words.ts";
@@ -220,6 +221,7 @@ export function AllowedSection({
                 <p id={`kept-${bot.id}`} className="b-hint b-allowed-kept">
                   {keptRulesLead(LISTED_AGENT, bot.name)}
                 </p>
+                {bot.permissions !== "full" && <p className="b-hint">{keptRulesRest(bot.name)}</p>}
                 <KeptList
                   rules={found.rules}
                   labelledBy={`kept-${bot.id}`}

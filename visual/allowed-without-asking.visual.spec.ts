@@ -257,6 +257,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         "Another ruleBash(npm run *)",
       ]);
       await expect(section.getByText("They aren't listed here.")).toHaveCount(0);
+      await expect(
+        section.getByText("These no longer count while Otto asks before changes.", { exact: true }),
+      ).toBeVisible();
       const lead = section.locator("p.b-lead");
       await expect(lead).toHaveText(
         "Answered with Always allow in Clawtrate. Remove one and that bot asks again.",

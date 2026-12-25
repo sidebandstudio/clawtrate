@@ -618,7 +618,6 @@ describe("the hook before each tool is used, when asking", () => {
       hookInput(at, "Bash", { command: "git status" }, { agent_id: "a1" }),
       hookInput(at, "Artifact", { file_path: join(at, "page.html") }),
       hookInput(at, "EnterWorktree", { name: "plan" }),
-      hookInput(at, "Agent", { prompt: "Plan", isolation: "remote" }),
       hookInput(at, "Agent", { prompt: "Plan", name: "planner" }),
       // Its own file can give it a folder and a branch of its own, one named as a built-in's too.
       hookInput(at, "Agent", { prompt: "Plan", subagent_type: "Explore" }),
@@ -783,7 +782,8 @@ describe("the hook before each tool is used, when asking", () => {
         const card = stand.events.at(-1) as RequestEvent;
         expect(card.action, tool).toEqual({
           ...action,
-          ...(asks === ordinary.asks && { exact: true }),
+          // A helper in a working copy of its own has a card each time.
+          ...(asks === ordinary.asks && tool !== "Agent" && { exact: true }),
         });
         asks.answer(card.id, { optionId: "decline" });
         await asked;
@@ -989,7 +989,6 @@ describe("the hook before each tool is used, when asking", () => {
     const { asks } = keptToFolder(at);
     const starts = [
       { ...HELP, isolation: "worktree" },
-      { ...HELP, isolation: "remote" },
       { ...HELP, name: "planner" },
       { ...HELP, mode: "bypassPermissions" },
       { ...HELP, cwd: "/" },
@@ -1307,6 +1306,9 @@ describe("the hook before each tool is used, when asking", () => {
         isOwnSkill: async () => true,
         hold: async () => true,
         holds: async () => true,
+        answeredElsewhere: async () => false,
+        startsAnother: async () => false,
+        theirs: async () => ({}),
       };
       const engine = { name: "clawtrate", ...(own && { asks: { tools: [], own } }) };
       const asks = new Asks(

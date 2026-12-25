@@ -108,6 +108,24 @@ export function cronWords(expr: string): string | null {
   return `${cronDays(cron.dow)} at ${clock(at, "UTC")}`;
 }
 
+/**
+ * The date and time of a cron expression that names one minute, hour, day and month: "on February 28
+ * at 2:30 PM". Null for any other.
+ */
+export function cronDateWords(expr: string): string | null {
+  const cron = parseCron(expr);
+  if (cron === null || !cron.dow.any) return null;
+  const { month, dom, hour, minute } = cron;
+  const parts = [month, dom, hour, minute].map(({ values }) => [...values]);
+  if (parts.some((values) => values.length !== 1)) return null;
+  const [inMonth, day, atHour, atMinute] = parts.map(([value]) => value!);
+  const at = Date.UTC(2000, inMonth! - 1, day, atHour, atMinute);
+  // No such day in that month.
+  if (new Date(at).getUTCDate() !== day) return null;
+  const date = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", day: "numeric" });
+  return `on ${date.format(at)} at ${clock(at, "UTC")}`;
+}
+
 const plural = (count: number, unit: string) => (count === 1 ? unit : `${count} ${unit}s`);
 
 /** "every 30 minutes", "every 2 hours", "every day". */

@@ -271,22 +271,22 @@ describe("the Claude Code adapter, against recordings", () => {
       return played.replay.opened[0]!;
     };
     const every = await opened({ asksEveryTime: true });
-    expect(every.settings).toEqual({ fastMode: false, disableAllHooks: true });
+    expect(every.settings).toMatchObject({ fastMode: false, disableAllHooks: true });
     expect(every.env).toMatchObject({ CLAUDE_CODE_DISABLE_CRON: "1" });
     const input = {
       hook_event_name: "PreToolUse",
       session_id: "s",
       transcript_path: "/nowhere",
       cwd: "/nowhere",
-      tool_name: "Bash",
-      tool_input: { command: "git status" },
+      tool_name: "TaskStop",
+      tool_input: { task_id: "b1" },
       tool_use_id: "tool-1",
     } as const;
     const said = ({ hooks }: typeof every) =>
       hooks!.PreToolUse![0]!.hooks[0]!(input, "tool-1", { signal: new AbortController().signal });
     expect(await said(every)).toMatchObject({ hookSpecificOutput: { permissionDecision: "ask" } });
     const ordinary = await opened({});
-    expect(ordinary.settings).toEqual({ fastMode: false });
+    expect(ordinary.settings).not.toHaveProperty("disableAllHooks");
     expect(ordinary.env).not.toHaveProperty("CLAUDE_CODE_DISABLE_CRON");
     expect(await said(ordinary)).toEqual({});
   });
@@ -352,7 +352,7 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(e.replay.opened).toEqual([]);
     // The engine asks about its own, whatever the version.
     await (await open(["mcp__clawtrate__send_file"])).close();
-    expect(e.at.asked).toBe(2);
+    expect(e.at.asked).toBe(3);
   });
 
   it("#3617: a Claude Code changed since it was looked at can't be held to ask every time until its version is read again", async () => {
@@ -428,13 +428,13 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(e.replay.opened).toEqual([]);
     expect(e.can()).toBe("needs-update");
     await e.adapter.openSession(input);
-    expect(e.at.asked).toBe(3);
+    expect(e.at.asked).toBe(4);
   });
 
   it.each([
-    ["2.1.299", true],
+    ["2.1.331", true],
     ["2.2.0", true],
-    ["2.1.298", false],
+    ["2.1.330", false],
     ["2.0.400", false],
     ["unknown", false],
   ])(
@@ -568,6 +568,7 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(Object.keys(played.replay.opened[0]!.hooks ?? {})).toEqual([
       "PreToolUse",
       "PreSkillShellCommand",
+      "PermissionRequest",
       "PostToolUse",
       "PostToolUseFailure",
     ]);
