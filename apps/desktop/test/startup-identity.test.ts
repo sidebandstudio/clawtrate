@@ -64,6 +64,8 @@ const recorded = vi.hoisted(() => ({
   trayUpdates: 0,
   failTray: false,
   dockVisible: true,
+  /** The page's storage was written to the disk. */
+  flush: vi.fn(),
   popup: vi.fn(),
   showMenuBar: vi.fn(),
   caption: vi.fn(),
@@ -318,7 +320,8 @@ vi.mock("electron", () => {
     ipcMain: {
       handle: (channel: string, handler: Listener) => recorded.handlers.set(channel, handler),
       on(channel: string, handler: Listener) {
-        if (channel === "clawtrate:computer-keys") recorded.handlers.set(channel, handler);
+        if (["clawtrate:computer-keys", "clawtrate:storage-written"].includes(channel))
+          recorded.handlers.set(channel, handler);
       },
     },
     nativeImage: {
@@ -372,6 +375,7 @@ vi.mock("electron", () => {
         webRequest: { onBeforeRequest() {} },
         setPermissionRequestHandler() {},
         setPermissionCheckHandler() {},
+        flushStorageData: recorded.flush,
       },
     },
     shell: {},
@@ -946,6 +950,40 @@ it("#312: Windows never carries a held Alt across a document commit", async () =
   win.webContents.emit("before-input-event", event, { type: "keyUp", key: "Alt" });
   expect(event.preventDefault).not.toHaveBeenCalled();
   expect(recorded.popup).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["darwin", "before-quit"],
+  ["darwin", "before-quit-for-update"],
+  ["darwin", "shutdown"],
+  ["win32", "before-quit"],
+] as const)(
+  "#5865: what was typed is on the disk before the app ends, on %s at %s",
+  async (os, event) => {
+    await startWith(os, []);
+    recorded.flush.mockClear();
+    if (event === "before-quit") quit();
+    else emit(event);
+    expect(recorded.flush).toHaveBeenCalled();
+  },
+);
+
+it("#5865: the app page's word that it wrote something puts it on the disk soon, and no other page's does", async () => {
+  const { webContents } = await startWith("darwin", []);
+  const wrote = recorded.handlers.get("clawtrate:storage-written")!;
+  const own = { sender: webContents, senderFrame: webContents.mainFrame };
+  recorded.flush.mockClear();
+  vi.useFakeTimers();
+  try {
+    wrote({ ...own, senderFrame: { ...own.senderFrame } });
+    vi.advanceTimersByTime(10_000);
+    expect(recorded.flush).not.toHaveBeenCalled();
+    wrote(own);
+    vi.advanceTimersByTime(1_000);
+    expect(recorded.flush).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("#312: only the active app page can keep F10 for the controlled computer until reload", async () => {

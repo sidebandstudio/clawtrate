@@ -291,8 +291,12 @@ export function followDraft(
   const [box, there] = [draftAt(was, from), draftAt(now, to)];
   // With what another window keeps there, unless storage didn't take this one's own.
   if (!unkeptDrafts().has(now)) there.text = joined(there.text, keptDraft(now));
-  // Another window may have taken what is held here to the conversation already.
-  if (draftArrived(was) || !(holds(box) || quotesKeptAt(gatewayId, from))) {
+  // Another window may have taken what is held here to the conversation already, and then left
+  // nothing kept at the stand-in.
+  if (
+    (draftArrived(was) && keptDraft(was) === "") ||
+    !(holds(box) || quotesKeptAt(gatewayId, from))
+  ) {
     letGoTyped(was);
     arrivedAt.set(was, now);
     moveQuotes(gatewayId, from, to);
