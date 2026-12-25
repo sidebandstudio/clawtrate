@@ -8,6 +8,7 @@ import type {
   ClawtrateState,
   ConnectionState,
   CreatedBot,
+  EngineAgentKind,
   HostInfo,
   ReadStamp,
 } from "@clawtrate/core";
@@ -1115,6 +1116,8 @@ export function NewBot({
       onKeyDown={(event) => {
         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
           event.preventDefault();
+          // A held key makes no bot (#5578).
+          if (event.repeat) return;
           if (optional) void create();
           else toAccount();
         }
@@ -1126,6 +1129,12 @@ export function NewBot({
       <BackIcon />
     </button>
   );
+  // An agent whose own step is still open is set up there, and the page comes back here.
+  const onSetUp = canSetUp
+    ? (agent: EngineAgentKind) => {
+        if (requestAgentsPage(agent, "new-bot")) onClose();
+      }
+    : undefined;
   // Where no agent is ready, the way to the welcome's list of agents to set up: the one thing the
   // dialog asks for then, filled, while Create stays off.
   const setUpAgents = canSetUp && (
@@ -1256,7 +1265,7 @@ export function NewBot({
               disabled={preparing || (held && !stuck)}
               gatewayLine=""
               now={now}
-              engine={{ computer }}
+              engine={{ computer, onSetUp }}
             />
             {accounts.accounts.length > 0 && (
               <FirstRequestField
@@ -1551,7 +1560,7 @@ export function NewBot({
           disabled={!admin || (holding && !stuck)}
           gatewayLine=""
           now={now}
-          engine={{ computer }}
+          engine={{ computer, onSetUp }}
         />
         {provider && !listed && (
           // The one model an account has, in words: nothing to open.

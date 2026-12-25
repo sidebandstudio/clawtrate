@@ -25,6 +25,7 @@ import { shownLineOf } from "./presentation/memory.ts";
 import {
   activeRun,
   callFromBlock,
+  callSteps,
   MAX_PICTURE_BYTES,
   cleanFileName,
   guessKind,
@@ -40,6 +41,7 @@ import {
   textBlockCut,
   type Thought,
   type ActionCall,
+  type CallSteps,
   type ChatServiceName,
   type FeedEntry,
   type InterSessionMessage,
@@ -51,7 +53,6 @@ import {
   type ReplyReference,
   type Run,
   type SentAttachment,
-  type Step,
   type Task,
   type Transcript,
   type TranscriptItem,
@@ -240,22 +241,13 @@ type Ref = {
   cut?: "local" | "gateway";
 };
 
-/** Every tool step of the task's runs, by tool call id: history's block reads better with it. */
-function stepIndex(runs: Run[]): Map<string, { step: Step; run: Run }> {
-  const index = new Map<string, { step: Step; run: Run }>();
-  for (const run of runs)
-    for (const step of run.steps)
-      if (step.kind === "tool" && step.toolCallId) index.set(step.toolCallId, { step, run });
-  return index;
-}
-
 /**
  * One assistant item's record, in order, for the engine's grouping. The text block the live reply
  * draws (`reply`) is left out.
  */
 function entriesOf(
   item: TranscriptItem,
-  index: Map<string, { step: Step; run: Run }>,
+  index: CallSteps,
   reply: number,
   showThinking: boolean,
   run: Run | undefined,
@@ -296,7 +288,7 @@ function entriesOf(
             : { id: `${item.id}:r${i}`, text: block.text, startedAt: null, endedAt: null },
       });
     } else {
-      const found = index.get(block.callId);
+      const found = index.get(block.callId, item.runId);
       // A message to another bot is its card in the column: it never folds (7.4, section 10).
       if (isMessagedStep(found?.step))
         entries.push({ type: "card", id: block.callId, ref: { text: "" } });
@@ -555,7 +547,7 @@ function placeFiles(
 /** One item's rows: a message, a bot's turn with its actions and files, or the gateway's event. */
 function rowsOf(
   item: TranscriptItem,
-  index: Map<string, { step: Step; run: Run }>,
+  index: CallSteps,
   ctx: ReadingContext,
   link: Link,
   given: number,
@@ -771,7 +763,7 @@ export function chatRows(
   if (transcript.startsInRun || transcript.earlierLimit)
     rows.push({ kind: "note", id: "earlier", text: CONVERSATION_WORDS.earlier });
   const ctx = readingContextOf(transcript);
-  const index = stepIndex(transcript.runs);
+  const index = callSteps(transcript);
   // Messages from other sessions by their item, each with the run it started here (`anchorItemId`).
   const started = new Map(
     transcript.runs.flatMap((run) => (run.anchorItemId ? [[run.anchorItemId, run]] : [])),
@@ -823,7 +815,7 @@ export function chatRows(
     const given = reply?.itemId === item.id ? reply.block : -1;
     const steps = item.blocks.flatMap((block) => {
       if (block.kind !== "tool-call") return [];
-      const found = index.get(block.callId);
+      const found = index.get(block.callId, item.runId);
       return [
         found?.step,
         found?.run.id,
@@ -840,7 +832,9 @@ export function chatRows(
     const thoughtRun =
       showThinking && !item.runless
         ? (item.blocks
-            .flatMap((block) => (block.kind === "tool-call" ? [index.get(block.callId)?.run] : []))
+            .flatMap((block) =>
+              block.kind === "tool-call" ? [index.get(block.callId, item.runId)?.run] : [],
+            )
             .find(Boolean) ?? (previousUser ? started.get(previousUser) : undefined))
         : undefined;
     const read = [

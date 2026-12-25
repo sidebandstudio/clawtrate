@@ -158,6 +158,25 @@ it("#3617: each person's app is told what of the engine is not theirs to change,
   }
 });
 
+it("#5467: with a team, OpenCode's free models are an Owner's to choose: the engine refuses everyone else, whose app is told so", async () => {
+  const { peers, team, told } = await people();
+  team();
+  const words = await told();
+  const choose = (who: string) =>
+    request(peers[who]!, "command", "settings.set", { freeModels: true });
+  const owners = ["owner", "marked", "second"];
+  for (const who of Object.keys(peers).filter((each) => !owners.includes(each))) {
+    const { ok, reason } = await choose(who);
+    expect(ok, who).toBe(false);
+    expect(String(reason), who).toMatch(NOT_THEIRS);
+    expect(
+      words[who]!.some((word) => word === "cantRunComputer" || word === "onlyReads"),
+      who,
+    ).toBe(true);
+  }
+  for (const who of owners) expect(await choose(who), who).toMatchObject({ ok: true });
+});
+
 it("#3617: a listed device says it can't be changed where renaming and removing it are refused, and only there", async () => {
   const { peers, device, team, kept } = await people();
   team();

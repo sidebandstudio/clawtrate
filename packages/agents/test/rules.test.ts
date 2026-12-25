@@ -215,6 +215,30 @@ describe("#3548: a call checked against a bot's rules", () => {
       rule: "no shell",
     });
   });
+
+  it.each(["ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool"])(
+    "#5080: a rule about a tool server covers its resources: %s",
+    (tool) => {
+      const { folder } = botFolder();
+      const refused = (deny: string[], server?: unknown) =>
+        ruleRefusal({ deny }, folder, tool, { server, uri: "notes://1" });
+      const mail = { what: "using mail", rule: "no mcp__mail" };
+      expect(refused(["mcp__mail"], "mail")).toEqual(mail);
+      expect(refused(["web", "mcp__mail"], "Mail")).toEqual(mail);
+      for (const other of ["docs", "mailbox", "my mail"])
+        expect(refused(["mcp__mail"], other), other).toBeUndefined();
+      // However the server is spelled, and as Claude Code shortens a connector's name.
+      expect(refused(["mcp__my_docs"], "my docs")?.rule).toBe("no mcp__my_docs");
+      expect(refused(["mcp__claude_ai_My_Docs"], "claude.ai My (Docs)")).toBeDefined();
+      // None named is every server's, for the listing alone or a call that leaves it out.
+      for (const none of [undefined, "", " ", null, 1])
+        expect(refused(["mcp__docs", "mcp__mail"], none)?.rule).toBe("no mcp__docs");
+      // No rule about a whole server says nothing of resources.
+      for (const deny of [[], ["shell", "web", "Read"], ["mcp__mail__send"]])
+        for (const server of ["mail", undefined])
+          expect(refused(deny, server), deny.join()).toBeUndefined();
+    },
+  );
 });
 
 describe("#3548: Claude Code's hook holds a bot's rules", () => {
@@ -240,6 +264,36 @@ describe("#3548: Claude Code's hook holds a bot's rules", () => {
       permissionDecision: "deny",
       permissionDecisionReason: reason,
     },
+  });
+
+  it("#5080: refuses a ruled server's resources, and asks for a name where none is given", async () => {
+    const { folder } = botFolder();
+    const rules: BotRules = { deny: ["mcp__mail"] };
+    const asks = new Asks(() => {}, false, undefined, folder, undefined, rules);
+    const says = (tool: string, input: Record<string, unknown>) =>
+      asks.beforeTool("turn-1", hook(folder, tool, input));
+    const read = { server: "mail", uri: "notes://1" };
+    expect(await says("ReadMcpResourceTool", read)).toEqual(
+      denied("Not allowed for this bot: using mail."),
+    );
+    expect(asks.blocked("toolu_1")).toEqual({ what: "using mail", rule: "no mcp__mail" });
+    expect(await says("ListMcpResourcesTool", {})).toEqual(
+      denied("Not allowed for this bot: using mail. Name one server."),
+    );
+    const helper = { agent_id: "a1", agent_type: "general-purpose" };
+    expect(
+      await asks.beforeTool("turn-1", hook(folder, "ReadMcpResourceTool", read, helper)),
+    ).toEqual(denied("Not allowed for this bot: using mail."));
+    expect(await says("ListMcpResourcesTool", { server: "docs" })).toEqual({});
+    expect(await says("ReadMcpResourceTool", { ...read, server: "docs" })).toEqual({});
+  });
+
+  it("#5080: leaves the resources of every server to a bot without rules", async () => {
+    const { folder } = botFolder();
+    const asks = new Asks(() => {}, false, undefined, folder);
+    for (const input of [{}, { server: "mail", uri: "notes://1" }])
+      for (const tool of ["ListMcpResourcesTool", "ReadMcpResourceTool"])
+        expect(await asks.beforeTool("turn-1", hook(folder, tool, input))).toEqual({});
   });
 
   it("#3548: denies what the rules deny without asking, in the mode that never asks", async () => {
@@ -375,6 +429,37 @@ describe("#3548: Claude Code's hook holds a bot's rules", () => {
     expect(ruled.hooks?.PreSkillShellCommand?.[0]?.hooks).toEqual([callbacks.beforeTool]);
     expect(queryOptions(input, "/bin/claude", callbacks).hooks).toBeUndefined();
   });
+
+  it.each([
+    { deny: ["shell"], commands: false },
+    { deny: ["web", "Bash"], commands: false },
+    { deny: ["PowerShell"], commands: false },
+    { deny: ["Monitor"], commands: true },
+    { deny: ["web"], commands: true },
+    { deny: ["Read"], commands: true },
+    { deny: [], writeOnly: ["habits.md"], commands: true },
+    { commands: true },
+  ])(
+    "#5080: a bot's rules hold for files a message names and commands in a skill: $deny",
+    ({ commands, ...rules }) => {
+      const { env, settings } = queryOptions(
+        {
+          ...{ cwd: "/tmp/bot", instructions: "", env: {} },
+          ...(rules.deny && { rules: { ...rules, deny: rules.deny } }),
+        },
+        "/bin/claude",
+        { canUseTool: async () => ({ behavior: "allow" as const }), stderr: () => {} },
+      );
+      expect(settings).toEqual({
+        fastMode: false,
+        ...(!commands && { disableSkillShellExecution: true }),
+      });
+      expect(env).toEqual({
+        CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
+        ...(rules.deny && { CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" }),
+      });
+    },
+  );
 
   it("#3548: marks a call the rules blocked with what it would have done and the rule", () => {
     const blocked = { what: "using mail's send", rule: "no mcp__mail__send" };

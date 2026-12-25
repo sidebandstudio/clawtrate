@@ -7,7 +7,8 @@
 // On the engine, a run a named subscription's usage limit stopped is the Mac's used-up card
 // (`UsedUp`): which one is used up and until when, and Move to another of its agent's; once
 // moved, that the bot runs on it, with Try again. No fault, so a plain card, as the memory
-// receipt's, with no triangle.
+// receipt's, with no triangle. Before the move it can also have the message go again at the reset
+// (`sendAtReset`), the engine's own wait; a card whose message waits says so, with Cancel.
 // Try again sends what the desktop's does (`turnErrorOf`): the same message as a new run, on the
 // gateway the chat was opened on, with write held, once per press; a refusal is said under it,
 // scrubbed. Raw is read from core when it opens and shown scrubbed.
@@ -210,9 +211,9 @@ export function TurnError({
   const { c } = useTheme();
   const { client, send, redact, engine } = useRuntime();
   const { limit } = row;
-  // Only a card a named subscription's usage limit stopped follows the subscriptions and the bot's.
+  // Only a card a usage limit stopped follows the subscriptions, the bot's and its run's wait.
   const state = useSyncExternalStore(
-    limit?.subscription === undefined ? unchanging : client.store.subscribe,
+    limit === null ? unchanging : client.store.subscribe,
     client.store.get,
   );
   const accounts = state.accounts.accounts;
@@ -237,6 +238,7 @@ export function TurnError({
   const reading = useRef(false);
   const [retrying, setRetrying] = useState(false);
   const [moving, setMoving] = useState(false);
+  const [settingReset, setSettingReset] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const runNow = useRoutineRunNow(row.routine);
@@ -268,6 +270,24 @@ export function TurnError({
   // Its writes only on a connection that is connected and may manage, as the engine's other writes.
   const live = state.connection.status === "connected" && state.connection.canManage;
   const other = used && live && !movedTo ? carryOnWith(used.account, accounts, now) : undefined;
+  // As the Mac's: the person's own message, the chat's last, can go again at the reset the run
+  // gave, where the engine holds that wait and the person may send. One that waits stands until
+  // the engine says what became of it.
+  const transcript = state.transcripts[env.taskKey];
+  const run = transcript?.runs.find((each) => each.id === row.runId);
+  const asked = transcript?.items.find((item) => item.id === run?.anchorItemId);
+  const waits = run?.atReset?.state === "waiting" ? run.atReset.at : null;
+  const resets = waits ?? limit?.resetsAt ?? null;
+  const mayWait =
+    state.connection.sendsAtReset === true &&
+    canOperate(state.connection) &&
+    row.tryAgain !== null &&
+    asked?.via === undefined &&
+    asked?.sender === undefined &&
+    transcript?.runs.at(-1)?.id === row.runId;
+  const atReset = resets !== null && (waits !== null || (mayWait && resets > now)) ? resets : null;
+  // Offered on the used-up card before a move, as the Mac's: the time it would go.
+  const offersAt = used && !movedTo && waits === null ? atReset : null;
   const title = !used
     ? row.title
     : redact(
@@ -420,6 +440,46 @@ export function TurnError({
     }
   };
 
+  /**
+   * Has the message go again at the reset, or no longer: one write, the Mac's. VoiceOver hears
+   * what takes the pressed button's place, as the Mac's focus goes there.
+   */
+  const setAtReset = (cancel: boolean) => {
+    if (pressing.current || atReset === null) return;
+    const state = client.store.get();
+    const held = sendWait(env.opened, state);
+    if (held) return setRefused(waitWords(held, state.connection));
+    pressing.current = true;
+    setRefused(null);
+    setSettingReset(true);
+    void (
+      send({
+        type: "sendAtReset",
+        key: env.taskKey,
+        runId: row.runId,
+        ...(cancel && { cancel: true as const }),
+      }) as Promise<unknown>
+    )
+      .then(() =>
+        AccessibilityInfo.announceForAccessibilityWithOptions(
+          cancel
+            ? RUNS_ON_WORDS.tryAt(untilWords(atReset, Date.now()))
+            : RUNS_ON_WORDS.tryingAt(untilWords(atReset, Math.min(atReset, Date.now()))),
+          { queue: true },
+        ),
+      )
+      .catch((error: unknown) => {
+        if (!mounted.current) return;
+        const words = refusalWords(error, redact);
+        setRefused(words);
+        AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
+      })
+      .finally(() => {
+        pressing.current = false;
+        if (mounted.current) setSettingReset(false);
+      });
+  };
+
   const copyRequest = async () => {
     if (!row.requestId) return;
     // The clipboard refused: the id above the button is there to select by hand.
@@ -492,6 +552,27 @@ export function TurnError({
           {RUNS_ON_WORDS.reportedReset(untilWords(resetsAt, now))}
         </Txt>
       )}
+      {waits !== null && !movedTo && (
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: S["space-2"],
+          }}
+        >
+          <Txt testID="turn-error-waits" size={S["text-sm"]} color="text-muted">
+            {RUNS_ON_WORDS.tryingAt(untilWords(waits, Math.min(waits, now)))}
+          </Txt>
+          <Button
+            testID="turn-error-cancel-at-reset"
+            label="Cancel"
+            busy={settingReset}
+            disabled={settingReset}
+            onPress={() => setAtReset(true)}
+          />
+        </View>
+      )}
       {row.notes.split("\n").flatMap((note) =>
         note
           ? [
@@ -520,8 +601,18 @@ export function TurnError({
             ]
           : [],
       )}
-      {(retries || other || helps || raw || runsNow || chat) && (
+      {(retries || offersAt !== null || other || helps || raw || runsNow || chat) && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
+          {offersAt !== null && (
+            <Button
+              testID="turn-error-try-at-reset"
+              label={RUNS_ON_WORDS.tryAt(untilWords(offersAt, now))}
+              variant="primary"
+              busy={settingReset}
+              disabled={settingReset}
+              onPress={() => setAtReset(false)}
+            />
+          )}
           {retries && (
             <Button
               testID="turn-error-retry"
@@ -536,7 +627,7 @@ export function TurnError({
             <Button
               testID="turn-error-move"
               label={redact(RUNS_ON_WORDS.moveTo(subscriptionName(other, accounts, "inside")))}
-              variant="primary"
+              variant={atReset === null ? "primary" : "default"}
               busy={moving}
               disabled={moving}
               onPress={() => void move()}

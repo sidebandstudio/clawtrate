@@ -39,6 +39,7 @@ import { startPrintedSignIn } from "./device-sign-in.ts";
 import { lacksKeyStore } from "./key-store.ts";
 import { acpLaunch, findAcpProgram, type AcpAgent } from "./launch.ts";
 import { newLocalAccess, putFile, type LocalAccess } from "./local-access.ts";
+import { askLocal } from "./local-status.ts";
 import { ACP_ERRORS, isFrom } from "./protocol.ts";
 import { AcpRpcError } from "./rpc.ts";
 import { AcpSession, exitOf, RETIRED_EXIT_MS, shownId, type StartedProgram } from "./session.ts";
@@ -253,12 +254,14 @@ export class AcpAdapter implements AgentAdapter {
       const version = known ?? (await this.#versionOf(launch, agent, signal));
       const takes = version === undefined ? "all" : takesOf(version, input, agent);
       const { password: secret, ...local } = await newLocalAccess();
+      const access: LocalAccess = takes === "all" ? { ...local, password: secret } : local;
+      const { freeLimit: limit } = agent;
+      const asks = takes !== "none" && typeof heldTo === "string" && limit?.of(heldTo) === true;
       const run = (): StartedProgram => {
         const own = takes === "all" ? agent.ownFile?.(input, host) : undefined;
         const file = own && putFile(own);
         let process: CodexProcess;
         try {
-          const access = takes === "all" ? { ...local, password: secret } : local;
           process = start(takes === "none" ? launch() : launch({ access, file: file?.path }));
         } catch (error) {
           file?.drop();
@@ -275,6 +278,10 @@ export class AcpAdapter implements AgentAdapter {
           process,
           ...(takes === "all" ? { secret } : {}),
           ...(version === undefined ? {} : { reports }),
+          ...(asks && {
+            freeLimit: async (id: string) =>
+              limit!.read(await askLocal(access, limit!.path(input.cwd)), id, Date.now()),
+          }),
         };
       };
       return takes === "all" ? { secret, run } : { run };
@@ -484,31 +491,36 @@ export class AcpAdapter implements AgentAdapter {
           return listed === undefined ? undefined : listing!.read(listed);
         };
         // No sign-in listed, and models it can run all the same: usable, not signed out.
+        let free: { onlyFree?: true } = {};
         if (signedIn === false && listing !== undefined) {
           models = await listModels();
-          if (models !== undefined && models.length > 0) signedIn = undefined;
+          if (models !== undefined && models.length > 0) {
+            signedIn = undefined;
+            if (models.every(({ id }) => listing.free?.of(id) === true)) free = { onlyFree: true };
+          }
         }
         const known = signedIn === undefined ? {} : { signedIn };
         if (listing === undefined || input.readModels?.(known) === false)
-          return { found: true, ...known };
+          return { found: true, ...known, ...free };
         models ??= await listModels();
         if (models === undefined) return COULD_NOT_LOOK;
-        const { free } = listing;
+        const prices = listing.free;
         // The list stands without the prices: they never use up the look's own time.
         const limits = { deadlineMs: PRICES_DEADLINE_MS, signal: input.signal };
-        const priced = models.some((model) => free?.of(model.id))
-          ? await withDeadline(agent.name, limits, (signal) => pricesOf(free!.args, signal)).catch(
-              () => undefined,
-            )
+        const priced = models.some((model) => prices?.of(model.id))
+          ? await withDeadline(agent.name, limits, (signal) =>
+              pricesOf(prices!.args, signal),
+            ).catch(() => undefined)
           : undefined;
-        const isFree = priced === undefined ? undefined : free!.read(priced);
+        const isFree = priced === undefined ? undefined : prices!.read(priced);
         // A new install's first list is the one it came with, and the next run's the current one.
         if (isFree !== undefined && isFree.size > 0)
-          models = models.filter((model) => !free!.of(model.id) || isFree.has(model.id));
+          models = models.filter((model) => !prices!.of(model.id) || isFree.has(model.id));
         const own = await this.#ownModel(program, input, host, runOf).catch(() => undefined);
         return {
           found: true,
           ...known,
+          ...free,
           models: models.map((model) => {
             const said = isFree?.get(model.id);
             return {

@@ -15,6 +15,7 @@ import type {
   ClawtrateState,
   PhoneTailscaleCode,
   PhoneWifiCode,
+  TailscaleLook,
   TailscaleOff,
   TailscaleProblem,
   TunnelLookReason,
@@ -178,6 +179,7 @@ const ON_REFUSED: TailscaleProblem[] = [
   "busy",
 ];
 const ON_FROM_START = [
+  "look-slow-on",
   "on",
   "not-ours",
   "off-fails",
@@ -189,7 +191,10 @@ const ON_FROM_START = [
 /** The engine's tunnel at the start, as its owner's state has it. */
 function tunnelAtStart(tailscale: string): TunnelState {
   const flags = { looking: tailscale === "looking", working: false };
-  const reason = LOOK_REASONS.find((each) => each === tailscale);
+  // `look-found` starts on the reason of an old look.
+  const reason = LOOK_REASONS.find(
+    (each) => each === tailscale || (tailscale === "look-found" && each === "not-running"),
+  );
   if (reason !== undefined) return { ...flags, available: false, reason, on: false };
   if (ON_FROM_START.includes(tailscale))
     return { ...flags, available: true, on: true, ours: tailscale !== "not-ours" };
@@ -288,6 +293,41 @@ export function tailscaleAnswer(
       return answered(answer, () => {
         const { ours: _gone, ...off } = on;
         if (answer.kind === "off") setTunnel({ ...off, on: false });
+      });
+    }
+    // A screen's look as it opens: at once, as the engine last looked. `look-late`, off, and the look
+    // finds the address Tailscale added after the add's wait; `look-fails`, the look can't read
+    // Tailscale; `look-slow`, off, and `look-slow-on`, on, it never ends; `look-found`, the engine
+    // last saw Tailscale not running, and a look of a second finds the address.
+    case "phoneTailscaleLook": {
+      const looking = () => setTunnel({ ...state().connection.tunnel!, looking: true });
+      if (tailscale === "look-slow" || tailscale === "look-slow-on") {
+        later(0, looking);
+        return { value: new Promise<never>(() => {}) };
+      }
+      if (tailscale === "look-found") {
+        later(0, looking);
+        return {
+          value: new Promise((resolve) =>
+            later(1_000, () => {
+              setTunnel(on);
+              resolve({ kind: "looked" } satisfies TailscaleLook);
+            }),
+          ),
+        };
+      }
+      if (tailscale === "look-fails")
+        return answered({ kind: "failed", reason: "failed" } satisfies TailscaleLook, () =>
+          setTunnel({
+            looking: false,
+            working: false,
+            available: false,
+            reason: "failed",
+            on: false,
+          }),
+        );
+      return answered({ kind: "looked" } satisfies TailscaleLook, () => {
+        if (tailscale === "look-late") setTunnel(on);
       });
     }
     case "engineKeyRenew":

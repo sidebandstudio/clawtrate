@@ -6,6 +6,7 @@ import { OWN_SETTING_READERS } from "./bots/own-settings.ts";
 import { BOT_TEAM_READERS } from "./bots/teams.ts";
 import { BRIEF_READERS } from "./briefs/state.ts";
 import { CHECKIN_READERS } from "./checkins/reads.ts";
+import { UNREAD_ROUTINE_READERS } from "./checkins/unread.ts";
 import { readAccess } from "./connections/log.ts";
 import { IMPORT_STARTED_READERS } from "./import/started.ts";
 import { TASK_READERS } from "./tasks/state.ts";
@@ -26,6 +27,7 @@ export const READERS: Record<string, Reader> = {
   ...EXCHANGE_READERS,
   ...BOT_TEAM_CHAT_READERS,
   ...CHECKIN_READERS,
+  ...UNREAD_ROUTINE_READERS,
   "connection.log": readAccess,
   ...BRIEF_READERS,
   ...TASK_CHANGE_READERS,

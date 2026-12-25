@@ -10,6 +10,7 @@ import {
   FolderSettingsError,
   ScriptedAgent,
   type AgentAdapter,
+  type FolderPart,
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
@@ -208,6 +209,63 @@ describe("a bot that asks before changes", () => {
     }
   });
 
+  const lines = (shown: Frame, kind: string) =>
+    (shown.messages as Frame[])
+      .filter(({ line }) => (line as Frame | null)?.kind === kind)
+      .map(({ text }) => text);
+
+  it("#5080: says once in each chat that it asks about every command, and why", async () => {
+    const each: ScriptStep = { type: "notice", notice: { kind: "folder_asks_each" } };
+    const { peer, botId } = await engineWith("claude", true, [
+      [each, say, each],
+      [each, say],
+    ]);
+    for (const messages of [2, 1])
+      expect(lines(await run(peer, botId, messages), "folder-asks-each")).toEqual([
+        "Ada asks about every command, because its folder has Claude Code settings of its own.",
+      ]);
+  });
+
+  it("#5080: says that it works without settings in its folder, and again only once something else is missing", async () => {
+    const off = (
+      helpers: boolean,
+      mark: string,
+      missing?: readonly FolderPart[],
+      skills?: "some" | "all",
+    ): ScriptStep => ({
+      type: "notice",
+      notice: {
+        ...{ kind: "folder_settings_off", helpers, mark },
+        ...(missing && { missing }),
+        ...(skills && { skills }),
+      },
+    });
+    const { peer, botId } = await engineWith("claude", true, [
+      [off(false, "a"), say, off(false, "a")],
+      [off(false, "a"), say],
+      [off(true, "b"), say],
+      [off(true, "b"), say],
+      [off(false, "c", ["plugins", "tools", "helpers"]), say],
+      [off(false, "d", ["tools"]), say],
+      [off(false, "e", ["helpers", "commands"], "some"), say],
+      [off(false, "f", [], "some"), say],
+      [off(false, "g", [], "all"), say],
+      [off(false, "h", ["tools"], "all"), say],
+    ]);
+    const words =
+      "Ada's folder has Claude Code settings that don't go with Ask before changes. Ada works without them";
+    expect(lines(await run(peer, botId, 10), "folder-settings-off")).toEqual([
+      `${words}.`,
+      `${words}, and without the folder's helpers and commands.`,
+      `${words}, and without the folder's helpers, connected tools and plugins.`,
+      `${words}, and without the folder's connected tools.`,
+      `${words}, and without the folder's helpers, commands and some of its skills.`,
+      `${words}, and without some of the folder's skills.`,
+      `${words}, and without the folder's skills.`,
+      `${words}, and without the folder's connected tools and skills.`,
+    ]);
+  });
+
   it.each([
     [
       "its program is too old for it",
@@ -216,13 +274,8 @@ describe("a bot that asks before changes", () => {
     ],
     [
       "a file in its folder can't be read",
-      () => new FolderSettingsError({ place: ".mcp.json", count: "unread", names: [] }),
-      "A settings file in Ada's folder can't be read (.mcp.json). Fix or remove it, then try again.",
-    ],
-    [
-      "its folder has a setting that isn't allowed",
-      () => new FolderSettingsError({ place: ".claude/settings.json", count: 1, names: ["env"] }),
-      "Ada's folder has a setting that Ask before changes doesn't allow (env in .claude/settings.json). Take it out, or turn off Ask before changes.",
+      () => new FolderSettingsError(".claude/settings.json"),
+      "A settings file in Ada's folder can't be read (.claude/settings.json). Fix or remove it, then try again.",
     ],
   ])(
     "#5080: doesn't start when it can't ask, and says what to do, %#",

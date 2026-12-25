@@ -66,10 +66,12 @@ import {
   type SubscriptionSignIn,
 } from "../wire/frames.ts";
 import {
+  lacksPrices,
   seenOf,
   shellModels,
   shownList,
   whyReadModels,
+  withKnownPrices,
   type KeptModel,
   type KeptRead,
   type ReadFacts,
@@ -97,7 +99,7 @@ import {
   type InstallerGet,
   type Reservation,
 } from "./install.ts";
-import { installedBy, installLine, signedInBy, signInCommand } from "./installers.ts";
+import { installLine, signedInBy, signInCommand } from "./installers.ts";
 
 /** How long a look's checks have; a look cut short finds nothing and nothing acts on it. */
 export const LOOK_DEADLINE_MS = 20_000;
@@ -510,6 +512,12 @@ export interface AgentWork {
    */
   foundSignedIn(subscription: Subscription): boolean;
   /**
+   * Whether the last finished look at the agent's own program found only its own free models;
+   * undefined while none has finished since the engine started. Read while a write decides, as
+   * `foundSignedIn` is.
+   */
+  foundOnlyFree(agent: unknown): boolean | undefined;
+  /**
    * Whether an install of it is under way, from its call on, or one it follows; `installing` is
    * only of an installer.
    */
@@ -579,6 +587,8 @@ interface Looked {
   state: Exclude<AgentState, "looking">;
   plan?: string;
   signedOutBecause?: "unreachable";
+  /** With `unknown`: not signed in, and all it can run are its own free models. */
+  onlyFree?: true;
   /** The program's version, cleaned, when the look learned it. */
   version?: string;
   /** Why the look did not finish; never on a finished one. */
@@ -694,7 +704,7 @@ const stateOf = (look: Exclude<AgentLook, { couldNotLook: true }>): Looked =>
               ? {}
               : { signedOutBecause: look.signedOutBecause }),
           }
-        : { state: "unknown" };
+        : { state: "unknown", ...(look.onlyFree === true ? { onlyFree: true } : {}) };
 
 /**
  * Whether a finished look says another account may be signed in than at the look before (`was`, or
@@ -1125,13 +1135,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   };
 
   /** The models a look last kept for a subscription, and when it read them. */
-  const storedModels = (subscription: string) => {
+  const storedModels = (subscription: string, agent: BotAgent) => {
     const state = record.view((view) => view.subscriptionState(subscription));
-    return shownList(state?.models, state?.modelsAt);
+    return shownList(state?.models, state?.modelsAt, agent);
   };
 
-  const list = (away = false): ShellAgent[] =>
-    kinds.map((agent): ShellAgent => {
+  const list = (away = false): ShellAgent[] => {
+    const freeModels = record.view((view) => view.settings().freeModels) ? "chosen" : "offered";
+    return kinds.map((agent): ShellAgent => {
       const seen = defaults.get(agent);
       const line = installLine(agent, platform) ?? null;
       const by = signedInBy(agent);
@@ -1154,12 +1165,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(looking || seen.signedOutBecause === undefined
           ? {}
           : { signedOutBecause: seen.signedOutBecause }),
+        ...(looking || seen.onlyFree === undefined ? {} : { freeModels }),
         ...(looking || seen.version === undefined ? {} : { version: seen.version }),
-        ...storedModels(agent),
+        ...storedModels(agent, agent),
         lookedAt: seen?.lookedAt ?? null,
         canAskFirst: canAskFirst(agents, agent),
-        // Only a kind whose line the engine runs; a person-run line is shown, never run here.
-        canInstall: canInstallHere && known && installedBy(agent) === "engine",
+        canInstall: canInstallHere && known && INSTALLERS[agent] !== undefined,
         canSignIn:
           everyApp &&
           (away ? canSignInAway : canSignInHere) &&
@@ -1186,6 +1197,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(looking || seen.checkFailed === undefined ? {} : { checkFailed: seen.checkFailed }),
       };
     });
+  };
 
   /**
    * A subscription's own sign-in, as the last finished look of it found it: a default one's from
@@ -1252,9 +1264,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const keptRead = (subscription: string): KeptRead | undefined => {
     const state = record.view((view) => view.subscriptionState(subscription));
     if (state === undefined) return undefined;
+    const seen = state.modelsSeen === null ? null : (JSON.parse(state.modelsSeen) as ReadFacts);
+    const models = state.models === null ? null : (JSON.parse(state.models) as KeptModel[]);
     return {
-      listed: state.models !== null,
-      seen: state.modelsSeen === null ? null : (JSON.parse(state.modelsSeen) as ReadFacts),
+      listed: models !== null,
+      unpriced: seen?.unpriced === true || lacksPrices(models),
+      seen,
       readAt: state.modelsAt,
     };
   };
@@ -1287,6 +1302,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         state: kept.state,
         ...(kept.plan === undefined ? {} : { plan: kept.plan }),
         ...(kept.signedOutBecause === undefined ? {} : { signedOutBecause: kept.signedOutBecause }),
+        ...(kept.onlyFree === undefined ? {} : { onlyFree: kept.onlyFree }),
         ...(kept.version === undefined ? {} : { version: kept.version }),
         checkFailed,
         finished: false,
@@ -1415,6 +1431,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       showing.delete(target.agent);
       // A look that did not finish keeps the last finished one's state, and changes nothing else.
       const before = defaults.get(target.agent);
+      // It has more than its free models now: their limit is no longer all of it.
+      if (finished && before?.onlyFree === true && looked.onlyFree !== true)
+        limitReads.forget(target.id);
       const installUnfinished = finished ? cutOff === true : (before?.installUnfinished ?? false);
       defaults.set(target.agent, { ...looked, lookedAt, installUnfinished, finished });
       changed();
@@ -1432,10 +1451,21 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     chosen: boolean,
   ): void => {
     try {
+      // Prices are read on their own and can be late: those known before stand until they come.
+      const unpriced = lacksPrices(models);
+      const before = unpriced
+        ? record.view((state) => state.subscriptionState(subscriptionId)?.models)
+        : undefined;
+      const known = before == null ? undefined : (JSON.parse(before) as KeptModel[]);
       record.commit({
         id: `${REPORT_ID_PREFIX}models:${subscriptionId}:${randomUUID()}`,
         kind: "subscription.models",
-        payload: { subscriptionId, models, seen: facts, chosen },
+        payload: {
+          subscriptionId,
+          models: models && withKnownPrices(models, known),
+          seen: facts && { ...facts, ...(unpriced && { unpriced }) },
+          chosen,
+        },
         at: clock.now(),
       });
     } catch {
@@ -1681,7 +1711,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (closed) return CLOSING;
     if (setUp === undefined) return notAvailable;
     if (!isAgent(agent) || !kinds.includes(agent)) return { refused: agentRefusal(agent) };
-    if (!canInstallHere || installedBy(agent) !== "engine") {
+    if (!canInstallHere || INSTALLERS[agent] === undefined) {
       return { value: { result: "failed", reason: "not-supported" } };
     }
     // Before anything is fetched: the installer's PATH is made of this home.
@@ -2078,12 +2108,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   const subscriptionLook = (
     target: Target,
-    { version: _version, ...looked }: Looked,
+    { version: _version, onlyFree: _onlyFree, ...looked }: Looked,
   ): SubscriptionLook => ({
     subscription: target.id,
     agent: target.agent,
     ...looked,
-    ...storedModels(target.id),
+    ...storedModels(target.id, target.agent),
     signingIn: activeOf(target.id)?.child !== undefined,
     lastSignIn: lastOf(target.id),
   });
@@ -2155,6 +2185,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     foundSignedIn({ id, homeChanged, homeIdentity }) {
       const seen = named.get(id);
       return seen?.state === "ready" && !homeChanged && seen.identity === homeIdentity;
+    },
+    foundOnlyFree: (agent) => {
+      const seen = defaults.get(agent as BotAgent);
+      return seen === undefined || seen.state === "unchecked" ? undefined : seen.onlyFree === true;
     },
     async endSignInOf(id) {
       const going = signIns.get(id);

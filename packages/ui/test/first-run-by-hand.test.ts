@@ -1,7 +1,7 @@
-// An agent the person sets up by hand, OpenCode, on the engine's first-run page: listed once it is
-// on the computer, and until then folded under More agents, which starts closed; signed out, its
-// row says what to run, shows that command with Copy, and offers Check again, never Sign in;
-// there, ready. Which agents fold, and when one moves up, is `foldedAgents`.
+// OpenCode on the engine's first-run page: listed once it is on the computer, and until then folded
+// under More agents, which starts closed; with only its free models, ready once the person has
+// chosen them; signed out, its row offers Check again, never Sign in, with its own command under
+// Other ways; there, ready. Which agents fold, and when one moves up, is `foldedAgents`.
 import type { ClawtrateBridge, EngineAgent } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -80,11 +80,17 @@ describe("OpenCode on the first-run page", () => {
     expect(html).not.toContain(W.moreAgents);
   });
 
-  it("signed out: its own sign-in to run, with Copy and Check again, and no Sign in", () => {
-    const shown = openCodeRow(page("not-signed-in", true))!;
-    expect(shown).toContain(W.signInByHand);
-    expect(shown).toContain("opencode");
-    expect(shown).toContain("login");
+  it("#5467: signed out, with no free models listed: it says so with Check again, no Sign in, and its own command under Other ways, closed", () => {
+    const shown = openCodeRow(page("not-signed-in", true))!.replaceAll("&#x27;", "'");
+    expect(shown).toContain("Couldn't load the free models.");
+    expect(shown).not.toMatch(/<details[^>]* open/);
+    expect(shown).toContain(
+      "To use another provider, run this command in Terminal, then press Check again.",
+    );
+    const other = shown.indexOf(W.otherWays);
+    expect(other).toBeGreaterThan(-1);
+    expect(shown.indexOf("<code>")).toBeGreaterThan(other);
+    expect(shown.slice(other)).toContain("login");
     expect(shown).toContain(`>${W.checkAgain}<`);
     expect(shown).not.toContain(`>${W.signIn}<`);
   });
@@ -105,6 +111,45 @@ describe("OpenCode on the first-run page", () => {
       html.slice(html.lastIndexOf("<button", html.indexOf(`>${W.start}<`)));
     expect(start(page("unknown", true, none))).not.toMatch(/^<button[^>]* disabled/);
     expect(start(page("not-signed-in", true, none))).toMatch(/^<button[^>]* disabled/);
+  });
+});
+
+describe("OpenCode with only its free models", () => {
+  const shown = (freeModels: "offered" | "chosen", opened: "opencode" | null = null) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(FirstRun, {
+          agents: [{ ...row("opencode", "unknown"), canInstall: true, freeModels }],
+          accounts: [],
+          computer: "this Mac",
+          first: true,
+          opened,
+          onStart: () => {},
+          onClose: () => {},
+        }),
+      }),
+    );
+  const start = (html: string) =>
+    html.slice(html.lastIndexOf("<button", html.indexOf(`>${W.start}<`)));
+
+  it("#5467: not chosen, it is never ready: Set up opens what choosing them means, and no bot can start", () => {
+    const closed = shown("offered");
+    expect(openCodeRow(closed)).toContain(`>${W.setUp}<`);
+    expect(openCodeRow(closed)).not.toContain(`>${W.ready}<`);
+    expect(start(closed)).toMatch(/^<button[^>]* disabled/);
+    const open = shown("offered", "opencode");
+    expect(open).toContain(W.freeModelsLine.replaceAll("'", "&#x27;"));
+    expect(open).toContain(`>${W.useFreeModels}</button>`);
+    expect(open.indexOf("<code>")).toBeGreaterThan(open.indexOf(W.otherWays));
+  });
+
+  it("#5467: chosen, it is ready, and says that it uses them", () => {
+    const html = shown("chosen", "opencode");
+    expect(openCodeRow(html)).toContain(`>${W.ready}<`);
+    expect(openCodeRow(html)).toContain(W.usesFreeModels.replaceAll("'", "&#x27;"));
+    expect(html).not.toContain(W.freeModelsLine.replaceAll("'", "&#x27;"));
+    expect(start(html)).not.toMatch(/^<button[^>]* disabled/);
   });
 });
 

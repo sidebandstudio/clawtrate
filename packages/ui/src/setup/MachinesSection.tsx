@@ -890,6 +890,7 @@ export function MachinePage({
   onClose,
   announce = null,
   ownMark = false,
+  devices = false,
   phoneAsk,
   onPhoneAsked,
 }: {
@@ -915,6 +916,8 @@ export function MachinePage({
   announce?: ((text: string) => void) | null;
   /** Opened for this device's own row there (`OwnMark`). */
   ownMark?: boolean;
+  /** Opened for the devices paired there (`PairedDevices`). */
+  devices?: boolean;
   /** Settings › Your iPhone: press Connect a phone's Make a code (`usePressOnAsk`). */
   phoneAsk: number;
   onPhoneAsked: () => void;
@@ -1193,6 +1196,7 @@ export function MachinePage({
           connectedOn={`${connection.gatewayId} ${connection.target} ${connection.hello}`}
           needsWayBack={joining !== undefined && isThisMac(machine)}
           joined={connection.joined?.deviceId}
+          opened={devices}
           announce={announce}
         />
       )}
@@ -1618,6 +1622,8 @@ type At =
       phone?: { ask: number; name: string };
       /** Opened for this device's own row, which takes the keyboard. */
       ownMark?: true;
+      /** Opened for the devices paired there, whose heading takes it. */
+      devices?: true;
     };
 
 /**
@@ -1633,6 +1639,7 @@ export function useEngineMachines({
   announce = null,
   initialMachine = null,
   initialOwnMark = false,
+  initialDevices = false,
   ownMarkBack = null,
   phoneAsk,
   onPhone,
@@ -1649,6 +1656,8 @@ export function useEngineMachines({
   initialMachine?: Machine["kind"] | null;
   /** Open on the page of the computer the bots live on, at this device's own row (`OwnMark`). */
   initialOwnMark?: boolean;
+  /** Or on that same page, at the devices paired there. */
+  initialDevices?: boolean;
   /** Where Back leads from that row, when Connections opened it. */
   ownMarkBack?: (() => void) | null;
   /** Your iPhone's presses, counted: each opens the bots' machine's page and its code. */
@@ -1682,8 +1691,6 @@ export function useEngineMachines({
   // A setup code's add under way here: Add a computer opens it again, as it does a run over SSH.
   const codeAdding = useCodeAddUnderWay();
   const openSetupCode = useOpenOtherComputer();
-  // A setup closed while it ran: Add a machine opens on it again, still running or stopped.
-  const [left, setLeft] = useState<string | null>(null);
   const [found, setFound] = useState<readonly FoundMachine[]>([]);
   const kept = keptMachines(connection);
   const keptNames = kept.map((each) => each.target).join("\n");
@@ -1718,11 +1725,16 @@ export function useEngineMachines({
     if (at.page === "add") setAt({ page: "list", added: true });
     setRemovingWork(false);
   }
-  const [toOwnMark, setToOwnMark] = useState(initialOwnMark);
-  if (toOwnMark) {
-    setToOwnMark(false);
+  const [toRow, setToRow] = useState(initialOwnMark || initialDevices);
+  if (toRow) {
+    setToRow(false);
     const { kind, homeId } = machines.find((each) => each.current)!;
-    setAt({ page: "machine", kind, homeId, ownMark: true });
+    setAt({
+      page: "machine",
+      kind,
+      homeId,
+      ...(initialOwnMark ? { ownMark: true } : { devices: true }),
+    });
   }
   const [phoneAsked, setPhoneAsked] = useState(phoneAsk);
   if (phoneAsked !== phoneAsk) {
@@ -1858,13 +1870,10 @@ export function useEngineMachines({
           run={connection.machine?.run ?? null}
           adding
           name={adding}
-          left={left}
           onClose={() => {
-            const run = connection.machine?.run;
-            setLeft(run?.status === "running" && !run.again ? run.name : null);
             setAdding(null);
             // A computer set up: the list shows it.
-            if (run?.status === "done") setAt({ page: "list", added: true });
+            if (connection.machine?.run?.status === "done") setAt({ page: "list", added: true });
           }}
         />
       )}
@@ -2046,6 +2055,7 @@ export function useEngineMachines({
           onClose={onClose}
           announce={announce}
           ownMark={page.ownMark === true}
+          devices={page.devices === true}
           phoneAsk={page.phone?.ask ?? 0}
           onPhoneAsked={() => setAt({ page: "machine", kind: shown.kind, homeId: shown.homeId })}
         />

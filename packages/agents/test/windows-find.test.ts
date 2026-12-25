@@ -1,21 +1,23 @@
-// Finding Claude Code on Windows when npm or pnpm installed it (#2108). Most cases pass the
-// platform in and look at made-up files, so they run on any system and nothing is ever run. The
-// last ones make the same installs on this computer's disk and run only on Windows.
-import { spawnSync } from "node:child_process";
-import {
-  copyFileSync,
-  linkSync,
-  mkdirSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+// Finding Claude Code on Windows when npm or pnpm installed it (#2108). The cases pass the
+// platform in and look at made-up files, so they run on any system and nothing is ever run.
+// find.windows.test.ts makes the same installs on Windows' own disk.
+import { writeFileSync } from "node:fs";
 import { join, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
 import { findClaude } from "../src/claude/launch.ts";
 import { LAUNCHER_MAX_BYTES, type WindowsFiles } from "../src/find.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  PROGRAM,
+  UNINSTALLED,
+  npmLauncher,
+  pnpmLauncher,
+  PACKAGE,
+  PROGRAM_IN_PACKAGE,
+  npmGlobal,
+  pnpm11Global,
+  pnpm10Global,
+} from "./windows-installs.ts";
 
 /**
  * Made-up files on a made-up Windows computer. A name matches in any case, and the file system
@@ -69,114 +71,6 @@ function madeUp(
       const bytes = typeof found === "string" ? Buffer.from(found, "utf8") : found;
       return bytes.subarray(0, length);
     },
-  };
-}
-
-/**
- * The start of a Windows program as a look reads it, made up and inert: `MZ`, then at 0x40 where it
- * points `PE\0\0`, an empty file header and a 64-bit optional header's magic. Nothing could run it.
- */
-const PROGRAM = (() => {
-  const image = Buffer.alloc(64 + 26 + 32);
-  image.write("MZ", 0, "latin1");
-  image.writeUInt32LE(64, 0x3c);
-  image.write("PE", 64, "latin1");
-  image.writeUInt16LE(0x20b, 64 + 24);
-  image.write("made up, not a program", 64 + 26, "latin1");
-  return image;
-})();
-
-/** What Claude Code's package holds at `bin\claude.exe` until its install script replaces it. */
-const UNINSTALLED = 'echo "Error: claude native binary not installed." >&2\nexit 126\n';
-
-/** npm's launcher for a package's program, as cmd-shim 8 (npm 11) writes it. */
-const npmLauncher = (target: string) =>
-  [
-    "@ECHO off",
-    "GOTO start",
-    ":find_dp0",
-    "SET dp0=%~dp0",
-    "EXIT /b",
-    ":start",
-    "SETLOCAL",
-    "CALL :find_dp0",
-    `"%dp0%\\${target}"   %*`,
-    "",
-  ].join("\r\n");
-
-/** pnpm's, as @zkochan/cmd-shim writes it: pnpm 11's global one sets no NODE_PATH. */
-const pnpmLauncher = (target: string, nodePath?: string) =>
-  [
-    "@SETLOCAL",
-    ...(nodePath === undefined
-      ? []
-      : [
-          "@IF NOT DEFINED NODE_PATH (",
-          `  @SET "NODE_PATH=${nodePath}"`,
-          ") ELSE (",
-          `  @SET "NODE_PATH=${nodePath};%NODE_PATH%"`,
-          ")",
-        ]),
-    `@"%~dp0\\${target}"   %*`,
-    "",
-  ].join("\r\n");
-
-const PACKAGE = "node_modules\\@anthropic-ai\\claude-code";
-const PROGRAM_IN_PACKAGE = `${PACKAGE}\\bin\\claude.exe`;
-
-/** npm's global install under `profile`: its launcher, and the program in its package. */
-function npmGlobal(profile: string) {
-  const folder = `${profile}\\AppData\\Roaming\\npm`;
-  return {
-    folder,
-    program: `${folder}\\${PROGRAM_IN_PACKAGE}`,
-    files: {
-      [`${folder}\\claude.cmd`]: npmLauncher(PROGRAM_IN_PACKAGE),
-      [`${folder}\\claude.ps1`]: "made-up PowerShell launcher",
-      [`${folder}\\claude`]: "made-up sh launcher",
-      [`${folder}\\${PROGRAM_IN_PACKAGE}`]: PROGRAM,
-    } as Record<string, string | Uint8Array>,
-  };
-}
-
-/**
- * pnpm 11's global install under `profile`: its launcher in its home's `bin`, the install's folder
- * in `global\v11`, and the package itself in the home's store, where a junction leads.
- */
-function pnpm11Global(profile: string) {
-  const home = `${profile}\\AppData\\Local\\pnpm`;
-  const install = `${home}\\global\\v11\\34d722-1a2aaffa73f`;
-  const stored = `${home}\\store\\v11\\links\\@anthropic-ai\\claude-code\\2.1.358\\e4885ec6\\${PACKAGE}`;
-  return {
-    folder: `${home}\\bin`,
-    program: `${stored}\\bin\\claude.exe`,
-    files: {
-      [`${home}\\bin\\claude.cmd`]: pnpmLauncher(
-        `..\\global\\v11\\34d722-1a2aaffa73f\\${PROGRAM_IN_PACKAGE}`,
-      ),
-      [`${install}\\package.json`]: "{}",
-      [`${stored}\\bin\\claude.exe`]: PROGRAM,
-    } as Record<string, string | Uint8Array>,
-    links: { [`${install}\\${PACKAGE}`]: stored },
-  };
-}
-
-/** pnpm 10's: launchers in its home, packages in `global\5`, each a junction into `.pnpm`. */
-function pnpm10Global(profile: string) {
-  const home = `${profile}\\AppData\\Local\\pnpm`;
-  const modules = `${home}\\global\\5\\node_modules`;
-  const stored = `${modules}\\.pnpm\\@anthropic-ai+claude-code@2.1.358\\${PACKAGE}`;
-  return {
-    folder: home,
-    program: `${stored}\\bin\\claude.exe`,
-    files: {
-      [`${home}\\claude.cmd`]: pnpmLauncher(
-        `global\\5\\${PROGRAM_IN_PACKAGE}`,
-        `${modules}\\.pnpm\\node_modules`,
-      ),
-      [`${stored}\\bin\\claude.exe`]: PROGRAM,
-    } as Record<string, string | Uint8Array>,
-    links: { [`${modules}\\@anthropic-ai\\claude-code`]: stored },
   };
 }
 
@@ -392,63 +286,4 @@ describe("#2108: on macOS and Linux", () => {
       expect(files.asked).toEqual([]);
     },
   );
-});
-
-// On this computer's own disk: installs made as npm and pnpm lay them out, with a copy of Node in
-// the program's place, since a stand-in has to be a real Windows program to start. Only Windows.
-describe.runIf(process.platform === "win32")("#2108: on Windows' own disk", () => {
-  /** A copy of this Node at `path`: a second name for it where the disk allows, else a copy. */
-  const standIn = (path: string) => {
-    mkdirSync(win32.dirname(path), { recursive: true });
-    try {
-      linkSync(process.execPath, path);
-    } catch {
-      copyFileSync(process.execPath, path);
-    }
-  };
-  const ARGS = ["a & b", "100%PATH%", "^caret^", 'say "hi"', "ユーザー", "trailing\\"];
-
-  it("#2108: finds npm's install under a profile with spaces, &, %, ^ and non-Latin letters, and starts the program itself with every argument intact", async () => {
-    const profile = join(tempDir("windows-find-"), "Zoë & Ünal 100% ^ユーザー");
-    const npm = npmGlobal(profile);
-    mkdirSync(npm.folder, { recursive: true });
-    writeFileSync(`${npm.folder}\\claude.cmd`, npm.files[`${npm.folder}\\claude.cmd`]!);
-    standIn(npm.program);
-    const found = await findClaude({ Path: `C:\\Windows\\System32;${npm.folder}` });
-    expect(found).toBe(realpathSync.native(npm.program));
-    // Started as the SDK starts it: the program itself, with no shell.
-    const started = spawnSync(
-      found,
-      ["-e", "process.stdout.write(JSON.stringify(process.argv.slice(1)))", ...ARGS],
-      { shell: false, encoding: "utf8", windowsHide: true },
-    );
-    expect(started.error).toBeUndefined();
-    expect(JSON.parse(started.stdout)).toEqual(ARGS);
-  });
-
-  it("#2108: finds pnpm 11's install through its junctions, in its store", async () => {
-    const profile = join(tempDir("windows-find-"), "Zoë & Ünal");
-    const pnpm = pnpm11Global(profile);
-    mkdirSync(pnpm.folder, { recursive: true });
-    writeFileSync(`${pnpm.folder}\\claude.cmd`, pnpm.files[`${pnpm.folder}\\claude.cmd`]!);
-    standIn(pnpm.program);
-    for (const [from, to] of Object.entries(pnpm.links)) {
-      mkdirSync(win32.dirname(from), { recursive: true });
-      symlinkSync(to, from, "junction");
-    }
-    const found = await findClaude({ Path: pnpm.folder });
-    expect(found).toBe(realpathSync.native(pnpm.program));
-  });
-
-  it("#2108: refuses npm's install whose install script never put the program in place", async () => {
-    const npm = npmGlobal(join(tempDir("windows-find-"), "sam"));
-    mkdirSync(win32.dirname(npm.program), { recursive: true });
-    writeFileSync(`${npm.folder}\\claude.cmd`, npm.files[`${npm.folder}\\claude.cmd`]!);
-    writeFileSync(npm.program, UNINSTALLED);
-    await expect(findClaude({ Path: npm.folder })).rejects.toThrow("Claude Code is not installed");
-    // The setup is sound: with the program in place, it is found.
-    rmSync(npm.program);
-    standIn(npm.program);
-    expect(await findClaude({ Path: npm.folder })).toBe(realpathSync.native(npm.program));
-  });
 });

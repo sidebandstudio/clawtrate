@@ -958,6 +958,7 @@ export function BotSettings({
                   effort={effortFor(row, binding.effort)}
                   disabled={!admin}
                   modelLabelShown={false}
+                  held={bot.google?.choice}
                   onModel={(next, row) => {
                     const levels = row?.levels ?? [];
                     const was = binding.effort;

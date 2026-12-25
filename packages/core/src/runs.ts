@@ -450,6 +450,8 @@ export type RunError = {
   reason?: FailureReason;
   /** On the engine, a run its subscription's usage limit stopped: when that limit resets. */
   resetsAt?: number;
+  /** On such a run: what is used up is its agent's own free models, whatever else it can run. */
+  free?: true;
   /**
    * On the engine, the subscription the run ran on, by the engine's id for it (an account's
    * `subscription`), as the record kept it when the run began. Not there when it isn't known.

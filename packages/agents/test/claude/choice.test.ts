@@ -24,7 +24,8 @@ import type { RunQuery } from "../../src/claude/launch.ts";
 import { CHANGE_DEADLINE_MS } from "../../src/claude/session.ts";
 import { claudeModels, readClaudeModels } from "../../src/claude/models.ts";
 import { AsyncQueue } from "../../src/claude/queue.ts";
-import { claude } from "./harness.ts";
+import { ASKS_EVERY_TIME_FROM } from "../../src/claude/version.ts";
+import { claude, saysVersion } from "./harness.ts";
 
 // No test may start Claude Code: the SDK's own `query` throws if anything reaches it.
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -144,6 +145,7 @@ function standIn(
   const adapter = new ClaudeAdapter({
     run,
     newUuid: () => crypto.randomUUID(),
+    startProgram: saysVersion(() => ASKS_EVERY_TIME_FROM),
     ...(options.clock ? { clock: options.clock } : {}),
   });
   const open = (more = {}) =>

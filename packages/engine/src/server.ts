@@ -59,6 +59,7 @@ import {
 import {
   chatFor,
   archivable,
+  unreadFor,
   hitsFor,
   movedFor,
   isToldApart,
@@ -83,6 +84,7 @@ import {
 } from "./devices/writes.ts";
 import { tells } from "./devices/waits.ts";
 import type { ListedRun } from "./checkins/state.ts";
+import type { UnreadRoutine } from "./checkins/unread.ts";
 import {
   answerableApproval,
   createPushNotifier,
@@ -162,6 +164,7 @@ import {
 } from "./wire/frames.ts";
 import { CALLS, CALLS_OFF } from "./calls/on.ts";
 import { CALL_NOT_SETTLEABLE, CALL_NOT_YOURS, callNamed } from "./calls/record.ts";
+import { shownGoogle } from "./connections/google-models.ts";
 import { connectedAccounts } from "./connections/record.ts";
 import {
   answersInWords,
@@ -919,9 +922,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // Today is the engine's clock's, as it is where a run is stopped.
     "bot.runs": (payload: Payload) => recordReads["bot.runs"]!({ ...payload, now: clock.now() }),
     "bot.week": (payload: Payload) => recordReads["bot.week"]!({ ...payload, now: clock.now() }),
-    // So are the 30 days after which a run is old.
+    // So are the 30 days after which a run is old, and the 14 of those nobody opened.
     "checkin.runs.old": (payload: Payload) =>
       recordReads["checkin.runs.old"]!({ ...payload, now: clock.now() }),
+    "checkins.unread": () => recordReads["checkins.unread"]!({ now: clock.now() }),
     ...readers,
   };
   const startId = randomUUID();
@@ -1034,6 +1038,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const here = askedOnce(asksHere);
     const asks = (bot: WhereItRuns) => (bot.worksOn == null ? here(bot.agent) : asksFirst(bot));
     const cant = (bot: WhereItRuns) => cantChat(bot, asks(bot));
+    const sees = seesAccounts(connection);
+    const closed = accountsClosed(connection);
+    const google = (bot: ShellBot) =>
+      record.view((state) =>
+        shownGoogle(state, { ...bot, worksOn: bot.worksOn ?? null }, { accounts: sees, closed }),
+      );
     const joins = devices.joins();
     const links = options.serviceLinks?.shown(fromOf(connection.scopes ?? [], connection.deviceId));
     const member = isMember(connection);
@@ -1063,8 +1073,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ? bots.map((bot) => {
               // Read with no team too: a program that needs an update is then asked again.
               const old = bot.status !== "removed" && cant(bot) && asks(bot) === "needs-update";
+              const held = bot.status === "removed" ? undefined : google(bot);
               return {
                 ...bot,
+                ...(held !== undefined && { google: held }),
                 ...(bot.status !== "removed" && canAsk && { canAsk: canAsk(bot) }),
                 ...(you !== undefined && old && { membersCantChat: "needs-update" as const }),
               };
@@ -1717,6 +1729,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const viewer = viewerOf(to);
     return { taskIds: record.view((state) => archivable(state, taskIds, viewer)) };
   };
+  /** The routines whose runs this person left unread. */
+  const unreadRoutinesFor = ({ routines }: { routines: UnreadRoutine[] }, to: Connection) => {
+    const viewer = viewerOf(to);
+    return { routines: record.view((state) => unreadFor(state, routines, viewer)) };
+  };
   /** What a bot team's chat reads of its bots' tasks, their requests and runs as `heldFor` has them. */
   type TeamChat = Partial<BotTeamEntries & BotTeamAskedList>;
   const teamChatFor = (value: TeamChat, connection: Connection): TeamChat => {
@@ -1778,7 +1795,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     viewer = eventViewer(given, to),
     closed = saysAccounts(given) && accountsClosed(to),
   ) => {
-    const open = closed ? record.view((state) => closedEvent(given, state)) : given;
+    // What a program says of a command is the engine's alone (`checkins/unread.ts`).
+    const { onlyReads: _, ...payload } = given.payload;
+    const said = given.kind === "item.changed" ? { ...given, payload } : given;
+    const open = closed ? record.view((state) => closedEvent(said, state)) : said;
     const seen = viewEvent(open, to, isOwners(to.scopes ?? [], to.deviceId));
     const change = seen.kind === "message.sent" ? seen.payload.change : undefined;
     const event =
@@ -3646,9 +3666,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                   ? foundFor(answer.value as Parameters<typeof foundFor>[0], connection)
                   : frame.kind === "checkin.runs.old"
                     ? oldRunsFor(answer.value as { taskIds: string[] }, connection)
-                    : connection.dailyNotRun
-                      ? answer.value
-                      : viewCheckIns(frame.kind, answer.value);
+                    : frame.kind === "checkins.unread"
+                      ? unreadRoutinesFor(answer.value as { routines: UnreadRoutine[] }, connection)
+                      : connection.dailyNotRun
+                        ? answer.value
+                        : viewCheckIns(frame.kind, answer.value);
           return {
             ...answer,
             value: listed

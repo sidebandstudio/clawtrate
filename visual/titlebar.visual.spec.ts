@@ -733,7 +733,7 @@ for (const size of [DESKTOP, PHONE])
         await expect(surface.getByRole("button", { name: "Update now" })).toBeVisible();
         // Otto is at work, so the engine updates once he finishes (F-790).
         if (updates === "nothing-newer") {
-          await expect(button).toHaveAccessibleName("Engine update");
+          await expect(button).toHaveAccessibleName("Update Devbox");
           await expect(surface.getByRole("button")).toHaveText([
             "Update when it finishes",
             "Update now",

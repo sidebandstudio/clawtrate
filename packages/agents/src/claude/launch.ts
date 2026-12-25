@@ -43,11 +43,16 @@
 //   and in one kept to the bot's folder, one that fails blocks the call (`onFailure`). A session that
 //   asks every time has CLAUDE_CODE_DISABLE_CRON in its environment, so nothing Claude Code's own
 //   scheduler was given earlier in the conversation comes due there.
+//   For a bot whose rules refuse commands, `disableSkillShellExecution` on a version older than
+//   `SKILL_COMMANDS_FROM`, or on one not known: a skill's text says in a command's place that it
+//   isn't run. From there on the hook answers for each of them.
+// - env: when asking or for a bot with rules, CLAUDE_CODE_DISABLE_FILE_MENTIONS too: the bot opens
+//   a file a message names with its own tools. Claude Code knows it from `ASKS_FIRST_FROM` on.
 // - A session kept to the bot's folder (`ownFolderOnly`) has more left out: the person's settings,
 //   the instructions of the folders above, Claude Code's own memory, connectors, every tool server
 //   but the bot's (`strictMcpConfig`), a running editor and every skill but the bot's own
 //   (`ownSkills`). Prompts go as written, so an `@path` in one is never read, nor a `/command` run;
-//   one in a skill's text or arguments is only named (`CLAUDE_CODE_DISABLE_FILE_MENTIONS`). Claude
+//   one in a skill's text or arguments is only named, as it is whenever a bot asks. Claude
 //   Code itself refuses a file outside the folder (`blockReadsOutsideWorkingDirectories`), beside
 //   the hook above. The bot waits for each of its helpers and commands, as a turn ends without what
 //   still runs in the background (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`). Of Claude Code's own
@@ -110,6 +115,7 @@ import { namePrompt, type ProgramCall } from "../name.ts";
 import { ENGINE_TICKET_ARGUMENT, TOOL_CALL_LIMIT_MS, TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { heldByEngine, SHELL_TOOLS } from "../rules.ts";
 import { foldersAbove, KEPT_TOOLS, ownSkills } from "./asks.ts";
+import type { FolderSetup } from "./plain.ts";
 
 /**
  * Whether each call of the engine's own tool carries the engine's ticket from Claude Code, put in
@@ -318,6 +324,8 @@ export interface QueryCallbacks {
   readonly canUseTool: CanUseTool;
   /** Installed when asking, for a bot with rules or to protect a working computer's settings. */
   readonly beforeTool?: HookCallback;
+  /** Called once a call has ended or failed, before the program goes on, while the bot asks first. */
+  readonly afterTool?: HookCallback;
   /** The hook that gives each call of the engine's tool its ticket; given only with tickets on. */
   readonly ticketTool?: HookCallback;
   readonly stderr: (data: string) => void;
@@ -332,6 +340,7 @@ function hooksOf(
   asking: HookCallback | undefined,
   ticket: HookCallback | undefined,
   blocks: boolean,
+  after: HookCallback | undefined,
 ) {
   const asks = asking && { hooks: [asking], ...(blocks && { onFailure: "block" as const }) };
   const before = [
@@ -343,6 +352,10 @@ function hooksOf(
     hooks: {
       PreToolUse: before,
       ...(asks === undefined ? {} : { PreSkillShellCommand: [asks] }),
+      ...(after && {
+        PostToolUse: [{ hooks: [after] }],
+        PostToolUseFailure: [{ hooks: [after] }],
+      }),
     },
   };
 }
@@ -384,29 +397,45 @@ const askRules = (askFirst: readonly string[]): string[] =>
     pattern === "shell" ? [...SHELL_TOOLS] : pattern === "web" ? [] : [pattern],
   );
 
+/** Whether the bot's rules refuse commands: its shell, or a tool that runs a skill's. */
+export const refusesCommands = ({ rules }: OpenSessionInput): boolean =>
+  rules?.deny.some((pattern) => ["shell", "Bash", "PowerShell"].includes(pattern)) === true;
+
 /**
  * The options `query` is started with. `resumeSessionId` absent starts a new conversation. `strict`:
- * the bot asks before changes and its folder isn't plain; the names of the tool servers it brings.
+ * how it is started in a folder that isn't plain, for a bot that asks (`heldFolder`).
+ * `skillCommands`: whether its version is one whose hook answers for a skill's commands.
  */
 export function queryOptions(
   input: OpenSessionInput,
   executable: string,
   callbacks: QueryCallbacks,
-  strict?: readonly string[],
+  strict?: FolderSetup,
+  skillCommands = false,
 ): Options {
   const permissionMode = claudeMode(input.permissionMode);
   const server = input.toolServer;
   const askFirst = connectedAsks(input);
+  const append = [input.instructions, strict?.instructions].filter(Boolean).join("\n\n");
+  const sources =
+    input.ownFolderOnly === true
+      ? (["project", "local"] as const)
+      : (["user", "project", "local"] as const);
+  const { deny = [], ask = [] } = strict?.rules ?? {};
+  // Claude Code's own rule to ask, beside the hook's: either alone puts the call to us.
+  const asked = [...askRules(askFirst), ...ask];
   return {
     pathToClaudeCodeExecutable: executable,
     cwd: input.cwd,
     env: {
       ...claudeEnv(input.env, input.home),
       CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
+      ...((permissionMode === "default" || input.rules !== undefined) && {
+        CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+      }),
       ...(input.asksEveryTime === true && { CLAUDE_CODE_DISABLE_CRON: "1" }),
       ...(input.ownFolderOnly === true && {
         CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-        CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
         CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
         CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
         ENABLE_CLAUDEAI_MCP_SERVERS: "false",
@@ -415,15 +444,24 @@ export function queryOptions(
     systemPrompt: {
       type: "preset",
       preset: "claude_code",
-      ...(input.instructions === "" ? {} : { append: input.instructions }),
+      ...(append === "" ? {} : { append }),
     },
-    settingSources:
-      input.ownFolderOnly === true ? ["project", "local"] : ["user", "project", "local"],
+    settingSources: sources.filter(
+      (source) => source === "user" || strict?.without.includes(source) !== true,
+    ),
+    ...(strict !== undefined &&
+      strict.skills.length > 0 && {
+        plugins: strict.skills.map(({ path }) => ({
+          type: "local" as const,
+          path,
+          skipMcpDiscovery: true,
+        })),
+      }),
     ...(input.ownFolderOnly === true && {
       verbatimPrompts: true,
       strictMcpConfig: true,
       tools: [...KEPT_TOOLS],
-      skills: ownSkills(input.cwd),
+      skills: [...ownSkills(input.cwd), ...(strict?.skills ?? []).flatMap(({ names }) => names)],
     }),
     permissionMode,
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
@@ -437,6 +475,7 @@ export function queryOptions(
         : undefined,
       callbacks.ticketTool,
       askFirst.length > 0 || input.ownFolderOnly === true || strict !== undefined,
+      callbacks.afterTool,
     ),
     stderr: callbacks.stderr,
     includePartialMessages: true,
@@ -449,16 +488,20 @@ export function queryOptions(
       ...((input.asksEveryTime === true || askFirst.length > 0 || strict !== undefined) && {
         disableAllHooks: true,
       }),
-      ...(strict !== undefined && strict.length > 0 && { disabledMcpjsonServers: [...strict] }),
+      ...(refusesCommands(input) && !skillCommands && { disableSkillShellExecution: true }),
+      ...(strict !== undefined &&
+        strict.servers.length > 0 && { disabledMcpjsonServers: [...strict.servers] }),
       ...(input.ownFolderOnly === true && {
         autoMemoryEnabled: false,
         disableClaudeAiConnectors: true,
         claudeMdExcludes: instructionsAbove(input.cwd),
       }),
-      ...((input.ownFolderOnly === true || askFirst.length > 0) && {
+      ...((input.ownFolderOnly === true ||
+        askFirst.length > 0 ||
+        asked.length + deny.length > 0) && {
         permissions: {
-          // Claude Code's own rule to ask, beside the hook's: either alone puts the call to us.
-          ...(askFirst.length > 0 && { ask: askRules(askFirst) }),
+          ...((askFirst.length > 0 || asked.length > 0) && { ask: asked }),
+          ...(deny.length > 0 && { deny: [...deny] }),
           ...(input.ownFolderOnly === true && {
             blockReadsOutsideWorkingDirectories: true,
             ...(input.filesFolder !== undefined && { blockReadsExemptPaths: [input.filesFolder] }),
@@ -714,7 +757,7 @@ function claudePrintCall(
       "dontAsk",
     ],
     cwd: input.cwd,
-    env: claudeEnv(input.env, input.home),
+    env: { ...claudeEnv(input.env, input.home), CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" },
     stdin,
   };
 }

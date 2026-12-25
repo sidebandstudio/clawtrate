@@ -12,6 +12,7 @@ import { repairFor } from "@clawtrate/core";
 
 import { runsComputer } from "./access.ts";
 import { waitsForBots } from "./engine-update.ts";
+import { botsElsewhere, machineName } from "./format.ts";
 import { downloadBlocked, handoffLocked, restartCapability } from "./update-restart.ts";
 
 type Reading = {
@@ -291,6 +292,7 @@ export function useDesktopUpdateSnapshot(
   const engineNewest = phase === "current";
   return {
     ...reading,
+    computer: { name: machineName(connection), own: !botsElsewhere(connection) },
     ...(engine && { engine }),
     ...(engineKept && { engineKept }),
     ...(engineUpdating && { engineUpdating }),

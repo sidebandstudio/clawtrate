@@ -162,7 +162,7 @@ function UpdatePanel({
 
 /**
  * The update button, while the update has something to say. "Update available" and "Restart
- * to Update" open the panel, as do "Engine update", "Updating engine…" and "Engine update waiting".
+ * to Update" open the panel, as do "Update Devbox", "Updating Devbox…" and "Devbox update waiting".
  * Restarting the app can't be pressed. Every other state opens Updates. Restart asks first only
  * while something unsent would be lost: a message, a file or a passage.
  */
@@ -194,6 +194,7 @@ export function UpdateButton({
     reading.engineUpdating,
     result !== null,
     reading.engineWaits,
+    reading.computer,
   );
   const s = reading.snapshot;
   const capability = s && restartCapability(s);
@@ -226,7 +227,7 @@ export function UpdateButton({
         data-tone={entry.tone}
         data-shape={round ? "round" : undefined}
         aria-label={entry.name}
-        title={round ? entry.text : undefined}
+        title={entry.full ?? (round ? entry.text : undefined)}
         aria-disabled={entry.press === "none" || undefined}
         popoverTarget={panelled ? panel : undefined}
         style={panelled ? ({ anchorName: `--${panel}` } as CSSProperties) : undefined}
@@ -279,8 +280,8 @@ export function UpdateButton({
 }
 
 /**
- * Says each new state of the update button once, politely, wherever the
- * button is shown. Progress is left to Settings → Updates.
+ * Says each new state of the update button once, politely, wherever the button is shown, and again
+ * for another computer in the same state. Progress is left to Settings → Updates.
  */
 export function UpdateAnnouncer({ reading }: { reading: Reading }) {
   const entry = updateEntry(
@@ -290,14 +291,16 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
     reading.engineUpdating,
     false,
     reading.engineWaits,
+    reading.computer,
   );
-  const state = entry?.state ?? null;
-  const [said, setSaid] = useState<{ state: string | null; text: string }>({
-    state,
-    text: "",
-  });
-  if (said.state !== state)
-    setSaid({ state, text: entry ? entry.name.replace(/\. Open Updates$/, "") : "" });
+  // An engine's words are the same until its state or its computer changes.
+  const now = entry ? (entry.full ?? entry.state) : null;
+  const [said, setSaid] = useState<{ of: string | null; text: string }>({ of: now, text: "" });
+  if (said.of !== now)
+    setSaid({
+      of: now,
+      text: entry ? (entry.full ?? entry.name.replace(/\. Open Updates$/, "")) : "",
+    });
   return (
     <span className="visually-hidden" role="status" data-testid="update-announcer">
       {said.text}

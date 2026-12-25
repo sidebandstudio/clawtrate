@@ -10,6 +10,7 @@ import {
   NOW,
   openFixture,
   picture,
+  repeatsAlone,
   sentStamp,
   settle,
   SIZES,
@@ -807,6 +808,18 @@ test("F-054: a double-click's second click creates nothing, however fast the fir
   await expect(page.locator(".composer-input")).toBeFocused();
   await row.click();
   await expect.poll(async () => (await sent(page, "newTask")).length).toBe(3);
+});
+
+test("#5578: a held Enter or Space on New task creates nothing, and a new press creates one", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  await page.getByRole("button", { name: "New task with Otto" }).focus();
+  for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
+  await settle(page);
+  expect(await sent(page, "newTask")).toHaveLength(0);
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await sent(page, "newTask")).length).toBe(1);
 });
 
 test("F-022: leaving a task whose opening read the gateway refused keeps its dot and the badge, also with an explicit unread mark", async ({

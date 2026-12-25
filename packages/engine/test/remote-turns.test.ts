@@ -2856,16 +2856,8 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
   it.each([
     [new CantAskEveryTimeError(), /Update Codex on .+ to use Ask before changes\./],
     [
-      new FolderSettingsError({ place: ".mcp.json", count: "unread", names: [] }),
-      /A settings file in .+'s folder can't be read \(\.mcp\.json\)\. Fix or remove it, then try again\./,
-    ],
-    [
-      new FolderSettingsError({
-        place: ".claude/settings.json",
-        count: 4,
-        names: ["env", "private words", "sandbox"],
-      }),
-      /'s folder has settings that Ask before changes doesn't allow \(env, sandbox and 2 more in \.claude\/settings\.json\)\. Take them out, or turn off Ask before changes\./,
+      new FolderSettingsError(".claude/settings.json"),
+      /A settings file in .+'s folder can't be read \(\.claude\/settings\.json\)\. Fix or remove it, then try again\./,
     ],
     [
       new FolderSettingsError("unchecked"),
@@ -3686,6 +3678,25 @@ describe("the home's remote adapter", () => {
     expect(mark()).toBeUndefined();
   });
 
+  it("#5570: prices missing from that computer's next list are as it last said them", () => {
+    const { hub, link } = linked();
+    const says = (models: object[]) =>
+      link.receive({
+        ...{ kind: "agents", agents: { opencode: CODEX_THERE }, signIns: { opencode: "ready" } },
+        models: { opencode: models },
+      });
+    const prices = () =>
+      hub.models("machine-1", "opencode")?.map(({ id, free }) => [id, free] as const);
+    says([{ id: "opencode/paid", free: false }]);
+    says([{ id: "opencode/paid" }, { id: "opencode/new" }]);
+    expect(prices()).toEqual([
+      ["opencode/paid", false],
+      ["opencode/new", undefined],
+    ]);
+    says([{ id: "opencode/paid", free: true }]);
+    expect(prices()).toEqual([["opencode/paid", true]]);
+  });
+
   /** A session opened there, with each event it heard kept, and its turns and tool requests. */
   const opened = async (more: Partial<OpenSessionInput> = {}, hub?: MachineHub) => {
     const at = linked(hub);
@@ -3862,6 +3873,32 @@ describe("the home's remote adapter", () => {
         name: `server-${n}`,
       })),
     );
+  });
+
+  it("#5080: takes what a machine says of a bot's folder only as far as it is known", async () => {
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const open = sent[0]!;
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    const seen: AgentEvent[] = [];
+    (await opening).subscribe((event) => seen.push(event));
+    const known = [
+      { kind: "folder_asks_each" },
+      { kind: "folder_settings_off", helpers: true, mark: "a1" },
+      { kind: "folder_settings_off", helpers: false, mark: "a", missing: ["commands", "tools"] },
+      { kind: "folder_settings_off", helpers: false, mark: "s", missing: [], skills: "some" },
+    ];
+    for (const notice of [
+      ...known,
+      { kind: "folder_settings_off", helpers: "yes", mark: "a1" },
+      { kind: "folder_settings_off", helpers: true, mark: "n".repeat(NAME_CHARS + 1) },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: "tools" },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: ["tools", "a word"] },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: Array(5).fill("tools") },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: [], skills: "a word" },
+    ])
+      link.receive({ kind: "event", sid: open.sid, event: { type: "notice", notice } });
+    expect(seen.flatMap((each) => (each.type === "notice" ? [each.notice] : []))).toEqual(known);
   });
 
   it("#2531: a machine that disconnects closes its sessions, and opens none until it is back", async () => {

@@ -11,7 +11,14 @@ import {
   type ScriptStep,
   type ToolServer,
 } from "@clawtrate/agents";
-import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -104,7 +111,17 @@ function standIn(home: string, more: Frame = {}) {
       find: async () => APP,
       env: { HOME: home, PATH: process.env.PATH ?? "", SECRET_TOKEN: "never" },
       cwd: home,
-      ms: typeof more.ms === "number" ? more.ms : 10_000,
+      /**
+       * `more.ms` is for the command that hangs. The look before a send keeps the usual time: on a
+       * busy computer it can take longer than that, and then nothing would be sent.
+       */
+      get ms() {
+        const usual = 10_000;
+        if (typeof more.ms !== "number") return usual;
+        const log = join(home, "t3-stand-in.log");
+        const looked = existsSync(log) && readFileSync(log, "utf8").includes('"command":"show"');
+        return more.hang === "send" && !looked ? usual : more.ms;
+      },
     } satisfies T3CodeReach,
     runs: (): Frame[] =>
       readFileSync(join(home, "t3-stand-in.log"), "utf8")
@@ -242,6 +259,9 @@ async function engineWith(
       computer: { host: "Studio.local", os: "darwin", arch: "arm64" },
       t3Code: {
         ...t3.reach,
+        get ms() {
+          return t3.reach.ms;
+        },
         find: () => {
           looks += 1;
           return options.gone === true ? Promise.resolve(undefined) : t3.reach.find();

@@ -133,9 +133,10 @@ describe("a look at OpenCode", () => {
   it("reads its sign-in, its models and its own default, and closes the session it opened", async () => {
     const folder = withProgram();
     const { adapter, calls, programs } = looking();
-    const env = { PATH: folder, KEPT: "yes" };
+    const given = { PATH: folder, KEPT: "yes" };
     const cwd = tempDir("engine-cwd-");
-    const look = await adapter.look(lookOf({ env, cwd }));
+    const look = await adapter.look(lookOf({ env: given, cwd }));
+    const env = { ...given, npm_config_audit: "false" };
     expect(look).toEqual({
       found: true,
       signedIn: true,
@@ -187,6 +188,20 @@ describe("a look at OpenCode", () => {
     const read = await looking({ auth: { code: 0, stdout: SIGNED_OUT } }).adapter.look(lookOf());
     expect(read).toMatchObject({ found: true, models: expect.any(Array) });
     expect("signedIn" in read).toBe(false);
+  });
+
+  it("#5467: with no sign-in listed, says so when all it can run are its own free models", async () => {
+    const auth = { code: 0, stdout: SIGNED_OUT };
+    const own = { code: 0, stdout: "opencode/big-pickle\nopencode/iceman-free\n" };
+    const look = async (more: Parameters<typeof looking>[0], input: Partial<LookInput> = {}) =>
+      "onlyFree" in (await looking({ auth, models: own, ...more }).adapter.look(lookOf(input)));
+    expect(await look({})).toBe(true);
+    // Also at a look that keeps the list there is.
+    expect(await look({}, { readModels: () => false })).toBe(true);
+    // One of another provider's among them, or a sign-in: not only those.
+    expect(await look({ models: { code: 0, stdout: LISTED } })).toBe(false);
+    expect(await look({ auth: { code: 0, stdout: SIGNED_IN } })).toBe(false);
+    expect(await look({ auth: { code: 0, stdout: "Unknown command\n" } })).toBe(false);
   });
 
   it("says nothing of its sign-in when that list can't be read, and still lists its models", async () => {

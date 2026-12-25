@@ -671,6 +671,7 @@ const runError = object<RunError>()({
   quiet: FLAG,
   reason: ENUM,
   resetsAt: NUMBER,
+  free: FLAG,
   subscription: ID,
   worksOn: ID,
   choice: ID,
@@ -1102,6 +1103,12 @@ const engineLine = union<EngineLine, "kind">("kind")({
     agent: ENUM,
   }),
   "folder-tools-off": object<Extract<EngineLine, { kind: "folder-tools-off" }>>()({ kind: ENUM }),
+  "folder-asks-each": object<Extract<EngineLine, { kind: "folder-asks-each" }>>()({ kind: ENUM }),
+  "folder-settings-off": object<Extract<EngineLine, { kind: "folder-settings-off" }>>()({
+    kind: ENUM,
+    missing: list(4, ENUM),
+    skills: ENUM,
+  }),
   // The engine cuts what was blocked and the rule to 200 characters each.
   blocked: object<Extract<EngineLine, { kind: "blocked" }>>()({
     kind: ENUM,
@@ -1760,6 +1767,7 @@ const bot = flagged<Bot>()({
   // At most 64 names, as its rules.
   askFirst: json(MAX_BOT_RULES_CHARS),
   canAsk: json(2_048),
+  google: json(2_048),
   allowed: json(MAX_BOT_ALLOWED_CHARS),
   // A time or null for each of the 64 actions the engine keeps at most (`ALLOWED_MAX`).
   allowedAt: json(1_024),
@@ -2083,6 +2091,7 @@ const catalogModel = object<CatalogModel>()({
   supportsFast: FLAG,
   today: NAME,
   note: NAME,
+  noGoogle: FLAG,
 });
 const account = object<GatewayAccount>()({
   id: ID,
@@ -2106,11 +2115,13 @@ const account = object<GatewayAccount>()({
   ownSignIn: ENUM,
   ownSignedOutBecause: ENUM,
   neverSignedIn: FLAG,
+  freeModels: ENUM,
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
   subscription: ID,
   models: list(MAX_ACCOUNT_MODELS, catalogModel),
+  noGoogle: FLAG,
 });
 const signInMethod = object<SignInMethod>()({
   id: ID,
@@ -2415,6 +2426,11 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     computer: NAME,
     app: FLAG,
   }),
+  markedAlready: object<NonNullable<ClawtrateState["markedAlready"]>>()({
+    id: ID,
+    computer: NAME,
+    count: NUMBER,
+  }),
   deviceJoined: object<NonNullable<ClawtrateState["deviceJoined"]>>()({
     id: ID,
     name: NAME,
@@ -2456,6 +2472,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       canInstall: FLAG,
       canSignIn: FLAG,
       signsInBy: ENUM,
+      freeModels: ENUM,
       signInAccounts: list(4, ENUM),
       installCommand: text(512),
       signInCommand: text(512),

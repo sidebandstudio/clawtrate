@@ -113,6 +113,10 @@ function claudeCode() {
   const running = Promise.withResolvers<ClaudeQuery["options"]>();
   const adapter = new ClaudeAdapter({
     claudePath,
+    startProgram: () => ({
+      ended: Promise.resolve({ code: 0, stdout: "2.1.337 (Claude Code)\n" }),
+      stop() {},
+    }),
     log: () => {},
     run: ({ prompt, options }) => {
       void prompt[Symbol.asyncIterator]()

@@ -266,23 +266,29 @@ export const searchScope = (label: string): Selector => ({
 /** Back from the list, through the bot's conversation, to Home. */
 export const backToBots = (): Step[] => [navBack(), waitFor(chatMore), navBack("Home")];
 
-export const waitFor = (selector: Selector | string, ms = 60_000): Step => ({
-  extendedWaitUntil: { visible: selector, timeout: ms },
-});
 /**
- * Wait up to `ms` for `selector` to go, then look once more. Maestro stands on its last read of
- * the screen, and on a slow runner one read can take much of the wait: a read that began before
- * the element went, and ended past the deadline, would fail the wait although it has gone (#5286).
- * The last look is the check's: its timeout of 0 makes it one look, with no time of its own.
+ * Wait up to `ms` for `selector` to show (`waitFor`) or go (`waitGone`), then look once more.
+ * Maestro stands on its last read of the screen, and on a slow runner one read can take much of
+ * the wait: a read that began before the element showed or went, and ended past the deadline,
+ * would fail the wait although it had (#5286, #5528). The last look is the check's: its timeout
+ * of 0 makes it one look, with no time of its own.
  */
-export const waitGone = (selector: Selector | string, ms = 60_000): Step => ({
+const waitThenLook = (
+  until: "visible" | "notVisible",
+  selector: Selector | string,
+  ms: number,
+): Step => ({
   runFlow: {
     commands: [
-      { extendedWaitUntil: { notVisible: selector, timeout: ms, optional: true } },
-      { extendedWaitUntil: { notVisible: selector, timeout: 0 } },
+      { extendedWaitUntil: { [until]: selector, timeout: ms, optional: true } },
+      { extendedWaitUntil: { [until]: selector, timeout: 0 } },
     ],
   },
 });
+export const waitFor = (selector: Selector | string, ms = 60_000): Step =>
+  waitThenLook("visible", selector, ms);
+export const waitGone = (selector: Selector | string, ms = 60_000): Step =>
+  waitThenLook("notVisible", selector, ms);
 /**
  * The label of each press a `tapUntilGone`, `tapUntilShown` or `holdUntilShown` makes, in order,
  * as Maestro's output names it, and whether it taps or holds.

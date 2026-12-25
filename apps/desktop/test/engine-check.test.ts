@@ -2,6 +2,7 @@
 // or its sign-in: over real engines in this process with the scripted agent, at made-up addresses
 // that lead to loopback, and over a made-up transport for SSH. No real network, proxy or `ssh`.
 import {
+  chatsReadNow,
   createEngineClient,
   engineLink,
   type EngineSocket,
@@ -738,7 +739,9 @@ describe("a machine reached over SSH", () => {
     const made = await added();
     const { box, fake, runtime } = made;
     fake.say.update = Promise.resolve({ refused: "not-running" });
-    runtime.updateEngine((await connected(runtime)).id, false);
+    const { id: homeId } = await connected(runtime);
+    await until(runtime.client.store, chatsReadNow);
+    runtime.updateEngine(homeId, false);
     const card = { phase: "failed", reason: "not-running", ssh: "ran" };
     await until(runtime.client.store, ({ engineUpdate }) => engineUpdate?.phase === "failed");
     const { id } = await newKey(made);
@@ -747,6 +750,37 @@ describe("a machine reached over SSH", () => {
     await connected(runtime);
     // On the version the earlier one ran.
     const { connection, engineUpdate } = runtime.client.state;
+    expect(connection.serverVersion).toBe(box.owner.state.connection.serverVersion);
+    expect(engineUpdate).toBeUndefined();
+  });
+
+  it("#5589: a link of another engine there puts away how the earlier one's update ended, also with no key kept for that one", async () => {
+    const box = await studio();
+    // As an engine from before keys.
+    let shows = false;
+    const { runtime, fake, ended, kept } = await overSsh(box, {}, undefined, (path, url) =>
+      throughSocket(path, url.endsWith("/key") && !shows ? `${url}-none` : url),
+    );
+    runtime.add("box");
+    expect((await ended()).status).toBe("done");
+    const { id } = await connected(runtime);
+    fake.say.update = Promise.resolve({ refused: "not-running" });
+    await until(runtime.client.store, chatsReadNow);
+    runtime.updateEngine(id, false);
+    await until(runtime.client.store, ({ engineUpdate }) => engineUpdate?.phase === "failed");
+    expect((await kept())!.key).toBeUndefined();
+
+    const other = await studio();
+    shows = true;
+    fake.say.engineId = other.engine.engineId;
+    fake.say.port = fake.say.leadsTo = other.port;
+    const { code } = (await other.owner.call("device.code.create", { host: null })) as {
+      code: string;
+    };
+    const link = engineLink(`127.0.0.1:${other.port}`, code, undefined, other.key);
+    expect(await runtime.connect(link, undefined, id)).toEqual({ kind: "connected" });
+    const { connection, engineUpdate } = runtime.client.state;
+    expect(connection.gatewayId).toBe(other.engine.engineId);
     expect(connection.serverVersion).toBe(box.owner.state.connection.serverVersion);
     expect(engineUpdate).toBeUndefined();
   });

@@ -1,7 +1,7 @@
 - status
 - region "Conversation":
-  - status "Engine restarting…":
-    - strong: Engine restarting…
+  - status "Restarting Clawtrate on Devbox…":
+    - strong: Restarting Clawtrate on Devbox…
   - button "Back to bots"
   - button "Otto, Disk almost full on the media box. Show details.": Otto
   - button "Show work panel"

@@ -89,6 +89,7 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
         ...(bot.canAsk.shellAndWeb && { shellAndWeb: bot.canAsk.shellAndWeb }),
       },
     }),
+    ...(bot.google !== undefined && { google: { ...bot.google } }),
     ...(bot.allowed !== undefined && {
       allowed: bot.allowed.map((each, at) => {
         const on = bot.allowedOn?.[at];
@@ -348,6 +349,7 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   canInstall: agent.canInstall,
   canSignIn: agent.canSignIn,
   ...(agent.signsInBy === undefined ? {} : { signsInBy: agent.signsInBy }),
+  ...(agent.freeModels === undefined ? {} : { freeModels: agent.freeModels }),
   ...(agent.signInAccounts === undefined ? {} : { signInAccounts: agent.signInAccounts }),
   installCommand: agent.installCommand,
   ...(!agent.canSignIn && agent.signInCommand !== null && { signInCommand: agent.signInCommand }),

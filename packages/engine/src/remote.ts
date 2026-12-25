@@ -12,6 +12,7 @@ import {
   CARD_TEXT_MAX_CHARS,
   ENGINE_PROOF_MAX_CHARS,
   ENGINE_TICKET,
+  FOLDER_PARTS,
   FolderSettingsError,
   settingsRefusalOf,
   ENGINE_TICKET_ARGUMENT,
@@ -33,7 +34,7 @@ import type {
   ToolServer,
   TurnFile,
 } from "@clawtrate/agents";
-import { shellModels, shownModels, type KeptModel } from "./agents/models.ts";
+import { shellModels, shownModels, withKnownPrices, type KeptModel } from "./agents/models.ts";
 import { FOLLOW_LOOK_MS, LOOK_DEADLINE_MS } from "./agents/setup.ts";
 import {
   type FileToCarry,
@@ -448,6 +449,7 @@ function fitsEvent(event: Members): boolean {
         maybe(failure.tooLong, (flag) => flag === true) &&
         maybe(failure.acted, (flag) => flag === true) &&
         maybe(failure.rulesNotHeld, (flag) => flag === true) &&
+        maybe(failure.free, (flag) => flag === true) &&
         (failure.kind !== "no_answer" || isText(failure.step))
       );
     }
@@ -481,6 +483,18 @@ function fitsEvent(event: Members): boolean {
         ((notice.kind === "warning" && isLine(notice.text)) ||
           (notice.kind === "tool_server_failed" && isName(notice.name)) ||
           notice.kind === "folder_tools_off" ||
+          notice.kind === "folder_asks_each" ||
+          (notice.kind === "folder_settings_off" &&
+            typeof notice.helpers === "boolean" &&
+            isName(notice.mark) &&
+            maybe(
+              notice.missing,
+              (missing) =>
+                Array.isArray(missing) &&
+                missing.length <= FOLDER_PARTS.length &&
+                missing.every((part) => FOLDER_PARTS.includes(part)),
+            ) &&
+            maybe(notice.skills, (skills) => skills === "some" || skills === "all")) ||
           notice.kind === "engine_tools_ready")
       );
     }
@@ -581,8 +595,12 @@ function namedFields(event: Members, rules: BotRules | undefined): Members {
       return { ...named, commands: each(event.commands, "name", "kind", "description", "hint") };
     case "notice": {
       const { kind } = event.notice as Members;
-      const said = { warning: "text", tool_server_failed: "name" }[kind as string] ?? "kind";
-      return { ...named, notice: only(event.notice, ["kind", said]) };
+      const said = {
+        warning: ["text"],
+        tool_server_failed: ["name"],
+        folder_settings_off: ["helpers", "mark", "missing", "skills"],
+      }[kind as string];
+      return { ...named, notice: only(event.notice, ["kind", ...(said ?? [])]) };
     }
     default:
       return named;
@@ -1430,7 +1448,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                 for (const agent of Object.keys(link.agents).filter(isOffered)) {
                   const list = Object.hasOwn(given, agent) ? given[agent] : undefined;
                   const models = shellModels(list as readonly AgentModel[] | undefined);
-                  if (models !== null) lists.set(agent, models);
+                  // Prices that didn't come with it are as they last were, as here.
+                  if (models !== null) lists.set(agent, withKnownPrices(models, lists.get(agent)));
                   // A look that finished without a list clears the last one, as here. The first
                   // word of a link has no sign-ins yet, and clears nothing.
                   else if (Object.hasOwn(looked, agent) && looked[agent] !== "unchecked")
@@ -1441,7 +1460,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                   .sort(([a], [b]) => (a < b ? -1 : 1))
                   .map(([agent, models]) => ({
                     agent: agent as BotAgent,
-                    models: shownModels(models),
+                    models: shownModels(models, agent),
                   }));
                 const mark = createHash("sha256").update(JSON.stringify(agents)).digest("hex");
                 if (agents.length === 0) shownLists.delete(machineId);
