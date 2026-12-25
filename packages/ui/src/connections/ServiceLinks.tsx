@@ -1128,6 +1128,14 @@ export function useServiceLinks({
               busy={busy}
               disabled={linkable.length === 0 || waiting}
               onAdd={() => start(service)}
+              onChannel={
+                service === "discord" && chat
+                  ? () => {
+                      setOver(null);
+                      linkChannel(chat.id);
+                    }
+                  : undefined
+              }
               onClose={() => setOver(null)}
             />
           )}
