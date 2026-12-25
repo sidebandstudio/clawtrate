@@ -28,6 +28,30 @@
   Var clawtratePerUserLink
 !endif
 
+; Clawtrate's entry in this account's startup list (#5665), which the app itself writes
+; (apps/desktop/src/main/sign-in-start.ts), always to HKCU. The macro takes it away only when it
+; starts the app in DIR, and with it the app's own note that it added one, so a copy installed later
+; may add it again. An entry that isn't there leaves the note: the person deleted it, and it stays
+; deleted. Whether the person has it off in Windows is another value, under
+; Explorer\StartupApproved\Run. Nothing here reads, writes or deletes that one.
+!macro CLAWTRATE_REMOVE_SIGN_IN DIR
+  Push $0
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
+  ${if} $0 == '"${DIR}\${APP_EXECUTABLE_FILENAME}" --at-login'
+    ClearErrors
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
+    ${ifNot} ${Errors}
+      SetShellVarContext current
+      Delete "$APPDATA\${PRODUCT_NAME}\sign-in-start"
+      ${if} $installMode == "all"
+        SetShellVarContext all
+      ${endif}
+    ${endif}
+    ClearErrors
+  ${endif}
+  Pop $0
+!macroend
+
 !macro customInit
   ReadRegStr $clawtratePerUserDir HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
 !macroend
@@ -46,6 +70,16 @@
       ${endif}
     ${endif}
   ${endif}
+  ; An entry at sign-in goes with the app it starts: moved to another folder, or replaced by an
+  ; install for everyone, which has none. The moved app adds its own at its first start.
+  ${if} $clawtratePerUserDir != ""
+    ${ifNot} ${FileExists} "$clawtratePerUserDir\${APP_EXECUTABLE_FILENAME}"
+      !insertmacro CLAWTRATE_REMOVE_SIGN_IN "$clawtratePerUserDir"
+    ${elseif} $installMode == "all"
+    ${andIf} $clawtratePerUserDir == $INSTDIR
+      !insertmacro CLAWTRATE_REMOVE_SIGN_IN "$clawtratePerUserDir"
+    ${endif}
+  ${endif}
 !macroend
 
 !macro customUnInstall
@@ -56,6 +90,7 @@
     ${if} $clawtrateLinkCommand == '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" -- "%1"'
       DeleteRegKey SHELL_CONTEXT "Software\Classes\clawtrate"
     ${endif}
+    !insertmacro CLAWTRATE_REMOVE_SIGN_IN "$INSTDIR"
     ; The installer wrote it to the current user's folder whatever the install mode.
     ${if} $installMode == "all"
       SetShellVarContext current

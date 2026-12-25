@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { APP_ID, builderConfig, fuses, macSigningRequested } from "../packaging/config.ts";
 import { fuseMismatches } from "../packaging/fuse-check.ts";
+import { SIGN_IN_MARK, signInCommand, STARTUP_KEYS } from "../src/main/sign-in-start.ts";
 
 const APP = join(import.meta.dirname, "..");
 // The marker Electron embeds before the version and fuse bytes in an executable.
@@ -108,6 +109,32 @@ describe("packaging configuration", () => {
     );
     expect(install.match(/DeleteRegKey/g)).toHaveLength(1);
     expect(script.match(/DeleteRegKey HKCU/g)).toHaveLength(1);
+  });
+
+  it("#5665: takes away only the entry at sign-in that starts the app it removes, and never touches the person's choice in Windows", () => {
+    const script = readFileSync(join(APP, "packaging/installer.nsh"), "utf8");
+    const code = script.replaceAll(/^\s*;.*$/gm, "");
+    const macro = (name: string) =>
+      new RegExp(`!macro ${name}\\b.*\\n([\\s\\S]*?)!macroend`).exec(code)?.[1] ?? "";
+    const remove = macro("CLAWTRATE_REMOVE_SIGN_IN");
+    // The value and the command as the app writes them, and the mark it keeps in its data folder.
+    const run = `HKCU "${STARTUP_KEYS.run}" "\${APP_ID}"`;
+    expect(remove).toContain(`ReadRegStr $0 ${run}`);
+    const command = signInCommand("${DIR}").replace("Clawtrate.exe", "${APP_EXECUTABLE_FILENAME}");
+    expect(remove).toContain(`\${if} $0 == '${command}'`);
+    expect(remove.indexOf("${if} $0 ==")).toBeLessThan(remove.indexOf("DeleteRegValue"));
+    expect(remove).toContain(`Delete "$APPDATA\\\${PRODUCT_NAME}\\${SIGN_IN_MARK}"`);
+    expect(code.match(/DeleteRegValue .*/g)).toEqual([`DeleteRegValue ${run}`]);
+    expect(code).not.toContain("StartupApproved");
+    // An uninstall that is part of an update leaves it.
+    expect(macro("customUnInstall")).toMatch(
+      /^ {2}\$\{ifNot\} \$\{isUpdated\}[\s\S]*!insertmacro CLAWTRATE_REMOVE_SIGN_IN "\$INSTDIR"[\s\S]*^ {2}\$\{endif\}/m,
+    );
+    expect(code.match(/!insertmacro CLAWTRATE_REMOVE_SIGN_IN .*/g)).toEqual([
+      '!insertmacro CLAWTRATE_REMOVE_SIGN_IN "$clawtratePerUserDir"',
+      '!insertmacro CLAWTRATE_REMOVE_SIGN_IN "$clawtratePerUserDir"',
+      '!insertmacro CLAWTRATE_REMOVE_SIGN_IN "$INSTDIR"',
+    ]);
   });
 
   it("validates an output override before packaging on either platform", () => {

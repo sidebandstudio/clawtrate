@@ -1,5 +1,5 @@
-// Clawtrate's links (#103) as the installer leaves them when a person moves between an install for
-// themselves and one for every user. The real installer, made by the pinned electron-builder from
+// Clawtrate's links (#103) and its entry in the account's startup list (#5665) as the installer
+// leaves them when a person moves between an install for themselves and one for every user. The real installer, made by the pinned electron-builder from
 // this checkout's installer.nsh and installer settings around a stand-in app that never runs, is
 // installed, updated and removed with the arguments a person's install and the app's updater use,
 // but without the updater's --force-run, because the stand-in can't start.
@@ -7,7 +7,7 @@
 //
 // It writes the computer's own registry, under the account and under the machine, so it runs only
 // on a disposable GitHub-hosted Windows runner, elevated as those runners are, and only when no
-// link registration is there before it. Its installs carry a key of their own, and its folders are
+// link registration and no entry of Clawtrate's is there before it. Its installs carry a key of their own, and its folders are
 // in the runner's temporary folder.
 
 import { expect, test } from "@playwright/test";
@@ -25,6 +25,13 @@ import {
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { builderConfig } from "../apps/desktop/packaging/config.ts";
+import { APP_ID } from "../apps/desktop/src/main/identity.ts";
+import {
+  SIGN_IN_MARK,
+  signInCommand,
+  STARTUP_KEYS,
+  windowsStartupList,
+} from "../apps/desktop/src/main/sign-in-start.ts";
 import { runnerRefusal } from "../e2e-packaged/windows-beta/app.ts";
 
 const DESKTOP = join(import.meta.dirname, "../apps/desktop");
@@ -103,6 +110,12 @@ async function makeInstaller(root: string, guid: string): Promise<string> {
   return join(output, made[0]!);
 }
 
+/** The account's startup list, the person's choices for it in Windows, and the app's own mark. */
+const RUN = `HKCU\\${STARTUP_KEYS.run}`;
+const APPROVED = `HKCU\\${STARTUP_KEYS.approved}`;
+const MARK = join(process.env.APPDATA ?? "", "Clawtrate", SIGN_IN_MARK);
+const OTHER = "ClawtrateTestOther";
+
 let installer = "";
 let guid = "";
 let root = "";
@@ -135,6 +148,8 @@ if (refusal === null)
       expect(spawnSync("net", ["session"]).status, "an elevated process").toBe(0);
       for (const hive of ["HKCU", "HKLM"])
         expect(whole(`${hive}\\${CLASSES}`), `${hive}\\${CLASSES} before the check`).toBeNull();
+      expect(value(RUN, APP_ID), "an entry at sign-in before the check").toBeNull();
+      expect(existsSync(MARK), "a mark of one before the check").toBe(false);
       guid = randomUUID();
       started = true;
       installer = await makeInstaller(root, guid);
@@ -179,6 +194,13 @@ if (refusal === null)
       for (const hive of ["HKCU", "HKLM"])
         if (whole(`${hive}\\${CLASSES}`) !== null)
           spawnSync("reg", ["delete", `${hive}\\${CLASSES}`, "/f"]);
+      for (const [key, name] of [
+        [RUN, APP_ID],
+        [RUN, OTHER],
+        [APPROVED, APP_ID],
+      ] as const)
+        spawnSync("reg", ["delete", key, "/v", name, "/f"]);
+      rmSync(MARK, { force: true });
     });
 
     test.afterAll(() => {
@@ -303,5 +325,60 @@ if (refusal === null)
       await uninstall("HKLM");
       expect(whole(`HKLM\\${CLASSES}`)).toBeNull();
       expect(whole(OPENS)).toBeNull();
+    });
+
+    /** The entry the app in `dir` adds, and the mark it keeps of that. */
+    function addEntry(dir: string) {
+      spawnSync("reg", ["add", RUN, "/v", APP_ID, "/d", signInCommand(dir), "/f"]);
+      expect(value(RUN, APP_ID)).toBe(signInCommand(dir));
+      mkdirSync(join(MARK, ".."), { recursive: true });
+      writeFileSync(MARK, "");
+    }
+
+    test("#5665: an update keeps the entry at sign-in, and an uninstall takes away only its own, with off in Windows left as it was", async () => {
+      const { user } = folders();
+      install("/S", "/currentuser", `/D=${user}`);
+      addEntry(user);
+      spawnSync("reg", ["add", RUN, "/v", OTHER, "/d", '"C:\\Other\\Other.exe"', "/f"]);
+      const off = ["/v", APP_ID, "/t", "REG_BINARY", "/d", "0300000011223344aabbdc01", "/f"];
+      expect(spawnSync("reg", ["add", APPROVED, ...off]).status).toBe(0);
+      const choices = whole(APPROVED);
+      install("--updated", "/S");
+      expect(value(RUN, APP_ID)).toBe(signInCommand(user));
+      expect(existsSync(MARK)).toBe(true);
+
+      await uninstall("HKCU");
+      expect(value(RUN, APP_ID)).toBeNull();
+      expect(existsSync(MARK)).toBe(false);
+      expect(value(RUN, OTHER)).toBe('"C:\\Other\\Other.exe"');
+      expect(whole(APPROVED)).toBe(choices);
+
+      // Another copy's entry stays, and with it the mark. So it is with none: a person deleted it.
+      install("/S", "/currentuser", `/D=${user}`);
+      addEntry(join(root, "Elsewhere"));
+      await uninstall("HKCU");
+      expect(value(RUN, APP_ID)).toBe(signInCommand(join(root, "Elsewhere")));
+      expect(existsSync(MARK)).toBe(true);
+      expect(whole(APPROVED)).toBe(choices);
+    });
+
+    test("#5665: an install moved to another folder, or replaced by one for everyone, leaves no entry for the old app", async () => {
+      const { user, machine } = folders();
+      const list = windowsStartupList({ ...STARTUP_KEYS, install: `Software\\${guid}` });
+      install("/S", "/currentuser", `/D=${user}`);
+      addEntry(user);
+      const moved = `${user}-moved`;
+      install("/S", "/currentuser", `/D=${moved}`);
+      expect(existsSync(join(user, "Clawtrate.exe"))).toBe(false);
+      expect(value(RUN, APP_ID)).toBeNull();
+      expect(existsSync(MARK)).toBe(false);
+      // The app reads which install it is from what the installer registered.
+      expect(await list.look()).toMatchObject({ entry: null, forOne: moved, forEveryone: null });
+
+      addEntry(moved);
+      install("/S", "/allusers", `/D=${machine}`);
+      expect(value(RUN, APP_ID)).toBeNull();
+      expect(existsSync(MARK)).toBe(false);
+      expect(await list.look()).toMatchObject({ entry: null, forOne: null, forEveryone: machine });
     });
   });
