@@ -34,8 +34,9 @@
   - group "Links":
     - heading "Links" [level=4]
     - text: Channel you linked on Dec 22 at 9:02 AM
-    - link "Open in Discord":
+    - link "Open in Discord, Channel you linked on Dec 22 at 9:02 AM":
       - /url: https://discord.com/channels/880000000000000001/880000000000000002
+      - text: Open in Discord
     - text: Goes to Pip.
     - button "Change bot, Channel you linked on Dec 22 at 9:02 AM": Change bot
     - button "Unlink, Channel you linked on Dec 22 at 9:02 AM": Unlink
