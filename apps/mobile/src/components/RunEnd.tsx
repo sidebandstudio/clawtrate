@@ -4,6 +4,9 @@
 // offers Try again first, Get help on the engine (HelpSheet.tsx), Raw with Copy request ID inside
 // it, and its round Dismiss; dismissed, it folds to a line with its title that opens it again.
 // A routine's run offers its routine's Run now in place of Try again, as Routines' (run-now.ts).
+// On the engine, a run a named subscription's usage limit stopped is the Mac's used-up card
+// (`UsedUp`): which one is used up and until when, and Move to another of its agent's; once
+// moved, that the bot runs on it, with Try again.
 // Try again sends what the desktop's does (`turnErrorOf`): the same message as a new run, on the
 // gateway the chat was opened on, with write held, once per press; a refusal is said under it,
 // scrubbed. Raw is read from core when it opens and shown scrubbed.
@@ -26,13 +29,19 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } 
 import { AccessibilityInfo, AppState, findNodeHandle, Pressable, View } from "react-native";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
-import { RUNS_ON_WORDS, untilWords } from "../../../../packages/ui/src/bots/runs-on-words.ts";
+import {
+  carryOnWith,
+  RUNS_ON_WORDS,
+  subscriptionName,
+  untilWords,
+  usedUpOf,
+} from "../../../../packages/ui/src/bots/runs-on-words.ts";
 import { formatJson } from "../../../../packages/ui/src/cards/raw-format.ts";
 import { HELP_WORDS } from "../../../../packages/ui/src/help-prompt.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { endingOf, type TurnErrorEnding } from "../../../../packages/ui/src/live.ts";
 import { failedRunOffer, startedChat } from "../../../../packages/ui/src/routines/runnable.ts";
-import { shownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { screenStamp, shownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { scrubValue } from "../presentation/action-details.ts";
 import { refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import {
@@ -199,6 +208,13 @@ export function TurnError({
 }) {
   const { c } = useTheme();
   const { client, send, redact, engine } = useRuntime();
+  const { limit } = row;
+  // Only a card a named subscription's usage limit stopped follows the subscriptions and the bot's.
+  const state = useSyncExternalStore(
+    limit?.subscription === undefined ? unchanging : client.store.subscribe,
+    client.store.get,
+  );
+  const accounts = state.accounts.accounts;
   const [dismissed, setDismissed] = useView<boolean>(
     env.taskKey,
     `turn-error:dismissed:${row.runId}`,
@@ -219,21 +235,55 @@ export function TurnError({
   >(null);
   const reading = useRef(false);
   const [retrying, setRetrying] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const runNow = useRoutineRunNow(row.routine);
   const { onOpenTask } = env;
   // The new run's chat, when it is another than this one.
   const chat = onOpenTask && runNow.chat !== env.taskKey ? runNow.chat : undefined;
-  // The reported reset is said only while it is ahead: the card wakes as it comes.
   const [now, setNow] = useState(Date.now);
-  const resetsAt = row.resetsAt !== null && row.resetsAt > now ? row.resetsAt : null;
+  // As the Mac, the reported reset is said only for a run that names no subscription, while ahead.
+  const resetsAt =
+    limit?.subscription === undefined && limit?.resetsAt !== undefined && limit.resetsAt > now
+      ? limit.resetsAt
+      : null;
+  const binding = state.accounts.bindings.find((each) => each.botId === env.botId);
+  const used = binding && limit ? usedUpOf({ error: limit }, accounts, now) : null;
+  // The card wakes as the reset the run reported comes, or its subscription's own, if sooner.
+  const wake = Math.min(
+    ...[limit?.resetsAt, used?.account.out?.until].filter(
+      (at): at is number => typeof at === "number" && at > now,
+    ),
+  );
   useEffect(() => {
-    if (resetsAt === null) return;
+    if (wake === Infinity) return;
     // No longer than a timer can hold: a far reset is waited for in steps.
-    const timer = setTimeout(() => setNow(Date.now()), Math.min(resetsAt - now, 2 ** 31 - 1));
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(wake - now, 2 ** 31 - 1));
     return () => clearTimeout(timer);
-  }, [resetsAt, now]);
+  }, [wake, now]);
+  const runsOn = binding && accounts.find((each) => each.id === binding.account);
+  const movedTo = used && runsOn?.id !== used.account.id ? runsOn : undefined;
+  // Its writes only on a connection that is connected and may manage, as the engine's other writes.
+  const live = state.connection.status === "connected" && state.connection.canManage;
+  const other = used && live && !movedTo ? carryOnWith(used.account, accounts, now) : undefined;
+  const title = !used
+    ? row.title
+    : redact(
+        movedTo
+          ? RUNS_ON_WORDS.nowRunsOn(env.bot, subscriptionName(movedTo, accounts, "inside"))
+          : used.until === null
+            ? RUNS_ON_WORDS.usedUpForNow(subscriptionName(used.account, accounts))
+            : RUNS_ON_WORDS.usedUp(
+                subscriptionName(used.account, accounts),
+                untilWords(used.until, now),
+              ),
+      );
+  // Try again and Run now only where they wouldn't just stop again: once moved. No Raw, as the Mac.
+  const retries = row.tryAgain !== null && (!used || (movedTo !== undefined && live));
+  const runsNow = runNow.offered !== null && (!used || movedTo !== undefined);
+  const helps = row.help && !movedTo;
+  const raw = row.raw && !used;
   const pressing = useRef(false);
   const mounted = useRef(false);
   useEffect(() => {
@@ -335,6 +385,40 @@ export function TurnError({
       });
   };
 
+  /** Move: one write, the Mac's (`UsedUp`), the bot's model and effort kept. */
+  const move = async () => {
+    if (!other || !binding || pressing.current) return;
+    pressing.current = true;
+    setRefused(null);
+    setMoving(true);
+    try {
+      await send({
+        type: "changeBotAccount",
+        botId: binding.botId,
+        account: other.id,
+        provider: other.provider,
+        model: binding.model ?? "",
+        effort: binding.effort,
+        stamp: await screenStamp(
+          { getState: client.store.get, subscribe: client.store.subscribe },
+          state.accounts.readOn ?? shownStamp(state.connection),
+        ),
+      });
+      AccessibilityInfo.announceForAccessibilityWithOptions(
+        redact(RUNS_ON_WORDS.nowRunsOn(env.bot, subscriptionName(other, accounts, "inside"))),
+        { queue: true },
+      );
+    } catch (error) {
+      if (!mounted.current) return;
+      const words = refusalWords(error, redact);
+      setRefused(words);
+      AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
+    } finally {
+      pressing.current = false;
+      if (mounted.current) setMoving(false);
+    }
+  };
+
   const copyRequest = async () => {
     if (!row.requestId) return;
     // The clipboard refused: the id above the button is there to select by hand.
@@ -347,12 +431,12 @@ export function TurnError({
         ref={line}
         testID="turn-error-line"
         accessibilityRole="button"
-        accessibilityLabel={row.title}
+        accessibilityLabel={title}
         onPress={() => fold(false)}
         style={{ minHeight: TOUCH.taskRow, justifyContent: "center", paddingHorizontal: 14 }}
       >
         <Txt size={S["text-sm"]} color="text-muted">
-          {row.title}
+          {title}
         </Txt>
       </Pressable>
     );
@@ -372,7 +456,7 @@ export function TurnError({
           <WarnIcon color={c.danger} />
         </View>
         <Txt testID="turn-error-title" weight="medium" style={{ flex: 1 }}>
-          {row.title}
+          {title}
         </Txt>
         <RoundButton
           ref={close}
@@ -395,7 +479,7 @@ export function TurnError({
           <CloseIcon color={c["text-muted"]} size={14} />
         </RoundButton>
       </View>
-      {row.reason !== "" && (
+      {row.reason !== "" && !used && (
         <Txt testID="turn-error-reason" size={S["text-sm"]} color="text-muted">
           {row.reason}
         </Txt>
@@ -433,19 +517,29 @@ export function TurnError({
             ]
           : [],
       )}
-      {(row.tryAgain || row.help || row.raw || runNow.offered || chat) && (
+      {(retries || other || helps || raw || runsNow || chat) && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
-          {row.tryAgain && (
+          {retries && (
             <Button
               testID="turn-error-retry"
               label={W.tryAgain}
-              variant={row.tryAgainLeads ? "primary" : "default"}
+              variant={row.tryAgainLeads || used ? "primary" : "default"}
               busy={retrying || row.tryAgain === "busy"}
               disabled={retrying || row.tryAgain === "busy"}
               onPress={tryAgain}
             />
           )}
-          {runNow.offered && (
+          {other && (
+            <Button
+              testID="turn-error-move"
+              label={redact(RUNS_ON_WORDS.moveTo(subscriptionName(other, accounts, "inside")))}
+              variant="primary"
+              busy={moving}
+              disabled={moving}
+              onPress={() => void move()}
+            />
+          )}
+          {runsNow && (
             <Button
               testID="turn-error-run-now"
               label={runNow.label}
@@ -462,14 +556,14 @@ export function TurnError({
               onPress={() => onOpenTask?.({ botId: env.botId, key: chat })}
             />
           )}
-          {row.help && (
+          {helps && (
             <Button
               testID="turn-error-help"
               label={HELP_WORDS.title}
               onPress={() => setHelpOpen(true)}
             />
           )}
-          {row.raw && (
+          {raw && (
             <Pressable
               testID="turn-error-raw-toggle"
               accessibilityRole="button"
