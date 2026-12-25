@@ -3816,6 +3816,11 @@ pre.instructions-text {
   margin-left: 4px;
 }
 
+/* A skill's row of two lines stands off its edges as "Messages from other bots" does. */
+.b-skills button.b-open:has(small) {
+  padding-block: 8px;
+}
+
 /* What is said of a skill wraps, and whose it is stays whole beside it. */
 .b-skills .b-row > dt {
   flex: 1;

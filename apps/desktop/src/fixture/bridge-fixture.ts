@@ -1255,7 +1255,8 @@ export function createFixtureBridge(
     if (command.type === "listKeptRules") return null;
     if (SKILL_COMMANDS.includes(command.type)) {
       sent.push(command);
-      const writes = command.type !== "listBotSkills" && command.type !== "readBotSkill";
+      const reads = ["listBotSkills", "listUnusedSkills", "readBotSkill"];
+      const writes = !reads.includes(command.type);
       if (writes && !state.connection.canManage)
         throw new Error("Changing skills requires admin access.");
       const answer = await skills.run(command as Parameters<typeof skills.run>[0]);
