@@ -1,5 +1,5 @@
-// The transport as it is on Windows, over stand-ins for its programs, run here on any system: only
-// the system's own folder rules are the test's. Nothing here runs a real `ssh` or reads a real
+// The transport as it is on Windows, over stand-ins for its programs, run here on macOS and Linux:
+// only the system's own folder rules are the test's. Nothing here runs a real `ssh` or reads a real
 // `~/.ssh`, and every dial ends at an engine or a server in this process.
 import { createEngineClient } from "@clawtrate/engine-client";
 import {
@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { throughStream } from "../../src/host/machine-socket.ts";
+import { streamForward } from "../../src/main/machines/stream-forward.ts";
 import { endProgram, machineTransport } from "../../src/main/machines/transport.ts";
 import { engineBox, until } from "./engine-box.ts";
 import { type Behaviour, type Fakes, fakes, installFake } from "./fake-programs.ts";
@@ -210,6 +211,27 @@ describe("the forward on Windows", () => {
     await Promise.all([closed(one), closed(two)]);
     expect(await held.ended).toMatchObject({ code: null });
   });
+});
+
+it("#2195: what an `ssh` wrote before its own clean end is read whole, however late the reader is", async () => {
+  const bytes = 100_000;
+  const child = spawn(process.execPath, ["-e", `process.stdout.write("x".repeat(${bytes}))`]);
+  const held = streamForward({
+    ssh: () => child,
+    end: () => {},
+    timeoutMs: 10_000,
+    checkWaitMs: 10_000,
+  });
+  const stream = held.dial!() as Duplex;
+  await once(child, "exit");
+  expect(child.exitCode).toBe(0);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  let read = 0;
+  for await (const chunk of stream) {
+    read += (chunk as Buffer).length;
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  expect(read).toBe(bytes);
 });
 
 describe("programs on Windows", () => {

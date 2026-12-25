@@ -12,6 +12,30 @@ import { tailscaleCheck } from "./tailscale-check.ts";
 const END_GRACE_MS = 2000;
 
 /**
+ * `child`'s input and output as one stream. Node closes a program's input once it exited, which ends
+ * a `Duplex.from` of both with what it wrote last still unread; this one ends with its output.
+ */
+function streamOf({ stdin, stdout }: ChildProcess): Duplex {
+  const stream = new Duplex({
+    read: () => void stdout!.resume(),
+    // One written after the program is gone goes nowhere, and its end is said by its output.
+    write: (chunk, _encoding, done) => void stdin!.write(chunk, () => done()),
+    final: (done) => void stdin!.end(() => done()),
+    destroy(error, done) {
+      stdin!.destroy();
+      stdout!.destroy();
+      done(error);
+    },
+  });
+  stdin!.on("error", () => {});
+  stdout!
+    .on("data", (chunk: Buffer) => void (stream.push(chunk) || stdout!.pause()))
+    .on("end", () => void stream.push(null))
+    .on("error", (error) => void stream.destroy(error));
+  return stream;
+}
+
+/**
  * `ssh`: starts one, or gives null when it can't be. `end`: ends one, with every program it started.
  * Until the engine answers in a dial it has a call's limits: `timeoutMs`, and from the first page
  * Tailscale's check names, `checkWaitMs`.
@@ -38,10 +62,8 @@ export function streamForward(options: {
       setImmediate(() => none.destroy(new Error("The connection could not be opened.")));
       return none;
     }
-    const { stdin, stdout, stderr } = child;
-    // @ts-expect-error Node takes a pair of its own streams; its types name only a web pair.
-    const stream: Duplex = Duplex.from({ readable: stdout, writable: stdin });
-    stream.on("error", () => {});
+    const { stdout, stderr } = child;
+    const stream = streamOf(child).on("error", () => {});
 
     let said = "";
     let asked: string | null = null;
@@ -66,7 +88,7 @@ export function streamForward(options: {
     if (onCheck) stderr!.on("data", heard);
     // Read to its end in any case: a full pipe would hold `ssh`.
     stderr!.on("error", () => {}).resume();
-    stdout!.once("readable", settled);
+    stdout!.once("data", settled);
 
     const stop = () => {
       settled();
