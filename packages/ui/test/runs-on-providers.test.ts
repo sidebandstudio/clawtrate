@@ -46,6 +46,7 @@ import {
   usedUpOf,
 } from "../src/bots/runs-on-words.ts";
 import { UsedUp } from "../src/bots/UsedUp.tsx";
+import { engineState } from "../src/bots/words.ts";
 import { HelpProvider } from "../src/help-context.tsx";
 import { RunEnding } from "../src/LiveTurn.tsx";
 import { Settings } from "../src/Settings.tsx";
@@ -599,6 +600,25 @@ describe("Settings › Providers", () => {
     ).toEqual([claude, `${codex} Not on this Mac.`]);
     // The welcome's rows take the same words from the same place.
     expect(toSetUp("codex", "this Mac")).toBe(`${codex} Not on this Mac.`);
+  });
+
+  it("#5805: an agent nobody has set up says so, as New bot does, until its free models are chosen or a bot is on it", () => {
+    const said = (freeModels: "offered" | "chosen", bots = 0) => {
+      const shell = {
+        ...SHELL,
+        subscriptions: [sub("opencode", "opencode", "Default", null)],
+        agents: [{ agent: "opencode", state: "unknown", freeModels }],
+      } as unknown as Parameters<typeof foldAccounts>[1];
+      const start = { ...initialState, connection, bots: BOTS };
+      const read = { gatewayId: "gw", target: 1, connectedAt: 9 };
+      const state = foldAccounts(start, shell, read, NOW);
+      const account = byId(state, "opencode:opencode");
+      const { line, warn } = providerRowState(account, [account], bots, "this Mac", NOW);
+      return { line, warn, newBot: engineState(account, "this Mac") };
+    };
+    expect(said("offered")).toEqual({ line: "Not set up", warn: false, newBot: "Not set up" });
+    expect(said("offered", 1).line).toBe("OpenCode · 1 bot");
+    expect(said("chosen")).toEqual({ line: "OpenCode · No bots yet", warn: false, newBot: null });
   });
 
   it("offers Sign in on the signed-out row alone, first run's, to a connection that may", () => {
