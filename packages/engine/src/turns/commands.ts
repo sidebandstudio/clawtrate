@@ -198,13 +198,14 @@ function noticeLine(payload: Payload): NoticeLine | undefined {
   if (payload.folderToolsOff === true) return { kind: "folder-tools-off" };
   if (payload.folderAsksEach === true) return { kind: "folder-asks-each" };
   if (typeof payload.folderSettingsOff === "object" && payload.folderSettingsOff !== null) {
-    const { helpers, missing } = payload.folderSettingsOff as Payload;
+    const { helpers, missing, skills } = payload.folderSettingsOff as Payload;
     return {
       kind: "folder-settings-off",
       helpers: helpers === true,
       ...(Array.isArray(missing) && {
         missing: FOLDER_PARTS.filter((part) => missing.includes(part)),
       }),
+      ...((skills === "some" || skills === "all") && { skills }),
     };
   }
   // Only the two programs that say their servers' state: another server has the engine's name.

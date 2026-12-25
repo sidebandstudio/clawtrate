@@ -1107,6 +1107,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
   "folder-settings-off": object<Extract<EngineLine, { kind: "folder-settings-off" }>>()({
     kind: ENUM,
     missing: list(4, ENUM),
+    skills: ENUM,
   }),
   // The engine cuts what was blocked and the rule to 200 characters each.
   blocked: object<Extract<EngineLine, { kind: "blocked" }>>()({

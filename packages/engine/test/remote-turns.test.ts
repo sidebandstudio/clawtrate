@@ -3886,6 +3886,7 @@ describe("the home's remote adapter", () => {
       { kind: "folder_asks_each" },
       { kind: "folder_settings_off", helpers: true, mark: "a1" },
       { kind: "folder_settings_off", helpers: false, mark: "a", missing: ["commands", "tools"] },
+      { kind: "folder_settings_off", helpers: false, mark: "s", missing: [], skills: "some" },
     ];
     for (const notice of [
       ...known,
@@ -3894,6 +3895,7 @@ describe("the home's remote adapter", () => {
       { kind: "folder_settings_off", helpers: true, mark: "a1", missing: "tools" },
       { kind: "folder_settings_off", helpers: true, mark: "a1", missing: ["tools", "a word"] },
       { kind: "folder_settings_off", helpers: true, mark: "a1", missing: Array(5).fill("tools") },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: [], skills: "a word" },
     ])
       link.receive({ kind: "event", sid: open.sid, event: { type: "notice", notice } });
     expect(seen.flatMap((each) => (each.type === "notice" ? [each.notice] : []))).toEqual(known);

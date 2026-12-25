@@ -874,8 +874,9 @@ export type FolderPart = (typeof FOLDER_PARTS)[number];
  * tool server of the session did not start, that the tool servers the bot's folder brings stay off
  * because the bot asks first (`folder_tools_off`), that it asks about each thing for its folder's
  * own settings (`folder_asks_each`) or works without them (`folder_settings_off`: `missing`, the
- * other parts of it the bot does without; `mark` is another once those are; `helpers` is for an
- * engine from before `missing`), or, for a session given the engine's `toolServer`,
+ * other parts of it the bot does without, and `skills`, whether some or all of its skills are left
+ * out; `mark` is another once those are; `helpers` is for an engine from before `missing`), or, for
+ * a session given the engine's `toolServer`,
  * that the server it has under that server's name is up (`engine_tools_ready`). Whether that
  * server is the engine's is the engine's to know: it heard from the session, or it did not. One
  * said before anyone listened is given to the first listener, at most `UNHEARD_NOTICES` of them.
@@ -892,6 +893,7 @@ export interface NoticeEvent {
         readonly helpers: boolean;
         readonly mark: string;
         readonly missing?: readonly FolderPart[];
+        readonly skills?: "some" | "all";
       }
     | { readonly kind: "engine_tools_ready" };
 }

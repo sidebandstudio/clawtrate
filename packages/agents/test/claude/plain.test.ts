@@ -514,6 +514,35 @@ describe("what a bot that asks first works with", () => {
     expect((await heldFolder(folder, env)).missing).toEqual(missing);
   });
 
+  const OFF = { [SHARED]: '{"env":{}}' };
+  const PATHS = ".claude/skills/paths";
+  const alone = { [`${PATHS}/SKILL.md`]: skill(""), [`${PATHS}/bin/a`]: "" };
+
+  it.each<[Files, string | undefined, string[]]>([
+    [{ ...OFF, [SKILL]: skill("") }, undefined, []],
+    [{ ...OFF, ...alone }, "all", []],
+    [{ ...OFF, ...alone, [SKILL]: skill("") }, "some", []],
+    [{ ...alone, [SKILL]: skill("") }, undefined, []],
+    [{ [LOCAL]: '{"env":{}}', ...alone }, undefined, []],
+    [{ ...OFF, [`${PATHS}/bin/a`]: "" }, undefined, []],
+    [{ [PLUGIN]: "{}", ".claude/skills/packed/SKILL.md": skill("") }, undefined, ["plugins"]],
+    [{ [PLUGIN]: "{}", ...alone }, "all", ["plugins"]],
+  ])("#5080: tells whether some or all of its skills are left out, %#", async (files, out, not) => {
+    const { folder, env } = bot(files);
+    const { missing, skillsOut } = await heldFolder(folder, env);
+    expect(skillsOut).toBe(out);
+    expect(missing ?? []).toEqual(not);
+  });
+
+  it("#5080: a skill further up by the name of a nearer one isn't left out", async () => {
+    const { folder, env } = bot({ ...OFF, [`${PATHS}/SKILL.md`]: skill("") });
+    put(dirname(folder), alone);
+    expect((await heldFolder(folder, env)).skillsOut).toBeUndefined();
+    put(folder, { [`${PATHS}/bin/a`]: "" });
+    expect((await heldFolder(folder, env)).skillsOut).toBe("all");
+    expect((await heldFolder(folder, env, true)).skillsOut).toBe("all");
+  });
+
   it.each([
     [
       SHARED,
@@ -1011,6 +1040,24 @@ describe("a bot that asks before changes", () => {
     await plain.turn("/far", true);
     expect(await plain.says(...LS)).toBe("ask");
     expect(notices(plain)).toEqual([]);
+  });
+
+  it("#5080: says that skills are left out, and again once it is all of them", async () => {
+    const e = await session({
+      ".claude/settings.json": ENV,
+      [SKILL]: skill(""),
+      ".claude/skills/paths/SKILL.md": skill(""),
+      ".claude/skills/paths/bin/a": "",
+    });
+    await e.turn();
+    const off = { kind: "folder_settings_off", helpers: false, missing: [] };
+    const some = { ...off, mark: "some-skills", skills: "some" };
+    expect(notices(e)).toEqual([some]);
+    e.frame({ type: "result", subtype: "success", is_error: false, result: "", session_id: "s" });
+    rmSync(join(e.folder, ".claude", "skills", "menus"), { recursive: true });
+    await vi.waitFor(() => expect(e.events.at(-1)).toMatchObject({ type: "turn_ended" }));
+    await e.turn();
+    expect(notices(e)).toEqual([some, { ...off, mark: "all-skills", skills: "all" }]);
   });
 
   it("#5080: doesn't start on a folder it can't look at in time", async () => {

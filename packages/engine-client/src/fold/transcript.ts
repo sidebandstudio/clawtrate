@@ -195,6 +195,7 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
         kind: line.kind,
         // A line from before `missing` says only this.
         missing: line.missing ?? (line.helpers ? ["helpers", "commands"] : []),
+        ...(line.skills && { skills: line.skills }),
       };
     case "blocked":
       return { kind: line.kind, what: line.what, rule: line.rule };
