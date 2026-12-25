@@ -190,3 +190,13 @@ it("#4005: the install chapter sends Windows readers to the Windows download pag
   expect(words).toContain("It isn't signed yet");
   expect(existsSync(new URL("../download/windows/index.html", DOCS))).toBe(true);
 });
+
+it("#4005: the docs and the Windows page say closing the window quits Clawtrate on Windows", () => {
+  const plain = (html: string) => html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+  const windows = /<!-- windows-installer -->([\s\S]*?)<!-- \/windows-installer -->/.exec(
+    page,
+  )![1]!;
+  expect(plain(windows)).toContain("On Windows, closing the window quits Clawtrate for now");
+  const download = readFileSync(new URL("../download/windows/index.html", DOCS), "utf8");
+  expect(plain(download)).toContain("Closing the window quits Clawtrate for now.");
+});
