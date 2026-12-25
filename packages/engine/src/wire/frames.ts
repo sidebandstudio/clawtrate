@@ -3486,11 +3486,14 @@ export interface T3CodeHere {
 export interface ShellTask extends Task {
   /** When its last message was stored; null when it has none. */
   lastMessageAt: number | null;
-  /** Its last message on one line, cut unless already a single plain system line. */
+  /**
+   * The last thing the person, the bot or another bot said, on one line and cut; empty when nobody
+   * said anything. No line of Clawtrate's own, except a routine's missed run, which is whole.
+   */
   preview: string;
   /** The complete literal line, including punctuation in the routine's name and zone. */
   previewPlain?: true;
-  /** When the last message records a missed run, the same facts the chat uses. */
+  /** When the preview is a missed run, the same facts the chat uses. */
   missedRun?: NonNullable<Message["missedRun"]> & { routineId: string };
   /** How many files `task.files` lists; absent from an engine before that read. */
   changedFiles?: number;

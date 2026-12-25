@@ -33,7 +33,7 @@ import { ITEMS, toItem } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
 import { markAs, markRead } from "./marks.ts";
-import { ANYONES, LAST_SHOWN } from "./shown.ts";
+import { ANYONES, LAST_SAID, LAST_SHOWN } from "./shown.ts";
 import { drawnWords } from "./words.ts";
 
 /** Length of a message excerpt. A missed run has a complete plain preview. */
@@ -456,10 +456,10 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
   const runs = routineRuns(db);
   return stmt(
     db,
-    `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
-         CASE WHEN last.role = 'system' THEN last.check_in_id END AS missed_id,
-         CASE WHEN json_extract(last.missed_run_json, '$.kind') = 'routine-missed'
-           THEN last.missed_run_json END AS missed_run_json,
+    `SELECT tasks.*, last.created_at AS last_message_at, ${shown("said")} AS last_said,
+         CASE WHEN said.role = 'system' THEN said.check_in_id END AS missed_id,
+         CASE WHEN json_extract(said.missed_run_json, '$.kind') = 'routine-missed'
+           THEN said.missed_run_json END AS missed_run_json,
          CASE WHEN tasks.status = 'failed' THEN (
            SELECT turns.failure_kind FROM turns
              JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
@@ -477,6 +477,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
            WHERE bots.id = tasks.bot_id AND bots.works_on IS NULL)) AS may_use_mac
        FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
          AND last.ordinal = ${LAST_SHOWN}
+         LEFT JOIN messages AS said ON said.task_id = tasks.id AND said.ordinal = ${LAST_SAID}
        WHERE tasks.archived_at IS NULL
        ORDER BY tasks.pinned DESC, COALESCE(last.created_at, tasks.created_at) DESC,
          tasks.rowid DESC`,
@@ -493,9 +494,9 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
           },
         }),
       ...(row.missed_id != null
-        ? { preview: String(row.last_text), previewPlain: true as const }
+        ? { preview: String(row.last_said), previewPlain: true as const }
         : {
-            preview: row.last_text === null ? "" : cutLine(row.last_text, PREVIEW_MAX_CHARS),
+            preview: row.last_said === null ? "" : cutLine(row.last_said, PREVIEW_MAX_CHARS),
           }),
       changedFiles: Number(row.changed_files),
       filesRev: Number(row.files_rev),
