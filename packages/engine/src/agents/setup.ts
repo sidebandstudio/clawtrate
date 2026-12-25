@@ -1004,9 +1004,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   };
 
   /** The models a look last kept for a subscription, and when it read them. */
-  const storedModels = (subscription: string) => {
+  const storedModels = (subscription: string, agent: BotAgent) => {
     const state = record.view((view) => view.subscriptionState(subscription));
-    return shownList(state?.models, state?.modelsAt);
+    return shownList(state?.models, state?.modelsAt, agent);
   };
 
   const list = (away = false): ShellAgent[] =>
@@ -1026,7 +1026,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           ? {}
           : { signedOutBecause: seen.signedOutBecause }),
         ...(looking || seen.version === undefined ? {} : { version: seen.version }),
-        ...storedModels(agent),
+        ...storedModels(agent, agent),
         lookedAt: seen?.lookedAt ?? null,
         canAskFirst: canAskFirst(agents, agent),
         // Only a kind whose line the engine runs; a person-run line is shown, never run here.
@@ -1932,7 +1932,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     subscription: target.id,
     agent: target.agent,
     ...looked,
-    ...storedModels(target.id),
+    ...storedModels(target.id, target.agent),
     signingIn: activeOf(target.id)?.child !== undefined,
     lastSignIn: lastOf(target.id),
   });

@@ -1437,7 +1437,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                   .sort(([a], [b]) => (a < b ? -1 : 1))
                   .map(([agent, models]) => ({
                     agent: agent as BotAgent,
-                    models: shownModels(models),
+                    models: shownModels(models, agent),
                   }));
                 const mark = createHash("sha256").update(JSON.stringify(agents)).digest("hex");
                 if (agents.length === 0) shownLists.delete(machineId);
