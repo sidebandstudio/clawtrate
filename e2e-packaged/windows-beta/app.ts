@@ -193,8 +193,8 @@ export function handedOver(ended: Ended | null, mains: readonly Main[], first: M
 /**
  * What the trial asks of a process's windows, in C# 5 for Windows PowerShell's Add-Type: a
  * person's close, WM_CLOSE to its main windows alone, as its caption's close and Alt+F4 send it;
- * Windows' question at sign-out to every top-level window, at which Clawtrate begins its quit; and
- * whether Electron's host window of an icon in the notification area is there, which a build that
+ * the end of the session at a sign-out, asked about and then told to every top-level window, at which
+ * Electron ends the process; and whether Electron's host window of an icon in the notification area is there, which a build that
  * puts its window away on a close keeps while it runs (#5498).
  */
 const TRIAL_DESK = `
@@ -233,11 +233,20 @@ public static class Desk {
       if (IsWindowVisible(hwnd) && GetWindow(hwnd, 4) == IntPtr.Zero && PostMessage(hwnd, 0x10, IntPtr.Zero, IntPtr.Zero)) closed++;
     return closed;
   }
-  public static int AskEndSession(int pid) {
+  public static int EndSession(int pid) {
     int asked = 0;
-    foreach (IntPtr hwnd in TopLevel(pid)) {
+    List<IntPtr> windows = TopLevel(pid);
+    foreach (IntPtr hwnd in windows) {
       IntPtr answer;
-      if (SendMessageTimeout(hwnd, 0x11, IntPtr.Zero, new IntPtr(0x80000000L), 0x2, 5000, out answer) != IntPtr.Zero && ClassOf(hwnd) == "Chrome_WidgetWin_1") asked++;
+      if (SendMessageTimeout(hwnd, 0x11, IntPtr.Zero, new IntPtr(0x80000000L), 0x2, 5000, out answer) == IntPtr.Zero) continue;
+      if (ClassOf(hwnd) != "Chrome_WidgetWin_1") continue;
+      if (answer == IntPtr.Zero) return 0;
+      asked++;
+    }
+    if (asked == 0) return 0;
+    foreach (IntPtr hwnd in windows) {
+      IntPtr ignored;
+      SendMessageTimeout(hwnd, 0x16, new IntPtr(1), new IntPtr(0x80000000L), 0x2, 5000, out ignored);
     }
     return asked;
   }
@@ -258,7 +267,7 @@ export type StopBy = "force" | "close" | "sign-out";
  * opens the process first, which keeps its ID from naming another, then checks its start time and
  * executable through that handle. It prints `gone`, `other` or `failed`, or else `stopped` for a
  * stop by force with every process under it, or `asked` once a person's close reached a window
- * (`close`) or Windows' question at sign-out reached one of the app's own (`sign-out`).
+ * (`close`), or once the app's own windows let a sign-out go on and were told of it (`sign-out`).
  */
 export function stopScript(main: Main, exe: string, by: StopBy = "force"): string {
   const id = Number(main.pid);
@@ -270,7 +279,7 @@ if ($LASTEXITCODE -eq 0) { 'stopped' } else { 'failed' }`
       : `Add-Type -TypeDefinition @'
 ${TRIAL_DESK}
 '@
-if ([ClawtrateTrial.Desk]::${by === "close" ? "Close" : "AskEndSession"}(${id}) -gt 0) { 'asked' } else { 'failed' }`;
+if ([ClawtrateTrial.Desk]::${by === "close" ? "Close" : "EndSession"}(${id}) -gt 0) { 'asked' } else { 'failed' }`;
   return `
 $ErrorActionPreference = 'Stop'
 $p = Get-Process -Id ${id} -ErrorAction SilentlyContinue

@@ -23,7 +23,7 @@
 //   its task and its messages (first-window.ts). A second open must hand over to it. A close
 //   quits a build from before #5498. A build with its icon in the notification area, or at or
 //   past `STAYS_OPEN_SINCE`, must put the window away instead; then an open must hand over and
-//   bring back the same window and chat, and the app must quit when Windows asks as at sign-out.
+//   bring back the same window and chat, and the app is ended as Windows ends it at a sign-out.
 //   Either way a later open as a person opens the app must show the same, and its close must do
 //   what the first one did. Those starts are not scripted, so the trial sends nothing in them.
 //   Then a start of the trial's own must find the
@@ -425,7 +425,7 @@ function stopChild(child: ChildProcess) {
 }
 
 /**
- * Stops `main` with every process under it, or closes its window as a person does, or asks it as
+ * Stops `main` with every process under it, or closes its window as a person does, or ends it as
  * Windows does at sign-out, only while it is still that process (app.ts). A PowerShell that fails
  * stops nothing.
  */
@@ -618,17 +618,18 @@ async function closeWindow(
 }
 
 /**
- * Asks `main`, its window put away, as Windows asks at sign-out, which quits it (#5498), and waits
- * for it to end. Returns whether it ended; one that did not is stopped.
+ * Ends `main`, its window put away, as Windows ends it at sign-out (#5498): asked, it lets the
+ * session end, and told that it does, it is gone at once, with no clean stop of its engine. Returns
+ * whether it ended; one that did not is stopped.
  */
 async function signOut(which: string, location: string, main: Main): Promise<boolean> {
   const asked = stopOwned(location, main, "sign-out") === "asked";
   const gone = asked
-    ? await until(`${which} to quit`, 60_000, () =>
+    ? await until(`${which} to end`, 60_000, () =>
         appMains(location).some((each) => same(each, main)) ? null : true,
       ).catch(() => false)
     : false;
-  check(`${which} quits when Windows asks as at sign-out`, gone, { asked });
+  check(`${which} lets a sign-out go on, and ends with it`, gone, { asked });
   if (!gone) log(`stopping ${which}: ${stopOwned(location, main)}`);
   await sleep(2000);
   return gone;
@@ -684,8 +685,8 @@ async function afterReopen(location: string, reopened: Main, busy: boolean): Pro
   const closed = await closeWindow("the first window", location, reopened);
   if (closed === null) return null;
   if (closed === "away") {
-    // Brought back as a person brings it back, then quit as Windows quits it at sign-out, so the
-    // later open below starts the app again as it does after a quit.
+    // Brought back as a person brings it back, then ended as at a sign-out, so the later open below
+    // is the first after one: it must show the same data.
     if (!(await broughtBack(location, reopened))) return null;
     if (!(await signOut("the window put away", location, reopened))) return null;
   }

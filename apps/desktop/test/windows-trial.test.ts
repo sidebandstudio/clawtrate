@@ -1179,23 +1179,31 @@ describe("the first window after the installer reopens the app", () => {
   });
 
   it("#5498: a build at or past the first Beta that keeps running must put its window away, and an older one may quit", () => {
-    // Not tagged yet: no build is required to by its version alone.
-    expect(STAYS_OPEN_SINCE).toBeNull();
-    expect(putsWindowAway("0.2.0-beta.20270105.1")).toBe(false);
-    const since = "0.2.0-beta.20270105.2";
-    expect(putsWindowAway("0.2.0-beta.20270105.2", since)).toBe(true);
-    expect(putsWindowAway("0.2.0-beta.20270105.3", since)).toBe(true);
-    expect(putsWindowAway("0.2.0-beta.20270201.1", since)).toBe(true);
-    expect(putsWindowAway("0.2.0", since)).toBe(true);
-    expect(putsWindowAway("0.3.0-beta.20270101.1", since)).toBe(true);
-    expect(putsWindowAway("0.2.0-beta.20270105.1", since)).toBe(false);
-    expect(putsWindowAway("0.2.0-beta.20261231.9", since)).toBe(false);
-    expect(putsWindowAway("0.1.9", since)).toBe(false);
-    expect(putsWindowAway("not a version", since)).toBe(false);
-    expect(putsWindowAway("0.2.0", "not a version")).toBe(false);
+    expect(STAYS_OPEN_SINCE).toMatch(/^0\.2\.\d+$/);
+    const [major, minor, last] = STAYS_OPEN_SINCE.split(".").map(Number) as [
+      number,
+      number,
+      number,
+    ];
+    for (const at of [
+      STAYS_OPEN_SINCE,
+      `${major}.${minor}.${last + 1}`,
+      `${major}.${minor + 1}.0`,
+      `${major + 1}.0.0`,
+    ])
+      expect(putsWindowAway(at), at).toBe(true);
+    // Compared as numbers: 0.2.99 came long before it. A dated build is older than any of them.
+    for (const at of [
+      `${major}.${minor}.${last - 1}`,
+      `${major}.${minor}.99`,
+      "0.2.0-beta.20261211.6",
+      "0.1.9",
+      "not a version",
+    ])
+      expect(putsWindowAway(at), at).toBe(false);
   });
 
-  it("#5498: the upgrade cases take a close that quits or one that puts the window away, bring it back, quit it as at sign-out, and then open it later", () => {
+  it("#5498: the upgrade cases take a close that quits or one that puts the window away, bring it back, end it as at a sign-out, and then open it later", () => {
     const trial = readFileSync(
       new URL("../../../e2e-packaged/windows-beta/trial.ts", import.meta.url),
       "utf8",
@@ -1216,7 +1224,7 @@ describe("the first window after the installer reopens the app", () => {
     );
     const signOut = between("async function signOut(", "async function afterReopen(");
     expect(signOut).toContain('stopOwned(location, main, "sign-out") === "asked"');
-    expect(signOut).toContain("quits when Windows asks as at sign-out");
+    expect(signOut).toContain("lets a sign-out go on, and ends with it");
     const read = between("async function afterReopen(", "async function broughtBack(");
     const away = read.indexOf('if (closed === "away") {');
     expect(away).toBeGreaterThan(0);
@@ -1343,13 +1351,13 @@ describe("the first window after the installer reopens the app", () => {
     expect(script).not.toMatch(/-Name|\/IM/);
     // An unknown start time matches no process.
     expect(stopScript({ ...main, started: "" }, exe)).toContain("Ticks -ne -1");
-    // Closing as a person does, or asking as Windows does at sign-out (#5498): the same checks
-    // first, then no force and no tree: WM_CLOSE to its main window alone, or the sign-out
-    // question to its windows.
+    // Closing as a person does, or ending as Windows does at sign-out (#5498): the same checks
+    // first, then no force and no tree: WM_CLOSE to its main window alone, or its windows asked
+    // about the sign-out and, once they let it go on, told that the session ends.
     const checks = script.slice(0, script.indexOf("& taskkill"));
     for (const [by, call] of [
       ["close", "[ClawtrateTrial.Desk]::Close(4242)"],
-      ["sign-out", "[ClawtrateTrial.Desk]::AskEndSession(4242)"],
+      ["sign-out", "[ClawtrateTrial.Desk]::EndSession(4242)"],
     ] as const) {
       const ask = stopScript(main, exe, by);
       expect(ask.slice(0, ask.indexOf("Add-Type"))).toBe(checks);
@@ -1359,7 +1367,14 @@ describe("the first window after the installer reopens the app", () => {
     expect(stopScript(main, exe, "close")).toContain(
       "GetWindow(hwnd, 4) == IntPtr.Zero && PostMessage(hwnd, 0x10,",
     );
-    expect(stopScript(main, exe, "sign-out")).toContain("new IntPtr(0x80000000L)");
+    const signOut = stopScript(main, exe, "sign-out");
+    const question = signOut.indexOf("SendMessageTimeout(hwnd, 0x11, IntPtr.Zero,");
+    const refused = signOut.indexOf("if (answer == IntPtr.Zero) return 0;");
+    expect(question).toBeGreaterThan(0);
+    expect(refused).toBeGreaterThan(question);
+    expect(signOut.indexOf("SendMessageTimeout(hwnd, 0x16, new IntPtr(1),")).toBeGreaterThan(
+      refused,
+    );
     // The icon's host window, read only while it is still that process.
     const icon = iconHostScript(main, exe);
     expect(icon.slice(0, icon.indexOf("Add-Type"))).toBe(checks);

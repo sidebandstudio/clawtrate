@@ -324,22 +324,20 @@ export function windowFault(look: Look): string | null {
 }
 
 /**
- * The first Windows Beta that puts its window away on a close (#5498), or null until it is tagged.
- * Set it in the change that tags that Beta (docs/development/releases.md). From it on, the trial
- * requires a close to put the window away: a build older than it quits.
+ * The first version whose Windows Beta puts its window away on a close (#5498): the next one after
+ * the newest tag when the change merges (docs/development/releases.md). From it on, the trial
+ * requires a close to put the window away. A build older than it quits.
  */
-export const STAYS_OPEN_SINCE: string | null = null;
+export const STAYS_OPEN_SINCE = "0.2.240";
 
 /**
  * Whether a build at `version` must put its window away on a close: it is `STAYS_OPEN_SINCE` or
- * later. A build before it may still do so when it has an icon in the notification area, which no
- * build before #5498 has (`closeWatch`).
+ * later. One before it that has an icon in the notification area must too, which no build before
+ * #5498 has (`closeWatch`).
  */
-export function putsWindowAway(version: string, since: string | null = STAYS_OPEN_SINCE): boolean {
-  const first = parseVersion(since);
+export function putsWindowAway(version: string): boolean {
   const build = parseVersion(version);
-  if (first === null || build === null) return false;
-  return !isNewer(first, build);
+  return build !== null && !isNewer(parseVersion(STAYS_OPEN_SINCE)!, build);
 }
 
 /**
