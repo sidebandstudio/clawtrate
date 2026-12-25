@@ -10,6 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { denyingRule } from "@clawtrate/agents";
+import { NOT_IN_T3_CODE } from "../connections/google-models.ts";
 import type { Message, T3Call, T3CallOutcome, T3CodeHere } from "../wire/frames.ts";
 import { AGENT_NAMES, MAX_ASKED_CHARS } from "../wire/frames.ts";
 import { DECLINE } from "../turns/commands.ts";
@@ -242,6 +243,9 @@ function ownersRefusal(
   if (kept.get(REFUSED_IN_TURN) === "refused" || words === undefined) {
     kept.set(REFUSED_IN_TURN, "refused");
     return { refused: notTheOwner() };
+  }
+  if (changes && context.record.view((s) => s.googleReadIn(context.taskId)).length > 0) {
+    return { refused: NOT_IN_T3_CODE };
   }
   return { words };
 }

@@ -21,6 +21,7 @@ import {
   type BotTeamRoute,
   type ShellBotTeam,
 } from "../wire/frames.ts";
+import { NOT_IN_TEAM } from "../connections/google-models.ts";
 import { isClosedTo } from "./bot.ts";
 import { sameName, whyNotReady } from "./record.ts";
 import { botTeamProposed, botTeamReceipt, proposalUnfit } from "./team-proposal.ts";
@@ -267,6 +268,8 @@ export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
       const { id: _id, revision: _revision, ...now } = before;
       if (isDeepStrictEqual(settings, now)) return { refused: BOT_TEAM_PROPOSE_SAME };
     }
+    // Every bot can read a saved team, whatever it runs on.
+    if (state.googleReadIn(task.id).length > 0) return { refused: NOT_IN_TEAM };
     return { events: [botTeamProposed(state, task, settings, before, newId)], effects: [] };
   },
 
