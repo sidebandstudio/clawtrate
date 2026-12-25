@@ -24,6 +24,7 @@ import { createPortal, flushSync } from "react-dom";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { versionLabel } from "./version-label.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { focusUnmoved } from "./chat-focus.ts";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
@@ -330,6 +331,14 @@ export function Settings({
   const [pane, setPane] = useState<"nav" | "section">(initialSection ? "section" : "nav");
   const narrow = useNarrow();
   const sectionShown = pane === "section" || !narrow;
+  /** The list in the section's place, with the keyboard on it once the shell shows it, a frame on. */
+  const backToList = () => {
+    setPane("nav");
+    const unmoved = focusUnmoved();
+    requestAnimationFrame(() => {
+      if (unmoved()) toList();
+    });
+  };
   const [announcer, announceHere] = useAnnouncer();
   // The line belongs to the machine verified now (#2701): a confirmed switch empties it, saying
   // nothing, and nothing asked for on a machine before (an answer late, or its frame) says, empties
@@ -451,11 +460,10 @@ export function Settings({
     // Opened on the list alone (a one-pane window): on the section it would open. Otherwise on the
     // section's heading, as choosing a section does. On the next frame: the shell shows the part
     // Settings asked for (`onPane`) only once Settings is drawn.
-    const opener = document.activeElement;
+    const unmoved = focusUnmoved();
     const focusOpened = () => {
       // Focus moved on since it opened (to a control of the section) stays there.
-      const now = document.activeElement;
-      if (now !== opener && now !== null && now !== document.body) return;
+      if (!unmoved()) return;
       const current = find('.b-nav-item[aria-current="page"]');
       if (!sectionShown && current) return void current.focus();
       // Opened at a row (search found it by its words): that row's control, in view.
@@ -493,10 +501,8 @@ export function Settings({
           const back = sectionRef.current?.querySelector<HTMLElement>(".b-section-head > .b-back");
           // Wide, the section's own Back to the list is hidden: the list is beside it.
           if (back && (narrow || back.dataset.b !== "to-nav")) back.click();
-          else if (narrow) {
-            setPane("nav");
-            requestAnimationFrame(toList);
-          } else return false;
+          else if (narrow) backToList();
+          else return false;
           return true;
         }
       : null;
@@ -515,15 +521,7 @@ export function Settings({
 
   const dot = connectionDot(connection, useWait(connection).stage);
   const toNav = (
-    <BackTo
-      name="Settings"
-      label="Back to settings"
-      data-b="to-nav"
-      onClick={() => {
-        setPane("nav");
-        requestAnimationFrame(toList);
-      }}
-    />
+    <BackTo name="Settings" label="Back to settings" data-b="to-nav" onClick={backToList} />
   );
   const backToChats = (
     <button
