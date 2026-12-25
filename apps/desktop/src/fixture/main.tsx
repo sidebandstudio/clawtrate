@@ -288,6 +288,16 @@ if (given !== null)
     }),
     open: (permission) => void panesOpened.push(permission),
   };
+// Windows' choice of what closing the window does, only where the address says: `window-close=keep`
+// or `quit`. A change is kept as the app keeps it.
+const closing = params.get("window-close");
+if (closing === "keep" || closing === "quit") {
+  let keeps = closing === "keep";
+  bridge.windowClose = {
+    keepsRunning: async () => keeps,
+    setKeepsRunning: async (on) => (keeps = on),
+  };
+}
 // Dictate's scripted speech source, only where the address asks for it: no microphone otherwise.
 const speech = fixtureSpeech(params);
 if (speech) bridge.speech = speech;
