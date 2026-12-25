@@ -108,6 +108,7 @@ import {
   type SettingsSection,
 } from "./settings-meta.ts";
 import { runsBots } from "./whose.ts";
+import { OFFLINE_TRYING_AGAIN } from "./format.ts";
 export {
   sectionNameOn,
   SETTINGS_SECTIONS,
@@ -140,7 +141,7 @@ export function gatewayState(connection: ConnectionState): string {
 export function gatewayWords(connection: ConnectionState): string {
   const state = gatewayState(connection);
   const trying = connection.status === "connecting" || connection.status === "reconnecting";
-  return trying && state === "Offline" ? "Offline, trying again" : state;
+  return trying && state === "Offline" ? OFFLINE_TRYING_AGAIN : state;
 }
 
 type Section = SettingsSection;
