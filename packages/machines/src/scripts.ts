@@ -165,16 +165,25 @@ export const PHONE_PAIR_SCRIPT = `exec ${PROGRAM} pair --tailscale --json`;
 /** `service uninstall --json`. No arguments. */
 export const SERVICE_UNINSTALL_SCRIPT = `exec ${PROGRAM} service uninstall --json`;
 
+/** The engine's record of what it added on Tailscale, in its home: the engine's `TUNNEL_RECORD`. */
+export const TUNNEL_RECORD = "tunnel.json";
+/** The most bytes of the engine's Tailscale record the package reads. */
+export const TUNNEL_RECORD_LIMIT = 4096;
+
 /**
- * Remove. No arguments. Tools: `sh` and its built-ins, `id`, `uname`, `readlink`, `rm`, and
- * `loginctl` on Linux. Removes the `~/.local/bin/clawtrate-engine` link only when it points into
+ * Remove. No arguments. Tools: `sh` and its built-ins, `id`, `uname`, `readlink`, `rm`, `head`,
+ * `tr`, and `loginctl` on Linux. Removes the `~/.local/bin/clawtrate-engine` link only when it points into
  * `~/.clawtrate-engine/program/`, then that folder; never anything else under `~/.clawtrate-engine`.
  * Refuses root, a home that is not an absolute path, and a program folder (or the folder above it)
  * that is a link. Then, on Linux only, reads whether lingering is on for the user
  * (`loginctl show-user --property=Linger` for the user's id, the property alone): `linger` is `on`
  * for `Linger=yes`, `off` for `Linger=no`, `unknown` for any other answer or none; and `user` is
- * `id -un`, for the package to check and build its line from. It never changes lingering. Prints one
- * `result` (`removed` or `remove-failed`) and, for `remove-failed`, one `at`.
+ * `id -un`, for the package to check and build its line from. It never changes lingering. Then,
+ * with the engine stopped, its record of what it added on Tailscale (`~/.clawtrate-engine/tunnel.json`)
+ * as `tunnel`, its line breaks made spaces so it stays one line, at most `TUNNEL_RECORD_LIMIT` bytes
+ * and one more for the package to refuse, only when it is a plain file and not a link, as the engine
+ * reads it; never changed. Prints one `result`
+ * (`removed` or `remove-failed`) and, for `remove-failed`, one `at`.
  */
 export const REMOVE_SCRIPT = [
   PUT,
@@ -186,6 +195,8 @@ export const REMOVE_SCRIPT = [
   `if [ -L "$l" ]; then case $(readlink "$l") in "$p"/*) rm -f "$l" || fin remove-failed link;; esac; fi`,
   `if [ -L "$HOME/.clawtrate-engine" ] || [ -L "$p" ]; then fin remove-failed program; fi`,
   `if [ -d "$p" ]; then rm -rf "$p" || fin remove-failed program; fi`,
+  `t="$HOME/.clawtrate-engine/${TUNNEL_RECORD}"`,
+  `if [ -L "$t" ]; then :; elif [ -f "$t" ]; then put tunnel "$(head -c ${TUNNEL_RECORD_LIMIT + 1} "$t" | tr "\\n\\r" "  ")"; fi`,
   `if [ "$(uname -s)" = Linux ]; then put user "$(id -un)"; case $(loginctl show-user --property=Linger -- "$(id -u)" 2>/dev/null) in Linger=yes) put linger on;; Linger=no) put linger off;; *) put linger unknown;; esac; fi`,
   `fin removed`,
 ].join("; ");

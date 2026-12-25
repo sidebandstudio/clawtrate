@@ -97,7 +97,8 @@ export function JoinButtons({
   const settled = useSettled();
   const takerRef = useContext(OpenedLinkTaker);
   const enters = join.command !== undefined;
-  useEffect(() => {
+  // With the page it is drawn on, so that a link never goes to a wait that just left it.
+  useLayoutEffect(() => {
     if (!enters) return;
     const take = (link: string) => onEnter(link);
     takerRef.current = take;

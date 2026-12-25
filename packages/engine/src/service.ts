@@ -430,6 +430,8 @@ function linuxSystem(folder: string): System {
         `ExecStart=${[systemdProgram(program[0]!), ...program.slice(1).map(systemdWord)].join(" ")}`,
         "Restart=always",
         "RestartSec=5",
+        // One program of the engine's that runs out of memory, an installer say, ends alone.
+        "OOMPolicy=continue",
         `StandardOutput=append:${log.replaceAll("%", "%%")}`,
         `StandardError=append:${log.replaceAll("%", "%%")}`,
         "",

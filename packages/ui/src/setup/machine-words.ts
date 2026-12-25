@@ -407,6 +407,9 @@ export const MACHINES_WORDS = {
   endedLine: "It was removed there, or went unused for 30 days.",
   /** The same, once the app saw that another engine answers there. */
   replacedLine: "Another Clawtrate answers there now.",
+  /** Said once, after a press connected to a computer whose engine is another one now. */
+  newEngine: (here: string, name: string) =>
+    `Clawtrate on ${name} isn't the one ${here} knew, so its bots and chats may be different.`,
   connectAgain: "Connect again",
   /** Tailscale holds the connection for a check in the browser; the check ended unanswered. */
   checkTitle: (name: string) => `Verify access to ${name}`,
@@ -429,6 +432,12 @@ export const MACHINES_WORDS = {
   removedSsh: (name: string) =>
     `Removed Clawtrate from ${name}. Your bots and their files stay there.`,
   lingering: "Lingering stays on. Other programs may use it. To turn it off: ",
+  /** The removed line when the engine's record still held an entry on Tailscale. */
+  removedSshTailscale: (name: string) =>
+    `Removed Clawtrate from ${name}. Your bots and their files stay there, and its address on Tailscale may too.`,
+  /** Behind its "i": where such an address points, and where to run the commands that remove it. */
+  tailscaleOff: (name: string, several: boolean) =>
+    `If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run ${several ? "these" : "this"} on ${name}: `,
   cantReach: (name: string) => `Couldn't reach ${name} to remove Clawtrate.`,
   cantRemove: (name: string) =>
     `Couldn't remove Clawtrate from ${name}. It's still installed there, and your bots keep running.`,

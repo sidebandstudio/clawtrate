@@ -1,8 +1,8 @@
 // Each agent's own installer, as its maker publishes it: the one line a person would run by hand
 // on each system, shown as text, and the folder that line puts the program in, added to the
-// agents' PATH. The engine never runs these lines: on macOS it does the same steps itself, with
-// the limits in `install.ts` (the fetch's hosts, size and deadline, a fixed environment and a
-// lock every copy shares). No folder is ever read here.
+// agents' PATH. The engine never runs these lines: on macOS and Linux it does the same steps
+// itself, with the limits in `install.ts` (the fetch's hosts, size and deadline, a fixed
+// environment and a lock every copy shares). No folder is ever read here.
 import { posix, win32 } from "node:path";
 import { SIGN_IN_COMMANDS, type KnownAgent } from "../wire/frames.ts";
 

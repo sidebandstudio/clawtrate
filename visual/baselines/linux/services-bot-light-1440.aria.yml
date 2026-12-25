@@ -53,6 +53,6 @@
     - text: Send email Not available yet. Off
     - button "Remove Pip's access"
   - button "Remove all of Pip's Google access": Remove all of Pip's Google access Keep these accounts connected for other bots.
-  - button "Discord, Riverside Rowing": Discord, Riverside Rowing Riverside Rowing
+  - 'button "Discord, #rota"': "Discord, #rota #rota"
   - status
 - status

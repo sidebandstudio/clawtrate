@@ -339,6 +339,8 @@ export type BridgeCommand =
   | { type: "useBotHome"; homeId: string }
   | { type: "retryBotHome"; homeId: string }
   | { type: "otherComputerPhoneCode"; retry?: boolean }
+  /** On a Mac: opens System Settings where the person lets this app use the local network. */
+  | { type: "otherComputerLocalNetwork" }
   /**
    * The engine that runs in the background on this Mac (`connection.backgroundEngine`), answered by
    * the desktop host alone, each for the person's press: look at it now; connect to it again
@@ -429,6 +431,8 @@ export type BridgeCommand =
   | { type: "ownMarkDrop" }
   /** The notice of another device marked as the owner's own was said (`deviceMarked`). */
   | { type: "dismissDeviceMarked"; id: string }
+  /** The notice of a computer whose engine is another one now was said (`newEngine`). */
+  | { type: "dismissNewEngine"; id: string }
   /**
    * The notice of another device that joined as this person was closed (`deviceJoined`), and Remove on
    * it, once confirmed: on the engine that told of it, which need not be the one in use. The host answers Remove on
@@ -1973,6 +1977,7 @@ export type BridgeResultByType = {
   useBotHome: boolean;
   retryBotHome: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
+  otherComputerLocalNetwork: void;
   backgroundEngineCheck: void;
   backgroundEngineCancel: boolean;
   backgroundEngineLook: BackgroundEngineAnswer;
@@ -2009,6 +2014,7 @@ export type BridgeResultByType = {
   ownMarkTerminal: boolean;
   ownMarkDrop: PairedDeviceChange;
   dismissDeviceMarked: void;
+  dismissNewEngine: void;
   dismissDeviceJoined: void;
   removeDeviceJoined: PairedDeviceChange;
   workCode: WorkCode;
@@ -5007,6 +5013,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "sharingOff":
     case "engineKeyRenew":
     case "otherComputerCancel":
+    case "otherComputerLocalNetwork":
       return { type: command.type };
     case "backgroundEngineCheck":
     case "backgroundEngineCancel":
@@ -5089,6 +5096,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "ownMarkEnd":
     case "dismissDeviceMarked":
       return { type: command.type, id: id(command.id, "mark") };
+    case "dismissNewEngine":
+      return { type: command.type, id: id(command.id, "engine") };
     case "dismissDeviceJoined":
     case "removeDeviceJoined":
       return { type: command.type, id: id(command.id, "device") };

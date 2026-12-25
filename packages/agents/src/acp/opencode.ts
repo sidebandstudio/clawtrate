@@ -299,17 +299,19 @@ const OWN_PROVIDER = "opencode";
 /**
  * `opencode models opencode --verbose`, read: which of OpenCode's own models cost nothing. Each
  * model is its id on a line, then what OpenCode knows of it as JSON over the lines after it; only
- * its prices for input and output are taken. OpenCode itself offers its models with no price to a
+ * its prices for input and output are taken, undefined where they can't be read. Output that is cut
+ * short names none. OpenCode itself offers its models with no price to a
  * person who isn't signed in. Another provider's prices say nothing: a local model has none, and
  * one on a ChatGPT plan is given as 0.
  */
-export function openCodeFree(stdout: string): ReadonlyMap<string, boolean> {
-  const free = new Map<string, boolean>();
+export function openCodeFree(stdout: string): ReadonlyMap<string, boolean | undefined> {
+  const free = new Map<string, boolean | undefined>();
   const lines = stdout.split(/\r?\n/u);
   for (const [at, id] of lines.entries()) {
     if (!id.startsWith(`${OWN_PROVIDER}/`) || lines[at + 1] !== "{") continue;
     const end = lines.indexOf("}", at);
-    if (end < 0) break;
+    if (end < 0) return new Map();
+    free.set(id, undefined);
     let told: unknown;
     try {
       told = JSON.parse(lines.slice(at + 1, end + 1).join("\n"));
