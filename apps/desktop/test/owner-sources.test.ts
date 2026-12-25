@@ -345,6 +345,10 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/update/address.ts:GITHUB_RELEASE_ASSETS.assetOrigins":
     "static, the one host GitHub redirects a release download to",
   "packages/engine/src/desktop-transfer.ts:REDIRECTS": "static, the five redirect statuses",
+  "apps/desktop/src/main/machines/transport.ts:dialledForward>args":
+    "static, what each `ssh` of one forward is started with",
+  "apps/desktop/src/main/machines/stream-forward.ts:streamForward>running":
+    "one entry for each `ssh` that runs, removed when it exits; `close` ends them all",
   "apps/desktop/src/main/machines/transport.ts:settingsText>files":
     "one call's settings files, at most 64, handed to the caller when it ends",
   "apps/desktop/src/main/machines/transport.ts:<anonymous>>chunks":
