@@ -39,7 +39,7 @@ export type EngineCard = {
   line?: string;
   /** What holds all the same, under it. */
   still?: string;
-  /** The computer to run `clawtrate-engine update` on, under Other ways. */
+  /** The computer to run the engine's update on by its command, under Other ways. */
   otherWays?: string;
   /**
    * `update` waits for the bots at work, `now` stops them, `ssh` goes over SSH and with `stops`,

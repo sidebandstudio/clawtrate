@@ -20,6 +20,7 @@ import {
   attemptDone,
   attemptFor,
   attemptHeld,
+  createFailed,
   draftTaken,
   firstRequestAsk,
   goAgain,
@@ -231,15 +232,26 @@ describe("a refused first request in the window", () => {
     await waitUntil(() => sent.length === 1 && holds(), "the refusal");
     const button = (words: string) =>
       tree.root.findAll((node) => node.type === "button" && textOf(node) === words);
+    const notices = () =>
+      tree.root.findAll((node) => node.props["data-testid"] === "rail-notice").map(textOf);
     return {
       sent,
       holds,
       button,
+      notices,
+      dismiss: () =>
+        act(async () =>
+          (
+            tree.root.findAll(
+              (node) => node.type === "button" && node.props["aria-label"] === "Dismiss notice",
+            )[0]!.props.onClick as () => void
+          )(),
+        ),
       press: (words: string) => act(async () => (button(words)[0]!.props.onClick as () => void)()),
       takes: () => (refuses = false),
-      change: (next: Partial<ClawtrateState>) =>
+      change: (next: { [Part in keyof ClawtrateState]?: ClawtrateState[Part] | undefined }) =>
         act(async () => {
-          state = { ...state, ...next };
+          state = { ...state, ...next } as ClawtrateState;
           for (const listener of listeners) listener(state);
           tree.update(draw());
         }),
@@ -292,6 +304,30 @@ describe("a refused first request in the window", () => {
     expect(chat.holds()).toBe(true);
     await chat.press("Not now");
     expect(chat.holds()).toBe(false);
+    await chat.end();
+  });
+
+  it("#5589: a bot that couldn't be made, a device marked and a computer's new engine, all at once, are said one after the other", async () => {
+    const chat = await refused(refusals[0][1]);
+    await chat.press("Not now");
+    expect(chat.notices()).toEqual([]);
+    const why = "Couldn't create Bo. A bot is already called Bo.";
+    await act(async () => {
+      createFailed.give({ why, on: ON, first: false });
+      await chat.change({
+        deviceMarked: { id: "mark-1", name: "Tablet", computer: "homelab", app: false },
+        newEngine: { id: "engine-1", name: "homelab" },
+      });
+    });
+    expect(chat.notices()).toEqual([expect.stringContaining(why)]);
+    await chat.dismiss();
+    expect(chat.notices()).toEqual([expect.stringContaining("Tablet")]);
+    // Said, the engine's client takes it out.
+    await chat.change({ deviceMarked: undefined });
+    await chat.dismiss();
+    expect(chat.notices()).toEqual([expect.stringContaining("Clawtrate on homelab isn't the one")]);
+    await chat.dismiss();
+    expect(chat.notices()).toEqual([]);
     await chat.end();
   });
 });

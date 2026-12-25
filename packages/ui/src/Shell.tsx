@@ -1075,8 +1075,12 @@ export function Shell({
     // Once each: told, it is out of the list.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saying]);
-  // Another device marked as the person's own, said once where the app says such things.
-  const marked = dialogShown || inert || themeNotice.notice ? undefined : state.deviceMarked;
+  // Another device marked as the person's own, said once where the app says such things, after what
+  // is said above.
+  const marked =
+    dialogShown || inert || themeNotice.notice || saying !== undefined
+      ? undefined
+      : state.deviceMarked;
   const markedId = marked?.id;
   const markSaid = useRef<string>(undefined);
   useEffect(() => {
@@ -1091,9 +1095,10 @@ export function Shell({
     // Once each, by its id: a name read again says nothing new.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [markedId]);
-  // A press connected to another engine on that computer than the one this one knew, the same way.
+  // A press connected to another engine on that computer than the one this one knew, the same way,
+  // after what is said above.
   const newEngine =
-    dialogShown || inert || themeNotice.notice || marked !== undefined
+    dialogShown || inert || themeNotice.notice || saying !== undefined || marked !== undefined
       ? undefined
       : state.newEngine;
   const newEngineId = newEngine?.id;
