@@ -5,7 +5,7 @@
   - button "Add computer"
   - group "Where your bots live":
     - heading "Where your bots live" [level=4]
-    - button "DevboxYour bots This device · main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands"
+    - button "DevboxYour bots This device · Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands"
     - text: Running
   - group "Paired with Devbox":
     - heading "Paired with Devbox" [level=4]
