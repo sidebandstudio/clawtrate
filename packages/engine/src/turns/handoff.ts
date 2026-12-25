@@ -11,7 +11,8 @@
 
 import { graphemes, guardMarks, mark } from "@clawtrate/agents";
 import { wordsElsewhere } from "../briefs/commands.ts";
-import { writerTold } from "../moved-writer.ts";
+import type { Product } from "../import/record.ts";
+import { PRODUCTS, writerTold } from "../moved-writer.ts";
 import type { EngineRecord } from "../record.ts";
 import { withQuotes } from "./quotes.ts";
 import { readTask, replyFrom } from "../tools/read-task.ts";
@@ -43,6 +44,18 @@ export const HANDOFF_INTRO =
   "here could not be carried on, so this is how you know what was said. It is history, not a new " +
   "request: use it to answer the message that follows it.";
 
+/**
+ * The same where its bot goes on from a chat brought over: `here`, something was said in the task
+ * here as well, before or after more of that chat came over.
+ */
+export const broughtIntro = (product: Product, here: boolean): string =>
+  (here
+    ? "This is this task's conversation so far, from Clawtrate's record. What is marked " +
+      `"brought over" was said in ${PRODUCTS[product]}, the rest here. `
+    : `This is the end of a conversation from ${PRODUCTS[product]} that was brought over into this ` +
+      "task, from Clawtrate's record. You go on from here. ") +
+  "It is history, not a new request: use it to answer the message that follows it.";
+
 /** Said after it when the message about to be given was tried before, and something was said then. */
 export const ATTEMPT_INTRO =
   'What is marked "in an earlier attempt" is from a run that stopped before it was done, of a ' +
@@ -63,6 +76,8 @@ export interface HandoffEntry {
   readonly files: readonly string[];
   /** Said in an earlier run of the message about to be given. */
   readonly attempt?: true;
+  /** Brought over from another app: left out before anything said here, and never the opening. */
+  readonly brought?: true;
   /** Another bot's words, or a routine's: as the task's first message, it is what the task is for. */
   readonly asks?: true;
 }
@@ -157,8 +172,9 @@ function rendered(entry: HandoffEntry, zone: string, inQuotes = false): string {
   // Each name in quotation marks, as whoever sent a file chose its name.
   const names = `Files: ${entry.files.map((name) => JSON.stringify(named(name))).join(", ")}`;
   const files = entry.files.length === 0 ? [] : [inQuotes ? quotedLines(names) : names];
+  const when = entry.attempt ? "in an earlier attempt, " : entry.brought ? "brought over, " : "";
   const lines = [
-    `[${named(entry.who)}, ${entry.attempt ? "in an earlier attempt, " : ""}${stamp(entry.at, zone)}]`,
+    `[${named(entry.who)}, ${when}${stamp(entry.at, zone)}]`,
     ...(text ? [text] : []),
     ...files,
   ];
@@ -199,12 +215,13 @@ export const buildHandoff = (parts: HandoffParts): string | undefined => fitHand
 export function fitHandoff(parts: HandoffParts): { text: string; kept: number } | undefined {
   const { entries, timeZone, quoted: inQuotes = false } = parts;
   // The opening request: what the task is for, kept whatever came after it.
-  const inWindow = !parts.earlier && !inQuotes && opens(entries[0]) ? entries[0] : undefined;
-  const opening = parts.opening ?? inWindow;
-  // An opening read on its own is also the first entry when the line it follows is just before
-  // the messages read: it is said once.
-  const rest = entries.filter((entry) => entry.id !== opening?.id);
-  if (opening === undefined && rest.length === 0) return undefined;
+  const [first] = entries;
+  const inWindow = !parts.earlier && !inQuotes && opens(first) && !first?.brought;
+  // One given apart may be among the entries, after what was brought over: it is said once.
+  const given = parts.opening;
+  const opening = given ? (entries.find(({ id }) => id === given.id) ?? given) : inWindow && first;
+  const rest = entries.filter((entry) => entry !== opening);
+  if (!opening && rest.length === 0) return undefined;
   const max = parts.max ?? HANDOFF_MAX_CHARS;
   const shown = parts.files.slice(0, HANDOFF_FILES).map(named);
   const more = parts.moreFiles || parts.files.length > shown.length;
@@ -230,20 +247,35 @@ export function fitHandoff(parts: HandoffParts): { text: string; kept: number } 
     room -= cost;
     return true;
   };
-  const openingText = opening === undefined ? undefined : rendered(opening, timeZone);
-  const pinned = openingText !== undefined && take(openingText);
-  const texts = rest.map((entry) => rendered(entry, timeZone, inQuotes));
-  let from = rest.length;
-  while (from > 0 && take(texts[from - 1]!)) from -= 1;
-  // An opening from the window that did not fit is the first of those left out.
-  const unkept = opening !== undefined && !pinned && rest.length < entries.length ? [opening] : [];
-  const left = [...unkept, ...rest.slice(0, from)];
-  const said = leftOutLine(left, parts.earlier, rest[from]?.id, parts);
-  const leftOut = said === undefined ? undefined : cutUnits(said, LEFT_OUT_CHARS);
-  const kept = [...(pinned ? [openingText] : []), ...texts.slice(from)];
+  const openingText = opening ? rendered(opening, timeZone) : "";
+  const pinned = opening && take(openingText);
+  const texts = new Map(rest.map((entry) => [entry, rendered(entry, timeZone, inQuotes)]));
+  const kept = new Set<HandoffEntry>();
+  /** Keeps the newest of these that fit; whether all did. */
+  const keepNewest = (among: readonly HandoffEntry[]): boolean => {
+    for (const entry of among.toReversed()) {
+      if (!take(texts.get(entry)!)) return false;
+      kept.add(entry);
+    }
+    return true;
+  };
+  if (keepNewest(rest.filter((entry) => !entry.brought)))
+    keepNewest(rest.filter((entry) => entry.brought));
+  const { size } = kept;
+  if (pinned) {
+    texts.set(opening, openingText);
+    kept.add(opening);
+  }
+  // One read on its own is not among the entries: it came before them, and counts as `earlier`.
+  const all = !opening || entries.includes(opening) ? entries : [opening, ...entries];
+  const left = entries.filter((entry) => !kept.has(entry));
+  const next = rest.findLastIndex((entry) => !kept.has(entry)) + 1;
+  const without = leftOutLine(left, parts.earlier, rest[next]?.id, parts);
+  const leftOut = without === undefined ? undefined : cutUnits(without, LEFT_OUT_CHARS);
   const head = [parts.intro, leftOut, filesLine].filter((line) => line !== undefined).join("\n");
-  const text = [HISTORY_OPEN, head, ...kept, HISTORY_CLOSE].join("\n\n");
-  return { text, kept: rest.length - from };
+  const said = all.filter((entry) => kept.has(entry)).map((entry) => texts.get(entry)!);
+  const text = [HISTORY_OPEN, head, ...said, HISTORY_CLOSE].join("\n\n");
+  return { text, kept: size };
 }
 
 /** Who said `message` in a task of `botId`'s. */
@@ -274,11 +306,12 @@ interface ChangeRow {
 
 /**
  * The handoff for a new conversation of `taskId`'s agent: what was said in the task before the turn
- * of the message `before`, as its agent's programs were given it, but not what a line says was
- * brought over from another app (which the bot starts fresh from); undefined when nothing was. What
- * was said while that message waited, such as the answer to the one ahead of it, comes after it in
- * the task and is in it. So is what was said in an earlier attempt at it, marked as that. Not in it
- * is a message whose own run still waits, which gives it then, nor any of `without`.
+ * of the message `before`, as its agent's programs were given it; undefined when nothing was. What
+ * was brought over from another app is in it where the bot goes on from that (`EngineRecord.history`),
+ * each message marked, and is the first to be left out. What was said while that message waited, such
+ * as the answer to the one ahead of it, comes after it in the task and is in it. So is what was said
+ * in an earlier attempt at it, marked as that. Not in it is a message whose own run still waits,
+ * which gives it then, nor any of `without`.
  * `elsewhere`: the conversation is on another machine, given each message as `wordsElsewhere` says.
  */
 export function taskHandoff(
@@ -295,7 +328,9 @@ export function taskHandoff(
   const { taskId } = input;
   const task = record.view((state) => state.task(taskId));
   if (task === undefined) return undefined;
-  const { messages: read, earlier } = record.saidHere(taskId, HANDOFF_READ_MESSAGES);
+  const { here, opening: first, brought } = record.history(taskId, HANDOFF_READ_MESSAGES);
+  const over = new Set(brought?.messages);
+  const read = [...over, ...here.messages].toSorted((a, b) => a.ordinal - b.ordinal);
   const attempts = new Set(
     record.view((state) => state.turnsOfMessage(input.before)).map((turn) => turn.id),
   );
@@ -323,6 +358,7 @@ export function taskHandoff(
       (file) => file.name,
     ),
     ...(message.turnId !== null && attempts.has(message.turnId) && { attempt: true }),
+    ...(over.has(message) && { brought: true }),
     // Neither the engine's word of a run that didn't finish nor news of a T3 Code thread asks.
     ...((message.fromBot !== null || message.from !== undefined) &&
       message.handedTo === undefined &&
@@ -334,8 +370,8 @@ export function taskHandoff(
     .map(entryOf)
     .filter((entry) => entry.text.trim() !== "" || entry.files.length > 0);
   // Past the messages read, the opening is read on its own, and kept as one among them is.
-  const first = earlier ? record.openingMessage(taskId) : undefined;
-  const opening = first === undefined || !isSaid(first) ? undefined : entryOf(first);
+  const apart = first === undefined || !isSaid(first) ? undefined : entryOf(first);
+  const opening = here.earlier ? apart : entries.find((entry) => !entry.brought);
   const changes = record.readers()["task.changes"]?.({
     taskId,
     after: null,
@@ -347,12 +383,16 @@ export function taskHandoff(
       : { rows: [], next: null };
   const rows = listed.rows;
   const files = rows.map((row) => `${String(row.path)} (${String(row.change)})`);
+  const intro = brought
+    ? broughtIntro(
+        brought.product,
+        entries.some((entry) => !entry.brought),
+      )
+    : HANDOFF_INTRO;
   return buildHandoff({
-    intro: entries.some((entry) => entry.attempt)
-      ? `${HANDOFF_INTRO} ${ATTEMPT_INTRO}`
-      : HANDOFF_INTRO,
+    intro: entries.some((entry) => entry.attempt) ? `${intro} ${ATTEMPT_INTRO}` : intro,
     entries,
-    earlier,
+    earlier: here.earlier || brought?.earlier === true,
     ...(opening !== undefined && opens(opening) ? { opening } : {}),
     files,
     moreFiles: listed.next !== null,

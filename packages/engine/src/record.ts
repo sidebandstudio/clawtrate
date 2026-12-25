@@ -31,7 +31,7 @@ import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
 import { libraryRows, type LibraryRows } from "./library/rows.ts";
 import { accountsClosedOn, cardsOverAccounts } from "./chat/work.ts";
-import { shellImport } from "./import/record.ts";
+import { broughtFrom, markLines, shellImport, type Product } from "./import/record.ts";
 import { endedCardFiles } from "./tools/put.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
@@ -245,12 +245,6 @@ export class EngineRecord {
     return transaction(this.#db, () => log.snapshot(this.#db, taskId, limit), "DEFERRED");
   }
 
-  /** The task's opening, as `log.opening` reads it: the first message its agent was given. */
-  openingMessage(taskId: string): Message | undefined {
-    const db = this.#db;
-    return transaction(db, () => log.opening(db, taskId), "DEFERRED");
-  }
-
   /** A single message under the same rules as a page, for continuing a long read. */
   givenMessage(taskId: string, id: string): Message | undefined {
     return transaction(this.#db, () => log.givenMessage(this.#db, taskId, id), "DEFERRED");
@@ -286,12 +280,33 @@ export class EngineRecord {
   }
 
   /**
-   * The same of what was said in the task here, for a new conversation of its agent: without what a
-   * line says was brought over from another app, whenever that came.
+   * The same for a new conversation of the task's agent: the newest `limit` messages said in the task
+   * here and, past those, the first one. Where its bot goes on from a chat brought over, `brought` has
+   * the newest of that chat, but none while anything said here is left out. Elsewhere what a line
+   * says was brought over is in neither, whenever it came.
    */
-  saidHere(taskId: string, limit: number): { messages: Message[]; earlier: boolean } {
+  history(
+    taskId: string,
+    limit: number,
+  ): {
+    here: { messages: Message[]; earlier: boolean };
+    opening?: Message | undefined;
+    brought?: { messages: Message[]; earlier: boolean; product: Product };
+  } {
     const db = this.#db;
-    return transaction(db, () => log.page(db, taskId, { limit, given: "here" }), "DEFERRED");
+    const read = () => {
+      const from = broughtFrom(db, taskId);
+      const goesOn = from?.goesOn === true;
+      const part = goesOn ? "here" : "untilLine";
+      const here = log.page(db, taskId, { limit, given: part });
+      const opening = here.earlier ? log.opening(db, taskId, part) : undefined;
+      if (!goesOn) return { here, opening };
+      const brought = here.earlier
+        ? { messages: [], earlier: true }
+        : log.page(db, taskId, { limit, given: "brought" });
+      return { here, opening, brought: { ...brought, product: from.product } };
+    };
+    return transaction(db, read, "DEFERRED");
   }
 
   /** `at`, the time now, leaves out a usage limit whose reset has passed. */
@@ -752,9 +767,14 @@ export class EngineRecord {
     });
   }
 
-  /** Keeps who wrote what in the chats brought over before (`import/writers.ts`). */
+  /**
+   * Keeps who wrote what in the chats brought over before (`import/writers.ts`), and which of them
+   * their bots go on from.
+   */
   keepWriters(): number {
-    return keepWriters(this.#db);
+    const failed = keepWriters(this.#db);
+    markLines(this.#db);
+    return failed;
   }
 
   /** Finish moves before any other file work can mistake a removed folder for a missing one. */

@@ -495,6 +495,11 @@ describe("where a conversation brought over ends", () => {
     expect(text(html)).toMatch(
       /\nBrought over from OpenClaw on .+\nOtto starts fresh from here, with its memory\.\n/,
     );
+    const goesOn = createElement(EngineLine, { line: { ...line, goesOn: true }, bot: "Otto" });
+    // #5717
+    expect(text(renderToStaticMarkup(goesOn))).toMatch(
+      /\nBrought over from OpenClaw on .+\nOtto goes on from here, with its memory and the last messages above\.\n/,
+    );
     expect(html).not.toContain("<button");
     expect(engineLineWords(line, "Otto")?.before).toMatch(/^Brought over from OpenClaw on /);
   });

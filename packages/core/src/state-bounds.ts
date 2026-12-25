@@ -1094,6 +1094,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
     kind: ENUM,
     product: ENUM,
     at: NUMBER,
+    goesOn: FLAG,
   }),
   "skill-left": object<Extract<EngineLine, { kind: "skill-left" }>>()({
     kind: ENUM,

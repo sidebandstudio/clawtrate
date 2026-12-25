@@ -23,7 +23,7 @@ const LABELS = {
 };
 
 const KINDS = ["owner", "person", "routine", "bot", "t3-code", "webhook"] as const;
-const PRODUCTS = { openclaw: "OpenClaw", hermes: "Hermes" };
+export const PRODUCTS = { openclaw: "OpenClaw", hermes: "Hermes" };
 const NAME_CHARS = 80;
 /**
  * An engine from before this reads the kind as no line at all, so it still shows the message: an app
@@ -164,10 +164,16 @@ export const labelShown = (kept: KeptWriter, owner: string): string | undefined 
 
 /**
  * The same as the bot is told it, with no computer's name, as anyone here may read what it says:
- * undefined for the owner's own, and for any chat's not moved here.
+ * undefined for the owner's own, and for any chat's not moved here. Where nothing was kept of who
+ * wrote it, it says so too.
  */
-export function writerTold(state: StateView, { id, role }: Message): string | undefined {
+export function writerTold(state: StateView, message: Message): string | undefined {
+  const { id, role, taskId } = message;
   const moved = role === "person" ? state.writersOf([id]).get(id)?.moved : undefined;
+  if (moved === undefined && message.writerUnknown) {
+    const product = state.broughtFrom(taskId)?.product;
+    return `Someone (${product ? LABELS.unknown(PRODUCTS[product]) : "the name wasn't kept"})`;
+  }
   const label = moved && writerLabel(withoutComputer(moved), "The person's");
   return label !== undefined && isUnknown(moved!) ? `Someone (${label})` : label;
 }

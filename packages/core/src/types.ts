@@ -1870,8 +1870,11 @@ export type DeletedBots = { bots: DeletedBot[]; wait?: boolean };
  * task's bot renamed itself, which `renameId` undoes. `undone` once the record says so.
  */
 export type EngineLine =
-  /** `fresh-start`: what is above it was brought over from `product`; `at` is when. */
-  | { kind: "fresh-start"; product: ImportProduct; at: number }
+  /**
+   * `fresh-start`: what is above it was brought over from `product`; `at` is when. `goesOn`: the bot
+   * is given the last of it.
+   */
+  | { kind: "fresh-start"; product: ImportProduct; at: number; goesOn?: true }
   | { kind: "skill-left"; reason: "in-the-way" | "place"; name: string | null; path: string }
   | { kind: "skills-left"; count: number }
   /**

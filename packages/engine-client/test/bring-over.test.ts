@@ -167,7 +167,10 @@ describe("bringing bots over through the client", () => {
     expect(line).toMatchObject({
       role: "system",
       blocks: [],
-      engineLine: { kind: "fresh-start", product: "openclaw", at: expect.any(Number) },
+      engineLine: {
+        ...{ kind: "fresh-start", product: "openclaw", at: expect.any(Number) },
+        goesOn: true,
+      },
     });
     // Nor is it a search result.
     const found = await me.apply({ type: "searchMessages", query: "brought over", botId: null });

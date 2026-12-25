@@ -1171,14 +1171,16 @@ export interface DeletedBots {
 }
 
 /**
- * `fresh-start`: what is above it in the task was brought over by an import from `product`, and the
- * bot starts fresh from here. `at` is when the import wrote it.
+ * `fresh-start`: what is above it in the task was brought over by an import from `product`. `at` is
+ * when the import wrote it. `goesOn`: the bot goes on from it, given the last of it; else it starts
+ * fresh from here.
  */
 export type TaskLine =
   | {
       kind: "fresh-start";
       product: "openclaw" | "hermes";
       at: number;
+      goesOn?: true;
     }
   /**
    * `bot-made`: the task's bot made the bot `botId`, named `name` then, at the person's word, and
