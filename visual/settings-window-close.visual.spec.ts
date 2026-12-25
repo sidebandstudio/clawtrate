@@ -22,9 +22,14 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-/** Settings › General on the engine, with Windows' choice as `closing` gives it, or none. */
-async function general(page: Page, theme: Theme, closing: "keep" | "quit" | null) {
-  const choice = closing === null ? "" : `&window-close=${closing}`;
+/**
+ * Settings › General on the engine, with Windows' choice as `closing` gives it, or none, and with
+ * `refused` a host that can't save a change.
+ */
+async function general(page: Page, theme: Theme, closing: "keep" | "quit" | null, refused = false) {
+  const choice =
+    (closing === null ? "" : `&window-close=${closing}`) +
+    (refused ? "&window-close-save=fails" : "");
   const windows = "&host=windows&platform=win32";
   await openFixture(
     page,
@@ -80,6 +85,21 @@ test.describe("Keep running on Windows, pressed", () => {
     await page.keyboard.press("Space");
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     await expect(page.getByText("Closing the window keeps Clawtrate running")).toBeAttached();
+  });
+
+  test("#5498: a change that couldn't be saved leaves the switch as it was and says so", async ({
+    page,
+  }) => {
+    const settings = await general(page, "dark", "keep", true);
+    const toggle = keepRunning(page);
+    await toggle.click();
+    const said = settings.getByRole("alert");
+    await expect(said).toHaveText(
+      "Couldn't save this. Closing the window still keeps Clawtrate running.",
+    );
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByText("Closing the window quits Clawtrate")).toHaveCount(0);
+    await picture(page, "settings-window-close-not-saved-dark-1440.png");
   });
 
   test("#5498: a choice to quit shows the switch off", async ({ page }) => {

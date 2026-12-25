@@ -69,11 +69,16 @@ function WindowCloseGroup({ announce }: { announce: (text: string) => void }) {
   const closing = useBridge().windowClose;
   const [on, setOn] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
-    void closing?.keepsRunning().then((now) => {
-      if (live) setOn(now);
-    });
+    // A read that fails leaves the group out, as for a host with no choice.
+    closing
+      ?.keepsRunning()
+      .then((now) => {
+        if (live) setOn(now);
+      })
+      .catch(() => {});
     return () => {
       live = false;
     };
@@ -83,15 +88,21 @@ function WindowCloseGroup({ announce }: { announce: (text: string) => void }) {
   const toggle = () => {
     if (busy) return;
     setBusy(true);
+    setFailed(false);
+    const asked = !on;
     void closing
-      .setKeepsRunning(!on)
+      .setKeepsRunning(asked)
       .then((now) => {
         setOn(now);
-        announce(
-          now ? "Closing the window keeps Clawtrate running" : "Closing the window quits Clawtrate",
-        );
+        if (now !== asked) setFailed(true);
+        else
+          announce(
+            now
+              ? "Closing the window keeps Clawtrate running"
+              : "Closing the window quits Clawtrate",
+          );
       })
-      .catch(() => {})
+      .catch(() => setFailed(true))
       .finally(() => setBusy(false));
   };
   return (
@@ -107,6 +118,13 @@ function WindowCloseGroup({ announce }: { announce: (text: string) => void }) {
           onToggle={toggle}
         />
       </SettingsCard>
+      {failed && (
+        <div className="form-error" role="alert">
+          {on
+            ? "Couldn't save this. Closing the window still keeps Clawtrate running."
+            : "Couldn't save this. Closing the window still quits Clawtrate."}
+        </div>
+      )}
     </SettingsGroup>
   );
 }
