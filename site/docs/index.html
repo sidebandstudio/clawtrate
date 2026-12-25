@@ -1151,6 +1151,11 @@
               </li>
             </ul>
             <p>Once a program says <b>Ready</b>, you can use it for a bot.</p>
+            <p>
+              When you choose a model for a bot on OpenCode, a free one says <b>Free</b>. If its
+              maker may use your chats, it says that too, and for some, not to send anything
+              private.
+            </p>
             <figure class="engine-shot">
               <img
                 class="screen-dark"
@@ -1495,6 +1500,12 @@
               a past run to read its result.
             </p>
             <p>
+              If a routine asks you a question and its next run is due before you answer, that run
+              starts anyway. You can still answer the question later, unless the routine has asked a
+              new one since. If a run waits for your approval instead, the next runs are skipped
+              until you answer.
+            </p>
+            <p>
               To delete a bot, choose <b>Delete bot…</b> under <b>Manage</b> on the bot’s page. The
               dialog says what goes, what stays and whether you can undo it. If you can, leave
               <b>Also remove this bot's folder</b> off. Type the bot’s name to confirm. The Mac app
@@ -1566,8 +1577,9 @@
             </ul>
             <p>
               To remove the mark, choose <b>Not mine</b> on that computer’s page here, or beside the
-              device under <b>Paired devices</b> in Clawtrate on that computer. The device stays
-              paired.
+              device under <b>Paired devices</b> in Clawtrate on that computer. On that computer’s
+              page here, <b>Not mine</b> beside one of your marked devices takes the mark back. The
+              device stays paired.
             </p>
             <p>
               When another device is marked as yours, Clawtrate shows a one-time notice with the
@@ -2304,7 +2316,9 @@
             <p>
               When quiet hours end or notifications come on again by themselves, you get one
               notification for what still waits for your answer. If several things wait, it shows
-              how many and opens <b>Needs you</b>.
+              how many and opens <b>Needs you</b>. After quiet hours, or when all notifications on
+              this Mac were off for a while, it also says how many routines finished or couldn’t
+              finish.
             </p>
             <p>
               An iPhone keeps its own notification settings, in Clawtrate’s <b>Settings</b> on the
@@ -3404,10 +3418,19 @@
                     </td>
                   </tr>
                   <tr>
+                    <td>“Claude Code didn’t finish installing.”</td>
+                    <td>
+                      Choose <b>Try again</b>. If it still doesn’t install, open <b>Other ways</b>,
+                      run the command there in Terminal and choose <b>Check again</b>.
+                    </td>
+                  </tr>
+                  <tr>
                     <td>A plan “is used up until” a time</td>
                     <td>
-                      Wait until then, or choose <b>Move to</b>, which names another subscription,
-                      and then <b>Try again</b>. <b>View in Providers</b> opens the plan’s page.
+                      Choose <b>Try again at</b> with that time, and Clawtrate sends your message
+                      again then. Keep Clawtrate running on the bot’s computer until then. Or choose
+                      <b>Move to</b>, which names another subscription, and then <b>Try again</b>.
+                      <b>View in Providers</b> opens the plan’s page.
                     </td>
                   </tr>
                   <tr>
@@ -3429,6 +3452,13 @@
                   <tr>
                     <td>“The update on mini was cut off.”</td>
                     <td>Choose <b>Try again</b>, and Clawtrate finishes the update.</td>
+                  </tr>
+                  <tr>
+                    <td>“This engine is too old to update from here.”</td>
+                    <td>
+                      Open <b>Other ways</b> and run the command there in Terminal on the computer
+                      it names.
+                    </td>
                   </tr>
                   <tr>
                     <td>“This code has expired. Make a new one on that computer.”</td>
