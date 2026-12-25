@@ -11,6 +11,7 @@ import {
   type MemoryEntry,
   type ReadingContext,
 } from "@clawtrate/core";
+import { actionKey } from "../../../../packages/ui/src/actions/view-state.ts";
 import { clawtrateToolRow } from "../../../../packages/ui/src/live.ts";
 import { rememberedItem } from "../../../../packages/ui/src/memory/memory-groups.ts";
 import {
@@ -52,7 +53,7 @@ export function forgetTarget(
 }
 
 /** Where a chat keeps that the person forgot a call's memory from its card (`view-state.ts`). */
-export const forgotKey = (callId: string) => `forgot:${callId}`;
+export const forgotKey = (call: ActionCall) => `forgot:${actionKey(call)}`;
 
 const SHARED_TOOLS = new Set(["remember", "forget", "save_gmail_draft"]);
 

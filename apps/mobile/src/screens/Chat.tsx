@@ -1296,7 +1296,9 @@ export function Chat({
   const viewOf = (row: ConversationRow): MessagedView | null => {
     if (!transcript) return null;
     if (row.kind === "messaged") {
-      const card = selected?.botMessages.find((each) => each.toolCallId === row.callId);
+      const card = selected?.botMessages.find(
+        (each) => each.toolCallId === row.callId && each.runId === row.runId,
+      );
       const run = card && transcript.runs.find((each) => each.id === card.runId);
       const step = card && run?.steps.find((each) => each.id === card.stepId);
       return card ? messagedView(card, step, run, messagedEnv) : null;

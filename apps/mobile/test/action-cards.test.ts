@@ -863,7 +863,9 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     expect(one(drawn, "action-tab-raw", shell(ran)).props.accessibilityState).toEqual({
       selected: true,
     });
-    expect(reads()).toEqual([{ type: "readStepRaw", key: task.key, stepId: "tool:c1" }]);
+    expect(reads()).toEqual([
+      { type: "readStepRaw", key: task.key, stepId: "tool:c1", runId: TURN },
+    ]);
     const raw = () => one(drawn, "action-raw", shell(ran));
     await settle(() => textOf(raw()).includes("Arguments"));
     const words = textOf(raw());
@@ -887,7 +889,12 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     await press(sizes);
     expect(reads()).toHaveLength(1);
     await press(one(drawn, "action-tab-raw", shell(sizes)));
-    expect(reads().at(-1)).toEqual({ type: "readStepRaw", key: task.key, stepId: "tool:c4" });
+    expect(reads().at(-1)).toEqual({
+      type: "readStepRaw",
+      key: task.key,
+      stepId: "tool:c4",
+      runId: TURN,
+    });
     const whole = () => one(drawn, "action-raw", shell(sizes));
     await settle(() => textOf(whole()).includes("collection-1/"));
     // Long, it shows eight lines with Show all, as the desktop bounds it.
@@ -934,6 +941,57 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     expect(raw()).toContain(TURN);
     expect(raw()).not.toContain(LATER);
     expect(raw()).not.toContain("du -sh");
+  });
+
+  it("#5781: each of two turns that reuse a call id reads Raw of its own turn's call, whichever opens first", async () => {
+    const { client, task } = opened({
+      works: () => [HISTORY[0]!],
+      later: [{ ...HISTORY[3]!, id: HISTORY[0]!.id }],
+    });
+    const drawn = await draw(client, { task });
+    const rawOf = async (words: string) => {
+      const line = card(drawn, words);
+      await press(line);
+      await press(one(drawn, "action-tab-raw", shell(line)));
+      const raw = () => textOf(one(drawn, "action-raw", shell(line)));
+      await settle(() => raw().includes("Arguments"));
+      return raw();
+    };
+    const later = await rawOf("Ran du");
+    expect(later).toContain('"command": "du -sh /srv/media/*"');
+    expect(later).toContain(LATER);
+    expect(later).not.toContain("cat notes/space.md");
+    const older = await rawOf("Ran cat");
+    expect(older).toContain('"command": "cat notes/space.md"');
+    expect(older).not.toContain(LATER);
+    expect(drawn.commands.filter((command) => command.type === "readStepRaw")).toEqual([
+      { type: "readStepRaw", key: task.key, stepId: "tool:c1", runId: LATER },
+      { type: "readStepRaw", key: task.key, stepId: "tool:c1", runId: TURN },
+    ]);
+  });
+
+  it("#5802: opening an action of one of two turns that reuse a call id leaves the other turn's closed, and on Readable", async () => {
+    const { client, task } = opened({
+      works: () => [HISTORY[0]!],
+      later: [{ ...HISTORY[3]!, id: HISTORY[0]!.id }],
+    });
+    const drawn = await draw(client, { task });
+    const older = () => card(drawn, "Ran cat");
+    const later = () => card(drawn, "Ran du");
+    const tab = (line: ReactTestInstance, view: string) =>
+      one(drawn, `action-tab-${view}`, shell(line)).props.accessibilityState;
+    await press(older());
+    expect(isOpen(older())).toBe(true);
+    expect(isOpen(later())).toBe(false);
+    expect(all(drawn, "action-body")).toHaveLength(1);
+    await press(one(drawn, "action-tab-raw", shell(older())));
+    await press(later());
+    expect(isOpen(later())).toBe(true);
+    expect(tab(later(), "readable")).toEqual({ selected: true });
+    expect(tab(older(), "raw")).toEqual({ selected: true });
+    await press(older());
+    expect(isOpen(older())).toBe(false);
+    expect(isOpen(later())).toBe(true);
   });
 
   it("F-431: touch and hold offers Copy result, which copies exactly the result the readable view shows, scrubbed; a fold offers Copy list; a scroll under the finger opens nothing", async () => {
@@ -1107,7 +1165,7 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
       await press(one(drawn, "thought-raw-toggle"));
       await settle(() => all(drawn, "action-raw-block").length === 1);
       expect(drawn.commands.filter((c) => c.type === "readStepRaw")).toEqual([
-        { type: "readStepRaw", key: task.key, stepId: "reasoning:r1" },
+        { type: "readStepRaw", key: task.key, stepId: "reasoning:r1", runId: TURN },
       ]);
       const kept = { kind: "thinking", title: "Thinking" };
       expect(textOf(one(drawn, "action-raw"))).toContain("history returned it");
@@ -1451,7 +1509,9 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     await press(ran);
     await press(one(drawn, "action-tab-raw", shell(ran)));
     const raw = () => textOf(one(drawn, "action-raw", shell(ran)));
-    expect(reads()).toEqual([{ type: "readStepRaw", key: task.key, stepId: "tool:c1" }]);
+    expect(reads()).toEqual([
+      { type: "readStepRaw", key: task.key, stepId: "tool:c1", runId: TURN },
+    ]);
     // On its way: switching tabs and drawing again asks nothing more.
     await press(one(drawn, "action-tab-readable", shell(ran)));
     await press(one(drawn, "action-tab-raw", shell(ran)));
@@ -1669,7 +1729,9 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     // Only the panel still showing Raw asks.
     await settle(() => asked().length === 1);
     await act(() => sleep(30));
-    expect(asked()).toEqual([{ type: "readStepRaw", key: task.key, stepId: "tool:o2" }]);
+    expect(asked()).toEqual([
+      { type: "readStepRaw", key: task.key, stepId: "tool:o2", runId: TURN },
+    ]);
     client.stop();
   });
 
