@@ -101,6 +101,11 @@ export interface AcpAgent {
     /** The paths asked, for the conversation `id` in the folder `cwd`. */
     readonly paths: (cwd: string, id: string) => readonly string[];
     /**
+     * One more, answered only once the program has loaded what the person added to it. It is asked
+     * once and never broken off: the program can stop loading with it.
+     */
+    readonly loaded: (cwd: string) => string;
+    /**
      * Whether they are, by their answers in that order, for the program as it was started, and
      * then what the bot does without there, `without`, said before the prompt; undefined where an
      * answer says nothing of it.

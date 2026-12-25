@@ -315,6 +315,16 @@ describe("where a bot works", () => {
     expect(foldShell(held, waits, read).tasksByBot.pip?.[0]).not.toHaveProperty("personAtMac");
   });
 
+  it("#5810: a task whose run waits for the person's tools to load says so only as long as the shell does", () => {
+    const waits = shell();
+    const task = { ...waits.tasks[0]!, status: "running", cutOff: undefined };
+    waits.tasks = [{ ...task, loadsTools: true }] as never;
+    const held = foldShell(initialState, waits, read);
+    expect(held.tasksByBot.pip?.[0]).toMatchObject({ status: "running", loadsTools: true });
+    waits.tasks = [task] as never;
+    expect(foldShell(held, waits, read).tasksByBot.pip?.[0]).not.toHaveProperty("loadsTools");
+  });
+
   it("#3617: a task says it is another person's, and whose, only as long as the shell does", () => {
     const theirs = shell();
     const task = theirs.tasks[0]!;

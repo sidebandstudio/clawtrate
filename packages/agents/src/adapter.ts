@@ -802,7 +802,9 @@ export type TurnFailure =
    * `message` is the line for the person (`RulesNotHeldError`). A mark for the same reason.
    * `rulesNotTaken`: the program doesn't say it runs by the rules of the bot's permission mode, so
    * nothing was sent. The next turn starts it anew. `toolTwice`, beside it: the person's own tool
-   * under this name of the program's own can't be left out. `rulesLeft`: it left them in the turn.
+   * under this name of the program's own can't be left out. `stillLoading`, beside it: the program
+   * was still loading what the person added to it, and the next turn goes on with it.
+   * `rulesLeft`: it left them in the turn.
    * `rulesOverruled`: an administrator's settings are stronger than those rules. `notChecked`: it did
    * something for a bot that asks before changes that was never put to the engine.
    * `notKept`: the program didn't say it started with no tool but those an `ownFolderOnly` session has.
@@ -820,6 +822,7 @@ export type TurnFailure =
       readonly rulesNotHeld?: true;
       readonly rulesNotTaken?: true;
       readonly toolTwice?: string;
+      readonly stillLoading?: true;
       readonly rulesLeft?: true;
       readonly rulesOverruled?: true;
       readonly notChecked?: true;
@@ -895,6 +898,16 @@ export interface UsageEvent {
   readonly covers?: "whole" | "part";
 }
 
+/**
+ * The turn waits for the program to load the tools the person added to it, before its message goes:
+ * said once that has taken `LOADING_SAID_MS`, and again when the wait is over but by the turn's end.
+ */
+export interface LoadingEvent {
+  readonly type: "loading";
+  readonly turnId: string;
+  readonly loading: boolean;
+}
+
 /** What a bot can do without of its folder, in the order it is said. */
 export const FOLDER_PARTS = ["helpers", "commands", "tools", "plugins"] as const;
 export type FolderPart = (typeof FOLDER_PARTS)[number];
@@ -952,6 +965,7 @@ export type AgentEvent =
   | RequestEvent
   | TurnEndedEvent
   | UsageEvent
+  | LoadingEvent
   | LimitsEvent
   | CommandsEvent
   | ToolsEvent

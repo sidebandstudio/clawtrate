@@ -3536,6 +3536,11 @@ export interface ShellTask extends Task {
    */
   personAtMac?: true;
   /**
+   * While its bot's message waits because OpenCode still loads the tools the person added to it.
+   * Never in the record, so a restart ends it. An app from before it ignores it.
+   */
+  loadsTools?: true;
+  /**
    * While its bot has the engine's Mac, to a connection that may watch it (`computer.view`) alone.
    * Never in the record, so a restart ends it. An app from before it ignores it.
    */

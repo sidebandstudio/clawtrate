@@ -3550,6 +3550,12 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
       " Rename that tool, or let Pip run on something else.",
     ],
     [
+      "was still loading the person's tools",
+      { rulesNotTaken: true, stillLoading: true },
+      "PROGRAM is still loading the tools you added to it, so nothing was sent.",
+      " Try again in a moment.",
+    ],
+    [
       "didn't take the rules of asking first",
       { rulesNotTaken: true },
       "PROGRAM didn't take the rules for Ask before changes, so nothing was sent.",
@@ -4139,6 +4145,19 @@ describe("the home's remote adapter", () => {
     ])
       link.receive({ kind: "event", sid: open.sid, event: { type: "notice", notice } });
     expect(seen.flatMap((each) => (each.type === "notice" ? [each.notice] : []))).toEqual(known);
+  });
+
+  it("#5810: hears from a machine that a run waits for the person's tools to load, and that it is over", async () => {
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const open = sent[0]!;
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    const seen: AgentEvent[] = [];
+    (await opening).subscribe((event) => seen.push(event));
+    const said = (loading: unknown) => ({ type: "loading", turnId: "t1", loading });
+    for (const event of [{ ...said(true), more: "a word" }, said("yes"), said(false)])
+      link.receive({ kind: "event", sid: open.sid, event });
+    expect(seen.filter(({ type }) => type === "loading")).toEqual([said(true), said(false)]);
   });
 
   it("#5080: hears from a machine that a run which needs a sign-in had no plugins", async () => {

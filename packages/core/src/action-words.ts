@@ -373,6 +373,7 @@ export const PHRASES = {
   reviewing: "Reviewing a command",
   settingUp: "Setting up the workspace",
   gathering: "Gathering context",
+  loadingTools: "OpenCode is loading the tools you added to it…",
   waitingForYou: "Waiting for you",
   waitingForAnswer: "Waiting for an answer",
   stopping: "Stopping…",

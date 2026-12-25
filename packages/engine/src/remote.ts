@@ -460,6 +460,7 @@ function fitsEvent(event: Members): boolean {
         maybe(failure.folderChanged, (flag) => flag === true) &&
         maybe(failure.rulesNotTaken, (flag) => flag === true) &&
         maybe(failure.toolTwice, isName) &&
+        maybe(failure.stillLoading, (flag) => flag === true) &&
         maybe(failure.rulesLeft, (flag) => flag === true) &&
         maybe(failure.rulesOverruled, (flag) => flag === true) &&
         maybe(failure.notChecked, (flag) => flag === true) &&
@@ -520,6 +521,8 @@ function fitsEvent(event: Members): boolean {
           notice.kind === "engine_tools_ready")
       );
     }
+    case "loading":
+      return isText(turnId) && typeof event.loading === "boolean";
     case "limits":
       // The machine's own subscription's: the runner keeps none of it here.
       return isObject(event.limits);
@@ -575,6 +578,7 @@ const FIELDS: Record<string, readonly string[]> = {
   turn_ended: ["outcome"],
   failure: ["kind", "message", "resetsAt", "choice", "step", "toolTwice"],
   tools: ["tools", "unheld", "unheldTools"],
+  loading: ["loading"],
 };
 const FLAGS: Record<string, readonly string[]> = {
   session: ["conversationGone", "retired"],
@@ -586,6 +590,7 @@ const FLAGS: Record<string, readonly string[]> = {
     "rulesNotHeld",
     "folderChanged",
     "rulesNotTaken",
+    "stillLoading",
     "rulesLeft",
     "rulesOverruled",
     "notChecked",

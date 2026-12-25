@@ -322,6 +322,8 @@ export class AcpAdapter implements AgentAdapter {
           throw error;
         }
         process.transport.onExit(() => file?.drop());
+        /** What it answers once it has loaded, while it is asked: the next turn waits for the same. */
+        let loading: Promise<unknown> | undefined;
         /** It can be updated after its version was read: what it reports is held to the same. */
         const reports = (said: string) => {
           if (isFrom(said, "0.0.0") === undefined || takesOf(said, input, agent) === takes) return;
@@ -356,9 +358,17 @@ export class AcpAdapter implements AgentAdapter {
           ...(rules !== undefined &&
             input.permissionMode !== undefined &&
             agent.sessionModes?.[input.permissionMode] !== undefined && {
-              rulesInForce: async (id: string) => {
+              rulesInForce: async (id, inTime) => {
+                loading ??= askProgram(access, rules.loaded(input.cwd), undefined, true).finally(
+                  () => (loading = undefined),
+                );
+                const last = loading;
                 const asked = rules.paths(input.cwd, id).map((path) => askProgram(access, path));
-                const said = rules.read(await Promise.all(asked), held, bound);
+                const answers = await Promise.all(asked);
+                if (answers.includes(undefined)) return undefined;
+                const loaded = await inTime(last);
+                if (loaded === undefined) return { stillLoading: true };
+                const said = rules.read([...answers, loaded.answer], held, bound);
                 if (typeof said !== "object" || "toolTwice" in said) return said;
                 if ("without" in said) return said.without;
                 theirs = said.theirs;
