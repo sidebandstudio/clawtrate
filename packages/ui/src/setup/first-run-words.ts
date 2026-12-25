@@ -133,6 +133,9 @@ export const FIRST_RUN_WORDS = {
   /** One the page itself starts: Try again opens the sign-in for `account`. */
   signInDidntOpens: (account: string) =>
     `Try again. Your browser opens a page where you sign in with your ${account}.`,
+  /** The same on the iPhone, where the page opens from the sign-in's `button`. */
+  signInDidntPress: (button: string, account: string) =>
+    `Try again, then press ${button} and sign in with your ${account}.`,
   signInDidntLine: (name: string) =>
     `Try again, or sign in inside ${name} itself, then press Check again.`,
   /** A named subscription's: signing in inside the program itself signs in the agent's own. */
