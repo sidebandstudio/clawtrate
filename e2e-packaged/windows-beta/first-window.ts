@@ -324,11 +324,12 @@ export function windowFault(look: Look): string | null {
 }
 
 /**
- * The first version whose Windows Beta puts its window away on a close (#5498): the next one after
- * the newest tag when the change merges (docs/development/releases.md). From it on, the trial
- * requires a close to put the window away. A build older than it quits.
+ * From this version on, the trial requires a Windows Beta's close to put its window away (#5498).
+ * It is well above the highest published version at the merge: a build below it that has the icon
+ * must put its window away anyway, so a number that is too high costs little, and one too low fails
+ * good builds (docs/development/releases.md).
  */
-export const STAYS_OPEN_SINCE = "0.2.240";
+export const STAYS_OPEN_SINCE = "0.2.300";
 
 /**
  * Whether a build at `version` must put its window away on a close: it is `STAYS_OPEN_SINCE` or
