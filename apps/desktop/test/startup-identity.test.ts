@@ -143,11 +143,6 @@ vi.mock("electron", () => {
         return this;
       },
       setWindowOpenHandler() {},
-      // Its page loads again, in a process of its own.
-      reload() {
-        calls.push("reload");
-        this.crashed = false;
-      },
       setIgnoreMenuShortcuts: (ignore: boolean) => calls.push(`ignore shortcuts ${ignore}`),
       emit(name: string, ...args: unknown[]) {
         for (const listener of this.heard.get(name) ?? []) listener(...args);
@@ -2858,90 +2853,29 @@ describe("#5498: on Windows the window the person closes is put away, and Clawtr
     expect(window.closed).toBe(true);
   });
 
-  it("#5498: Windows signing out with a bot working here holds the session until the engine has stopped, then Clawtrate quits", async () => {
-    recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
-    let end!: () => void;
-    recorded.engineStop = new Promise<void>((resolve) => (end = resolve));
-    const { window } = await shown();
-    window.close();
-    const asked = { reasons: ["logoff"], preventDefault: vi.fn() };
-    window.listeners.get("query-session-end")!(asked);
-    expect(asked.preventDefault).toHaveBeenCalledOnce();
-    expect(recorded.quits).toBe(1);
-    expect(quit()).toBe(true);
-    await vi.waitFor(() => expect(recorded.runtimeUse).toContain("engine.stop"));
-    // Asked again while the engine stops: still held.
-    const still = { reasons: ["logoff"], preventDefault: vi.fn() };
-    window.listeners.get("query-session-end")!(still);
-    expect(still.preventDefault).toHaveBeenCalledOnce();
-    expect(recorded.quits).toBe(1);
-    end();
-    await vi.waitFor(() => expect(recorded.quits).toBe(2));
-    expect(quit()).toBe(false);
-    // Stopped, the engine holds nothing.
-    const after = { reasons: ["logoff"], preventDefault: vi.fn() };
-    window.listeners.get("query-session-end")!(after);
-    expect(after.preventDefault).not.toHaveBeenCalled();
-    window.close();
-    expect(window.closed).toBe(true);
+  it("#5498: Windows asking about a sign-out quits nothing and holds nothing, with a bot working or not, so a cancelled one leaves Clawtrate as it was", async () => {
+    for (const status of ["running", "idle"] as const) {
+      recorded.tasks = { a: [{ key: "one", botId: "a", status } as Task] };
+      const { window } = await shown();
+      window.close();
+      const asked = { reasons: ["logoff"], preventDefault: vi.fn() };
+      window.listeners.get("query-session-end")?.(asked);
+      expect(asked.preventDefault).not.toHaveBeenCalled();
+      expect(recorded.quits).toBe(0);
+      expect(recorded.runtimeUse).not.toContain("engine.stop");
+      // Cancelled, Electron tells nobody: the same window comes back, and a close puts it away.
+      press("Open Clawtrate");
+      expect(window.visible).toBe(true);
+      window.close();
+      expect(window.closed).toBe(false);
+      expect(recorded.quits).toBe(0);
+      afresh();
+    }
   });
 
-  it("#5498: Windows signing out with no bot working here starts the clean stop and holds nothing", async () => {
-    recorded.tasks = { a: [{ key: "one", botId: "a", status: "idle" } as Task] };
-    recorded.engineStop = new Promise<void>(() => {});
-    const { window } = await shown();
-    const asked = { reasons: ["logoff"], preventDefault: vi.fn() };
-    window.listeners.get("query-session-end")!(asked);
-    expect(asked.preventDefault).not.toHaveBeenCalled();
-    expect(recorded.quits).toBe(1);
-    expect(quit()).toBe(true);
-    await vi.waitFor(() => expect(recorded.runtimeUse).toContain("engine.stop"));
-    // A bot that starts meanwhile holds the next question, while the engine still stops.
-    recorded.store!.update((state) => ({
-      ...state,
-      tasksByBot: { a: [{ key: "one", botId: "a", status: "running" } as Task] },
-    }));
-    const next = { reasons: ["shutdown"], preventDefault: vi.fn() };
-    window.listeners.get("query-session-end")!(next);
-    expect(next.preventDefault).toHaveBeenCalledOnce();
-    expect(recorded.quits).toBe(1);
-  });
-
-  it("#5498: a session that ends without asking first quits, and a quit already under way with a bot working is held until the engine stops", async () => {
-    const first = await shown();
-    first.window.listeners.get("session-end")!({ reasons: ["critical"] });
-    expect(recorded.quits).toBe(1);
-    // Closing now closes: nothing is put away while the session ends.
-    first.window.close();
-    expect(first.window.closed).toBe(true);
-    afresh();
-    recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
-    recorded.engineStop = new Promise<void>(() => {});
-    const second = await shown();
-    // Exit, then Windows asks while the engine stops.
-    press("Exit");
-    expect(recorded.quits).toBe(1);
-    expect(quit()).toBe(true);
-    const asked = { reasons: ["shutdown"], preventDefault: vi.fn() };
-    second.window.listeners.get("query-session-end")!(asked);
-    second.window.listeners.get("session-end")!({ reasons: ["shutdown"] });
-    expect(asked.preventDefault).toHaveBeenCalledOnce();
-    // The quit under way is the one: no second one is begun.
-    expect(recorded.quits).toBe(1);
-  });
-
-  it("#5498: a page that goes while the window is away loads again in the same hidden window, once, and a second loss closes it", async () => {
+  it("#5498: a page that goes while the window is away leaves Clawtrate in the notification area, and Open makes a new window", async () => {
     const { window } = await shown();
     window.close();
-    recorded.calls.length = 0;
-    window.webContents.crashed = true;
-    window.webContents.emit("render-process-gone", {}, { reason: "crashed" });
-    expect(recorded.calls).toEqual(["reload"]);
-    expect(window.closed).toBe(false);
-    expect(window.visible).toBe(false);
-    // Windows can still ask it about a sign-out.
-    expect(window.listeners.has("query-session-end")).toBe(true);
-    // Lost again while still away: closed, and Clawtrate stays with its icon.
     window.webContents.crashed = true;
     window.webContents.emit("render-process-gone", {}, { reason: "crashed" });
     expect(window.closed).toBe(true);
@@ -2949,29 +2883,32 @@ describe("#5498: on Windows the window the person closes is put away, and Clawtr
     expect(recorded.tray).not.toBeNull();
     press("Open Clawtrate");
     expect(recorded.windows).toHaveLength(2);
-    // Back and away again, a new window's page may load again once more.
-    const next = recorded.windows[1]!;
-    await next.listeners.get("ready-to-show")!();
-    next.close();
-    recorded.calls.length = 0;
-    next.webContents.crashed = true;
-    next.webContents.emit("render-process-gone", {}, { reason: "crashed" });
-    expect(recorded.calls).toEqual(["reload"]);
   });
 
-  it("#5498: a window put away and shown again gets the taskbar's dot back", async () => {
+  it("#5498: a window put away and shown again gets the taskbar's dot back, set again once its button is there", async () => {
     const { window } = await shown();
     const badge = recorded.handlers.get("clawtrate:badge")!;
+    const dots = () => recorded.calls.filter((call) => call.startsWith("overlay"));
+    const DOT = "overlay dot 3 tasks need attention";
     badge(own(window), 3);
     window.close();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
     recorded.calls.length = 0;
     press("Open Clawtrate");
-    expect(recorded.calls).toContain("overlay dot 3 tasks need attention");
-    badge(own(window), 0);
+    expect(dots()).toEqual([DOT]);
+    vi.advanceTimersByTime(1_000);
+    expect(dots()).toEqual([DOT, DOT]);
+    // Cleared before the second time, it stays cleared; and with none, none is set.
     window.close();
-    recorded.calls.length = 0;
     press("Open Clawtrate");
-    expect(recorded.calls.filter((call) => call.startsWith("overlay"))).toEqual([]);
+    badge(own(window), 0);
+    recorded.calls.length = 0;
+    vi.advanceTimersByTime(1_000);
+    window.close();
+    press("Open Clawtrate");
+    vi.advanceTimersByTime(1_000);
+    expect(dots()).toEqual([]);
   });
 
   it("#5498: when Electron can't make the icon, or its picture can't be read, closing the window quits as before", async () => {
