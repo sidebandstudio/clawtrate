@@ -255,7 +255,8 @@ describe("a question whose computer can't be reached", () => {
       const { connects, kept, passes, room, told } = createRoom();
       await connects(() => null);
       void room.deliver(question("e1"));
-      await passes(CHAT_GOT_MS + SAY_MS);
+      await passes(CHAT_GOT_MS);
+      await passes(SAY_MS);
       expect(told).toEqual([["e1", "held"]]);
       if (why === "spent")
         kept.set("today", { since: Date.now(), calls: CALLS_A_DAY, starts: 0, idle: 0 });
