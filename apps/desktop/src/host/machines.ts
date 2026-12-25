@@ -104,7 +104,8 @@ import { pairingId, type Pairing, type SavedView, type SavedViews } from "./save
 
 /**
  * Why `ssh` can't get in, when trying again can't change it by itself: the host isn't known here,
- * its key can't be checked, or it refused the sign-in; or that the engine there didn't show its key.
+ * its key can't be checked or isn't the one known, or it refused the sign-in; or that the engine
+ * there didn't show its key.
  * Null for anything a later try may get past.
  */
 export function lasting(reached: MachineResult): WaitGaveUp | null {
@@ -117,6 +118,10 @@ export function lasting(reached: MachineResult): WaitGaveUp | null {
       return { why: "sign-in-failed" };
     case "key":
       return { why: "key", found: (reached as KeyResult).found };
+    case "ssh-failed":
+      return (reached as Partial<typeof OTHER_KEY>).hostKey === true
+        ? { why: "other-key", result: reached }
+        : null;
     default:
       return null;
   }
@@ -2251,6 +2256,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           // One that was stopped, by a press, a switch or a quit, has nothing to say.
           if (!signal.aborted && failed.state !== NOT_LET_IN.cancelled.state) {
             machine.failed = failed;
+            const why = machine.forward === null ? lasting(failed) : null;
+            if (why && [why.why, machine.gaveUp?.why].includes("other-key")) machine.gaveUp = why;
             note("connect", failed);
           }
           return false;
@@ -2265,6 +2272,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     // else has taken them up, or a check would hold them.
     if (done !== false) return;
     if (machine.forward !== null) machine.redial();
+    // Only a press tries a computer again that shows another key than the one known.
+    else if (machine.gaveUp?.why === "other-key") refresh();
     else if (!machine.checkOpen && machine.retry === undefined && !machine.dialing)
       reconnect(machine, false, machine.gaveUp !== null);
   };

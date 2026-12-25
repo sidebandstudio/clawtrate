@@ -28,7 +28,7 @@ import type { OpenQuestion } from "./open-questions.ts";
 import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
-import type { MachineState } from "./ssh-machines.ts";
+import type { MachineResult, MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined, TunnelState } from "./phone-wifi.ts";
 import type { JoinedNotice, MarkedNotice } from "./paired-devices.ts";
 import type { EngineWork } from "./move-bots.ts";
@@ -357,8 +357,8 @@ export type HeldBack = { heldBack?: true };
 
 /**
  * Why the host stopped trying another machine: it didn't answer (`unreachable`), or, over SSH, the
- * host isn't among the known ones any more, its key can't be checked, or it
- * refused the sign-in; or its engine didn't show the key this app knows it by (`key`), so nothing was
+ * host isn't among the known ones any more, its key can't be checked or isn't the one known
+ * (`other-key`, with what `ssh` found), or it refused the sign-in; or its engine didn't show the key this app knows it by (`key`), so nothing was
  * said to it. That one is still tried quietly, as one that didn't answer.
  */
 export type WaitGaveUp =
@@ -366,6 +366,7 @@ export type WaitGaveUp =
   | ({ why: "unreachable" } & HeldBack)
   | { why: "host-unknown" }
   | { why: "key-not-kept" }
+  | { why: "other-key"; result: MachineResult }
   | { why: "sign-in-failed" };
 
 /**
