@@ -1176,7 +1176,8 @@ export function Home({
       )}
     </>
   );
-  const { dot, label: status } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
+  const link = gatewayState(state.connection);
+  const { dot, label: status } = GATEWAY_APPEARANCE[link];
   const settingsDot = dotColor(c, settingsDotTone(state));
   const heading = machine && (
     <View
@@ -1197,13 +1198,16 @@ export function Home({
       >
         {machine}
       </Txt>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
+      {/* Alone on its line at large text, the words wrap rather than run off the screen. */}
+      <View
+        style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"], flexShrink: 1 }}
+      >
         <Dot tone={dot === "disconnected" ? "off" : dot} />
-        <Txt size={S["text-sm"]} color="text-muted">
+        <Txt size={S["text-sm"]} color="text-muted" style={{ flexShrink: 1 }}>
           {status}
         </Txt>
       </View>
-      {(dot === "error" || dot === "disconnected") && (
+      {(link === "trying" || dot === "error" || dot === "disconnected") && (
         <Button
           small
           label="Reconnect"
