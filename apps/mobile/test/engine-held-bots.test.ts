@@ -16,6 +16,8 @@ import { bot } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createArrangements, type Arrangements } from "../src/arrangements.ts";
 import { homeWork } from "../src/lists.ts";
+import { machineLabel } from "../src/machine.ts";
+import { LIST_WORDS } from "../src/presentation/summary.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Dot } from "../src/components/ui.tsx";
 import { Home } from "../src/screens/Home.tsx";
@@ -408,6 +410,53 @@ describe("Home on the engine", () => {
         renderer.unmount();
       });
     }
+  });
+
+  it("#5753: with two computers of one name, Home's line with no bots names the computer as its heading does", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const pair = async (generation: number) => {
+      const chat = await engineChat([]);
+      const runtime = chat.runtime({
+        generation,
+        machines,
+        arrangements: createArrangements(settings()),
+        redactExcerpt: (text) => text,
+        engineSession: {
+          host: `machine-${generation}.example`,
+          computer: "Garden Mac",
+          named: true,
+          name: "iPhone",
+          forget: vi.fn(),
+        },
+      });
+      return { chat, runtime };
+    };
+    const one = await pair(1);
+    const two = await pair(2);
+    machines.set([one.runtime, two.runtime]);
+    const renderer = await drawOver(
+      two.chat,
+      (state) =>
+        createElement(Home, {
+          state: { ...state, bots: [], tasksByBot: {} },
+          seen: {},
+          now: Date.now(),
+          kept: null,
+          onOpenBot: () => {},
+          onDuplicate: () => {},
+          onProfile: () => {},
+          onNewTask: () => {},
+          onOpenChat: () => {},
+          onSettings: () => {},
+          onSearch: () => {},
+        }),
+      { runtime: two.runtime },
+    );
+    expect(machineLabel(two.runtime)).toBe("Garden Mac 2");
+    const [note] = renderer.root.findAll(
+      (node) => typeof node.type === "string" && node.props.testID === "list-note-empty",
+    );
+    expect(textOf(note!)).toBe(`${LIST_WORDS.emptyTitle}No bots on Garden Mac 2 yet.`);
   });
 
   it("F-707: one pull retries once with one impact, releases even on failure and lets you pull again", async () => {
