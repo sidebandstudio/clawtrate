@@ -12,7 +12,7 @@ import type {
   ChatServiceName,
   ChatServicePlace,
 } from "@clawtrate/core";
-import { begins, DAY, ENDED, KEEP_MS, MINUTE, minuteLimit, sweep } from "./room.ts";
+import { begins, DAY, ENDED, KEEP_MS, MINUTE, minuteLimit, settles, sweep } from "./room.ts";
 import type { Delivered, FileSource, InstallationPort, Parts, RoomHost, Run } from "./room.ts";
 import type { CallAnswer } from "./slack.ts";
 import { LINES } from "./words.ts";
@@ -323,6 +323,7 @@ export abstract class InstallationRoom implements InstallationPort {
     placeId: string,
     workspaceId: string,
     at: number,
+    name = "",
   ): Promise<boolean> {
     const first = hold.shared ?? { placeId, workspaceId, at };
     const later = first.placeId !== placeId;
@@ -332,7 +333,7 @@ export abstract class InstallationRoom implements InstallationPort {
     const place = this.place(first.workspaceId, first.placeId, hold.senderId, "shared");
     await this.parts
       .engine(hold.engineId)
-      .placeSeen(request, place, first.at, later)
+      .placeSeen(request, place, first.at, later, later ? "" : name)
       .catch(() => {});
     return !later;
   }
@@ -383,10 +384,14 @@ export abstract class InstallationRoom implements InstallationPort {
     for (const [event, { until }] of this.#addresses)
       if (until <= now) this.#addresses.delete(event);
     if (reply && begins(delivery)) this.#addresses.set(`${linkId} ${eventId}`, reply);
-    return this.parts
-      .engine(engineId)
-      .deliver(delivery)
-      .catch(() => "away" as const);
+    return (
+      this.parts
+        .engine(engineId)
+        .deliver(delivery)
+        // It may have got there all the same. Of a press on a card nothing is said then, as it may
+        // still count, and the card stands to be pressed again.
+        .catch(() => (settles(delivery) ? ("running" as const) : ("away" as const)))
+    );
   }
 
   // --- Out -------------------------------------------------------------------------------------

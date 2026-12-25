@@ -102,6 +102,7 @@ import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { leaveTaskModelRequest, setTaskModelOpener } from "./task-model-request.ts";
 import { waitingLine, waitingMachine, workPlace } from "./bots/works-on-words.ts";
 import { NewBot } from "./bots/NewBot.tsx";
+import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
 import { FirstRun } from "./setup/FirstRun.tsx";
 import { BringBotsOver, type View as BringView } from "./import/BringBotsOver.tsx";
@@ -215,7 +216,7 @@ import { botRestored, holdWords, listEngines } from "./unsent-here.ts";
 import { followGoneChats } from "./gone-chats.ts";
 import { endGone } from "./bots/forget-typed.ts";
 import { wordKeys } from "./kept-drafts.ts";
-import { availableScreen, engineMachine } from "./format.ts";
+import { availableScreen, engineMachine, hereOf } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
 import { addedInUse, onSavedMachine, useHeldChatLink, useWait } from "./OtherComputer.tsx";
@@ -1089,9 +1090,33 @@ export function Shell({
     // Once each, by its id: a name read again says nothing new.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [markedId]);
+  // A press connected to another engine on that computer than the one this one knew, the same way.
+  const newEngine =
+    dialogShown || inert || themeNotice.notice || marked !== undefined
+      ? undefined
+      : state.newEngine;
+  const newEngineId = newEngine?.id;
+  const engineSaid = useRef<string>(undefined);
+  useEffect(() => {
+    if (newEngine === undefined || newEngine.id === engineSaid.current) return;
+    engineSaid.current = newEngine.id;
+    themeNotice.tell({
+      text: MACHINES_WORDS.newEngine(hereOf(state.connection), newEngine.name),
+      tone: "info",
+      stays: true,
+    });
+    void bridge.send({ type: "dismissNewEngine", id: newEngine.id });
+    // Once each, by its id: a name read again says nothing new.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newEngineId]);
   // The same for the bots others deleted.
   useDeletedNotice(
-    !dialogShown && !inert && !themeNotice.notice && saying === undefined && marked === undefined,
+    !dialogShown &&
+      !inert &&
+      !themeNotice.notice &&
+      saying === undefined &&
+      marked === undefined &&
+      newEngine === undefined,
     themeNotice.tell,
   );
   const mac = isMac();
@@ -1383,14 +1408,12 @@ export function Shell({
   });
   // A read the gateway refused, or that failed, leaves the task unread here too, as the gateway has it.
   const forgetRead = selection.forgetReadHere;
-  const readTask = useCallback(
-    (key: string, explicitToo: boolean) => {
+  const readNow = useCallback(
+    (key: string) => {
       if (
         bridge.getState().botHomeId !== botHomeId ||
         savedRef.current ||
-        keptRef.current.has(key) ||
-        bridge.getState().connection.onlyReads ||
-        (!explicitToo && (markersRef.current[key] ?? null) !== null)
+        bridge.getState().connection.onlyReads
       )
         return;
       void send({ type: "markTask", key, unread: false, opened: true }).catch(() =>
@@ -1398,6 +1421,14 @@ export function Shell({
       );
     },
     [send, forgetRead, bridge, botHomeId],
+  );
+  const readTask = useCallback(
+    (key: string, explicitToo: boolean) => {
+      if (keptRef.current.has(key) || (!explicitToo && (markersRef.current[key] ?? null) !== null))
+        return;
+      readNow(key);
+    },
+    [readNow],
   );
   // One effect, so opening a task makes one read however its row changes meanwhile: the
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
@@ -2726,6 +2757,7 @@ export function Shell({
                 narrow={onePane || layout === "narrow"}
                 phone={onePane}
                 openBot={bot?.id ?? null}
+                reading={{ shown: windowShown, kept: selection.keptUnread, read: readNow }}
                 onUnsaved={setRoutineUnsaved}
               />
             </PanelBoundary>

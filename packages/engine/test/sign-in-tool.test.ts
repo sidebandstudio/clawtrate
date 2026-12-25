@@ -1764,13 +1764,13 @@ describe("#3873: a bot installs an agent's program", () => {
   });
 
   it("#3873: where the engine can't install it, and while someone else's install is under way, the bot is told so and nobody is asked", async () => {
-    const linux = await without({ [INSTALL]: [install()] }, { platform: "linux" });
-    await linux.say(INSTALL);
-    let shown = await linux.ended(1);
+    const windows = await without({ [INSTALL]: [install()] }, { platform: "win32" });
+    await windows.say(INSTALL);
+    let shown = await windows.ended(1);
     expect(refusal(shown, "install")).toBe(
       "Clawtrate can't install Codex on the bot's computer. Settings › Computers shows how to do it, under What your bots run on.",
     );
-    expect(linux.stand.fetched).toEqual([]);
+    expect(windows.stand.fetched).toEqual([]);
 
     // Even a bot that asks first: no card is put up for it.
     const e = await without({ [INSTALL]: [install()] }, { bot: { permissions: "ask" } });

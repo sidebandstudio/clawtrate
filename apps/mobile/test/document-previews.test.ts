@@ -32,6 +32,7 @@ function setup() {
     cancel: vi.fn(async () => {}),
     picturePixels: vi.fn(async () => 16),
     thumbnail: vi.fn(async () => "png"),
+    cancelThumbnail: vi.fn(async () => {}),
   } satisfies NativePreview;
   const previews = createDocumentPreviews(native, () => "preview");
   return { native, previews, opened };
@@ -45,8 +46,10 @@ describe("F-115 document previews", () => {
     expect(native.open).toHaveBeenCalledWith("preview", "report.pdf", "AP8g", "Sent Today 9:30 AM");
     opened.resolve("unsupported");
     await expect(open).resolves.toBe("unsupported");
-    await expect(previews.thumbnail(name, bytes)).resolves.toBe("data:image/png;base64,png");
-    expect(native.thumbnail).toHaveBeenCalledWith("report.pdf", "AP8g");
+    await expect(previews.thumbnail(name, bytes, createViewer())).resolves.toBe(
+      "data:image/png;base64,png",
+    );
+    expect(native.thumbnail).toHaveBeenCalledWith("preview", "report.pdf", "AP8g");
   });
 
   it("skips a row already gone and cancels its active preview when it leaves", async () => {

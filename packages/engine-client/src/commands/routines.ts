@@ -7,6 +7,7 @@ import {
   changedFields,
   fieldsOf,
   gatewayStamp,
+  isTerminal,
   lineOf,
   MAX_CALENDAR_RUNS,
   MAX_ROUTINE_RUNS,
@@ -686,6 +687,21 @@ export const ROUTINE_COMMANDS = {
         return prompt.checkInId !== command.id || prompt.ordinal >= asked.ordinal;
       });
     });
+    // A line beside the run, such as a warning, is not newer than it. A bot's message shown
+    // nowhere here is, whenever it came.
+    const here = new Set(items.map((item) => item.id));
+    const readsChat =
+      turn !== undefined &&
+      isTerminal(turn.state) &&
+      items.length > 0 &&
+      !items.some((item) => item.truncated || item.cut) &&
+      !record.messages.some(
+        (each) =>
+          each.ordinal > asked.ordinal &&
+          each.turnId !== turn.id &&
+          !here.has(each.id) &&
+          (each.role === "bot" || turn.endedAt === null || each.createdAt > turn.endedAt),
+      );
     const actions =
       turn?.steps
         .filter((step) => step.kind === "tool")
@@ -697,6 +713,7 @@ export const ROUTINE_COMMANDS = {
       items,
       waiting: turn?.state === "waiting" && !onlyOthers(turn, transcript),
       actions,
+      ...(readsChat && { readsChat }),
       omitted: 0,
     };
   },

@@ -9,9 +9,11 @@
 // no run saves again one Gmail never confirmed in it or in those, until the person has spoken since.
 import { z } from "zod";
 import { KeychainUnavailable, type GoogleUse } from "../connections/accounts.ts";
+import { googleDay, MAX_CALENDAR_READS } from "../connections/log.ts";
 import type { GrantUse } from "../connections/record.ts";
 import {
   draftMessage,
+  GoogleDayUsedUp,
   GoogleRefused,
   MAX_ADDRESSES,
   MAX_EVENTS,
@@ -21,6 +23,7 @@ import { ACCOUNT_TOOLS } from "../devices/accounts.ts";
 import type { EngineRecord } from "../record.ts";
 import type { StateView } from "../types.ts";
 import type { ConnectionCapability, DraftSave } from "../wire/frames.ts";
+import { ownZone } from "../turns/run-limit.ts";
 import { allFromConnector } from "../turns/speaker.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import {
@@ -96,6 +99,15 @@ class Blocked extends Error {
     this.why = why;
   }
 }
+
+/** The account has had the day's calendar reads, so this one never went. */
+class ReadsUsedUp extends Error {}
+
+/** When the day Google counts by ends, on this computer's clock: `3:00 AM`. */
+const nextGoogleDay = (): string =>
+  new Date(googleDay(Date.now()).to)
+    .toLocaleTimeString("en-US", { timeZone: ownZone(), hour: "numeric", minute: "2-digit" })
+    .replace(/\s/gu, " ");
 
 function refusal(why: Exclude<Why, "off">, ability: Ability, address: string): string {
   const what = ABILITY[ability];
@@ -276,6 +288,8 @@ async function using(
       throw error instanceof KeychainUnavailable ? error : new GoogleRefused(-1);
     });
     check();
+    if (ability === "calendar-read" && !record.countCalendarRead(connectionId))
+      throw new ReadsUsedUp();
     sent = token;
     return token;
   };
@@ -318,7 +332,7 @@ async function using(
       );
     const blocked = error instanceof Blocked;
     finish(
-      blocked && !began
+      (blocked && !began) || error instanceof ReadsUsedUp
         ? { outcome: "blocked", count: 0, itemIds: [], atOnce: true }
         : { outcome: blocked ? "blocked" : "failed", count: 0, itemIds: [] },
     );
@@ -332,6 +346,14 @@ async function using(
     if (error instanceof KeychainUnavailable)
       return refuse(
         `Clawtrate can't read the sign-in for ${named} from the Keychain right now. Try again later, and tell the owner if it keeps failing.`,
+      );
+    if (error instanceof ReadsUsedUp)
+      return refuse(
+        `Your bots have read this calendar ${MAX_CALENDAR_READS} times today, the most Clawtrate allows. They can read it again at ${nextGoogleDay()}.`,
+      );
+    if (error instanceof GoogleDayUsedUp)
+      return refuse(
+        `Google's daily limit for Clawtrate is used up. Your bots can read your calendar again at ${nextGoogleDay()}.`,
       );
     const status = error instanceof GoogleRefused ? error.status : 0;
     // Only a status from 400 to 499 is Gmail's no. Any other end after the request went, a lost
@@ -409,11 +431,11 @@ const readCalendar = (use: GoogleUse) =>
         async (access, named) => {
           const { signal } = context;
           if (event_id !== undefined) {
-            const event = await use.api.event(await access(), event_id, signal);
+            const event = await use.api.event(access, event_id, signal);
             return { text: JSON.stringify({ account: named, event }), count: 1 };
           }
           const range = { from: start!, to: end!, query, max: max ?? MAX_EVENTS };
-          const events = await use.api.events(await access(), range, signal);
+          const events = await use.api.events(access, range, signal);
           return { text: fitted({ account: named }, "events", events), count: events.length };
         },
         invalid,
