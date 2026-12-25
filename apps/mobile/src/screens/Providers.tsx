@@ -237,6 +237,13 @@ export function Providers({
                         testID={`providers-sign-in-open-${agent}`}
                         onPress={() => void Linking.openURL(held.url).catch(() => {})}
                       />
+                      <Button
+                        label={FIRST_RUN_WORDS.cancel}
+                        small
+                        large={stack}
+                        testID={`providers-sign-in-cancel-${agent}`}
+                        onPress={() => signIn.cancel(key)}
+                      />
                     </View>
                     <Txt size={S["text-sm"]} color="text-muted">
                       {FIRST_RUN_WORDS.waitingForEntry}

@@ -3,7 +3,7 @@
 // answer to the screen that asked alone. Where the person chooses how they sign in (a row's
 // `signInAccounts`, as Kiro's), the system's action sheet asks first and the choice goes as
 // `account`. The engine's record says how the sign-in ended, as first run reads it; past its time,
-// or once the screen is left, the engine's sign-in is stopped.
+// on Cancel, or once the screen is left, the engine's sign-in is stopped.
 import type { ClawtrateState, EngineAgentKind, SignInAccount } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Linking } from "react-native";
@@ -75,7 +75,7 @@ export function useAgentSignIn(state: SignInState, onFinished: () => void) {
   const left = useRef(false);
   const sheet = useRef({});
   const stop = (key: string) =>
-    void send({ type: "stopAgentSignIn", ...signInOf(key), away: true }).catch(() => {});
+    send({ type: "stopAgentSignIn", ...signInOf(key), away: true }).catch(() => {});
   const said = (key: string, words: string) => {
     setDoing({ key, step: "said", words });
     AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
@@ -181,6 +181,12 @@ export function useAgentSignIn(state: SignInState, onFinished: () => void) {
       },
     );
   };
+  /** Cancel beside a code: Sign in is offered again once the engine's sign-in is stopped. */
+  const cancel = (key: string) => {
+    const stopping: Doing = { key, step: "busy", words: null };
+    setDoing(stopping);
+    void stop(key).then(() => setDoing((now) => (now === stopping ? null : now)));
+  };
   /** The code a sign-in by its page gave, once; false where none goes. */
   const sendCode = (paste: Extract<Doing, { step: "paste" }>, code: string) => {
     if (codeSent.current || code === "") return false;
@@ -192,5 +198,5 @@ export function useAgentSignIn(state: SignInState, onFinished: () => void) {
     });
     return true;
   };
-  return { doing, setDoing, said, start, sendCode, leave };
+  return { doing, setDoing, said, start, cancel, sendCode, leave };
 }
