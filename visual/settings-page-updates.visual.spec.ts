@@ -117,7 +117,7 @@ test.describe("settings page updates states", () => {
   }) => {
     await openFixture(page, at("finishing"), "dark");
     await expect(page.locator(".update-button:visible")).toHaveAccessibleName(
-      "Engine update waiting",
+      "Devbox update waiting",
     );
     const updates = await openUpdates(page);
     const state = updates.getByTestId("updates-computer-state");

@@ -21,10 +21,12 @@ import {
   updateUnfinished,
 } from "@clawtrate/engine/update-words";
 import { runsComputer } from "./access.ts";
-import { hereOf, machineName } from "./format.ts";
+import { botsElsewhere, hereOf, machineName } from "./format.ts";
 
 /** What the window says in place of its lost connection while the engine restarts on its update. */
 export const ENGINE_RESTARTING = "Engine restarting…";
+/** The same over a chat and on a computer's page, where that is another computer. */
+export const restartingOn = (name: string) => `Restarting Clawtrate on ${name}…`;
 
 /** The person chose to update once the bots finish, or the engine's own update waits for them. */
 export const waitsForBots = (update: EngineUpdateState | undefined): boolean =>
@@ -183,6 +185,8 @@ export function engineCard(
   const update = state.engineUpdate;
   const on = machineName(state.connection);
   const On = machineName(state.connection, true);
+  /** What a title names: Clawtrate on another computer, the engine on this one. */
+  const it = botsElsewhere(state.connection) ? `Clawtrate on ${on}` : null;
   const unanswered =
     update?.phase === "failed" && update.asked !== true && NO_ANSWER.includes(update.reason);
   // It can't update when the app asks it, and SSH gets in there.
@@ -203,8 +207,8 @@ export function engineCard(
       case "waiting":
         return {
           title: names
-            ? `The engine updates once ${names.who} ${names.one ? "finishes" : "finish"}.`
-            : "The engine updates once the bots finish.",
+            ? `${it ?? "The engine"} updates once ${names.who} ${names.one ? "finishes" : "finish"}.`
+            : `${it ?? "The engine"} updates once the bots finish.`,
           actions: [
             { label: "Update now", send: "now" },
             { label: "Cancel", send: "dismiss" },
@@ -212,7 +216,7 @@ export function engineCard(
         };
       case "updating":
         return {
-          title: `Updating the engine on ${on}…`,
+          title: `Updating ${it ?? `the engine on ${on}`}…`,
           line: update.waitsForBots
             ? "Waiting for the bots to finish before restarting. Updating now stops them."
             : "Downloading and checking the new version.",
@@ -227,7 +231,7 @@ export function engineCard(
           busy: true,
         };
       case "restarting":
-        return { title: "Restarting the engine…", actions: [], busy: true };
+        return { title: it ? restartingOn(on) : "Restarting the engine…", actions: [], busy: true };
       case "rolled-back":
         return {
           title: updateBackSaid(on, update.version),
@@ -254,7 +258,7 @@ export function engineCard(
         // It may still be updating there: nothing is offered over it.
         if (ssh && update.reason === "not-running" && !detail)
           return {
-            title: `The engine on ${on} isn't answering yet.`,
+            title: `Clawtrate on ${on} isn't answering yet.`,
             line: `Clawtrate keeps looking for it. Check that ${on} is on and online.`,
             actions: [],
           };
@@ -266,7 +270,7 @@ export function engineCard(
             actions: [tryAgain(update, false)],
           };
         return {
-          title: "Couldn't update the engine.",
+          title: `Couldn't update ${it ?? "the engine"}.`,
           line: update.cutOff
             ? `The update on ${on} was cut off. Try again to finish it.`
             : detail

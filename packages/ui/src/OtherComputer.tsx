@@ -49,7 +49,7 @@ import { useAnnouncer } from "./bots/parts.tsx";
 import { homeInside, otherInside } from "./computer-title.ts";
 import { CommandLine } from "./ConnectScreen.tsx";
 import { KEY_WORDS, keyWordsOf } from "./EngineKey.tsx";
-import { ENGINE_RESTARTING } from "./engine-update.ts";
+import { ENGINE_RESTARTING, restartingOn } from "./engine-update.ts";
 import { marksOnOf, PHONE_SHEET_WORDS, usePressOnAsk } from "./PhoneCodeSheet.tsx";
 import { clockTime, daysAgo, fullDate, hereOf, machineName } from "./format.ts";
 import { ChevronIcon, CloseIcon, MachineIcon } from "./icons.tsx";
@@ -1838,7 +1838,7 @@ export function WaitCard({
               (stopped
                 ? OTHER_WORDS.failed(other.name)
                 : (unreached?.title ??
-                  (restart ? ENGINE_RESTARTING : waitLine(stage, other.name))))}
+                  (restart ? restartingOn(other.name) : waitLine(stage, other.name))))}
           </span>
           {checked === null &&
             (stopped ? (
