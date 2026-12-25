@@ -168,7 +168,7 @@ const LATER = "Try again later.";
 const UPDATE_FAILED: Record<BackgroundUpdateWhy, (missing: number | undefined) => string> = {
   "no-feed": () =>
     `${UPDATE_REASONS["no-feed"]} Check your internet connection, then press Try again.`,
-  "bad-signature": () => `${UPDATE_REASONS["bad-signature"]} ${LATER}`,
+  "bad-signature": () => UPDATE_REASONS["bad-signature"],
   "bad-feed": () => `${UPDATE_REASONS["bad-feed"]} ${LATER}`,
   "bad-download": () => `${UPDATE_REASONS["bad-download"]} Press Try again.`,
   "bad-package": () => `${UPDATE_REASONS["bad-package"]} Press Try again.`,

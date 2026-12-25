@@ -149,7 +149,7 @@ describe("F-790: the engine's update card", () => {
   });
 
   it("says why an update failed in one grey sentence, with Try again where it can help", () => {
-    expect(engineCard(behind, at({ phase: "failed", reason: "no-feed" }))).toEqual({
+    expect(engineCard(behind, at({ phase: "failed", reason: "no-feed", asked: true }))).toEqual({
       title: "Couldn't update Clawtrate on Devbox.",
       line: "Couldn't reach the update server.",
       actions: [{ label: "Try again", send: "update", filled: true }],
@@ -166,28 +166,84 @@ describe("F-790: the engine's update card", () => {
     expect(
       engineCard(
         null,
-        at({ phase: "failed", reason: "not-supported" }, 0, "done", { computer: "this Mac" }),
+        at({ phase: "failed", reason: "not-supported", asked: true }, 0, "done", {
+          computer: "this Mac",
+        }),
       ),
     ).toMatchObject({
       line: "This Mac can't update its engine from the app.",
       otherWays: "this Mac",
       actions: [],
     });
-    expect(engineCard(behind, at({ phase: "failed", reason: "not-packaged" }))).toEqual({
+    expect(
+      engineCard(behind, at({ phase: "failed", reason: "not-packaged", asked: true })),
+    ).toEqual({
       title: "Couldn't update Clawtrate on Devbox.",
       line: "This engine wasn't installed from a release, so update it the way it was installed.",
       actions: [],
     });
-    expect(engineCard(behind, at({ phase: "failed", reason: "root" }))).toMatchObject({
+    expect(engineCard(behind, at({ phase: "failed", reason: "root", asked: true }))).toMatchObject({
       line: "The engine runs as an administrator account, so it can't update itself.",
       actions: [],
     });
     expect(
       engineCard(
         null,
-        at({ phase: "failed", reason: "not-running" }, 0, "done", { status: "reconnecting" }),
+        at({ phase: "failed", reason: "not-running", asked: true }, 0, "done", {
+          status: "reconnecting",
+        }),
       ),
     ).toMatchObject({ line: "The engine hasn't come back after 5 minutes." });
+  });
+
+  it("#5519: a check that failed says it couldn't check, with why, and Try again only checks again", () => {
+    const title = "Couldn't check for updates.";
+    const again = [{ label: "Try again", send: "check", filled: true }];
+    for (const [update, line, actions] of [
+      [{ reason: "no-feed" }, "Couldn't reach the update server.", again],
+      [{ reason: "bad-feed" }, "The update server's answer couldn't be read.", again],
+      [
+        { reason: "bad-signature" },
+        "The update server's answer wasn't signed by Clawtrate. Try again in a few minutes.",
+        again,
+      ],
+      [{ reason: "no-file" }, "There's no engine release for this kind of computer yet.", []],
+      [
+        { reason: "not-running", detail: "unfinished" },
+        "An earlier update on Devbox isn't finished. Try again in a minute.",
+        again,
+      ],
+      [
+        { reason: "failed", detail: "disk-full" },
+        "There isn't enough free space on Devbox for the update. Make some room, then try again.",
+        again,
+      ],
+      // These speak of an update and of its file, and a check has neither.
+      [{ reason: "failed" }, undefined, again],
+      [{ reason: "failed", cutOff: true }, undefined, again],
+      [{ reason: "failed", detail: "unexpected" }, undefined, again],
+    ] as const)
+      for (const known of [behind, null])
+        // A bot at work changes nothing: a check stops none.
+        for (const busy of [0, 1])
+          expect(
+            engineCard(known, at({ phase: "failed", ...update }, busy, "running")),
+            `${update.reason}`,
+          ).toEqual({ title, ...(line !== undefined && { line }), actions });
+    // The same words about this computer's engine.
+    expect(
+      engineCard(
+        null,
+        at({ phase: "failed", reason: "no-feed" }, 0, "done", { computer: "this Mac" }),
+      )?.title,
+    ).toBe(title);
+    // An update the person started still says that it wasn't made, and tries that again.
+    expect(
+      engineCard(behind, at({ phase: "failed", reason: "no-feed", asked: true })),
+    ).toMatchObject({
+      title: "Couldn't update Clawtrate on Devbox.",
+      actions: [{ label: "Try again", send: "update" }],
+    });
   });
 
   it("#5144: says an update was cut off only when it was, with Try again beside it", () => {
@@ -408,7 +464,7 @@ describe("#5412: the card of an engine too old to be asked, on a computer added 
           [{ phase: "waiting" }, 0],
           [{ phase: "updating" }, 0],
           [{ phase: "restarting" }, 0],
-          [{ phase: "failed", reason: "no-feed" }, 0],
+          [{ phase: "failed", reason: "no-feed", asked: true }, 0],
         ] as const
       ).map(([update, busy]) => engineCard(behind, at(update, busy, "running", change))?.title);
     expect(titles({})).toEqual([

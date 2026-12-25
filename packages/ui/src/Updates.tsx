@@ -466,15 +466,17 @@ export function EngineUpdate({
                     .invoke(
                       send === "dismiss"
                         ? { type: "dismissEngineUpdate" }
-                        : send === "ssh"
-                          ? {
-                              type: "machineUpdateEngine",
-                              homeId: sshHome(state.connection) ?? "",
-                              ...(stops && { stops }),
-                            }
-                          : send === "now"
-                            ? { type: "updateEngine", now: true }
-                            : { type: "updateEngine" },
+                        : send === "check"
+                          ? { type: "checkEngineUpdate" }
+                          : send === "ssh"
+                            ? {
+                                type: "machineUpdateEngine",
+                                homeId: sshHome(state.connection) ?? "",
+                                ...(stops && { stops }),
+                              }
+                            : send === "now"
+                              ? { type: "updateEngine", now: true }
+                              : { type: "updateEngine" },
                     )
                     .catch(() => {});
                 }}

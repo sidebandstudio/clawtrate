@@ -7,7 +7,7 @@
 import type { ConnectionState, EngineUpdateState } from "@clawtrate/core";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { UpdatesWithOpenClaw } from "../bots/UpdateOpenClaw.tsx";
-import { NO_ANSWER, waitsForBots } from "../engine-update.ts";
+import { waitsForBots } from "../engine-update.ts";
 import { useWait } from "../OtherComputer.tsx";
 import { machineName } from "../format.ts";
 import { LaptopIcon, ServerIcon } from "../setup/machine-icons.tsx";
@@ -49,11 +49,11 @@ type Tone = "ok" | "warn" | "danger" | "off";
 
 /**
  * Where the engine's update stands, in words and a dot, by what the engine and its client
- * recorded; null when nothing is known of it. A failure the engine never answered (no such call,
- * not allowed, not connected) isn't an update that failed: the card under the row says what to do.
- * Up to date only when a check on record said so, and never for one older than this app (`behind`). Away from the engine, "Can't be reached" only once
- * the window's own line says so (`unreached`, the wait's stage); a connection still being made,
- * or one the person ended, says nothing.
+ * recorded; null when nothing is known of it. A check that failed isn't an update that failed: the
+ * card under the row says why. Up to date only when a check on record said so, and never for one
+ * older than this app (`behind`). Away from the engine, "Can't be reached" only once the window's
+ * own line says so (`unreached`, the wait's stage); a connection still being made, or one the
+ * person ended, says nothing.
  */
 export function engineState(
   state: {
@@ -77,8 +77,7 @@ export function engineState(
     case "rolled-back":
       return { words: W.failed, tone: "danger" };
     case "failed":
-      if (update.asked === true || !NO_ANSWER.includes(update.reason))
-        return { words: W.failed, tone: "danger" };
+      if (update.asked === true || update.ssh) return { words: W.failed, tone: "danger" };
   }
   if (state.connection.status !== "connected")
     return unreached ? { words: W.unreachable, tone: "off" } : null;

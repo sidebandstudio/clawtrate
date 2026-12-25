@@ -530,6 +530,24 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(button(page)).toHaveCount(0);
     });
 
+    test("#5519: a check that failed says it couldn't check, with why, and Try again only checks again", async ({
+      page,
+    }) => {
+      await open(page, "check-no-feed");
+      const surface = await openPanel(page);
+      const row = surface.locator(".engine-update");
+      await expect(row.locator(".settings-card-title")).toHaveText("Couldn't check for updates.");
+      await expect(row.getByRole("status").locator("small")).toHaveText([
+        "Couldn't reach the update server.",
+      ]);
+      await expect(row.getByRole("button")).toHaveText(["Try again"]);
+      await picture(surface, shot("check-no-feed"));
+      await row.getByRole("button", { name: "Try again" }).click();
+      expect(await sent(page)).toEqual([{ type: "checkEngineUpdate" }]);
+      // Answered in the open panel, which offers the update and starts none.
+      await expect(row.getByRole("button")).toHaveText(["Update when it finishes", "Update now"]);
+    });
+
     for (const [scene, title, line, buttons] of [
       [
         "installed",

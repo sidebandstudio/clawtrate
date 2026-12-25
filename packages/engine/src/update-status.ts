@@ -111,6 +111,8 @@ function why({ reason, step, missing }: UpdateSaid, command: string): string {
     case "no-file":
     case "not-newer":
       return UPDATE_REASONS_THEN[reason];
+    case "bad-signature":
+      return UPDATE_REASONS_THEN[reason] + again;
     case "busy":
       return updateBusyThen(HERE) + again;
     case "no-room":

@@ -45,11 +45,12 @@ export type EngineCard = {
   otherWays?: string;
   /**
    * `update` waits for the bots at work, `now` stops them, `ssh` goes over SSH and with `stops`,
-   * where the card names the bots at work, stops them, `dismiss` puts the state away.
+   * where the card names the bots at work, stops them, `check` only looks for a newer engine, and
+   * `dismiss` puts the state away.
    */
   actions: Array<{
     label: string;
-    send: "update" | "now" | "ssh" | "dismiss";
+    send: "update" | "now" | "ssh" | "check" | "dismiss";
     stops?: true;
     filled?: true;
   }>;
@@ -112,6 +113,30 @@ const tryAgain = (update: { ssh?: EngineUpdateSsh }, stops: boolean): EngineCard
   ...(update.ssh && stops && { stops }),
 });
 
+/**
+ * A check that failed: nobody asked for an update, and nothing was changed. What ended it is said
+ * only where its reason is one of a check's own: the rest speak of a file or an update.
+ */
+const checkFailed = (
+  { reason, detail }: Extract<EngineUpdateState, { phase: "failed" }>,
+  on: string,
+  On: string,
+): EngineCard => {
+  const { why, retry, otherWays } = FAILURES[reason];
+  const line =
+    detail === "disk-full" || detail === "unfinished"
+      ? DETAILS[detail](on, undefined)
+      : reason === "failed"
+        ? undefined
+        : why(on, On);
+  return {
+    title: "Couldn't check for updates.",
+    ...(line !== undefined && { line }),
+    ...(otherWays && { otherWays: on }),
+    actions: retry ? [{ label: "Try again", send: "check", filled: true }] : [],
+  };
+};
+
 /** What of an update over SSH went otherwise than its reason says. */
 const SSH_FAILURES: Partial<Record<EngineUpdateSsh, (on: string) => string>> = {
   "sign-in": (on) => `Clawtrate couldn't sign in to ${on} over SSH.`,
@@ -126,11 +151,7 @@ export const sshHome = ({ machine }: ClawtrateState["connection"]): string | und
  * A check the engine gave no answer: it has no such call (switched off, or from before it), this
  * device may not use it, or the connection went. Then nothing is offered but the command.
  */
-export const NO_ANSWER: readonly EngineUpdateFailure[] = [
-  "not-available",
-  "not-allowed",
-  "not-connected",
-];
+const NO_ANSWER: readonly EngineUpdateFailure[] = ["not-available", "not-allowed", "not-connected"];
 
 /** Nothing is known of its update: it wasn't asked, or the connection went before it answered. */
 const unasked = (update: EngineUpdateState | undefined): boolean =>
@@ -241,6 +262,7 @@ export function engineCard(
       case "failed": {
         const { why, retry, otherWays } = FAILURES[update.reason];
         const { detail, missing, ssh } = update;
+        if (update.asked !== true && !ssh) return checkFailed(update, on, On);
         if (ssh === "other")
           return {
             title: `A different Clawtrate answers on ${on} now, so ${hereOf(state.connection)} didn't update it.`,
