@@ -18,8 +18,9 @@
 //
 // Where anyone set a policy, in any scope, it decides whether the saved file may run, as it would
 // for any download. Only where none is set does the holder give its own process, and nothing that
-// it starts, `Bypass`: Windows PowerShell then runs no scripts at all, and the makers' own line
-// (`irm ... | iex`) isn't asked either. `RemoteSigned` would run neither installer. Claude Code's
+// it starts, `Bypass`: Windows' own default, which nobody chose, then runs neither installer, and
+// the makers' own line (`irm ... | iex`) isn't asked about it. On Windows 10 and 11 the default runs
+// no script file at all. On Windows Server it is `RemoteSigned`, which refuses both: Claude Code's
 // has no signature, and the signer of Codex's isn't a publisher the PC trusts, so PowerShell would
 // ask, in a window nobody sees. `docs/decisions.md` has the reasons.
 //
