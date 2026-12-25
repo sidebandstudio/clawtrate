@@ -34,8 +34,9 @@
   - group "Links":
     - heading "Links" [level=4]
     - text: "#rota"
-    - link "Open in Discord":
+    - 'link "Open in Discord, #rota"':
       - /url: https://discord.com/channels/880000000000000001/880000000000000002
+      - text: Open in Discord
     - text: Goes to Pip.
     - 'button "Change bot, #rota"': Change bot
     - 'button "Unlink, #rota"': Unlink
