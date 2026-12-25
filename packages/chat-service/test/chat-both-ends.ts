@@ -886,6 +886,27 @@ export function talks(way: Way): void {
         expect(ends.given).toHaveLength(1);
       });
 
+      it.each([3, 12])(
+        "#5841: reads nothing after its whole answer, though its engine doesn't hear for %i minutes that it is there",
+        async (minutes) => {
+          const { ends, person } = await begins();
+          const release = ends.holds(ANSWER);
+          await ends.link(person, "own");
+          await person.types("Is the light on?");
+          await soon(() => expect(ends.world.host.running()).toHaveLength(1));
+          await ends.world.host.settled();
+          ends.sticks("in");
+          release();
+          await soon(() => expect(person.sees()).toContain(own(ANSWER)));
+          await ends.passes(minutes * MINUTE);
+          await soon(() => expect(person.sees()).toEqual([own(ANSWER)]));
+          await ends.online();
+          await ends.quiet();
+          await ends.passes(MINUTE);
+          expect(person.sees()).toEqual([own(ANSWER)]);
+        },
+      );
+
       /** Its answer waits for Post in the channel as the line is cut, with `lost` lost on it. */
       const readied = async (lost: "both words" | "the card" | "the word of the card") => {
         const begun = await begins();

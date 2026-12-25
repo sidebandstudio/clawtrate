@@ -295,3 +295,21 @@ it.each([true, false])(
     expect(await f.service.got(f.service.deliver(f.linkId, { sentAt: now }))).toBe("running");
   },
 );
+
+it.each([
+  ["ahead", -90_000],
+  ["behind", 90_000],
+])(
+  "#5841: whether a message is from before the switch changed goes by the service's clock, on a computer whose own is %s",
+  async (_, ahead) => {
+    const service = await chatService();
+    service.ahead = ahead;
+    const engine = await chatEngine(service);
+    const linkId = await engine.link();
+    const before = Date.now() + ahead - 1_000;
+    await engine.call("use", { linkId, on: true });
+    expect(await service.got(service.deliver(linkId, { sentAt: before }))).toBe("changed");
+    const sentAt = Date.now() + ahead;
+    expect(await service.got(service.deliver(linkId, { sentAt }))).toBe("running");
+  },
+);
