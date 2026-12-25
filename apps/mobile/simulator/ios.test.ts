@@ -1114,7 +1114,15 @@ describe("the iOS app", () => {
         try {
           for (const posture of ["upright", "wide"] as const) {
             await duoPosture(posture);
-            await waitForDuoLabels({ id: "conversation-list-toggle" }, { id: "status-strip-text" });
+            // The inner display lists no frame for the transcript itself, so its first message stands in.
+            const {
+              entries: [, strip, message],
+            } = await waitForDuoLabels(
+              { id: "conversation-list-toggle" },
+              { id: "status-strip-text" },
+              { id: "turn-user" },
+            );
+            expect(strip!.frame.y + strip!.frame.height).toBeLessThanOrEqual(message!.frame.y);
             await shoot(`duo-chat-strip-${posture}`);
           }
         } finally {
@@ -11761,7 +11769,13 @@ describe("the iOS app", () => {
         ]),
       );
       await steps("engine-questions-open", open);
-      const resting = await waitForLayout("composer at rest", (at) => at.get("composer")?.[0]);
+      // A stalled screen read fails its wait within minutes, not at this check's 75-minute limit.
+      const bounded = { readMs: 3 * 60_000 };
+      const resting = await waitForLayout(
+        "composer at rest",
+        (at) => at.get("composer")?.[0],
+        bounded,
+      );
 
       // One question: shown in full, once, and the chat waits for you. The answer bar shows only
       // with the keyboard up, when the card may be out of view.
@@ -11810,6 +11824,7 @@ describe("the iOS app", () => {
       await waitForLayout(
         "the keyboard to close",
         (at) => at.get("composer")?.[0]?.y2 === resting.y2,
+        bounded,
       );
       await steps("engine-questions-own-answer", [
         tap({ id: "question-own" }),
@@ -11818,27 +11833,35 @@ describe("the iOS app", () => {
       ]);
       // Check focus before typeInto taps the field itself.
       const raised = resting.y2 * 0.8;
-      await waitForLayout("Own answer raises the composer", (at) => {
-        const composer = at.get("composer")?.[0];
-        return composer && composer.y2 < raised;
-      });
+      await waitForLayout(
+        "Own answer raises the composer",
+        (at) => {
+          const composer = at.get("composer")?.[0];
+          return composer && composer.y2 < raised;
+        },
+        bounded,
+      );
       await steps("engine-questions-type", [
         typeInto("composer-field", "Coast weekend"),
         notSee({ id: "mode-word" }),
       ]);
-      await waitForLayout("the question and Send above the keyboard", (at) => {
-        const question = at.get("answer-bar")?.[0];
-        const send = at.get("send")?.[0];
-        const composer = at.get("composer")?.[0];
-        return question &&
-          send &&
-          composer &&
-          composer.y2 < raised &&
-          question.y2 <= composer.y1 + 1 &&
-          send.y2 <= composer.y2 + 1
-          ? true
-          : null;
-      });
+      await waitForLayout(
+        "the question and Send above the keyboard",
+        (at) => {
+          const question = at.get("answer-bar")?.[0];
+          const send = at.get("send")?.[0];
+          const composer = at.get("composer")?.[0];
+          return question &&
+            send &&
+            composer &&
+            composer.y2 < raised &&
+            question.y2 <= composer.y1 + 1 &&
+            send.y2 <= composer.y2 + 1
+            ? true
+            : null;
+        },
+        bounded,
+      );
       await shoot("engine-question-typing");
       await picturedSteps("engine-questions-resume", [
         tap({ id: "answer-clear" }),
