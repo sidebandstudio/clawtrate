@@ -268,7 +268,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
         linkId,
         eventId,
         // Slack's times have parts of a millisecond.
-        sentAt: Date.now() + (place.service === "slack" ? 0.25 : 0),
+        sentAt: Date.now() + s.ahead + (place.service === "slack" ? 0.25 : 0),
         threadId: `100.${events}`,
         // A plain message of a person's own conversation is written in it.
         ...(place.service === "slack" &&

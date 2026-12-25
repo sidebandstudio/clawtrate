@@ -797,7 +797,8 @@ export class Chat {
     const now = this.#options.clock.now();
     const { ahead = 0, sentAt } = message;
     const given = sentAt ?? message.sentAfter;
-    const provedAt = given === undefined ? undefined : given - ahead;
+    // By this computer's clock, to compare. What is kept is the provider's own.
+    const provedAt = (given ?? Number.NaN) - ahead;
     const row = db.prepare("SELECT * FROM chat_links WHERE id = ?").get(message.linkId);
     if (row === undefined) return { result: "gone" };
     const link = toLink(row);
@@ -805,7 +806,7 @@ export class Chat {
     let { replyUntil } = message;
     // Never later than Discord takes one, whatever the service says.
     if (link.service === "discord" && replyUntil !== undefined)
-      replyUntil = Math.min(replyUntil, (provedAt ?? Number.NaN) + DISCORD_REPLY_MS);
+      replyUntil = Math.min(replyUntil, provedAt + DISCORD_REPLY_MS);
     if (
       audience === undefined ||
       (message.alone === true && replyUntil === undefined) ||
@@ -815,7 +816,7 @@ export class Chat {
       typeof message.text !== "string" ||
       (message.text.trim() === "" && !message.files?.length) ||
       Buffer.byteLength(message.text) > TEXT_MAX_BYTES ||
-      provedAt === undefined ||
+      given === undefined ||
       !Number.isSafeInteger(provedAt) ||
       provedAt <= now - EVENTS_KEPT_MS ||
       // A clock this far ahead proves nothing.
@@ -899,7 +900,7 @@ export class Chat {
             link.workspaceId,
             message.eventId,
             now,
-            provedAt,
+            given,
             replyUntil ?? null,
             message.threadId,
             String(messageId),
@@ -1336,17 +1337,17 @@ export class Chat {
   /**
    * The person was told that this message won't run, as the engine's word came too late. One that
    * waited for Start and that they started goes on, and is given back. Of a press on Post or Don't
-   * post nothing is left.
+   * post nothing is left. `ahead` is the message's (`ChatMessage`).
    */
-  late(linkId: string, eventId: string): number | undefined {
+  late(linkId: string, eventId: string, ahead = 0): number | undefined {
     if (this.#unpress(linkId, eventId)) return undefined;
     const row = this.#db
       .prepare(
-        `SELECT seq, received_at - provider_at > ? AND (state <> 'waiting' OR begun = 1) AS started
+        `SELECT seq, received_at + ? - provider_at > ? AND (state <> 'waiting' OR begun = 1) AS started
          FROM chat_events LEFT JOIN chat_files USING (seq)
          WHERE link_id = ? AND event_id = ? AND ${OPEN}`,
       )
-      .get(LATE_MS, linkId, eventId);
+      .get(ahead, LATE_MS, linkId, eventId);
     if (row === undefined) return undefined;
     const seq = Number(row.seq);
     if (row.started === 1) return seq;

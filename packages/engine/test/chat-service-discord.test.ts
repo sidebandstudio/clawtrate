@@ -210,6 +210,7 @@ describe("an answer at a command's own address, whose press may have come too la
   it("#5427: loses it in time too while its message only waits for Start", async () => {
     const { at, engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
     const asked = at.interaction();
+    service.ahead += 11 * 60_000;
     engine.clock.advance(11 * 60_000);
     await soon(() => expect(service.signedIn).toHaveLength(2));
     await soon(() => expect(engine.links()?.reachable).toBe(true));
@@ -246,6 +247,7 @@ it("#4187: an answer whose address went with a restart is in Clawtrate alone", a
   // Eleven minutes on, it waits for Start, and its address is still good for four. To the engine
   // that was a sleep, so it signs in again.
   const asked = f.at.interaction();
+  f.service.ahead += 11 * 60_000;
   f.engine.clock.advance(11 * 60_000);
   await soon(() => expect(f.service.signedIn).toHaveLength(2));
   await soon(() => expect(f.engine.links()?.reachable).toBe(true));
@@ -291,6 +293,7 @@ it("#4187: a direct message is answered there, and one older than ten minutes wa
   service.deliver(linkId, written("direct"));
   await soon(() => expect(service.texts()).toEqual(["The light is on."]));
   // The time is the message's own, whatever the service says.
+  service.ahead += 12 * 60_000;
   engine.clock.advance(12 * 60_000);
   // To the engine that was a sleep, so it signs in again.
   await soon(() => expect(service.signedIn).toHaveLength(2));
