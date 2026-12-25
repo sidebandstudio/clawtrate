@@ -159,6 +159,7 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: #3705:", // 4
     "#1649: on the engine: on iPhone, a failed run's", // 3
     "#4632: on the engine:", // open on iPhone Duo: not timed
+    "#5767: on the engine:", // open on iPhone Duo: not timed
   ],
   [
     "#3369: on the engine: Home", // 11
@@ -199,6 +200,7 @@ export const DUO_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-667:", // only unfolded
     "on the engine: F-695 F-696:", // only unfolded
     "#4632:", // only unfolded
+    "#5767:", // only unfolded
   ],
   [
     "#3824: on the engine:", // more than 71, its own limit is 90

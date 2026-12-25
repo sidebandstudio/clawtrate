@@ -5970,6 +5970,59 @@ describe("the iOS app", () => {
     },
   );
 
+  it(
+    "#5767: on the engine: on the open iPhone Duo, Settings opened over a chat with the keyboard up puts the keyboard away, and Computers opens with it down, open and folded",
+    { tags: ["engine"] },
+    async ({ skip }) => {
+      if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Sorrel"]));
+      const [sorrel] = await engineBots(url, credential, ["Sorrel"]);
+      const composer = { id: "composer-field" };
+      const computers = { id: "gateway-details-open" };
+      const machine = { id: "machine-open" };
+      const close = { id: "settings-close" };
+      // The keyboard's space bar, as the inner display reads it.
+      const keys = { id: "space" };
+      // Maestro's view of the keyboard: its suggestions, or its keys without them.
+      const keyboard = (at: Awaited<ReturnType<typeof layout>>) =>
+        ["SystemInputAssistantView", "inputView"].flatMap((id) => at.get(id) ?? []);
+      launch({ fresh: true, engine: true });
+      await steps("settings-keyboard-chat", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${sorrel}` }),
+        tap({ id: `bot-${sorrel}` }),
+        waitFor(composer, 20_000),
+      ]);
+      try {
+        await duoPosture("wide");
+        await waitForDuoLabels(composer, { id: "settings-button" });
+        tapDuo(composer);
+        await waitForDuoLabels(keys);
+        // A fresh device's first keyboard shows its tip about sliding to type.
+        if (hasDuoLabel(/^Continue$/)) tapDuo({ label: "Continue" });
+        tapDuo({ id: "settings-button" });
+        await waitForDuoLabels(close);
+        // Settings covers the chat: its field keeps no keyboard there, as a push leaves none on iPhone.
+        await pause(1500);
+        expect(hasDuoLabel(keys), "the chat's keyboard over Settings").toBe(false);
+        tapDuo(computers);
+        await waitForDuoLabels(computers, machine);
+        await pause(1500);
+        expect(hasDuoLabel(keys), "the keyboard beside Computers").toBe(false);
+        await shoot("settings-keyboard-computers-wide");
+        await duoPosture("folded");
+        await steps("settings-keyboard-folded", [waitFor(machine, 20_000), still]);
+        expect(keyboard(await layout()), "the keyboard on Computers folded").toEqual([]);
+        await shoot("settings-keyboard-computers-folded");
+      } finally {
+        await reset(() => duoPosture("folded"), stopDuoTouch);
+      }
+    },
+  );
+
   // Registered only when `pnpm mobile:check` runs on an iPhone Duo (CLAWTRATE_IOS_DEVICE_TYPE),
   // never on the run's usual iPhone; see docs/development/ios.md.
   if (process.env.CLAWTRATE_IOS_FORM === "duo") {
