@@ -33,10 +33,16 @@ import {
   type DiskNames,
 } from "./bots/index.ts";
 import { line, MACHINE_SOURCE, WORKING, type BotRow } from "./bots/record.ts";
-import { addReferenceFile, readReferenceFile, referenceFiles } from "./bots/references.ts";
+import { RECEIVED_FOLDER } from "./bots/received.ts";
+import {
+  addReferenceFile,
+  readReferenceFile,
+  referenceFiles,
+  REFERENCES_FOLDER,
+} from "./bots/references.ts";
 import { recheckFolder } from "./bots/work.ts";
 import type { CheckIn } from "./checkins/state.ts";
-import type { GoogleRead } from "./connections/google-models.ts";
+import { isGoogleReads, type GoogleRead } from "./connections/google-models.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
 import { staysAside } from "./library/rows.ts";
 import { writersLeaving } from "./moved-writer.ts";
@@ -259,9 +265,11 @@ export interface MovingBot {
   macViewOnly?: true;
   /**
    * What it has read of a Google account, when anything (`connections/google-models.ts`): it is held
-   * to that there too. An engine from before it doesn't read this, and takes the bot as ever.
+   * to that there too.
    */
   googleRead?: GoogleRead[];
+  /** It has files that others may have given it, as they used this engine too (`chat/tables.ts`). */
+  othersFiles?: true;
 }
 
 /**
@@ -277,6 +285,8 @@ export const MOVED_LIMITS = [
   "runsADay",
   "weekLimit",
   "macViewOnly",
+  "googleRead",
+  "othersFiles",
 ] as const;
 
 /** Whether the bot is limited so: what a new bot has not. A one-week limit that has ended is none. */
@@ -636,8 +646,19 @@ export function ownBots(options: {
     }
     const settings = settingsOf(row, botsRoot, here);
     if (typeof settings === "string") return settings;
-    const googleRead = record.view((state) => state.googleReads(botId));
-    const bot = { ...settings, ...(googleRead.length > 0 && { googleRead }) };
+    const folder = join(botsRoot, botId);
+    const { googleRead, others } = record.view((state) => ({
+      googleRead: state.googleReads(botId),
+      others: state.othersFiles(),
+    }));
+    const holds = [REFERENCES_FOLDER, RECEIVED_FOLDER].some((each) =>
+      existsSync(join(folder, each)),
+    );
+    const bot: MovingBot = {
+      ...settings,
+      ...(googleRead.length > 0 && { googleRead }),
+      ...(others && holds && { othersFiles: true }),
+    };
     const tasks = dropped ? [] : tasksOf(record, botId, now());
     const listed = allOf<{ id: string }>(record, "checkins.list", { botId }, "checkIns");
     if (tasks === undefined || listed === undefined) return UNREADABLE;
@@ -663,7 +684,6 @@ export function ownBots(options: {
       // Where one chat ends and the next begins.
       digest.update("\n");
     }
-    const folder = join(botsRoot, botId);
     const given = here ? record.referencesGiven(botId) : [];
     // A file given that is gone or changed since is one the bot no longer has, here as there.
     const has = new Set(
@@ -1032,8 +1052,14 @@ const settled = (record: EngineRecord, botId: string) =>
     if (look()) stop();
   });
 
-/** What limits a moved bot, as its row here keeps it. */
-type Limits = Pick<BotRow, (typeof MOVED_LIMITS)[number]>;
+/** What stays with a moved bot for good: a try after a stopped one takes none of it off. */
+interface Marks {
+  googleRead: GoogleRead[];
+  othersFiles: boolean;
+}
+
+/** What else limits a moved bot, as its row here keeps it. */
+type Limits = Pick<BotRow, Exclude<(typeof MOVED_LIMITS)[number], keyof Marks>>;
 
 /** What a bot brought over has before any of it: `import.bot` makes it so, but for its permissions. */
 const NO_LIMITS: Omit<Limits, "permissions"> = {
@@ -1051,8 +1077,9 @@ const NO_LIMITS: Omit<Limits, "permissions"> = {
  * limit comes on any agent, as one stays through a change of agent; none once a one-week limit has
  * ended, and one that still holds ends with this engine's week.
  */
-function landedLimits(sent: Members, at: number): Limits | undefined {
+function landedLimits(sent: Members, at: number): (Limits & Marks) | undefined {
   const { permissions, usesProfile, closedTo = null, runsADay = null, macViewOnly = false } = sent;
+  const { googleRead = [], othersFiles = false } = sent;
   const known = PERMISSIONS.find((each) => each === permissions);
   const rules = checkRules(sent.rules ?? null);
   const askFirst = checkAskFirst(sent.askFirst ?? null);
@@ -1063,6 +1090,8 @@ function landedLimits(sent: Members, at: number): Limits | undefined {
     (closedTo !== null && closedTo !== "all") ||
     (runsADay !== null && !isRunsADay(runsADay)) ||
     typeof macViewOnly !== "boolean" ||
+    !isGoogleReads(googleRead) ||
+    typeof othersFiles !== "boolean" ||
     (rules !== null && "refused" in rules) ||
     "refused" in askFirst ||
     weekLimit === undefined
@@ -1071,7 +1100,7 @@ function landedLimits(sent: Members, at: number): Limits | undefined {
   }
   return {
     ...{ permissions: known, usesProfile, rules, askFirst },
-    ...{ closedTo, runsADay, weekLimit, macViewOnly },
+    ...{ closedTo, runsADay, weekLimit, macViewOnly, googleRead, othersFiles },
   };
 }
 
@@ -1211,10 +1240,9 @@ export function moveLander(options: {
         if (lands && !mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
         // Dropped there, it has its settings already: those set here since stay.
         const limits = Object.fromEntries(MOVED_LIMITS.map((limit) => [limit, bot[limit]]));
-        const { googleRead } = bot;
         const made = {
           ...{ source, name, label, picture, agent },
-          ...(!dropped && { limits, ...(Array.isArray(googleRead) && { googleRead }) }),
+          ...(!dropped && { limits }),
         };
         const [botId] = taken("move.bot", made).receipt.made;
         const row = await settled(record, botId!);
@@ -1416,25 +1444,27 @@ export const MOVE_DECIDERS: Record<string, Decider> = {
    * brings them as they are by then; with no `limits`, the bot's settings stay as they are.
    */
   "move.bot"(state, command, newId) {
-    const { limits, googleRead } = command.payload;
+    const { limits } = command.payload;
     const now = isObject(limits) ? landedLimits(limits, command.at) : undefined;
     if (limits !== undefined && now === undefined) return { refused: MOVE_NO_LIMITS };
     const payload = { ...command.payload, permissions: now?.permissions };
     const decided = IMPORT_WORK_DECIDERS["import.bot"]!(state, { ...command, payload }, newId);
     if ("refused" in decided || now === undefined) return decided;
     const botId = decided.made![0]!;
-    const hasRead = (id: string): NewEvent[] =>
-      googleRead === undefined
-        ? []
-        : [{ kind: "bot.google-read", payload: { botId: id, read: googleRead } }];
+    const marks: NewEvent[] = [
+      ...(now.googleRead.length > 0
+        ? [{ kind: "bot.google-read", payload: { botId, read: now.googleRead } }]
+        : []),
+      ...(now.othersFiles ? [{ kind: "bot.others-files", payload: { botId } }] : []),
+    ];
     if (decided.events.length === 0) {
       const row = state.bot(botId);
       if (row === undefined || !row.arriving) return decided;
-      return { ...decided, events: [...limitedTo(botId, row, now), ...hasRead(botId)] };
+      return { ...decided, events: [...limitedTo(botId, row, now), ...marks] };
     }
     const unchosen = { kind: "bot.set", payload: { botId, set: {}, chosen: false } };
     const was = { ...NO_LIMITS, permissions: now.permissions };
-    const events = [...decided.events, unchosen, ...limitedTo(botId, was, now), ...hasRead(botId)];
+    const events = [...decided.events, unchosen, ...limitedTo(botId, was, now), ...marks];
     return { ...decided, events };
   },
 
