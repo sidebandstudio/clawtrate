@@ -436,6 +436,12 @@ function neededIn(home: string): Needed {
   return "every copy";
 }
 
+/** Whether the copy `name` stays past its date while no engine is open in `home`. */
+export function isNeeded(home: string, name: string): boolean {
+  const needed = neededIn(home);
+  return needed === "every copy" || needed.includes(name);
+}
+
 /**
  * `removeExpired` in a home whose engine is not open, under the home's lock the caller holds, so no
  * start changes its note, its copy or the list of copies meanwhile. The copy a start not finished
