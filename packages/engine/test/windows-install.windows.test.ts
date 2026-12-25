@@ -16,6 +16,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -470,12 +471,29 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", TOGET
     "#2109: RemoteSigned refuses a marked script whose good signature is of a publisher the PC doesn't trust, as Codex's is",
     async () => {
       const place = profile();
-      // Windows' own signed module, byte for byte whatever its encoding, for its signature alone:
-      // all it does is define functions.
-      const module = join(
-        dirname(place.installer.powershell),
-        ...["Modules", "PSDiagnostics", "PSDiagnostics.psm1"],
+      // A small module of Microsoft's, byte for byte, for the signature it carries itself: all it
+      // does is define functions. Windows signs most of its own only in its catalogs, and to
+      // PowerShell's policy those aren't signed. The one that comes with PowerShell 7 is.
+      const modules = [
+        ["PowerShell", "7", "Modules", "PSReadLine", "PSReadLine.psm1"],
+        ["PowerShell", "7", "Modules", "Microsoft.PowerShell.Archive"],
+        ["WindowsPowerShell", "Modules", "PSReadLine"],
+        ["WindowsPowerShell", "Modules", "PackageManagement"],
+      ].flatMap((parts) => {
+        const at = join(process.env.ProgramFiles!, ...parts);
+        if (!existsSync(at)) return [];
+        if (at.endsWith(".psm1")) return [at];
+        return readdirSync(at, { recursive: true, encoding: "utf8" })
+          .filter((name) => name.endsWith(".psm1"))
+          .map((name) => join(at, name));
+      });
+      const module = modules.find((at) =>
+        readFileSync(at, "latin1").replaceAll("\0", "").includes("# SIG # Begin signature block"),
       );
+      if (module === undefined)
+        throw new Error(
+          `none of these carries a signature, so this case can't tell: ${modules.join(", ")}`,
+        );
       const bytes = readFileSync(module);
       const extra = { PSExecutionPolicyPreference: "RemoteSigned" };
       const signature = join(place.home, "signature.txt");
