@@ -3,22 +3,41 @@
 // sign-in never starts one, and an agent whose session would is offered no sign-in here.
 import { realpathSync } from "node:fs";
 import { win32 } from "node:path";
-import { findClaude, findCodex } from "@clawtrate/agents";
+import { codexStartEnv, findClaude, findCodexProgram } from "@clawtrate/agents";
 import type { BotAgent } from "../wire/frames.ts";
+
+/** The program a session of an agent starts on Windows, and the environment it is started with. */
+export interface WindowsProgram {
+  readonly path: string;
+  /**
+   * A session's environment for the program, from the one the look was given: that one, with what
+   * Codex's own launcher sets when npm or pnpm installed it (`codexStartEnv`).
+   */
+  readonly env: Readonly<Record<string, string>>;
+}
 
 /** What a Windows engine asks of its computer for a sign-in's program; tests give stand-ins. */
 export interface WindowsPrograms {
-  /** The program a session of `agent` starts; undefined when there is none, or for another kind. */
-  find(agent: BotAgent, env: Readonly<Record<string, string>>): Promise<string | undefined>;
+  /**
+   * The program a session of `agent` with the environment `env` starts, and the environment it
+   * starts it with; undefined when there is none, or for another kind.
+   */
+  find(agent: BotAgent, env: Readonly<Record<string, string>>): Promise<WindowsProgram | undefined>;
   /** The file's real path, as the file system gives it; it throws when there is none. */
   realpath(path: string): string;
 }
 
 export const THIS_WINDOWS: WindowsPrograms = {
   find: async (agent, env) => {
-    if (agent === "claude") return findClaude(env).catch(() => undefined);
-    if (agent === "codex") return findCodex(env);
-    return undefined;
+    if (agent === "claude") {
+      const path = await findClaude(env).catch(() => undefined);
+      return path === undefined ? undefined : { path, env: { ...env } };
+    }
+    if (agent !== "codex") return undefined;
+    const codex = await findCodexProgram(env);
+    return codex === undefined
+      ? undefined
+      : { path: codex.path, env: codexStartEnv(codex, env, undefined) };
   },
   realpath: (path) => realpathSync.native(path),
 };
@@ -29,18 +48,19 @@ const ROOTED = /^(?:[a-z]:\\|\\\\[^\\?.][^\\]*\\[^\\])/i;
 const isExe = (path: string): boolean => win32.extname(path).toLowerCase() === ".exe";
 
 /**
- * The program a sign-in of `agent` may start: the one a session starts, when it is a `.exe` whose
- * path names its drive or share and whose real path is a `.exe` too. Undefined otherwise.
+ * The program a sign-in of `agent` may start, and its environment: the one a session with `env`
+ * starts, when it is a `.exe` whose path names its drive or share and whose real path is a `.exe`
+ * too. Undefined otherwise.
  */
 export async function windowsSignInProgram(
   agent: BotAgent,
   env: Readonly<Record<string, string>>,
   programs: WindowsPrograms,
-): Promise<string | undefined> {
+): Promise<WindowsProgram | undefined> {
   const found = await programs.find(agent, env).catch(() => undefined);
-  if (found === undefined || !ROOTED.test(found) || !isExe(found)) return undefined;
+  if (found === undefined || !ROOTED.test(found.path) || !isExe(found.path)) return undefined;
   try {
-    return isExe(programs.realpath(found)) ? found : undefined;
+    return isExe(programs.realpath(found.path)) ? found : undefined;
   } catch {
     return undefined;
   }

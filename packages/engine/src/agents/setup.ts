@@ -1207,8 +1207,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const looked = stateOf(answer);
         // On Windows, whether a sign-in may start the program a session would.
         if (windows !== undefined) {
-          const program = answer.found && (await windowsSignInProgram(target.agent, env, windows));
-          startsHere.set(target.agent, typeof program === "string");
+          const program = answer.found
+            ? await windowsSignInProgram(target.agent, env, windows)
+            : undefined;
+          startsHere.set(target.agent, program !== undefined);
         }
         let askLimits = false;
         if (answer.found && !stale(target)) {
@@ -1657,7 +1659,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    * The check right before a sign-in's start: the program is the one a session of the agent starts
    * (the first on the agents' PATH), the arguments exactly its sign-in's, the folder the engine's
    * home, and the environment exactly a session's (the agents' own, with a named subscription's
-   * home variable). It throws before anything starts.
+   * home variable, and on Windows what Codex's own launcher would set). It throws before anything
+   * starts.
    */
   const checkSignIn = async (
     target: Target,
@@ -1665,10 +1668,6 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     away = false,
   ): Promise<void> => {
     const sign = SIGN_INS[target.agent];
-    const program =
-      windows === undefined
-        ? await programOnPath(sign.program, env)
-        : await windowsSignInProgram(target.agent, env, windows);
     // A home for a kind with no home of its own is never started.
     if (target.home !== undefined && sign.homeVariable === null)
       throw new Error("refusing a sign-in the engine doesn't start");
@@ -1676,8 +1675,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       target.home === undefined || sign.homeVariable === null
         ? { ...env }
         : { ...env, [sign.homeVariable]: target.home };
+    const found =
+      windows === undefined
+        ? undefined
+        : await windowsSignInProgram(target.agent, session, windows);
+    const program = windows === undefined ? await programOnPath(sign.program, env) : found?.path;
     // Away, its arguments are its away sign-in's, and nothing opens a browser here.
-    const expected = away ? { ...session, BROWSER: SIGN_IN_BROWSER } : session;
+    const expected = away ? { ...session, BROWSER: SIGN_IN_BROWSER } : (found?.env ?? session);
     const args = away ? sign.away : sign.args;
     if (
       program === undefined ||

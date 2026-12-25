@@ -439,7 +439,7 @@ describe("on a Windows engine", () => {
     const engine = await awayEngine({
       codex: false,
       windows: {
-        find: async (agent) => (agent === "claude" ? program : undefined),
+        find: async (agent, env) => (agent === "claude" ? { path: program, env } : undefined),
         realpath: (path) => path,
       },
     });
