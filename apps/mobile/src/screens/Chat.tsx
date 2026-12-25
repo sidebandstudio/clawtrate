@@ -2295,7 +2295,7 @@ export function Chat({
     const view = made && messaged.view.same(key, made);
     const mainChat =
       row.kind === "action" && row.calls.length === 1
-        ? makeBotMainChat(cards?.stepOf(row.calls[0]!.id)?.step, task.key, state)
+        ? makeBotMainChat(cards?.stepOf(row.calls[0]!)?.step, task.key, state)
         : null;
     // 16 points when the sender changes or a card comes or ends, 4 within one sender.
     const changes =

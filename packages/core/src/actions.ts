@@ -131,6 +131,11 @@ export type ActionCall = {
   service?: { name?: string; tool?: string; address?: string };
   /** On the engine, what it sent to T3 Code, as its record says (`Step.t3`): the call has a card. */
   t3?: string;
+  /**
+   * The run whose step the call was read from (`callFromStep`): its card's panel reads that step
+   * again (`CallSteps.of`), since another run can reuse the call's id (#1322).
+   */
+  runId?: string;
 };
 
 /** What the reading needs to know beyond the call. */
