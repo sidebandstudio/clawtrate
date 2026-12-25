@@ -89,7 +89,7 @@ function liveDetails(
         historicalThoughts.set(text, already - 1);
         return [];
       }
-      return [{ type: "reasoning", segment: { ...segmentFromStep(step), text } }];
+      return [{ type: "reasoning", segment: { ...segmentFromStep(step, run.id), text } }];
     }
     const id = step.toolCallId ?? step.id;
     if (drawnCalls.has(id)) return [{ type: "break", id, ref: null }];
@@ -113,7 +113,7 @@ function liveDetails(
     if (group.type === "thought") thought(group.thought);
     if (group.type === "card") {
       thought(group.thought);
-      rows.push({ kind: "messaged", id: group.key, callId: group.key });
+      rows.push({ kind: "messaged", id: group.key, callId: group.key, runId: run.id });
     }
     if (group.type === "action" || group.type === "fold") {
       const calls =
