@@ -51,13 +51,15 @@ async function sessionIn(carrier: WebSocket, key: string, other: () => void): Pr
  * engine showed `key`, inside the same connection; for any other it closes, with nothing said.
  * `found`: told once what was there in place of that key, before it closes unopened: another one,
  * `none`, as an engine with no key to show answers that it has no such page, or null when nothing
- * said either. Null too as it opens. `options`: the socket's own.
+ * said either. Null too as it opens. `options`: the socket's own. `slow`: the carrier takes its own
+ * time to open, and ends by itself if it doesn't, so the engine's time starts once it did.
  */
 export function keyedSocket(
   carrier: WebSocket,
   key: string,
   found: (what: "other" | "none" | null) => void = () => {},
   options: ClientOptions = {},
+  slow = false,
 ): WebSocket {
   let told = false;
   const tell = (what: "other" | "none" | null) => {
@@ -70,7 +72,9 @@ export function keyedSocket(
     response.resume();
     carrier.terminate();
   });
-  const late = setTimeout(() => carrier.terminate(), SHOW_MS);
+  const limit = () => setTimeout(() => carrier.terminate(), SHOW_MS);
+  let late = slow ? undefined : limit();
+  if (slow) carrier.once("open", () => (late = limit()));
   const socket = new WebSocket("ws://engine/ws", {
     ...options,
     createConnection: ((_: unknown, done: (error: Error | null, session?: Duplex) => void) => {

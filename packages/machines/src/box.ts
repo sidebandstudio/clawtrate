@@ -15,6 +15,8 @@ import type {
 /** The transport's calls for one checked name. */
 export interface Box {
   readonly name: string;
+  /** This account's home, where the transport gives it. */
+  readonly home: string | undefined;
   run(command: string, options: RunOptions): Promise<Answer>;
   resolve(options: CallOptions): Promise<Answer>;
   known(
@@ -32,6 +34,7 @@ export function boxNamed(transport: Transport, name: string): Box | null {
   if (!isName(name)) return null;
   return {
     name,
+    home: transport.localHome,
     run: (command, options) => transport.run(name, command, options),
     resolve: (options) => transport.resolve(name, options),
     known: (hostName, port, files, options) => transport.known(hostName, port, files, options),

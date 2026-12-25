@@ -2863,7 +2863,8 @@ describe("#4227: a computer over SSH says why Connect again failed, and can be s
         const { forward } = fakes.box.transport;
         fakes.box.transport.forward = async (...call) => {
           const made = await forward(...call);
-          return made.state === "forwarded" ? { ...made, socketPath: front.socketPath } : made;
+          if (made.state !== "forwarded" || made.socketPath === null) return made;
+          return { ...made, socketPath: front.socketPath };
         };
       },
       "other-version",
@@ -3340,7 +3341,7 @@ function heldWelcome(fake: ReturnType<typeof boxTransport>) {
   fake.transport.forward = async (...call) => {
     fake.transport.forward = forward;
     const held = await forward(...call);
-    if (held.state !== "forwarded") return held;
+    if (held.state !== "forwarded" || held.socketPath === null) return held;
     const socketPath = join(tempDir("f-"), "e.sock");
     const server = createServer((local) => {
       const remote = dial(held.socketPath);
