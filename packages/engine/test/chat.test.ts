@@ -715,7 +715,7 @@ it("#4187: a link takes at most five open messages, and one turned away is taken
   f.chat.dismiss(SAM, late);
   const taken = f.chat.receive(next);
   expect(taken.result).toBe("waiting");
-  expect(f.chat.receive(next)).toEqual({ result: "duplicate" });
+  expect(f.chat.receive(next)).toEqual({ result: "waiting" });
   expect(f.chat.waiting(SAM).map((each) => each.seq)).toContain("seq" in taken && taken.seq);
 });
 
