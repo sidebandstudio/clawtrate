@@ -905,6 +905,64 @@ export function talks(way: Way): void {
         },
       );
 
+      /** Its answer gets there, its engine never hears so, and then its computer is gone. */
+      const unheard = async (begun: Awaited<ReturnType<typeof begins>>, release: () => void) => {
+        const { ends, person } = begun;
+        ends.sticks("in");
+        release();
+        await soon(() => expect(person.sees()).toContain(own(ANSWER)));
+        await ends.world.host.settled();
+        await ends.offline();
+      };
+
+      it.each(["nothing before it", "that its computer couldn't be reached"])(
+        "#5841: reads nothing beside its whole answer while its computer stays away, having read %s",
+        async (before) => {
+          const begun = await begins();
+          const { ends, person } = begun;
+          const release = ends.holds(ANSWER);
+          await ends.link(person, "own");
+          await person.types("Is the light on?");
+          await soon(() => expect(ends.given).toHaveLength(1));
+          await ends.world.host.settled();
+          if (before !== "nothing before it") {
+            await ends.offline();
+            await ends.passes(3 * MINUTE);
+            expect(person.sees()).toEqual(away.own);
+            await ends.online();
+            await soon(() => expect(ends.engine.links()?.reachable).toBe(true));
+            await ends.world.host.settled();
+          }
+          await unheard(begun, release);
+          await ends.alone(3 * MINUTE);
+          expect(person.sees()).toEqual([own(ANSWER)]);
+          await ends.alone(25 * 60 * MINUTE);
+          expect(person.sees()).toEqual([own(ANSWER)]);
+        },
+      );
+
+      it("#5841: reads that the one still at work comes later when a newer one there has its whole answer", async () => {
+        const begun = await begins();
+        const { ends, person, sees } = begun;
+        const slow = ends.holds("The slow answer.");
+        await ends.link(person, "own");
+        const thread = await person.types("The slow one?");
+        await soon(() => expect(ends.given).toHaveLength(1));
+        await person.types("new chat", "own", { thread });
+        const begunAnew = own("New chat. What should Maple do?");
+        await soon(() => expect(person.sees()).toContain(begunAnew));
+        const release = ends.holds(ANSWER);
+        await person.types("Is the light on?", "own", { thread });
+        await soon(() => expect(ends.given).toHaveLength(2));
+        await ends.world.host.settled();
+        await unheard(begun, release);
+        await ends.alone(3 * MINUTE);
+        await sees([begunAnew, own(ANSWER), ...away.own]);
+        await ends.online();
+        slow();
+        await sees([begunAnew, own(ANSWER), own("The slow answer.")]);
+      });
+
       /** Its answer waits for Post in the channel as the line is cut, with `lost` lost on it. */
       const readied = async (lost: "both words" | "the card" | "the word of the card") => {
         const begun = await begins();
