@@ -26,6 +26,8 @@ import {
   type Main,
 } from "../../../e2e-packaged/windows-beta/app.ts";
 import {
+  AWAY_MS,
+  closeWatch,
   installerStart,
   lookScript,
   lookUntil,
@@ -1123,6 +1125,70 @@ describe("the first window after the installer reopens the app", () => {
     expect(trial).not.toMatch(/stopPid|taskkill[^\n]*each\.pid/);
   });
 
+  it("#5498: a close counts as a quit once the process has gone, and as put away once it ran on unseen for 15 seconds", () => {
+    const away = (over: Partial<Look> = {}): Look => ({
+      windows: [],
+      names: [],
+      responding: true,
+      held: true,
+      pressed: null,
+      ...over,
+    });
+    let clock = 0;
+    const watch = closeWatch(() => clock);
+    expect(AWAY_MS).toBe(15_000);
+    expect(watch(true, away())).toBeNull();
+    clock = AWAY_MS - 1;
+    expect(watch(true, away())).toBeNull();
+    clock = AWAY_MS;
+    expect(watch(true, away())).toBe("away");
+    // A quit still under way reads as nothing yet, and then as a quit.
+    expect(closeWatch(() => 0)(false, null)).toBe("quit");
+    // Any window showing, a look that failed and a process that doesn't answer start it again.
+    for (const showing of [
+      away({ windows: [{ className: "Chrome_WidgetWin_1", name: "Clawtrate" }] }),
+      away({ windows: [{ className: "#32770", name: "Clawtrate" }] }),
+      away({ responding: false }),
+      { error: "the look failed" },
+      null,
+    ]) {
+      clock = 0;
+      const again = closeWatch(() => clock);
+      expect(again(true, away())).toBeNull();
+      clock = AWAY_MS - 1;
+      expect(again(true, showing)).toBeNull();
+      clock = AWAY_MS;
+      expect(again(true, away())).toBeNull();
+      clock = 2 * AWAY_MS;
+      expect(again(true, away())).toBe("away");
+    }
+  });
+
+  it("#5498: the upgrade cases take a close that quits or one that puts the window away, and then bring it back with a later open", () => {
+    const trial = readFileSync(
+      new URL("../../../e2e-packaged/windows-beta/trial.ts", import.meta.url),
+      "utf8",
+    );
+    const between = (from: string, to: string) =>
+      trial.slice(trial.indexOf(from), trial.indexOf(to));
+    const close = between("async function closeWindow(", "async function afterReopen(");
+    expect(close).toContain("const watch = closeWatch();");
+    expect(close).toContain(
+      "quits, or is put away with Clawtrate still running, when it is closed",
+    );
+    const read = between("async function afterReopen(", "async function broughtBack(");
+    expect(read).toContain('if (closed === "away") return await broughtBack(location, reopened);');
+    // A quit is followed by a new start, as before.
+    expect(read.indexOf("const later = startAsPerson(location);")).toBeGreaterThan(
+      read.indexOf('if (closed === "away")'),
+    );
+    const back = between("async function broughtBack(", "async function upgrade(");
+    expect(back).toContain("handedOver(ended, mains, reopened)");
+    expect(back).toContain("look.names.includes(HELLO)");
+    expect(back).toContain('=== "away"');
+    expect(back).not.toMatch(/say\(|fill\(|press\("Enter"\)|send\(/);
+  });
+
   it("#4005: takes as the installer's start only the installed executable with --updated alone", () => {
     const exe = "C:\\Users\\runner\\AppData\\Local\\Programs\\clawtrate\\Clawtrate.exe";
     expect(installerStart(`"${exe}" --updated`, exe)).toBe(true);
@@ -1353,9 +1419,10 @@ describe("the first window after the installer reopens the app", () => {
     expect(trial).toContain("[Environment]::GetEnvironmentVariable('TEMP', 'User')");
     expect(trial).toContain("[Environment]::GetEnvironmentVariable('TMP', 'User')");
     expect(trial).toContain("...list(account.temps).filter(");
-    // Once before anything changes, after the first window, and after the later open.
+    // Once before anything changes, after the first window, and after the later open, or after
+    // the window put away came back (#5498).
     expect(trial.split("privateFolders(temps)")).toHaveLength(3);
-    expect(trial.split("= privateFoldersNow();")).toHaveLength(3);
+    expect(trial.split("= privateFoldersNow();")).toHaveLength(4);
     expect(
       trial.indexOf('"no open as a person\'s own made a private data folder"'),
     ).toBeGreaterThan(trial.indexOf('await walk("the window of a later open"'));

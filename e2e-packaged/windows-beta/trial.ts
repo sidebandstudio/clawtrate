@@ -20,9 +20,10 @@
 //   ordinary data folder, so the predecessor starts on that folder of the runner's account, with
 //   no automation marker in what it passes on. Before the trial starts anything, the window the
 //   installer opened must be the app's one window, answering, on that folder, showing the bot,
-//   its task and its messages (first-window.ts). A second open must hand over to it, a close must
-//   quit it, and a later open as a person opens the app must show the same. Those starts are not
-//   scripted, so the trial sends nothing in them. Then a start of the trial's own must find the
+//   its task and its messages (first-window.ts). A second open must hand over to it. A close must
+//   quit a build from before #5498, and a later open as a person opens the app must show the same;
+//   a later build puts the window away, and a later open must hand over and bring back the same
+//   window and chat. Those starts are not scripted, so the trial sends nothing in them. Then a start of the trial's own must find the
 //   candidate on Beta with its engine at the same version, with the same data folder, bot, tasks,
 //   messages and the run's final state, and the bot must still answer.
 // - `changed-installer-refused`, `bad-signature-refused`: the predecessor is offered the candidate
@@ -76,6 +77,7 @@ import {
   type UpdateSnapshot,
 } from "./app.ts";
 import {
+  closeWatch,
   installerStart,
   kept,
   list,
@@ -84,8 +86,10 @@ import {
   ordinaryProfile,
   parseLook,
   restartStates,
+  row,
   runState,
   settled,
+  shows,
   summary,
   trialSwitches,
   walkWindow,
@@ -554,19 +558,37 @@ async function walk(which: string, pid: number, busy: boolean) {
   for (const each of seen) check(each.what, each.ok, each.seen);
 }
 
-/** Closes window `main` as a person does and waits for the app to quit, or stops it. */
-async function closeWindow(which: string, location: string, main: Main) {
+/**
+ * Closes window `main` as a person does and waits for what that does: a build from before #5498
+ * quits, and a later one puts the window away and keeps running (`closeWatch`). Returns which, or
+ * null when it did neither, and then stops it.
+ */
+async function closeWindow(
+  which: string,
+  location: string,
+  main: Main,
+): Promise<"quit" | "away" | null> {
   // Asked through a handle on it, only while it is still that process: an ID whose process ended
   // can name another.
   const asked = stopOwned(location, main, true) === "asked";
-  const quit = asked
-    ? await until(`${which} to quit`, 60_000, () =>
-        appMains(location).some((each) => same(each, main)) ? null : true,
-      ).catch(() => false)
-    : false;
-  check(`${which} quits when it is closed`, quit === true, { asked });
-  if (quit !== true) log(`stopping ${which}: ${stopOwned(location, main)}`);
-  await sleep(2000);
+  const watch = closeWatch();
+  const closed = asked
+    ? await until(`${which} to quit or be put away`, 60_000, async () => {
+        if (!appMains(location).some((each) => same(each, main))) return watch(false, null);
+        const look = await powershellAsync(lookScript(main.pid, profile))
+          .then(parseLook)
+          .catch(() => null);
+        return watch(true, look);
+      }).catch(() => null)
+    : null;
+  check(
+    `${which} quits, or is put away with Clawtrate still running, when it is closed`,
+    closed !== null,
+    { asked, closed },
+  );
+  if (closed === null) log(`stopping ${which}: ${stopOwned(location, main)}`);
+  if (closed !== "away") await sleep(2000);
+  return closed;
 }
 
 /**
@@ -616,7 +638,9 @@ async function afterReopen(location: string, reopened: Main, busy: boolean): Pro
     settled(still),
     summary(still),
   );
-  await closeWindow("the first window", location, reopened);
+  const closed = await closeWindow("the first window", location, reopened);
+  if (closed === "away") return await broughtBack(location, reopened);
+  if (closed === null) return null;
 
   // Opened again as a person opens it: the same data folder, data and answers.
   const later = startAsPerson(location);
@@ -635,10 +659,53 @@ async function afterReopen(location: string, reopened: Main, busy: boolean): Pro
     return null;
   }
   await walk("the window of a later open", laterMain.pid, busy);
-  await closeWindow("the window of a later open", location, laterMain);
+  check(
+    "the window of a later open quits when it is closed, as the first window did",
+    (await closeWindow("the window of a later open", location, laterMain)) === "quit",
+  );
   const after = privateFoldersNow();
   check("no open as a person's own made a private data folder", after === 0, after);
   return laterMain;
+}
+
+/**
+ * After the first window was put away (#5498): a later open as a person opens the app hands over
+ * to it and ends, and the same window comes back with the same chat open. Closed again, it is put
+ * away again. Returns null: the app is the first window's process still, which the cleanup stops.
+ */
+async function broughtBack(location: string, reopened: Main): Promise<null> {
+  const again = startAsPerson(location);
+  const ended = await ending(again, 60_000);
+  if (ended === null) stopChild(again);
+  let mains: Main[] = [];
+  try {
+    mains = appMains(location);
+  } catch {
+    // Unread: the check fails.
+  }
+  check(
+    "a later open while the window is put away hands over to it and ends with exit code 0",
+    handedOver(ended, mains, reopened),
+    { ended, mains: mains.map((each) => each.pid) },
+  );
+  // The page was kept as it was: the task the walk opened still shows its messages.
+  const back = await lookUntil(
+    async () => parseLook(await powershellAsync(lookScript(reopened.pid, profile))),
+    60_000,
+    (look) => settled(look) && shows(look, row(BOT)) && look.names.includes(HELLO),
+  );
+  check(
+    "the window put away comes back with the same chat, as the app's one window, answering",
+    settled(back) && shows(back, row(BOT)) && back.names.includes(HELLO),
+    summary(back),
+  );
+  check(
+    "the window brought back is put away again when it is closed",
+    (await closeWindow("the window brought back", location, reopened)) === "away",
+  );
+  const after = privateFoldersNow();
+  check("no open as a person's own made a private data folder", after === 0, after);
+  return null;
 }
 
 async function upgrade(busy: boolean) {

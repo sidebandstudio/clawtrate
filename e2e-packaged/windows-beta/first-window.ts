@@ -322,6 +322,32 @@ export function windowFault(look: Look): string | null {
   return null;
 }
 
+/**
+ * How long the app must run on, answering, with no window of its own showing, before a close counts
+ * as putting the window away (#5498) rather than a quit still under way.
+ */
+export const AWAY_MS = 15_000;
+
+/**
+ * Follows one close, look by look: `quit` once the process has gone, `away` once it has run on
+ * for `AWAY_MS`, answering, with no window of its own showing, and null while neither is sure. A
+ * look that failed, any window that shows and a process that doesn't answer start the wait again. A build
+ * from before #5498 quits; a later one puts its window away and keeps running.
+ */
+export function closeWatch(now: () => number = Date.now) {
+  let since: number | null = null;
+  return (running: boolean, look: Look | Failed | null): "quit" | "away" | null => {
+    if (!running) return "quit";
+    const showing = look === null || "error" in look || !look.responding || look.windows.length > 0;
+    if (showing) {
+      since = null;
+      return null;
+    }
+    since ??= now();
+    return now() - since >= AWAY_MS ? "away" : null;
+  };
+}
+
 export const shows = (look: Look, name: RegExp): boolean =>
   look.names.some((each) => name.test(each));
 
