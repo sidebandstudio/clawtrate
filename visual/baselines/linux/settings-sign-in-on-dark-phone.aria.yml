@@ -16,6 +16,6 @@
     - heading "Window" [level=4]
     - text: Keep running when the window closes Clawtrate stays in the notification area, and its notifications still arrive.
     - switch "Keep running when the window closes" [checked]
-    - paragraph: Clawtrate also opens when you sign in. Bots on this PC stop when you sign out or shut it down.
+    - paragraph: Clawtrate also opens when you sign in, and bots on this PC stop when you sign out or shut it down.
   - status
 - status

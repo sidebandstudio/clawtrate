@@ -42,6 +42,6 @@
     - heading "Window" [level=4]
     - text: Keep running when the window closes Clawtrate stays in the notification area, and its notifications still arrive.
     - switch "Keep running when the window closes" [checked]
-    - paragraph: Clawtrate doesn't open when you sign in, because it's installed for everyone on this PC. Bots on this PC stop when you sign out or shut it down.
+    - paragraph: Clawtrate is installed for everyone on this PC and doesn't open when you sign in, so bots stay stopped after a sign-out or shutdown until you open it.
   - status
 - status

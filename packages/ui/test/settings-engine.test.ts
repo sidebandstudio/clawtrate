@@ -635,6 +635,18 @@ it("#5498: search finds General by the row of what closing the window does, only
   expect(found(false)).toEqual([]);
 });
 
+it.each(["startup", "sign in"])(
+  "#5665: searching %s finds General by whether Clawtrate opens at sign-in, only where the app has it",
+  (query) => {
+    const found = (engine: boolean, windowClose: boolean) =>
+      settingEntries(engine, { ...ALL_SHOWN, windowClose })
+        .filter(([, , , also = []]) => also.some((word) => findIn(word, query)))
+        .map(([section]) => section);
+    expect(found(true, true)).toContain("general");
+    expect(found(true, false)).not.toContain("general");
+  },
+);
+
 describe("#4654: what has moved is found by its old words", () => {
   const found = (engine: boolean, query: string) =>
     settingEntries(engine, ALL_SHOWN)

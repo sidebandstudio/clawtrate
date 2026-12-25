@@ -61,13 +61,15 @@ export function GeneralPage({
 
 export const KEEP_RUNNING = "Keep running when the window closes";
 
-const BOTS_STOP = "Bots on this PC stop when you sign out or shut it down.";
 /** What the setting says of opening at sign-in (#5665), by what Windows' startup list holds. */
 const AT_SIGN_IN: Partial<Record<SignInStart, string>> = {
-  on: `Clawtrate also opens when you sign in. ${BOTS_STOP}`,
-  "off-in-windows": `Windows has Clawtrate off at sign-in. Turn it on in Windows Settings › Apps › Startup. ${BOTS_STOP}`,
-  removed: `Clawtrate doesn't open when you sign in, because it was deleted from Windows' startup apps. ${BOTS_STOP}`,
-  everyone: `Clawtrate doesn't open when you sign in, because it's installed for everyone on this PC. ${BOTS_STOP}`,
+  on: "Clawtrate also opens when you sign in, and bots on this PC stop when you sign out or shut it down.",
+  "off-in-windows":
+    "Windows has Clawtrate off in Settings › Apps › Startup, so bots on this PC stay stopped after a sign-out or shutdown until you open it.",
+  removed:
+    "Clawtrate isn't among Windows' startup apps, so bots on this PC stay stopped after a sign-out or shutdown until you open it.",
+  everyone:
+    "Clawtrate is installed for everyone on this PC and doesn't open when you sign in, so bots stay stopped after a sign-out or shutdown until you open it.",
 };
 
 /**

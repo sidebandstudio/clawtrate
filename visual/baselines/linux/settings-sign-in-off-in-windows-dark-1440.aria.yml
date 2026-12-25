@@ -42,6 +42,6 @@
     - heading "Window" [level=4]
     - text: Keep running when the window closes Clawtrate stays in the notification area, and its notifications still arrive.
     - switch "Keep running when the window closes" [checked]
-    - paragraph: Windows has Clawtrate off at sign-in. Turn it on in Windows Settings › Apps › Startup. Bots on this PC stop when you sign out or shut it down.
+    - paragraph: Windows has Clawtrate off in Settings › Apps › Startup, so bots on this PC stay stopped after a sign-out or shutdown until you open it.
   - status
 - status

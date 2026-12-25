@@ -16,6 +16,6 @@
     - heading "Window" [level=4]
     - text: Keep running when the window closes Clawtrate stays in the notification area, and its notifications still arrive.
     - switch "Keep running when the window closes" [checked]
-    - paragraph: Clawtrate doesn't open when you sign in, because it was deleted from Windows' startup apps. Bots on this PC stop when you sign out or shut it down.
+    - paragraph: Clawtrate isn't among Windows' startup apps, so bots on this PC stay stopped after a sign-out or shutdown until you open it.
   - status
 - status

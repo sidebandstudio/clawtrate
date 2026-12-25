@@ -308,8 +308,15 @@ const REPLIES_AT: typeof FOUND_AT = [
   ["speed", "voice", "voice-speed"],
 ];
 
-/** General's row of what closing the window does, found where the page has it: in the Windows app. */
-const WINDOW_CLOSE_AT: typeof FOUND_AT = [["keep running when the window closes", "general", null]];
+/**
+ * General's row of what closing the window does, and whether Clawtrate opens as the person signs in,
+ * found where the page has it: in the Windows app.
+ */
+const WINDOW_CLOSE_AT: typeof FOUND_AT = [
+  ["keep running when the window closes", "general", null],
+  ["startup apps", "general", null],
+  ["open when you sign in", "general", null],
+];
 
 /** Voice's Language row, found where the page has it. */
 const LANGUAGE_AT: typeof FOUND_AT = [["language", "voice", "voice-language"]];

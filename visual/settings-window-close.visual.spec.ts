@@ -143,13 +143,15 @@ test.describe("Keep running on Windows, pressed", () => {
   });
 });
 
-const STOP = "Bots on this PC stop when you sign out or shut it down.";
 const STAYS = "Clawtrate stays in the notification area, and its notifications still arrive.";
 const SIGN_IN = {
-  on: `Clawtrate also opens when you sign in. ${STOP}`,
-  "off-in-windows": `Windows has Clawtrate off at sign-in. Turn it on in Windows Settings › Apps › Startup. ${STOP}`,
-  removed: `Clawtrate doesn't open when you sign in, because it was deleted from Windows' startup apps. ${STOP}`,
-  everyone: `Clawtrate doesn't open when you sign in, because it's installed for everyone on this PC. ${STOP}`,
+  on: "Clawtrate also opens when you sign in, and bots on this PC stop when you sign out or shut it down.",
+  "off-in-windows":
+    "Windows has Clawtrate off in Settings › Apps › Startup, so bots on this PC stay stopped after a sign-out or shutdown until you open it.",
+  removed:
+    "Clawtrate isn't among Windows' startup apps, so bots on this PC stay stopped after a sign-out or shutdown until you open it.",
+  everyone:
+    "Clawtrate is installed for everyone on this PC and doesn't open when you sign in, so bots stay stopped after a sign-out or shutdown until you open it.",
 };
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
@@ -178,7 +180,7 @@ test.describe("Opening at sign-in on Windows, as it changes", () => {
     const settings = await general(page, "dark", "keep", false, "on");
     await expect(settings.getByText(SIGN_IN.on)).toBeVisible();
     await keepRunning(page).click();
-    await expect(settings.getByText(STOP)).toHaveCount(0);
+    await expect(settings.getByText(SIGN_IN.on)).toHaveCount(0);
     await expect(keepRunning(page)).toHaveAccessibleDescription(STAYS);
     await keepRunning(page).click();
     await expect(settings.getByText(SIGN_IN.on)).toBeVisible();
@@ -191,6 +193,23 @@ test.describe("Opening at sign-in on Windows, as it changes", () => {
     });
     await expect(settings.getByText(SIGN_IN["off-in-windows"])).toBeVisible();
     await expect(settings.getByText(SIGN_IN.on)).toHaveCount(0);
+  });
+
+  test("#5665: search finds the line by startup and by sign in, only where the app has it", async ({
+    page,
+  }) => {
+    const search = async (closing: Closing, words: string) => {
+      await chat(page, "dark", closing, false, "on");
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.getByRole("combobox").fill(words);
+      return page.getByRole("option", { name: "Setting General", exact: true });
+    };
+    for (const words of ["startup", "sign in"]) {
+      await expect(await search(null, words)).toHaveCount(0);
+      await expect(page.getByTestId("search-status")).toBeVisible();
+      await (await search("keep", words)).click();
+      await expect(settingsPage(page).getByText(SIGN_IN.on)).toBeVisible();
+    }
   });
 
   test("#5665: with nothing known of it, General says nothing of it", async ({ page }) => {
