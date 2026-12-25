@@ -9,6 +9,7 @@ import {
   type TailscaleLook,
   type TunnelState,
 } from "@clawtrate/core";
+import { TUNNEL_COMMAND_MS } from "@clawtrate/engine";
 import { createRequire } from "node:module";
 import type * as React from "react";
 import { createElement } from "react";
@@ -53,6 +54,7 @@ const {
   TAILSCALE_LOOK_QUIET_MS,
   TAILSCALE_LOOK_SLOW_MS,
   TAILSCALE_LOOK_WORDS,
+  TAILSCALE_WORDS,
   ThisMacPhoneSheet,
   ThisMacSharing,
 } = await import("../src/ThisMacPhone.tsx");
@@ -60,6 +62,10 @@ const {
 const ENGINE = "engine-1";
 const off: TunnelState = { looking: false, working: false, available: true, on: false };
 const on: TunnelState = { ...off, on: true, ours: true };
+/** The engine's last look couldn't read Tailscale. */
+const unread: TunnelState = { ...off, available: false, reason: "failed" };
+/** The engine is looking. */
+const looking = (tunnel: TunnelState): TunnelState => ({ ...tunnel, looking: true });
 
 /** This PC's own engine, as its owner sees it, with `tunnel` and `extra` over it. */
 const pc = (tunnel: TunnelState | null = off, extra: Partial<ConnectionState> = {}) =>
@@ -137,6 +143,14 @@ const held = () => {
 const looks = () => sent.filter((command) => command.type === "phoneTailscaleLook");
 const SCREENS: Screen[] = ["sharing", "sheet"];
 const OFF_LINE = "Your phone connects from anywhere when it uses Tailscale too.";
+const SHEET_FAILED = "Clawtrate couldn't reach Tailscale. Press Try again.";
+/** The sheet's alert under its card, if any. */
+const alertLine = () => {
+  const [found] = tree!.root.findAllByProps({ "data-testid": "tailscale-problem" });
+  return found === undefined ? null : text(found);
+};
+/** What the screen says of a failed look: Sharing's line, or the sheet's alert. */
+const failedLine = (screen: Screen) => (screen === "sharing" ? lookLine() : alertLine());
 
 describe("#5138: Sharing and the phone's sheet look at Tailscale as they open", () => {
   it.each(SCREENS)(
@@ -207,13 +221,19 @@ describe("#5138: Sharing and the phone's sheet look at Tailscale as they open", 
     async (screen) => {
       reply = async () => ({ kind: "failed", reason: "failed" }) satisfies TailscaleLook;
       await show(screen, pc());
-      expect(lookLine()).toBe(TAILSCALE_LOOK_WORDS.failed);
-      expect(TAILSCALE_LOOK_WORDS.failed.split(". ")).toHaveLength(1);
+      // The answer comes first, then the state the engine recorded of it.
+      await show(screen, pc(unread));
+      expect(failedLine(screen)).toBe(
+        screen === "sharing" ? TAILSCALE_LOOK_WORDS.failed : SHEET_FAILED,
+      );
+      // One failure, one sentence: the sheet's alert starts with Sharing's line, and says it once.
+      expect(SHEET_FAILED.startsWith(TAILSCALE_LOOK_WORDS.failed)).toBe(true);
+      if (screen === "sheet") expect(lookLine()).toBeNull();
 
       await act(() => tree?.unmount());
       tree = undefined;
       const late = held();
-      await show(screen, pc());
+      await show(screen, pc(looking(off)));
       await passes(TAILSCALE_LOOK_SLOW_MS - 1);
       expect(lookLine()).toBe(TAILSCALE_LOOK_WORDS.checking);
       await passes(1);
@@ -225,6 +245,118 @@ describe("#5138: Sharing and the phone's sheet look at Tailscale as they open", 
       expect(lookLine()).toBeNull();
     },
   );
+
+  it.each(SCREENS)(
+    "#5138: a failed or slow line leaves the %s screen once a newer look lands",
+    async (screen) => {
+      // Failed, then Try again turned Tailscale on, as the sheet's own press does.
+      reply = async () => ({ kind: "failed", reason: "failed" }) satisfies TailscaleLook;
+      await show(screen, pc());
+      await show(screen, pc(unread));
+      expect(failedLine(screen)).not.toBeNull();
+      await show(screen, pc(on));
+      expect(lookLine()).toBeNull();
+      expect(alertLine()).toBeNull();
+      expect(all()).toContain(
+        screen === "sharing" ? TAILSCALE_WORDS.reachableLine : TAILSCALE_WORDS.rowOn,
+      );
+
+      // Failed, then a later look of the engine's own that ends with Tailscale off.
+      await act(() => tree?.unmount());
+      tree = undefined;
+      await show(screen, pc());
+      await show(screen, pc(unread));
+      await show(screen, pc(looking(unread)));
+      await show(screen, pc(off));
+      expect(lookLine()).toBeNull();
+      expect(alertLine()).toBeNull();
+      if (screen === "sheet") expect(all()).toContain(OFF_LINE);
+      else expect(all()).toBe("");
+
+      // Too slow, then the engine's look ends with Tailscale on, its answer still on the way.
+      await act(() => tree?.unmount());
+      tree = undefined;
+      held();
+      await show(screen, pc(looking(off)));
+      await passes(TAILSCALE_LOOK_SLOW_MS);
+      expect(lookLine()).toBe(TAILSCALE_LOOK_WORDS.slow);
+      await show(screen, pc(on));
+      expect(lookLine()).toBeNull();
+    },
+  );
+
+  it.each(SCREENS)(
+    "#5138: one Tailscale command that hangs shows one sentence on the %s screen, not two",
+    async (screen) => {
+      expect(TAILSCALE_LOOK_SLOW_MS).toBeGreaterThanOrEqual(TUNNEL_COMMAND_MS + 1_000);
+      const answer = held();
+      await show(screen, pc(looking(off)));
+      // The engine cuts the command at its limit and answers a moment later: still only checking.
+      await passes(TUNNEL_COMMAND_MS + 50);
+      expect(lookLine()).toBe(TAILSCALE_LOOK_WORDS.checking);
+      await answer({ kind: "failed", reason: "failed" });
+      await show(screen, pc(unread));
+      expect(failedLine(screen)).toBe(
+        screen === "sharing" ? TAILSCALE_LOOK_WORDS.failed : SHEET_FAILED,
+      );
+      await passes(TAILSCALE_LOOK_SLOW_MS);
+      expect(all()).not.toContain(TAILSCALE_LOOK_WORDS.slow);
+    },
+  );
+
+  it.each(SCREENS)(
+    "#5138: where Tailscale was on, a look too slow on the %s screen says it can't tell whether it's still on, under no title that says it is",
+    async (screen) => {
+      held();
+      await show(screen, pc(looking(on)));
+      await passes(TAILSCALE_LOOK_QUIET_MS);
+      // The line on Sharing's on row is announced.
+      const status = () => tree!.root.findAllByProps({ role: "status" }).map(text);
+      expect(status()).toContain(TAILSCALE_LOOK_WORDS.checking);
+      await passes(TAILSCALE_LOOK_SLOW_MS);
+      expect(status()).toContain(TAILSCALE_LOOK_WORDS.slowOn);
+      expect(all()).not.toContain(TAILSCALE_LOOK_WORDS.slow);
+      if (screen === "sharing") {
+        expect(all()).not.toContain(TAILSCALE_WORDS.reachable);
+        expect(all()).toContain(`${TAILSCALE_WORDS.row}${TAILSCALE_LOOK_WORDS.slowOn}`);
+        expect(all()).toContain("Turn off Tailscale…");
+      }
+    },
+  );
+
+  it("#5138: the sheet opened on an old reason shows its own look while it runs, then what the look found", async () => {
+    const notRunning: TunnelState = { ...off, available: false, reason: "not-running" };
+    const answer = held();
+    await show("sheet", pc(notRunning));
+    // The engine marks its look, then it runs long: checking, and no old alert or Try again.
+    await show("sheet", pc(looking(notRunning)));
+    await passes(TAILSCALE_LOOK_QUIET_MS);
+    expect(lookLine()).toBe(TAILSCALE_LOOK_WORDS.checking);
+    expect(alertLine()).toBeNull();
+    expect(all()).not.toContain("Try again");
+    // It found the address: on, with Make a code, and nothing of the old reason.
+    await show("sheet", pc(on));
+    await answer({ kind: "looked" });
+    expect(lookLine()).toBeNull();
+    expect(alertLine()).toBeNull();
+    expect(all()).toContain(TAILSCALE_WORDS.rowOn);
+    expect(all()).toContain("Make a code");
+    expect(all()).not.toContain("Try again");
+
+    // Its own look running long counts even before the engine's mark comes.
+    await act(() => tree?.unmount());
+    tree = undefined;
+    held();
+    await show("sheet", pc(notRunning));
+    await passes(TAILSCALE_LOOK_QUIET_MS);
+    expect(lookLine()).toBe(TAILSCALE_LOOK_WORDS.checking);
+    expect(alertLine()).toBeNull();
+    // A look that finds the same reason shows it again, just checked.
+    await act(() => tree?.unmount());
+    tree = undefined;
+    await show("sheet", pc(notRunning));
+    expect(alertLine()).toContain("isn't running");
+  });
 
   it.each(SCREENS)(
     "#5138: an address that appeared late shows as on on the %s screen once it has opened",
