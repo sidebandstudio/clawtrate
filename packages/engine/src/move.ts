@@ -36,6 +36,7 @@ import { line, MACHINE_SOURCE, WORKING, type BotRow } from "./bots/record.ts";
 import { addReferenceFile, readReferenceFile, referenceFiles } from "./bots/references.ts";
 import { recheckFolder } from "./bots/work.ts";
 import type { CheckIn } from "./checkins/state.ts";
+import type { GoogleRead } from "./connections/google-models.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
 import { staysAside } from "./library/rows.ts";
 import { writersLeaving } from "./moved-writer.ts";
@@ -256,6 +257,11 @@ export interface MovingBot {
   weekLimit?: { tokens: number; pause: boolean; until?: number };
   /** It may only look at a Mac it is given (`bots/mac-level.ts`). */
   macViewOnly?: true;
+  /**
+   * What it has read of a Google account, when anything (`connections/google-models.ts`): it is held
+   * to that there too. An engine from before it doesn't read this, and takes the bot as ever.
+   */
+  googleRead?: GoogleRead[];
 }
 
 /**
@@ -628,8 +634,10 @@ export function ownBots(options: {
       const stays = staysAside(own, aside, shared.copy(skillId, botId));
       return (stays ? skillAside : skillWaits)(basename(aside.at));
     }
-    const bot = settingsOf(row, botsRoot, here);
-    if (typeof bot === "string") return bot;
+    const settings = settingsOf(row, botsRoot, here);
+    if (typeof settings === "string") return settings;
+    const googleRead = record.view((state) => state.googleReads(botId));
+    const bot = { ...settings, ...(googleRead.length > 0 && { googleRead }) };
     const tasks = dropped ? [] : tasksOf(record, botId, now());
     const listed = allOf<{ id: string }>(record, "checkins.list", { botId }, "checkIns");
     if (tasks === undefined || listed === undefined) return UNREADABLE;
@@ -1203,7 +1211,11 @@ export function moveLander(options: {
         if (lands && !mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
         // Dropped there, it has its settings already: those set here since stay.
         const limits = Object.fromEntries(MOVED_LIMITS.map((limit) => [limit, bot[limit]]));
-        const made = { source, name, label, picture, agent, ...(!dropped && { limits }) };
+        const { googleRead } = bot;
+        const made = {
+          ...{ source, name, label, picture, agent },
+          ...(!dropped && { limits, ...(Array.isArray(googleRead) && { googleRead }) }),
+        };
         const [botId] = taken("move.bot", made).receipt.made;
         const row = await settled(record, botId!);
         if (row?.status !== "ready") break;
@@ -1373,21 +1385,26 @@ export const MOVE_DECIDERS: Record<string, Decider> = {
    * brings them as they are by then; with no `limits`, the bot's settings stay as they are.
    */
   "move.bot"(state, command, newId) {
-    const { limits } = command.payload;
+    const { limits, googleRead } = command.payload;
     const now = isObject(limits) ? landedLimits(limits, command.at) : undefined;
     if (limits !== undefined && now === undefined) return { refused: MOVE_NO_LIMITS };
     const payload = { ...command.payload, permissions: now?.permissions };
     const decided = IMPORT_WORK_DECIDERS["import.bot"]!(state, { ...command, payload }, newId);
     if ("refused" in decided || now === undefined) return decided;
     const botId = decided.made![0]!;
+    const hasRead = (id: string): NewEvent[] =>
+      googleRead === undefined
+        ? []
+        : [{ kind: "bot.google-read", payload: { botId: id, read: googleRead } }];
     if (decided.events.length === 0) {
       const row = state.bot(botId);
       if (row === undefined || !row.arriving) return decided;
-      return { ...decided, events: limitedTo(botId, row, now) };
+      return { ...decided, events: [...limitedTo(botId, row, now), ...hasRead(botId)] };
     }
     const unchosen = { kind: "bot.set", payload: { botId, set: {}, chosen: false } };
     const was = { ...NO_LIMITS, permissions: now.permissions };
-    return { ...decided, events: [...decided.events, unchosen, ...limitedTo(botId, was, now)] };
+    const events = [...decided.events, unchosen, ...limitedTo(botId, was, now), ...hasRead(botId)];
+    return { ...decided, events };
   },
 
   /** The bot works on the machine it came from, on that machine's own sign-in of its agent. */
