@@ -120,17 +120,21 @@ export function useServiceWaits(
     }
     let over = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    const listed = JSON.parse(told) as TaskServiceWait[];
+    // Something waits, by the list or by the last read.
+    let waits = listed.length > 0;
     const stamp = { ...gatewayStamp({ gatewayId, target }), hello };
     const read = () =>
       void invoke({ type: "readServiceWaits", key, stamp }).then(
         (cards) => {
           if (over) return;
           take(cards);
-          if (unlisted(cards, JSON.parse(told) as TaskServiceWait[]))
-            retry = setTimeout(read, AGAIN_MS);
+          const more = unlisted(cards, listed);
+          waits = more || listed.length > 0;
+          if (more) retry = setTimeout(read, AGAIN_MS);
         },
         () => {
-          if (!over && told !== "[]") retry = setTimeout(read, RETRY_MS);
+          if (!over && waits) retry = setTimeout(read, RETRY_MS);
         },
       );
     read();

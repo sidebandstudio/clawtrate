@@ -534,7 +534,12 @@ describe("what the chat reads", () => {
     await change({ task: task(undefined) });
     expect(now()).toEqual(["post"]);
     engine.has = [card({ stands: "posted" })];
+    // The next read fails, and the one after it doesn't.
+    engine.down = true;
     await act(() => vi.advanceTimersByTimeAsync(3_000).then(() => {}));
+    expect(now()).toEqual(["post"]);
+    engine.down = false;
+    await act(() => vi.advanceTimersByTimeAsync(5_000).then(() => {}));
     expect(now()).toEqual(["posted"]);
     // Settled, so nothing is read any more.
     const reads = sent.length;
