@@ -43,6 +43,12 @@ import {
   type LimitsAnswered,
 } from "../subscriptions/limit-reads.ts";
 import type { TurnClock } from "../turns/runner.ts";
+import {
+  sameWindowsProgram,
+  THIS_WINDOWS,
+  windowsSignInProgram,
+  type WindowsPrograms,
+} from "./windows-sign-in.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import {
   AGENT_NAMES,
@@ -148,6 +154,8 @@ export interface SetUpEnd {
 export interface SetUpChild {
   /** Settles once its own exit is seen, or it never started. */
   readonly exited: Promise<SetUpEnd>;
+  /** True once the system has started it, false when it could not; a stand-in may leave it out. */
+  readonly started?: Promise<boolean>;
   /** Ends it by its own handle, never a group: asked to stop, then killed after a grace. */
   end(): Promise<void>;
 }
@@ -184,6 +192,8 @@ export interface AgentSetUp {
   readonly fetch?: InstallerGet;
   /** Whether a program is there and may be run (the lock tool, `bash`); tests give a stand-in. */
   readonly canRun?: (path: string) => boolean;
+  /** On Windows, how a sign-in's program is found and checked; tests give a stand-in. */
+  readonly windows?: WindowsPrograms;
 }
 
 /** Whether `promise` settles within `ms`. */
@@ -199,7 +209,7 @@ const within = (promise: Promise<unknown>, ms: number): Promise<boolean> =>
 /**
  * Starts a program as a plain child of the engine: no shell, in the engine's own process group,
  * and all three streams ignored, so the engine holds no pipe or terminal to it and reads nothing
- * of it. It is ended only through its own handle.
+ * of it. On Windows no console window opens for it either. It is ended only through its own handle.
  */
 export const setUpStarter =
   (spawn: typeof nodeSpawn = nodeSpawn): StartSetUpProgram =>
@@ -211,6 +221,7 @@ export const setUpStarter =
         stdio: ["ignore", "ignore", "ignore"],
         detached: false,
         shell: false,
+        windowsHide: true,
         ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       }),
     );
@@ -230,9 +241,14 @@ function handleOf(child: ChildProcess): SetUpChild {
       resolve({ code: null, signal: null, started: false });
     });
   });
+  const started = new Promise<boolean>((resolve) => {
+    child.once("spawn", () => resolve(true));
+    void exited.then(({ started }) => resolve(started));
+  });
   let ending: Promise<void> | undefined;
   return {
     exited,
+    started,
     end: () =>
       (ending ??= (async () => {
         if (done) return;
@@ -458,8 +474,11 @@ export interface AgentWorkOptions {
 }
 
 export interface AgentWork {
-  /** Each agent kind whose adapter can look, as last looked at. */
-  list(): ShellAgent[];
+  /**
+   * Each agent kind whose adapter can look, as last looked at; with `away`, as an app that signs
+   * in by code, from another computer, is shown them.
+   */
+  list(away?: boolean): ShellAgent[];
   /**
    * A subscription's own sign-in, from its own looks and sign-ins only; undefined for an agent
    * this engine does not look at. `subscribe` is told when it changes too.
@@ -806,8 +825,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const canInstallHere =
     installLock !== undefined &&
     (platform === "darwin" || lockRunnable(installLock, setUp?.canRun));
-  /** A sign-in is started only where its command can be checked exactly: not on Windows. */
-  const canSignInHere = setUp !== undefined && platform !== "win32";
+  const windows = platform === "win32" ? (setUp?.windows ?? THIS_WINDOWS) : undefined;
+  /** A sign-in is started only where its command can be checked exactly. */
+  const canSignInHere = setUp !== undefined;
+  /** One for a person at another computer: not on Windows yet. */
+  const canSignInAway = canSignInHere && windows === undefined;
+  /** On Windows, whether the last look found a program a sign-in may start, by agent. */
+  const startsHere = new Map<BotAgent, boolean>();
   const kinds = AGENTS.filter((agent) => agents.get(agent)?.look !== undefined);
   const defaults = new Map<BotAgent, Seen>();
   /** Named subscriptions' last looks, for `agents.look`. */
@@ -985,7 +1009,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return shownList(state?.models, state?.modelsAt);
   };
 
-  const list = (): ShellAgent[] =>
+  const list = (away = false): ShellAgent[] =>
     kinds.map((agent): ShellAgent => {
       const seen = defaults.get(agent);
       const line = installLine(agent, platform) ?? null;
@@ -1007,7 +1031,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         canAskFirst: canAskFirst(agents, agent),
         // Only a kind whose line the engine runs; a person-run line is shown, never run here.
         canInstall: canInstallHere && known && installedBy(agent) === "engine",
-        canSignIn: canSignInHere && canSignIn && known,
+        canSignIn:
+          (away ? canSignInAway : canSignInHere) &&
+          (windows === undefined || startsHere.get(agent) === true) &&
+          canSignIn &&
+          known,
         installCommand: line,
         // A sign-in the person runs is shown for them to copy.
         signInCommand: canSignIn || signedInBy(agent) === "person" ? signInCommand(agent) : null,
@@ -1177,6 +1205,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (answer === "cut" || cut.signal.aborted) return unfinished("timed-out");
         if ("couldNotLook" in answer) return unfinished("could-not-look");
         const looked = stateOf(answer);
+        // On Windows, whether a sign-in may start the program a session would.
+        if (windows !== undefined) {
+          const program = answer.found && (await windowsSignInProgram(target.agent, env, windows));
+          startsHere.set(target.agent, typeof program === "string");
+        }
         let askLimits = false;
         if (answer.found && !stale(target)) {
           const before = forgot;
@@ -1632,7 +1665,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     away = false,
   ): Promise<void> => {
     const sign = SIGN_INS[target.agent];
-    const program = await programOnPath(sign.program, env);
+    const program =
+      windows === undefined
+        ? await programOnPath(sign.program, env)
+        : await windowsSignInProgram(target.agent, env, windows);
     // A home for a kind with no home of its own is never started.
     if (target.home !== undefined && sign.homeVariable === null)
       throw new Error("refusing a sign-in the engine doesn't start");
@@ -1646,7 +1682,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (
       program === undefined ||
       args === undefined ||
-      launch.command !== program ||
+      (windows === undefined
+        ? launch.command !== program
+        : !sameWindowsProgram(launch.command, program, windows)) ||
       !sameList(launch.args, args) ||
       launch.cwd !== cwd ||
       launch.windowsVerbatimArguments !== undefined ||
@@ -1742,6 +1780,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       release("needs-code");
       return { result: "failed", reason: "could-not-start" };
     }
+    // On Windows, where a session would start a program a sign-in may not, it is not offered.
+    if (windows !== undefined && startsHere.get(target.agent) !== true) {
+      release("not-supported");
+      return { result: "failed", reason: "not-supported" };
+    }
     // Checked again once the look is in: nothing is started on a folder other than the one asked.
     if (stale(target)) {
       release();
@@ -1766,6 +1809,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return { result: "failed", reason: "not-found" };
     }
     if (away) return pasteSignIn(target, going, launch, release);
+    let child: SetUpChild;
     try {
       await checkSignIn(target, launch);
       if (going.over || closed) return { result: "failed", reason: "could-not-start" };
@@ -1774,13 +1818,26 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         release();
         return { result: "failed", reason: "could-not-start" };
       }
-      going.child = setUp!.start(launch);
+      child = setUp!.start(launch);
     } catch {
       release();
       return { result: "failed", reason: "could-not-start" };
     }
+    // Shown only once the system has started it: a Stop or the close meanwhile ends it.
+    if (child.started !== undefined) {
+      const endEarly = (): void => void child.end();
+      going.cancel.push(endEarly);
+      const started = await child.started;
+      going.cancel = going.cancel.filter((each) => each !== endEarly);
+      if (going.over || closed) return { result: "failed", reason: "could-not-start" };
+      if (!started) {
+        release();
+        return { result: "failed", reason: "could-not-start" };
+      }
+    }
+    going.child = child;
     changed();
-    waitForSignIn(target, going, going.child);
+    waitForSignIn(target, going, child);
     return { result: "started", id: going.id };
   };
 
@@ -2056,7 +2113,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const adapter = agents.get(target.agent);
         const way = adapter?.deviceSignIn ?? SIGN_INS[target.agent].away;
         if (adapter?.signInLaunch === undefined || way === undefined) return notAvailable;
-        if (!canSignInHere) return { value: { result: "failed", reason: "not-supported" } };
+        if (!canSignInAway) return { value: { result: "failed", reason: "not-supported" } };
         const answer = await signIn(target, starterOf(caller));
         return closed ? CLOSING : { value: answer };
       },

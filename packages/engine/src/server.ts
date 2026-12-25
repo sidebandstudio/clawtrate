@@ -1089,7 +1089,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ...(home !== undefined && seesFolders(connection) && { home }),
           ...programs?.signInOf(each),
         })),
-        ...(programs === undefined ? {} : { agents: programs.list() }),
+        // An app without the owner's scope signs in by code (`seesAccounts` is that scope).
+        ...(programs === undefined ? {} : { agents: programs.list(!seesAccounts(connection)) }),
         offered: [...AGENTS],
         runsOnItsOwn: options.runsOnItsOwn === true,
         sharing: devices.sharing(),
