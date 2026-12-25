@@ -83,6 +83,7 @@ import { ASK_TOOL } from "./events.ts";
 import { onlyLooks, programsOf } from "./looks.ts";
 import type { FolderLook } from "./plain.ts";
 import type { Theirs } from "./their-hooks.ts";
+import { WORKTREES_FROM } from "./version.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
 /** What the hook is told of a call. */
@@ -263,6 +264,8 @@ export const NOT_KEPT_TOOL = "This tool can't be used here.";
 /** Told to a bot that asks of a helper that would work as a program of its own, or elsewhere. */
 export const HELPER_ELSEWHERE =
   "A helper can only be started in this conversation here, on this computer.";
+/** Told to a bot that asks before changes of a git worktree, on a Claude Code too old for one. */
+export const WORKTREE_NEEDS_NEWER = `Claude Code ${WORKTREES_FROM} or later is needed to work in a git worktree here. Work in this bot's own folder instead, or tell the person that Claude Code has to be updated for it.`;
 /** How long before the program ends a wait of its own a card left open is taken as a no. */
 const WAIT_ENDS_BEFORE_MS = 60_000;
 const NOT_LATER =
@@ -305,6 +308,10 @@ export interface Setup {
   readonly hold: () => Promise<boolean | "late">;
   /** Whether the program can be held to them with what the bot's folder sets up now. */
   readonly holds: () => Promise<boolean | "late">;
+  /** Whether the program is new enough for the bot to work in a git worktree. */
+  readonly worktrees: () => Promise<boolean>;
+  /** Whether a call in `cwd` runs in a git worktree, on a program known to be too old for that. */
+  readonly needsNewer: (cwd: string) => Promise<boolean>;
   /** Whether anything but the callback may answer the program's question; yes when it isn't known. */
   readonly answeredElsewhere: () => Promise<boolean>;
   /** Whether one of these programs may start another for a look in `cwd`; yes when it isn't known. */
@@ -357,6 +364,10 @@ export class Asks {
   #folderAsks = false;
   /** A call was refused because the program can't be held to the person's answers. */
   #unheld = false;
+  /** Where the call ran whose look found the bot's folder not plain. */
+  #foundAt: string | undefined;
+  /** One was refused so in a git worktree, on a program too old for that. */
+  #needsNewer = false;
   /** What the rules refused of each call, and by which rule, by its `tool_use_id`, until taken. */
   readonly #blocked = new Map<string, Blocked>();
   /** The calls under way that came by the hook, by their `tool_use_id`, as they were given. */
@@ -460,6 +471,11 @@ export class Asks {
     return this.#unheld;
   }
 
+  /** Whether one was refused so in a git worktree, on a program too old for that. */
+  get needsNewer(): boolean {
+    return this.#needsNewer;
+  }
+
   /**
    * Looks at the bot's folder, for a call that runs in `cwd`. No when it isn't plain and the program
    * can't be held to the person's answers.
@@ -475,6 +491,7 @@ export class Asks {
     const look = await setup.look(cwd).catch(() => "set-up" as const);
     if (look === "set-up" && !this.strict) {
       this.#folderAsks = true;
+      this.#foundAt = cwd;
       void this.#askEach(setup);
     }
     return look === "plain" && !this.strict;
@@ -670,7 +687,7 @@ export class Asks {
       this.#asking && startsElsewhere(input.tool_name, toolInput)
         ? { deny: HELPER_ELSEWHERE }
         : this.#asking && this.#everyTime
-          ? await this.#everyTimeHeld(this.#everyTimeSays(turnId, input))
+          ? await this.#everyTimeHeld(this.#everyTimeSays(turnId, input), input.cwd)
           : await this.#changeSays(input).catch((error: unknown) => {
               // A check that throws asks.
               if (this.#setup === undefined) throw error;
@@ -833,14 +850,18 @@ export class Asks {
   }
 
   /** The same, once the bot's folder is looked at for a call that is put to the person. */
-  async #everyTimeHeld(says: { deny: string } | "ask" | "leave") {
+  async #everyTimeHeld(says: { deny: string } | "ask" | "leave", cwd: string) {
     if (says !== "ask" || this.#setup === undefined) return says;
-    const refused = await this.#notHeld();
+    const refused = await this.#notHeld(cwd);
     return refused === undefined ? says : { deny: refused };
   }
 
   /** What a session that doesn't ask every time says of a call. */
   async #changeSays(call: Called): Promise<{ deny: string } | "ask" | "leave"> {
+    if (this.#asking && startsInWorktree(call.tool_name, call.tool_input)) {
+      const can = await this.#setup?.worktrees().catch(() => false);
+      if (can === false) return { deny: WORKTREE_NEEDS_NEWER };
+    }
     const each = await this.#asksEach(call);
     if (typeof each === "object") return each;
     if (each) return this.#strictSays(call);
@@ -905,7 +926,7 @@ export class Asks {
       return "leave";
     const far = WEB_TOOLS.has(tool) || this.#leadsOutside(tool, call.tool_input, call.cwd);
     if (QUIET_TOOLS.has(tool) && !far) return "leave";
-    const refused = await this.#notHeld();
+    const refused = await this.#notHeld(call.cwd);
     if (refused !== undefined) return { deny: refused };
     return startsOwnHelper(this.#folder, tool, call.tool_input) ? "leave" : "ask";
   }
@@ -946,15 +967,18 @@ export class Asks {
       : "ask";
   }
 
-  /** What a call that needs a yes is refused as, while the program can't be held to it. */
-  async #notHeld(): Promise<string | undefined> {
+  /** What a call in `cwd` that needs a yes is refused as, while the program can't be held to it. */
+  async #notHeld(cwd: string): Promise<string | undefined> {
     const strict = this.#strict;
     const holds = await this.#setup?.holds().catch(() => false);
     const held = await (strict ?? true);
     if (holds === true && held) return undefined;
     if (holds === "late" || (holds === true && this.#strict === undefined)) return NOT_NOW;
     this.#unheld = true;
-    return NOT_THIS_RUN;
+    const older = await this.#setup?.needsNewer(this.#foundAt ?? cwd).catch(() => false);
+    if (older !== true) return NOT_THIS_RUN;
+    this.#needsNewer = true;
+    return WORKTREE_NEEDS_NEWER;
   }
 
   /** Whether a session kept to the bot's folder doesn't have `tool`: not on its list, nor the engine's. */
@@ -1418,6 +1442,14 @@ function startsElsewhere(tool: string, given: object): boolean {
   if (!HELPER_TOOLS.has(tool)) return false;
   const { isolation, team_name: team } = given as { isolation?: unknown; team_name?: unknown };
   return team !== undefined || (isolation !== undefined && isolation !== "worktree");
+}
+
+/** Whether a call takes the bot into a git worktree, or starts a helper in one. */
+function startsInWorktree(tool: string, given: unknown): boolean {
+  if (tool === "EnterWorktree") return true;
+  return (
+    HELPER_TOOLS.has(tool) && (given as { isolation?: unknown } | null)?.isolation === "worktree"
+  );
 }
 
 /**

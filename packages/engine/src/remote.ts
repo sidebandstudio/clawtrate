@@ -458,6 +458,7 @@ function fitsEvent(event: Members): boolean {
         maybe(failure.acted, (flag) => flag === true) &&
         maybe(failure.rulesNotHeld, (flag) => flag === true) &&
         maybe(failure.folderChanged, (flag) => flag === true) &&
+        maybe(failure.tooOldToAsk, (flag) => flag === true) &&
         maybe(failure.rulesNotTaken, (flag) => flag === true) &&
         maybe(failure.toolTwice, isName) &&
         maybe(failure.stillLoading, (flag) => flag === true) &&
@@ -589,6 +590,7 @@ const FLAGS: Record<string, readonly string[]> = {
     "acted",
     "rulesNotHeld",
     "folderChanged",
+    "tooOldToAsk",
     "rulesNotTaken",
     "stillLoading",
     "rulesLeft",

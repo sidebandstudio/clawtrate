@@ -3,6 +3,7 @@
 // return to, the chat's message field. The rail's Search never takes it unless it opened Settings.
 // At phone width Escape steps back one level at a time, each to the row that opened it (#2849), and
 // its last step out of Settings follows the same rule. Each step is checked once it has landed.
+// The key opens Settings from the moment the sidebar is there (#4971).
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
 
@@ -114,6 +115,32 @@ for (const theme of ["dark", "light"] as const) {
     });
   });
 }
+
+test.describe("1440 dark, as the window starts", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.name === "1440")!,
+      "dark",
+    ),
+  );
+
+  test("#4971: Cmd/Ctrl+, pressed as the sidebar appears opens Settings, with no bots yet", async ({
+    page,
+  }) => {
+    // Pressed in the step that puts the sidebar on the page, before anything is painted.
+    await page.addInitScript(() => {
+      const pressed = new MutationObserver(() => {
+        if (!document.querySelector(".rail")) return;
+        pressed.disconnect();
+        const key = { key: ",", code: "Comma", metaKey: true, bubbles: true, cancelable: true };
+        document.body.dispatchEvent(new KeyboardEvent("keydown", key));
+      });
+      pressed.observe(document, { subtree: true, childList: true });
+    });
+    await openFixture(page, "scene=first-bot&access=admin&accounts=none");
+    await opened(page);
+  });
+});
 
 test.describe("phone dark", () => {
   test.use(
