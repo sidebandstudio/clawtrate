@@ -20,6 +20,8 @@ import {
   PROGRAM_NEEDS,
   ProgramNeedsError,
   TOOLS_MAX,
+  untriedOf,
+  UntriedVersionError,
   tokensUsed,
   usageCount,
 } from "@clawtrate/agents";
@@ -452,6 +454,7 @@ function fitsEvent(event: Members): boolean {
         maybe(failure.tooLong, (flag) => flag === true) &&
         maybe(failure.acted, (flag) => flag === true) &&
         maybe(failure.rulesNotHeld, (flag) => flag === true) &&
+        maybe(failure.folderChanged, (flag) => flag === true) &&
         maybe(failure.free, (flag) => flag === true) &&
         (failure.kind !== "no_answer" || isText(failure.step))
       );
@@ -560,7 +563,7 @@ const FIELDS: Record<string, readonly string[]> = {
 const FLAGS: Record<string, readonly string[]> = {
   session: ["conversationGone", "retired"],
   request: ["textCut", "ownerOnly", "ruleAsked", "secret", "unanswered"],
-  failure: ["requestLimit", "tooLong", "acted", "rulesNotHeld"],
+  failure: ["requestLimit", "tooLong", "acted", "rulesNotHeld", "folderChanged"],
 };
 /** Those of `keys` that `from` has and those of `flags` true in it, and nothing else of it. */
 const only = (from: unknown, keys: readonly string[] = [], flags: readonly string[] = []) => {
@@ -1495,6 +1498,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               const reason = isText(body.reason) ? body.reason : "The machine refused.";
               const refusal = settingsRefusalOf(body.folderSettings);
               const needs = PROGRAM_NEEDS.find((each) => each === body.programNeeds);
+              const untried = untriedOf(body.programUntried);
               waiting.reject(
                 body.rulesNotHeld === true
                   ? new RulesNotHeldThereError(
@@ -1506,9 +1510,11 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                     : refusal !== undefined
                       ? new FolderSettingsError(refusal)
                       : (notCarriedOf(body.notCarried) ??
-                        (needs === undefined
-                          ? new Error(reason)
-                          : new ProgramNeedsError(reason, needs))),
+                        (needs !== undefined
+                          ? new ProgramNeedsError(reason, needs)
+                          : untried !== undefined
+                            ? new UntriedVersionError(reason, untried)
+                            : new Error(reason))),
               );
               return;
             }

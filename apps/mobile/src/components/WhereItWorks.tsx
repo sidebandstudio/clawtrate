@@ -44,6 +44,7 @@ import {
   moveSheet,
   WORKS_ON_WORDS as W,
 } from "../../../../packages/ui/src/bots/works-on-words.ts";
+import { useYesToChange } from "../decides-itself.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
@@ -247,18 +248,27 @@ export function MoveSheet({
     picked,
   });
   const { chosen } = sheet;
+  const choice = sheet.choices.find((each) => each.account === chosen);
   const canMove = sheet.canMove && !busy;
   const provider = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider;
   const askOn = state.connection.askFirst?.on;
   // Said before Move: the bot doesn't run where it can't ask first.
   const cantAsk = (agent: string) =>
     askOn && agent !== provider ? moveLine(shown, agent, askOn, shown.name) : null;
-  const move = async () => {
+  const yesTo = useYesToChange();
+  const move = async (withoutAsking?: string) => {
     if (!canMove || chosen === null) return;
     setBusy(true);
     setError(null);
     try {
-      await send({ type: "moveBot", botId: bot.id, worksOn: to, account: chosen, stamp });
+      await send({
+        type: "moveBot",
+        botId: bot.id,
+        worksOn: to,
+        account: chosen,
+        ...(withoutAsking === undefined ? {} : { withoutAsking }),
+        stamp,
+      });
       onMoved?.(sheet.name);
       onClose();
     } catch (failure) {
@@ -294,7 +304,15 @@ export function MoveSheet({
             label: redact(sheet.confirm),
             disabled: !canMove,
             busy,
-            onPress: () => void move(),
+            onPress: () =>
+              choice &&
+              yesTo(
+                state,
+                shown,
+                choice.agent,
+                choice.name,
+                (withoutAsking) => void move(withoutAsking),
+              ),
           }}
         />
         <Host testID="move-bot-body" style={{ flex: 1 }} colorScheme={scheme}>

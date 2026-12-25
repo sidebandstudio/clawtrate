@@ -226,7 +226,7 @@ describe("the first-run page on the engine", () => {
     await until(run.client, (state) => row(state, "codex")?.state === "not-signed-in");
     await until(run.client, (state) => row(state, "claude")?.state === "not-found");
     const found = page(run.client.state);
-    expect(found).toContain("Your Claude plan. Not on this Mac.");
+    expect(found).toContain("Needs a paid Claude plan. Not on this Mac.");
     expect(found).toContain("Not signed in");
     // Installed ones first: Codex, signed out, above Claude Code, not on this Mac.
     expect(found.indexOf('data-agent="codex"')).toBeLessThan(found.indexOf('data-agent="claude"'));

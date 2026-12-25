@@ -11,7 +11,7 @@
   - list:
     - listitem:
       - paragraph: Claude Code
-      - paragraph: Your Claude plan. Not on this PC. Set up downloads and runs Anthropic's own installer from https://claude.ai/install.ps1.
+      - paragraph: Needs a paid Claude plan. Not on this PC. Set up downloads and runs Anthropic's own installer from https://claude.ai/install.ps1.
       - button "Set up"
     - listitem:
       - paragraph: Codex

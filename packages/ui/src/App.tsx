@@ -41,7 +41,7 @@ import type { Machine } from "./setup/MachinesSection.tsx";
 import { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Shell, type OpenBot } from "./Shell.tsx";
 import type { OpenTask } from "./settings/BotTeams.tsx";
-import { DialogsWait } from "./bots/Dialog.tsx";
+import { DialogsWait, FromSettings } from "./bots/Dialog.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { OpenSettings, returnFocus, settingsReturn } from "./settings-close.ts";
@@ -425,7 +425,7 @@ export function App({
   );
   const here = state.connection.otherComputer?.here ?? state.connection.computer ?? "this computer";
   return (
-    <OtherComputerSheetProvider here={here} onSsh={addOverSsh}>
+    <OtherComputerSheetProvider here={here} onSsh={addOverSsh} settingsOpen={settingsOpen}>
       <WaitPressProvider>
         <TrustComputer connection={state.connection} />
         <TailscaleCheckProvider connection={state.connection}>
@@ -469,12 +469,14 @@ export function App({
                     <DialogsWait.Provider
                       value={settingsShown !== null && settingsShown !== addingOverSsh.over}
                     >
-                      <WhereBotsLive
-                        here={here}
-                        run={state.connection.machine?.run ?? null}
-                        adding
-                        onClose={() => setAddingOverSsh(null)}
-                      />
+                      <FromSettings.Provider value={addingOverSsh.over !== null}>
+                        <WhereBotsLive
+                          here={here}
+                          run={state.connection.machine?.run ?? null}
+                          adding
+                          onClose={() => setAddingOverSsh(null)}
+                        />
+                      </FromSettings.Provider>
                     </DialogsWait.Provider>
                   )}
                   {drawn !== "shell" && settings}

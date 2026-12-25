@@ -514,14 +514,15 @@
   --edge: 22px;
 }
 
-/* A weekly limit's dialog has this title and × too (week-limit.css). */
-:is(.sp-team-sheet[data-review], .wl-sheet, .sp-info-sheet, .sp-describe-sheet) .b-head {
+/* A weekly limit's dialog (week-limit.css) and every sheet Settings opens (parts.css) have this
+   title and × too. */
+:is(.sp-team-sheet[data-review], .wl-sheet, .b-dialog[data-from="settings"]) .b-head {
   grid-template-columns: minmax(0, 1fr) auto;
   min-height: 64px;
   padding: 3px 16px 0 var(--edge);
 }
 
-:is(.sp-team-sheet[data-review], .wl-sheet, .sp-info-sheet, .sp-describe-sheet) .b-head h2 {
+:is(.sp-team-sheet[data-review], .wl-sheet, .b-dialog[data-from="settings"]) .b-head h2 {
   grid-column: 1;
   font-size: 19px;
   font-weight: var(--weight-strong);
@@ -530,7 +531,7 @@
   text-align: left;
 }
 
-:is(.sp-team-sheet[data-review], .wl-sheet, .sp-info-sheet, .sp-describe-sheet) .b-head .b-close {
+:is(.sp-team-sheet[data-review], .wl-sheet, .b-dialog[data-from="settings"]) .b-head .b-close {
   grid-column: 2;
 }
 
@@ -648,7 +649,7 @@
     --edge: 16px;
   }
 
-  :is(.sp-team-sheet[data-review], .wl-sheet, .sp-info-sheet, .sp-describe-sheet) .b-head {
+  :is(.sp-team-sheet[data-review], .wl-sheet, .b-dialog[data-from="settings"]) .b-head {
     min-height: 60px;
     padding: 5px 12px 0 17px;
   }

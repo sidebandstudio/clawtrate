@@ -110,10 +110,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       const shown = await welcome(page);
       await expect(agentRow(page, "claude")).toContainText(
-        "Not on this PC. Set up downloads and runs Anthropic's own installer from https://claude.ai/install.ps1.",
+        "Needs a paid Claude plan. Not on this PC. Set up downloads and runs Anthropic's own installer from https://claude.ai/install.ps1.",
       );
       await expect(agentRow(page, "codex")).toContainText(
-        "Not on this PC. Set up downloads and runs OpenAI's own installer from https://chatgpt.com/codex/install.ps1. It adds Codex's folder to your PATH, so codex works in a terminal.",
+        "Works with any ChatGPT plan, even the free one. Not on this PC. Set up downloads and runs OpenAI's own installer from https://chatgpt.com/codex/install.ps1. It adds Codex's folder to your PATH, so codex works in a terminal.",
       );
       await expect(agentRow(page, "claude")).not.toContainText("PATH");
       await expect(shown.getByRole("button", { name: "Set up both" })).toBeVisible();

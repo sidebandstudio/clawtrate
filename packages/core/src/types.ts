@@ -1497,6 +1497,8 @@ export type EngineAgent = {
   version?: string;
   /** What the program is too old for: any bot (`runs`), or one that asks before changes. */
   programNeeds?: "runs" | "asks";
+  /** The first number of the program's version, when that is a later one no bot runs on yet. */
+  programUntried?: number;
   signingIn: boolean;
   /** How the last sign-in the engine started ended. */
   lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;

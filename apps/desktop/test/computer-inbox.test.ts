@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough, type Duplex } from "node:stream";
 import { expect, it, vi } from "vitest";
@@ -235,6 +235,8 @@ it("#3348: only marker files are checked in the native directory and no offer wo
   mkdirSync(join(root, "r123456"));
   for (const name of ["x123456", "r", "r1234567", "rqqq-qq"]) writeFileSync(join(root, name), "");
   expect(offers.names()).toEqual([]);
+  // Linux counts a folder's times in clock ticks: the marker below could be in the same one.
+  utimesSync(root, 1, 1);
   const attach = vi.fn();
   const inbox = computerInbox(offers, attach, vi.fn());
   try {

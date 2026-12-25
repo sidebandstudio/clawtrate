@@ -633,7 +633,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("3: the ready state beside the title keeps the whole name within the page", async ({
       page,
     }) => {
-      const long = "Studio-MacBook-Pro-Upstairs-Office-Desk2";
+      const long = "Studio-Upstairs-Office-Beside-The-Window";
       await open(page);
       const shown = await onMachine(page, null, long);
       const part = shown.locator(".fr-part.wbl-first");

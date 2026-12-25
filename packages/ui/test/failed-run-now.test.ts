@@ -1,5 +1,6 @@
 // Run now on a routine's failed run, on its card in the chat and on its page under Routines, in
-// place of Try again: a routine's message isn't the person's to send again.
+// place of Try again: a routine's message isn't the person's to send again. Nor is another bot's, or
+// the brief a bot started its own task with.
 import {
   emptyActivity,
   initialState,
@@ -47,9 +48,16 @@ const failed: Run = {
   error: { message: "It broke.", kind: "other" },
 };
 
-/** The card of a failed run in a chat, whose message is the routine's or the person's own. */
-async function drawn(held: Routine[], own = false, run = failed, after: object[] = []) {
-  const asked = own ? {} : { sender: "check-in", routineId: "backup" };
+const ROUTINES = { sender: "check-in", routineId: "backup" };
+
+/** The card of a failed run in a chat, whose message is the routine's, the person's own or `own`. */
+async function drawn(
+  held: Routine[],
+  own: boolean | object = false,
+  run = failed,
+  after: object[] = [],
+) {
+  const asked = own === true ? {} : own || ROUTINES;
   const transcript = {
     ...emptyActivity,
     sessionKey: "chat-1",
@@ -180,5 +188,33 @@ describe("Run now on a routine's failed run", () => {
     const skipped = { ...routine, lastRunAt: 20, lastStatus: "skipped" as const };
     expect(failedRunOffer("backup", 11, [skipped], connection)).toBe(skipped);
     expect(failedRunOffer("backup", 11, [routine], { ...connection, canManage: false })).toBeNull();
+  });
+});
+
+describe("Try again beside a message no person wrote", () => {
+  const stopped = { ...failed, state: "stopped" as const, error: null, restarted: true } as Run;
+  const usedUp = { ...failed, error: { message: "Used up.", kind: "usage-limit" } } as Run;
+  const neverRan = { ...failed, error: { message: "It didn't start.", kind: "not-found" } } as Run;
+
+  it.each<[string, object]>([
+    ["another bot's message", { sender: "bot" }],
+    ["the bot's own brief", { sender: "bot", brief: true }],
+  ])("#5682: %s has none, however its run ended", async (_, asked) => {
+    for (const run of [failed, stopped, usedUp, neverRan]) {
+      const own = await drawn([], true, run);
+      expect(own.names()).toContain("Try again");
+      const card = await drawn([], asked, run);
+      expect(card.words()).not.toEqual([]);
+      expect(card.names()).not.toContain("Try again");
+    }
+  });
+
+  it("#5682: putting its card away asks the engine for nothing, as its message stays", async () => {
+    const own = await drawn([], true, neverRan);
+    await own.dismiss();
+    expect(own.sent).toMatchObject([{ type: "dismissNotRun", runId: "run-1" }]);
+    const card = await drawn([], { sender: "bot" }, neverRan);
+    await card.dismiss();
+    expect(card.sent).toEqual([]);
   });
 });

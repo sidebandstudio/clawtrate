@@ -20,7 +20,7 @@
           - paragraph: With your Claude account, in your browser.
     - listitem:
       - paragraph: Codex
-      - paragraph: Your ChatGPT plan. Not on this PC. Set up downloads and runs OpenAI's own installer from https://chatgpt.com/codex/install.ps1. It adds Codex's folder to your PATH, so codex works in a terminal.
+      - paragraph: Works with any ChatGPT plan, even the free one. Not on this PC. Set up downloads and runs OpenAI's own installer from https://chatgpt.com/codex/install.ps1. It adds Codex's folder to your PATH, so codex works in a terminal.
       - button "Set up"
   - button "Skip for now"
   - button "Start" [disabled]

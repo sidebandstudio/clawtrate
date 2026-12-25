@@ -56,6 +56,7 @@ export {
   TOOL_SERVER_NAME,
 } from "./engine-tools.ts";
 export {
+  folderChangedLine,
   FolderSettingsError,
   settingsRefusalOf,
   settingsRefusalText,
@@ -73,6 +74,7 @@ export {
   programOnPath,
   SignInNeededError,
 } from "./find.ts";
+export { untriedLine, untriedOf, UntriedVersionError, type Untried } from "./tried.ts";
 export {
   CLAUDE_HOME_VARIABLE,
   CLAUDE_SIGN_IN,

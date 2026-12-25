@@ -10,6 +10,7 @@ import {
   type ConnectionRefusal,
 } from "@clawtrate/engine/wire";
 import type { OwnerCalls } from "./phone-wifi.ts";
+import { RETURN_HEADERS, RETURN_PAGE } from "./return-page.ts";
 
 type Destination = { remote: false } | { remote: true; confirmHandover(): Promise<boolean> };
 
@@ -108,7 +109,7 @@ export async function signInGoogle(
     res.setHeader("Connection", "close");
     if (code === undefined) return void res.writeHead(400).end();
     spent = true;
-    res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }).end("Return to Clawtrate.");
+    res.writeHead(200, RETURN_HEADERS).end(RETURN_PAGE);
     reply.resolve(code);
   });
   const cancel = () => {
