@@ -1,0 +1,138 @@
+name: Move to Applications
+
+# A one-time look: whether Clawtrate opened from Downloads moves itself to Applications.
+on:
+  push:
+    branches: ["ci-try/move-*"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    outputs:
+      run: ${{ steps.from.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+      # A run id in .github/try-from takes that run's build instead of making one.
+      - id: from
+        run: |
+          run=$(cat .github/try-from 2>/dev/null || true)
+          echo "run=${run:-$GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
+          echo "make=${run:+no}" >> "$GITHUB_OUTPUT"
+      - if: steps.from.outputs.make != 'no'
+        uses: pnpm/action-setup@v6
+      - if: steps.from.outputs.make != 'no'
+        uses: actions/setup-node@v7
+        with: { node-version: 26, cache: pnpm }
+      - if: steps.from.outputs.make != 'no'
+        run: |
+          pnpm install --frozen-lockfile
+          sed -i '' 's/"version": "[0-9.]*"/"version": "0.2.900"/' apps/desktop/package.json
+          pnpm package:mac
+        env: { CLAWTRATE_PACKAGE_HOST_ONLY: "1" }
+      - if: steps.from.outputs.make != 'no'
+        name: Sign three versions with a certificate made here and thrown away
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP" && mkdir -p sign zips && cd sign
+          cat > cert.cnf <<'EOF'
+          [req]
+          distinguished_name = dn
+          x509_extensions = ext
+          prompt = no
+          [dn]
+          CN = A certificate for one test
+          [ext]
+          basicConstraints = critical,CA:false
+          keyUsage = critical,digitalSignature
+          extendedKeyUsage = critical,codeSigning
+          EOF
+          /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 5 -config cert.cnf -keyout key.pem -out cert.pem
+          word=$(/usr/bin/openssl rand -hex 16)
+          /usr/bin/openssl pkcs12 -export -inkey key.pem -in cert.pem -out id.p12 -passout "pass:$word"
+          chain="$RUNNER_TEMP/sign/try.keychain-db"
+          security create-keychain -p "$word" "$chain"
+          security set-keychain-settings -lut 3600 "$chain"
+          security unlock-keychain -p "$word" "$chain"
+          security import id.p12 -k "$chain" -P "$word" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$word" "$chain" > /dev/null
+          security list-keychains -d user -s "$chain" $(security list-keychains -d user | tr -d '"')
+          sudo security authorizationdb write com.apple.trust-settings.admin allow
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain cert.pem
+          security find-identity -p codesigning "$chain"
+          export TRY_IDENTITY=$(/usr/bin/openssl x509 -in cert.pem -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')
+          rm key.pem id.p12
+          cd "$GITHUB_WORKSPACE/apps/desktop"
+          node -e '
+            const fs = require("node:fs");
+            const from = fs.readFileSync("packaging/mac-sign.ts", "utf8");
+            const to = from.replaceAll(/"--sign",\s*"-"/g, "\"--sign\", process.env.TRY_IDENTITY!");
+            if (to === from) throw new Error("nothing to change in mac-sign.ts");
+            fs.writeFileSync("packaging/try-sign.ts", to);
+          '
+          app=dist/mac-arm64/Clawtrate.app
+          for each in this:0.2.900 newer:0.2.901 older:0.2.899; do
+            plutil -replace CFBundleShortVersionString -string "${each#*:}" "$app/Contents/Info.plist"
+            plutil -replace CFBundleVersion -string "${each#*:}" "$app/Contents/Info.plist"
+            node --input-type=module -e '
+              import { readdirSync } from "node:fs";
+              import { resolve } from "node:path";
+              const { signAdHoc } = await import(resolve("packaging/try-sign.ts"));
+              const app = resolve("dist/mac-arm64/Clawtrate.app");
+              signAdHoc(app, readdirSync(resolve(app, "Contents/Helpers")));
+            '
+            codesign -d -r- "$app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            ditto -c -k --keepParent "$app" "$RUNNER_TEMP/zips/${each%%:*}.zip"
+          done
+          cp "$RUNNER_TEMP/sign/cert.pem" "$RUNNER_TEMP/zips/"
+          security delete-keychain "$chain"
+          ls -la "$RUNNER_TEMP/zips"
+      - if: steps.from.outputs.make != 'no'
+        uses: actions/upload-artifact@v7
+        with:
+          name: apps
+          path: ${{ runner.temp }}/zips/
+          compression-level: 0
+          retention-days: 2
+
+  look:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 26 }
+      - run: pnpm install --filter . --frozen-lockfile
+        env: { ELECTRON_SKIP_BINARY_DOWNLOAD: "1" }
+      - uses: actions/download-artifact@v8
+        with:
+          name: apps
+          path: ${{ runner.temp }}/zips
+          run-id: ${{ needs.build.outputs.run }}
+          github-token: ${{ github.token }}
+      - run: node .github/scripts/test-keychain.ts
+      - name: Trust the test's certificate on this Mac
+        run: |
+          sudo security authorizationdb write com.apple.trust-settings.admin allow
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/zips/cert.pem"
+      - run: |
+          mkdir -p ~/Downloads
+          node e2e-packaged/try-move.mjs "$RUNNER_TEMP/zips" "$RUNNER_TEMP/look" "$(cat .github/try-steps 2>/dev/null || true)"
+      - if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/look"
+          log show --last 45m --info --style compact --predicate '(subsystem == "com.apple.TCC" AND eventMessage CONTAINS "SystemPolicyAppBundles") OR (process == "syspolicyd" AND (eventMessage CONTAINS[c] "transloc" OR eventMessage CONTAINS[c] "clawtrate"))' > "$RUNNER_TEMP/look/system-log.txt" 2>&1 || true
+          log show --last 45m --info --style compact --predicate 'process == "Clawtrate"' | tail -3000 > "$RUNNER_TEMP/look/app-log.txt" 2>&1 || true
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: look
+          path: ${{ runner.temp }}/look/
+          retention-days: 3
