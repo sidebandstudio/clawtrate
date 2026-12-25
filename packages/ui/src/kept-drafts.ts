@@ -107,6 +107,9 @@ export function keptDraft(key: string): string {
     return "";
   }
 }
+/** Whether the browser keeps anything of the draft of `key`: words, or a chip, a chat or a file. */
+export const holdsKept = (key: string): boolean =>
+  PARTS.some((part) => storage().getItem(partAt(part, key)) !== null);
 /** Whether the words at `key` are for this page alone (`secret`). */
 export const isSecretDraft = (key: string): boolean => (unkept.get(key) ?? Infinity) < Infinity;
 /** This window holds no words of its own for `key` any more; what the browser keeps stays. */

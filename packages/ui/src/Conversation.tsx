@@ -144,12 +144,14 @@ import {
   onComposerSent,
   reachable,
   useFieldEmpty,
+  useWhyBack,
   type AddDraft,
   type AttachFiles,
   type NeedsYou,
   type Notice,
   SHORT_WINDOW,
 } from "./Composer.tsx";
+import { endWhy, sayWhy } from "./draft-why.ts";
 import { takeCardArrival, type CardArrival } from "./notify.ts";
 import {
   callsWithoutRow,
@@ -3078,15 +3080,19 @@ export function Conversation({
   }, []);
 
   const taskKey = task?.key ?? null;
+  const whyKey = draftHome(`${draftScope ?? ""}|${taskKey ?? ""}`);
+  const whyHere = useWhyBack(whyKey);
   const addNotice = useCallback(
-    (notice: Omit<Notice, "id">) => {
+    ({ back, ...notice }: Omit<Notice, "id">) => {
       if (!taskKey) return;
+      // Its words may come back long after the press, with this chat or all of this gone meanwhile.
+      if (back) return sayWhy(draftHome(`${draftScope ?? ""}|${taskKey}`), notice);
       setNotices((current) => [
         ...current,
         { ...notice, task: taskKey, id: `${Date.now()}:${Math.random()}` },
       ]);
     },
-    [taskKey],
+    [taskKey, draftScope],
   );
   const stopNotices: Notice[] =
     transcript && bot
@@ -3598,6 +3604,7 @@ export function Conversation({
                   },
                 })),
                 ...notices.filter((notice) => notice.task === task.key),
+                ...whyHere,
               ]}
               needsYou={needs?.line ?? null}
               onReview={review}
@@ -3605,9 +3612,11 @@ export function Conversation({
               onDismissNotice={(id) => {
                 setNotices((current) => current.filter((notice) => notice.id !== id));
                 setDismissedStops((current) => new Set(current).add(id));
+                endWhy(whyKey, id);
               }}
               onClearNotices={() => {
                 setNotices((current) => current.filter((notice) => notice.task !== task.key));
+                endWhy(whyKey);
                 setDismissedStops((current) => {
                   const next = new Set(current);
                   for (const notice of stopNotices) next.add(notice.id);

@@ -168,4 +168,29 @@ test.describe("A message whose connection was lost", () => {
       "Message taken back. If it already went out, it's in the chat.",
     );
   });
+
+  test("#5864: words that come back while Routines is open say why once the chat is, also after a restart, until they are changed", async ({
+    page,
+  }) => {
+    const reason = "The connection was lost. Your message is back here.";
+    await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
+    await onEngine(page);
+    await unanswered(page);
+    await field(page).fill(TEXT);
+    await field(page).press("Enter");
+    await expect(field(page)).toHaveValue("");
+    await page.getByRole("button", { name: "Routines", exact: true }).click();
+    await expect(field(page)).toHaveCount(0);
+    await end(page, 0, reason);
+    await page.getByTestId("task").filter({ hasText: "Disk almost full" }).click();
+    await expect(field(page)).toHaveValue(TEXT);
+    await expect(notices(page)).toHaveText(`Couldn't send this message. ${reason}`);
+    await page.reload();
+    await onEngine(page);
+    await expect(field(page)).toHaveValue(TEXT);
+    await expect(notices(page)).toHaveText(`Couldn't send this message. ${reason}`);
+    await field(page).press("End");
+    await field(page).pressSequentially(" Thanks");
+    await expect(notices(page)).toHaveCount(0);
+  });
 });

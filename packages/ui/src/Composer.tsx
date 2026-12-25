@@ -68,6 +68,7 @@ import {
   type HandTo,
 } from "./hand-to.ts";
 import { waitingComputer } from "./bots/works-on-words.ts";
+import { endWhy, moveWhy, onWhy, whyBack, type Why } from "./draft-why.ts";
 import { answersOf, typedDraft } from "./cards/question-draft.ts";
 import { pressQuestion } from "./cards/question-press.ts";
 import { shownStamp } from "./stamp.ts";
@@ -245,6 +246,29 @@ export function useFieldEmpty(scope: string | null, taskKey: string): boolean {
   );
 }
 
+/** Why the draft of `key` is back in its box (`draft-why.ts`), until its words are others. */
+export function useWhyBack(key: string): readonly Why[] {
+  const read = () => whyBack(key);
+  const why = useSyncExternalStore(
+    useCallback(
+      (changed) => {
+        const stops = [onDraftWritten(key, changed), onWhy(changed)];
+        return () => {
+          for (const stop of stops) stop();
+        };
+      },
+      [key],
+    ),
+    read,
+    read,
+  );
+  // Its words are others as drawn: typed back, they are the person's own.
+  useEffect(() => {
+    if (whyBack(key).length === 0) endWhy(key);
+  }, [key, why]);
+  return why;
+}
+
 /**
  * Two drafts for one chat as one: the shown one's words, a blank line, then the other's. Words that
  * are in both go in once, also where the other is the end of the shown one, typed on.
@@ -342,6 +366,7 @@ export function followDraft(
   writeDraftList(`clawtrate.draft-files.${now}`, [...new Set([...there.names, ...box.names])]);
   const files = box.files.filter((file) => !there.files.some((each) => each.key === file.key));
   keepFiles(scope, to, [...there.files, ...files]);
+  moveWhy(was, now);
   moveQuotes(gatewayId, from, to);
   return text === box.text;
 }
@@ -479,6 +504,8 @@ export type Notice = {
   week?: { refused: WeekLimitRefused } & ({ again: () => void } | { how: SendMode | "new-task" });
   /** A page's edits that weren't sent, by the message whose version they were made on. */
   edits?: string;
+  /** Said of words that are back in the box: kept with them (`draft-why.ts`). */
+  back?: true;
 };
 
 // A pure module's, so the phone says it in the same words (`live.ts`).
@@ -1608,7 +1635,7 @@ export function Composer({
           secretNow.current ||= question.questions.some((each) => each.secret);
           restoreMeant({ text: words, handTo: null }, "failed send");
           secretNow.current = now;
-          onNotice({ title: "Couldn't send this answer.", reason: failed });
+          onNotice({ title: "Couldn't send this answer.", reason: failed, back: true });
         }
         return;
       }
@@ -1738,6 +1765,8 @@ export function Composer({
           : before.startsWith(words)
             ? before.slice(words.length).replace(/^\s+/, "")
             : before;
+      // What was said of these words as they came back goes with them.
+      endWhy(draftHome(draftNow.current));
       setText(left);
       setQueueFor(null);
       changeFiles((current) => current.filter((file) => !taken.includes(file)));
@@ -1911,7 +1940,7 @@ export function Composer({
                   ? "Couldn't start a new task."
                   : "Couldn't send this message.",
             reason,
-            ...(week && { week: { refused: week, how } }),
+            ...(week ? { week: { refused: week, how } } : { back: true as const }),
           });
       } finally {
         if (holds) submitting.current = false;
