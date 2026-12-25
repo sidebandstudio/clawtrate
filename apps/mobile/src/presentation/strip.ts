@@ -17,6 +17,7 @@ import { detailText } from "../../../../packages/ui/src/strip-detail.ts";
 import { SIZE_TOKENS as S } from "../theme/tokens.ts";
 import { CONVERSATION_WORDS } from "./conversation-words.ts";
 import { restartingOn } from "./engine-update.ts";
+import { stripState } from "./gateway-state.ts";
 
 /**
  * Where the shell is after a connection problem: "dropped" from the moment the
@@ -149,8 +150,7 @@ export function stripFor(
       action: null,
       countdown: false,
     };
-  switch (connection.status) {
-    case "reconnecting":
+  switch (stripState(connection)) {
     case "connecting":
       return {
         tone: "warn",
@@ -159,7 +159,7 @@ export function stripFor(
         action: "retry",
         countdown: true,
       };
-    case "error":
+    case "offline":
       return {
         tone: "danger",
         text: `Can't reach ${on ?? gatewayTitle(connection)}`,

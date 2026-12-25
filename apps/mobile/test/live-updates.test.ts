@@ -916,8 +916,12 @@ describe("#652: on iPhone, only the connection says offline", () => {
       "Settings",
       "Connecting to Garden Mac",
     ]);
-    // Waiting for the next try is out of reach, as the connection screen says it.
+    // Waiting for the next try is still trying, as the strip's Reconnecting says (#1435).
     expect(heard(on({ computer: "Garden Mac", status: "reconnecting", retryAt: 1 }))).toEqual([
+      "Settings",
+      "Connecting to Garden Mac",
+    ]);
+    expect(heard(on({ computer: "Garden Mac", status: "error", retryAt: null }))).toEqual([
       "Settings",
       "Can't reach Garden Mac",
     ]);

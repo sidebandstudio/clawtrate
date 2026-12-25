@@ -5,7 +5,7 @@
 import type { Bot, ClawtrateState } from "@clawtrate/core";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { ENGINE_CONNECT_WORDS } from "../presentation/connect-words.ts";
-import { GATEWAY_APPEARANCE, gatewayState } from "../presentation/gateway-state.ts";
+import { GATEWAY_APPEARANCE, stripState } from "../presentation/gateway-state.ts";
 import { useEffect, useRef, type ComponentRef, type ReactNode } from "react";
 import { AccessibilityInfo, Pressable, View, type ViewStyle } from "react-native";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
@@ -68,7 +68,7 @@ export function Top({
 export function settingsButtonLabel(state: ClawtrateState): string {
   // On the engine the button is only "Settings"; its value says how the machine is.
   if (engineMachine(state.connection) !== undefined) return "Settings";
-  const { label } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
+  const { label } = GATEWAY_APPEARANCE[stripState(state.connection)];
   return `Settings. Gateway ${label.toLowerCase()}.`;
 }
 
@@ -79,7 +79,7 @@ export function settingsButtonLabel(state: ClawtrateState): string {
 export function settingsButtonValue(state: ClawtrateState): string | undefined {
   const machine = engineMachine(state.connection);
   if (machine === undefined) return undefined;
-  switch (gatewayState(state.connection)) {
+  switch (stripState(state.connection)) {
     case "connected":
       return `Connected to ${machine}`;
     case "connecting":
@@ -101,7 +101,7 @@ export function SettingsButton({
   showConnection?: boolean;
 }) {
   const { c, scheme } = useTheme();
-  const { dot } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
+  const { dot } = GATEWAY_APPEARANCE[stripState(state.connection)];
   return (
     <View>
       <RoundButton

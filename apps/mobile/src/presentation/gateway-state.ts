@@ -27,8 +27,11 @@ export function settingsGatewayName({ gatewayName, gatewayUrl }: ConnectionState
   }
 }
 
-/** The connection's state as understood by the Gateway pane. */
-export function gatewayState(connection: ConnectionState): keyof typeof GATEWAY_APPEARANCE {
+/**
+ * The connection's state as the status strip and the Settings button's dot show it: connecting
+ * for as long as the app tries again by itself, offline only once it has stopped (#1435).
+ */
+export function stripState(connection: ConnectionState): keyof typeof GATEWAY_APPEARANCE {
   switch (connection.status) {
     case "connected":
       return "connected";
@@ -42,9 +45,15 @@ export function gatewayState(connection: ConnectionState): keyof typeof GATEWAY_
       return "offline";
     case "connecting":
     case "reconnecting":
-      // An attempt under way is connecting; waiting for the next one is offline.
-      return connection.retryAt === null ? "connecting" : "offline";
+      return "connecting";
   }
+}
+
+/** The connection's state as understood by the Gateway pane. */
+export function gatewayState(connection: ConnectionState): keyof typeof GATEWAY_APPEARANCE {
+  const state = stripState(connection);
+  // An attempt under way is connecting; waiting for the next one is offline, with Reconnect.
+  return state === "connecting" && connection.retryAt !== null ? "offline" : state;
 }
 
 /** The pane's error line: pairing rejected or expired, unreachable, protocol incompatible. */

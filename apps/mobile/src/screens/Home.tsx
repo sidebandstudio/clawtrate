@@ -66,7 +66,7 @@ import {
 } from "../components/Top.tsx";
 import { Button, Dot, dotColor, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
-import { GATEWAY_APPEARANCE, gatewayState } from "../presentation/gateway-state.ts";
+import { GATEWAY_APPEARANCE, gatewayState, stripState } from "../presentation/gateway-state.ts";
 import { StateMark } from "../components/StateMark.tsx";
 import { PriorityRow } from "../components/PriorityRow.tsx";
 import { BotTaskHost, HostedList, type TaskActions } from "./ConversationList.tsx";
@@ -1176,6 +1176,8 @@ export function Home({
     </>
   );
   const { dot, label: status } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
+  const shown = GATEWAY_APPEARANCE[stripState(state.connection)].dot;
+  const settingsDot = dotColor(c, shown === "disconnected" ? "off" : shown);
   const heading = machine && (
     <View
       style={{
@@ -1293,9 +1295,7 @@ export function Home({
                       // The system's badge in place of the round button's dot.
                       badge: {
                         value: " ",
-                        style: {
-                          backgroundColor: dotColor(c, dot === "disconnected" ? "off" : dot),
-                        },
+                        style: { backgroundColor: settingsDot },
                       },
                     }),
                   },
