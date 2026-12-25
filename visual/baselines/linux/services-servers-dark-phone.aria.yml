@@ -13,20 +13,20 @@
     - button "About Let Pip use its tools and accounts"
     - text: It asks on your own device before a change, a command, a web address or an email.
     - switch "Let Pip use its tools and accounts"
-    - text: "#rota, linked on Dec 22 at 9:02 AM"
-    - 'link "Open in Discord, #rota, linked on Dec 22 at 9:02 AM"':
+    - text: "#rota in Harbour Press"
+    - 'link "Open in Discord, #rota in Harbour Press"':
       - /url: https://discord.com/channels/880000000000000001/880000000000000002
       - text: Open in Discord
     - text: Goes to Pip.
-    - 'button "Change bot, #rota, linked on Dec 22 at 9:02 AM"': Change bot
-    - 'button "Unlink, #rota, linked on Dec 22 at 9:02 AM"': Unlink
-    - text: "#rota, linked on Dec 22 at 10:10 AM"
-    - 'link "Open in Discord, #rota, linked on Dec 22 at 10:10 AM"':
+    - 'button "Change bot, #rota in Harbour Press"': Change bot
+    - 'button "Unlink, #rota in Harbour Press"': Unlink
+    - text: "#rota in Night crew"
+    - 'link "Open in Discord, #rota in Night crew"':
       - /url: https://discord.com/channels/880000000000000011/880000000000000012
       - text: Open in Discord
     - text: Goes to Otto.
-    - 'button "Change bot, #rota, linked on Dec 22 at 10:10 AM"': Change bot
-    - 'button "Unlink, #rota, linked on Dec 22 at 10:10 AM"': Unlink
+    - 'button "Change bot, #rota in Night crew"': Change bot
+    - 'button "Unlink, #rota in Night crew"': Unlink
   - group "What a linked bot can do":
     - heading "What a linked bot can do" [level=4]
     - text: Answer from its own files Ask my bot On a message in Discord, open its menu, then Apps. You alone see the answer. Send files It reads the pictures and text files you attach yourself. Answer in a channel Use /ask in a channel. You alone see each answer first.

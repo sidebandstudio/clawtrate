@@ -1,4 +1,4 @@
-import type { ChatDelivery, ChatGot } from "@clawtrate/core";
+import type { ChatBegun, ChatDelivery, ChatGot } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EVENTS_A_DAY } from "../../src/installation-room.ts";
 import { HEARD_A_DAY } from "../../src/listener/listener.ts";
@@ -936,21 +936,37 @@ describe("The name of a linked channel's server", () => {
     await answers(engine);
   });
 
-  it("#5485: what is given up while Discord is asked isn't linked after it", async () => {
-    await listens();
-    const { promise, resolve } = Promise.withResolvers<string>();
-    server.gateway.names.set(SERVER, promise);
-    const engine = await server.engine();
-    const given = await server.linking(engine, "channel");
-    const linked = engine.call(given);
-    await soon(() => expect(looked()).toBe(1));
-    expect(await engine.call({ kind: "cancel", request: given.request })).toMatchObject({
-      ok: true,
-    });
-    resolve(NAME);
-    expect(await linked).toMatchObject({ ok: false, why: "expired" });
-    expect(server.world.host.everything()).not.toContain(given.linkId);
-  });
+  it.each(["unlinked", "given up", "begun with a link that went"])(
+    "#5485: what is %s while Discord is asked isn't linked after it",
+    async (how) => {
+      await listens();
+      const { promise, resolve } = Promise.withResolvers<string>();
+      server.gateway.names.set(SERVER, promise);
+      const engine = await server.engine();
+      await server.link(engine, "direct");
+      const given = await server.linking(engine, "channel", "link-2");
+      if (how === "begun with a link that went") {
+        const begun = await engine.call({ kind: "channel", linkId: "link-1" });
+        given.request = (begun as { value: ChatBegun }).value.request;
+        await server.uses(engine);
+      }
+      const linked = engine.call(given);
+      await soon(() => expect(looked()).toBe(1));
+      expect(
+        await engine.call(
+          how === "given up"
+            ? { kind: "cancel", request: given.request }
+            : { kind: "end", linkId: how === "unlinked" ? "link-2" : "link-1" },
+        ),
+      ).toMatchObject({ ok: true });
+      resolve(NAME);
+      expect(await linked).toMatchObject({ ok: false, why: "expired" });
+      expect(server.world.host.everything()).not.toContain("link-2");
+      server.gateway.happen("MESSAGE_CREATE", server.message());
+      await soon(() => expect(server.gateway.texts(CHANNEL)).toHaveLength(1));
+      expect(engine.deliveries).toEqual([]);
+    },
+  );
 });
 
 describe("The role Discord made for the app", () => {

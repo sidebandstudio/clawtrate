@@ -108,13 +108,15 @@ export async function createServer({
       user = BEA,
     ) {
       const request = await server.signIn(engine, user);
-      if (where === "channel") {
-        const data = { type: 1, name: "clawtrate", options: [{ type: 1, name: "link" }] };
-        await world.post(server.interaction({ type: 2, channel_id: CHANNEL, data }, user));
-        await engine.seen("place");
-      }
+      if (where === "channel") await server.uses(engine, user);
       const placeId = where === "channel" ? CHANNEL : user;
-      return { kind: "link", linkId, request, placeId, face: FACE } as const;
+      return { kind: "link", linkId, request, placeId, face: FACE };
+    },
+    /** The person types the link command in the channel. */
+    async uses(engine: StandInEngine, user = BEA) {
+      const data = { type: 1, name: "clawtrate", options: [{ type: 1, name: "link" }] };
+      await world.post(server.interaction({ type: 2, channel_id: CHANNEL, data }, user));
+      await engine.seen("place");
     },
     /** Links the person's direct conversation, or a channel of the server. */
     async link(engine: StandInEngine, where: "direct" | "channel", linkId = "link-1", user = BEA) {
