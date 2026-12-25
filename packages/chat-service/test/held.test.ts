@@ -246,6 +246,33 @@ describe("a question whose computer can't be reached", () => {
     },
   );
 
+  it.each([
+    ["the calls of its day are used up", "spent"],
+    ["too many others are on their way", "full"],
+  ] as const)(
+    "#5721: goes on saying that it waits after one more there can't, as %s",
+    async (_, why) => {
+      const { connects, kept, passes, room, told } = createRoom();
+      await connects(() => null);
+      void room.deliver(question("e1"));
+      await passes(CHAT_GOT_MS + SAY_MS);
+      expect(told).toEqual([["e1", "held"]]);
+      if (why === "spent")
+        kept.set("today", { since: Date.now(), calls: CALLS_A_DAY, starts: 0, idle: 0 });
+      else
+        for (let i = 0; i < MAX_OPEN_DELIVERIES; i += 1)
+          void room.deliver(question(`o${i}`, { senderId: `U${i}`, threadId: `o${i}` }));
+      expect(await room.deliver(question("e2"))).toBe("held");
+      await passes(0);
+      expect(told).toEqual([
+        ["e1", "held"],
+        ["e2", why],
+        ["e1", "held"],
+      ]);
+      expect(kept.get("held")).toMatchObject([{ eventId: "e1" }]);
+    },
+  );
+
   it("#5721: holds up nothing else that is due while a slow answer keeps its line from standing there", async () => {
     const told: string[] = [];
     const { passes, room } = createRoom(undefined, {
@@ -271,7 +298,8 @@ describe("a question whose computer can't be reached", () => {
       },
     });
     const { say } = await connects(() => null);
-    void room.deliver(question("e1"));
+    const reply = { token: "canary-address", until: Date.now() + HOLD_MS };
+    void room.deliver(question("e1", { reply }));
     await passes(CHAT_GOT_MS);
     await say({ t: "call", id: "c1", kind: "end", linkId: "link-1" });
     expect(ends).toEqual([["e1"]]);
