@@ -507,12 +507,10 @@ const keptPlaces = createKept<
 // The transcript and outbox read the same places from this snapshot.
 const keptEndPlaces = createKept<Transcript, EndPlaces>();
 
-/** Where each run ends, with another bot's message treated as the start of a turn on iPhone. */
+/** Where each run ends. */
 export function endPlaces(transcript: Transcript): EndPlaces {
   return keptEndPlaces(transcript, null, [], () => placeRuns(transcript));
 }
-
-const keptTurns = createKept<Transcript["items"], Transcript["items"]>();
 
 function placeRuns(transcript: Transcript): EndPlaces {
   const active = activeRun(transcript);
@@ -524,15 +522,7 @@ function placeRuns(transcript: Transcript): EndPlaces {
     incomplete: new Set(),
     resent: resentCopies(transcript, transcript.sessionKey),
   };
-  // Some gateways keep a message that started a run from another bot as an assistant row.
   const { placement } = runShape(transcript.runs);
-  const turns = keptTurns(transcript.items, null, [placement], () => {
-    const anchors = new Set(transcript.runs.map((run) => run.anchorItemId));
-    return transcript.items.map((item) =>
-      item.role !== "user" && anchors.has(item.id) ? { ...item, role: "user" as const } : item,
-    );
-  });
-  const history = { ...transcript, items: turns };
   for (const run of transcript.runs) {
     if (places.resent.runs.has(run.id)) continue;
     const place = keptPlaces(
@@ -551,7 +541,7 @@ function placeRuns(transcript: Transcript): EndPlaces {
         const atFoot = run === active || heldByEngine(run, transcript) || run.anchorItemId === null;
         if (atFoot && (run.anchorItemId === null || run.state !== "failed"))
           return { foot: true, next: null, cut: null };
-        const ending = historyEnding(run, history);
+        const ending = historyEnding(run, transcript);
         if (atFoot)
           return { foot: true, next: null, cut: ending.cut?.kind === "echo" ? ending.cut : null };
         return { foot: ending.foot.length > 0, next: ending.at, cut: ending.cut };
