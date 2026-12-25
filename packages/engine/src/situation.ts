@@ -499,6 +499,18 @@ export const lateAnswerNote = (askedAt: number, now: number, timeZone: string): 
     NOTE_CLOSE,
   ].join("\n");
 
+/**
+ * What a bot is told once, ahead of its next message, when more was brought over into a task whose
+ * conversation goes on without it. Its own marked note.
+ */
+export const broughtLaterNote = (taskId: string): string =>
+  [
+    NOTE_OPEN,
+    "More of an earlier conversation was brought over into this task from another app: when the " +
+      `person asks about it, read it with ${readTask.name}, task id ${data(taskId)}.`,
+    NOTE_CLOSE,
+  ].join("\n");
+
 /** `zone` when this computer can tell the time in it, otherwise UTC. */
 export function usableTimeZone(zone: string | undefined): string {
   try {

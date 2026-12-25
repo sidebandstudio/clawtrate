@@ -1872,7 +1872,7 @@ export type DeletedBots = { bots: DeletedBot[]; wait?: boolean };
 export type EngineLine =
   /**
    * `fresh-start`: what is above it was brought over from `product`; `at` is when. `goesOn`: the bot
-   * is given the last of it.
+   * is given the last of it; else it can read it.
    */
   | { kind: "fresh-start"; product: ImportProduct; at: number; goesOn?: true }
   | { kind: "skill-left"; reason: "in-the-way" | "place"; name: string | null; path: string }

@@ -561,6 +561,12 @@ const SQL_UNTOLD_UNLINKS = `SELECT messages.id, link.value AS link FROM messages
              AND json_extract(link.value, '$.unlinkedAt') IS NOT NULL
              AND json_extract(link.value, '$.toldAt') IS NULL
            ORDER BY messages.ordinal, link.key`;
+// A turn's note tells of one once, and marks it as given then.
+const SQL_UNTOLD_LINES = `SELECT id FROM messages AS line
+           WHERE task_id = ? AND source LIKE 'import-line:%' AND handed_at IS NULL
+             AND EXISTS (SELECT 1 FROM messages AS here WHERE here.task_id = line.task_id
+               AND here.source IS NULL AND here.role <> 'system' AND here.ordinal < line.ordinal)
+           ORDER BY ordinal`;
 
 /**
  * Reads the state rows; it has no way to write them. `pendingMail`: the live calls waiting on an
@@ -811,6 +817,10 @@ export function stateView(
           return { messageId: String(row.id), taskId: linked, name };
         });
     },
+    untoldLines: (taskId) =>
+      stmt(db, SQL_UNTOLD_LINES)
+        .all(taskId)
+        .map((row) => String(row.id)),
     ...turns,
     waitingMail: (connectionId) =>
       [...pendingMail].flatMap(([id, mail]) => {
