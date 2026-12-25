@@ -1032,8 +1032,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const asks = (bot: WhereItRuns) => (bot.worksOn == null ? here(bot.agent) : asksFirst(bot));
     const cant = (bot: WhereItRuns) => cantChat(bot, asks(bot));
     const sees = seesAccounts(connection);
+    const closed = accountsClosed(connection);
     const google = (bot: ShellBot) =>
-      record.view((state) => shownGoogle(state, { ...bot, worksOn: bot.worksOn ?? null }, sees));
+      record.view((state) =>
+        shownGoogle(state, { ...bot, worksOn: bot.worksOn ?? null }, { accounts: sees, closed }),
+      );
     const joins = devices.joins();
     const links = options.serviceLinks?.shown(fromOf(connection.scopes ?? [], connection.deviceId));
     const member = isMember(connection);

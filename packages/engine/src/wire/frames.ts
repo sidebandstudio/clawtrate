@@ -1782,8 +1782,8 @@ export interface Turn {
    * For `model-refused` or `busy`, the program's own words beside `failureMessage`, which is the line a person
    * reads: one line, a path in them named only as one, cut to `FAILURE_TEXT_MAX_CHARS`. Not there
    * when it gave none. For `other` it is there only when `failureMessage` is such a line, which says
-   * what to do instead of sending the same again: a conversation too long to go on, or rules of the
-   * bot's to change. An app that doesn't read it there shows that line under its Details.
+   * what to do instead of sending the same again: a conversation too long to go on, rules of the
+   * bot's to change, or a model to change (`google`). An app that doesn't read it there shows that line under its Details.
    */
   failureDetail?: string;
   /**
@@ -2803,8 +2803,9 @@ export interface ShellBot {
    * bots, in the engine's words. `choice`: why it can't be given a model or a subscription marked
    * `noGoogle`, which it can't as it has read an account or its access to one is on; `agents`, the
    * same of each agent none of whose models it can have. `access`, for the owner alone: why
-   * its access can't be turned on, on the model it has now. Absent where
-   * neither holds, and from an engine from before the rule, which holds no bot to it.
+   * its access can't be turned on, on the model it has now. With a team, only the person whose
+   * accounts these are is told why; anyone else, that it can't. Absent where neither holds, and
+   * from an older engine.
    */
   google?: { choice?: string; agents?: Partial<Record<BotAgent, string>>; access?: string };
   /** Null is the agent's own default. */

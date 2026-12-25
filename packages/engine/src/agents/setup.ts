@@ -64,10 +64,12 @@ import {
   type SubscriptionSignIn,
 } from "../wire/frames.ts";
 import {
+  lacksPrices,
   seenOf,
   shellModels,
   shownList,
   whyReadModels,
+  withKnownPrices,
   type KeptModel,
   type KeptRead,
   type ReadFacts,
@@ -1113,9 +1115,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const keptRead = (subscription: string): KeptRead | undefined => {
     const state = record.view((view) => view.subscriptionState(subscription));
     if (state === undefined) return undefined;
+    const seen = state.modelsSeen === null ? null : (JSON.parse(state.modelsSeen) as ReadFacts);
+    const models = state.models === null ? null : (JSON.parse(state.models) as KeptModel[]);
     return {
-      listed: state.models !== null,
-      seen: state.modelsSeen === null ? null : (JSON.parse(state.modelsSeen) as ReadFacts),
+      listed: models !== null,
+      unpriced: seen?.unpriced === true || lacksPrices(models),
+      seen,
       readAt: state.modelsAt,
     };
   };
@@ -1289,10 +1294,21 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     chosen: boolean,
   ): void => {
     try {
+      // Prices are read on their own and can be late: those known before stand until they come.
+      const unpriced = lacksPrices(models);
+      const before = unpriced
+        ? record.view((state) => state.subscriptionState(subscriptionId)?.models)
+        : undefined;
+      const known = before == null ? undefined : (JSON.parse(before) as KeptModel[]);
       record.commit({
         id: `${REPORT_ID_PREFIX}models:${subscriptionId}:${randomUUID()}`,
         kind: "subscription.models",
-        payload: { subscriptionId, models, seen: facts, chosen },
+        payload: {
+          subscriptionId,
+          models: models && withKnownPrices(models, known),
+          seen: facts && { ...facts, ...(unpriced && { unpriced }) },
+          chosen,
+        },
         at: clock.now(),
       });
     } catch {

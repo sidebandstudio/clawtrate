@@ -1389,6 +1389,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     status: "finished" | "stopped" | "failed",
     failure?: Failure,
     line?: string,
+    /** `line` says what to do instead of sending the same again (`Turn.failureDetail`). */
+    saysWhatToDo = false,
   ): void => {
     if (turn.ended) return;
     turn.ended = true;
@@ -1409,7 +1411,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? (failureText(failure?.message) ?? line ?? null)
           : isRulesNotHeld(failure)
             ? (line ?? failureText(failure?.message))
-            : null;
+            : saysWhatToDo
+              ? (line ?? null)
+              : null;
     // The model choice an authentication is asked for, or the one refused, one line; for a rule
     // its agent can't be held to, the bot's rules.
     const choice =
@@ -2872,7 +2876,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const notGoogles = record.view((state) =>
       googleRunRefused(state, task.botId, bot.agent, choice.model, models),
     );
-    if (notGoogles !== undefined) return finish(turn, "failed", { kind: "other" }, notGoogles);
+    if (notGoogles !== undefined)
+      return finish(turn, "failed", { kind: "other" }, notGoogles, true);
     // The subscription is kept on the turn as it begins: what it reports, and how it ends, are
     // that subscription's, whatever the bot runs on later. So are its model and folder, which a
     // restart's attempt must still be on: the folder by a digest of its path, as no path goes in

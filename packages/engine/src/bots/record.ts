@@ -1542,7 +1542,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const worksOn =
         command.kind === "bot.relocate" ? (payload.worksOn as string | null) : row.worksOn;
       const on = { agent, subscription: subscription ?? row.subscription, model, worksOn };
-      const held = googleChoiceRefused(state, row, on);
+      const held = googleChoiceRefused(state, command, row, on);
       if (held !== undefined) return { refused: held };
       // Rules and the limit live in the record alone: nothing of the bot's files changes with them.
       if (

@@ -30,7 +30,7 @@ import type {
   ToolServer,
   TurnFile,
 } from "@clawtrate/agents";
-import { shellModels, shownModels, type KeptModel } from "./agents/models.ts";
+import { shellModels, shownModels, withKnownPrices, type KeptModel } from "./agents/models.ts";
 import { FOLLOW_LOOK_MS, LOOK_DEADLINE_MS } from "./agents/setup.ts";
 import {
   type FileToCarry,
@@ -1426,7 +1426,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                 for (const agent of Object.keys(link.agents).filter(isOffered)) {
                   const list = Object.hasOwn(given, agent) ? given[agent] : undefined;
                   const models = shellModels(list as readonly AgentModel[] | undefined);
-                  if (models !== null) lists.set(agent, models);
+                  // Prices that didn't come with it are as they last were, as here.
+                  if (models !== null) lists.set(agent, withKnownPrices(models, lists.get(agent)));
                   // A look that finished without a list clears the last one, as here. The first
                   // word of a link has no sign-ins yet, and clears nothing.
                   else if (Object.hasOwn(looked, agent) && looked[agent] !== "unchecked")

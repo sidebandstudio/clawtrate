@@ -12,8 +12,9 @@ import {
 } from "../agents/models.ts";
 import { AGENTS } from "../bots/bot.ts";
 import type { BotRow } from "../bots/record.ts";
+import { accountsClosedTo } from "../devices/accounts.ts";
 import { readMeta, writeMeta } from "../schema.ts";
-import type { StateView, Turn } from "../types.ts";
+import type { Command, StateView, Turn } from "../types.ts";
 import { AGENT_NAMES, isKnown, type ShellBot } from "../wire/frames.ts";
 
 /** What a bot has read of a Google account, in the order the words name it. */
@@ -93,15 +94,19 @@ const readWords = (read: readonly GoogleRead[]): string => `your ${read.join(" a
 /**
  * Why a model that may not use a Google account can't be chosen for the bot, whichever it is: it has
  * read one, or its access to one is on. Undefined for every other bot, which may choose any. With
- * `agent`, one that is closed as a whole (`closedToGoogle`), why that agent can't.
+ * `agent`, one that is closed as a whole (`closedToGoogle`), why that agent can't. `closed`: for
+ * someone the accounts are closed to, who is told only that it can't, and who can see why.
  */
 export function heldToGoogleModels(
   state: StateView,
   { id, name }: Pick<BotRow, "id" | "name">,
   agent?: string,
+  closed = false,
 ): string | undefined {
   const whole = agent === undefined ? undefined : nameOf(agent);
   const read = state.googleReads(id);
+  if (closed && (read.length > 0 || state.googleAccessOn(id)))
+    return `${name} can't run on ${whole ?? "this model"}. ${state.ownerName() ?? "The owner"} can see why.`;
   if (read.length > 0) {
     const why = `${whole ?? "this model's maker"} may use chats to improve its AI.`;
     const way = whole === undefined ? "Make a new bot for it." : `To use ${whole}, make a new bot.`;
@@ -113,12 +118,13 @@ export function heldToGoogleModels(
 }
 
 /**
- * Why the choice `to` is refused for the bot `row`, which now runs on `was`; undefined when it is
- * taken. One that changes nothing of what it runs on is always taken, and so is what a bot still
- * landing here comes with: its runs are held as they start.
+ * Why the choice `to` is refused for the bot `row`, which now runs on `was`, in words for who sent
+ * it; undefined when it is taken. One that changes nothing of what it runs on is always taken, and
+ * so is what a bot still landing here comes with: its runs are held as they start.
  */
 export function googleChoiceRefused(
   state: StateView,
+  { from }: Pick<Command, "from">,
   row: BotRow,
   to: RunsOn,
   was: RunsOn = row,
@@ -130,20 +136,28 @@ export function googleChoiceRefused(
     to.model === was.model &&
     to.worksOn === was.worksOn;
   if (same || mayUseGoogleOn(state, to)) return undefined;
-  return heldToGoogleModels(state, row, closedToGoogle(to.agent) ? to.agent : undefined);
+  // With a team, what a bot chooses for itself is read by whoever is in its chat.
+  const closed = accountsClosedTo(state, { owner: from?.owner === true });
+  return heldToGoogleModels(state, row, closedToGoogle(to.agent) ? to.agent : undefined, closed);
 }
 
-/** What the shell says of it for a bot, `accounts` for a viewer that sees the accounts (`ShellBot`). */
+/**
+ * What the shell says of it for a bot (`ShellBot`): `accounts` for a viewer that sees the accounts,
+ * `closed` for one they are closed to.
+ */
 export function shownGoogle(
   state: StateView,
   bot: RunsOn & Pick<BotRow, "id" | "name">,
-  accounts: boolean,
+  { accounts, closed }: { accounts: boolean; closed: boolean },
 ): ShellBot["google"] {
-  const choice = heldToGoogleModels(state, bot);
+  const choice = heldToGoogleModels(state, bot, undefined, closed);
   const access = accounts && !mayUseGoogleOn(state, bot) ? cantUseGoogle(bot) : undefined;
   if (choice === undefined && access === undefined) return undefined;
   const agents = Object.fromEntries(
-    AGENTS.filter(closedToGoogle).map((agent) => [agent, heldToGoogleModels(state, bot, agent)!]),
+    AGENTS.filter(closedToGoogle).map((agent) => [
+      agent,
+      heldToGoogleModels(state, bot, agent, closed)!,
+    ]),
   );
   return {
     ...(choice !== undefined && { choice, agents }),
@@ -151,7 +165,10 @@ export function shownGoogle(
   };
 }
 
-/** Why a run of the bot doesn't start on `model`, `models` being the list it runs by. */
+/**
+ * Why a run of the bot doesn't start on `model`, `models` being the list it runs by. Everyone who
+ * can open the chat reads it: with a team it says nothing of an account.
+ */
 export function googleRunRefused(
   state: StateView,
   botId: string,
@@ -166,7 +183,8 @@ export function googleRunRefused(
   const named = agent === "opencode" ? (entryFor(models, model)?.name ?? model) : undefined;
   const change = noModelMayUseGoogle(agent, models) ? "subscription" : "model";
   const bot = state.bot(botId)?.name ?? "This bot";
-  return `${bot} has read ${readWords(read)}, so it can't run on ${named ?? nameOf(agent)}. Choose another ${change}.`;
+  const why = state.team() ? bot : `${bot} has read ${readWords(read)}, so it`;
+  return `${why} can't run on ${named ?? nameOf(agent)}. Choose another ${change}.`;
 }
 
 /** What a turn began on, whatever its bot is set to since; undefined for a subscription now gone. */

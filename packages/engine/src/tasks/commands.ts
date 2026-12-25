@@ -170,7 +170,7 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const bot = "model" in change ? state.bot(task.botId) : undefined;
     if (bot !== undefined) {
       const chosen = { ...bot, model: (change.model as string | null) ?? bot.model };
-      const held = googleChoiceRefused(state, bot, chosen, {
+      const held = googleChoiceRefused(state, command, bot, chosen, {
         ...bot,
         model: task.model ?? bot.model,
       });
