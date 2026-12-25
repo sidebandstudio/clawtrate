@@ -4,7 +4,13 @@ import type { EngineUpdateState } from "@clawtrate/core";
 import { RESTART_WAIT_MS } from "@clawtrate/engine-client";
 import { UPDATE_TIMEOUT_MS } from "@clawtrate/machines";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { updateOverSsh, STAYS_MS, type CommandEnd } from "../../src/host/update-over-ssh.ts";
+import {
+  LOOK_AGAIN_MS,
+  LOOK_LONGEST_MS,
+  STAYS_MS,
+  updateOverSsh,
+  type CommandEnd,
+} from "../../src/host/update-over-ssh.ts";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
@@ -22,6 +28,12 @@ function follow({ looking = false, stopsBots = false, down = false } = {}) {
   const said = Promise.withResolvers<CommandEnd>();
   const engine = { version: down ? null : ("0.2.60" as string | null) };
   const shown: EngineUpdateState[] = [];
+  /**
+   * What each look there finds, in order: whether it says that no engine runs, or that SSH asked for
+   * a sign-in. None says it.
+   */
+  const looks: (boolean | "asks" | Promise<boolean | "asks">)[] = [];
+  const stopped = vi.fn(async () => looks.shift() ?? false);
   let signal!: AbortSignal;
   let begins!: () => void;
   const left = vi.fn();
@@ -29,6 +41,7 @@ function follow({ looking = false, stopsBots = false, down = false } = {}) {
     from: "0.2.60",
     ...{ stopsBots, down },
     running: () => engine.version,
+    stopped,
     command: (given, begin) => {
       signal = given;
       begins = () => begin(UPDATE_TIMEOUT_MS);
@@ -44,6 +57,7 @@ function follow({ looking = false, stopsBots = false, down = false } = {}) {
     begins,
     /** It has nothing more to say. */
     left,
+    ...{ looks, stopped },
     /** Every state shown, in order. */
     shown,
     /** The engine as this app's connection has it now: a version, or away. */
@@ -197,6 +211,159 @@ it("#5412: knows that neither version runs until the engine is seen again, also 
   expect(again.update.down).toBe("0.2.60");
   await again.engine("0.2.60");
   expect(again.update.down).toBeNull();
+});
+
+it("#5484: cut off, and gone past its wait: neither version runs once two looks a minute apart say so", async () => {
+  const f = follow();
+  f.looks.push(true, true);
+  await f.engine(null);
+  await f.answers("cut");
+  await f.pass(RESTART_WAIT_MS - 1);
+  expect(f.stopped).not.toHaveBeenCalled();
+  await f.pass(1);
+  expect(f.stopped).toHaveBeenCalledTimes(1);
+  await f.pass(LOOK_AGAIN_MS - 1);
+  expect(f.update.state).toEqual(NOT_BACK);
+  expect(f.update.down).toBeNull();
+  await f.pass(1);
+  expect(f.update.state).toEqual(DOWN);
+  expect(f.update.down).toBe("0.2.60");
+  await f.pass(LOOK_AGAIN_MS * 5);
+  expect(f.stopped).toHaveBeenCalledTimes(2);
+  // Its update brought the old one back after all.
+  await f.engine("0.2.60");
+  expect(f.update.state).toEqual({ phase: "rolled-back", version: "0.2.60", ssh: "ran" });
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("#5484: a look that can't tell, and one that fails, begin the two again, and claim nothing", async () => {
+  const f = follow();
+  const failed = Promise.reject<boolean>(new Error("No way in."));
+  failed.catch(() => {});
+  f.looks.push(true, false, true, failed, true, true);
+  await f.engine(null);
+  await f.answers("cut");
+  await f.pass(RESTART_WAIT_MS + LOOK_AGAIN_MS * 4);
+  expect(f.stopped).toHaveBeenCalledTimes(5);
+  expect(f.update.state).toEqual(NOT_BACK);
+  await f.pass(LOOK_AGAIN_MS);
+  expect(f.update.state).toEqual(DOWN);
+});
+
+it("#5484: an engine seen between two looks ends them, also one under way, and its next absence waits anew", async () => {
+  const f = follow();
+  const slow = Promise.withResolvers<boolean>();
+  f.looks.push(true, slow.promise, true, true);
+  await f.engine(null);
+  await f.answers("cut");
+  await f.pass(RESTART_WAIT_MS + LOOK_AGAIN_MS);
+  expect(f.stopped).toHaveBeenCalledTimes(2);
+  await f.engine("0.2.60");
+  await f.engine(null);
+  slow.resolve(true);
+  await f.pass(RESTART_WAIT_MS - 1);
+  expect(f.update.state).toEqual({ phase: "restarting" });
+  expect(f.stopped).toHaveBeenCalledTimes(2);
+  await f.pass(1 + LOOK_AGAIN_MS);
+  expect(f.stopped).toHaveBeenCalledTimes(4);
+  expect(f.update.state).toEqual(DOWN);
+});
+
+it("#5484: while looks can't tell, each wait is twice the last, up to 15 minutes, and a minute again after one that says none runs", async () => {
+  const f = follow();
+  await f.engine(null);
+  await f.answers("cut");
+  await f.pass(RESTART_WAIT_MS);
+  let looked = 1;
+  /** The next look goes after exactly this many minutes. */
+  const nextAfter = async (minutes: number) => {
+    await f.pass(minutes * 60_000 - 1);
+    expect(f.stopped).toHaveBeenCalledTimes(looked);
+    await f.pass(1);
+    expect(f.stopped).toHaveBeenCalledTimes(++looked);
+  };
+  for (const minutes of [1, 2, 4, 8, 15]) await nextAfter(minutes);
+  f.looks.push(true, false, false);
+  await nextAfter(15);
+  for (const minutes of [1, 1, 2]) await nextAfter(minutes);
+  expect(f.update.state).toEqual(NOT_BACK);
+});
+
+it("#5484: once a look was asked for a sign-in none goes, until the engine is back and gone again, or someone presses", async () => {
+  const f = follow();
+  f.looks.push("asks", "asks", true, true);
+  await f.engine(null);
+  await f.answers("cut");
+  await f.pass(RESTART_WAIT_MS + LOOK_AGAIN_MS * 5);
+  expect(f.stopped).toHaveBeenCalledTimes(1);
+  expect(f.update.state).toEqual(NOT_BACK);
+  await f.engine("0.2.60");
+  await f.engine(null);
+  const night = LOOK_LONGEST_MS * 40;
+  await f.pass(RESTART_WAIT_MS + night);
+  expect(f.stopped).toHaveBeenCalledTimes(2);
+  f.update.pressed();
+  await f.pass(LOOK_AGAIN_MS);
+  expect(f.stopped).toHaveBeenCalledTimes(3);
+  await f.pass(LOOK_AGAIN_MS);
+  expect(f.update.state).toEqual(DOWN);
+  // Nothing is left to look for.
+  f.update.pressed();
+  await f.pass(night);
+  expect(f.stopped).toHaveBeenCalledTimes(4);
+});
+
+it("#5484: a press brings a look that is far off within a minute, and never puts off one that is near", async () => {
+  const f = follow();
+  await f.engine(null);
+  await f.answers("cut");
+  f.update.pressed();
+  await f.pass(RESTART_WAIT_MS + 7 * LOOK_AGAIN_MS);
+  expect(f.stopped).toHaveBeenCalledTimes(4);
+  // Eight minutes to the next.
+  f.looks.push(true, true);
+  f.update.pressed();
+  await f.pass(LOOK_AGAIN_MS / 2);
+  f.update.pressed();
+  await f.pass(LOOK_AGAIN_MS / 2);
+  expect(f.stopped).toHaveBeenCalledTimes(5);
+  await f.pass(LOOK_AGAIN_MS / 2);
+  f.update.pressed();
+  await f.pass(LOOK_AGAIN_MS / 2);
+  expect(f.update.state).toEqual(DOWN);
+});
+
+it("#5484: a press while a look is under way counts, whatever that look says", async () => {
+  const f = follow();
+  const slow = Promise.withResolvers<"asks">();
+  f.looks.push(slow.promise, true, true);
+  await f.engine(null);
+  await f.answers("cut");
+  await f.pass(RESTART_WAIT_MS);
+  f.update.pressed();
+  slow.resolve("asks");
+  await f.pass(LOOK_AGAIN_MS * 2);
+  expect(f.stopped).toHaveBeenCalledTimes(3);
+  expect(f.update.state).toEqual(DOWN);
+});
+
+it("#5484: never looks while its command may still answer, on another try, or once it is stopped", async () => {
+  const answering = follow();
+  await answering.engine(null);
+  await answering.pass(RESTART_WAIT_MS * 2);
+  expect(answering.update.state).toEqual(NOT_BACK);
+  const again = follow({ down: true });
+  await again.answers("cut");
+  await again.pass(UPDATE_TIMEOUT_MS - 1);
+  expect(again.update.state).toEqual({ phase: "updating" });
+  const put = follow();
+  await put.engine(null);
+  await put.answers("cut");
+  await put.pass(RESTART_WAIT_MS);
+  put.update.stop();
+  await put.pass(LOOK_AGAIN_MS * 3);
+  expect(vi.getTimerCount()).toBe(0);
+  expect([answering, again, put].map((each) => each.stopped.mock.calls.length)).toEqual([0, 0, 1]);
 });
 
 it("#5412: says that its restart stops bots for as long as it updates", async () => {

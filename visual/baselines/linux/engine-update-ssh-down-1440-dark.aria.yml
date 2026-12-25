@@ -1,5 +1,5 @@
 - dialog "Engine update":
   - group "Engine update":
-    - status: Clawtrate on Devbox didn't start again after the update. Its bots and chats are still there. Clawtrate keeps looking for it.
+    - status: Clawtrate on Devbox didn't start again after the update. Its bots and chats are still there. Clawtrate keeps looking for it. If its disk is full, make some room first.
     - button "Try again"
     - group: Other ways
