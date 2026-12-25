@@ -60,6 +60,7 @@ import {
   againOf,
   type Again,
   EndedCard,
+  OtherWays,
   endedLineOf,
   OtherPhone,
   otherState,
@@ -557,6 +558,7 @@ function AwayCard({
           <CommandLine command={command} label="Copy command" />
         </div>
       )}
+      {failed?.others && <OtherWays others={failed.others} />}
       {again.join && <JoinWaiting join={again.join} computer={homeInside(machine)} />}
       {under && (
         <div className="settings-card-row other-actions">
@@ -983,7 +985,7 @@ export function MachinePage({
     announce,
     onGone,
   });
-  const unreached = machine.keyFound ? unreachedWords(connection) : null;
+  const unreached = machine.keyFound || machine.current ? unreachedWords(connection) : null;
   const keyed = unreached?.key ? unreached : null;
   const state = !machine.current ? (
     <AwayCard

@@ -50,6 +50,7 @@ import { JoinQuestionProvider } from "./joining/JoinQuestion.tsx";
 import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton, type WindowMenu } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
+import { TrustComputer } from "./TrustComputer.tsx";
 import { UnclaimedCover, useMarkCode, useUnclaimed } from "./setup/Unclaimed.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
 import { watchTypedWords } from "./typed-words.ts";
@@ -409,6 +410,7 @@ export function App({
       here={state.connection.otherComputer?.here ?? state.connection.computer ?? "this computer"}
     >
       <WaitPressProvider>
+        <TrustComputer connection={state.connection} />
         <TailscaleCheckProvider connection={state.connection}>
           <HelpProvider open={openHelp}>
             <JoinQuestionProvider fallbackFocus={firstControl}>

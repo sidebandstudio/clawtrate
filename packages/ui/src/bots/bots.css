@@ -2143,6 +2143,24 @@ button.b-open > .icon {
   color: var(--text-muted);
 }
 
+/* A name as `ssh` knows it can be one long word, and a key always is. */
+#trust-computer-title,
+.trust-key p {
+  overflow-wrap: anywhere;
+}
+
+/* Quiet, under the line it belongs to: hardly anyone needs it. */
+.trust-key {
+  margin: calc(-1 * var(--space-2)) 0 var(--space-5) -6px;
+}
+
+.b-confirm .trust-key p {
+  margin: 0;
+  padding-left: 25px;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
 /* The name a device gives itself stands apart from the question's own words, whatever it says. */
 .join-question bdi {
   font-weight: var(--weight-medium);

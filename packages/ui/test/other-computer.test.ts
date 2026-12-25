@@ -617,7 +617,7 @@ describe("Settings › Machines", () => {
     it("is unreached once the host gave up, by why, and at once; Try now's new wait opens again", () => {
       for (const gaveUp of [
         { why: "unreachable" },
-        { why: "host-unknown", runOnce: "ssh studio" },
+        { why: "host-unknown" },
         { why: "key-not-kept" },
         { why: "sign-in-failed" },
         { why: "key", found: "other" },
@@ -655,10 +655,12 @@ describe("Settings › Machines", () => {
         title: "Can't reach studio.",
         line: ["Check that the computer is online."],
       });
-      expect(words({ why: "host-unknown", runOnce: "ssh studio" })).toEqual({
-        title: "studio isn't one of your known SSH hosts yet.",
-        line: ["Run this once in Terminal and accept it, then press Try again."],
-        code: "ssh studio",
+      // Connect again asks about its key.
+      expect(words({ why: "host-unknown" })).toEqual({
+        title: "studio is waiting for your OK.",
+        line: ["Press Connect to check that it's still the same computer."],
+        key: true,
+        button: "Connect",
       });
       expect(words({ why: "key-not-kept" })?.title).toBe("Can't check studio's key");
       expect(lineText(words({ why: "sign-in-failed" })!.line)).toBe(
@@ -737,9 +739,7 @@ describe("Settings › Machines", () => {
       expect(lineText(words({ why: "sign-in-failed" }).line)).toBe(
         "Check that ssh homelab works in Terminal, then press Try again.",
       );
-      expect(words({ why: "host-unknown", runOnce: "ssh homelab" }).title).toBe(
-        "homelab isn't one of your known SSH hosts yet.",
-      );
+      expect(words({ why: "host-unknown" }).title).toBe("Den is waiting for your OK.");
       const kept = words({ why: "key-not-kept" });
       expect(kept.title).toBe("Can't check Den's key");
       expect(lineText(kept.line)).toContain("homelab");
