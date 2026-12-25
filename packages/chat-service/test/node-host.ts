@@ -8,6 +8,7 @@ import { pipeline } from "node:stream/promises";
 import { WebSocketServer, type WebSocket } from "ws";
 import { createSeal } from "../src/crypto.ts";
 import {
+  Awake,
   createHandler,
   createInstallationRoom,
   DAY_REQUESTS,
@@ -144,10 +145,19 @@ export async function startNodeHost(options: {
     const told = report.finally(() => working.delete(told));
     working.add(told);
   };
+  /** Each room's own, by its name. */
+  const awakes = new Map<string, Awake>();
+  const awake = (room: string): Awake => {
+    const found = awakes.get(room) ?? new Awake(now, (seconds) => meter.count("awake", seconds));
+    awakes.set(room, found);
+    return found;
+  };
   const host = (room: string): RoomHost => ({
     kept: meter.counted(kept(room)),
+    after: (ms, then) => awake(room).after(ms, then),
     background(work) {
-      const done = work
+      const done = awake(room)
+        .during(() => work)
         .catch(() => closed || log("Work failed."))
         .finally(() => {
           tell();
