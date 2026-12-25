@@ -382,6 +382,8 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/google.ts:OUTCOMES.forget": "static, the two outcomes of a forget",
   "apps/desktop/src/host/machines.ts:STARTS_NEXT":
     "static, the four failures Connect again answers by starting Clawtrate there first",
+  "apps/desktop/src/host/machines.ts:withMachines>dials":
+    "weak, one way in per client, gone with that client",
   "apps/desktop/src/host/machines.ts:withMachines>machines":
     "one per machine the person added and kept; a removal or Forget takes its entry out",
   "apps/desktop/src/host/machines.ts:withMachines>places":

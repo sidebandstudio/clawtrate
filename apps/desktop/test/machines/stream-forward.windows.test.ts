@@ -99,8 +99,9 @@ it("#2195: a program that ended cleanly ends its connection though one it starte
       `const { readFileSync, writeFileSync } = require("node:fs");
        const [whole, pid] = process.argv.slice(1);
        const holds = ["-e", "setInterval(() => {}, 1000)"];
+       // Windows ends any other child of Node's together with it.
        const holder = require("node:child_process").spawn(process.execPath, holds,
-         { stdio: ["ignore", "inherit", "ignore"], windowsHide: true });
+         { detached: true, stdio: ["ignore", "inherit", "ignore"], windowsHide: true });
        holder.once("spawn", () => {
          writeFileSync(pid, String(holder.pid));
          process.stdout.write(readFileSync(whole), () => process.exit(0));
