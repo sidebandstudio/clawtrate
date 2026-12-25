@@ -332,7 +332,7 @@ describe("the Windows home check", () => {
       [{ [home]: "error" }, `could not check who can open ${HOME}. ${fresh}`],
       [
         { [at("bots")]: "error" },
-        "Try again in a moment. If this stays, move it out of the engine's home.",
+        "Try again in a moment. If this stays, give yourself full control of it in its advanced security settings, and leave it where it is.",
       ],
       [{ [users]: "1040" }, "reads nothing through one. Give --home the full path it leads to."],
       [{ [at("bots")]: "1040" }, "Put what it leads to in its place, then try again."],

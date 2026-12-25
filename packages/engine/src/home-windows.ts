@@ -160,7 +160,7 @@ export function judgeWindowsHome(
     }
     if (item === undefined || item === "error" || item === "unread") {
       return refused(
-        `The engine could not check who can open ${path}. ${inHome ? "Try again in a moment. If this stays, move it out of the engine's home." : place === "home" ? ANOTHER : outside(path)}`,
+        `The engine could not check who can open ${path}. ${inHome ? "Try again in a moment. If this stays, give yourself full control of it in its advanced security settings, and leave it where it is." : place === "home" ? ANOTHER : outside(path)}`,
       );
     }
     if ((item.attributes & REPARSE_POINT) !== 0) {
