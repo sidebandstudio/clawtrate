@@ -2170,7 +2170,7 @@ describe("the iOS app", () => {
         { status: "skipped-busy", taskId: null },
         { status: "sent", turn: { state: "running" } },
       ]);
-      // The same at the largest text size, where the button and the skipped run's reason wrap.
+      // The same at the largest text size, where the skipped run's reason wraps.
       textSize("accessibility-extra-extra-extra-large");
       try {
         await picturedSteps("engine-routine-largest", [
