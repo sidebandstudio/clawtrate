@@ -191,13 +191,101 @@ export function handedOver(ended: Ended | null, mains: readonly Main[], first: M
 }
 
 /**
- * The PowerShell that stops `main`, a process of `exe`, with every process under it, only while it
- * is still that process. It opens the process first, which keeps its ID from naming another, then
- * checks its start time and executable through that handle. It prints `stopped`, `gone`, `other`
- * or `failed`. With `ask`, it asks the process's windows to close as a person closes them, and
- * prints `asked` instead of `stopped`.
+ * What the trial asks of a process's windows, in C# 5 for Windows PowerShell's Add-Type: a
+ * person's close, WM_CLOSE to its main windows alone, as its caption's close and Alt+F4 send it;
+ * Windows' question at sign-out to every top-level window, at which Clawtrate begins its quit; and
+ * whether Electron's host window of an icon in the notification area is there, which a build that
+ * puts its window away on a close keeps while it runs (#5498).
  */
-export function stopScript(main: Main, exe: string, ask = false): string {
+const TRIAL_DESK = `
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+namespace ClawtrateTrial {
+public static class Desk {
+  delegate bool EnumProc(IntPtr hwnd, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr data);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint command);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int size);
+  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
+  static List<IntPtr> TopLevel(int pid) {
+    List<IntPtr> found = new List<IntPtr>();
+    EnumWindows(delegate (IntPtr hwnd, IntPtr data) {
+      uint owner;
+      GetWindowThreadProcessId(hwnd, out owner);
+      if (owner == (uint)pid) found.Add(hwnd);
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+  static string ClassOf(IntPtr hwnd) {
+    StringBuilder name = new StringBuilder(256);
+    GetClassName(hwnd, name, name.Capacity);
+    return name.ToString();
+  }
+  public static int Close(int pid) {
+    int closed = 0;
+    foreach (IntPtr hwnd in TopLevel(pid))
+      if (IsWindowVisible(hwnd) && GetWindow(hwnd, 4) == IntPtr.Zero && PostMessage(hwnd, 0x10, IntPtr.Zero, IntPtr.Zero)) closed++;
+    return closed;
+  }
+  public static int AskEndSession(int pid) {
+    int asked = 0;
+    foreach (IntPtr hwnd in TopLevel(pid)) {
+      IntPtr answer;
+      if (SendMessageTimeout(hwnd, 0x11, IntPtr.Zero, new IntPtr(0x80000000L), 0x2, 5000, out answer) != IntPtr.Zero && ClassOf(hwnd) == "Chrome_WidgetWin_1") asked++;
+    }
+    return asked;
+  }
+  public static bool IconHost(int pid) {
+    foreach (IntPtr hwnd in TopLevel(pid))
+      if (ClassOf(hwnd) == "Electron_NotifyIconHostWindow") return true;
+    return false;
+  }
+}
+}
+`;
+
+/** How `stopScript` ends a process: by force with its tree, or by a person's close, or as at sign-out. */
+export type StopBy = "force" | "close" | "sign-out";
+
+/**
+ * The PowerShell that ends `main`, a process of `exe`, only while it is still that process. It
+ * opens the process first, which keeps its ID from naming another, then checks its start time and
+ * executable through that handle. It prints `gone`, `other` or `failed`, or else `stopped` for a
+ * stop by force with every process under it, or `asked` once a person's close reached a window
+ * (`close`) or Windows' question at sign-out reached one of the app's own (`sign-out`).
+ */
+export function stopScript(main: Main, exe: string, by: StopBy = "force"): string {
+  const id = Number(main.pid);
+  const started = /^\d+$/.test(main.started) ? main.started : "-1";
+  const end =
+    by === "force"
+      ? `& taskkill.exe /PID ${id} /T /F | Out-Null
+if ($LASTEXITCODE -eq 0) { 'stopped' } else { 'failed' }`
+      : `Add-Type -TypeDefinition @'
+${TRIAL_DESK}
+'@
+if ([ClawtrateTrial.Desk]::${by === "close" ? "Close" : "AskEndSession"}(${id}) -gt 0) { 'asked' } else { 'failed' }`;
+  return `
+$ErrorActionPreference = 'Stop'
+$p = Get-Process -Id ${id} -ErrorAction SilentlyContinue
+if ($null -eq $p) { 'gone'; exit 0 }
+try { $null = $p.Handle } catch { 'other'; exit 0 }
+if ($p.HasExited) { 'gone'; exit 0 }
+if ($p.StartTime.ToUniversalTime().Ticks -ne ${started} -or $p.Path -ne ${quoted(exe)}) { 'other'; exit 0 }
+${end}`;
+}
+
+/**
+ * The PowerShell that says whether `main`, while it is still that process of `exe`, has Electron's
+ * host window of an icon in the notification area: `host` or `none`, else `gone` or `other`.
+ */
+export function iconHostScript(main: Main, exe: string): string {
   const id = Number(main.pid);
   const started = /^\d+$/.test(main.started) ? main.started : "-1";
   return `
@@ -207,8 +295,10 @@ if ($null -eq $p) { 'gone'; exit 0 }
 try { $null = $p.Handle } catch { 'other'; exit 0 }
 if ($p.HasExited) { 'gone'; exit 0 }
 if ($p.StartTime.ToUniversalTime().Ticks -ne ${started} -or $p.Path -ne ${quoted(exe)}) { 'other'; exit 0 }
-& taskkill.exe /PID ${id}${ask ? "" : " /T /F"} | Out-Null
-if ($LASTEXITCODE -eq 0) { '${ask ? "asked" : "stopped"}' } else { 'failed' }`;
+Add-Type -TypeDefinition @'
+${TRIAL_DESK}
+'@
+if ([ClawtrateTrial.Desk]::IconHost(${id})) { 'host' } else { 'none' }`;
 }
 
 /**

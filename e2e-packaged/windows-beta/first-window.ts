@@ -10,6 +10,7 @@
 import { win32 } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { PRODUCT_NAME } from "../../apps/desktop/src/main/identity.ts";
+import { isNewer, parseVersion } from "../../apps/desktop/src/main/update/version.ts";
 import { SANDBOX_MARKERS, SANDBOX_SWITCHES } from "../../apps/desktop/src/setup/world.ts";
 
 /** The account's ordinary data folder, which a person's own start of the installed app keeps. */
@@ -323,23 +324,49 @@ export function windowFault(look: Look): string | null {
 }
 
 /**
- * How long the app must run on, answering, with no window of its own showing, before a close counts
- * as putting the window away (#5498) rather than a quit still under way.
+ * The first Windows Beta that puts its window away on a close (#5498), or null until it is tagged.
+ * Set it in the change that tags that Beta (docs/development/releases.md). From it on, the trial
+ * requires a close to put the window away: a build older than it quits.
  */
-export const AWAY_MS = 15_000;
+export const STAYS_OPEN_SINCE: string | null = null;
 
 /**
- * Follows one close, look by look: `quit` once the process has gone, `away` once it has run on
- * for `AWAY_MS`, answering, with no window of its own showing, and null while neither is sure. A
- * look that failed, any window that shows and a process that doesn't answer start the wait again. A build
- * from before #5498 quits; a later one puts its window away and keeps running.
+ * Whether a build at `version` must put its window away on a close: it is `STAYS_OPEN_SINCE` or
+ * later. A build before it may still do so when it has an icon in the notification area, which no
+ * build before #5498 has (`closeWatch`).
+ */
+export function putsWindowAway(version: string, since: string | null = STAYS_OPEN_SINCE): boolean {
+  const first = parseVersion(since);
+  const build = parseVersion(version);
+  if (first === null || build === null) return false;
+  return !isNewer(first, build);
+}
+
+/**
+ * How long the app must run on, answering, with no window of its own showing and its icon in the
+ * notification area, before a close counts as putting the window away (#5498).
+ */
+export const AWAY_MS = 3_000;
+
+/**
+ * Follows one close, look by look: `quit` once the process has gone, and `away` once it has run on
+ * for `AWAY_MS`, answering, with no window of its own showing and Electron's host window of its
+ * icon in the notification area there (`host`). Null while neither is sure: a look that failed,
+ * any window that shows, a process that doesn't answer and no icon host start the wait again. A
+ * build from before #5498 has no icon and quits; a later one puts its window away and keeps
+ * running, with the icon.
  */
 export function closeWatch(now: () => number = Date.now) {
   let since: number | null = null;
-  return (running: boolean, look: Look | Failed | null): "quit" | "away" | null => {
+  return (
+    running: boolean,
+    look: Look | Failed | null,
+    host: boolean | null,
+  ): "quit" | "away" | null => {
     if (!running) return "quit";
-    const showing = look === null || "error" in look || !look.responding || look.windows.length > 0;
-    if (showing) {
+    const away =
+      look !== null && !("error" in look) && look.responding && look.windows.length === 0;
+    if (!away || host !== true) {
       since = null;
       return null;
     }

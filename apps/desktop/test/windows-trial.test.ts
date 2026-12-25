@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   ending,
   handedOver,
+  iconHostScript,
   identified,
   leftovers,
   parseMains,
@@ -28,11 +29,13 @@ import {
 import {
   AWAY_MS,
   closeWatch,
+  STAYS_OPEN_SINCE,
   installerStart,
   lookScript,
   lookUntil,
   ordinaryProfile,
   parseLook,
+  putsWindowAway,
   restartEndings,
   restartStates,
   row,
@@ -1125,7 +1128,7 @@ describe("the first window after the installer reopens the app", () => {
     expect(trial).not.toMatch(/stopPid|taskkill[^\n]*each\.pid/);
   });
 
-  it("#5498: a close counts as a quit once the process has gone, and as put away once it ran on unseen for 15 seconds", () => {
+  it("#5498: a close counts as a quit once the process has gone, and as put away once it ran on unseen with its icon for 3 seconds", () => {
     const away = (over: Partial<Look> = {}): Look => ({
       windows: [],
       names: [],
@@ -1136,52 +1139,97 @@ describe("the first window after the installer reopens the app", () => {
     });
     let clock = 0;
     const watch = closeWatch(() => clock);
-    expect(AWAY_MS).toBe(15_000);
-    expect(watch(true, away())).toBeNull();
+    expect(AWAY_MS).toBe(3_000);
+    expect(watch(true, away(), true)).toBeNull();
     clock = AWAY_MS - 1;
-    expect(watch(true, away())).toBeNull();
+    expect(watch(true, away(), true)).toBeNull();
     clock = AWAY_MS;
-    expect(watch(true, away())).toBe("away");
+    expect(watch(true, away(), true)).toBe("away");
     // A quit still under way reads as nothing yet, and then as a quit.
-    expect(closeWatch(() => 0)(false, null)).toBe("quit");
-    // Any window showing, a look that failed and a process that doesn't answer start it again.
-    for (const showing of [
-      away({ windows: [{ className: "Chrome_WidgetWin_1", name: "Clawtrate" }] }),
-      away({ windows: [{ className: "#32770", name: "Clawtrate" }] }),
-      away({ responding: false }),
-      { error: "the look failed" },
-      null,
-    ]) {
+    expect(closeWatch(() => 0)(false, null, null)).toBe("quit");
+    // A build with no icon that has hidden its window and runs on is a quit still under way, however long.
+    clock = 0;
+    const noIcon = closeWatch(() => clock);
+    for (const at of [0, AWAY_MS, 100 * AWAY_MS]) {
+      clock = at;
+      expect(noIcon(true, away(), false)).toBeNull();
+      expect(noIcon(true, away(), null)).toBeNull();
+    }
+    // Any window showing, a look that failed, a process that doesn't answer and the icon gone or
+    // unread start it again.
+    for (const [showing, icon] of [
+      [away({ windows: [{ className: "Chrome_WidgetWin_1", name: "Clawtrate" }] }), true],
+      [away({ windows: [{ className: "#32770", name: "Clawtrate" }] }), true],
+      [away({ responding: false }), true],
+      [{ error: "the look failed" }, true],
+      [null, true],
+      [away(), false],
+      [away(), null],
+    ] as const) {
       clock = 0;
       const again = closeWatch(() => clock);
-      expect(again(true, away())).toBeNull();
+      expect(again(true, away(), true)).toBeNull();
       clock = AWAY_MS - 1;
-      expect(again(true, showing)).toBeNull();
+      expect(again(true, showing, icon)).toBeNull();
       clock = AWAY_MS;
-      expect(again(true, away())).toBeNull();
+      expect(again(true, away(), true)).toBeNull();
       clock = 2 * AWAY_MS;
-      expect(again(true, away())).toBe("away");
+      expect(again(true, away(), true)).toBe("away");
     }
   });
 
-  it("#5498: the upgrade cases take a close that quits or one that puts the window away, and then bring it back with a later open", () => {
+  it("#5498: a build at or past the first Beta that keeps running must put its window away, and an older one may quit", () => {
+    // Not tagged yet: no build is required to by its version alone.
+    expect(STAYS_OPEN_SINCE).toBeNull();
+    expect(putsWindowAway("0.2.0-beta.20270105.1")).toBe(false);
+    const since = "0.2.0-beta.20270105.2";
+    expect(putsWindowAway("0.2.0-beta.20270105.2", since)).toBe(true);
+    expect(putsWindowAway("0.2.0-beta.20270105.3", since)).toBe(true);
+    expect(putsWindowAway("0.2.0-beta.20270201.1", since)).toBe(true);
+    expect(putsWindowAway("0.2.0", since)).toBe(true);
+    expect(putsWindowAway("0.3.0-beta.20270101.1", since)).toBe(true);
+    expect(putsWindowAway("0.2.0-beta.20270105.1", since)).toBe(false);
+    expect(putsWindowAway("0.2.0-beta.20261231.9", since)).toBe(false);
+    expect(putsWindowAway("0.1.9", since)).toBe(false);
+    expect(putsWindowAway("not a version", since)).toBe(false);
+    expect(putsWindowAway("0.2.0", "not a version")).toBe(false);
+  });
+
+  it("#5498: the upgrade cases take a close that quits or one that puts the window away, bring it back, quit it as at sign-out, and then open it later", () => {
     const trial = readFileSync(
       new URL("../../../e2e-packaged/windows-beta/trial.ts", import.meta.url),
       "utf8",
     );
     const between = (from: string, to: string) =>
       trial.slice(trial.indexOf(from), trial.indexOf(to));
-    const close = between("async function closeWindow(", "async function afterReopen(");
+    const close = between("async function closeWindow(", "async function signOut(");
     expect(close).toContain("const watch = closeWatch();");
+    expect(close).toContain('stopOwned(location, main, "close") === "asked"');
+    expect(close).toContain("watch(true, look, await iconHost(location, main))");
     expect(close).toContain(
       "quits, or is put away with Clawtrate still running, when it is closed",
     );
-    const read = between("async function afterReopen(", "async function broughtBack(");
-    expect(read).toContain('if (closed === "away") return await broughtBack(location, reopened);');
-    // A quit is followed by a new start, as before.
-    expect(read.indexOf("const later = startAsPerson(location);")).toBeGreaterThan(
-      read.indexOf('if (closed === "away")'),
+    // Required away from that Beta on, or once the build shows the icon before the close.
+    expect(close).toContain("putsWindowAway(builds.candidate) || icon === true");
+    expect(close.indexOf("const icon = await iconHost(location, main);")).toBeLessThan(
+      close.indexOf('stopOwned(location, main, "close")'),
     );
+    const signOut = between("async function signOut(", "async function afterReopen(");
+    expect(signOut).toContain('stopOwned(location, main, "sign-out") === "asked"');
+    expect(signOut).toContain("quits when Windows asks as at sign-out");
+    const read = between("async function afterReopen(", "async function broughtBack(");
+    const away = read.indexOf('if (closed === "away") {');
+    expect(away).toBeGreaterThan(0);
+    expect(read.indexOf("await broughtBack(location, reopened)")).toBeGreaterThan(away);
+    expect(
+      read.indexOf('await signOut("the window put away", location, reopened)'),
+    ).toBeGreaterThan(read.indexOf("await broughtBack(location, reopened)"));
+    // The later open follows either way, as before, and its close must do what the first did.
+    expect(read.indexOf("const later = startAsPerson(location);")).toBeGreaterThan(
+      read.indexOf('await signOut("the window put away"'),
+    );
+    expect(read).toContain("laterClosed === closed");
+    expect(read).toContain('await signOut("the window of a later open", location, laterMain)');
     const back = between("async function broughtBack(", "async function upgrade(");
     expect(back).toContain("handedOver(ended, mains, reopened)");
     expect(back).toContain("look.names.includes(HELLO)");
@@ -1295,14 +1343,28 @@ describe("the first window after the installer reopens the app", () => {
     expect(script).not.toMatch(/-Name|\/IM/);
     // An unknown start time matches no process.
     expect(stopScript({ ...main, started: "" }, exe)).toContain("Ticks -ne -1");
-    // Asking it to close as a person does: the same checks first, then no force and no tree.
-    const ask = stopScript(main, exe, true);
-    expect(ask.slice(0, ask.indexOf("& taskkill"))).toBe(
-      script.slice(0, script.indexOf("& taskkill")),
+    // Closing as a person does, or asking as Windows does at sign-out (#5498): the same checks
+    // first, then no force and no tree: WM_CLOSE to its main window alone, or the sign-out
+    // question to its windows.
+    const checks = script.slice(0, script.indexOf("& taskkill"));
+    for (const [by, call] of [
+      ["close", "[ClawtrateTrial.Desk]::Close(4242)"],
+      ["sign-out", "[ClawtrateTrial.Desk]::AskEndSession(4242)"],
+    ] as const) {
+      const ask = stopScript(main, exe, by);
+      expect(ask.slice(0, ask.indexOf("Add-Type"))).toBe(checks);
+      expect(ask).toContain(`if (${call} -gt 0) { 'asked' } else { 'failed' }`);
+      expect(ask).not.toMatch(/taskkill|'stopped'/);
+    }
+    expect(stopScript(main, exe, "close")).toContain(
+      "GetWindow(hwnd, 4) == IntPtr.Zero && PostMessage(hwnd, 0x10,",
     );
-    expect(ask).toContain("& taskkill.exe /PID 4242 | Out-Null");
-    expect(ask).toContain("{ 'asked' } else { 'failed' }");
-    expect(ask).not.toMatch(/\/F|\/T|'stopped'/);
+    expect(stopScript(main, exe, "sign-out")).toContain("new IntPtr(0x80000000L)");
+    // The icon's host window, read only while it is still that process.
+    const icon = iconHostScript(main, exe);
+    expect(icon.slice(0, icon.indexOf("Add-Type"))).toBe(checks);
+    expect(icon).toContain('ClassOf(hwnd) == "Electron_NotifyIconHostWindow"');
+    expect(icon).toContain("if ([ClawtrateTrial.Desk]::IconHost(4242)) { 'host' } else { 'none' }");
   });
 
   it("#4005: stops a start of its own by its ID only until it has seen that start end", async () => {
@@ -1333,7 +1395,7 @@ describe("the first window after the installer reopens the app", () => {
       expect(before[0]!.trimEnd()).toMatch(/if \(stoppable\([\w.]+\)\)$/);
     }
     expect(trial).not.toMatch(/askToClose|\.\.\/windows\.ts/);
-    expect(trial).toContain('const asked = stopOwned(location, main, true) === "asked";');
+    expect(trial).toContain('const asked = stopOwned(location, main, "close") === "asked";');
   });
 
   it("#4005: runs only on a GitHub-hosted Windows runner, in folders inside its temporary folder", () => {
@@ -1419,10 +1481,9 @@ describe("the first window after the installer reopens the app", () => {
     expect(trial).toContain("[Environment]::GetEnvironmentVariable('TEMP', 'User')");
     expect(trial).toContain("[Environment]::GetEnvironmentVariable('TMP', 'User')");
     expect(trial).toContain("...list(account.temps).filter(");
-    // Once before anything changes, after the first window, and after the later open, or after
-    // the window put away came back (#5498).
+    // Once before anything changes, after the first window, and after the later open.
     expect(trial.split("privateFolders(temps)")).toHaveLength(3);
-    expect(trial.split("= privateFoldersNow();")).toHaveLength(4);
+    expect(trial.split("= privateFoldersNow();")).toHaveLength(3);
     expect(
       trial.indexOf('"no open as a person\'s own made a private data folder"'),
     ).toBeGreaterThan(trial.indexOf('await walk("the window of a later open"'));
