@@ -45,6 +45,7 @@ import {
   Modal,
   Pressable,
   TextInput,
+  useWindowDimensions,
   View,
   type AccessibilityActionEvent,
   type AccessibilityActionInfo,
@@ -104,9 +105,10 @@ import type { MenuActions } from "../presentation/chat-menu.ts";
 import { useRuntime } from "../runtime.ts";
 import type { PhoneClient } from "../engine.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
-import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
 import { ChevronIcon, SettleIcon } from "./icons.tsx";
+import { TaskTitleRow } from "./PriorityRow.tsx";
 import { StateMark } from "./StateMark.tsx";
 import { SwipeRow, type SwipeAction } from "./SwipeRow.tsx";
 import { Button, Name, SHEET_TURNS, Txt } from "./ui.tsx";
@@ -1276,6 +1278,7 @@ function ArchivedGroup({
 }) {
   const { send, redact } = useRuntime();
   const { c } = useTheme();
+  const stack = stacked(useWindowDimensions().fontScale);
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<(ArchivedList & { at: GatewayStamp }) | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1390,6 +1393,27 @@ function ArchivedGroup({
                 setSwiped(null);
                 if (list) onAction(task, "restore", list.at, true);
               };
+              const title = (
+                <Name
+                  testID={`archived-title-${redact(task.key)}`}
+                  size={S["text-base"]}
+                  color="text-muted"
+                  style={{ flexGrow: 1, flexShrink: 1 }}
+                >
+                  {redact(task.title)}
+                </Name>
+              );
+              const stamp =
+                time === "" ? null : (
+                  <Txt
+                    testID={`archived-time-${redact(task.key)}`}
+                    size={S["text-xs"]}
+                    color="text-faint"
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
+                    {time}
+                  </Txt>
+                );
               const drawn = (
                 <Pressable
                   key={task.key}
@@ -1423,21 +1447,16 @@ function ArchivedGroup({
                   })}
                 >
                   <SettleIcon checked color={c["text-faint"]} />
-                  <Name
-                    size={S["text-base"]}
-                    color="text-muted"
-                    style={{ flexGrow: 1, flexShrink: 1 }}
-                  >
-                    {redact(task.title)}
-                  </Name>
-                  {time !== "" && (
-                    <Txt
-                      size={S["text-xs"]}
-                      color="text-faint"
-                      style={{ fontVariant: ["tabular-nums"] }}
-                    >
-                      {time}
-                    </Txt>
+                  {stack ? (
+                    <View style={{ flex: 1 }}>
+                      <TaskTitleRow name={title} time={stamp} gap={S["space-3"]} />
+                    </View>
+                  ) : (
+                    // Below that size a long settled title wraps beside its time, never cut to one line.
+                    <>
+                      {title}
+                      {stamp}
+                    </>
                   )}
                 </Pressable>
               );

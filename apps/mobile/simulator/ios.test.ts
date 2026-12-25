@@ -5514,10 +5514,19 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: on iPhone at the largest text size, a bot's name and a task's title stay whole, and the time moves to a line of its own",
+    "on the engine: on iPhone at the largest text size, a bot's name and a task's title stay whole, and the time moves to a line of its own, also in the Settled list and the bot's profile",
     { tags: ["engine"] },
     async () => {
-      const { otto, disk } = await engineGarden();
+      const { engine, otto, disk } = await engineGarden();
+      const { made } = await engineCommand(engine.url, engine.credential, "task.create", {
+        botId: otto,
+        title: "Old check 5",
+      });
+      const settled = (made as string[])[0]!;
+      await engineCommand(engine.url, engine.credential, "task.archive", {
+        taskId: settled,
+        stop: false,
+      });
       launch({ fresh: true, engine: true });
       await steps("engine-largest-start", [
         waitFor({ id: "home" }, 120_000),
@@ -5573,7 +5582,49 @@ describe("the iOS app", () => {
         }
         expect(checked).toBeGreaterThanOrEqual(2);
         await shoot("engine-bot-tasks-largest");
-        await steps("engine-normal-size", [...backToBots(), waitFor({ id: "home" }, 20_000)]);
+        const row = `archived-task-${settled}`;
+        const title = `archived-title-${settled}`;
+        const time = `archived-time-${settled}`;
+        await steps("engine-largest-settled", [
+          scrollTo({ id: "archived-toggle" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+          tap({ id: "archived-toggle" }),
+          scrollTo({ id: time }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+          still,
+        ]);
+        // Taken before the row is checked, so the same check on main draws the old row.
+        await shoot("engine-settled-largest");
+        const at = await waitForLayout("the Settled row at the largest size", (boxes) =>
+          boxes.has(row) && boxes.has(title) && boxes.has(time) ? boxes : null,
+        );
+        const [rowBox, titleBox, timeBox] = [row, title, time].map((id) => at.get(id)![0]!);
+        // The title reaches the row's end, with nothing beside it, and the time starts under it.
+        expect(titleBox!.x2).toBeGreaterThanOrEqual(rowBox!.x2 - SIZE_TOKENS["space-3"] - 1);
+        expect(timeBox!.y1).toBeGreaterThanOrEqual(titleBox!.y2 - 1);
+        expect(Math.abs(timeBox!.x1 - titleBox!.x1)).toBeLessThanOrEqual(1);
+        const profileTitle = `profile-title-${disk}`;
+        const profileTime = `profile-time-${disk}`;
+        await steps("engine-largest-profile", [
+          scrollTo({ id: "bot-name" }, "UP", LARGEST_TEXT_SCROLL_MS),
+          tap({ id: "bot-name" }),
+          waitFor({ id: "bot-profile" }, 20_000),
+          scrollTo({ id: profileTime }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+          still,
+        ]);
+        await shoot("engine-profile-tasks-largest");
+        const profile = await waitForLayout("the profile's task row at the largest size", (boxes) =>
+          boxes.has(profileTitle) && boxes.has(profileTime) ? boxes : null,
+        );
+        const [profileTitleBox, profileTimeBox] = [profileTitle, profileTime].map(
+          (id) => profile.get(id)![0]!,
+        );
+        expect(profileTimeBox!.y1).toBeGreaterThanOrEqual(profileTitleBox!.y2 - 1);
+        expect(Math.abs(profileTimeBox!.x1 - profileTitleBox!.x1)).toBeLessThanOrEqual(1);
+        await steps("engine-normal-size", [
+          navBack(),
+          waitFor({ id: `bot-tasks-${otto}` }, 20_000),
+          ...backToBots(),
+          waitFor({ id: "home" }, 20_000),
+        ]);
       } finally {
         // Whatever happened, the checks after this one see the usual size.
         await reset(() => textSize("large"));
