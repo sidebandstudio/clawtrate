@@ -7634,6 +7634,76 @@ describe("the iOS app", () => {
   );
 
   it(
+    "#1985: on the engine: on iPhone at the largest text size, a one-word bot name and task title longer than a line take one line on Home's rows, Recent and Tasks, never breaking inside the word",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // The accessible names hold whole words, wherever the lines broke. A word longer than its
+      // line is where a break inside a word shows: broken only at a space, the word is one line
+      // ending in "…"; broken inside it, the word takes two lines or more.
+      const WORD_BOT = "Mediaboxbackupsandcertificates";
+      const WORD_TITLE = "Mediaboxbackupdrivefillinguptoo";
+      onTestFinished(() => engineRemoveBots(url, credential, [WORD_BOT, "Jo"]));
+      // Short names in the same places, one line at any size: the controls.
+      const [word, jo] = await engineBots(url, credential, [WORD_BOT, "Jo"]);
+      // Made one after another, so Recent lists them newest first: long, short, Jo's.
+      const joLog = await engineNewTask(url, credential, jo!, "Log");
+      const short = await engineNewTask(url, credential, word!, "Log");
+      const long = await engineNewTask(url, credential, word!, WORD_TITLE);
+      /** Each element's height, and that its accessible name starts with the whole words. */
+      const heightOf = async (id: string, whole: string) => {
+        const view = (await layout()).get(id)?.[0];
+        expect(view?.text.startsWith(whole)).toBe(true);
+        return view!.y2 - view!.y1;
+      };
+      const recent = (key: string) => ({ id: `recent-${lit(key)}` });
+      launch({ fresh: true, engine: true });
+      try {
+        await steps("1985-word-home", [waitFor({ id: "home" }, 120_000), waitFor(recent(joLog))]);
+        await shoot("1985-word-home");
+        textSize("accessibility-extra-extra-extra-large");
+        // Recent's rows differ only in their title or their bot's name.
+        await steps("1985-word-recent-long", [
+          scrollTo(recent(long), "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        await shoot("1985-word-recent-largest");
+        const longRow = await heightOf(`recent-${long}`, `${WORD_TITLE}, ${WORD_BOT}, `);
+        await steps("1985-word-recent-short", [
+          scrollTo(recent(short), "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        const shortRow = await heightOf(`recent-${short}`, `Log, ${WORD_BOT}, `);
+        await steps("1985-word-recent-jo", [
+          scrollTo(recent(joLog), "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        const joRow = await heightOf(`recent-${joLog}`, "Log, Jo, ");
+        await steps("1985-word-home-largest", [homeRow({ id: `bot-name-${word}` })]);
+        const name = await heightOf(`bot-name-${word}`, WORD_BOT);
+        await shoot("1985-word-home-largest");
+        await steps("1985-word-home-control", [homeRow({ id: `bot-name-${jo}` })]);
+        const line = await heightOf(`bot-name-${jo}`, "Jo");
+        expect(name).toBeLessThan(1.5 * line);
+        expect(Math.abs(longRow - shortRow), "Recent's title").toBeLessThan(0.5 * line);
+        expect(Math.abs(shortRow - joRow), "Recent's bot name").toBeLessThan(0.5 * line);
+        await steps("1985-word-tasks", [
+          scrollTo({ id: `bot-${word}` }, "UP", LARGEST_TEXT_SCROLL_MS),
+          ...openBotTasks(word!),
+          scrollTo({ id: `task-title-${lit(long)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        const title = await heightOf(`task-title-${long}`, WORD_TITLE);
+        await shoot("1985-word-tasks-largest");
+        await steps("1985-word-tasks-control", [
+          scrollTo({ id: `task-title-${lit(short)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        expect(title).toBeLessThan(1.5 * (await heightOf(`task-title-${short}`, "Log")));
+      } finally {
+        await reset(() => textSize("large"));
+      }
+    },
+  );
+
+  it(
     "on the engine: hidden controls: a task has no Computer row, Settings no Home and chats, Usage only the limits, and the composer no skill to attach; a held message still offers Reply",
     { tags: ["engine"] },
     async () => {
