@@ -552,8 +552,8 @@ describe.each(["post", "dont"] as const)("a press on a card (%s)", (which) => {
       ...{ t: "event", kind: "press", linkId: "link-1", eventId, threadId: "1" },
       ...{ card, press },
     }) as unknown as ChatDelivery;
-  const got = (eventId = "p1") =>
-    JSON.stringify({ t: "got", linkId: "link-1", eventId, result: "running" });
+  const got = (eventId = "p1", linkId = "link-1") =>
+    JSON.stringify({ t: "got", linkId, eventId, result: "running" });
   const posting: Partial<InstallationPort> = { send: async () => ({ outcome: "posted" }) };
   let sends = 0;
   const send = async (
@@ -648,29 +648,29 @@ describe.each(["post", "dont"] as const)("a press on a card (%s)", (which) => {
   });
 
   it("#5427: is given up only where it posts, by a no to the same card or a Stop in the same thread", async () => {
-    const { room, signed, values } = createRoom([link], posting);
+    // A thread can have a link of its own beside its channel's.
+    const { room, signed, values } = createRoom([link, ["link:link-2", link[1]]], posting);
     const { made, frames } = signed();
     const said = () =>
       frames.map((frame) => {
         const { t, eventId } = frame as { t: string; eventId: string };
         return `${t} ${eventId}`;
       });
-    const stop = (eventId: string, threadId: string) =>
-      ({
-        ...{ t: "event", kind: "stop", linkId: "link-1", eventId, threadId },
-      }) as unknown as ChatDelivery;
+    const stop = (eventId: string, threadId: string, linkId = "link-1") =>
+      ({ t: "event", kind: "stop", linkId, eventId, threadId }) as unknown as ChatDelivery;
     const first = room.deliver(pressed());
     void room.deliver(pressed("p2", "card-2", "dont"));
     void room.deliver(stop("s1", "2"));
-    expect(said()).toEqual(["event p1", "event p2", "event s1"]);
+    void room.deliver(stop("s3", "1", "link-2"));
+    expect(said()).toEqual(["event p1", "event p2", "event s1", "event s3"]);
     void room.deliver(stop("s2", "1"));
     void room.deliver(pressed("p3", "card-1", "dont"));
     if (which === "dont") {
-      expect(said().slice(3)).toEqual(["event s2"]);
+      expect(said().slice(4)).toEqual(["event s2"]);
       await room.message(made, got());
       expect(about(values, "p1")).toEqual([]);
     } else {
-      expect(said().slice(3)).toEqual(["late p1", "event s2", "event p3"]);
+      expect(said().slice(4)).toEqual(["late p1", "event s2", "event p3"]);
       // Its word comes after that, and nothing of it is taken.
       await room.message(made, got());
       expect(said().at(-1)).toBe("late p1");
@@ -678,6 +678,7 @@ describe.each(["post", "dont"] as const)("a press on a card (%s)", (which) => {
     }
     expect(await first).toBe("running");
     for (const id of ["p2", "p3", "s1", "s2"]) await room.message(made, got(id));
+    await room.message(made, got("s3", "link-2"));
   });
 });
 

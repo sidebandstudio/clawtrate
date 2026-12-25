@@ -719,7 +719,10 @@ export class ChatServices {
       ...(reply && { replyUntil: reply.until, alone: true }),
     });
     if ("seq" in received) {
-      if (reply) this.#tokens.set(received.seq, reply);
+      if (reply) {
+        this.#tokens.set(received.seq, reply);
+        this.#addresses();
+      }
       const { threadId } = place;
       const sign = { linkId, threadId, eventId, ...(reply && { reply: reply.token }) };
       this.#signs.set(received.seq, sign);

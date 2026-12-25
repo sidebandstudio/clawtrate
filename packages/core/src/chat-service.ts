@@ -454,9 +454,9 @@ export interface ChatGot {
  * answers all that names it and would show there with `too-late`, and takes its sign away without a
  * word. A send that names a question whose `got` hasn't come yet counts as its `running`.
  *
- * Post and Don't post are given up the same way after `CHAT_PRESS_MS`, and then every send that
- * names the press is `too-late`, `card-gone` too, so its card still stands. The engine has the
- * answer wait again. The service writes a press down before it hands it over, so one that a restart
+ * Post and Don't post are given up the same way after `CHAT_PRESS_MS`, and a Post also by a no that
+ * comes after it. Then every send that names the press is `too-late`, `card-gone` too, so its card
+ * still stands. The engine has the answer wait again. The service writes a press down before it hands it over, so one that a restart
  * of its own cut off counts as given up.
  */
 export interface ChatLate {

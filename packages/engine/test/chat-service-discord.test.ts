@@ -194,6 +194,18 @@ describe("an answer at a command's own address, whose press may have come too la
     engine.clock.advance(16 * 60_000);
     expect(forgets()).toEqual([]);
   });
+
+  it("#5427: loses it in time too while its message only waits for Start", async () => {
+    const { at, engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
+    const asked = at.interaction();
+    engine.clock.advance(11 * 60_000);
+    await soon(() => expect(service.signedIn).toHaveLength(2));
+    await soon(() => expect(engine.links()?.reachable).toBe(true));
+    service.deliver(linkId, asked);
+    expect(await service.got(asked.eventId)).toBe("waiting");
+    const { until } = asked.reply;
+    expect(engine.clock.due().filter((one) => Math.abs(one - until) < 1_000)).toHaveLength(1);
+  });
 });
 
 it("#4187: after its fifteen minutes an answer is in Clawtrate alone", async () => {
