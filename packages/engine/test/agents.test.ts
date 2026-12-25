@@ -937,10 +937,15 @@ describe("the look at the agents' programs", () => {
     const { work, entry } = setUpWork({ env });
     await work.lookAll();
     expect(entry("claude").state).toBe("not-found");
-    mkdirSync(env.PATH!, { recursive: true });
-    placeProgram(env.PATH!, "claude");
-    await work.lookAll();
-    expect(entry("claude").state).toBe("not-signed-in");
+    for (const folder of env.PATH!.split(":")) {
+      mkdirSync(folder, { recursive: true });
+      placeProgram(folder, "claude");
+      await work.lookAll();
+      expect(entry("claude").state, folder).toBe("not-signed-in");
+      rmSync(folder, { recursive: true });
+      await work.lookAll();
+      expect(entry("claude").state, folder).toBe("not-found");
+    }
   });
 });
 
@@ -1079,6 +1084,27 @@ describe("an install", () => {
     expect(fetcher.asked).toEqual(["https://gh.io/copilot-install", own]);
     stand.children[0]!.exit(1);
     await installing;
+  });
+
+  it("#5467: takes OpenCode's installer only from its own address and its maker's own repository", async () => {
+    const raw = "https://raw.githubusercontent.com";
+    const own = `${raw}/anomalyco/opencode/refs/heads/dev/install`;
+    const from = (to: string) =>
+      fetchInstaller(
+        INSTALLERS.opencode!,
+        () => () => {},
+        async (url) =>
+          url.href === "https://opencode.ai/install" ? answer(302, [], to) : answer(200, [SCRIPT]),
+      );
+    await expect(from(own)).resolves.toEqual(new Uint8Array(SCRIPT));
+    for (const to of [
+      `${raw}/someone/opencode/refs/heads/dev/install`,
+      `${raw}/anomalyco/another/refs/heads/dev/install`,
+      `${raw}/anomalyco/opencode/0123456789abcdef0123456789abcdef01234567/install`,
+      `${raw}/anomalyco/opencode/refs/pull/1/head/install`,
+      "https://opencode.ai.example/install",
+    ])
+      await expect(from(to), to).rejects.toThrow("refusing to fetch");
   });
 
   it("#5467: holds an installer's first address to its path too", async () => {
@@ -1837,13 +1863,14 @@ describe("an install", () => {
       expect(() => linux(changed)).toThrow(/refusing/u);
   });
 
-  it("#5467: starts Kiro's and GitHub Copilot's installers for one fixed version, and with nothing more", () => {
+  it("#5467: starts OpenCode's, Kiro's and GitHub Copilot's installers for one fixed version, and with nothing more", () => {
     const root = "/engine/installs";
     const script = `${root}/attempt-kiro-AbC123/install.sh`;
     const home = "/people/someone";
-    const version = ["--version", "3.14.0", "--no-modify-path"];
+    const version = (fixed: string) => ["--version", fixed, "--no-modify-path"];
     for (const [agent, args, env] of [
-      ["kiro", version, {}],
+      ["opencode", version("1.19.6"), {}],
+      ["kiro", version("3.14.0"), {}],
       ["copilot", [], { VERSION: "v1.0.129" }],
     ] as const) {
       const spec = INSTALLERS[agent]!;

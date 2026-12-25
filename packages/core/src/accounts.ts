@@ -95,6 +95,11 @@ export type GatewayAccount = {
   startsHere?: true;
   /** On the engine, on one whose folder has moved or changed until the person confirms it. */
   homeChanged?: true;
+  /**
+   * On the engine, on one whose program has only its own free models, which nobody chose yet
+   * (`EngineAgent.freeModels`): a new bot waits for that. Bots already on it run as they did.
+   */
+  freeModels?: "offered";
   /** On the engine, while a turn on it last stopped on its usage limit: when that resets, if said. */
   out?: {
     until: number | null;

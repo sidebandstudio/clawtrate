@@ -1483,6 +1483,11 @@ export type EngineAgent = {
   installUnfinished: boolean;
   /** Signed out where this session can't reach the program's sign-in: it goes by code. */
   signedOutBecause?: "unreachable";
+  /**
+   * With `unknown`: not signed in, and all it can run are its own free models, which the person has
+   * `chosen` to use here or not yet (`offered`).
+   */
+  freeModels?: "offered" | "chosen";
   /** The program's version, when the look learned it. */
   version?: string;
   signingIn: boolean;

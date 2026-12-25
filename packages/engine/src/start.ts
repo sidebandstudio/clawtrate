@@ -25,11 +25,12 @@ import { settingChange } from "./bots/own-settings.ts";
 import { createOwnSkills } from "./bots/own-skills.ts";
 import { canAsk } from "./bots/can-ask.ts";
 import {
-  BOT_DECIDERS,
   botCreate,
   botUpdate,
   heldToAsking,
   moveFromTwoLine,
+  onceChosen,
+  STARTS_ON_AGENT,
 } from "./bots/record.ts";
 import { settingChangeBot } from "./setting-changes.ts";
 import type { TrashPlace } from "./bots/trash.ts";
@@ -134,6 +135,7 @@ import {
 } from "./turns/runner.ts";
 import { createLimitReads } from "./subscriptions/limit-reads.ts";
 import type { Command, CommitResult } from "./types.ts";
+import { DECIDERS } from "./commands.ts";
 import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
 import { updateRuns } from "./update.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type Worker } from "./worker.ts";
@@ -649,7 +651,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const asksFirst = (agent: unknown) => canAskFirst(agents, agent);
     const keepsAsking = heldToAsking(asksFirst);
     // A bot's change of its own list is held to the same as a person's.
-    const updateBot = keepsAsking(botUpdate(canAskOf));
+    const onlyFree = (agent: unknown) => programs?.foundOnlyFree(agent);
+    const updateBot = keepsAsking(onceChosen(botUpdate(canAskOf), onlyFree));
     // A subscription's home is never the engine's own folder or inside it. A bot's add is undone
     // only while its own last look hasn't found it signed in.
     const deciders = {
@@ -657,10 +660,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         engineHome: folder,
         signedIn: (subscription) => programs?.foundSignedIn(subscription) === true,
       }),
-      "bot.create": botCreate(asksFirst),
+      ...Object.fromEntries(
+        STARTS_ON_AGENT.map((kind) => [kind, onceChosen(DECIDERS[kind]!, onlyFree)]),
+      ),
+      "bot.create": onceChosen(botCreate(asksFirst), onlyFree),
       "bot.update": updateBot,
-      "bot.relocate": keepsAsking(BOT_DECIDERS["bot.relocate"]!),
-      "bot.runs-on.undo": keepsAsking(BOT_DECIDERS["bot.runs-on.undo"]!),
+      "bot.relocate": keepsAsking(onceChosen(DECIDERS["bot.relocate"]!, onlyFree)),
+      "bot.runs-on.undo": keepsAsking(onceChosen(DECIDERS["bot.runs-on.undo"]!, onlyFree)),
       "setting.change.bot": settingChangeBot(updateBot),
       "bot.setting.change": settingChange(asksFirst),
       "move.said": moveSaid(asksFirst),

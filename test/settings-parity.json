@@ -192,6 +192,7 @@
     "unlinkService",
     "updateBotTeam",
     "useBotHome",
+    "useFreeModels",
     "workCode",
     "workMachineRemove"
   ],

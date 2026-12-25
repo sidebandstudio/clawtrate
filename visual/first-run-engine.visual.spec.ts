@@ -20,7 +20,7 @@ const FIRST = "scene=first-bot&access=admin&accounts=none";
 const COMMANDS = {
   claude: "curl -fsSL https://claude.ai/install.sh | bash",
   codex: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
-  opencode: "npm install -g opencode-ai@1",
+  opencode: "curl -fsSL https://opencode.ai/install | bash -s -- --version 1.19.6",
   kiro: "curl -fsSL https://cli.kiro.dev/install | bash -s -- --version 3.14.0",
   copilot: "curl -fsSL https://gh.io/copilot-install | VERSION=v1.0.129 bash",
 };
@@ -405,14 +405,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, "install-busy", size.name);
     });
 
-    test("under More agents, Kiro and GitHub Copilot install with Set up, and then show their sign-in command where the engine can't start it", async ({
+    test("under More agents, OpenCode, Kiro and GitHub Copilot install with Set up, and then show their sign-in command where the engine can't start it", async ({
       page,
     }) => {
       const byHand = { canSignIn: false } as const;
       const rows = (kiro: EngineAgent) => [
         row("claude", "ready"),
         row("codex", "not-found"),
-        row("opencode", "not-found", { ...byHand, canInstall: false }),
+        row("opencode", "not-found", byHand),
         kiro,
         row("copilot", "not-found", byHand),
       ];
@@ -421,7 +421,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const [openCode, kiro, copilot] = ["opencode", "kiro", "copilot"].map((agent) =>
         agentRow(page, agent),
       );
-      await expect(openCode!.locator("code")).toHaveText(COMMANDS.opencode);
+      await expect(openCode!.getByRole("button")).toHaveText(["Set up"]);
       await expect(copilot!.getByRole("button")).toHaveText(["Set up"]);
       await kiro!.getByRole("button", { name: "Set up" }).click();
       await agents(page, rows(row("kiro", "not-found", { ...byHand, installing: true })));
@@ -432,6 +432,80 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(kiro!).toContainText("Not signed in yet.");
       await expect(kiro!.locator("code")).toHaveText("kiro-cli login");
       expect(await calls(page)).toEqual([{ type: "installAgent", agent: "kiro" }]);
+    });
+
+    test("while OpenCode installs, its next step is its free models", async ({ page }) => {
+      const rows = (more: Partial<EngineAgent> = {}) => [
+        row("claude", "ready"),
+        row("codex", "ready"),
+        row("opencode", "not-found", { canSignIn: false, ...more }),
+      ];
+      const shown = await firstRun(page, rows());
+      await shown.getByRole("button", { name: "More agents" }).click();
+      const openCode = agentRow(page, "opencode");
+      await openCode.getByRole("button", { name: "Set up" }).click();
+      await agents(page, rows({ installing: true }));
+      await expect(openCode).toContainText("Installing OpenCode…");
+      await expect(openCode).toContainText("Use free models");
+      await expect(openCode.getByRole("button", { name: "Use free models" })).toHaveCount(0);
+      expect(await calls(page)).toEqual([{ type: "installAgent", agent: "opencode" }]);
+      await picture(page, "opencode-installing", size.name);
+    });
+
+    test("with only its own free models, OpenCode is ready once the person has chosen them, and not before", async ({
+      page,
+    }) => {
+      const rows = (more: Partial<EngineAgent>) => [
+        row("claude", "not-found"),
+        row("codex", "not-found"),
+        row("opencode", "unknown", {
+          canSignIn: false,
+          signInCommand: "opencode auth login",
+          version: "1.19.6",
+          ...more,
+        }),
+      ];
+      const shown = await firstRun(page, rows({ freeModels: "offered" }));
+      await answers(page, { useFreeModels: "hold" });
+      const openCode = agentRow(page, "opencode");
+      const start = shown.getByRole("button", { name: "Start" });
+      await expect(openCode.getByRole("button")).toHaveText(["Set up"]);
+      await expect(start).toBeDisabled();
+      await picture(page, "opencode-installed", size.name);
+      await openCode.getByRole("button", { name: "Set up" }).click();
+      await expect(openCode).toContainText(
+        "The companies behind these models may use your chats to improve them. Don't send anything private.",
+      );
+      await picture(page, "opencode-free-models", size.name);
+      await openCode.getByText("Other ways").click();
+      await expect(openCode.locator("code")).toHaveText("opencode auth login");
+      await picture(page, "opencode-other-ways", size.name);
+      const use = openCode.getByRole("button", { name: "Use free models" });
+      await use.click();
+      await expect(use).toBeDisabled();
+      expect(await calls(page)).toEqual([{ type: "useFreeModels" }]);
+      await expect(start).toBeDisabled();
+      await agents(page, rows({ freeModels: "chosen" }));
+      await release(page, "useFreeModels", undefined);
+      await expect(openCode.getByRole("status")).toHaveText("Ready");
+      await expect(openCode).toContainText("Uses OpenCode's free models");
+      await expect(start).toBeEnabled();
+      await picture(page, "opencode-free-models-ready", size.name);
+    });
+
+    test("a choice of the free models that is refused says why, and can be pressed again", async ({
+      page,
+    }) => {
+      await firstRun(page, [
+        row("opencode", "unknown", { canSignIn: false, freeModels: "offered" }),
+      ]);
+      await answers(page, { useFreeModels: "refuse" });
+      const openCode = agentRow(page, "opencode");
+      await openCode.getByRole("button", { name: "Set up" }).click();
+      const use = openCode.getByRole("button", { name: "Use free models" });
+      await use.click();
+      await expect(openCode.getByRole("alert")).toHaveText("refused");
+      await expect(use).toBeEnabled();
     });
 
     test("signed out, Kiro asks which account and signs in with a code on this Mac too, and GitHub Copilot on its page", async ({

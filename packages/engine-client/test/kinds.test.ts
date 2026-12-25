@@ -45,7 +45,7 @@ const EVERY: Record<Kind, 0> = {
   createBriefRoutine: 0, readRoutineCreate: 0, updateBriefRoutine: 0,
   refreshAccounts: 0, checkClaudeCode: 0, useClaudeCode: 0, undoClaudeCode: 0, claudeCodeMoves: 0,
   signInClaudeCode: 0, cancelClaudeCodeSignIn: 0, setUpClaudeCode: 0,
-  claudeCodeSetUp: 0, findAccounts: 0, installAgent: 0, signInAgent: 0, stopAgentSignIn: 0, sendAgentSignInCode: 0,
+  claudeCodeSetUp: 0, findAccounts: 0, installAgent: 0, useFreeModels: 0, signInAgent: 0, stopAgentSignIn: 0, sendAgentSignInCode: 0,
   checkEngineUpdate: 0, updateEngine: 0, dismissEngineUpdate: 0,
   setGoogleAccess: 0, setGoogleSend: 0, removeGoogleAccess: 0, readGoogleActivity: 0, readGoogleSendActivity: 0,
   googleSignIn: 0, googleSignInCancel: 0, googleRemovalAsk: 0, googleRemovalAnswer: 0,

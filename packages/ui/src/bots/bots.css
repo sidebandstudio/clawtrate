@@ -829,6 +829,22 @@ button.b-choice[data-held] {
   color: var(--text-faint);
 }
 
+/* A row with Set up at its end, where the others say their state. */
+.b-choice-set-up {
+  display: flex;
+  align-items: center;
+}
+
+.b-choice-set-up > .b-choice {
+  flex: 1;
+  min-width: 0;
+}
+
+.b-choice-set-up > .button {
+  flex: none;
+  margin-right: 14px;
+}
+
 /* "Let the gateway choose": set apart from the accounts, its whole line readable. */
 .b-choices.b-gw {
   margin-top: 12px;
