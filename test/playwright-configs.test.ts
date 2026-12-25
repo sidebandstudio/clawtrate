@@ -33,6 +33,19 @@ describe("the Playwright configurations", () => {
       expect(engineWorkers({}, [arg], 8, 32 * gb), arg).toBe(1);
   });
 
+  it("#5713: on CI an engine check waits long enough for a machine that stands still for some seconds", async () => {
+    for (const [ci, timeout] of [
+      ["true", 15_000],
+      ["", 5_000],
+    ] as const) {
+      vi.resetModules();
+      vi.stubEnv("CI", ci);
+      const { default: config } = await import("../playwright.engine.config.ts");
+      expect(config.expect?.timeout).toBe(timeout);
+      expect(config.timeout).toBeGreaterThan(2 * timeout);
+    }
+  });
+
   it("#4002: each worker and its replacement use the same engine for the screen and files", async () => {
     const hosts = [
       { run: "aabbccdd", url: "host-a" },
