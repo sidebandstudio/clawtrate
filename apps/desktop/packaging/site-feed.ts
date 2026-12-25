@@ -51,6 +51,7 @@ import {
   WHATS_NEW_FILE,
   WHATS_NEW_FORMAT,
 } from "../src/main/update/whats-new.ts";
+import { signedFeed } from "../src/main/update/windows-feed.ts";
 import {
   BETA_FEED_URL,
   BETA_FOLDER,
@@ -468,10 +469,10 @@ export const ENGINE_FOLDER = "updates/engine";
 export const ENGINE_FEED_NAME = "engine-feed.json";
 export const ENGINE_SIGNATURE_NAME = "engine-feed.json.sig";
 /**
- * Both in one file, as the site serves them beside `feed.json`: an engine reads this one, as the
- * site's cache can hold a feed and a signature of two releases for some minutes.
+ * Both in one file, as the site serves them beside `feed.json`: an engine and the Windows app read
+ * this one, as the site's cache can hold a feed and a signature of two releases for some minutes.
  */
-export const ENGINE_SIGNED_FEED = "feed.signed";
+export const SIGNED_FEED = "feed.signed";
 export const engineTarball = (version: string, target: string) =>
   `clawtrate-engine-${version}-${target}.tar.gz`;
 const engineNames = (version: string) => [
@@ -569,10 +570,7 @@ export async function writeEngineFeed(
   writeFileSync(join(folder, "feed.json"), feed);
   writeFileSync(join(folder, "feed.json.sig"), signature);
   // The signature alone, one line break, then the feed: one line break too many would be the feed's.
-  writeFileSync(
-    join(folder, ENGINE_SIGNED_FEED),
-    Buffer.concat([Buffer.from(`${base64}\n`), feed]),
-  );
+  writeFileSync(join(folder, SIGNED_FEED), Buffer.concat([Buffer.from(`${base64}\n`), feed]));
   return tag;
 }
 
@@ -585,8 +583,8 @@ export interface WindowsBeta {
 }
 
 /**
- * Writes the Windows feed and its signature, byte for byte, to updates/channel/beta/windows/, from
- * the newest published beta whose Windows files all check out, and returns that beta's installer;
+ * Writes the Windows feed and its signature, byte for byte, to updates/channel/beta/windows/, and
+ * both in one file, from the newest published beta whose Windows files all check out, and returns that beta's installer;
  * null, writing nothing, when no beta has them. A beta's Windows files are its feed, its signature
  * and the installer: GitHub's digest of each, the signature by one of `keys`, the feed as the app
  * takes it, for the release's version, naming the installer's release address and the size and
@@ -641,6 +639,7 @@ export async function writeWindowsFeed(
       mkdirSync(folder, { recursive: true });
       writeFileSync(join(folder, "feed.json"), feed);
       writeFileSync(join(folder, "feed.json.sig"), signature);
+      writeFileSync(join(folder, SIGNED_FEED), signedFeed(feed, signature));
       // What the betas add, as beside the Mac feed, for the app to read inside a check (F-554).
       const notes = join(site, BETA_FOLDER, WHATS_NEW_FILE);
       if (existsSync(notes)) cpSync(notes, join(folder, WHATS_NEW_FILE));
