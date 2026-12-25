@@ -1,7 +1,8 @@
-// `serve`, `pair`, `status` and `sharing off` on Windows (#2107). The channel's cases pass the
-// platform in and stand in for the home check, which needs Windows PowerShell, so they run on every
-// system. The home check's own judgments run anywhere from the facts Windows would give. The cases
-// at the end need a real Windows disk and access lists, and run only there.
+// `serve`, `pair`, `status` and `sharing off` on Windows (#2107). Every case here runs on a Windows
+// runner, by this file's name, and none may skip there. The channel's cases pass the platform in and
+// stand in for the home check, which needs Windows PowerShell, so they run on every system. The
+// cases at the end need a real Windows disk, its access lists and its shells, and run only there.
+// The home check's own judgments, from the facts Windows gives, are in `home-windows.test.ts`.
 import { randomBytes } from "node:crypto";
 import {
   existsSync,
@@ -17,7 +18,7 @@ import { connect as connectTcp, createServer as createTcpServer, type Socket } f
 import { join, win32 } from "node:path";
 import { Writable } from "node:stream";
 import { connect as connectTls, createServer as createTlsServer } from "node:tls";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { ScriptedAgent, type AgentAdapter } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -32,25 +33,22 @@ import {
 } from "../src/control-windows.ts";
 import {
   checkWindowsHome,
-  judgeWindowsHome,
   parseHomeFacts,
   readHomeFacts,
-  SERVE_PLACES,
-  type HomeFactsReader,
-  type HomePlace,
   type WindowsHomeCheck,
 } from "../src/home-windows.ts";
-import { runPair, runServe, runSharingOff, runStatus } from "../src/serve.ts";
+import { defaultServeHome, runPair, runServe, runSharingOff, runStatus } from "../src/serve.ts";
+import { windowsWord } from "../src/shell-word.ts";
 import { startEngine } from "../src/start.ts";
-import { freePort } from "./socket.ts";
+import { ENGINE_PROTOCOL } from "../src/index.ts";
+import { connect, freePort, type Frame, type Peer } from "./socket.ts";
 
 const HOST = "box.tailnet.example";
 const WINDOWS = process.platform === "win32";
 /** The identity the engine's client gives: no secret, as only the key proves anything. */
 const IDENTITY = "clawtrate-engine control 1";
 
-function agents(): Map<string, AgentAdapter> {
-  const scripted = new ScriptedAgent({ turns: [] });
+function agents(scripted = new ScriptedAgent({ turns: [] })): Map<string, AgentAdapter> {
   const adapter: AgentAdapter = {
     kind: "codex",
     capabilities: () => scripted.capabilities(),
@@ -108,12 +106,17 @@ function homes() {
 }
 
 /** `serve` as on Windows, on a free port, with the home check stood in for. */
-async function serveWindows(personHome: string, home: string, check: WindowsHomeCheck) {
+async function serveWindows(
+  personHome: string,
+  home: string,
+  check: WindowsHomeCheck,
+  scripted?: ScriptedAgent,
+) {
   const out = output();
   const stop = new AbortController();
   const serving = await runServe({
     argv: ["--home", home, "--port", String(await freePort())],
-    agents: agents(),
+    agents: agents(scripted),
     env: { ENGINE_TEST: "yes" },
     personHome,
     platform: "win32",
@@ -192,6 +195,23 @@ function tlsAsk(port: number, key: Buffer, request: object): Promise<string> {
   });
 }
 
+async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    if (match(frame)) return frame;
+  }
+}
+
+let commands = 0;
+/** Sends a device's command, and gives the id of what it made. */
+async function made(peer: Peer, kind: string, payload: Frame): Promise<string> {
+  const id = `c-${++commands}`;
+  peer.send({ t: "command", id, kind, payload });
+  const result = await until(peer, (frame) => frame.t === "result" && frame.id === id);
+  expect(result, kind).toMatchObject({ ok: true });
+  return (result.made as string[] | undefined)?.[0] ?? "";
+}
+
 const entryIn = (home: string) => parseControlFile(readFileSync(join(home, CONTROL_FILE), "utf8"))!;
 
 describe("serve on Windows", () => {
@@ -230,9 +250,8 @@ describe("serve on Windows", () => {
       "Sharing is off. Every device has to pair again.\n",
     );
     expect(await status(personHome, home, check)).toContain("Sharing is off.");
-    // Each command checked the home, for reaching it, before it read the control file.
-    expect(calls.slice(1).every((call) => call.use === "reach" && call.home === home)).toBe(true);
-    expect(calls.length).toBeGreaterThan(4);
+    // Each command checked the home, for reaching it, once, before it read the control file.
+    expect(calls.slice(1).map(({ use }) => use)).toEqual(Array(5).fill("reach"));
     // A clean stop leaves neither control file behind.
     await serving.stop();
     expect(existsSync(join(home, CONTROL_FILE))).toBe(false);
@@ -292,9 +311,12 @@ describe("serve on Windows", () => {
       // One that says nothing at all.
       silent: createTcpServer(() => {}),
     };
+    const noEngine = `refused: No engine is running in ${home}; start one with: clawtrate-engine serve --home ${windowsWord(home)}`;
+    const says = { plain: noEngine, tls: noEngine, silent: "refused: No answer came." };
     // Setup: the bound below is shorter than a status request's own wait, which pair asks first.
     expect(CONTROL_WAIT_MS.status).toBeGreaterThanOrEqual(CONTROL_DEADLINE_MS + 3000);
-    for (const [name, taker] of Object.entries(takers)) {
+    for (const name of ["plain", "tls", "silent"] as const) {
+      const taker = takers[name];
       taker.on("connection", (socket: Socket) =>
         socket.on("data", (chunk: Buffer) => heard.push(chunk)),
       );
@@ -304,12 +326,11 @@ describe("serve on Windows", () => {
       // A control file left by the engine, with its real key, now names the taker's port.
       writeFileSync(join(home, CONTROL_FILE), controlFileText({ port, key: real.key }));
       const said = await status(personHome, home, check);
-      expect(said, name).toBe(
-        `refused: No engine is running in ${home}; start one with: clawtrate-engine serve --home ${home}`,
-      );
+      // One that says nothing may be an engine too busy to answer, so none is said to run or not.
+      expect(said, name).toBe(says[name]);
       const asked = Date.now();
-      expect(await command(runPair, personHome, ["--home", home, "--host", HOST], check)).toMatch(
-        /^refused: No engine is running in /,
+      expect(await command(runPair, personHome, ["--home", home, "--host", HOST], check)).toBe(
+        says[name],
       );
       // One that never answers is given up on at the handshake's deadline, before the request's
       // own wait (twice as long for a status) is over.
@@ -403,6 +424,89 @@ describe("serve on Windows", () => {
     expect(JSON.parse(await tlsAsk(real.port, real.key, { request: "status" })).sharing).toBe(true);
   }, 30_000);
 
+  it("#2107: an engine too slow for the handshake is said to give no answer, never to be stopped", async () => {
+    const { personHome, home } = homes();
+    const { check } = homeCheck();
+    mkdirSync(home);
+    // An engine that holds the key and takes the connection, but is stopped before it says a word.
+    const sockets: Socket[] = [];
+    const paused = createTcpServer({ pauseOnConnect: true }, (socket) => sockets.push(socket));
+    await new Promise<void>((resolve) => paused.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => void paused.close());
+    const { port } = paused.address() as { port: number };
+    writeFileSync(join(home, CONTROL_FILE), controlFileText({ port, key: randomBytes(32) }));
+    expect(await command(runSharingOff, personHome, ["--home", home], check)).toBe(
+      "refused: No answer came.",
+    );
+    expect(sockets).toHaveLength(1);
+    // With nothing listening there, no engine is running.
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((resolve) => paused.close(() => resolve()));
+    expect(await status(personHome, home, check)).toMatch(/^refused: No engine is running in /);
+  }, 30_000);
+
+  it("#2107: a home given as a drive alone is checked once, and its full path is the one read, kept and named", async () => {
+    const { personHome, home: full } = homes();
+    const work = join(personHome, "work");
+    mkdirSync(work);
+    const before = process.cwd();
+    process.chdir(work);
+    onTestFinished(() => process.chdir(before));
+    // As the real check resolves it: `Q:` is the folder that drive is at, and never `Q:\\`.
+    const asked: string[] = [];
+    const stand = homeCheck();
+    const check: WindowsHomeCheck = (home, use) => (asked.push(home), stand.check(full, use));
+    const serving = await serveWindows(personHome, "Q:", check);
+    expect(serving.out.text).toContain(
+      `To let a device in, run: clawtrate-engine pair --home ${windowsWord(full)}\n`,
+    );
+    const paired = await command(runPair, personHome, ["--home", "Q:", "--host", HOST], check);
+    expect(codeOf(paired)).not.toBe("");
+    // The address is kept in the checked home, and read from there by the next one.
+    expect(JSON.parse(readFileSync(join(full, "serve.json"), "utf8"))).toEqual({ host: HOST });
+    expect(await command(runPair, personHome, ["--home", "Q:"], check)).toContain(
+      `Address: ${HOST}\n`,
+    );
+    expect(asked).toEqual(["Q:", "Q:", "Q:"]);
+    // Nothing was made at the home as typed.
+    expect(readdirSync(work)).toEqual([]);
+    expect(readdirSync(personHome)).toEqual(["work"]);
+  });
+
+  it("#2107: a paired device runs a bot's turn, and none after sharing off", async () => {
+    const { personHome, home } = homes();
+    const { check } = homeCheck();
+    const reply = "Hello from the scripted agent.";
+    const scripted = new ScriptedAgent({ turns: [[{ type: "say", pieces: [reply] }]] });
+    const { engine } = await serveWindows(personHome, home, check, scripted);
+    const paired = await command(runPair, personHome, ["--home", home, "--host", HOST], check);
+    const phone = await connect(engine.port, { host: HOST });
+    const pair = { code: codeOf(paired), name: "Phone" };
+    phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair });
+    const welcome = await phone.next();
+    expect(welcome.t).toBe("welcome");
+    const { token } = welcome.device as { token: string };
+    const bot = await made(phone, "bot.create", { name: "Ada", job: "Helps.", agent: "codex" });
+    phone.send({ t: "follow", stream: "shell" });
+    await until(phone, (frame) =>
+      ((frame.bots ?? []) as Frame[]).some((each) => each.id === bot && each.status === "ready"),
+    );
+    phone.send({ t: "unfollow", stream: "shell" });
+    const taskId = await made(phone, "task.create", { botId: bot, title: "Plan" });
+    phone.send({ t: "follow", stream: "task", taskId });
+    await made(phone, "message.send", { taskId, text: "Hello" });
+    const ended = await until(phone, (frame) =>
+      ((frame.events ?? []) as Frame[]).some((event) => event.kind === "turn.ended"),
+    );
+    expect(JSON.stringify(ended)).toContain('"status":"finished"');
+    expect(phone.texts.join("")).toContain(reply);
+    expect(await status(personHome, home, check)).toContain("Sharing is on, with 1 device.");
+    await command(runSharingOff, personHome, ["--home", home], check);
+    const again = await connect(engine.port);
+    again.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+    expect(await again.next()).toEqual({ t: "refused", reason: "credential" });
+  }, 30_000);
+
   it("#2107: a start replaces a control file a stopped engine left, and refuses anything else there", async () => {
     const { personHome, home } = homes();
     const { check } = homeCheck();
@@ -451,43 +555,6 @@ describe("serve on Windows", () => {
     expect(readFileSync(path, "utf8")).toBe(same);
   });
 
-  it.skipIf(WINDOWS)(
-    "#2107: on macOS and Linux serve keeps its control socket, with no home check and no control file",
-    async () => {
-      const { personHome, home } = homes();
-      const { calls, check } = homeCheck();
-      const out = output();
-      const stop = new AbortController();
-      const serving = await runServe({
-        argv: ["--home", home, "--port", String(await freePort())],
-        agents: agents(),
-        env: { ENGINE_TEST: "yes" },
-        personHome,
-        platform: process.platform,
-        checkHome: check,
-        setUp: setUp(personHome),
-        stdout: out.stream,
-        stop: stop.signal,
-      });
-      onTestFinished(async () => {
-        stop.abort();
-        await serving.closed;
-      });
-      expect(existsSync(join(home, CONTROL_SOCKET))).toBe(true);
-      expect(existsSync(join(home, CONTROL_FILE))).toBe(false);
-      const said = output();
-      await runStatus({
-        argv: ["--home", home],
-        personHome,
-        platform: process.platform,
-        checkHome: check,
-        stdout: said.stream,
-      });
-      expect(said.text).toContain("listens on 127.0.0.1:");
-      expect(calls).toEqual([]);
-    },
-  );
-
   it("#2107: an engine started without a control option, as the app's own, opens no channel", async () => {
     const { home } = homes();
     const engine = await startEngine({
@@ -522,218 +589,77 @@ describe("the control file", () => {
   });
 });
 
-// The home check's judgments, from the facts Windows PowerShell prints.
-const ME = "S-1-5-21-1-2-3-1001";
-const OTHER = "S-1-5-21-1-2-3-1002";
-const USERS = "S-1-5-32-545";
-const SYSTEM = "S-1-5-18";
-const ADMINS = "S-1-5-32-544";
-const FULL = 0x1f01ff;
-const READ = 0x1200a9;
-/** An entry, inherited by files and folders made inside unless `flags` says otherwise. */
-const ace = (sid: string, mask = FULL, flags = 3) => `0,${flags},${mask},${sid}`;
-const PRIVATE = [ace(ME), ace(SYSTEM), ace(ADMINS)].join(";");
-/** A folder above a home, as a profile's are: others may read and list it. */
-const ABOVE = [ace(SYSTEM), ace(ADMINS), ace(ME), ace(USERS, READ)].join(";");
-
-const HOME = "C:\\Users\\person\\.clawtrate-engine";
-const ABOVE_PATHS = ["C:\\", "C:\\Users", "C:\\Users\\person"];
-
-/** What the script prints for the paths of `checkWindowsHome`, item by item. */
-function factsFor(
-  items: (string | ((path: string) => string))[],
-  { drive = "3|NTFS", me = ME } = {},
-): HomeFactsReader {
-  return (paths) =>
-    Promise.resolve(
-      [
-        `me|${me}`,
-        `drive|${drive}`,
-        ...paths.map((path, at) => {
-          const item = items[at] ?? items.at(-1)!;
-          return `${at}|${typeof item === "string" ? item : item(path)}`;
-        }),
-      ].join("\n"),
-    );
-}
-
-/** A private home with the folders above it as a profile's, and nothing yet inside. */
-const usual = (overrides: Record<number, string> = {}): (string | ((p: string) => string))[] => {
-  const above = ABOVE_PATHS.map(() => `16|${ME}|${ABOVE}`);
-  above[0] = `16|${ADMINS}|${ABOVE}`;
-  return [...above, `16|${ME}|${PRIVATE}`, ...SERVE_PLACES.map(() => "missing")].map(
-    (item, at) => overrides[at] ?? item,
-  );
-};
-
-describe("the Windows home check", () => {
-  it("#2107: passes a private home on this computer's NTFS disk, with the folders above as a profile's", async () => {
-    expect(await checkWindowsHome(HOME, "serve", factsFor(usual()))).toEqual({
-      home: HOME,
-      found: "ready",
-    });
-    expect(await checkWindowsHome(HOME, "reach", factsFor(usual()))).toEqual({
-      home: HOME,
-      found: "ready",
-    });
-  });
-
-  it("#2107: refuses a home another account can open, saying what to do", async () => {
-    const opened = usual({ 3: `16|${ME}|${PRIVATE};${ace(USERS, READ)}` });
-    await expect(checkWindowsHome(HOME, "serve", factsFor(opened))).rejects.toThrow(
-      `Another account on this computer can open ${HOME}. Give the engine a home only you can open, or remove the other accounts from its Security tab.`,
-    );
-    // So is a control file in it that another account could have written, for a command too.
-    const control = SERVE_PLACES.findIndex(([name]) => name === CONTROL_FILE) + 4;
-    const reachControl = 5;
-    const file = `32|${OTHER}|${ace(OTHER)}`;
-    await expect(
-      checkWindowsHome(HOME, "serve", factsFor(usual({ [control]: file }))),
-    ).rejects.toThrow("belongs to another account");
-    const reach = usual();
-    reach[reachControl] = file;
-    await expect(checkWindowsHome(HOME, "reach", factsFor(reach))).rejects.toThrow(
-      "belongs to another account",
-    );
-  });
-
-  it("#2107: refuses a home another account can write to, or move from above", async () => {
-    const writable = usual({ 3: `16|${ME}|${PRIVATE};${ace(USERS, 0x1301bf)}` });
-    await expect(checkWindowsHome(HOME, "serve", factsFor(writable))).rejects.toThrow(
-      "Another account on this computer can open",
-    );
-    const movable = usual({ 1: `16|${ADMINS}|${ABOVE};${ace(USERS, 0x10000, 0)}` });
-    await expect(checkWindowsHome(HOME, "serve", factsFor(movable))).rejects.toThrow(
-      "Another account on this computer can move or change C:\\Users;",
-    );
-  });
-
-  it("#2107: refuses a link or a junction on the way to the home or in it", async () => {
-    await expect(
-      checkWindowsHome(HOME, "serve", factsFor(usual({ 2: `1040|${ME}|${ABOVE}` }))),
-    ).rejects.toThrow(
-      "C:\\Users\\person is a link or a junction; the engine reads nothing through one.",
-    );
-    const record = SERVE_PLACES.findIndex(([name]) => name === "record.sqlite") + 4;
-    await expect(
-      checkWindowsHome(HOME, "serve", factsFor(usual({ [record]: `1056|${ME}|${PRIVATE}` }))),
-    ).rejects.toThrow("record.sqlite is a link or a junction");
-  });
-
-  it("#2107: refuses a network folder, a removable disk, a subst drive and a disk that isn't NTFS", async () => {
-    let asked = 0;
-    const counting: HomeFactsReader = (...args) => ((asked += 1), factsFor(usual())(...args));
-    for (const share of [
-      "\\\\server\\share\\engine",
-      "//server/share/engine",
-      "\\\\?\\C:\\engine",
-    ]) {
-      await expect(checkWindowsHome(share, "serve", counting)).rejects.toThrow(
-        "is not a folder on this computer's own disk; give the engine a home there.",
-      );
-    }
-    expect(asked).toBe(0);
-    await expect(
-      checkWindowsHome(HOME, "serve", factsFor(usual(), { drive: "4|" })),
-    ).rejects.toThrow("is not a folder on this computer's own disk");
-    await expect(
-      checkWindowsHome(HOME, "serve", factsFor(usual(), { drive: "2|" })),
-    ).rejects.toThrow("is not a folder on this computer's own disk");
-    await expect(
-      checkWindowsHome(HOME, "serve", factsFor(usual(), { drive: "3|SUBST" })),
-    ).rejects.toThrow(
-      "is on a drive that stands for a folder. Give its full path on the original drive.",
-    );
-    for (const format of ["FAT32", "exFAT", "ReFS", ""]) {
-      await expect(
-        checkWindowsHome(HOME, "serve", factsFor(usual(), { drive: `3|${format}` })),
-        format,
-      ).rejects.toThrow("is on a disk that isn't NTFS; give the engine a home on an NTFS disk.");
-    }
-  });
-
-  it("#2107: refuses a home that passes no access list on to what is made in it", async () => {
-    const kept = usual({ 3: `16|${ME}|${[ace(ME, FULL, 0), ace(SYSTEM, FULL, 0)].join(";")}` });
-    await expect(checkWindowsHome(HOME, "serve", factsFor(kept))).rejects.toThrow(
-      "does not pass its access list on to what is made in it",
-    );
-  });
-
-  it("#2107: makes a missing home only for serve, and judges it again once made", async () => {
-    const makes: boolean[] = [];
-    const reader: HomeFactsReader = (paths, drive, at, make) => {
-      makes.push(make);
-      return factsFor(make ? usual() : usual({ 3: "missing" }))(paths, drive, at, make);
-    };
-    expect(await checkWindowsHome(HOME, "serve", reader)).toEqual({ home: HOME, found: "ready" });
-    expect(makes).toEqual([false, true]);
-    makes.length = 0;
-    expect(await checkWindowsHome(HOME, "reach", reader)).toEqual({ home: HOME, found: "missing" });
-    expect(makes).toEqual([false]);
-    // Not where another account could first put a link at a missing folder above it.
-    const addable = usual({ 1: `16|${ADMINS}|${ABOVE};${ace(USERS, 0x2, 0)}`, 2: "missing" });
-    await expect(checkWindowsHome(HOME, "serve", factsFor(addable))).rejects.toThrow(
-      "Another account on this computer can add to C:\\Users;",
-    );
-  });
-
-  it("#2107: refuses what it can't read or understand", async () => {
-    await expect(checkWindowsHome(HOME, "serve", factsFor(usual({ 3: "error" })))).rejects.toThrow(
-      `The engine could not check who can open ${HOME}.`,
-    );
-    await expect(
-      checkWindowsHome(HOME, "serve", () => Promise.resolve("me|S-1-5-18\n")),
-    ).rejects.toThrow(`The engine could not check who can open ${HOME}.`);
-    expect(parseHomeFacts("me|S-1-5-18\ndrive|3|NTFS\n0|16|S-1-5-18|0,3,x,S-1-5-18\n", 1)).toBe(
-      undefined,
-    );
-    // An entry without rights or SID is read as one that gives everything to anyone.
-    const facts = parseHomeFacts(`me|${ME}\ndrive|3|NTFS\n0|16|${ME}|0,3,,\n`, 1)!;
-    const paths: [string, HomePlace][] = [[HOME, "home"]];
-    expect(judgeWindowsHome(HOME, paths, facts, "serve")).toEqual({
-      refused: expect.stringContaining("Another account on this computer can open"),
-    });
-  });
-});
-
-// On a real Windows disk, with real access lists. Each home is a temporary folder of the test's.
-describe.runIf(WINDOWS)("the Windows home check on a real disk", () => {
+// On a real Windows disk, with real access lists and shells. Each home is a temporary folder of the
+// test's.
+describe.runIf(WINDOWS)("serve and its home check on a real Windows disk", () => {
   /** A folder of the test's own, under the runner's temporary folder. */
   const scratch = () => tempDir("home-windows-");
+  /** Whom the entry names, by SID, on what is at `path`; `inherited`: whether any came from above. */
+  const listOf = async (path: string) => {
+    const facts = parseHomeFacts(
+      await readHomeFacts([path], win32.parse(path).root, -1, false),
+      1,
+    )!;
+    const { owner, aces } = facts.items[0] as {
+      owner: string;
+      aces: { sid: string; flags: number }[];
+    };
+    return {
+      me: facts.me,
+      owner,
+      sids: aces.map((entry) => entry.sid),
+      inherited: aces.some((entry) => (entry.flags & 0x10) !== 0),
+    };
+  };
+  /** Lets every account in Users have `rights` on `path` and all in it, as `icacls` writes them. */
+  const open = (path: string, rights: string) =>
+    execFileSync("icacls", [path, "/grant", `*S-1-5-32-545:(OI)(CI)${rights}`], {
+      stdio: "ignore",
+    });
 
   it("#2107: serve makes a missing home private to this account, and its control file takes that", async () => {
     const home = win32.join(scratch(), "home");
-    const checked = await checkWindowsHome(home, "serve");
-    expect(checked).toEqual({ home, found: "ready" });
-    const facts = parseHomeFacts(
-      await readHomeFacts([home], win32.parse(home).root, -1, false),
-      1,
-    )!;
-    const made = facts.items[0] as { owner: string; aces: { sid: string; flags: number }[] };
-    expect(made.owner).toBe(facts.me);
-    // One entry, this account's, passed on to all made inside, and none from above.
-    expect(made.aces.map((entry) => entry.sid)).toEqual([facts.me]);
-    expect(made.aces.every((entry) => (entry.flags & 0x10) === 0)).toBe(true);
+    expect(await checkWindowsHome(home, "serve")).toEqual({ home, found: "ready" });
+    // One entry, this account's, and none from above.
+    const list = await listOf(home);
+    expect(list).toEqual({ me: list.me, owner: list.me, sids: [list.me], inherited: false });
     const personHome = scratch();
     const serving = await serveWindows(personHome, home, checkWindowsHome);
-    const control = win32.join(home, CONTROL_FILE);
-    const file = parseHomeFacts(
-      await readHomeFacts([control], win32.parse(home).root, -1, false),
-      1,
-    )!;
-    const entries = (file.items[0] as { aces: { sid: string }[] }).aces;
-    expect(entries.map((entry) => entry.sid)).toEqual([facts.me]);
+    expect((await listOf(win32.join(home, CONTROL_FILE))).sids).toEqual([list.me]);
     expect(await status(personHome, home, checkWindowsHome)).toContain(
       `listens on 127.0.0.1:${serving.engine.port}.`,
     );
-  }, 120_000);
+    expect(
+      codeOf(
+        await command(runPair, personHome, ["--home", home, "--host", HOST], checkWindowsHome),
+      ),
+    ).not.toBe("");
+  }, 180_000);
+
+  it("#2107: the default home stays private once every folder in the profile is opened to other accounts", async () => {
+    const profile = scratch();
+    const home = defaultServeHome(profile, "win32");
+    const direct = win32.join(profile, ".clawtrate-engine");
+    mkdirSync(win32.join(profile, "AppData", "Local"), { recursive: true });
+    for (const each of [home, direct]) {
+      expect(await checkWindowsHome(each, "serve")).toEqual({ home: each, found: "ready" });
+    }
+    // As Codex's sandbox does for its own accounts, here for Users.
+    for (const name of readdirSync(profile)) open(win32.join(profile, name), "RX");
+    for (const use of ["serve", "reach"] as const) {
+      expect(await checkWindowsHome(home, use)).toEqual({ home, found: "ready" });
+      await expect(checkWindowsHome(direct, use)).rejects.toThrow(
+        `Another account on this computer can open ${direct}.`,
+      );
+    }
+  }, 180_000);
 
   it("#2107: refuses a home other accounts can write to, and a junction on the way", async () => {
     const root = scratch();
     const shared = win32.join(root, "shared");
     mkdirSync(shared);
     // Users may change what is in it, as a folder made for everyone at a drive's root may.
-    execFileSync("icacls", [shared, "/grant", "*S-1-5-32-545:(OI)(CI)M"], { stdio: "ignore" });
+    open(shared, "M");
     await expect(checkWindowsHome(shared, "serve")).rejects.toThrow(
       "Another account on this computer can open",
     );
@@ -745,5 +671,85 @@ describe.runIf(WINDOWS)("the Windows home check on a real disk", () => {
       "is a link or a junction; the engine reads nothing through one.",
     );
     expect(existsSync(win32.join(target, "home"))).toBe(false);
+  }, 120_000);
+
+  it("#2107: refuses a home holding a secret, or a copy of the record, moved in from a folder others can open", async () => {
+    const root = scratch();
+    const home = win32.join(root, "home");
+    await checkWindowsHome(home, "serve");
+    const shared = win32.join(root, "shared");
+    mkdirSync(shared);
+    open(shared, "RX");
+    for (const name of [
+      "chat-service.key",
+      "record.before-schema-3.until-20261225T000000.000Z.sqlite",
+      ".record-copy-id-0123456789ab",
+    ]) {
+      // Made in the home it takes the home's list, and passes.
+      writeFileSync(win32.join(home, name), "x");
+      expect(await checkWindowsHome(home, "serve"), name).toEqual({ home, found: "ready" });
+      rmSync(win32.join(home, name));
+      // A move on one disk keeps the list the file had.
+      writeFileSync(win32.join(shared, name), "x");
+      renameSync(win32.join(shared, name), win32.join(home, name));
+      await expect(checkWindowsHome(home, "serve"), name).rejects.toThrow(
+        `Another account on this computer can open ${win32.join(home, name)}.`,
+      );
+      rmSync(win32.join(home, name));
+    }
+  }, 180_000);
+
+  it("#2107: refuses a home on a drive subst made for a folder, and makes nothing in it", async () => {
+    const root = scratch();
+    // A letter no drive has: `subst` refuses one that is taken.
+    const letter = [..."ZYXWVUTSRQPONMLKJIHG"].find((each) => !existsSync(`${each}:\\`))!;
+    execFileSync("subst", [`${letter}:`, root]);
+    onTestFinished(() => void execFileSync("subst", [`${letter}:`, "/D"]));
+    // Setup: the drive leads to the folder.
+    writeFileSync(win32.join(root, "seen"), "");
+    expect(existsSync(`${letter}:\\seen`)).toBe(true);
+    for (const use of ["serve", "reach"] as const) {
+      await expect(checkWindowsHome(`${letter}:\\home`, use)).rejects.toThrow(
+        "is on a drive that stands for a folder. Give its full path on the original drive.",
+      );
+    }
+    expect(readdirSync(root)).toEqual(["seen"]);
+  }, 120_000);
+
+  it("#2107: cmd.exe and Windows PowerShell read a printed home back as it is", () => {
+    const script = win32.join(scratch(), "words.cjs");
+    writeFileSync(
+      script,
+      "process.stdout.write(Buffer.from(JSON.stringify(process.argv.slice(2))).toString('base64'))",
+    );
+    for (const home of [
+      "C:\\engine",
+      "D:\\my engine",
+      "C:\\it's (one) & two; ^three, #four @five !six =seven",
+      "C:\\\u2018gr\u00fc\u00dfe\u2019 {x}\\~",
+    ]) {
+      const line = `"${process.execPath}" "${script}" pair --home ${windowsWord(home)}`;
+      const shells = {
+        "cmd.exe": spawnSync("cmd.exe", ["/d", "/s", "/c", `"${line}"`], {
+          encoding: "utf8",
+          windowsVerbatimArguments: true,
+        }),
+        "powershell.exe": spawnSync(
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-NonInteractive",
+            "-EncodedCommand",
+            // A quoted program needs `&` there; a person types `clawtrate-engine` bare.
+            Buffer.from(`& ${line}`, "utf16le").toString("base64"),
+          ],
+          { encoding: "utf8" },
+        ),
+      };
+      for (const [name, ran] of Object.entries(shells)) {
+        const words = JSON.parse(Buffer.from(ran.stdout, "base64").toString("utf8") || "null");
+        expect(words, `${name}: ${home}: ${ran.stderr}`).toEqual(["pair", "--home", home]);
+      }
+    }
   }, 120_000);
 });

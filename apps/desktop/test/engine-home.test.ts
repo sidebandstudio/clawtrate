@@ -5,6 +5,7 @@ import { ScriptedAgent } from "@clawtrate/agents";
 import { EventEmitter } from "node:events";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { defaultServeHome } from "@clawtrate/engine/control";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -119,9 +120,8 @@ describe("the engine's home", () => {
 describe("the background engine's folder the app looks in", () => {
   it("is in the person's home only for a person's own launch", () => {
     const person = vi.fn(() => "/the-person");
-    expect(backgroundEngineHome("production", null, person)).toBe(
-      join("/the-person", ".clawtrate-engine"),
-    );
+    // Where `serve` keeps its home on this system.
+    expect(backgroundEngineHome("production", null, person)).toBe(defaultServeHome("/the-person"));
     person.mockClear();
     for (const kind of ["refused", "windows", "sandbox"] as const) {
       expect(backgroundEngineHome(kind, "/run/own", person)).toBe(

@@ -5,9 +5,19 @@ import { lstatSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 
-/** `serve`'s home when none is given: a folder of its own, apart from the app's engine. */
-export const defaultServeHome = (personHome: string): string =>
-  join(personHome, ".clawtrate-engine");
+/**
+ * `serve`'s home when none is given: a folder of its own, apart from the app's engine. On Windows it
+ * is in the person's local app data, not directly in their profile: Codex's sandbox lets accounts
+ * of its own read every folder there, and `serve` refuses a home another account can open. It is
+ * told from the profile, never from `LOCALAPPDATA`, so a home given for a test stays in it.
+ */
+export const defaultServeHome = (
+  personHome: string,
+  platform: NodeJS.Platform = process.platform,
+): string =>
+  platform === "win32"
+    ? join(personHome, "AppData", "Local", "clawtrate-engine")
+    : join(personHome, ".clawtrate-engine");
 
 /** The launch agent's label: apart from the desktop app's bundle identifier, `dev.clawtrate.desktop`. */
 export const SERVICE_LABEL = "dev.clawtrate.engine";

@@ -42,12 +42,16 @@ export interface HomeFacts {
   /** This user's SID. */
   me: string;
   drive: { type: number; format: string };
+  /** One for each path asked of, then one for each of `copies`. */
   items: HomeItem[];
+  /** The names of the record's copies in the home (`COPY`). */
+  copies: string[];
 }
 
 /**
  * What the engine keeps its secrets in, below the home: what `serve` judges before it opens any of
- * it. The rest of the home is made by the engine and takes the home's rules.
+ * it, with the copies of the record it finds there (`COPY`). A file made in the home takes the
+ * home's rules, but one moved in from elsewhere on the disk keeps its old ones.
  */
 export const SERVE_PLACES: readonly (readonly [string, HomePlace])[] = [
   ["bots", "folder"],
@@ -55,6 +59,10 @@ export const SERVE_PLACES: readonly (readonly [string, HomePlace])[] = [
   ["task-files", "folder"],
   ["uploads", "folder"],
   ["lan", "folder"],
+  ["profile", "folder"],
+  ["library", "folder"],
+  ["subscriptions", "folder"],
+  ["question-previews", "folder"],
   ["record.sqlite", "file"],
   ["record.sqlite-wal", "file"],
   ["record.sqlite-shm", "file"],
@@ -62,9 +70,12 @@ export const SERVE_PLACES: readonly (readonly [string, HomePlace])[] = [
   ["engine-start.json", "file"],
   ["serve.json", "file"],
   ["tunnel.json", "file"],
+  ["chat-service.key", "file"],
   [CONTROL_FILE, "file"],
   [CONTROL_FILE_NEW, "file"],
 ];
+/** The record's copies, whole or still being written, whose names hold a date or a random part. */
+const COPY = /^(record\.(before|after)-schema-[0-9A-Za-z.-]+|\.record-copy-[0-9a-z-]+)$/i;
 /** What a command that reaches the engine reads or writes in the home. */
 const REACH_PLACES: readonly (readonly [string, HomePlace])[] = [
   ["serve.json", "file"],
@@ -86,8 +97,10 @@ const NO_PROPAGATE = 0x04;
 const INHERIT_ONLY = 0x08;
 /** The deny entries' types: they only take access away. */
 const DENY_TYPES = [1, 6, 10, 12];
+/** What lets an account delete or move a folder. */
+const DELETE = 0x10000;
 /** What lets an account delete, move or re-permission a folder, or an entry in it. */
-const CHANGE_RIGHTS = 0x10000 | 0x40000 | 0x80000 | 0x10000000 | 0x40;
+const CHANGE_RIGHTS = DELETE | 0x40000 | 0x80000 | 0x10000000 | 0x40;
 /** What lets an account add a file, a folder or a link to a folder. */
 const ADD_RIGHTS = 0x2 | 0x4 | 0x40000000;
 
@@ -155,8 +168,10 @@ export function judgeWindowsHome(
       const others = grants.filter(
         (ace) => (ace.flags & INHERIT_ONLY) === 0 && !owners.includes(ace.sid),
       );
-      const may = (rights: number) => others.some((ace) => ((ace.mask >>> 0) & rights) !== 0);
-      if (item.aces === null || may(CHANGE_RIGHTS)) {
+      const may = (rights: number) => others.some((ace) => (ace.mask & rights) !== 0);
+      // A disk's root can't be deleted or moved, whatever its list says.
+      const rights = win32.dirname(path) === path ? CHANGE_RIGHTS & ~DELETE : CHANGE_RIGHTS;
+      if (item.aces === null || may(rights)) {
         return refused(
           `Another account on this computer can move or change ${path}; give the engine a home only you can change.`,
         );
@@ -170,8 +185,13 @@ export function judgeWindowsHome(
       (ace) => !ours.includes(ace.sid) && !(ace.sid === CREATOR_OWNER && ace.flags & INHERIT_ONLY),
     );
     if (item.aces === null || opens) {
+      // Entries that come from the folder above can't be removed while they are inherited.
+      const alone =
+        "turn off inheritance in its advanced security settings, then remove the other accounts.";
       return refused(
-        `Another account on this computer can open ${path}. Give the engine a home only you can open, or remove the other accounts from its Security tab.`,
+        place === "home"
+          ? `Another account on this computer can open ${path}. Name a folder that isn't there yet with --home, and the engine makes it private to you. To keep this one, ${alone}`
+          : `Another account on this computer can open ${path}. To make it private to you, ${alone}`,
       );
     }
     // What is made in a folder takes the entries it passes on. With none passed on all the way
@@ -189,16 +209,20 @@ export function judgeWindowsHome(
   return "ready";
 }
 
-/** The facts the check prints, or undefined for anything else. */
+/** The facts the check prints for `count` paths, or undefined for anything else. */
 export function parseHomeFacts(stdout: string, count: number): HomeFacts | undefined {
   const lines = stdout.split(/\r?\n/).filter((line) => line !== "");
   const me = /^me\|(S-1-[\d-]+)$/.exec(lines[0] ?? "")?.[1];
   const drive = /^drive\|(\d+)\|(\w*)$/.exec(lines[1] ?? "");
-  if (me === undefined || drive === null || lines.length !== count + 2) return undefined;
+  if (me === undefined || drive === null || lines.length < count + 2) return undefined;
   const items: HomeItem[] = [];
+  const copies: string[] = [];
   for (const [index, line] of lines.slice(2).entries()) {
-    const [at, attributes, owner, aces, ...rest] = line.split("|");
-    if (at !== String(index) || rest.length > 0) return undefined;
+    const [at = "", attributes, owner, aces, ...rest] = line.split("|");
+    if ((index < count ? at !== String(index) : !COPY.test(at)) || rest.length > 0) {
+      return undefined;
+    }
+    if (index >= count) copies.push(at);
     if (attributes === "missing" || attributes === "error" || attributes === "unread") {
       if (owner !== undefined) return undefined;
       items.push(attributes);
@@ -214,16 +238,16 @@ export function parseHomeFacts(stdout: string, count: number): HomeFacts | undef
     if (aces !== "null") {
       entries = [];
       for (const ace of aces === "" ? [] : aces.split(";")) {
-        const found = /^(\d+),(\d+),(-?\d+)?,(S-1-[\d-]+)?$/.exec(ace);
+        const found = /^(\d+),(\d+),([\da-f]{8})?,(S-1-[\d-]+)?$/.exec(ace);
         if (found === null) return undefined;
         // An entry Windows gives no rights or SID for is read as one that gives everything.
-        const [, type, flags, mask = "-1", sid = ""] = found;
-        entries.push({ type: Number(type), flags: Number(flags), mask: Number(mask), sid });
+        const [, type, flags, mask = "ffffffff", sid = ""] = found;
+        entries.push({ type: Number(type), flags: Number(flags), mask: parseInt(mask, 16), sid });
       }
     }
     items.push({ attributes: Number(attributes), owner, aces: entries });
   }
-  return { me, drive: { type: Number(drive[1]), format: drive[2]! }, items };
+  return { me, drive: { type: Number(drive[1]), format: drive[2]! }, items, copies };
 }
 
 /**
@@ -269,6 +293,8 @@ export async function runWindowsPowerShell(
  * share is another computer. A drive letter that doesn't stand for a device, as `subst` makes, is
  * `SUBST`. For each path it prints its attributes and, for one that is not a link, its owner and
  * each access entry's type, flags, rights and SID, from the binary form (`null` for no access list).
+ * The rights are in hexadecimal, which no region's own minus sign can change. After the paths come
+ * the record's copies found in the home (`COPY`), each by its name in place of a number.
  * The paths up to `CLAWTRATE_HOME_AT` go from the disk down to the home, each inside the one before:
  * once one is a link, not a folder, or unreadable, nothing after it is looked at (`unread`), and
  * once one is missing, nothing after it is there. On a disk that isn't NTFS no path is looked at.
@@ -306,31 +332,39 @@ const SCRIPT = [
   "  $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($me, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))",
   "  [void][IO.Directory]::CreateDirectory($paths[$homeAt], $acl)",
   "}",
+  "$count = $paths.Length",
   "for ($i = 0; $i -lt $paths.Length; $i++) {",
-  '  if ($cut) { "$i|$cut"; continue }',
   "  $p = $paths[$i]",
+  "  $at = $i",
+  "  if ($i -ge $count) { $at = [IO.Path]::GetFileName($p) }",
+  '  if ($cut) { "$at|$cut"; continue }',
   "  try {",
   "    $attributes = [int][IO.File]::GetAttributes($p)",
-  '    $line = "$i|$attributes"',
+  '    $line = "$at|$attributes"',
   "    if (($attributes -band 0x400) -eq 0) {",
   "      if ($attributes -band 0x10) { $sd = [IO.Directory]::GetAccessControl($p, 'Owner,Access') }",
   "      else { $sd = [IO.File]::GetAccessControl($p, 'Owner,Access') }",
   "      $raw = [Security.AccessControl.RawSecurityDescriptor]::new($sd.GetSecurityDescriptorBinaryForm(), 0)",
   "      $aces = 'null'",
   "      if ($null -ne $raw.DiscretionaryAcl) {",
-  "        $aces = @(foreach ($ace in $raw.DiscretionaryAcl) { '{0},{1},{2},{3}' -f [int]$ace.AceType, [int]$ace.AceFlags, $ace.AccessMask, $ace.SecurityIdentifier }) -join ';'",
+  "        $aces = @(foreach ($ace in $raw.DiscretionaryAcl) { '{0},{1},{2:x8},{3}' -f [int]$ace.AceType, [int]$ace.AceFlags, $ace.AccessMask, $ace.SecurityIdentifier }) -join ';'",
   "      }",
   "      $line += '|' + $raw.Owner + '|' + $aces",
+  "    }",
+  "    if ($i -eq $homeAt -and ($attributes -band 0x410) -eq 0x10) {",
+  "      foreach ($each in [IO.Directory]::GetFileSystemEntries($p)) {",
+  `        if ([IO.Path]::GetFileName($each) -match '${COPY.source}') { $paths += $each }`,
+  "      }",
   "    }",
   "    $line",
   "    if ($i -le $homeAt -and (($attributes -band 0x400) -or -not ($attributes -band 0x10))) { $cut = 'unread' }",
   "  }",
   "  catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {",
-  '    "$i|missing"',
+  '    "$at|missing"',
   "    if ($i -le $homeAt) { $cut = 'missing' }",
   "  }",
   "  catch {",
-  '    "$i|error"',
+  '    "$at|error"',
   "    if ($i -le $homeAt) { $cut = 'unread' }",
   "  }",
   "}",
@@ -367,6 +401,13 @@ const plainPath = (full: string): boolean =>
     .slice(3)
     .split("\\")
     .every((part) => part !== "" && !/[.\s]$/.test(part) && !/[:<>"|?*\p{Cc}]/u.test(part));
+
+/** Why Windows PowerShell gave no facts, for the person: `error` is what its run failed with. */
+const whyNoFacts = (error: unknown): string =>
+  // Node ends a run that is over its time (`POWERSHELL_MS`), and says so.
+  (error as { killed?: boolean } | undefined)?.killed === true
+    ? "Windows PowerShell took too long. Try again in a moment."
+    : "Windows PowerShell couldn't run its check. A security program or a rule on this computer may be blocking it.";
 
 /** The control files, which the channel itself judges and replaces (`control-windows.ts`). */
 const CONTROL_NAMES = new Set<string>([CONTROL_FILE, CONTROL_FILE_NEW]);
@@ -406,6 +447,9 @@ export async function checkWindowsHome(
   ];
   const homeAt = above.length;
   const judged = async (make: boolean) => {
+    const could = make
+      ? `The engine could not make its home ${home}`
+      : `The engine could not check who can open ${home}`;
     let stdout: string;
     try {
       stdout = await read(
@@ -415,14 +459,14 @@ export async function checkWindowsHome(
         make,
       );
     } catch (error) {
-      const line = make
-        ? `The engine could not make its home ${home}.`
-        : `The engine could not check who can open ${home}.`;
-      throw new Error(line, { cause: error });
+      throw new Error(`${could}: ${whyNoFacts(error)}`, { cause: error });
     }
     const facts = parseHomeFacts(stdout, paths.length);
-    if (facts === undefined) throw new Error(`The engine could not check who can open ${home}.`);
-    return judgeWindowsHome(home, paths, facts, use);
+    if (facts === undefined) throw new Error(`${could}: ${whyNoFacts(undefined)}`);
+    // A command opens none of the record's copies, so it judges none.
+    const copies = use === "serve" ? facts.copies : [];
+    const found = copies.map((name) => [win32.join(full, name), "file"] as const);
+    return judgeWindowsHome(home, [...paths, ...found], facts, use);
   };
   let verdict = await judged(false);
   // Made, then judged again as it now is: one that was there all along is judged as it is.

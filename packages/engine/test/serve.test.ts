@@ -319,7 +319,50 @@ const codeOf = (text: string): string => /^Code: (\S+)$/m.exec(text)?.[1] ?? "";
 
 describe("serve", () => {
   it("has a default home of its own under the person's home", () => {
-    expect(defaultServeHome("/made-up/person")).toBe("/made-up/person/.clawtrate-engine");
+    for (const platform of ["darwin", "linux"] as const) {
+      expect(defaultServeHome("/made-up/person", platform)).toBe(
+        "/made-up/person/.clawtrate-engine",
+      );
+    }
+  });
+
+  it("#2107: on macOS and Linux keeps its control socket, with no home check and no control file", async () => {
+    const { personHome, home } = homes();
+    const checked: string[] = [];
+    const checkHome = (asked: string) => {
+      checked.push(asked);
+      return Promise.resolve({ home: asked, found: "ready" as const });
+    };
+    const out = output();
+    const stop = new AbortController();
+    const serving = await runServe({
+      argv: ["--home", home, "--port", String(await freePort())],
+      agents: agents(),
+      env: {},
+      personHome,
+      platform: process.platform,
+      checkHome,
+      setUp: setUpStand(personHome).setUp,
+      stdout: out.stream,
+      stop: stop.signal,
+    });
+    onTestFinished(async () => {
+      stop.abort();
+      await serving.closed;
+    });
+    expect(readdirSync(home).filter((name) => name.startsWith("control"))).toEqual([
+      CONTROL_SOCKET,
+    ]);
+    const { platform } = process;
+    await runStatus({
+      argv: ["--home", home],
+      personHome,
+      platform,
+      checkHome,
+      stdout: out.stream,
+    });
+    expect(out.text).toContain(`listens on 127.0.0.1:${serving.engine.port}.`);
+    expect(checked).toEqual([]);
   });
 
   it("listens, says where, keeps its port, and stops on its signal", async () => {

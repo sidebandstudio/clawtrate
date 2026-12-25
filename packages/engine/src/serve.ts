@@ -26,7 +26,7 @@ import { MARK_WORDS } from "./devices/mark-words.ts";
 import { isDeviceName, type ShellLan } from "./wire/frames.ts";
 import { LAN_NO_ADDRESS, lanPortTaken, type LanSetUp } from "./lan/lan.ts";
 import { Refusal } from "./refusal.ts";
-import { shellWord } from "./shell-word.ts";
+import { shellWord, windowsWord } from "./shell-word.ts";
 import {
   CURRENT_LINK,
   launcherLeads,
@@ -118,9 +118,13 @@ const parsePort = (value: string | undefined): number | undefined => {
   return port;
 };
 
-const homeOf = (given: string | undefined, personHome: string): string => {
+const homeOf = (
+  given: string | undefined,
+  personHome: string,
+  platform: NodeJS.Platform,
+): string => {
   if (given === "") throw new Refusal("--home takes a folder.", "usage");
-  return given ?? defaultServeHome(personHome);
+  return given ?? defaultServeHome(personHome, platform);
 };
 
 /** How long a look at whether a port answers waits. */
@@ -243,9 +247,13 @@ export function sharingOffCommand(
   programRoot: string | undefined,
   home: string,
   personHome: string,
+  platform: NodeJS.Platform = process.platform,
 ): string {
   const typed = typedAs(programRoot, home, personHome);
-  const inHome = resolve(home) === defaultServeHome(personHome);
+  const inHome = resolve(home) === defaultServeHome(personHome, platform);
+  if (platform === "win32") {
+    return `clawtrate-engine sharing off${homeFlag({ given: inHome ? undefined : home, platform })}`;
+  }
   return `${typed?.program ?? "clawtrate-engine"} sharing off${inHome ? "" : ` --home ${typed?.home ?? home}`}`;
 }
 
@@ -309,14 +317,18 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     strict: true,
     allowPositionals: false,
   });
-  const asked = homeOf(values.home, options.personHome);
+  const asked = homeOf(values.home, options.personHome, options.platform);
   const port = parsePort(values.port);
   // On Windows the home is checked, and made when missing, before anything in it is read; its full
-  // path is the one used from then on.
-  const home =
-    options.platform === "win32"
-      ? (await (options.checkHome ?? checkWindowsHome)(asked, "serve")).home
-      : asked;
+  // path is the one used and printed from then on.
+  const windows = options.platform === "win32";
+  const home = windows
+    ? (await (options.checkHome ?? checkWindowsHome)(asked, "serve")).home
+    : asked;
+  const typedHome = {
+    given: windows && values.home !== undefined ? home : values.home,
+    platform: options.platform,
+  };
   // A settings file that can't be read or understood fails the start before anything else.
   readKept(home);
   rotateServiceLog(home, options.env[SERVICE_ENV] === "1");
@@ -334,7 +346,12 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ownerSecret: makeSecret(),
     waitForYes: "never",
     // No app is given the owner's credential, so none can turn sharing off.
-    sharingOffCommand: sharingOffCommand(options.programRoot, home, options.personHome),
+    sharingOffCommand: sharingOffCommand(
+      options.programRoot,
+      home,
+      options.personHome,
+      options.platform,
+    ),
     ...(command !== undefined && { administratorCommand: command }),
     ...(options.markTerminal && { markTerminal: options.markTerminal }),
     ...(options.markAdministrator && { markAdministrator: options.markAdministrator }),
@@ -372,11 +389,11 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   options.stdout.write(
     engine.held !== undefined
       ? // Held closed: it listens nowhere, and no device can be let in.
-        `The engine in ${home} is not open to apps. To see why, run \`${typed} status${homeFlag(values.home)}\`.\n`
+        `The engine in ${home} is not open to apps. To see why, run \`${typed} status${homeFlag(typedHome)}\`.\n`
       : [
           `The engine is running in ${home}.`,
           `It listens on 127.0.0.1:${engine.port}.`,
-          `To let a device in, run: ${typed} pair${homeFlag(values.home)}`,
+          `To let a device in, run: ${typed} pair${homeFlag(typedHome)}`,
           "",
         ].join("\n"),
   );
@@ -456,8 +473,11 @@ const tunnelOf = (status: Record<string, unknown>) =>
     | { on: boolean; host?: string; command: string; leftover?: { command: string } }
     | undefined;
 
-const homeFlag = (given: string | undefined): string =>
-  given === undefined ? "" : ` --home ${shellWord(given)}`;
+/** `--home` as a command names it; nothing for the default home. */
+const homeFlag = ({ given, platform }: Pick<ControlPlace, "given" | "platform">): string =>
+  given === undefined
+    ? ""
+    : ` --home ${platform === "win32" ? windowsWord(given) : shellWord(given)}`;
 
 /**
  * The engine's key is gone or can't be read, in words for the Terminal: `command` with `--new-key`
@@ -498,18 +518,30 @@ type ControlPlace = Pick<ControlCommandOptions, "platform" | "program" | "checkH
   given: string | undefined;
 };
 
-/** Where a command asks: its home, and what its lines name. */
-const placeOf = (
+/**
+ * Where a command asks: its home, and what its lines name. On Windows the home is checked here,
+ * once, and its full path is the one the command reads, asks and names from then on, never the one
+ * typed: `C:` and `C:\` are two folders.
+ */
+async function placeOf(
   home: string,
   given: string | undefined,
-  { platform, program, checkHome }: ControlCommandOptions,
-): ControlPlace => ({
-  home,
-  given,
-  platform,
-  ...(program !== undefined && { program }),
-  ...(checkHome && { checkHome }),
-});
+  {
+    platform,
+    program,
+    checkHome = checkWindowsHome,
+  }: Pick<ControlCommandOptions, "platform" | "program" | "checkHome">,
+): Promise<ControlPlace> {
+  const place = { platform, ...(program !== undefined && { program }) };
+  if (platform !== "win32") return { ...place, home, given };
+  const checked = await checkHome(home, "reach");
+  return {
+    ...place,
+    home: checked.home,
+    given: given === undefined ? undefined : checked.home,
+    checkHome: () => Promise.resolve(checked),
+  };
+}
 
 async function ask(
   { home, given, platform, program = PROGRAM_NAME, checkHome }: ControlPlace,
@@ -522,7 +554,7 @@ async function ask(
   } catch (error) {
     if (error instanceof NoEngineError) {
       throw new Refusal(
-        `No engine is running in ${home}; start one with: ${program} serve${homeFlag(given)}`,
+        `No engine is running in ${home}; start one with: ${program} serve${homeFlag({ given, platform })}`,
         "no-engine",
         { cause: error },
       );
@@ -808,7 +840,7 @@ async function renewKey(where: ControlPlace, root = false): Promise<boolean> {
  */
 export async function runPair(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, true, true);
-  const home = homeOf(values.home, options.personHome);
+  const home = homeOf(values.home, options.personHome, options.platform);
   const { platform } = options;
   if (values.mine === true) {
     const { host, tailscale, here, lan, "new-key": newKey, json } = values;
@@ -817,7 +849,7 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
     if (platform !== "darwin") throw new Refusal(MARK_WORDS.unavailable, "platform");
     if (options.euid !== 0)
       throw new Refusal(MARK_WORDS.needsSudo(options.program ?? PROGRAM_NAME), "not-administrator");
-    return markAsAdministrator(placeOf(home, values.home, options), options);
+    return markAsAdministrator(await placeOf(home, values.home, options), options);
   }
   if (values.tailscale === true && values.host !== undefined) {
     throw new Refusal("--tailscale and --host can't be given together.", "usage");
@@ -848,11 +880,11 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
       throw new Refusal("--host takes a name, with a port when it is not 443.", "usage");
   }
   const root = options.euid === 0;
-  const where = placeOf(home, values.home, options);
+  const where = await placeOf(home, values.home, options);
   // As root, nothing a device could be given comes from the home or the control socket.
   const status = root ? undefined : await ask(where, { request: "status" });
   const renewed = values["new-key"] === true ? { made: await renewKey(where, root) } : undefined;
-  let host = given ?? (values.tailscale === true || root ? undefined : readKept(home).host);
+  let host = given ?? (values.tailscale === true || root ? undefined : readKept(where.home).host);
   if (values.tailscale === true) {
     const on = await ask(where, { request: "tunnel-on" }, root ? forRoot() : undefined);
     if (on.result !== "on") {
@@ -864,7 +896,7 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
     if (!root) host = on.host as string;
   }
   // Root writes nothing in the person's home.
-  if (given !== undefined && !root) keep(home, { host: given });
+  if (given !== undefined && !root) keep(where.home, { host: given });
   const program = options.program ?? PROGRAM_NAME;
   // With no host, the engine gives the one its tunnel serves it at, and makes no code without one.
   const noAddress = (reason: string) =>
@@ -872,12 +904,12 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
       ? new Refusal(
           root
             ? "This engine has no address of its own. Run the same command again with --host <name>, the address you reach it at, or with --tailscale, which adds one on Tailscale."
-            : `This engine can only be reached from this computer. Give the address a tunnel serves port ${status?.port as number} at, with: ${program} pair${homeFlag(values.home)} --host <name>; or let the engine add one on Tailscale, with: ${program} pair${homeFlag(values.home)} --tailscale`,
+            : `This engine can only be reached from this computer. Give the address a tunnel serves port ${status?.port as number} at, with: ${program} pair${homeFlag(where)} --host <name>; or let the engine add one on Tailscale, with: ${program} pair${homeFlag(where)} --tailscale`,
           "no-address",
         )
       : reason === "slow"
         ? new Refusal(`${tunnelReason(reason)} No code was made.`, "slow")
-        : (noKey(`pair${homeFlag(values.home)}`, reason, options.program) ?? noMark(reason));
+        : (noKey(`pair${homeFlag(where)}`, reason, options.program) ?? noMark(reason));
   const answer = await onItsPort(
     () =>
       askCode(
@@ -923,7 +955,7 @@ async function onItsPort(
     const again =
       renewed === undefined
         ? "this again."
-        : `this: ${options.program ?? PROGRAM_NAME} pair${homeFlag(where.given)}`;
+        : `this: ${options.program ?? PROGRAM_NAME} pair${homeFlag(where)}`;
     const words = portHeld(port, again, renewed?.made);
     await ask(where, { request: "lan-on" }, (refused) =>
       refused === lanPortTaken(port) ? new Refusal(words, error.reason) : error,
@@ -999,14 +1031,14 @@ async function pairLan(
   values: { home?: string; json?: boolean },
   options: ControlCommandOptions,
 ): Promise<void> {
-  const where = placeOf(home, values.home, options);
+  const where = await placeOf(home, values.home, options);
   const make = () =>
     askCode(
       where,
       { request: "code", lan: true },
       options,
       (reason) =>
-        noKey(`pair${homeFlag(values.home)}`, reason, options.program) ??
+        noKey(`pair${homeFlag(where)}`, reason, options.program) ??
         noMark(reason) ??
         new Refusal(reason, "lan"),
     );
@@ -1024,7 +1056,7 @@ async function pairHere(
   values: { home?: string; json?: boolean; "new-key"?: boolean },
   options: ControlCommandOptions,
 ): Promise<void> {
-  const where = placeOf(home, values.home, options);
+  const where = await placeOf(home, values.home, options);
   const json = values.json === true;
   if (values["new-key"] === true) await renewKey(where, options.euid === 0);
   // Without the engine's key there is no link, and no screen takes the code alone.
@@ -1075,13 +1107,18 @@ export async function runStatus(
   },
 ): Promise<number> {
   const values = parseControlArgs(options.argv, false, true);
-  const home = homeOf(values.home, options.personHome);
+  const where = await placeOf(
+    homeOf(values.home, options.personHome, options.platform),
+    values.home,
+    options,
+  );
+  const { home } = where;
   const json = values.json === true;
   const updated = options.lastUpdate?.(home);
   const lastUpdate = lastUpdateJson(updated);
   /** Its line after `said`, of an engine on `version`. */
   const withUpdate = (said: string, version?: string): string => {
-    const command = `${options.program ?? PROGRAM_NAME} update${homeFlag(values.home)}`;
+    const command = `${options.program ?? PROGRAM_NAME} update${homeFlag(where)}`;
     return updated === undefined ? said : `${said}\n${lastUpdateLine(updated, command, version)}`;
   };
   // An engine not open to apps answers its status with why (`ClosedControl`), never `ok`.
@@ -1089,7 +1126,7 @@ export async function runStatus(
     home,
     { request: "status" },
     options.platform,
-    options.checkHome,
+    where.checkHome,
   ).catch(() => undefined);
   if (closed?.ok === false && (closed.reason === "settling" || closed.reason === "held")) {
     options.stdout.write(
@@ -1101,7 +1138,7 @@ export async function runStatus(
   }
   let status: ControlAnswer & { ok: true };
   try {
-    status = await ask(placeOf(home, values.home, options), { request: "status" });
+    status = await ask(where, { request: "status" });
   } catch (error) {
     if (!(error instanceof Refusal) || error.reason !== "no-engine") throw error;
     // No engine answers: its service may be installed and not loaded, as one an update from
@@ -1116,7 +1153,7 @@ export async function runStatus(
     }
     if (down === undefined)
       throw new Refusal(withUpdate(error.message), error.reason, { cause: error });
-    const said = `No engine is running in ${home}: its service is installed but ${down === "unloaded" ? "not loaded" : "stopped"}. To start it, run \`${options.program ?? PROGRAM_NAME} service install${homeFlag(values.home)}\`.`;
+    const said = `No engine is running in ${home}: its service is installed but ${down === "unloaded" ? "not loaded" : "stopped"}. To start it, run \`${options.program ?? PROGRAM_NAME} service install${homeFlag(where)}\`.`;
     options.stdout.write(`${withUpdate(said)}\n`);
     return 1;
   }
@@ -1178,8 +1215,8 @@ function closedLine(said: ControlAnswer & { ok: false }, program = PROGRAM_NAME)
  */
 export async function runTunnelOn(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, false, true);
-  const home = homeOf(values.home, options.personHome);
-  const where = placeOf(home, values.home, options);
+  const home = homeOf(values.home, options.personHome, options.platform);
+  const where = await placeOf(home, values.home, options);
   const unavailable = (reason: string) =>
     reason === TUNNEL_NOT_AVAILABLE.refused ? new Refusal(reason, "tunnel") : undefined;
   const on = await ask(where, { request: "tunnel-on" }, unavailable);
@@ -1212,8 +1249,8 @@ export async function runTunnelOn(options: ControlCommandOptions): Promise<void>
 /** Removes the engine's own entry on Tailscale, and names what it leaves for a person to remove. */
 export async function runTunnelOff(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, false);
-  const home = homeOf(values.home, options.personHome);
-  const where = placeOf(home, values.home, options);
+  const home = homeOf(values.home, options.personHome, options.platform);
+  const where = await placeOf(home, values.home, options);
   const off = await ask(where, { request: "tunnel-off" });
   const lines =
     off.result === "failed"
@@ -1248,37 +1285,35 @@ export async function runLanOn(options: ControlCommandOptions): Promise<void> {
     strict: true,
     allowPositionals: false,
   });
-  const home = homeOf(values.home, options.personHome);
+  const home = homeOf(values.home, options.personHome, options.platform);
   const given = parsePort(values.port);
-  const where = placeOf(home, values.home, options);
+  const where = await placeOf(home, values.home, options);
   const request = { request: "lan-on" as const, ...(given === undefined ? {} : { port: given }) };
   const renewed = values["new-key"] === true ? { made: await renewKey(where) } : undefined;
   const on = await ask(where, request, (reason) => {
     const held = Number(/\d+/.exec(reason)?.[0]);
     // The command to run again is the one without `--new-key`.
     if (renewed !== undefined && reason === lanPortTaken(held)) {
-      const flags = `${homeFlag(values.home)}${given === undefined ? "" : ` --port ${given}`}`;
+      const flags = `${homeFlag(where)}${given === undefined ? "" : ` --port ${given}`}`;
       const again = `this: ${options.program ?? PROGRAM_NAME} lan on${flags}`;
       return new Refusal(portHeld(held, again, renewed.made), "lan");
     }
-    return (
-      noKey(`lan on${homeFlag(values.home)}`, reason, options.program) ?? new Refusal(reason, "lan")
-    );
+    return noKey(`lan on${homeFlag(where)}`, reason, options.program) ?? new Refusal(reason, "lan");
   });
   const port = Number(on.port);
   const first = Array.isArray(on.addresses) ? (on.addresses[0] as string | undefined) : undefined;
   options.stdout.write(
     first === undefined
       ? `The engine listens on the local network on port ${port}; this computer has no address there now.\n`
-      : `The engine listens on the local network at ${first}:${port}.\nTo let a device in, run: ${options.program ?? PROGRAM_NAME} pair${homeFlag(values.home)}\n`,
+      : `The engine listens on the local network at ${first}:${port}.\nTo let a device in, run: ${options.program ?? PROGRAM_NAME} pair${homeFlag(where)}\n`,
   );
 }
 
 /** Turns the engine's listener on the local network off; its devices keep their sessions. */
 export async function runLanOff(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, false);
-  const home = homeOf(values.home, options.personHome);
-  const where = placeOf(home, values.home, options);
+  const home = homeOf(values.home, options.personHome, options.platform);
+  const where = await placeOf(home, values.home, options);
   await ask(where, { request: "lan-off" }, (reason) => new Refusal(reason, "lan"));
   options.stdout.write("The engine no longer listens on the local network.\n");
 }
@@ -1286,9 +1321,13 @@ export async function runLanOff(options: ControlCommandOptions): Promise<void> {
 /** Turns sharing off: every device is let go. */
 export async function runSharingOff(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, false);
-  const home = homeOf(values.home, options.personHome);
+  const home = homeOf(values.home, options.personHome, options.platform);
+  // Without the program: its line has always named the engine by its name alone.
   const { platform, checkHome } = options;
-  const where = { home, given: values.home, platform, ...(checkHome && { checkHome }) };
+  const where = await placeOf(home, values.home, {
+    platform,
+    ...(checkHome && { checkHome }),
+  });
   await ask(where, { request: "sharing-off" });
   options.stdout.write("Sharing is off. Every device has to pair again.\n");
 }

@@ -1,13 +1,9 @@
-// The control channel on Windows (#2107). There a socket file can't keep other accounts out:
-// `listen(path)` makes a named pipe, and Node can neither give it an access list nor refuse other
-// computers. So `serve` listens on a port of 127.0.0.1 the system picks at each start, and writes
-// that port with a key of 32 random bytes, also new at each start, to `control.json` in the home,
-// which only this account can open (`home-windows.ts`). Any program on the computer can connect to
-// the port, so the connection is TLS 1.2 with that key as its pre-shared key (RFC 4279 and 5489,
-// done by Node's own TLS): each side proves it holds the key, the key itself is never sent, and
-// every connection has keys of its own. Until its handshake ends, within the control socket's
-// deadline, a connection is answered nothing and holds none of the owner's places. After the
-// handshake the request and answer are the control socket's own (`control.ts`).
+// The control channel on Windows (#2107): a port of 127.0.0.1 the system picks, and a key, both new
+// at each start and written to `control.json` in the home, which only this account can open
+// (`home-windows.ts`). Any program on the computer can connect to the port, so the connection is TLS
+// with that key as its pre-shared key, and is told nothing until its handshake has proved the key.
+// After that the request and answer are the control socket's own (`control.ts`). Why not a named
+// pipe, and what this keeps out, is in `docs/decisions.md`.
 import { randomBytes } from "node:crypto";
 import {
   closeSync,
@@ -25,6 +21,7 @@ import { connect, createServer } from "node:tls";
 import {
   askOn,
   controlFailure,
+  NoAnswerError,
   NoEngineError,
   type ControlAnswer,
   type ControlRequest,
@@ -226,9 +223,10 @@ function readControlFile(home: string): ControlEntry {
 /**
  * Sends `request` to the engine serving `home` on Windows, whose home has been checked, and
  * resolves with its answer, waiting `waitMs` for it. The request is sent only once the handshake has
- * proved that what answers holds the key. With no control file there, nothing listening at its
- * port, or a program there that does not prove it holds the key within `deadlineMs`, it rejects
- * with `NoEngineError`, and nothing that program sent is read.
+ * proved that what answers holds the key, and nothing sent before that is read. With no control
+ * file there, nothing listening at its port, or a program there that ends the handshake without the
+ * key, it rejects with `NoEngineError`. A handshake not over within `deadlineMs` is `NoAnswerError`:
+ * the engine may only be slow, and nothing there said it isn't the engine.
  */
 export function askWindowsControl(
   home: string,
@@ -253,7 +251,7 @@ export function askWindowsControl(
     checkServerIdentity: () => undefined,
   });
   let secured = false;
-  const handshake = setTimeout(() => socket.destroy(notEngine()), deadlineMs);
+  const handshake = setTimeout(() => socket.destroy(new NoAnswerError()), deadlineMs);
   socket.once("secureConnect", () => {
     secured = true;
     clearTimeout(handshake);
@@ -261,6 +259,7 @@ export function askWindowsControl(
   socket.once("close", () => clearTimeout(handshake));
   return askOn(socket, "secureConnect", request, waitMs, (error, answerRead) => {
     const failed = controlFailure(error, answerRead);
-    return secured || failed instanceof NoEngineError ? failed : notEngine();
+    const said = failed instanceof NoEngineError || failed instanceof NoAnswerError;
+    return secured || said ? failed : notEngine();
   });
 }
