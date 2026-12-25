@@ -48,6 +48,7 @@ import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { useLastVerified, useMachineChange } from "./machine-change.ts";
 import "./bots/bots.css";
+import { FromSettings } from "./bots/Dialog.tsx";
 import { OPENCLAW_UPDATES_HEADING, OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { AppearanceModes, AppearanceSection } from "./appearance/AppearanceSection.tsx";
 import { CloseSettings } from "./settings-close.ts";
@@ -909,18 +910,20 @@ export function Settings({
   return (
     <OpenOpenClawUpdates.Provider value={openOpenClaw}>
       <CloseSettings.Provider value={onClose}>
-        {slots?.nav && slots.pane ? (
-          <>
-            {createPortal(nav, slots.nav)}
-            {createPortal(sectionPart, slots.pane)}
-          </>
-        ) : (
-          // No rail to stand in: the two panes over the whole window.
-          <div className="b-settings-page" data-pane={pane}>
-            {nav}
-            {sectionPart}
-          </div>
-        )}
+        <FromSettings.Provider value={true}>
+          {slots?.nav && slots.pane ? (
+            <>
+              {createPortal(nav, slots.nav)}
+              {createPortal(sectionPart, slots.pane)}
+            </>
+          ) : (
+            // No rail to stand in: the two panes over the whole window.
+            <div className="b-settings-page" data-pane={pane}>
+              {nav}
+              {sectionPart}
+            </div>
+          )}
+        </FromSettings.Provider>
       </CloseSettings.Provider>
     </OpenOpenClawUpdates.Provider>
   );
