@@ -304,10 +304,14 @@ export function RenameField({
 
 // The Settled group ----------------------------------------------------------------
 
+/** The settled tasks read, in how many pages, and where. */
+type ArchivedRead = ArchivedList & { pages: number; shown: ShownStamp };
+
 /**
  * A bot's settled tasks (F-277: its archived ones), read from the engine when the group opens
  * and again when the bot's task list changes; nothing of them is kept. A row reopens its task
- * when pressed; its menu, from a right-click or the keyboard, has Reopen and Delete.
+ * when pressed; its menu, from a right-click or the keyboard, has Reopen and Delete. "Show … more"
+ * reads the page after the last row; a read again reads as many pages as are shown.
  */
 export function ArchivedGroup({
   bot,
@@ -343,36 +347,113 @@ export function ArchivedGroup({
 }) {
   const bridge = useBridge();
   // Where the rows shown were read: a row read on one connection acts there and nowhere else.
-  const [list, setList] = useState<(ArchivedList & { shown: ShownStamp }) | null>(null);
+  const [list, setList] = useState<ArchivedRead | null>(null);
   const asked = useRef(drawnOn);
   useLayoutEffect(() => {
     asked.current = drawnOn;
   });
   const target = drawnOn.target;
   const [error, setError] = useState<string | null>(null);
-  const keys = tasks.map((task) => task.key).join("\n");
+  // "Show … more" pressed and not answered yet, and why the last one failed.
+  const [adding, setAdding] = useState(false);
+  const [notAdded, setNotAdded] = useState<string | null>(null);
+  /** The pages to show: a read goes on until it has them, also one asked for meanwhile. */
+  const wanted = useRef(1);
+  const reading = useRef<object | null>(null);
+  const older = useRef<HTMLButtonElement>(null);
+  /** The row the keyboard goes to once it is drawn. */
+  const focusAt = useRef<string | null>(null);
+  /** The rows shown are older than a read of them all that failed: the next press reads them all. */
+  const behind = useRef(false);
+  // In no order of their own: a new message moves a task up, which settles none.
+  const keys = tasks
+    .map((task) => task.key)
+    .sort()
+    .join("\n");
   const goneKeys = [...gone].map(([key, at]) => `${key} ${at}`).join("\n");
   // What the switches let the group list: a change reads it again (F-519, F-563).
   const state = useClawtrateState();
   const shownKinds = `${state.showChannelChats === true}:${state.showOtherToolSessions === true}`;
 
+  /** Reads the pages after `from`, or all of them again, in place of any read under way. */
+  const read = async (from: ArchivedRead | null) => {
+    const mine = (reading.current = {});
+    let next = from ?? { tasks: [], more: true, pages: 0, shown: asked.current };
+    try {
+      while (next.more && next.pages < wanted.current) {
+        const last = next.tasks.at(-1);
+        const after = last && { archivedAt: last.archivedAt ?? 0, key: last.key };
+        const page = await bridge.invoke({
+          type: "listArchived",
+          botId: bot.id,
+          ...(after && { after }),
+        });
+        if (reading.current !== mine) return;
+        const pages: number = next.pages + 1;
+        next = { ...next, tasks: [...next.tasks, ...page.tasks], more: page.more, pages };
+      }
+      focusAt.current = list && keyboardAfter(list, next);
+      behind.current = false;
+      setList(next);
+      setError(null);
+      setNotAdded(null);
+    } catch (failure) {
+      if (reading.current !== mine) return;
+      const why = failure instanceof Error ? failure.message : String(failure);
+      // Rows read where the rail is still drawn stay, also when it was all of them that failed.
+      const stay = list !== null && list.shown.target === asked.current.target;
+      if (stay) wanted.current = list.pages;
+      behind.current ||= from === null;
+      setError(stay ? null : why);
+      setNotAdded(stay ? why : null);
+    }
+    reading.current = null;
+    setAdding(false);
+  };
+  /**
+   * The row the keyboard goes to as `next` takes the place of `had`: the first new one after a
+   * press of the button, and the one nearest when the row or the button it is on goes away.
+   */
+  const keyboardAfter = (had: ArchivedRead, next: ArchivedRead): string | null => {
+    const on = groupRef.current && document.activeElement;
+    if (!on || !groupRef.current?.contains(on)) return null;
+    const listed = (key: string | undefined) => next.tasks.some((task) => task.key === key);
+    let at = -1;
+    if (on !== older.current)
+      at = had.tasks.findIndex(
+        ({ key }) => key === (on as HTMLElement).dataset.key && !listed(key),
+      );
+    else if (next.pages > had.pages) {
+      const before = new Set(had.tasks.map((task) => task.key));
+      at = next.tasks.findLastIndex((task) => before.has(task.key)) + 1;
+    } else if (!next.more) at = next.tasks.length;
+    return at < 0 ? null : ((next.tasks[at] ?? next.tasks.at(-1))?.key ?? null);
+  };
+  const readAgain = useRef(read);
+  useLayoutEffect(() => {
+    readAgain.current = read;
+  });
   useEffect(() => {
     if (!open) return;
-    let live = true;
-    const shown = asked.current;
-    bridge.invoke({ type: "listArchived", botId: bot.id }).then(
-      (next) => {
-        if (!live) return;
-        setList({ ...next, shown });
-        setError(null);
-      },
-      (failure: unknown) =>
-        live && setError(failure instanceof Error ? failure.message : String(failure)),
-    );
+    void readAgain.current(null);
     return () => {
-      live = false;
+      reading.current = null;
     };
   }, [open, bridge, bot.id, bot.archivedTasks, keys, goneKeys, shownKinds, target]);
+  const addOlder = () => {
+    if (list === null) return;
+    wanted.current = list.pages + 1;
+    setAdding(true);
+    setNotAdded(null);
+    // A read under way goes on to the page wanted now, and a second press asks for the same one.
+    if (reading.current === null) void read(behind.current ? null : list);
+  };
+  useLayoutEffect(() => {
+    if (focusAt.current === null) return;
+    const rows = groupRef.current?.querySelectorAll<HTMLElement>("[data-key]") ?? [];
+    [...rows].find((row) => row.dataset.key === focusAt.current)?.focus();
+    focusAt.current = null;
+  }, [list]);
   // Hidden only while the gateway still lists that same archive of the task.
   const shown = list && {
     ...list,
@@ -446,7 +527,13 @@ export function ArchivedGroup({
               <li key={task.key}>
                 {task.cantChange ? (
                   // With a team, one this person can't reopen: only listed.
-                  <div className="task archived-task" data-testid="archived-task" data-kept="">
+                  <div
+                    className="task archived-task"
+                    data-testid="archived-task"
+                    data-key={task.key}
+                    data-kept=""
+                    tabIndex={-1}
+                  >
                     <CheckIcon className="settled-mark" />
                     <span className="task-title">{task.title}</span>
                   </div>
@@ -473,7 +560,32 @@ export function ArchivedGroup({
               </li>
             ))
           )}
-          {shown?.more && <li className="archived-note">{SETTLED_WORDS.more}</li>}
+          {notAdded !== null && !error && (
+            <li className="archived-note" role="alert">
+              {SETTLED_WORDS.failed(notAdded)}
+            </li>
+          )}
+          {shown?.more && !error && (
+            <li>
+              <button
+                ref={older}
+                type="button"
+                className="task task-more show-all"
+                data-testid="archived-older"
+                aria-busy={adding}
+                // Not disabled, which would drop the keyboard while it reads.
+                aria-disabled={adding || undefined}
+                onClick={addOlder}
+              >
+                <ChevronIcon />
+                <span className="task-title">
+                  {adding
+                    ? SETTLED_WORDS.loading
+                    : SETTLED_WORDS.older((bot.archivedTasks ?? 0) - shown.tasks.length)}
+                </span>
+              </button>
+            </li>
+          )}
         </ul>
       )}
     </li>
@@ -487,10 +599,19 @@ export function ArchivedGroup({
  * A notice's button. `undo`: it puts back what was just done, and Cmd/Ctrl+Z runs it (#3355).
  * `disabled`: shown but not usable, and Cmd/Ctrl+Z doesn't run it.
  */
-type NoticeAction = { label: string; onSelect: () => void; undo?: boolean; disabled?: boolean };
+type NoticeAction = {
+  label: string;
+  onSelect: () => void;
+  undo?: boolean;
+  disabled?: boolean;
+  /** The notice stays: its press only asks. */
+  keeps?: true;
+};
 
 export type RailNotice = {
   text: string;
+  /** Drawn in place of `text`. */
+  shown?: ReactNode;
   tone: "danger" | "info";
   action?: NoticeAction;
   second?: NoticeAction;
@@ -588,7 +709,7 @@ export function RailNoticeLine({
           holdBy("keyboard", false);
       }}
     >
-      <span>{notice.text}</span>
+      <span>{notice.shown ?? notice.text}</span>
       {[notice.action, notice.second].map(
         (action) =>
           action && (
@@ -601,7 +722,7 @@ export function RailNoticeLine({
               onClick={() =>
                 leave(() => {
                   action.onSelect();
-                  dismiss();
+                  if (!action.keeps) dismiss();
                 })
               }
             >

@@ -180,6 +180,7 @@ import {
 import {
   ActionScope,
   ItemFeed,
+  useQuickSteps,
   WorkingLine,
   RunFeed,
   RunLine,
@@ -226,7 +227,7 @@ import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles } from "./ReplyFiles.tsx";
 import { AnswerFiles } from "./AnswerFiles.tsx";
 import { CitedOpen } from "./CitedOpen.tsx";
-import { NO_BOTS_WORDS, takesChats, writtenBy } from "./whose.ts";
+import { NO_BOTS_WORDS, quotedAs, takesChats, writtenBy } from "./whose.ts";
 import { citedAnswers } from "./work/cited-answers.ts";
 import { createReplyCache, ReplyCache } from "./Markdown.tsx";
 import { keptApart, MessageBoundary, MessageWords } from "./MessageBoundary.tsx";
@@ -360,6 +361,7 @@ const Turn = memo(function Turn({
                   cut: userCut(item),
                   from: item.from,
                   via: item.via,
+                  writerUnknown: item.writerUnknown,
                 }
               : null
           }
@@ -392,7 +394,7 @@ const Turn = memo(function Turn({
                       className="msg"
                       data-role={role}
                       role="group"
-                      aria-label={by ?? "You"}
+                      aria-label={quotedAs(item)}
                       tabIndex={-1}
                     >
                       <div className="bubble" title={time}>
@@ -822,10 +824,13 @@ const TranscriptView = memo(function TranscriptView({
   const leaving = liveOptions.leaving?.run.id === watched ? liveOptions.leaving : null;
   // Drawing another batch of history or moving the scroll controls does not
   // change any runs. Keep their feeds and the messages that read them intact.
+  // A step that ended at once keeps its running words for a moment, in its card and in this line.
+  const quick = useQuickSteps(transcript.runs, liveOptions.current);
   const live = useMemo(
     () =>
       buildLive(bot, task, transcript, {
         ...liveOptions,
+        quick,
         leaving,
         engine: connection.engine === true,
         reading,
@@ -847,6 +852,7 @@ const TranscriptView = memo(function TranscriptView({
       thinkingShown,
       nothingNewFor,
       teamQuiet,
+      quick,
     ],
   );
   const items: TeamItem[] = transcript.items;
@@ -1615,6 +1621,7 @@ const TranscriptView = memo(function TranscriptView({
           readOnly={!liveOptions.interactive}
           effort={task.effort ?? null}
           runEfforts={runEfforts}
+          quick={quick}
           ctx={reading}
         >
           <WholeReadsProvider reads={wholeReads}>
@@ -1672,10 +1679,11 @@ const TranscriptView = memo(function TranscriptView({
                     ])}
                     messageId={thread.messageId}
                     onClose={() => {
-                      const from = thread.from;
+                      // While the thread still has the keyboard, never a frame later: a key
+                      // pressed straight after goes on from there (#531). The chat stays where the
+                      // reader left it, even with what opened the thread scrolled away.
+                      thread.from?.focus({ preventScroll: true });
                       setThread(null);
-                      // The chat stays where the reader left it, even with what opened the thread scrolled away.
-                      requestAnimationFrame(() => from?.focus({ preventScroll: true }));
                     }}
                   />
                 </MessageProvider>
@@ -1906,6 +1914,8 @@ type LiveOptions = {
   nothingNewFor?: number | null;
   /** The bot waits while someone uses its Mac. */
   personAtMac?: boolean | undefined;
+  /** The calls that have just ended and still say they run (`useQuickSteps`). */
+  quick?: ReadonlySet<string>;
   /**
    * In a bot team's open chat, whose own line (`TeamBand`) says who works, the lead too: its runs
    * whose end isn't said here (`OpenChat.quiet`).
@@ -2192,8 +2202,11 @@ export function buildLive(
           run={active}
           // Read as the status line reads it: with what the gateway said of the task's tools.
           callId={
-            phraseCallOf(active, { ...options.reading, ...readingContextOf(transcript) })?.id ??
-            null
+            phraseCallOf(
+              active,
+              { ...options.reading, ...readingContextOf(transcript) },
+              options.quick,
+            )?.id ?? null
           }
           bot={bot}
           view={status}
@@ -2994,7 +3007,7 @@ export function Conversation({
     section.addEventListener("focusin", onFocus);
     return () => section.removeEventListener("focusin", onFocus);
   }, []);
-  useLayoutEffect(() => {
+  useEffect(() => {
     const gone = lastFocus.current;
     if (!gone || gone.isConnected) return;
     const active = document.activeElement;
@@ -3042,17 +3055,23 @@ export function Conversation({
   );
   const stopNotices: Notice[] =
     transcript && bot
-      ? transcript.runs.flatMap((run) =>
-          run.stopError && !dismissedStops.has(`${run.id}:${run.stopError}`)
+      ? transcript.runs.flatMap((run) => {
+          // Each refusal by when it came: the next one is said, also in the words of one dismissed.
+          const id = `${run.id}:${run.stopErrorAt ?? ""}:${run.stopError}`;
+          return run.stopError && !dismissedStops.has(id)
             ? [
                 {
-                  id: `${run.id}:${run.stopError}`,
-                  title: `Couldn't stop ${bot.name}.`,
-                  reason: run.stopError,
+                  id,
+                  ...(run.stopUnconfirmed
+                    ? {
+                        title: `${bot.name} may still be working.`,
+                        reason: "Clawtrate couldn't confirm that it stopped.",
+                      }
+                    : { title: `Couldn't stop ${bot.name}.`, reason: run.stopError }),
                 },
               ]
-            : [],
-        )
+            : [];
+        })
       : [];
 
   const hasLive =
@@ -3538,7 +3557,8 @@ export function Conversation({
                     const run = transcript?.runs.find((each) =>
                       notice.id.startsWith(`${each.id}:`),
                     );
-                    if (run && task) void send({ type: "stopRun", key: task.key, runId: run.id });
+                    if (run && task)
+                      void send({ type: "stopRun", key: task.key, runId: run.id }).catch(() => {});
                   },
                 })),
                 ...notices.filter((notice) => notice.task === task.key),

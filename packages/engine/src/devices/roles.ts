@@ -26,6 +26,11 @@ export const NEW_MAIN_REFUSED = "Only a Manager or the owner can start a new mai
 /** Why a Member's message goes to no bot whose program the engine can't have ask first. */
 export const CANT_ASK_REFUSED =
   "This bot can't ask before it makes changes, so only Managers and the owner can use it.";
+/** Why a bot that asks before changes doesn't run: `program` is too old where it works, `there`. */
+export const updateToAskLine = (
+  program: string,
+  there = process.platform === "darwin" ? "this Mac" : "this computer",
+): string => `Update ${program} on ${there} to use Ask before changes.`;
 /** Why a Member can't answer, skip or decline in a turn their own words didn't start. */
 export const ANSWER_REFUSED = "Only a Manager or the owner can answer this.";
 
@@ -49,7 +54,7 @@ const ownerDoes = (kind: string): string => (BARE.has(kind) ? "not allowed" : OW
 
 /**
  * Devices, codes and the other computers bots work on: an unassigned device may not ask for these
- * either. Any device may still revoke itself, and no other of the same person's (`server.ts`).
+ * either. Any device may still revoke itself, and another of the same person's (`server.ts`).
  */
 export const PEOPLE_KINDS: ReadonlySet<string> = new Set([
   "device.code.create",
@@ -64,7 +69,10 @@ export const PEOPLE_KINDS: ReadonlySet<string> = new Set([
   "person.remove",
 ]);
 
-/** The people of the engine and codes for them: a Manager's too, for Members alone (`invites.ts`). */
+/**
+ * The people of the engine and codes for them: a Manager's too, for Members and for a device of their
+ * own (`invites.ts`).
+ */
 const INVITE_KINDS: ReadonlySet<string> = new Set([
   "people.list",
   "person.invite",
@@ -99,6 +107,7 @@ export const NOBODYS_KINDS: ReadonlySet<string> = new Set([
   "device.push.clear",
   "bots.deleted.said",
   "agents.look",
+  "machine.models",
   "limits.read",
   "tunnel.look",
   "agent.ask.subscriptions",
@@ -128,14 +137,15 @@ export const IMPORT_KINDS: ReadonlySet<string> = new Set([
  * so its Undo is theirs too. (That of what a bot did to its own skill is judged as
  * `bot.skill.undo`: the server's `judgedAs`.) So is a routine that is nobody's, which runs with
  * their accounts once it is theirs, and the end of what Claude Code kept in a bot's folder, which
- * holds their own answers to it. To read that isn't refused: it answers everyone else that it can't
- * be told (`bots/work.ts`).
+ * holds their own answers to it: to read that isn't refused, it answers everyone else that it can't
+ * be told (`bots/work.ts`). And so is the mark of one of their devices, taken back from another.
  */
 export const OWNERS_KINDS: ReadonlySet<string> = new Set([
   "subscription.add.undo",
   "setting.undo",
   "checkin.claim",
   "bot.kept-always.remove",
+  "device.owner.unmark",
 ]);
 
 /**

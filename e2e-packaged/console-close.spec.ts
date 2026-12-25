@@ -18,7 +18,7 @@ import { join, win32 } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { resolveOnWindows, THIS_HOST } from "../packages/agents/src/codex/launch.ts";
+import { findCodex } from "../packages/agents/src/codex/launch.ts";
 import { withInstallerFolders } from "../packages/engine/src/agents/installers.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { FORBIDDEN_PORTS } from "../e2e/ports.ts";
@@ -282,10 +282,9 @@ async function launchFromConsole(
   place.env = env;
   // The engine looks for Codex on its PATH and then in the installers' folders under the run's home.
   const engineEnv = withInstallerFolders(env, "win32", env.USERPROFILE!);
-  expect(
-    resolveOnWindows("codex", engineEnv, THIS_HOST).toLowerCase(),
-    "the codex the engine would start",
-  ).toBe(join(bin, "codex.cmd").toLowerCase());
+  expect((await findCodex(engineEnv))?.toLowerCase(), "the codex the engine would start").toBe(
+    join(bin, "codex.exe").toLowerCase(),
+  );
   const exe = packagedExecutable(process.env.CLAWTRATE_PACKAGED_APP!);
   // The helper's environment and folder reach the app through the launcher's shell unchanged.
   const helper = spawn(
@@ -408,17 +407,27 @@ test.afterAll(async () => {
   if (problems.length > 0) throw new Error(problems.join("\n"));
 });
 
+/** What the Codex stand-in wrote so far: nothing before its first line, or while it holds the file. */
+function recorded(): string {
+  try {
+    return readFileSync(first.record, "utf8");
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "EBUSY") return "";
+    throw error;
+  }
+}
+
 test("#312: an agent program the engine starts opens no console window", async () => {
-  // The stand-in compiles its helper as it starts, which can be slow on a runner's first compile.
   test.setTimeout(150_000);
   // The window follows the engine's shell once it shows, and the engine then looks at Codex.
+  let said = "";
   await expect
-    .poll(() => readFileSync(first.record, { encoding: "utf8", flag: "a+" }), {
+    .poll(() => (said = recorded()), {
       message: "the Codex stand-in reported its console",
       timeout: 120_000,
     })
     .toMatch(/^window \d+ -?\d+\r?$/m);
-  const said = readFileSync(first.record, "utf8");
   const windows = [...said.matchAll(/^window (\d+) (-?\d+)\r?$/gm)];
   expect(
     windows.map((match) => ({ pid: Number(match[1]), window: Number(match[2]) })),

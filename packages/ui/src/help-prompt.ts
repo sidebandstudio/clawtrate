@@ -28,6 +28,8 @@ export const HELP_WORDS = {
   checking: "Checking…",
   engineLead:
     "These checks read what your bots' engine recorded and last saw of their programs. They ask no model anything, and send nothing anywhere else.",
+  /** After why the computer a bot works on matters, to someone who may remove it. */
+  goneForGood: "If it's gone for good, remove it in Settings › Computers.",
   from: (source: string) => `From: ${source}`,
 } as const;
 

@@ -65,6 +65,44 @@ describe("the words of the engine's lines", () => {
     expect(said({ ...renamed, undone: true })).toBe("Back to Ada.");
   });
 
+  it("#2531: says where the bot moved here from, how it works, and what of it is on", () => {
+    const moved = { kind: "bot-moved", botId: "ada", permissions: "ask", routines: 0 } as const;
+    const here = "Ada moved here from MacBook, and keeps working there.";
+    const from = "MacBook";
+    expect(said({ ...moved, from, rules: true, routines: 2 })).toBe(
+      `${here} It asks before changes, has rules of its own, and 2 of its routines are on.`,
+    );
+    expect(said({ ...moved, from, routines: 1 })).toBe(
+      `${here} It asks before changes, and one of its routines is on.`,
+    );
+    expect(said({ ...moved, from })).toBe(`${here} It asks before changes.`);
+    expect(said({ ...moved, from, rules: true })).toBe(
+      `${here} It asks before changes and has rules of its own.`,
+    );
+    expect(said({ ...moved, from, permissions: "full", routines: 1 })).toBe(
+      `${here} It works without asking, and one of its routines is on.`,
+    );
+    expect(said(moved)).toBe("Ada moved here. It asks before changes.");
+  });
+
+  it("#2990: says of a bot that moved here on an agent that decides when it asks that it does, with its rules and routines", () => {
+    const moved = { kind: "bot-moved", botId: "ada", decides: "Kiro", routines: 0 } as const;
+    const decides = "Kiro decides by itself when it asks.";
+    for (const permissions of ["ask", "full"] as const) {
+      const on = { ...moved, permissions };
+      expect(said(on)).toBe(`Ada moved here. ${decides}`);
+      expect(said({ ...on, from: "MacBook", rules: true, routines: 2 })).toBe(
+        `Ada moved here from MacBook, and keeps working there. ${decides} Ada has rules of its own, and 2 of Ada's routines are on.`,
+      );
+      expect(said({ ...on, rules: true })).toBe(
+        `Ada moved here. ${decides} Ada has rules of its own.`,
+      );
+      expect(said({ ...on, routines: 1 })).toBe(
+        `Ada moved here. ${decides} One of Ada's routines is on.`,
+      );
+    }
+  });
+
   it("#3190: says the bot can't use Clawtrate's tools, naming the program and what to change", () => {
     expect(said({ kind: "tools-shadowed", agent: "claude" })).toBe(
       "Ada can't use Clawtrate's tools: Claude Code has another tool server named “clawtrate”. " +
@@ -76,6 +114,44 @@ describe("the words of the engine's lines", () => {
     );
     // A program it can't name gives no line.
     expect(said({ kind: "tools-shadowed", agent: "kiro" } as unknown as EngineLine)).toBeNull();
+  });
+
+  it("#5080: says that the connected tools a bot's folder brings stay off while it asks first", () => {
+    expect(said({ kind: "folder-tools-off" })).toBe(
+      "Ada's folder brings connected tools of its own. They stay off while Ada asks first.",
+    );
+  });
+
+  it("#5080: says that a bot asks about every command, or works without its folder's settings", () => {
+    expect(said({ kind: "folder-asks-each" })).toBe(
+      "Ada asks about every command, because its folder has Claude Code settings of its own.",
+    );
+    const words =
+      "Ada's folder has Claude Code settings that don't go with Ask before changes. Ada works without them";
+    for (const [missing, then] of [
+      [[], "."],
+      [["helpers"], ", and without the folder's helpers."],
+      [["tools"], ", and without the folder's connected tools."],
+      [["helpers", "commands"], ", and without the folder's helpers and commands."],
+      [
+        ["helpers", "commands", "tools", "plugins"],
+        ", and without the folder's helpers, commands, connected tools and plugins.",
+      ],
+    ] as const)
+      expect(said({ kind: "folder-settings-off", missing })).toBe(`${words}${then}`);
+    for (const [missing, skills, then] of [
+      [[], "some", "some of the folder's skills"],
+      [[], "all", "the folder's skills"],
+      [["tools"], "some", "the folder's connected tools and some of its skills"],
+      [["helpers", "commands"], "some", "the folder's helpers, commands and some of its skills"],
+      [["helpers", "commands"], "all", "the folder's helpers, commands and skills"],
+    ] as const)
+      expect(said({ kind: "folder-settings-off", missing, skills })).toBe(
+        `${words}, and without ${then}.`,
+      );
+    // A newer engine's word it doesn't know is left out.
+    const newer = { kind: "folder-settings-off", missing: [], skills: "few" };
+    expect(said(newer as unknown as EngineLine)).toBe(`${words}.`);
   });
 
   it("#4093: says a bot's move to another model, its Undo, and a subscription it checked", () => {
@@ -332,8 +408,9 @@ describe("the words of the engine's lines", () => {
     const source = readFileSync(new URL("../src/engine-lines.ts", import.meta.url), "utf8");
     const imports = source.match(/^import .*$/gm) ?? [];
     expect(imports).toEqual([
-      'import type { EngineLine, LimitLowered, RunsOnSide } from "@clawtrate/core";',
+      'import { nameInWords, type EngineLine, type LimitLowered, type RunsOnSide } from "@clawtrate/core";',
       'import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";',
+      'import { botMovedLine } from "@clawtrate/engine/ask-words";',
       'import { subscriptionNameOf, type NamePlace } from "@clawtrate/engine/subscription-name";',
       'import { botChangedWords } from "./bots/changed-words.ts";',
       'import { blockedWords } from "./bots/rule-words.ts";',
@@ -345,6 +422,7 @@ describe("the words of the engine's lines", () => {
       "../src/bots/rule-words.ts",
       "../src/bots/words.ts",
       "../src/cards/stop-asking-words.ts",
+      "../../engine/src/bots/ask-words.ts",
       "../../engine/src/wire/subscription-name.ts",
     ]) {
       const words = readFileSync(new URL(file, import.meta.url), "utf8");

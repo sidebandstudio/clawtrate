@@ -66,3 +66,60 @@ describe("the line that says a bot can't use Clawtrate's tools", () => {
     expect(record.snapshot(taskId).messages).toEqual([]);
   });
 });
+
+it.each([
+  [{ folderToolsOff: true }, { kind: "folder-tools-off" }],
+  [{ folderAsksEach: true }, { kind: "folder-asks-each" }],
+  [
+    { folderSettingsOff: { helpers: true } },
+    { kind: "folder-settings-off", missing: ["helpers", "commands"] },
+  ],
+  [{ folderSettingsOff: { helpers: false } }, { kind: "folder-settings-off", missing: [] }],
+  [
+    { folderSettingsOff: { helpers: false, missing: ["tools"] } },
+    { kind: "folder-settings-off", missing: ["tools"] },
+  ],
+  [
+    {
+      folderSettingsOff: {
+        helpers: false,
+        missing: ["plugins", "tools", "commands", "helpers", "a word"],
+      },
+    },
+    { kind: "folder-settings-off", missing: ["helpers", "commands", "tools", "plugins"] },
+  ],
+  [
+    { folderSettingsOff: { helpers: false, missing: [], skills: "some" } },
+    { kind: "folder-settings-off", missing: [], skills: "some" },
+  ],
+  [
+    { folderSettingsOff: { helpers: false, missing: [], skills: "all" } },
+    { kind: "folder-settings-off", missing: [], skills: "all" },
+  ],
+  [
+    { folderSettingsOff: { helpers: false, missing: ["tools"], skills: "some" } },
+    { kind: "folder-settings-off", missing: ["tools"], skills: "some" },
+  ],
+  [
+    { folderSettingsOff: { helpers: false, missing: ["tools"], skills: "all" } },
+    { kind: "folder-settings-off", missing: ["tools"], skills: "all" },
+  ],
+  [
+    { folderSettingsOff: { helpers: false, missing: [], skills: "a word" } },
+    { kind: "folder-settings-off", missing: [] },
+  ],
+])(
+  "#5080: a line about a bot's folder is drawn in the words the engine wrote, %#",
+  (notice, line) => {
+    const record = testRecord(undefined, { newId: randomUUID });
+    const taskId = taskIdOf(createTask(record));
+    record.commit({ id: "notice", kind: "turn.notice", payload: { taskId, ...notice }, at: 5000 });
+    const shown = record.snapshot(taskId);
+    const held = fromSnapshot({ t: "task.snapshot", taskId, ...shown, task: shown.task ?? null });
+    const { items } = transcriptOf(taskId, held, null);
+    expect(items.map((item) => item.engineLine)).toEqual([line]);
+    const { text } = held.messages[0]!;
+    const bot = /^(.+?)(?:'s folder| asks)/u.exec(text)![1]!;
+    expect(drawn(items[0]!, bot)).toBe(text);
+  },
+);

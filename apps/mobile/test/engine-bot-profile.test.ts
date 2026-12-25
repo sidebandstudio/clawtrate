@@ -7,10 +7,17 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AttachmentStore, createStore, type Bot, type BridgeCommand } from "@clawtrate/core";
+import {
+  AttachmentStore,
+  createStore,
+  QUIET_HOURS_DEFAULT,
+  type Bot,
+  type BridgeCommand,
+} from "@clawtrate/core";
 import { act, createElement, Fragment, useState, useSyncExternalStore } from "react";
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
 import { mount, waitForScreen as waitFor } from "./fixtures/render.ts";
+import { sleep } from "./fixtures/waits.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { engine, peer, SECRET, until } from "../../../packages/engine-client/test/engine.ts";
@@ -22,6 +29,7 @@ import { createProfileReader } from "../src/profile-read.ts";
 import { BotProfile } from "../src/screens/BotProfile.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
+import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("react-native", async () => ({
@@ -151,7 +159,10 @@ async function pip(options: { skills?: boolean; turns?: Parameters<typeof engine
   /** The engine reads the phone asked for, of `kind`. */
   const reads = (kind: string) =>
     frames.filter((frame) => frame.t === "read" && frame.kind === kind).map((f) => f.payload);
-  return { client, session, engine: engineOf, botId, stamp, sent, reads, address: started.address };
+  return {
+    ...{ client, session, engine: engineOf, botId, stamp, sent, reads },
+    ...{ address: started.address, home: started.home },
+  };
 }
 
 /**
@@ -301,6 +312,85 @@ describe("a bot's profile on the engine", () => {
     expect((await session.apply({ type: "readBotJob", botId })).job).toBe(draft);
   });
 
+  it("#1699: once the phone may no longer change bots, a job's Save sends nothing and Change goes", async () => {
+    const chosen = await pip();
+    const { botId, session, sent } = chosen;
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("bot-job-change"));
+    await pressButton(view, "bot-job-change");
+    await act(async () =>
+      view.root.findByProps({ testID: "bot-job-field" }).props.onChangeText("Tends the orchard."),
+    );
+    const save = view.root.find(
+      (node) =>
+        typeof node.type === "string" &&
+        ["Pressable", "Button"].includes(node.type) &&
+        node.props.testID === "bot-job-save",
+    ).props.onPress;
+    // The press lands after access goes and before the profile draws again.
+    await act(async () => {
+      chosen.engine.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, canManage: false },
+      }));
+      save({ nativeEvent: {} });
+    });
+    expect(sent.map((command) => command.type)).not.toContain("setBotJob");
+    expect(ids(view)).not.toContain("bot-job-field");
+    expect(ids(view)).not.toContain("bot-job-change");
+    expect((await session.apply({ type: "readBotJob", botId })).job).toBe(JOB);
+  });
+
+  it("#1522: pull to refresh on a bot's profile reads its job again", async () => {
+    const chosen = await pip();
+    const { botId, session, stamp } = chosen;
+    const view = await profile(chosen);
+    const job = () =>
+      view.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "bot-job-value",
+      )[0]?.props.children;
+    await waitFor(() => job() === JOB);
+    // Changed behind the page, which follows only a change the bot makes from its chat.
+    const changed = "Tends the orchard.";
+    await act(() => session.apply({ type: "setBotJob", botId, stamp, job: changed }));
+    const refreshable = () =>
+      modifierOf(
+        view.root.find(
+          (node) => node.type === ("Form" as never) && !!modifierOf(node.props, "refreshable"),
+        ).props,
+        "refreshable",
+      ) as () => Promise<void>;
+    // A pull does nothing while the page's first reads are still out.
+    for (let left = 40; job() !== changed; left -= 1) {
+      if (left === 0) throw new Error("A pull to refresh didn't read the job again.");
+      await act(async () => refreshable()());
+      await act(() => sleep(25));
+    }
+  });
+
+  it("#1522: saving a bot's job on its profile reads its personality again", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    await waitFor(
+      () => ids(view).includes("bot-job-change") && ids(view).includes("profile-SOUL.md"),
+    );
+    await pressButton(view, "bot-job-change");
+    const saved = "Tends the orchard.";
+    await act(async () =>
+      view.root.findByProps({ testID: "bot-job-field" }).props.onChangeText(saved),
+    );
+    await pressButton(view, "bot-job-save");
+    await waitFor(
+      () => ids(view).includes("bot-job-change") && ids(view).includes("profile-SOUL.md"),
+    );
+    await pressButton(view, "profile-SOUL.md");
+    await waitFor(() => ids(view).includes("profile-document"));
+    expect(
+      view.root.findByProps({ testID: "profile-document" }).findByType("Markdown" as never).props
+        .text,
+    ).toBe(`${saved}\n`);
+  });
+
   it("F-005: Ask before changes starts on and saves both choices to the bot", async () => {
     const chosen = await pip();
     const view = await profile(chosen);
@@ -345,6 +435,100 @@ describe("a bot's profile on the engine", () => {
       expect.objectContaining({ botId: chosen.botId, on: false }),
       expect.objectContaining({ botId: chosen.botId, on: true }),
     ]);
+  });
+
+  it("#1649: a note in the bot's Memory opens to read under its own name with nothing to change, and Back goes back to Memory", async () => {
+    const chosen = await pip();
+    const memory = join(chosen.home, "bots", chosen.botId, "memory", "watering");
+    mkdirSync(memory, { recursive: true });
+    writeFileSync(join(memory, "schedule.md"), "Water the beans on Fridays.\n");
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-memories"));
+    await pressButton(view, "profile-memories");
+    await waitFor(() => ids(view).includes("memory-note-memory/watering/schedule.md"));
+    const sent = chosen.sent.length;
+    await pressButton(view, "memory-note-memory/watering/schedule.md");
+    await waitFor(() => tree(view).includes("Water the beans on Fridays."));
+    expect(
+      view.root.findByProps({ testID: "profile-document" }).findByType("Markdown" as never).props
+        .text,
+    ).toBe("Water the beans on Fridays.\n");
+    // Titled by the last part of its name, as on the Mac, for VoiceOver too: not by its path.
+    const headers = view.root.findAll(
+      (node) => (node.type as unknown) === "View" && node.props.accessibilityRole === "header",
+    );
+    // The profile's own header stays under the page.
+    const title = headers.at(-1)!;
+    expect(title.props.accessibilityLabel).toBe("schedule");
+    expect(title.findByType("Text" as never).props.children).toBe("schedule");
+    // Opened with a read, and nothing on its page sends a change.
+    expect(chosen.sent.slice(sent)).toEqual([
+      { type: "readMemory", botId: chosen.botId, path: "memory/watering/schedule.md" },
+    ]);
+    const back = view.root.findAll((node) => (node.type as unknown) === "BackButton").at(-1)!;
+    expect(back.props.label).toBe("Back to memory");
+    await act(async () => back.props.onPress({ nativeEvent: {} }));
+    await waitFor(() => ids(view).includes("memory-list"));
+    expect(chosen.sent.slice(sent).map((command) => command.type)).toEqual(["readMemory"]);
+  });
+
+  it("#1649: a note opened from the bot's Notes shows formatted, with its source a switch away", async () => {
+    const chosen = await pip();
+    const memory = join(chosen.home, "bots", chosen.botId, "memory");
+    mkdirSync(memory, { recursive: true });
+    const note = "# Seed order\n\n- Beans\n- Peas\n";
+    writeFileSync(join(memory, "seed-order.md"), note);
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-memories"));
+    await pressButton(view, "profile-memories");
+    await waitFor(() => ids(view).includes("memory-note-memory/seed-order.md"));
+    await pressButton(view, "memory-note-memory/seed-order.md");
+    await waitFor(() => ids(view).includes("profile-document"));
+    const document = () => view.root.findByProps({ testID: "profile-document" });
+    const toggle = () => view.root.findByProps({ testID: "profile-document-switch" });
+    expect(document().findByType("Markdown" as never).props.text).toBe(note);
+    expect(toggle().props.label).toBe("Source");
+    await pressButton(view, "profile-document-switch");
+    expect(document().props).toMatchObject({ selectable: true, children: note });
+    expect(toggle().props.label).toBe("Preview");
+  });
+
+  it("#1649: Back from a note opened from Memory, by button, swipe or VoiceOver, finds Memory as it was left", async () => {
+    const chosen = await pip();
+    const memory = join(chosen.home, "bots", chosen.botId, "memory");
+    mkdirSync(memory, { recursive: true });
+    writeFileSync(join(memory, "seed-order.md"), "Beans and peas.\n");
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-memories"));
+    await pressButton(view, "profile-memories");
+    await waitFor(() => ids(view).includes("memory-note-memory/seed-order.md"));
+    const list = () =>
+      view.root.find(
+        (node) => node.type === ("List" as never) && node.props.testID === "memory-list",
+      );
+    const hidden = (node: ReactTestInstance | null): boolean =>
+      !!node && (node.props.accessibilityElementsHidden === true || hidden(node.parent));
+    const scrolled = list();
+    const front = () => swipeHandlers(view.root).at(-1)!;
+    const backs = [
+      async () => {
+        const back = view.root.findAll((node) => (node.type as unknown) === "BackButton").at(-1)!;
+        await act(async () => back.props.onPress({ nativeEvent: {} }));
+      },
+      async () => (await startSwipe(front())).release(220),
+      () => act(async () => front().props.onAccessibilityEscape()),
+    ];
+    for (const back of backs) {
+      await pressButton(view, "memory-note-memory/seed-order.md");
+      await waitFor(() => tree(view).includes("Beans and peas."));
+      // The list stays under the note, out of reach, so its scroll is kept: never drawn again.
+      expect(list()).toBe(scrolled);
+      expect(hidden(scrolled)).toBe(true);
+      await back();
+      await waitFor(() => !tree(view).includes("Beans and peas."));
+      expect(list()).toBe(scrolled);
+      expect(hidden(scrolled)).toBe(false);
+    }
   });
 
   it("#4600: adding a rule keeps the rule and file limit received before the phone redraws", async () => {
@@ -478,9 +662,9 @@ describe("a bot's profile on the engine", () => {
   it("F-795: a Notifications switch, on until switched, shows once iOS lets notifications through and sends the bot's choice", async () => {
     const chosen = await pip();
     const permission = createStore<Permission | null>("undetermined");
-    const choices = createStore<PushChoices>({ offKinds: [], off: [] });
+    const choices = createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT });
     const setBot = vi.fn((botId: string, on: boolean) =>
-      choices.set({ offKinds: [], off: on ? [] : [botId] }),
+      choices.set({ ...choices.get(), off: on ? [] : [botId] }),
     );
     runtime.mockReturnValue({ ...runtime(), push: { permission, choices, setBot } });
     const view = await profile(chosen);
@@ -559,6 +743,62 @@ describe("a bot's profile on the engine", () => {
       .reads("bot.file")
       .filter((read) => (read as { name: string }).name.startsWith("skills/"));
     expect(skillFiles).toEqual([]);
+  });
+
+  it("#5230: the Model row opens the bot's models, and a choice there changes the bot's model with the Mac's command", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    const value = () =>
+      view.root.find(
+        (node) => typeof node.type === "string" && node.props.testID === "profile-model-value",
+      );
+    await waitFor(() => tree(view).includes("Garden Small") && ids(view).includes("profile-model"));
+    await pressButton(view, "profile-model");
+    const rows = () =>
+      view.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "task-model-choice",
+      );
+    expect(ids(view)).toContain("profile-detail");
+    expect(rows().map((row) => modifierOf(row.props, "accessibilityLabel"))).toEqual([
+      "Codex picks, Garden Large today",
+      "Garden Large",
+      "Garden Small",
+    ]);
+    await act(async () => rows()[1]!.props.onPress({ nativeEvent: {} }));
+    expect(chosen.sent).toContainEqual({
+      type: "setBotModel",
+      botId: chosen.botId,
+      model: "garden-large",
+      effort: "low",
+      shownEffort: null,
+      stamp: chosen.stamp,
+    });
+    await waitFor(
+      () =>
+        chosen.client.state.accounts.bindings.find((each) => each.botId === chosen.botId)?.model ===
+        "garden-large",
+    );
+    // Saved, the page closes on the profile, which names the new model.
+    await waitFor(() => value().findByType("Text" as never).children[0] === "Garden Large");
+    expect(ids(view)).not.toContain("profile-detail");
+  });
+
+  it("#5230: the Model row is a plain fact for someone who may not change bots", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-model"));
+    act(() => {
+      chosen.engine.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, canManage: false },
+      }));
+    });
+    expect(ids(view)).not.toContain("profile-model");
+    const value = view.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "profile-model-value",
+    );
+    expect(value.findByType("Text" as never).children).toEqual(["Garden Small"]);
+    for (let up = value.parent; up; up = up.parent) expect(up.props.onPress).toBeUndefined();
   });
 
   it("F-050: Delete bot… is the profile's last button, and deleting from its sheet takes the bot off the engine", async () => {

@@ -99,14 +99,14 @@ const TARGET_END = `CASE WHEN h.tool <> 'message_bot' OR t.id IS NULL THEN NULL
  * The items' rows as `toItem` reads them, each a call that started a task with that task's first
  * turn, as the handoff made by this very turn's call bound it.
  */
-export const ITEMS = `SELECT items.*, (SELECT json_object(
+export const ITEMS = `SELECT items.*, CASE WHEN items.started_task_id IS NULL THEN NULL ELSE (SELECT json_object(
     'turnId', h.turn_id, 'botId', CASE WHEN h.tool = 'message_bot' THEN h.bot_id END,
     'state', CASE WHEN t.id IS NULL THEN 'gone' WHEN t.archived_at IS NOT NULL THEN 'archived' ELSE 'open' END,
     'end', ${TARGET_END},
     'files', json((SELECT m.files_json FROM turns r JOIN messages m ON m.id = r.message_id
       WHERE r.id = h.turn_id AND h.tool = 'message_bot')))
     FROM handoffs h LEFT JOIN tasks t ON t.id = h.task_id
-    WHERE h.task_id = items.started_task_id AND h.source_turn_id = items.turn_id)
+    WHERE h.task_id = items.started_task_id AND h.source_turn_id = items.turn_id) END
   AS handoff,
   CASE WHEN items.started_task_id IS NULL THEN NULL
     WHEN EXISTS (SELECT 1 FROM handoffs h WHERE h.task_id = items.started_task_id
@@ -154,6 +154,10 @@ function recoveryOfRow(row: Row): { recovery?: TurnRecovery } {
   return recovery === undefined ? {} : { recovery };
 }
 
+/** Why a retry in `state` was cancelled, from its row's `why`: null on one that wasn't. */
+export const whyOf = (state: unknown, why: unknown): RetryWhy | null =>
+  why == null ? (state === "cancelled" ? "missed" : null) : (String(why) as RetryWhy);
+
 /** A row's retry, without the parts it does not have. */
 function retryOfRow(row: Row): { retry?: TurnRetry } {
   if (row.retry_json == null) return {};
@@ -161,15 +165,16 @@ function retryOfRow(row: Row): { retry?: TurnRetry } {
     at: number;
     subscriptionId: string;
     state: TurnRetry["state"];
-    why: RetryWhy | null;
+    why: string | null;
     retryTurnId: string | null;
   };
+  const why = whyOf(kept.state, kept.why);
   return {
     retry: {
       at: kept.at,
       subscriptionId: kept.subscriptionId,
       state: kept.state,
-      ...(kept.why === null ? {} : { why: kept.why }),
+      ...(why === null ? {} : { why }),
       ...(kept.retryTurnId === null ? {} : { retryTurnId: kept.retryTurnId }),
     },
   };
@@ -244,7 +249,8 @@ export const toItem = (row: Row): WorkItem => ({
   ...askedOfRow(row),
   ...(row.started_at == null ? {} : { startedAt: Number(row.started_at) }),
   ...(row.ended_at == null ? {} : { endedAt: Number(row.ended_at) }),
-  ...(row.changes_json == null
+  // A command's are what its program says of it, for `checkins/unread.ts` alone.
+  ...(row.changes_json == null || row.kind === "command"
     ? {}
     : { changes: JSON.parse(String(row.changes_json)) as TaskChange[] }),
   ...(row.engine_tool == null ? {} : { engineTool: String(row.engine_tool) }),
@@ -362,6 +368,7 @@ type TurnView = Pick<
   | "conversationUsage"
   | "turn"
   | "runningTurn"
+  | "runningTurnsOf"
   | "activeTurns"
   | "tasksAtWork"
   | "turnsAt"
@@ -384,6 +391,7 @@ type TurnView = Pick<
   | "personSpokeIn"
   | "newestFailed"
   | "openRequests"
+  | "routineQuestions"
   | "everyOpenRequest"
   | "requestsOf"
   | "stopAskingCard"
@@ -422,6 +430,13 @@ export function turnView(db: DatabaseSync): TurnView {
     turn: (id) => turn(`${TURNS} WHERE id = ?`, id),
     runningTurn: (taskId) =>
       turn(`${TURNS} WHERE task_id = ? AND status = 'running' LIMIT 1`, taskId),
+    runningTurnsOf: (botId) =>
+      db
+        .prepare(
+          `${TURNS} WHERE status = 'running' AND task_id IN (SELECT id FROM tasks WHERE bot_id = ?)`,
+        )
+        .all(botId)
+        .map(toTurn),
     activeTurns: (taskId) =>
       db
         .prepare(`${TURNS} WHERE task_id = ? AND status IN ('queued', 'running') ORDER BY rowid`)
@@ -562,8 +577,8 @@ export function turnView(db: DatabaseSync): TurnView {
     newestFailed(botId) {
       const failed = db
         .prepare(
-          `SELECT turns.id, turns.ended_at FROM tasks JOIN turns ON turns.task_id = tasks.id
-             AND turns.status = 'failed'
+          `SELECT turns.id, turns.ended_at, turns.subscription_id FROM tasks
+             JOIN turns ON turns.task_id = tasks.id AND turns.status = 'failed'
            WHERE tasks.bot_id = ? ORDER BY turns.ended_at DESC, turns.rowid DESC LIMIT 1`,
         )
         .get(botId);
@@ -574,13 +589,13 @@ export function turnView(db: DatabaseSync): TurnView {
           `SELECT EXISTS (SELECT 1 FROM tasks JOIN turns ON turns.task_id = tasks.id
                AND turns.status = 'finished'
              WHERE tasks.bot_id = ?1 AND turns.started_at > ?2) AS since,
-             (SELECT json_group_array(turns.id) FROM tasks JOIN turns ON turns.task_id = tasks.id
-               AND turns.status = 'running'
-             WHERE tasks.bot_id = ?1 AND turns.started_at >= ?2) AS going`,
+             EXISTS (SELECT 1 FROM tasks JOIN turns ON turns.task_id = tasks.id
+               AND turns.status IN ('finished', 'running') AND turns.id <> ?3
+             WHERE tasks.bot_id = ?1 AND turns.started_at >= ?2
+               AND turns.subscription_id IS ?4 AND ${MODEL} IS (SELECT ${MODEL} FROM turns WHERE turns.id = ?3)) AS same`,
         )
-        .get(botId, Number(failed.ended_at))!;
-      const going = JSON.parse(String(later.going)) as string[];
-      return { id: String(failed.id), since: later.since === 1, going };
+        .get(botId, Number(failed.ended_at), failed.id!, failed.subscription_id!)!;
+      return { id: String(failed.id), since: later.since === 1, same: later.same === 1 };
     },
     stopAskingCard(botId) {
       const row = db
@@ -643,6 +658,17 @@ export function turnView(db: DatabaseSync): TurnView {
       db
         .prepare("SELECT * FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid")
         .all(taskId)
+        .map(toRequest),
+    routineQuestions: (turnId) =>
+      db
+        .prepare(
+          `SELECT requests.* FROM turns JOIN messages ON messages.id = turns.message_id
+             JOIN check_in_runs AS runs ON runs.check_in_id = messages.check_in_id
+             JOIN requests ON requests.turn_id = runs.turn_id
+           WHERE turns.id = ?1 AND requests.turn_id <> ?1 AND requests.status = 'open'
+             AND requests.kind = 'question' ORDER BY requests.rowid`,
+        )
+        .all(turnId)
         .map(toRequest),
     everyOpenRequest: () =>
       db
@@ -1287,7 +1313,12 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       // An item first reported already done was never seen start: it has an end and no start.
       event.payload.status === "running" ? event.occurredAt : null,
       event.payload.status === "running" ? null : event.occurredAt,
-      event.payload.changes === undefined ? null : JSON.stringify(event.payload.changes),
+      event.payload.changes !== undefined
+        ? JSON.stringify(event.payload.changes)
+        : // A command said to have only read is kept as one that changed no file.
+          event.payload.onlyReads === true
+          ? "[]"
+          : null,
       typeof event.payload.engineTool === "string" ? event.payload.engineTool : null,
       typeof event.payload.engineTool !== "string"
         ? null
@@ -1424,7 +1455,10 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     if (changed.changes !== 1) throw new Error(`${event.kind} names no started task`);
   },
   "request.skipped"(db, event) {
-    db.prepare("UPDATE requests SET status = 'skipped' WHERE turn_id = ? AND id = ?").run(
+    db.prepare(
+      "UPDATE requests SET status = 'skipped', answered_by = ? WHERE turn_id = ? AND id = ?",
+    ).run(
+      speakerColumns(db, event.payload.speaker)[0],
       value(event, "turnId"),
       value(event, "requestId"),
     );

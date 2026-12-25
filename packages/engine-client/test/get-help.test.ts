@@ -1,8 +1,13 @@
 // Get help on the engine (#1649): `helpCheck` reads `help.check` from a real engine in this process
 // and puts each fact in one fixed sentence; with no engine to ask, it says so and asks nothing.
-import { folderWords } from "@clawtrate/core";
+import { type ClawtrateState, folderWords, initialState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { engineHelpChecks, helpViewer, type HelpViewer } from "../src/commands/help.ts";
+import {
+  engineHelpChecks,
+  HELP_COMMANDS,
+  helpViewer,
+  type HelpViewer,
+} from "../src/commands/help.ts";
 import { bot, engine, peer, stamp, until } from "./engine.ts";
 
 const OWNER: HelpViewer = { computer: "this Mac", manage: true, owner: true };
@@ -162,6 +167,74 @@ describe("Get help on the engine", () => {
     expect(line(work, { homeChanged: true })).toBe(
       "Codex\u00a0·\u00a0Work's folder moved or changed, so nothing starts on it.",
     );
+  });
+
+  it("#2531: Get help says two computers have connected as the one a bot works on, connected or not, and where to choose one", async () => {
+    const computerOf = async (
+      connected: boolean,
+      twoConnected?: true,
+      named = "Studio",
+      // As that computer calls itself; the answer has it as it is shown.
+      name = "Studio.local",
+    ) => {
+      let state = {
+        ...initialState,
+        bots: [{ id: "bot-1", worksOn: "m-1" }],
+        workMachines: [
+          {
+            id: "m-1",
+            name,
+            connected,
+            lastSeenAt: 1,
+            ...(twoConnected && { twoConnected }),
+          },
+        ],
+      } as unknown as ClawtrateState;
+      const answer = {
+        agents: [{ agent: "codex", state: "unknown", signInCommand: null }],
+        bot: {
+          id: "bot-1",
+          folderMissing: false,
+          subscription: null,
+          computer: { name: named, connected },
+        },
+      };
+      const client = {
+        get state() {
+          return state;
+        },
+        store: {
+          update: (change: (was: ClawtrateState) => ClawtrateState) => (state = change(state)),
+        },
+        readNow: async () => answer,
+      };
+      const context = { client, clock: { now: () => 1 } } as unknown as Parameters<
+        typeof HELP_COMMANDS.helpCheck
+      >[1];
+      await HELP_COMMANDS.helpCheck({ type: "helpCheck", subject: { botId: "bot-1" } }, context);
+      const { outcome, line, reason } = state.help!.checks.find(({ id }) => id === "computer")!;
+      return [outcome, line, reason];
+    };
+    const two = [
+      "problem",
+      "Two computers have connected as Studio, where this bot works.",
+      "Its runs wait until you choose one in Settings › Computers.",
+    ];
+    expect(await computerOf(true, true)).toEqual(two);
+    expect(await computerOf(false, true)).toEqual(two);
+    expect(await computerOf(true)).toEqual(["ok", "Studio is connected.", "Its runs start there."]);
+    // Shown whole, as beside another computer that reads the same; and a name that ends so twice.
+    for (const [name, shown] of [
+      ["Studio.local", "Studio.local"],
+      ["Studio.local.local", "Studio.local"],
+    ] as const)
+      expect((await computerOf(true, true, shown, name))[0]).toBe("problem");
+    // The answer is about another computer than the list has for the bot, as while it is moved.
+    expect(await computerOf(true, true, "Attic")).toEqual([
+      "ok",
+      "Attic is connected.",
+      "Its runs start there.",
+    ]);
   });
 
   it("#1649: each repair is offered to someone who may make it, and who can or where is said in its place", () => {
@@ -349,6 +422,17 @@ describe("Get help on the engine", () => {
     const patch = { model: "codex/gpt-b" };
     await me.apply({ type: "setTaskModel", task, stamp: stamp(me.client), patch });
     await me.apply({ type: "sendMessage", key, text: "Again", mode: "auto", attachmentIds: [] });
+    expect(await line(1)).toBe("Codex wouldn't run this chat's model.");
+    // The first run was refused the bot's, before the chat had one.
+    expect(await line(0)).toBe("Codex wouldn't run this bot's model.");
+    // The bot moves to the model the chat has of its own: the second run was refused the chat's.
+    await me.apply({
+      type: "setBotModel",
+      botId,
+      model: "gpt-b",
+      effort: null,
+      stamp: stamp(me.client),
+    });
     expect(await line(1)).toBe("Codex wouldn't run this chat's model.");
   });
 

@@ -361,14 +361,15 @@ function Computers({ state }: { state: ClawtrateState }) {
   });
   return createElement("main", null, view.body);
 }
-/** Their own device, another person's and the engine's owner's, as the engine lists them for `who`. */
+/** Their own two devices, another person's and the engine's owner's, as the engine lists them for `who`. */
 const PAIRED = (who: Who) => ({
   kind: "listed",
   self: "mine",
   stamp: { gatewayId: "gw", target: 1, hello: 1, list: 1 },
-  devices: (["mine", "tablet", "owners"] as const).map((id) => ({
+  devices: (["mine", "phone", "tablet", "owners"] as const).map((id) => ({
     ...{ id, name: id, createdAt: 1, lastSeenAt: 1, connected: true },
     ...((who === "manager" || (who === "second" && id === "owners")) && { cantChange: true }),
+    ...(who === "manager" && id === "phone" && { mayRemove: true }),
   })),
 });
 const computers = (who: Who, paired: unknown = PAIRED(who)) =>
@@ -390,12 +391,16 @@ it("#3617: a computer's page offers what changes it to who may, and says its sta
     await press("studio");
     return {
       offered: offers([...every, ...own]),
-      phones: text().includes("Phones and other apps"),
+      phones: text().includes("Phones and other computers"),
+      ownerAdds: text().includes("An Owner can add another device for you."),
       state: text().includes("Connected"),
       asksForBots: asked.includes("importHomes"),
     };
   });
-  const whole = { offered: [...every, ...own], phones: true, state: true, asksForBots: true };
+  const whole = {
+    ...{ offered: [...every, ...own], phones: true, state: true, asksForBots: true },
+    ownerAdds: false,
+  };
   const told = { ...whole, offered: own, phones: false, asksForBots: false };
   expect(seen).toEqual({
     one: whole,
@@ -407,12 +412,17 @@ it("#3617: a computer's page offers what changes it to who may, and says its sta
       ),
       ...{ phones: false, asksForBots: false },
     },
-    ...{ manager: told, member: told, nobody: told },
+    ...{ manager: told, nobody: told },
+    // A Member lists no people, so where a phone's code would be it says who adds one for them.
+    member: { ...told, phones: true, ownerAdds: true },
   });
 });
 
 it("#3617: paired devices are listed for who may read them, each with Rename and Remove where the engine takes them", async () => {
-  const each = ["mine", "tablet", "owners"].flatMap((id) => [`Rename ${id}`, `Remove ${id}`]);
+  const each = ["mine", "phone", "tablet", "owners"].flatMap((id) => [
+    `Rename ${id}`,
+    `Remove ${id}`,
+  ]);
   const seen = await byPerson(async (who) => {
     await computers(who);
     await press("studio");
@@ -429,12 +439,12 @@ it("#3617: paired devices are listed for who may read them, each with Rename and
   const all = each.filter((name) => name !== "Remove mine");
   const none = { list: 0, section: 0, offered: [], told: false, unmarked: false };
   expect(seen).toEqual({
-    one: { ...none, list: 3, section: 1, offered: all, told: true },
+    one: { ...none, list: 4, section: 1, offered: all, told: true },
     second: {
-      ...{ ...none, list: 3, section: 1, told: true },
+      ...{ ...none, list: 4, section: 1, told: true },
       offered: all.filter((name) => !name.endsWith("owners")),
     },
-    manager: { ...none, list: 3, section: 1 },
+    manager: { ...none, list: 4, section: 1, offered: ["Remove phone"] },
     member: none,
     // A device nobody marked keeps the section, which says how it comes to show them.
     nobody: { ...none, section: 1, unmarked: true },
@@ -621,11 +631,16 @@ it("#3617: everyone sees that the engine is older, and who may update it is aske
     const checks = asked.includes("checkEngineUpdate");
     current = { ...current, engineUpdate: NOW };
     await mount(current, createElement(Update));
-    return { version, older, checks, offered: offers(["Engine update", "Update engine"]) };
+    return {
+      version,
+      older,
+      checks,
+      offered: offers(["Update studio", "Update engine"]),
+    };
   });
   const may = {
     ...{ version: true, older: true, checks: true },
-    offered: ["Engine update", "Update engine"],
+    offered: ["Update studio", "Update engine"],
   };
   const told = { ...may, checks: false, offered: [] };
   expect(seen).toEqual({

@@ -68,7 +68,12 @@ import { Markdown } from "../components/Markdown.tsx";
 import { MemoryList } from "../components/MemoryList.tsx";
 import { MEMORY_WORDS } from "../presentation/memory.ts";
 import { folderWords } from "../../../../packages/ui/src/live.ts";
-import { USES_PROFILE, usesProfileLine } from "../../../../packages/ui/src/memory/memory-groups.ts";
+import {
+  BACK_TO_MEMORY,
+  noteTitle,
+  USES_PROFILE,
+  usesProfileLine,
+} from "../../../../packages/ui/src/memory/memory-groups.ts";
 import { ProfileEffort, type EffortSave } from "../components/ProfileEffort.tsx";
 import { FormSwitch, Uncovered, useFormAlert, ValueRow, Words } from "../components/FormWords.tsx";
 import { FastModeRow } from "../components/FastModeRow.tsx";
@@ -111,18 +116,23 @@ import type { Push } from "../push.ts";
 import { useMachine } from "../machine.ts";
 import { notConnected } from "../presentation/gateway-state.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { BotModel } from "./TaskModel.tsx";
 import { Usage } from "./Usage.tsx";
 import { barBack } from "../presentation/vertical-bar.ts";
 
 const IDLE_EFFORT: EffortSave = { busy: false, problem: null };
+/** A queued read whose profile was hidden or left: it steps out, so the reads behind it go on. */
+const HIDDEN = new Error("The bot profile isn't shown.");
 
 type Readers = ReturnType<typeof createProfileReader>;
 type Detail =
   | { kind: "instruction"; name: InstructionFile }
-  | { kind: "memory"; path: string }
+  /** `inMemories`: opened from the Memory page, which Back goes back to. */
+  | { kind: "memory"; path: string; inMemories?: true }
   | { kind: "memories" }
   | { kind: "skill"; key: string }
-  | { kind: "rules" };
+  | { kind: "rules" }
+  | { kind: "model" };
 
 const gap = S["space-3"];
 const [INSTRUCTIONS, MEMORY, PERMISSIONS, MODEL, NOTIFICATIONS, ROUTINES] = BOT_SETTINGS_SECTIONS;
@@ -483,6 +493,7 @@ export function BotProfile({
     opensOn === "rules" ? { kind: "rules" } : null,
   );
   const [reveal, setReveal] = useState<BackReveal | null>(null);
+  const [noteReveal, setNoteReveal] = useState<BackReveal | null>(null);
   // The effort choices remount on each settings read. A save under way and its refusal outlive
   // that, and the read after a save never joins one that started before it landed (#1967). They
   // belong to the model they were for: another model's choices start closed.
@@ -509,9 +520,34 @@ export function BotProfile({
     setShownModel(bot.model);
     if (fastRefused?.model === shownModel) setFastRefused(null);
   }
+  // The native stack keeps the profile mounted under a page pushed over it: it asks the gateway
+  // nothing there, nor once left, and a read waits until the profile is shown again (#1378).
+  const shown = useRef(visible);
+  const waiting = useRef(new Set<() => void>());
+  useEffect(() => {
+    shown.current = visible;
+    if (visible) {
+      for (const resume of waiting.current) resume();
+      waiting.current.clear();
+    }
+    return () => {
+      shown.current = false;
+    };
+  }, [visible]);
   const current = () => at !== null && profileConnection(client.store.get(), stamp, bot.id) === at;
-  const ask = <T,>(slot: string, load: () => Promise<T>, key = scope!) =>
-    reader(slot, key, current, load);
+  const ask = async <T,>(slot: string, load: () => Promise<T>, key = scope!): Promise<T> => {
+    for (;;) {
+      while (!shown.current) await new Promise<void>((resume) => waiting.current.add(resume));
+      try {
+        return await reader(slot, key, current, () =>
+          shown.current ? load() : Promise.reject(HIDDEN),
+        );
+      } catch (error) {
+        // Also a read this profile joined, from another profile that was hidden or left.
+        if (error !== HIDDEN) throw error;
+      }
+    }
+  };
   const [identity, retryIdentity] = useKeyedRead(scope, () =>
     ask("identity", () => client.refreshProfileBot(bot.id, stamp)),
   );
@@ -582,6 +618,8 @@ export function BotProfile({
 
   const memoryPath = detail?.kind === "memory" ? detail.path : null;
   const isRoot = ROOT_MEMORY.some((path) => path === memoryPath);
+  // As on the Mac, a Markdown memory file or note opens formatted, with its source a switch away.
+  const markdownMemory = /\.md$/i.test(memoryPath ?? "");
   const root = roots.status === "ready" && roots.value.find((row) => row.path === memoryPath);
   const noteKey =
     scope !== null && memoryPath !== null && !isRoot ? JSON.stringify([scope, memoryPath]) : null;
@@ -617,8 +655,11 @@ export function BotProfile({
     skills,
     ...(engine ? [memoryItems] : []),
   ].some((read) => read.status === "loading");
+  // The job's own read is keyed by it: a pull to refresh reads the job again too.
+  const [jobReads, setJobReads] = useState(0);
   const refresh = () => {
     if (at === null || loading) return;
+    setJobReads((n) => n + 1);
     for (const retry of [
       retryIdentity,
       retrySettings,
@@ -640,8 +681,10 @@ export function BotProfile({
   const roster = botListStamp(connection, state.discovery);
   // The engine's scopes are its own, not the gateway's: every device it lets in reads.
   const jobScope =
-    roster && (connection.engine === true || scopeSatisfied(connection.scopes, READ_SCOPE))
-      ? instructionsKey
+    roster &&
+    instructionsKey !== null &&
+    (connection.engine === true || scopeSatisfied(connection.scopes, READ_SCOPE))
+      ? JSON.stringify([instructionsKey, jobReads])
       : null;
   // The unsent picture belongs to this profile visit. A new socket must still confirm
   // admin access and read the bot list before the editor can send anything.
@@ -710,7 +753,9 @@ export function BotProfile({
   const instruction = (file: InstructionFile) => (file === "AGENTS.md" ? agents : soul);
   const retryInstruction = (file: InstructionFile) =>
     file === "AGENTS.md" ? retryAgents : retrySoul;
-  const close = () => (detail ? setDetail(null) : onBack());
+  const inMemories = detail?.kind === "memory" && detail.inMemories === true;
+  const close = () => (detail ? setDetail(inMemories ? { kind: "memories" } : null) : onBack());
+  const detailBack = inMemories ? BACK_TO_MEMORY : "Back to profile";
   const rootName = (path: string) =>
     path === "USER.md" ? knowsHeading(name) : remembersHeading(name);
   const detailTitle =
@@ -723,12 +768,17 @@ export function BotProfile({
         : detail?.kind === "memory"
           ? isRoot
             ? rootName(detail.path)
-            : clean(detail.path)
+            : clean(inMemories ? noteTitle(detail.path) : detail.path)
           : detail?.kind === "rules"
             ? RULES_LABEL
-            : detail && INSTRUCTION_NAMES[detail.name];
+            : detail?.kind === "model"
+              ? MODEL
+              : detail && INSTRUCTION_NAMES[detail.name];
   const usesProfile = bot.usesProfile !== false;
   const memoriesPage = detail?.kind === "memories" && at !== null && pageItems !== null;
+  // Memory stays mounted under a note opened from it, as the profile stays under its pages, so Back
+  // finds it where it was left, at the Notes group.
+  const memoriesShown = memoriesPage || (inMemories && pageItems !== null);
   // A change on the memory page is held to the bot list it was made from, then read again.
   const memoryStamp = () => {
     if (!roster) throw new Error("The bot profile's connection changed.");
@@ -770,9 +820,55 @@ export function BotProfile({
     settings.status === "ready" &&
     // Offered unless the model says it has no fast mode: unknown, or still being read, it is.
     (fastRefusedNow || offersFastMode(details.status === "ready" ? details.value : null));
+  const memoryList = pageItems && (
+    <MemoryList
+      items={pageItems}
+      bot={name}
+      usesProfile={usesProfile}
+      canEdit={connection.canManage && roster !== null}
+      missingFolder={folderWords(bot)}
+      inRail={foldedBar || left > 0}
+      clean={clean}
+      botName={(id) => {
+        const each = state.bots.find((one) => one.id === id);
+        return each ? clean(each.name, each.cut?.includes("name")) : null;
+      }}
+      taskName={(id) => {
+        const task = Object.values(state.tasksByBot)
+          .flat()
+          .find((each) => each.key === id);
+        return task ? clean(task.title) : null;
+      }}
+      change={(id, text) =>
+        changed(
+          send({
+            type: "changeMemoryItem",
+            botId: bot.id,
+            id,
+            text,
+            stamp: memoryStamp(),
+          }),
+        )
+      }
+      add={(scope, text, taskId) =>
+        changed(
+          send({
+            type: "addMemoryItem",
+            botId: bot.id,
+            scope,
+            ...(taskId === undefined ? {} : { taskId }),
+            text,
+            stamp: memoryStamp(),
+          }),
+        )
+      }
+      files={memory.status === "ready" ? memory.value.files : []}
+      open={(path) => setDetail({ kind: "memory", path, inMemories: true })}
+    />
+  );
   return (
     <View style={{ flex: 1 }}>
-      {foldedBar && <VerticalBar actions={[barBack(detail ? "Back to profile" : backTo, close)]} />}
+      {foldedBar && <VerticalBar actions={[barBack(detail ? detailBack : backTo, close)]} />}
       <BackLayer shown={detail === null} reveal={detail ? reveal : null}>
         <ScreenFrame
           top={!navBar}
@@ -784,7 +880,11 @@ export function BotProfile({
           {navBar ? (
             <NavBar
               title={detail && detailTitle ? detailTitle : "Profile"}
-              inner={detail ? { back: "Profile", onBack: close } : undefined}
+              inner={
+                detail
+                  ? { back: inMemories ? MEMORY_WORDS.title : "Profile", onBack: close }
+                  : undefined
+              }
             />
           ) : (
             <Header
@@ -859,6 +959,10 @@ export function BotProfile({
                       connection={state.connection}
                       scope={jobScope}
                       onPersonality={() => setDetail({ kind: "instruction", name: "SOUL.md" })}
+                      onSaved={() => {
+                        retryAgents();
+                        retrySoul();
+                      }}
                       load={() =>
                         ask(
                           "job",
@@ -1021,12 +1125,37 @@ export function BotProfile({
                 )}
                 {whereItWorks.section}
                 <FormSection {...titled(MODEL)}>
-                  <ValueRow
-                    name="Model"
-                    value={modelName}
-                    nameId="profile-model-label"
-                    valueId="profile-model-value"
-                  />
+                  {/* Whoever may change bots changes its model here, as in its settings on the Mac;
+                      for anyone else it is a fact. */}
+                  {engine && identityStamp ? (
+                    <UIButton
+                      testID="profile-model"
+                      onPress={() => setDetail({ kind: "model" })}
+                      modifiers={[accessibilityLabel(`Model, ${modelName}`)]}
+                    >
+                      <HStack spacing={12}>
+                        <ValueRow
+                          name="Model"
+                          value={modelName}
+                          nameId="profile-model-label"
+                          valueId="profile-model-value"
+                        />
+                        <UIImage
+                          systemName="chevron.right"
+                          size={13}
+                          color={c["text-faint"]}
+                          modifiers={[accessibilityHidden()]}
+                        />
+                      </HStack>
+                    </UIButton>
+                  ) : (
+                    <ValueRow
+                      name="Model"
+                      value={modelName}
+                      nameId="profile-model-label"
+                      valueId="profile-model-value"
+                    />
+                  )}
                   {!noEffort && (offline || settings.status !== "ready") && (
                     <ValueRow name={EFFORT_LABEL} />
                   )}
@@ -1169,8 +1298,48 @@ export function BotProfile({
           {whereItWorks.sheet}
         </ScreenFrame>
       </BackLayer>
-      {detail && detailTitle && (
-        <SwipeBack page={detail.kind} left={left} onBack={close} onPreview={setReveal}>
+      {memoriesShown && (
+        <BackLayer shown={!inMemories} reveal={inMemories ? noteReveal : null}>
+          <SwipeBack
+            page="memories"
+            left={left}
+            onBack={inMemories ? undefined : close}
+            onPreview={setReveal}
+          >
+            <ScreenFrame
+              top={!navBar}
+              rail={rail || folded}
+              pane={left > 0 ? "detail" : undefined}
+              style={{ flex: 1, backgroundColor: c.bg }}
+              testID="profile-detail"
+            >
+              <ScreenScrollHeader bodyID="profile-detail-body">
+                {!foldedBar && !navBar && (
+                  <ClockRow style={{ padding: gap, alignItems: "flex-start" }}>
+                    <BackButton label="Back to profile" onPress={close} />
+                  </ClockRow>
+                )}
+                {!navBar && (
+                  <ClockRow
+                    style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-3"] }}
+                  >
+                    <Title text={MEMORY_WORDS.title} active={visible && !inMemories} lines={3} />
+                  </ClockRow>
+                )}
+              </ScreenScrollHeader>
+              {memoryList}
+            </ScreenFrame>
+          </SwipeBack>
+        </BackLayer>
+      )}
+      {detail && detailTitle && !memoriesPage && (
+        <SwipeBack
+          page={detail.kind}
+          left={left}
+          onBack={close}
+          // A note opened from Memory uncovers it, not the profile under both.
+          onPreview={inMemories ? setNoteReveal : setReveal}
+        >
           <ScreenFrame
             top={!navBar}
             rail={rail || folded}
@@ -1183,10 +1352,10 @@ export function BotProfile({
                 <ScreenScrollHeader bodyID="profile-detail-body">
                   {!foldedBar && !navBar && (
                     <ClockRow style={{ padding: gap, alignItems: "flex-start" }}>
-                      <BackButton label="Back to profile" onPress={close} />
+                      <BackButton label={detailBack} onPress={close} />
                     </ClockRow>
                   )}
-                  {(sideIndicators || foldedBar || memoriesPage) && !navBar && (
+                  {(sideIndicators || foldedBar) && !navBar && (
                     <ClockRow
                       style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-3"] }}
                     >
@@ -1194,50 +1363,7 @@ export function BotProfile({
                     </ClockRow>
                   )}
                 </ScreenScrollHeader>
-                {memoriesPage ? (
-                  <MemoryList
-                    items={pageItems!}
-                    bot={name}
-                    usesProfile={usesProfile}
-                    canEdit={connection.canManage && roster !== null}
-                    missingFolder={folderWords(bot)}
-                    inRail={foldedBar || left > 0}
-                    clean={clean}
-                    botName={(id) => {
-                      const each = state.bots.find((one) => one.id === id);
-                      return each ? clean(each.name, each.cut?.includes("name")) : null;
-                    }}
-                    taskName={(id) => {
-                      const task = Object.values(state.tasksByBot)
-                        .flat()
-                        .find((each) => each.key === id);
-                      return task ? clean(task.title) : null;
-                    }}
-                    change={(id, text) =>
-                      changed(
-                        send({
-                          type: "changeMemoryItem",
-                          botId: bot.id,
-                          id,
-                          text,
-                          stamp: memoryStamp(),
-                        }),
-                      )
-                    }
-                    add={(scope, text, taskId) =>
-                      changed(
-                        send({
-                          type: "addMemoryItem",
-                          botId: bot.id,
-                          scope,
-                          ...(taskId === undefined ? {} : { taskId }),
-                          text,
-                          stamp: memoryStamp(),
-                        }),
-                      )
-                    }
-                  />
-                ) : detail.kind === "rules" ? (
+                {detail.kind === "rules" || detail.kind === "model" ? (
                   <>
                     {!sideIndicators && !foldedBar && !navBar && (
                       <View style={{ paddingHorizontal: S["space-4"] }}>
@@ -1248,6 +1374,13 @@ export function BotProfile({
                       <Txt color="text-muted" style={{ padding: S["space-4"] }}>
                         {notConnected(machine)}
                       </Txt>
+                    ) : detail.kind === "model" ? (
+                      <BotModel
+                        bot={bot}
+                        state={state}
+                        shown={visible && scope !== null && connection.canManage ? roster : null}
+                        onSaved={close}
+                      />
                     ) : (
                       <ProfileRules
                         bot={bot}
@@ -1307,7 +1440,10 @@ export function BotProfile({
                             <Result result={roots} subject="this file" retry={retryRoots}>
                               {() =>
                                 root && root.file ? (
-                                  <Document text={clean(root.file.content)} />
+                                  <Document
+                                    text={clean(root.file.content)}
+                                    markdown={markdownMemory}
+                                  />
                                 ) : (
                                   <Problem text="Couldn't load this file." retry={retryRoots} />
                                 )
@@ -1315,7 +1451,9 @@ export function BotProfile({
                             </Result>
                           ) : (
                             <Result result={note} subject="this note" retry={retryNote}>
-                              {(value) => <Document text={clean(value.content)} />}
+                              {(value) => (
+                                <Document text={clean(value.content)} markdown={markdownMemory} />
+                              )}
                             </Result>
                           ))}
                         {detail.kind === "skill" && !skill && (

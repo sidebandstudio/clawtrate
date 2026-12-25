@@ -950,7 +950,8 @@ describe("either side ends it", () => {
       sockets.close();
       await new Promise((resolve) => server.close(resolve));
     });
-    const heard = { connections: 0, frames: 0 };
+    const heard = { dials: 0, connections: 0, frames: 0 };
+    server.on("connection", () => (heard.dials += 1));
     sockets.on("connection", (socket) => {
       heard.connections += 1;
       socket.on("message", () => (heard.frames += 1));
@@ -963,16 +964,16 @@ describe("either side ends it", () => {
       return work;
     };
 
-    // Another key: the socket is opened and ended before a frame is sent, each time it is dialled.
+    // Another key: each dial is ended before even the request for the socket is sent.
     const clock = manualClock();
     const other = working(joinedAt(`${"B".repeat(42)}E`), { clock });
     await vi.waitFor(() => {
       clock.advance(RECONNECT_MAX_MS);
-      expect(heard.connections).toBeGreaterThanOrEqual(2);
+      expect(heard.dials).toBeGreaterThanOrEqual(2);
     });
     other.stop();
     await other.done;
-    expect(heard.frames).toBe(0);
+    expect(heard).toMatchObject({ connections: 0, frames: 0 });
     // Its own key: the hello is sent.
     working(joinedAt(made.pin));
     await vi.waitFor(() => expect(heard.frames).toBe(1));
@@ -1670,10 +1671,10 @@ describe("after a machine is removed", () => {
     const opened: string[] = [];
     const permissionModes: PermissionMode[] = ["read-only", "ask", "auto-edit", "full-access"];
     const signedIn: Record<string, boolean> = { claude: true, codex: options.codexThere === true };
+    const capabilities = { permissionModes, askFirst: true, asksShellAndWeb: true } as const;
     const there = (agent: string): AgentAdapter => ({
       kind: agent,
-      capabilities: () =>
-        new ScriptedAgent({ turns: [], capabilities: { permissionModes } }).capabilities(),
+      capabilities: () => new ScriptedAgent({ turns: [], capabilities }).capabilities(),
       ...(options.looks !== false && {
         look: async () => ({ found: true, signedIn: signedIn[agent] === true }),
       }),
@@ -1914,15 +1915,11 @@ describe("after a machine is removed", () => {
     return shells;
   };
   /** A machine's own word on its agents: Claude Code, signed in there as `claude` says. */
-  const agentsSaid = (machine: Peer, claude: string) =>
-    machine.send({
-      t: "work",
-      body: {
-        kind: "agents",
-        agents: { claude: new ScriptedAgent({ turns: [] }).capabilities() },
-        signIns: { claude },
-      },
-    });
+  const agentsSaid = (machine: Peer, claude: string) => {
+    const capabilities = { askFirst: true, asksShellAndWeb: true } as const;
+    const agents = { claude: new ScriptedAgent({ turns: [], capabilities }).capabilities() };
+    machine.send({ t: "work", body: { kind: "agents", agents, signIns: { claude } } });
+  };
 
   it("F-046: what a machine says of its agents sends the shell again only when its sign-ins change, and only so often", async () => {
     const at = await movable();

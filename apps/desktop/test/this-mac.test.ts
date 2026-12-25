@@ -2,7 +2,12 @@
 // Mac and joins it, over real engines in this process with the scripted agent. Every folder here is
 // a test's own: nothing looks for the background engine of the Mac the tests run on.
 import { ScriptedAgent } from "@clawtrate/agents";
-import type { BackgroundEngineDrawn, BridgeCommand, ClawtrateState } from "@clawtrate/core";
+import {
+  letInWay,
+  type BackgroundEngineDrawn,
+  type BridgeCommand,
+  type ClawtrateState,
+} from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { JOIN_WAIT_MS, startEngine, UNCLAIMED_SESSION_MS, type LanSetUp } from "@clawtrate/engine";
 import { askControlWithin, controlPath } from "@clawtrate/engine/control";
@@ -14,7 +19,8 @@ import {
   type EngineClient,
   type EngineSocket,
 } from "@clawtrate/engine-client";
-import { KEY_GONE } from "@clawtrate/engine/key-words";
+import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
+import { lanPortTaken } from "@clawtrate/engine/wire";
 import type { Transport } from "@clawtrate/machines";
 import {
   chmodSync,
@@ -45,6 +51,7 @@ import {
 } from "../../../packages/engine/test/socket.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { answerOtherComputerCommand } from "../src/main/other-computer-commands.ts";
+import { installService, standInProgram } from "./background-program.ts";
 import {
   answering,
   byAccount,
@@ -199,11 +206,14 @@ const createBot = (owner: EngineClient, name: string) =>
 async function standIn(home: string, answer: (request: string) => unknown) {
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const asked: string[] = [];
+  /** The same, each as it was written. */
+  const lines: string[] = [];
   const server = createServer((socket) => {
     socket.on("error", () => {});
     socket.once("data", (data) => {
       const { request } = JSON.parse(String(data)) as { request: string };
       asked.push(request);
+      lines.push(String(data));
       const said = answer(request);
       if (said !== null) socket.end(typeof said === "string" ? said : `${JSON.stringify(said)}\n`);
     });
@@ -214,7 +224,7 @@ async function standIn(home: string, answer: (request: string) => unknown) {
   onTestFinished(async () => {
     if (server.listening) await close();
   });
-  return { asked, close };
+  return { asked, lines, close };
 }
 
 /**
@@ -272,8 +282,12 @@ async function start(
     store: sealedComputerStore(at.kept, fakeBox()),
     secure: async () => true,
     open,
+    // No test asks a real shell.
+    loginShell: async () => ({}),
     deviceName: "Studio Mac",
     version: "0.2.0",
+    // One without Login Items' switches, whatever the test runs on.
+    system: "21.0.0",
     retryFirstMs: 20,
     ...rest,
   });
@@ -989,10 +1003,13 @@ describe("a wait for a yes", () => {
     const at = mac();
     const there = await background(at.home, { waitForYes: "always" });
     const tablet = await answering(there.owner, there.port);
-    const own = heldWaits(4_001);
+    const own = heldWaits(4_001, 5_001);
     const { told, open } = tellsOfWait(leaving ? closesAfter(dial, () => leaving(tablet)) : dial);
-    const app = await start(at, { open, pairMs: 4_001, startMs: 50 });
+    const opening = start(at, { open, pairMs: 4_001, startMs: 5_001 });
     await told;
+    // Its start is over only once the wait is there, however slow this computer is.
+    own.pass(5_001);
+    const app = await opening;
     own.pass(4_001);
     return { at, there, tablet, app };
   }
@@ -2105,7 +2122,7 @@ describe("each state the background engine can be in", () => {
     expect(existsSync(at.own)).toBe(false);
   });
 
-  it("#4124: a stopped engine says whether this Mac has its service and its program's link, and only that", async () => {
+  it("#4124: a stopped engine says whether this Mac has its service, and whether Start can work", async () => {
     const at = mac();
     const { close } = await background(at.home);
     const first = await start(at);
@@ -2121,13 +2138,16 @@ describe("each state the background engine can be in", () => {
       return { service: shown?.service, launcher: shown?.launcher };
     };
     expect(await facts()).toEqual({ service: false, launcher: false });
-    // The two files, unreadable, so a look that opened either would fail.
-    mkdirSync(join(service, ".."), { recursive: true });
-    writeFileSync(service, "", { mode: 0o000 });
+    await installService(at.person, at.home, { path: "/usr/bin:/bin" });
     expect(await facts()).toEqual({ service: true, launcher: false });
+    // The program is never opened for it.
     mkdirSync(join(launcher, ".."), { recursive: true });
     writeFileSync(launcher, "", { mode: 0o000 });
     expect(await facts()).toEqual({ service: true, launcher: true });
+    // Another engine's service is in the way: Start would take its place.
+    rmSync(service);
+    await installService(at.person, join(at.run, "other"), { path: "/usr/bin:/bin" });
+    expect(await facts()).toEqual({ service: false, launcher: false });
     rmSync(service);
     expect(await facts()).toEqual({ service: false, launcher: true });
     // A link to nowhere runs nothing, so it isn't there.
@@ -2195,6 +2215,17 @@ describe("each state the background engine can be in", () => {
     const made = await runtime.phoneCode();
     if (made.kind !== "made") throw new Error("no code");
     expect(new URL(made.link).searchParams.get("host")).toBe(`127.0.0.1:${port}`);
+  });
+
+  it("#4124: with the Wi-Fi on and no network here, a phone's code says so", async () => {
+    const at = mac();
+    const { owner } = await background(at.home, { lan: { ...wifi, addresses: () => [] } });
+    const app = await start(at);
+    const runtime = await onlyThose(at, app);
+    expect(await runtime.phoneCode()).toEqual({ kind: "failed" });
+    await owner.call("lan.on", {});
+    await until(app.client!.store, ({ connection }) => connection.lan?.listening === true);
+    expect(await runtime.phoneCode()).toEqual({ kind: "no-network" });
   });
 
   it("#5146: an engine from before this names no port, and the page says what it did", async () => {
@@ -2332,6 +2363,527 @@ async function freePort(not: number): Promise<number> {
   const port = await portOfItsOwn();
   return port === not ? freePort(not) : port;
 }
+
+describe("starting and updating this Mac's background engine", () => {
+  const PATH = "/made/up/person/bin:/usr/bin:/bin";
+  const SPEED = { retryFirstMs: 60_000, answersMs: 5_000, updateLookMs: 20 };
+
+  /** One this app joined before and has stopped, with its program and its service. */
+  async function stoppedBefore(at: Mac, more: Parameters<typeof start>[1] = {}) {
+    const { close } = await background(at.home);
+    const first = await start(at);
+    await connected(first.client!);
+    await first.quit();
+    await close();
+    mkdirSync(at.person, { recursive: true });
+    const program = standInProgram(at.person);
+    await installService(at.person, at.home, { path: PATH });
+    const app = await start(at, { ...SPEED, ...more });
+    expect(app.here.shown()).toEqual({
+      state: "stopped",
+      service: true,
+      launcher: true,
+      app: "on",
+    });
+    app.here.attach({
+      restart: () => "restarting",
+      own: () => null,
+      addKept: async () => false,
+      add: async () => ({ kind: "failed", name: "This Mac" }),
+    });
+    return { ...app, program, ran: () => program.runs().map(({ args }) => args) };
+  }
+
+  /** One of an earlier version, whose `now` the test changes, with its program and its service. */
+  async function tooOld(at: Mac, more: Parameters<typeof start>[1] = {}) {
+    const now = { version: "0.1.0", turnsRunning: false };
+    const { close } = await standIn(at.home, () => ({ ok: true, engineId: "made-up", ...now }));
+    mkdirSync(at.person, { recursive: true });
+    const program = standInProgram(at.person);
+    await installService(at.person, at.home, { path: PATH });
+    const app = await start(at, { ...SPEED, ...more });
+    expect(app.here.shown()).toEqual({
+      state: "too-old",
+      version: "0.1.0",
+      launcher: true,
+      app: "on",
+    });
+    app.here.attach({
+      restart: () => "restarting",
+      own: () => null,
+      addKept: async () => false,
+      add: async () => ({ kind: "failed", name: "This Mac" }),
+    });
+    /** The new version in its place: an engine this app can join. */
+    const updated = async () => {
+      await close();
+      await background(at.home);
+    };
+    return { ...app, now, updated, program, ran: () => program.runs().map(({ args }) => args) };
+  }
+  const updateOf = (here: ThisMac) => here.shown()?.update;
+
+  it("#4124: Start runs `service install` once, waits until the engine answers, and the app connects to it", async () => {
+    const at = mac();
+    const { here, client, program, ran } = await stoppedBefore(at);
+    const file = join(at.person, "Library", "LaunchAgents", "dev.clawtrate.engine.plist");
+    const before = readFileSync(file, "utf8");
+    const answer = here.press.start(drawn(here));
+    await vi.waitFor(() => expect(ran()).toEqual(["[service] [install] [--json]"]), 10_000);
+    // A second press meanwhile does nothing, and says so.
+    expect(await here.press.start(drawn(here))).toMatchObject({ kind: "busy" });
+    expect(program.runs()[0]!.env).toEqual({ HOME: at.person, PATH });
+    await background(at.home);
+    program.say({ installed: true, running: true });
+    expect(await answer).toEqual({ kind: "done" });
+    expect(here.shown()).toMatchObject({ state: "open", app: "on" });
+    await connected(client!);
+    expect(ran()).toHaveLength(1);
+    expect(readFileSync(file, "utf8")).toBe(before);
+  });
+
+  it("#4124: each way Start doesn't go through says why, with nothing of the program's own words", async () => {
+    const at = mac();
+    const { here, program, ran } = await stoppedBefore(at, { answersMs: 50 });
+    const ends = [
+      [{ refused: "port-in-use", port: 4999, message: "Words of its own." }, "port-in-use", 4999],
+      [{ refused: "port-in-use", port: "4999; more" }, "port-in-use"],
+      [{ refused: "no-session", message: "Words of its own." }, "no-session"],
+      [{ refused: "unit-value" }, "failed"],
+      ["Words of its own.\n", "failed"],
+      // It says it runs, and nothing answers.
+      [{ installed: true, running: true }, "no-answer"],
+    ] as const;
+    for (const [index, [said, why, port]] of ends.entries()) {
+      const answer = here.press.start(drawn(here));
+      await vi.waitFor(() => expect(ran()).toHaveLength(index + 1), 10_000);
+      program.say(said);
+      expect(await answer).toEqual({
+        kind: "not-started",
+        why,
+        ...(port !== undefined && { port }),
+      });
+    }
+    expect(here.shown()).toMatchObject({ state: "stopped" });
+  });
+
+  it("#4124: Start names Login Items where macOS lists the bots there as Clawtrate, and only where that may be why", async () => {
+    const at = mac();
+    const { here, program, ran } = await stoppedBefore(at, { answersMs: 50, system: "22.0.0" });
+    const file = join(at.person, "Library", "LaunchAgents", "dev.clawtrate.engine.plist");
+    const ends = async (said: unknown) => {
+      const answer = here.press.start(drawn(here));
+      const runs = ran().length;
+      await vi.waitFor(() => expect(ran()).toHaveLength(runs + 1), 10_000);
+      program.say(said);
+      return answer;
+    };
+    const items = { loginItems: true };
+    expect(await ends({ refused: "unit-value" })).toEqual({
+      kind: "not-started",
+      why: "failed",
+      ...items,
+    });
+    expect(await ends({ installed: true, running: true })).toEqual({
+      kind: "not-started",
+      why: "no-answer",
+      ...items,
+    });
+    expect(await ends({ refused: "no-session" })).toEqual({
+      kind: "not-started",
+      why: "no-session",
+    });
+    // One set up before macOS was told the app's name is listed by another.
+    const text = readFileSync(file, "utf8");
+    const unnamed = text.replace(
+      / *<key>AssociatedBundleIdentifiers<\/key>\n[^]*?<\/(array|string)>\n/,
+      "",
+    );
+    expect(unnamed).not.toBe(text);
+    writeFileSync(file, unnamed);
+    expect(await ends({ refused: "unit-value" })).toEqual({ kind: "not-started", why: "failed" });
+  });
+
+  it("#4124: Start that takes too long says so, and the next press waits for the same run", async () => {
+    const at = mac();
+    const { here, program, ran } = await stoppedBefore(at, { serviceMs: 100 });
+    expect(await here.press.start(drawn(here))).toEqual({ kind: "not-started", why: "slow" });
+    await vi.waitFor(() => expect(ran()).toHaveLength(1), 10_000);
+    expect(await here.press.start(drawn(here))).toEqual({ kind: "not-started", why: "slow" });
+    expect(ran()).toHaveLength(1);
+    program.say({ refused: "no-session" });
+  });
+
+  it("#4124: Start from a page out of date, or where it can't work, runs nothing", async () => {
+    const at = mac();
+    const { here, program, ran } = await stoppedBefore(at);
+    expect(await here.press.start({ state: "no-answer", app: "on" })).toEqual({ kind: "changed" });
+    expect(await here.press.update(drawn(here))).toMatchObject({ kind: "refused" });
+    // Its program went since the page was drawn.
+    rmSync(program.link);
+    const shown = drawn(here);
+    expect(await here.press.start(shown)).toMatchObject({ kind: "refused" });
+    // It runs again: there is nothing to start.
+    await background(at.home);
+    expect(await here.press.start(shown)).toEqual({ kind: "changed" });
+    expect(ran()).toEqual([]);
+  });
+
+  it("#4124: Update runs `update` once and answers at once; the page follows it, waits with it, and connects", async () => {
+    const at = mac();
+    const { here, client, now, updated, program, ran } = await tooOld(at);
+    expect(await here.press.update(drawn(here))).toEqual({ kind: "done" });
+    expect(updateOf(here)).toEqual({ state: "running" });
+    await vi.waitFor(() => expect(ran()).toEqual(["[update] [--json]"]), 10_000);
+    expect(program.runs()[0]!.env).toEqual({
+      HOME: at.person,
+      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    });
+    // A second press meanwhile runs nothing, and other presses aren't held.
+    expect(await here.press.update(drawn(here))).toEqual({ kind: "changed" });
+    expect(await here.press.look()).toEqual({ kind: "done" });
+    now.turnsRunning = true;
+    await vi.waitFor(() => expect(updateOf(here)).toEqual({ state: "waiting" }), 10_000);
+    now.turnsRunning = false;
+    await vi.waitFor(() => expect(updateOf(here)).toEqual({ state: "running" }), 10_000);
+    await updated();
+    program.say({ updated: true, from: "0.1.0", to: "0.2.0" });
+    await connected(client!);
+    expect(here.shown()).toMatchObject({ state: "open", app: "on" });
+    expect(updateOf(here)).toBeUndefined();
+    expect(ran()).toHaveLength(1);
+  });
+
+  it("#4124: each way an update doesn't go through says why, and the next press runs it again", async () => {
+    const at = mac();
+    const { here, program, ran } = await tooOld(at);
+    const ends = [
+      [{ refused: "no-feed", message: "Words of its own." }, { why: "no-feed" }],
+      [{ refused: "bad-signature" }, { why: "bad-signature" }],
+      [
+        { refused: "no-room", missing: 1_000 },
+        { why: "no-room", missing: 1_000 },
+      ],
+      [{ refused: "no-room", missing: "a lot" }, { why: "no-room" }],
+      [{ refused: "rolled-back" }, { why: "rolled-back" }],
+      [{ refused: "not-running" }, { why: "unfinished" }],
+      // Its lock went before it was looked at.
+      [{ refused: "busy" }, { why: "busy" }],
+      [{ refused: "constructor" }, { why: "failed" }],
+      [{ refused: "words nobody knows" }, { why: "failed" }],
+      ["Words of its own.\n", { why: "failed" }],
+      [{ updated: false, current: "0.1.0" }, { why: "newest" }],
+      [{ updated: true, from: "0.1.0", to: "0.2.0" }, { why: "restart" }],
+    ] as const;
+    for (const [index, [said, why]] of ends.entries()) {
+      expect(await here.press.update(drawn(here))).toEqual({ kind: "done" });
+      expect(updateOf(here)).toEqual({ state: "running" });
+      await vi.waitFor(() => expect(ran()).toHaveLength(index + 1), 10_000);
+      program.say(said);
+      await vi.waitFor(() => expect(updateOf(here)).toEqual({ state: "failed", ...why }), 10_000);
+    }
+  });
+
+  it("#4124: Update isn't offered without the engine's program, or with a service that isn't its own", async () => {
+    const at = mac();
+    const { here, program, ran } = await tooOld(at);
+    const shown = drawn(here);
+    const service = join(at.person, "Library", "LaunchAgents", "dev.clawtrate.engine.plist");
+    rmSync(service);
+    expect(await here.press.update(shown)).toMatchObject({ kind: "refused" });
+    expect(here.shown()).not.toHaveProperty("launcher");
+    await installService(at.person, at.home, { path: PATH });
+    rmSync(program.link);
+    expect(await here.press.update(shown)).toMatchObject({ kind: "refused" });
+    expect(await here.press.update({ state: "stopped", app: "on" })).toEqual({ kind: "changed" });
+    expect(ran()).toEqual([]);
+  });
+
+  it("#4124: an update goes on after the app quits, and the next start shows where it stands", async () => {
+    const at = mac();
+    const { here, now, quit, program, ran } = await tooOld(at);
+    expect(await here.press.update(drawn(here))).toEqual({ kind: "done" });
+    await vi.waitFor(() => expect(ran()).toHaveLength(1), 10_000);
+    await quit();
+    const { pid } = program.runs()[0]!;
+    // As the program holds its lock while it runs.
+    writeFileSync(join(program.root, ".update.lock"), `${pid}\n`);
+    const next = await start(at, SPEED);
+    expect(updateOf(next.here)).toEqual({ state: "running" });
+    next.here.attach({
+      restart: () => "restarting",
+      own: () => null,
+      addKept: async () => false,
+      add: async () => ({ kind: "failed", name: "This Mac" }),
+    });
+    expect(await next.here.press.update(drawn(next.here))).toEqual({ kind: "changed" });
+    now.turnsRunning = true;
+    await vi.waitFor(() => expect(updateOf(next.here)).toEqual({ state: "waiting" }), 10_000);
+    // It ends without a new version: what it said is gone with the app that began it.
+    program.say({ refused: "no-feed" });
+    await vi.waitFor(
+      () => expect(updateOf(next.here)).toEqual({ state: "failed", why: "failed" }),
+      10_000,
+    );
+    expect(ran()).toHaveLength(1);
+  });
+
+  it("#4124: an update that another run holds is followed until that one ends", async () => {
+    const at = mac();
+    const { here, client, updated, program, ran } = await tooOld(at);
+    const lock = join(program.root, ".update.lock");
+    writeFileSync(lock, `${process.pid}\n`);
+    // A look tells that one goes on.
+    await here.press.look();
+    expect(updateOf(here)).toEqual({ state: "running" });
+    expect(await here.press.update(drawn(here))).toEqual({ kind: "changed" });
+    await updated();
+    rmSync(lock);
+    await connected(client!);
+    expect(here.shown()).toMatchObject({ state: "open", app: "on" });
+    expect(updateOf(here)).toBeUndefined();
+    expect(ran()).toEqual([]);
+  });
+});
+
+describe("letting devices in to this Mac's background engine", () => {
+  /** What its status says of the two ways in: none on, and Tailscale there. */
+  const OUT = {
+    tunnel: { on: false, available: true },
+    lan: { on: false, listening: false },
+  };
+  const NO_TAILSCALE = { ...OUT, tunnel: { on: false, available: false } };
+  const TAILSCALE_ON = {
+    ok: true,
+    result: "on",
+    host: ["desk-pc", "pictures-only", "ts", "net"].join("."),
+  };
+  const WIFI_ON = {
+    ok: true,
+    on: true,
+    listening: true,
+    port: 4791,
+    addresses: [[192, 0, 2, 7].join(".")],
+  };
+  const hooks: ThisMacHooks = {
+    restart: () => "restarting",
+    own: () => null,
+    addKept: async () => false,
+    add: async () => ({ kind: "failed", name: "This Mac" }),
+  };
+
+  /**
+   * The app on an engine it joined, whose control socket is a stand-in's from then on: `said` is
+   * what its status adds, and `answer` what it says to anything else (null: never).
+   */
+  async function joined(at: Mac, more: Parameters<typeof start>[1] = {}) {
+    const { close, port, engine } = await background(at.home);
+    const first = await start(at);
+    await connected(first.client!);
+    await first.quit();
+    await close();
+    const now: { said: object; answer: unknown } = { said: OUT, answer: TAILSCALE_ON };
+    const open = { ok: true, port, engineId: engine.engineId, version: "0.2.0", sharing: true };
+    const socket = await standIn(at.home, (request) =>
+      request === "status" ? { ...open, ...now.said } : now.answer,
+    );
+    const { here } = await start(at, { retryFirstMs: 60_000, ...more });
+    expect(here.shown()).toEqual({ state: "open", version: "0.2.0", sharing: true, app: "on" });
+    here.attach(hooks);
+    /** What it was asked but for its status, as it was written. */
+    const asked = () => socket.lines.filter((line) => !line.includes('"status"'));
+    return { here, now, asked, socket };
+  }
+
+  it("#4124: Let devices in asks the engine for the one way it names, with nothing added", async () => {
+    const at = mac();
+    const { here, now, asked } = await joined(at);
+    // What else a page put on it goes nowhere.
+    const shown = { ...drawn(here), port: 1, host: "other.example", version: "9.9.9" };
+    expect(await here.press.letIn(shown, "tailscale")).toEqual({ kind: "done" });
+    expect(asked()).toEqual(['{"request":"tunnel-on"}\n']);
+    now.said = NO_TAILSCALE;
+    now.answer = WIFI_ON;
+    expect(await here.press.letIn(shown, "wifi")).toEqual({ kind: "done" });
+    expect(asked().slice(1)).toEqual(['{"request":"lan-on"}\n']);
+    // Nothing of this Mac's was run or made for it.
+    expect(existsSync(at.person)).toBe(false);
+  });
+
+  it("#4124: a second press while phones are let in does nothing, and says so", async () => {
+    const { here, asked } = await joined(mac());
+    const first = here.press.letIn(drawn(here), "tailscale");
+    expect(await here.press.letIn(drawn(here), "tailscale")).toMatchObject({ kind: "busy" });
+    expect(await first).toEqual({ kind: "done" });
+    expect(asked()).toHaveLength(1);
+  });
+
+  it("#4124: a page out of date turns nothing on", async () => {
+    const { here, now, asked } = await joined(mac());
+    const shown = drawn(here);
+    const changed = { kind: "changed" };
+    // A phone can get in already, by either way.
+    now.said = { ...OUT, tunnel: { on: true, available: true } };
+    expect(await here.press.letIn(shown, "tailscale")).toEqual(changed);
+    now.said = { ...NO_TAILSCALE, lan: { on: true, listening: true } };
+    expect(await here.press.letIn(shown, "tailscale")).toEqual(changed);
+    expect(await here.press.letIn(shown, "wifi")).toEqual(changed);
+    // On and not listening: turning it on again changes nothing.
+    for (const tunnel of [OUT.tunnel, NO_TAILSCALE.tunnel]) {
+      now.said = { tunnel, lan: { on: true, listening: false } };
+      expect(await here.press.letIn(shown, "wifi")).toEqual(changed);
+    }
+    // An engine with neither way.
+    now.said = { tunnel: null, lan: null };
+    expect(await here.press.letIn(shown, "tailscale")).toEqual(changed);
+    expect(await here.press.letIn(shown, "wifi")).toEqual(changed);
+    // Another state than the one drawn, and another engine in this one's place.
+    now.said = OUT;
+    expect(await here.press.letIn({ ...shown, state: "stopped" }, "tailscale")).toEqual(changed);
+    now.said = { ...OUT, engineId: "00000000-0000-4000-8000-000000000000" };
+    expect(await here.press.letIn(shown, "tailscale")).toEqual(changed);
+    expect(asked()).toEqual([]);
+  });
+
+  it("#4124: phones are let in only on an engine that is open", async () => {
+    const { here, now, asked } = await joined(mac());
+    now.said = { ok: false, reason: "starting" };
+    await here.press.look();
+    expect(await here.press.letIn(drawn(here), "tailscale")).toMatchObject({ kind: "refused" });
+    expect(asked()).toEqual([]);
+  });
+
+  it("#4124: each way Tailscale can't let devices in says why, with nothing of the engine's words", async () => {
+    const { here, now, asked } = await joined(mac());
+    const ends = [
+      ...(
+        [
+          "not-found",
+          "not-signed-in",
+          "not-running",
+          "no-https",
+          "version",
+          "not-supported",
+        ] as const
+      ).map((why) => [{ ok: true, result: "failed", reason: why }, why] as const),
+      [{ ok: true, result: "failed", reason: "no-port" }, "no-port"],
+      [{ ok: true, result: "failed", reason: "pending" }, "pending"],
+      [{ ok: true, result: "failed", reason: "slow" }, "slow"],
+      [{ ok: true, result: "failed", reason: "Words of its own." }, "failed"],
+      [{ ok: true, result: "on" }, "failed"],
+      [{ ok: false, reason: "Words of its own." }, "refused"],
+      ["Words of its own.\n", "refused"],
+    ] as const;
+    for (const [answer, tailscale] of ends) {
+      now.answer = answer;
+      expect(await here.press.letIn(drawn(here), "tailscale")).toEqual({
+        kind: "not-let-in",
+        tailscale,
+      });
+    }
+    // The engine says at once that Tailscale isn't there: asked again, it looks again itself.
+    now.said = NO_TAILSCALE;
+    now.answer = TAILSCALE_ON;
+    expect(await here.press.letIn(drawn(here), "tailscale")).toEqual({ kind: "done" });
+    expect(asked()).toHaveLength(ends.length + 1);
+  });
+
+  it("#4124: each way the Wi-Fi can't let devices in says why, with nothing of the engine's words", async () => {
+    const { here, now } = await joined(mac());
+    now.said = NO_TAILSCALE;
+    const ends = [
+      [lanPortTaken(4999), { kind: "port-taken", port: 4999 }],
+      [KEY_GONE, { kind: "no-key", why: "gone" }],
+      [KEY_UNREADABLE, { kind: "no-key", why: "unreadable" }],
+      ["Port 4999 has words of its own.", { kind: "failed" }],
+      [undefined, { kind: "failed" }],
+    ] as const;
+    for (const [reason, wifi] of ends) {
+      now.answer = { ok: false, reason };
+      expect(await here.press.letIn(drawn(here), "wifi")).toEqual({ kind: "not-let-in", wifi });
+    }
+  });
+
+  it("#4124: after Tailscale didn't work the Wi-Fi is turned on, though the engine still says Tailscale is there", async () => {
+    const { here, now, asked } = await joined(mac());
+    now.answer = { ok: true, result: "failed", reason: "slow" };
+    const slow = { kind: "not-let-in", tailscale: "slow" };
+    expect(await here.press.letIn(drawn(here), "tailscale")).toEqual(slow);
+    now.answer = WIFI_ON;
+    expect(await here.press.letIn(drawn(here), "wifi")).toEqual({ kind: "done" });
+    expect(asked()).toEqual(['{"request":"tunnel-on"}\n', '{"request":"lan-on"}\n']);
+  });
+
+  it("#4124: Make a new key asks the engine for one, with nothing added, and says only how it ended", async () => {
+    const at = mac();
+    const { here, now, asked } = await joined(at);
+    // What else a page put on it goes nowhere.
+    const shown = { ...drawn(here), key: "made-up", path: "/tmp/x" };
+    now.answer = { ok: true, key: "made-up-pin", made: true };
+    expect(await here.press.newKey(shown)).toEqual({ kind: "done" });
+    // Its command to move the old key reaches no page.
+    now.answer = { ok: true, byHand: "sudo mv /tmp/x /tmp/y" };
+    expect(await here.press.newKey(shown)).toEqual({ kind: "old-key" });
+    for (const answer of [{ ok: false, reason: "Words of its own." }, "Words of its own.\n"]) {
+      now.answer = answer;
+      expect(await here.press.newKey(shown)).toEqual({ kind: "failed" });
+    }
+    expect(asked()).toEqual(Array.from({ length: 4 }, () => '{"request":"key-renew"}\n'));
+    expect(existsSync(at.person)).toBe(false);
+  });
+
+  it("#4124: a second press while a key is made does nothing, and neither does a page out of date or an engine that isn't open", async () => {
+    const { here, now, asked } = await joined(mac());
+    const shown = drawn(here);
+    now.answer = { ok: true, key: "made-up-pin", made: true };
+    const first = here.press.newKey(shown);
+    expect(await here.press.newKey(shown)).toMatchObject({ kind: "busy" });
+    expect(await first).toEqual({ kind: "done" });
+    const changed = { kind: "changed" };
+    expect(await here.press.newKey({ ...shown, state: "stopped" })).toEqual(changed);
+    now.said = { engineId: "00000000-0000-4000-8000-000000000000" };
+    expect(await here.press.newKey(shown)).toEqual(changed);
+    now.said = { ok: false, reason: "starting" };
+    await here.press.look();
+    expect(await here.press.newKey(drawn(here))).toMatchObject({ kind: "refused" });
+    expect(asked()).toHaveLength(1);
+  });
+
+  it("#4124: no answer in time says so, and the next press asks again", async () => {
+    const { here, now, asked } = await joined(mac(), { askMs: 50 });
+    now.answer = null;
+    const slow = { kind: "not-let-in", tailscale: "slow" };
+    expect(await here.press.letIn(drawn(here), "tailscale")).toEqual(slow);
+    now.said = NO_TAILSCALE;
+    const failed = { kind: "not-let-in", wifi: { kind: "failed" } };
+    expect(await here.press.letIn(drawn(here), "wifi")).toEqual(failed);
+    expect(await here.press.newKey(drawn(here))).toEqual({ kind: "failed" });
+    now.answer = WIFI_ON;
+    expect(await here.press.letIn(drawn(here), "wifi")).toEqual({ kind: "done" });
+    expect(asked()).toHaveLength(4);
+  });
+
+  it("#4124: with the engine itself, the app is told that phones can get in, and a code for one is made", async () => {
+    const at = mac();
+    const { owner } = await background(at.home, {
+      lan: wifi,
+      tunnel: { run: async () => ({ found: false }) },
+    });
+    const { here, client } = await start(at);
+    await connected(client!);
+    here.attach(hooks);
+    await owner.call("tunnel.look", {});
+    const ways = await until(client!.store, ({ connection }) =>
+      connection.tunnel === undefined ? undefined : connection,
+    );
+    expect(letInWay(ways)).toBe("wifi");
+    expect(await here.press.letIn(drawn(here), "wifi")).toEqual({ kind: "done" });
+    await until(client!.store, ({ connection }) => connection.lan?.listening === true);
+    expect(await client!.call("device.code.create", { phone: true })).toMatchObject({
+      host: expect.stringMatching(/^127\.0\.0\.1:\d+$/),
+    });
+  });
+});
 
 describe("what the windows are told of this Mac's background engine", () => {
   const told = (state: ClawtrateState) => state.connection.backgroundEngine;
@@ -3326,6 +3878,10 @@ describe("what the person can do about this Mac's background engine", () => {
     const shown: BackgroundEngineDrawn = { state: "open", offer: "sharing-off", app: "beside" };
     const commands: BridgeCommand[] = [
       { type: "backgroundEngineLook" },
+      { type: "backgroundEngineStart", drawn: shown },
+      { type: "backgroundEngineUpdate", drawn: shown },
+      { type: "backgroundEngineLetIn", drawn: shown, way: "wifi" },
+      { type: "backgroundEngineNewKey", drawn: shown },
       { type: "backgroundEngineConnect", drawn: shown, sharing: true },
       { type: "backgroundEngineWithout", drawn: shown },
       { type: "backgroundEngineRemove", drawn: shown },
@@ -3334,6 +3890,10 @@ describe("what the person can do about this Mac's background engine", () => {
     const here = {
       press: {
         look: async () => (pressed.push("look"), { kind: "done" as const }),
+        start: async () => (pressed.push("start"), { kind: "done" as const }),
+        update: async () => (pressed.push("update"), { kind: "done" as const }),
+        letIn: async () => (pressed.push("letIn"), { kind: "done" as const }),
+        newKey: async () => (pressed.push("newKey"), { kind: "done" as const }),
         connect: async () => (pressed.push("connect"), { kind: "done" as const }),
         without: async () => (pressed.push("without"), { kind: "done" as const }),
         remove: async () => (pressed.push("remove"), { kind: "done" as const }),
@@ -3371,6 +3931,23 @@ describe("what the person can do about this Mac's background engine", () => {
           () => caller,
         ),
       ).toBe(false);
+    // Login Items opens for the app's own page alone, on a launch that looks for this engine.
+    let opened = 0;
+    for (const [given, caller] of [
+      [null, true],
+      [here, false],
+      [here, true],
+    ] as const)
+      expect(
+        await answerBackgroundEngineCommand(
+          { type: "backgroundEngineLoginItems" },
+          given,
+          () => caller,
+          () => false,
+          async () => void (opened += 1),
+        ),
+      ).toBeUndefined();
+    expect(opened).toBe(1);
     // A screen's look answers nothing, and doesn't look either.
     for (const [given, caller, quitting] of [
       [null, true, false],

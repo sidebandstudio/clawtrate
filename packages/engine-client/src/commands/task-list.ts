@@ -7,16 +7,21 @@ import {
   REGENERATE_FAILED,
   taskLabel,
   type ArchivedTask,
+  type ArchivedTogether,
   type ChatServiceName,
+  type GatewayStamp,
   type MessageHit,
   type MessageSearch,
+  type SearchedTo,
   type PersonShown,
   type TaskNameOutcome,
 } from "@clawtrate/core";
-import type { Task } from "@clawtrate/engine/wire";
+import type { Payload, Task } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
-import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
+import { OutcomeUnknownError } from "../errors.ts";
+import { EngineRefusal, NOT_CONNECTED, type Committed } from "../requests.ts";
 import type { Handlers } from "../session.ts";
+import { randomHex } from "../start-recovery.ts";
 import { titleOf } from "../fold/shell.ts";
 import { personOf, viaOf } from "../fold/transcript.ts";
 import { heldTo, heldToHello } from "./bots.ts";
@@ -31,6 +36,10 @@ const STILL_WORKING = new Set(["That task has a turn running.", "That task has a
 /** Reads one search makes at most before it says there may be more. */
 export const SEARCH_PAGES = 5;
 
+/** The most tasks archived or restored in one go: past it they go `TASKS_A_STEP` at a time. */
+const TASKS_AT_ONCE = 2000;
+const TASKS_A_STEP = 1000;
+
 const ROLES: Record<string, MessageHit["role"]> = { person: "user", bot: "assistant" };
 
 /** The engine's answer to `task.name.again`: `empty`, `noModel`, `renamed` or `notSaved` when it fails. */
@@ -38,16 +47,67 @@ type NameAgain =
   | { status: "renamed" | "unchanged"; name: string }
   | { status: "failed"; reason: string };
 
+/** `keys` in the steps they go in, one after the other, so that the engine serves its bots in between. */
+function stepsOf(keys: string[]): string[][] {
+  const size = keys.length > TASKS_AT_ONCE ? TASKS_A_STEP : TASKS_AT_ONCE;
+  const steps = Math.ceil(keys.length / size);
+  return Array.from({ length: steps }, (_, n) => keys.slice(n * size, (n + 1) * size));
+}
+
+/**
+ * A command under one id until the engine at `stamp` answers it. When the connection ends first it
+ * may have been taken: it goes again on the next one, and the engine then says what it did before.
+ * Left for another engine meanwhile, whether it was taken stays unknown.
+ */
+async function sentOnce(
+  client: EngineClient,
+  stamp: GatewayStamp,
+  kind: string,
+  payload: Payload,
+): Promise<Committed> {
+  heldTo(client, stamp);
+  const id = `many:${randomHex()}`;
+  let unknown: unknown;
+  for (;;) {
+    try {
+      return await client.commandOnce(kind, payload, id);
+    } catch (error) {
+      if (error instanceof OutcomeUnknownError) unknown = error;
+      // Cut off again before this try went: the one before it still counts.
+      else if (!unknown || !(error instanceof Error) || error.message !== NOT_CONNECTED)
+        throw error;
+      await new Promise<void>((resolve, reject) => {
+        const check = () => {
+          const { status, gatewayId, target } = client.state.connection;
+          const left =
+            target !== stamp.target || (status === "connected" && gatewayId !== stamp.gatewayId);
+          if (!left && !client.sendsNow()) return;
+          stop();
+          if (left) reject(unknown);
+          else resolve();
+        };
+        const stop = client.store.subscribe(check);
+        check();
+      });
+    }
+  }
+}
+
 type Hit = {
   taskId: string;
   botId: string;
   title: string;
+  /** In a settled chat; an older engine doesn't say. */
+  archived?: true;
+  /** In one this person can't reopen. */
+  cantChange?: true;
   messageId: string;
   role: string;
   checkInId?: string;
   fromBot?: string;
   from?: PersonShown;
   via?: ChatServiceName;
+  writerUnknown?: true;
   createdAt: number;
   excerpt: string;
   excerptPlain?: true;
@@ -78,7 +138,8 @@ export const TASK_LIST_COMMANDS = {
     heldTo(client, command.stamp);
     await client.command("task.rename", { taskId: command.key, title: taskLabel(command.label) });
   },
-  // The engine sends the shell of its commit before this answer: a new name is listed by now.
+  // The engine sends the shell of its commit before this answer, unless an earlier one is still on
+  // its way: a new name is listed by now, or by the shell after that one.
   async regenerateTaskName(command, { client }): Promise<TaskNameOutcome> {
     heldTo(client, command.stamp);
     const answer = (await client.call("task.name.again", { taskId: command.key })) as NameAgain;
@@ -123,14 +184,42 @@ export const TASK_LIST_COMMANDS = {
     if (command.stamp !== undefined) heldTo(client, command.stamp);
     await client.command("task.restore", { taskId: command.key });
   },
+  async archiveTasks(command, { client }) {
+    const archived: ArchivedTogether[] = [];
+    let failed = false;
+    try {
+      for (const taskIds of stepsOf(command.keys)) {
+        // Every engine that takes this says when it did.
+        const step = await sentOnce(client, command.stamp, "tasks.archive", { taskIds });
+        if (step.made.length > 0) archived.push({ keys: step.made, at: step.at ?? 0 });
+      }
+    } catch (error) {
+      // Those archived before a later step failed are answered, for their Undo.
+      if (archived.length === 0) throw error;
+      failed = true;
+    }
+    const asked = new Set(command.keys);
+    const tasks = Object.values(client.state.tasksByBot).flat();
+    return { archived, failed, left: tasks.some(({ key }) => asked.has(key)) };
+  },
+  async restoreTasks(command, { client }) {
+    const restored: string[] = [];
+    for (const { keys, at: archivedAt } of command.archived)
+      for (const taskIds of stepsOf(keys)) {
+        const payload = { taskIds, archivedAt };
+        restored.push(...(await sentOnce(client, command.stamp, "tasks.restore", payload)).made);
+      }
+    return restored;
+  },
   async deleteTask(command, { client }) {
     heldTo(client, command.stamp);
     await client.command("task.delete", { taskId: command.key });
   },
-  async listArchived(command, { client }) {
+  async listArchived({ botId, after }, { client }) {
     const { tasks, next } = (await client.read("tasks.archived", {
-      botId: command.botId,
+      botId,
       limit: MAX_ARCHIVED_LISTED,
+      ...(after && { after: { at: after.archivedAt, id: after.key } }),
     })) as { tasks: Task[]; next: unknown };
     return { tasks: tasks.map(archived), more: next !== null };
   },
@@ -143,10 +232,10 @@ export const TASK_LIST_COMMANDS = {
   async searchMessages(command, { client }) {
     const { stamp } = command;
     if (stamp !== undefined) heldToHello(client, stamp);
-    const read = (payload: Record<string, unknown>) => {
-      if (stamp === undefined) return client.read("messages.search", payload);
+    const read = (payload: Record<string, unknown>, kind = "messages.search") => {
+      if (stamp === undefined) return client.read(kind, payload);
       heldToHello(client, stamp);
-      const once = client.readNow("messages.search", payload);
+      const once = client.readNow(kind, payload);
       if (once === null) throw new Error(NOT_CONNECTED);
       return once.then((answer) => {
         heldToHello(client, stamp);
@@ -161,23 +250,42 @@ export const TASK_LIST_COMMANDS = {
       archivedExcluded: 0,
     };
     if (command.query.trim() === "") return found;
-    // The list holds every task that is not archived: a hit in any other is left out and counted.
+    const bots = new Set(client.state.bots.map((bot) => bot.id));
+    if (command.settled && command.botId === null && command.after === undefined) {
+      const named = await read(
+        { text: command.query, limit: MAX_ARCHIVED_LISTED },
+        "tasks.archived",
+      ).catch((error: unknown) => {
+        // An older engine looks for none by name.
+        if (error instanceof EngineRefusal) return { tasks: [] };
+        throw error;
+      });
+      found.settled = (named as { tasks: Task[] }).tasks
+        .filter((task) => bots.has(task.botId))
+        .map(archived);
+    }
+    // The list holds every task that is not archived: a hit in any other is left out and counted,
+    // but for one the engine says is archived when those are asked for too.
     const shown = new Set(
       Object.values(client.state.tasksByBot).flatMap((tasks) => tasks.map((task) => task.key)),
     );
     const excluded = new Set<string>();
-    let after: unknown = null;
+    let after: SearchedTo | null = command.after ?? null;
     for (let pages = 1; ; pages += 1) {
-      const { hits, next } = (await read({
+      const { hits, next, quick } = (await read({
         text: command.query,
         ...(command.botId === null ? {} : { botId: command.botId }),
         limit: MESSAGE_SEARCH_LIMIT - found.hits.length,
         ...(after === null ? {} : { after }),
-      })) as { hits: Hit[]; next: unknown };
+      })) as { hits: Hit[]; next: SearchedTo | null; quick?: true };
       for (const hit of hits) {
         const role = ROLES[hit.role];
         if (role === undefined) continue;
-        if (!shown.has(hit.taskId)) {
+        // Offered in no search, as such a chat isn't by its name.
+        if (command.settled && hit.archived && hit.cantChange) continue;
+        const settled =
+          !shown.has(hit.taskId) && command.settled && hit.archived && bots.has(hit.botId);
+        if (!shown.has(hit.taskId) && !settled) {
           excluded.add(hit.taskId);
           continue;
         }
@@ -191,9 +299,11 @@ export const TASK_LIST_COMMANDS = {
           ...(typeof hit.fromBot === "string" ? { fromBot: hit.fromBot } : {}),
           ...(hit.from && { from: personOf(hit.from) }),
           ...viaOf(hit),
+          ...(hit.writerUnknown === true && { writerUnknown: true as const }),
           timestamp: hit.createdAt,
           snippet: client.hideOwnExcerpt(hit.excerpt),
           ...(hit.excerptPlain ? { plain: true as const } : {}),
+          ...(settled && { settled: true as const }),
         });
         found.titles[hit.taskId] = titleOf(hit.title);
       }
@@ -201,11 +311,14 @@ export const TASK_LIST_COMMANDS = {
       // Each read scans a bounded run of messages: read on, up to `SEARCH_PAGES` of them.
       if (found.hits.length >= MESSAGE_SEARCH_LIMIT || pages >= SEARCH_PAGES) {
         found.truncated = true;
+        // An engine from before stops its bots for long pages: it isn't asked for all of them.
+        if (command.readsOn && quick) found.searchedTo = next;
         break;
       }
       after = next;
     }
     found.archivedExcluded = excluded.size;
+    if (command.readsOn && excluded.size > 0) found.excluded = [...excluded];
     return found;
   },
 

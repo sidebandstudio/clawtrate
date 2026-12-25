@@ -62,6 +62,17 @@ export const RUNS_ON_WORDS = {
   usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}.`,
   /** "Claude Code is used up for now.": the agent gave no time it resets. */
   usedUpForNow: (subscription: string) => `${subscription} is used up for now.`,
+  /** The same for an agent's own free models: "OpenCode's free models are used up until 7:00 PM." */
+  freeUsedUp: (agent: string, until: string) =>
+    `${agent}'s free models are used up until ${until}.`,
+  freeUsedUpForNow: (agent: string) => `${agent}'s free models are used up for now.`,
+  /** On the used-up card: the message goes again at the reset, once pressed for. */
+  tryAt: (time: string) => `Try again at ${time}`,
+  tryingAt: (time: string) => `Trying again at ${time}`,
+  /** Under the first of the two messages that then say the same. */
+  triedAt: (time: string) => `Tried again at ${time}`,
+  /** `why`: the computer was away, as a routine's missed run says it, or the bot couldn't run. */
+  notTriedAt: (time: string, why: string) => `Not tried again: ${why} at ${time}.`,
   /** On the used-up card: that subscription's own page under Providers. */
   viewInProviders: "View in Providers",
   /** A subscription its own look found signed in, as its row's dot says. */
@@ -279,22 +290,28 @@ export const ranOn = (
 /**
  * A run its subscription's usage limit stopped, as the record says: the subscription the run ran
  * on, while it is still used up, until the time the run's failure gives (none given, for now);
- * still found after the bot moves off it. Null for any other run, one that names no subscription,
- * or once that reset, or the subscription's own mark's, is at or before `now`.
+ * still found after the bot moves off it. `free`: its agent's own free models are what is used up;
+ * where the agent can run others the subscription has no mark, and the run's own time says until
+ * when. Null for any other run, one that names no subscription, or once that reset, or the
+ * subscription's own mark's, is at or before `now`.
  */
 export function usedUpOf(
-  run: { error: { kind: string | null; resetsAt?: number; subscription?: string } | null },
+  run: {
+    error: { kind: string | null; resetsAt?: number; free?: true; subscription?: string } | null;
+  },
   accounts: readonly GatewayAccount[],
   now: number,
-): { account: GatewayAccount; until: number | null } | null {
+): { account: GatewayAccount; until: number | null; free?: true } | null {
   if (run.error?.kind !== "usage-limit") return null;
   const account = ranOn(run, accounts);
-  if (account?.out === undefined) return null;
+  const free = run.error.free === true;
+  if (account === undefined) return null;
+  if (account.out === undefined && !(free && run.error.resetsAt !== undefined)) return null;
   // Its mark's own reset passed, though the record held here hasn't been read since: not used up.
-  if (account.out.until !== null && account.out.until <= now) return null;
+  if (account.out && account.out.until !== null && account.out.until <= now) return null;
   const until = run.error.resetsAt ?? null;
   if (until !== null && until <= now) return null;
-  return { account, until };
+  return { account, until, ...(free ? { free } : {}) };
 }
 
 /**

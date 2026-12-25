@@ -1,5 +1,10 @@
 export type * from "./adapter.ts";
-export { COULD_NOT_LOOK, MAX_SUBSCRIPTION_WINDOWS, STOP_TASKS_WAIT_MS } from "./adapter.ts";
+export {
+  COULD_NOT_LOOK,
+  FOLDER_PARTS,
+  MAX_SUBSCRIPTION_WINDOWS,
+  STOP_TASKS_WAIT_MS,
+} from "./adapter.ts";
 export type { Clock } from "./clock.ts";
 export type { AgentTransport, ProgramExit } from "./transport.ts";
 export { OpenWork } from "./settle.ts";
@@ -51,6 +56,12 @@ export {
   TOOL_SERVER_NAME,
 } from "./engine-tools.ts";
 export {
+  FolderSettingsError,
+  settingsRefusalOf,
+  settingsRefusalText,
+  type SettingsRefusal,
+} from "./claude/plain.ts";
+export {
   CantAnswerOnlyError,
   CantAskEveryTimeError,
   isProgram,
@@ -64,11 +75,19 @@ export {
   CLAUDE_SIGN_IN,
   CLAUDE_SIGN_IN_AWAY,
   claudeSignInAddress,
+  findClaude,
   SIGN_IN_ADDRESS_MAX_CHARS,
   SIGN_IN_BROWSER,
 } from "./claude/launch.ts";
 export { blockedBy, HELPER_TOOLS, QUIET_TOOLS, WEB_TOOLS } from "./claude/asks.ts";
-export { CODEX_HOME_VARIABLE, CODEX_PLANS, CODEX_SIGN_IN } from "./codex/launch.ts";
+export {
+  CODEX_HOME_VARIABLE,
+  CODEX_PLANS,
+  CODEX_SIGN_IN,
+  codexStartEnv,
+  findCodex,
+  findCodexProgram,
+} from "./codex/launch.ts";
 export {
   cleanName,
   NAME_DEADLINE_MS,
@@ -103,8 +122,9 @@ export { ClaudeAdapter, type ClaudeAdapterOptions } from "./claude/adapter.ts";
 export { AcpAdapter, type AcpAdapterOptions } from "./acp/adapter.ts";
 export { ASK_LABEL_MAX_CHARS, ASK_PROMPT_MAX_CHARS } from "./acp/asks.ts";
 export { OPENCODE } from "./acp/opencode.ts";
+export { freeModelLine, freePickLine } from "./acp/opencode-free.ts";
 export { KIRO } from "./acp/kiro.ts";
-export { COPILOT } from "./acp/copilot.ts";
+export { COPILOT, COPILOT_SIGN_IN } from "./acp/copilot.ts";
 export { ownCommandIn } from "./acp/session.ts";
 export { ACP_ASK } from "./acp/asks.ts";
 export {

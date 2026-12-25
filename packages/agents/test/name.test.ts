@@ -70,6 +70,8 @@ const ADAPTERS = {
 
 const env = { PATH: claude.dir, HOME: "/nonexistent", TOKEN: SECRET };
 const input = { text: "Person: why does login fail?", env, cwd: "/bots/ada" };
+/** What each program's call runs with besides. */
+const MORE = { claude: { CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" }, codex: {} };
 
 const CLAUDE_ARGS = [
   "-p",
@@ -101,11 +103,13 @@ describe("a task's name under a subscription", () => {
       );
       // Every call, a list of the tool servers included, runs under that home.
       expect(named.calls.map((call) => call.env)).toEqual(
-        named.calls.map(() => ({ ...env, [VARIABLES[kind]]: home })),
+        named.calls.map(() => ({ ...env, ...MORE[kind], [VARIABLES[kind]]: home })),
       );
       const plain = standIn({ code: 0, stdout: answer("Login failure") });
       await adapter(plain.start).nameTask(input);
-      expect(plain.calls.map((call) => call.env)).toEqual(plain.calls.map(() => env));
+      expect(plain.calls.map((call) => call.env)).toEqual(
+        plain.calls.map(() => ({ ...env, ...MORE[kind] })),
+      );
     },
   );
 });
@@ -116,8 +120,8 @@ describe("a task's name from the Claude Code program", () => {
     await expect(ADAPTERS.claude.adapter(start).nameTask(input)).resolves.toBe("Login failure");
     expect(calls).toHaveLength(1);
     const [call] = calls;
-    expect(call).toMatchObject({ command: claude.path, cwd: "/bots/ada", env });
-    expect(call?.env).toEqual(env);
+    expect(call).toMatchObject({ command: claude.path, cwd: "/bots/ada" });
+    expect(call?.env).toEqual({ ...env, ...MORE.claude });
     expect(call?.args).toEqual(CLAUDE_ARGS);
     expect(call?.stdin).toContain("Person: why does login fail?");
     expect(stops).toEqual([0]);

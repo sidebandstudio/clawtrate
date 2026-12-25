@@ -50,8 +50,10 @@ export function createCheckInScheduler(options: {
    * have connected on its join; else undefined.
    */
   away?: (botId: string) => { away: string; two?: true } | undefined;
+  /** Whether the turn does nothing but wait for an answer, and may end for its routine's next run. */
+  mayEnd?: (turnId: string) => boolean;
 }): CheckInScheduler {
-  const { record, clock, recheckBot, away } = options;
+  const { record, clock, recheckBot, away, mayEnd } = options;
   let cancel: (() => void) | undefined;
   let lastError: unknown;
 
@@ -71,10 +73,15 @@ export function createCheckInScheduler(options: {
         );
         if (waits) continue;
         const payload = { checkInId: id, slot };
+        const last = record.view((state) => state.lastSentRun(id)?.turnId) ?? undefined;
         const fired = record.commit({
           id: fireCommandId(id, slot),
           kind: "checkin.fire",
-          payload: { ...payload, ...away?.(botId) },
+          payload: {
+            ...payload,
+            ...away?.(botId),
+            ...(last !== undefined && mayEnd?.(last) && { ends: last }),
+          },
           at: now,
         });
         if (!fired.committed) {

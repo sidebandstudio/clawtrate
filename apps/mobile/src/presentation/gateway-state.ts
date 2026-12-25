@@ -2,7 +2,7 @@
 // (F-227).
 
 import type { ConnectionState } from "@clawtrate/core";
-import { machineName } from "../../../../packages/ui/src/format.ts";
+import { machineName, OFFLINE_TRYING_AGAIN } from "../../../../packages/ui/src/format.ts";
 import { tailscaleAddress } from "../../../../packages/ui/src/tailscale.ts";
 import { computerOf } from "../engine-link.ts";
 import { ENGINE_CONNECT_WORDS, failureTitle } from "./connect-words.ts";
@@ -13,7 +13,11 @@ export const GATEWAY_APPEARANCE = {
   disconnected: { label: "Disconnected", dot: "disconnected" },
   idle: { label: "Not connected", dot: "disconnected" },
   offline: { label: "Offline", dot: "error" },
-  connecting: { label: "Connecting", dot: "connecting" },
+  // Trying again by itself asks nothing of the person: grey, as amber is kept for what does
+  // (docs/design/standard.md, rule 13).
+  connecting: { label: "Connecting", dot: "off" },
+  // Between its tries: grey for the same reason, with Reconnect to try at once.
+  trying: { label: OFFLINE_TRYING_AGAIN, dot: "off" },
 } as const;
 
 /** The first-level row uses the saved name or hostname. The full address has its own detail. */
@@ -27,8 +31,11 @@ export function settingsGatewayName({ gatewayName, gatewayUrl }: ConnectionState
   }
 }
 
-/** The connection's state as understood by the Gateway pane. */
-export function gatewayState(connection: ConnectionState): keyof typeof GATEWAY_APPEARANCE {
+/**
+ * The connection's state as the status strip and the Settings button's dot show it: connecting
+ * for as long as the app tries again by itself, offline only once it has stopped (#1435).
+ */
+export function stripState(connection: ConnectionState): keyof typeof GATEWAY_APPEARANCE {
   switch (connection.status) {
     case "connected":
       return "connected";
@@ -42,9 +49,15 @@ export function gatewayState(connection: ConnectionState): keyof typeof GATEWAY_
       return "offline";
     case "connecting":
     case "reconnecting":
-      // An attempt under way is connecting; waiting for the next one is offline.
-      return connection.retryAt === null ? "connecting" : "offline";
+      return "connecting";
   }
+}
+
+/** The connection's state as understood by the Gateway pane. */
+export function gatewayState(connection: ConnectionState): keyof typeof GATEWAY_APPEARANCE {
+  const state = stripState(connection);
+  // An attempt under way is connecting; waiting for the next one is trying again.
+  return state === "connecting" && connection.retryAt !== null ? "trying" : state;
 }
 
 /** The pane's error line: pairing rejected or expired, unreachable, protocol incompatible. */
@@ -162,8 +175,8 @@ export const DEVICE_SWITCHES = [
 export type DeviceSwitch = (typeof DEVICE_SWITCHES)[number];
 
 /**
- * What the pane offers: Reconnect from Offline or Disconnected, Disconnect
- * (which keeps the pairing) while connected or trying to be, and Use another
+ * What the pane offers: Reconnect while offline, between tries or after them, or disconnected,
+ * Disconnect (which keeps the pairing) while connected or trying to be, and Use another
  * gateway (which forgets this one) whenever there is a gateway.
  */
 export function gatewayActions(connection: ConnectionState): {
@@ -173,7 +186,7 @@ export function gatewayActions(connection: ConnectionState): {
 } {
   const state = gatewayState(connection);
   return {
-    reconnect: state === "offline" || state === "disconnected",
+    reconnect: state === "offline" || state === "trying" || state === "disconnected",
     disconnect:
       connection.status === "connected" ||
       connection.status === "connecting" ||

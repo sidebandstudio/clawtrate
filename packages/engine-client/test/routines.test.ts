@@ -3,9 +3,11 @@
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { ScriptStep } from "@clawtrate/agents";
 import { fieldsOf, type NewRoutine, type RoutineSchedule } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { openRecord } from "../../engine/src/record.ts";
+import { RETRY_FIRST_MS } from "../src/index.ts";
 import { runOutcome } from "../../ui/src/routines/schedule.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -51,6 +53,47 @@ const writes = (me: Peer) =>
     .filter((frame) => frame.t === "command" && String(frame.kind).startsWith("checkin."));
 
 describe("routines on the engine", () => {
+  it("#5276: a failed run's message names its routine, can't be sent again as the person's, and Run now starts a new run", async () => {
+    const fails: ScriptStep[] = [
+      { type: "end", outcome: "failed", failure: { kind: "other", message: "It broke." } },
+    ];
+    const { address } = await engine([fails]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await me.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      key: "draft-1",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+    const runNow = () =>
+      me.apply({
+        type: "runRoutineNow",
+        id,
+        listedOn: listedOn(me),
+        stamp: stamp(me.client),
+      });
+    await runNow();
+    const key = (await me.apply({ type: "readRoutineRuns", id, offset: 0 })).runs[0]!.sessionKey!;
+    await me.apply({ type: "openSession", key });
+    const run = await until(me.client, (state) =>
+      state.transcripts[key]?.runs.find((each) => each.state === "failed"),
+    );
+    const message = me.client.state.transcripts[key]!.items.find(
+      (each) => each.id === run.anchorItemId,
+    )!;
+    expect(message).toMatchObject({ sender: "check-in", routineId: id });
+    await expect(me.apply({ type: "sendAgain", key, messageId: message.id })).rejects.toThrow(
+      "That message is no longer available to retry.",
+    );
+    expect(await runNow()).toEqual({ status: "started", runId: null });
+    const { runs } = await me.apply({ type: "readRoutineRuns", id, offset: 0 });
+    expect(new Set(runs.map((each) => each.sessionKey)).size).toBe(2);
+  });
+
   it("makes, lists, reads, changes, pauses, runs and removes a routine", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["All", " watered."] }]]);
     const me = await peer(address);
@@ -675,6 +718,103 @@ describe("routines on the engine", () => {
     expect(gone.status).toBe("ok");
     expect(gone.turn).toBeUndefined();
     expect(runOutcome(gone, true)).toEqual({ text: "Started", mark: null });
+  });
+
+  it("#5365: settles a routine's old runs at once, and Undo brings back exactly those", async () => {
+    const say = [{ type: "say", pieces: ["Watered."] }] as const;
+    const { address, clock } = await engine(Array(4).fill(say));
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await me.apply({
+      type: "createRoutine",
+      ...{ input: routine(botId), key: "draft-o1", stamp: stamp(me.client) },
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+    const chats = () => (me.client.state.tasksByBot[botId] ?? []).map((task) => task.key);
+    const before = chats();
+    /** The chat of a run now, answered and read. */
+    const run = async () => {
+      clock.advance(60_000);
+      const known = new Set(chats());
+      await me.apply({
+        type: "runRoutineNow",
+        ...{ id, listedOn: listedOn(me), stamp: stamp(me.client) },
+      });
+      await until(me.client, ({ tasksByBot }) =>
+        (tasksByBot[botId] ?? []).some((task) => !known.has(task.key) && task.status === "done"),
+      );
+      const key = chats().find((each) => !known.has(each))!;
+      await me.apply({
+        type: "markTask",
+        key,
+        unread: false,
+        opened: false,
+        stamp: stamp(me.client),
+      });
+      return key;
+    };
+    const old = [await run(), await run(), await run()];
+    expect(await me.apply({ type: "readOldRuns", id })).toEqual([]);
+    // No run of its own as the days go by.
+    await me.apply({
+      type: "setRoutineEnabled",
+      ...{ id, enabled: false, listedOn: listedOn(me), stamp: stamp(me.client) },
+    });
+    clock.step(31 * 86_400_000);
+    const recent = await run();
+    const counted = await me.apply({ type: "readOldRuns", id });
+    expect(counted).toEqual(old);
+    const on = { stamp: stamp(me.client) };
+    // Both times the connection ends before the answer: it goes again under the same id.
+    const cut = async () => {
+      const cutOff = new Promise<void>((resolve) => {
+        me.cut.after = (frame) => frame.kind === "tasks.archive" && (resolve(), true);
+      });
+      await cutOff;
+      await until(me.client, ({ connection }) => connection.status !== "connected");
+    };
+    const first = cut();
+    const settling = me.apply({ type: "archiveTasks", keys: counted, ...on });
+    await first;
+    const second = cut();
+    me.clock.advance(RETRY_FIRST_MS);
+    await second;
+    me.clock.advance(RETRY_FIRST_MS * 10);
+    const settled = await settling;
+    expect(settled).toEqual({
+      ...{ archived: [{ keys: old, at: clock.now() }], failed: false, left: false },
+    });
+    const { archived } = settled;
+    const sent = me.sockets.flatMap((socket) => socket.sent);
+    const presses = sent.filter(({ kind }) => kind === "tasks.archive");
+    expect(presses).toHaveLength(3);
+    expect(new Set(presses.map((press) => press.id)).size).toBe(1);
+    await until(me.client, () => chats().length === before.length + 1);
+    expect(chats()).toContain(recent);
+    expect(await me.apply({ type: "readOldRuns", id })).toEqual([]);
+    // Pressed on another device that counted them before: none is left, and nothing is wrong.
+    const again = { type: "archiveTasks", keys: counted, ...on } as const;
+    expect(await me.apply(again)).toEqual({ archived: [], failed: false, left: false });
+    expect(await me.apply({ type: "restoreTasks", archived, ...on })).toEqual(old);
+    await until(me.client, () => chats().length === before.length + 4);
+    expect(chats()).toEqual(expect.arrayContaining(old));
+    // One written in since it was counted stays in the list, which the answer says.
+    const [used] = old;
+    await me.apply({
+      type: "markTask",
+      ...{ key: used!, unread: true, opened: false, stamp: stamp(me.client) },
+    });
+    const one = [used!];
+    expect(await me.apply({ type: "archiveTasks", keys: one, ...on })).toEqual({
+      archived: [],
+      failed: false,
+      left: true,
+    });
+    // Counted on another engine, nothing goes to this one.
+    const other = { stamp: { ...on.stamp, target: on.stamp.target + 1 } };
+    await expect(me.apply({ type: "archiveTasks", keys: counted, ...other })).rejects.toThrow();
   });
 
   it("F-760: reads every routine's runs for History, newest first, a page at a time, with each reply's opening", async () => {

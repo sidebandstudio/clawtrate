@@ -3,7 +3,7 @@
 // this process.
 import { realpathSync } from "node:fs";
 import type { AgentLook, AgentModel, LookInput } from "@clawtrate/agents";
-import { NO_FAST_MODE, type ClawtrateState, type Transcript } from "@clawtrate/core";
+import { NO_FAST_MODE, withModelsOf, type ClawtrateState, type Transcript } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
 import { MODEL_REFUSED_LINE } from "../../engine/src/turns/runner.ts";
@@ -76,6 +76,31 @@ describe("models on the engine", () => {
         supportsFast: false,
       },
     ]);
+  });
+
+  it("#5402: gives a free model the line to read before it is chosen, and no other", async () => {
+    const free = { ...LISTED[1]!, id: "gpt-c", name: "GPT C", free: true };
+    const { address } = await engine([], listing([...LISTED, free]));
+    const me = await peer(address);
+    await until(me.client, (state) => codexModels(state).length === 4);
+    expect(codexModels(me.client.state).map((each) => each.note)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      "Free. Its maker may use your chats.",
+    ]);
+  });
+
+  it("#5402: says so of the agent's own pick too, when that is a free model, whichever it is today", async () => {
+    const free = { ...LISTED[0]!, free: true };
+    const { address } = await engine([], listing([free]));
+    const me = await peer(address);
+    await until(me.client, (state) => codexModels(state).length === 2);
+    expect(codexModels(me.client.state)[0]).toMatchObject({
+      id: "default",
+      today: "GPT A",
+      note: "Free. The model's maker may use your chats.",
+    });
   });
 
   it("names no model under the default of an agent that marks none", async () => {
@@ -303,7 +328,7 @@ describe("models on the engine", () => {
       const { made } = await me.client.command("subscription.add", { agent: "codex", name, home });
       const id = made[0]!;
       await me.client.call("agents.look", { subscription: id });
-      // The state leaves a subscription's list out: the shell itself says it came.
+      // The state leaves out a list that is its agent's too: the shell itself says it came.
       await new Promise<void>((resolve) => {
         const check = () => {
           const row = me.client.subscriptions()?.find((each) => each.id === id);
@@ -347,6 +372,47 @@ describe("models on the engine", () => {
       expect(subscriptions).toEqual(expect.arrayContaining(["codex", idOf(own), idOf(bare)]));
       expect(Object.keys(ownModels!)).toEqual([idOf(own)]);
       expect(ownModels![idOf(own)]).toMatchObject([{ id: "default" }, { id: "gpt-c", levels: [] }]);
+    });
+
+    it("#4240: its account carries its own list where that isn't its agent's, and Refresh asks its own program", async () => {
+      let own = OWN;
+      const { address, clock } = await engine([], {
+        look: async (input) => ({
+          ...(await look(input)),
+          ...(input.home === ownHome && { models: own }),
+        }),
+      });
+      const me = await peer(address);
+      await until(me.client, (state) => codexModels(state).length === 3);
+      const work = await subscription(me, "Work", ownHome, true);
+      const bare = await subscription(me, "Home", bareHome, false);
+      // One whose program lists what its agent's does.
+      const sameHome = realpathSync(tempDir("engine-client-same-"));
+      const same = await subscription(me, "Same", sameHome, true);
+      const names = (account: string) =>
+        withModelsOf(me.client.state.accounts, account)
+          .models.filter((each) => each.provider === "codex")
+          .map((each) => each.today ?? each.name);
+      expect(names(work)).toEqual(["GPT C", "GPT C"]);
+      const agents = ["GPT A", "GPT A", "GPT B"];
+      for (const account of [bare, same, "codex:codex"]) {
+        expect(names(account)).toEqual(agents);
+        const row = me.client.state.accounts.accounts.find((each) => each.id === account);
+        expect(row).toBeDefined();
+        expect(row).not.toHaveProperty("models");
+      }
+
+      own = [...OWN, { id: "gpt-d", name: "GPT D", isDefault: false, efforts: [], fast: false }];
+      clock.advance(LOOK_AGAIN_MS);
+      const found = await me.apply({
+        type: "refreshModels",
+        provider: "codex",
+        account: work,
+        stamp: stamp(me.client),
+      });
+      expect(found).toMatchObject({ added: ["GPT D"], removed: [] });
+      await until(me.client, () => names(work).length === 3);
+      expect(names("codex:codex")).toEqual(agents);
     });
 
     it("gives a bot's fast check and its task's models from its own list, else its agent's", async () => {

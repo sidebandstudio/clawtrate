@@ -329,6 +329,26 @@ describe("a card for one of the engine's tools", () => {
     );
   });
 
+  it("#1649: a card for a move says who moves where and with which model, never the word default", () => {
+    const known = { subscriptionName: "Claude Code\u00a0·\u00a0Work", program: "Claude Code" };
+    const card = (model: string, more: object = {}) =>
+      engineToolPrompt("set_bot_model", { bot: "Bo", subscription: "5f0c", model }, more);
+    const moving = { ...known, moves: true };
+    expect(card("default", moving)).toBe(
+      'Move "Bo" to Claude Code\u00a0·\u00a0Work, with the model Claude Code picks',
+    );
+    expect(card("opus-b", moving)).toBe('Move "Bo" to Claude Code\u00a0·\u00a0Work, with opus-b');
+    // Only the model changes: no move.
+    expect(card("opus-b", known)).toBe(
+      'Change what "Bo" runs on: opus-b on Claude Code\u00a0·\u00a0Work',
+    );
+    expect(card("default", known)).toBe('Change what "Bo" runs on: the model Claude Code picks');
+    expect(card("default")).toBe('Change what "Bo" runs on: the model its program picks');
+    // Its name now, however the call names it.
+    expect(card("opus-b", { ...moving, botName: "Kit" })).toMatch(/^Move "Kit" to /u);
+    expect(card("default", { ...known, botName: "Kit" })).toMatch(/^Change what "Kit" runs on: /u);
+  });
+
   it("#5153: a draft's card line names the account alone, never what the draft says or who it is to", () => {
     const input = {
       account: "desk@example.com",
@@ -339,6 +359,13 @@ describe("a card for one of the engine's tools", () => {
     };
     expect(engineToolPrompt("save_gmail_draft", input)).toBe("Save gmail draft: desk@example.com");
     expect(cardText("save_gmail_draft", input)).toBeUndefined();
+  });
+
+  it("#49: says that a list of T3 Code's threads without a project checks whether it is on", () => {
+    expect(engineToolPrompt("list_t3_threads", {})).toBe("Check whether T3 Code is on");
+    expect(engineToolPrompt("list_t3_threads", { project: "/work/site" })).toBe(
+      'List the T3 Code threads in "/work/site"',
+    );
   });
 
   it("still says something with its fields missing, and is never the bare title", () => {
@@ -1105,15 +1132,13 @@ describe("in ask, the Codex adapter", () => {
   it("is started so every approval of a tool call names its server, only when asking", () => {
     const plain = { cwd: "/w", instructions: "", env: {} };
     const input = { ...plain, toolServer: TOOL_SERVER };
-    const mac = { platform: "darwin" as const, exists: () => false };
+    const codex = { path: "codex" };
     const flag = "features.tool_call_mcp_elicitation=true";
-    expect(codexLaunch({ ...input, permissionMode: "ask" }, undefined, mac).args).toContain(flag);
-    expect(
-      codexLaunch({ ...input, permissionMode: "full-access" }, undefined, mac).args,
-    ).not.toContain(flag);
-    expect(codexLaunch({ ...plain, permissionMode: "ask" }, undefined, mac).args).not.toContain(
+    expect(codexLaunch({ ...input, permissionMode: "ask" }, codex).args).toContain(flag);
+    expect(codexLaunch({ ...input, permissionMode: "full-access" }, codex).args).not.toContain(
       flag,
     );
+    expect(codexLaunch({ ...plain, permissionMode: "ask" }, codex).args).not.toContain(flag);
   });
 });
 

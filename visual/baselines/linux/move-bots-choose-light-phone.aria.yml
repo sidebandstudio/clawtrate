@@ -1,8 +1,8 @@
 - status
 - region "This Mac Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "This Mac Your bots" [level=3]
-  - text: Bots work while this Mac is on. Running
+  - text: Bots work while Clawtrate is open and this Mac is awake. Running
   - button "Bring your bots over None found on this Mac yet"
   - button "Move bots They go to office, and keep working on this Mac."
   - dialog "Move bots":
@@ -30,7 +30,7 @@
         - text: Quartermaster of the Family Calendar and Errands
     - paragraph: Each bot keeps its folder on this Mac, and runs there whenever this Mac is connected to office. Its routines stay on. Then allow it on office, in its Settings › Computers.
     - button "Move 3 bots"
-  - heading "Phones and other apps" [level=4]
+  - heading "Phones and other computers" [level=4]
   - text: Connecting a phone isn't available yet.
   - region "Paired devices":
     - heading "Paired devices" [level=4]

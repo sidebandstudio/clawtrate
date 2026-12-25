@@ -39,6 +39,8 @@ export type MessageRef = {
   from?: PersonShown | undefined;
   /** The service a person's message came through. */
   via?: ChatServiceName | undefined;
+  /** It isn't known who wrote it. */
+  writerUnknown?: true | undefined;
   /** The message is drawn only in part (#1257): Copy and the thread read it whole first. */
   cut?: CutRef | undefined;
 };
@@ -114,6 +116,7 @@ export function messageOf(
         cut: userCut(item),
         ...(item.from && { from: item.from }),
         ...(item.via && { via: item.via }),
+        ...(item.writerUnknown && { writerUnknown: item.writerUnknown }),
       };
     if (item.role !== "assistant") continue;
     for (const [index, block] of item.blocks.entries()) {

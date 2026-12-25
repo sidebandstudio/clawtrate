@@ -84,9 +84,16 @@ const DIALOGS = [
 ];
 const ROOTS = [...SCREENS, ...DIALOGS];
 // Other screens' own files, which the two reach only through shared parts (a link in a message, a
-// task's Details, the task list): their commands are those screens', and nothing past them is
-// followed. A file left off here is read, so a wrong guess shows up as an action to sort.
-const OTHER_SCREENS = ["Messages.tsx", "TaskModel.tsx", "RailActions.tsx", "ThreadLink.tsx"];
+// task's Details, the task list, the reader a file opens in): their commands are those screens', and
+// nothing past them is followed. A file left off here is read, so a wrong guess shows up as an
+// action to sort.
+const OTHER_SCREENS = [
+  "Messages.tsx",
+  "TaskModel.tsx",
+  "RailActions.tsx",
+  "ThreadLink.tsx",
+  "work/Reader.tsx",
+];
 
 // How many actions still wait for a tool: none. A new one is given its tool, or sorted, as it is added.
 const NOT_YET = 0;
@@ -472,11 +479,15 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
       (action) => is(isMachineCommand)(action) || is(isOtherComputerCommand)(action),
     );
     // Exactly these: any other change to a computer needs a tool. A setup code is only ever shown and
-    // pasted in the app, and Tailscale's check of who the person is opens in their browser (#3873).
+    // pasted in the app, Tailscale's check of who the person is opens in their browser (#3873), and
+    // whether the app may use the local network is theirs to say in System Settings (#5423).
+    // An engine too old to update when asked has no tool for it either, and its bots run on it.
     expect(sorted(computers)).toEqual([
+      "machineUpdateEngine",
       "machineUse",
       "machineVerify",
       "otherComputerConnect",
+      "otherComputerLocalNetwork",
       "otherComputerPhoneCode",
       "otherComputerUse",
       "retryBotHome",

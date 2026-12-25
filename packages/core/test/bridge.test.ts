@@ -23,6 +23,21 @@ describe("parseBridgeCommand", () => {
     );
   });
 
+  it("#5364: asks for the settled tasks after one, by when it was settled and its key", () => {
+    const command = { type: "listArchived", botId: "ada" };
+    expect(parseBridgeCommand(command)).toEqual(command);
+    const after = { archivedAt: 5, key: "task-1" };
+    const next = { ...command, after };
+    expect(parseBridgeCommand({ ...next, after: { ...after, title: "Notes" } })).toEqual(next);
+    expect(() => parseBridgeCommand({ ...command, after: "task-1" })).toThrow("invalid place");
+    expect(() => parseBridgeCommand({ ...command, after: { key: "task-1" } })).toThrow(
+      "invalid place",
+    );
+    expect(() => parseBridgeCommand({ ...command, after: { archivedAt: 5 } })).toThrow(
+      "invalid task",
+    );
+  });
+
   it("#3873: takes a yes or a no to the question a bot elsewhere brought up, for one question", () => {
     const command = { type: "answerComputerAsk", askId: "ask-1", yes: true };
     expect(parseBridgeCommand({ ...command, name: "pi" })).toEqual(command);
@@ -51,6 +66,27 @@ describe("parseBridgeCommand", () => {
         const command = { type: "backgroundEngineConnect", drawn: { ...each, app }, sharing: true };
         expect(parseBridgeCommand(command)).toEqual(command);
       }
+    // Each of these carries only what was drawn: no version, path or port gets past here.
+    for (const type of [
+      "backgroundEngineStart",
+      "backgroundEngineUpdate",
+      "backgroundEngineNewKey",
+    ]) {
+      const command = { type, drawn: { state: "stopped", app: "on" } };
+      const more = { version: "9.9.9", path: "/tmp/x", args: ["--home", "/tmp/x"], port: 1 };
+      expect(
+        parseBridgeCommand({ ...command, ...more, drawn: { ...command.drawn, ...more } }),
+      ).toEqual(command);
+    }
+    // Let devices in names one of two ways, and nothing of either.
+    const letIn = { type: "backgroundEngineLetIn", drawn: { state: "open", app: "on" } };
+    for (const way of ["tailscale", "wifi"])
+      expect(parseBridgeCommand({ ...letIn, way, port: 1, host: "other.example" })).toEqual({
+        ...letIn,
+        way,
+      });
+    for (const way of [undefined, "tunnel-on", "", ["wifi"], { port: 1 }])
+      expect(() => parseBridgeCommand({ ...letIn, way })).toThrow("invalid way");
     const press = { type: "backgroundEngineRemove", drawn: { state: "open", app: "on" } };
     expect(parseBridgeCommand(press)).toEqual(press);
     for (const offer of ["toString", "", 1])
@@ -73,6 +109,24 @@ describe("parseBridgeCommand", () => {
       { type: "setupCloseRemoval" },
     ])
       expect(() => parseBridgeCommand(command), command.type).toThrow("unknown command");
+  });
+
+  it("#2990: the yes to an agent that decides when it asks goes with the change it was given for", () => {
+    const stamp = { gatewayId: "engine", target: 1 };
+    for (const command of [
+      {
+        ...{ type: "changeBotAccount", botId: "otto", account: "kiro:kiro", provider: "kiro" },
+        ...{ model: "default", effort: null, stamp },
+      },
+      { type: "moveBot", botId: "otto", worksOn: "mini", account: "kiro:kiro", stamp },
+      { type: "undoRunsOn", botId: "otto", changeId: "c1", stamp },
+    ]) {
+      expect(parseBridgeCommand(command)).toEqual(command);
+      const yes = { ...command, withoutAsking: "kiro" };
+      expect(parseBridgeCommand(yes)).toEqual(yes);
+      for (const withoutAsking of [true, "", null, { agent: "kiro" }])
+        expect(() => parseBridgeCommand({ ...command, withoutAsking })).toThrow();
+    }
   });
 
   it("#3348: only an explicit Allow can carry the Mac installation choice", () => {
@@ -521,6 +575,36 @@ describe("parseBridgeCommand for routines", () => {
     expect(() =>
       parseBridgeCommand({ type: "readRoutineHistory", botId: "", offset: 0 }),
     ).toThrow();
+  });
+
+  it("#5365: a routine's old runs are read by its id, and settled and reopened by a list no longer than an engine takes", () => {
+    const read = { type: "readOldRuns", id: "daily" };
+    expect(parseBridgeCommand({ ...read, extra: 1 })).toEqual(read);
+    expect(() => parseBridgeCommand({ ...read, id: "" })).toThrow();
+    const stamp = { gatewayId: "gw-1", target: 1 };
+    const settle = { type: "archiveTasks", keys: ["one", "two"], stamp };
+    const undo = { type: "restoreTasks", archived: [{ keys: ["one"], at: 5 }], stamp };
+    for (const command of [settle, undo])
+      expect(parseBridgeCommand({ ...command, stop: true })).toEqual(command);
+    for (const keys of [undefined, "one", ["one", 2], Array(5001).fill("one")]) {
+      expect(() => parseBridgeCommand({ ...settle, keys })).toThrow();
+      expect(() => parseBridgeCommand({ ...undo, archived: [{ keys, at: 5 }] })).toThrow();
+    }
+    for (const archived of [undefined, "one", [null], [{ keys: ["one"] }]])
+      expect(() => parseBridgeCommand({ ...undo, archived })).toThrow();
+    for (const command of [settle, undo])
+      expect(() => parseBridgeCommand({ ...command, stamp: undefined })).toThrow();
+  });
+
+  it("#5463: the routines nobody opens are read together, and one is kept on by its id, on the list it was shown from", () => {
+    expect(parseBridgeCommand({ type: "readUnreadRoutines", id: "daily" })).toEqual({
+      type: "readUnreadRoutines",
+    });
+    const stamp = { gatewayId: "gw-1", target: 1 };
+    const keep = { type: "keepRoutine", id: "daily", listedOn: 2, stamp };
+    expect(parseBridgeCommand({ ...keep, enabled: false })).toEqual(keep);
+    for (const wrong of [{ id: "" }, { listedOn: undefined }, { stamp: undefined }])
+      expect(() => parseBridgeCommand({ ...keep, ...wrong })).toThrow();
   });
 });
 

@@ -1,12 +1,16 @@
 // Settings › Computers: the computers that joined the engine in use to run its bots, as its shell
-// carries them (`workMachines`). Each row names the bots that work there and says Connected, or
-// when the engine last heard from it; its page lists those bots and ends in Remove, whose sheet says
-// which bots need a subscription chosen on the engine's computer. Add a computer makes the code
-// another computer joins with.
+// carries them (`workMachines`). Each row names the bots that work there and says Connected, when
+// the engine last heard from it, or that two computers have connected as it; its page lists those
+// bots and ends in Remove, whose sheet says which bots need a subscription chosen on the engine's
+// computer. Add a computer makes the code another computer joins with.
 import type { WorkCode, WorkMachine } from "@clawtrate/core";
 import { useState } from "react";
 import { runsComputer } from "../access.ts";
+import { ENGINE_PROGRAM } from "../background-engine.ts";
+import { decidesItself } from "../bots/decides-itself.ts";
 import { Dialog } from "../bots/Dialog.tsx";
+import { requestBotSettings } from "../bots/settings-request.ts";
+import { agentWord } from "../bots/works-on-words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CommandLine } from "../ConnectScreen.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
@@ -22,9 +26,11 @@ import { lastSeen } from "./PairedDevices.tsx";
 
 /** What the row's end, and its grey line at phone width, say of it. */
 export const workState = (machine: WorkMachine): { tone?: "ok"; word: string } =>
-  machine.connected
-    ? { tone: "ok", word: W.connectedWord }
-    : { word: lastSeen(machine.lastSeenAt) };
+  machine.twoConnected
+    ? { word: `${W.twoConnected(machine.name)}.` }
+    : machine.connected
+      ? { tone: "ok", word: W.connectedWord }
+      : { word: lastSeen(machine.lastSeenAt) };
 
 /** The bots that work on `machine`, in the app's order. */
 function useBotsOn(machine: WorkMachine) {
@@ -57,41 +63,58 @@ export function WorkRow({ machine, onOpen }: { machine: WorkMachine; onOpen: () 
         <span className="settings-card-title">{machine.name}</span>
         <small>
           {bots && W.workHere(names)}
-          <span className="mh-sub">
+          <span className={machine.twoConnected ? "mh-sub mh-sub-own" : "mh-sub"}>
             {bots && " "}
             <span className="mh-sub-word">
-              {bots && "· "}
+              {bots && !machine.twoConnected && "· "}
               <span className="settings-card-dot" data-tone={state.tone} aria-hidden="true" />
               {state.word}
             </span>
           </span>
         </small>
       </button>
-      <span className="mh-end">
-        <State {...state} />
-      </span>
+      {/* A sentence stands under the name at every width, whole. */}
+      {!machine.twoConnected && (
+        <span className="mh-end">
+          <State {...state} />
+        </span>
+      )}
       <ChevronIcon className="mh-chev" aria-hidden="true" />
     </div>
   );
 }
 
-/** Its page: its state, the bots that work there, and Remove. */
+/** Its page: its state, the bots that work there, each opening its own settings, and Remove. */
 export function WorkPage({
   machine,
   home,
   onRemove,
+  onClose,
 }: {
   machine: WorkMachine;
   home: string;
   onRemove: () => void;
+  /** Leaves Settings, for a bot's own. */
+  onClose: () => void;
 }) {
   const bots = useBotsOn(machine);
-  const { botsElsewhere, connection } = useClawtrateState();
+  const { botsElsewhere, connection, engineAgents, accounts } = useClawtrateState();
+  const decides = (botId: string) => {
+    const agent = accounts.bindings.find((each) => each.botId === botId)?.provider;
+    return agent && decidesItself(engineAgents, agent) ? agentWord(agent) : undefined;
+  };
   return (
     <div className="settings-cards mh-cards" data-testid="work-machine-page">
       <div className="facts settings-card">
         <div className="settings-card-row">
-          {machine.connected ? (
+          {machine.twoConnected ? (
+            <span className="settings-card-text">
+              <span className="settings-card-title other-wrap">
+                {W.twoConnected(machine.name)}.
+              </span>
+              <small>{W.twoConnectedLine(machine.name)}</small>
+            </span>
+          ) : machine.connected ? (
             <State tone="ok" word={W.connectedWord} />
           ) : (
             <span className="settings-card-text">
@@ -110,11 +133,24 @@ export function WorkPage({
                 <small>{W.noBotsHere}</small>
               </div>
             ) : (
-              bots.map((bot) => (
-                <div key={bot.id} className="settings-card-row">
-                  <span className="settings-card-title">{bot.name}</span>
-                </div>
-              ))
+              bots.map((bot) => {
+                const line = W.botLine(bot.permissions, bot.routinesOn, decides(bot.id));
+                return (
+                  <div key={bot.id} className="settings-card-row mh-row">
+                    <button
+                      type="button"
+                      className="mh-open"
+                      onClick={() => {
+                        onClose();
+                        requestBotSettings(bot.id, "settings");
+                      }}
+                    >
+                      <span className="settings-card-title">{bot.name}</span>
+                      {line && <small>{line}</small>}
+                    </button>
+                  </div>
+                );
+              })
             )}
           </div>
         </>
@@ -162,7 +198,11 @@ export function WorkRemoveSheet({
       : `${W.needSubscription(
           rows.map((row) => row.name),
           home,
-        )} ${W.foldersStay(rows.length, machine.name)}`;
+        )} ${
+          machine.twoConnected
+            ? W.foldersOnBoth(rows.length)
+            : W.foldersStay(rows.length, machine.name)
+        }`;
   const remove = () => {
     if (busy) return;
     setBusy(true);
@@ -235,7 +275,7 @@ export function WorkRemoveSheet({
 const joinCommand = ({ host, engineId, pin, key }: Extract<WorkCode, { kind: "made" }>) =>
   host === null
     ? null
-    : `clawtrate-engine work on && clawtrate-engine work join --address ${key && !pin ? `'wss://${host}#key=${key}'` : `wss://${host}`} --engine ${engineId}${pin ? ` --pin ${pin}` : ""}`;
+    : `${ENGINE_PROGRAM} work on && ${ENGINE_PROGRAM} work join --address ${key && !pin ? `'wss://${host}#key=${key}'` : `wss://${host}`} --engine ${engineId}${pin ? ` --pin ${pin}` : ""}`;
 
 /**
  * Add a computer: a code another computer joins with, good once for 5 minutes, and where to use

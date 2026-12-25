@@ -4,7 +4,7 @@
 // These checks are the cards themselves, Raw included: they open with "Show commands" on
 // (docs/design/conversation.md, 7.11); visual/quiet.visual.spec.ts checks the cards without it.
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, openFixture, settle, SIZES } from "./fixture.ts";
+import { contextFor, NOW, openFixture, repeatsAlone, settle, SIZES } from "./fixture.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 
 /** The gateway's id for the fixture's question: run `run_7f3a91c2`, call `call_ask` (`askUserQuestionId`). */
@@ -1071,6 +1071,46 @@ test.describe("question cards", () => {
     await expect(field).toHaveValue("");
   });
 
+  test("#5578: a held key sends no answer to a question, from an option, the typed field or the shortcut, and a new press does", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=question-single", "light");
+    await recordCommands(page);
+    const answers = async () =>
+      (await sent(page)).filter((command) => command.type === "answerQuestion");
+    await questionCard(page).getByRole("radio").first().focus();
+    for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
+    const field = questionCard(page).getByPlaceholder("Type your own answer");
+    await field.fill("Two weeks");
+    await repeatsAlone(page, "Enter");
+    await repeatsAlone(page, "Enter", true);
+    await settle(page);
+    expect(await answers()).toEqual([]);
+    await expect(field).toHaveValue("Two weeks");
+    await field.press("Enter");
+    await expect.poll(answers).toHaveLength(1);
+  });
+
+  test("#5578: a held Enter sends no answer to a late question, and a new one does", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=late-question-needs", "light");
+    await recordCommands(page);
+    const answers = async () =>
+      (await sent(page)).filter((command) => command.type === "answerLateQuestion");
+    const card = page.getByTestId("late-question-card");
+    await card.getByRole("radio").first().focus();
+    for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
+    const field = card.getByPlaceholder("Type your own answer");
+    await field.fill("Ten days");
+    await repeatsAlone(page, "Enter");
+    await settle(page);
+    expect(await answers()).toEqual([]);
+    await expect(field).toHaveValue("Ten days");
+    await field.press("Enter");
+    await expect.poll(answers).toHaveLength(1);
+  });
+
   test("F-303: ⌘↵ in a single question's typed field sends the answer once", async ({ page }) => {
     await openFixture(page, "commands=show&scene=question-single", "light");
     await recordCommands(page);
@@ -1531,6 +1571,7 @@ test.describe("Messaged cards", () => {
   test("F-125: with reduced motion a Message from line keeps its words and nothing on it moves", async ({
     page,
   }) => {
+    await page.clock.setFixedTime(NOW);
     await page.goto("/?scene=received-working&theme=light&motion=reduce");
     await page.locator(".app").waitFor();
     const line = page.getByTestId("received-card").locator(":scope > summary");

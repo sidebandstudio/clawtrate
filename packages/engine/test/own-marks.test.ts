@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { UNREAD_FOR, UNREAD_RUNS } from "../src/checkins/unread.ts";
 import { unmarkedChanges } from "../src/devices/writes.ts";
 import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
 import { migrateTo, openDatabase, UNREAD_CHATS_MIGRATION } from "../src/schema.ts";
@@ -216,6 +217,207 @@ describe("#3617: each person has their own read marks", () => {
     e.done("turn.begin", { turnId, subscriptionId: "codex", canSteer: false });
     e.say(turnId);
     expect(await e.unreadFor(sent.taskId!)).toEqual(["sam"]);
+  });
+
+  it("#5365: a Member is offered, and may settle and reopen, the old runs of their own routines alone, and one unread for anyone stays", async () => {
+    const e = await engine();
+    e.team();
+    const schedule = { kind: "once", at: 86_400_000 };
+    const routine = { botId: "ada", name: "Morning", text: "Plan", target: "new-task", schedule };
+    /** A routine of `who`'s with a run whose answer they have read. */
+    const ran = (who: Person) => {
+      const checkInId = e.done("checkin.create", routine, FROM[who]).receipt.made[0]!;
+      const { events } = e.done("checkin.run", { checkInId }, FROM[who]);
+      const { taskId, payload } = events.find(({ kind }) => kind === "message.sent")!;
+      const turnId = e.turnOf(String(payload.messageId));
+      e.done("turn.begin", { turnId, subscriptionId: "codex", canSteer: false });
+      e.say(turnId);
+      e.end(turnId);
+      e.done("task.mark", { taskId, unread: false }, FROM[who]);
+      return { checkInId, taskId: taskId! };
+    };
+    const old = async (peer: Peer, checkInId: string) =>
+      (
+        await request(
+          peer,
+          "checkin.runs.old",
+          { checkInId, now: 30 * 86_400_000 + 1_000_000 },
+          "read",
+        )
+      ).value;
+    const [sams, mine] = [ran("sam"), ran("me")];
+    expect(await old(e.peers.sam, sams.checkInId)).toEqual({ taskIds: [sams.taskId] });
+    expect(await old(e.peers.sam, mine.checkInId)).toEqual({ taskIds: [] });
+    expect(await old(e.peers.nobody, mine.checkInId)).toEqual({ taskIds: [] });
+    for (const peer of [e.peers.me, e.peers.kit])
+      expect(await old(peer, sams.checkInId)).toEqual({ taskIds: [sams.taskId] });
+    // One chat that isn't theirs among them, and none is settled.
+    const both = { taskIds: [sams.taskId, mine.taskId], archivedAt: 1 };
+    for (const kind of ["tasks.archive", "tasks.restore"])
+      for (const peer of [e.peers.sam, e.peers.nobody])
+        expect(await request(peer, kind, both), kind).toMatchObject({ ok: false });
+    const own = { taskIds: [sams.taskId] };
+    const { at: archivedAt, ...settled } = await request(e.peers.sam, "tasks.archive", own);
+    expect(settled).toMatchObject({ ok: true, made: [sams.taskId] });
+    const undo = { ...own, archivedAt };
+    expect(await request(e.peers.sam, "tasks.restore", undo)).toMatchObject({
+      ok: true,
+      made: [sams.taskId],
+    });
+    // The Manager still has it unread: nobody settles it with the rest.
+    await e.mark(e.peers.kit, sams.taskId, true);
+    expect(await old(e.peers.sam, sams.checkInId)).toEqual({ taskIds: [] });
+    expect(await request(e.peers.sam, "tasks.archive", own)).toMatchObject({ ok: true, made: [] });
+  });
+
+  it("#5463: each person is told of their own routines' unread runs alone, whoever else read them, and only they can keep one on", async () => {
+    const e = await engine();
+    e.team();
+    const schedule = { kind: "once", at: 86_400_000 };
+    const routine = { botId: "ada", name: "Morning", text: "Plan", target: "new-task", schedule };
+    const made = (who: Person) => e.done("checkin.create", routine, FROM[who]).receipt.made[0]!;
+    /** Its last runs, all left unread by their person; the last one's chat. */
+    const ran = (checkInId: string) => {
+      let last = "";
+      for (let run = 0; run < UNREAD_RUNS; run += 1) {
+        const { events } = e.done("checkin.run", { checkInId });
+        const { taskId, payload } = events.find(({ kind }) => kind === "message.sent")!;
+        const turnId = e.turnOf(String(payload.messageId));
+        e.done("turn.begin", { turnId, subscriptionId: "codex", canSteer: false });
+        e.say(turnId);
+        e.end(turnId);
+        last = taskId!;
+      }
+      return last;
+    };
+    const [sams, kits, mine] = [made("sam"), made("kit"), made("me")];
+    const [chat] = [sams, kits, mine].map(ran);
+    const now = { now: UNREAD_FOR + 1_000_000 };
+    const told = async (peer: Peer) => {
+      const { value } = await request(peer, "checkins.unread", now, "read");
+      return (value as { routines: Frame[] }).routines.map((each) => {
+        // Whose chats they are stays with the engine.
+        expect(Object.keys(each).filter((key) => key !== "changeId")).toEqual([
+          "checkInId",
+          "runs",
+        ]);
+        return each.checkInId;
+      });
+    };
+    const each = async () => ({
+      ...{ sam: await told(e.peers.sam), kit: await told(e.peers.kit) },
+      ...{ me: await told(e.peers.me), nobody: await told(e.peers.nobody) },
+    });
+    const all = { sam: [sams], kit: [kits], me: [mine], nobody: [] };
+    expect(await each()).toEqual(all);
+    // The owner reads one of Sam's: nothing changes for Sam, and nobody is told.
+    await e.mark(e.peers.me, chat!, false);
+    expect(await each()).toEqual(all);
+    for (const peer of [e.peers.me, e.peers.sam, e.peers.nobody])
+      expect(await request(peer, "checkin.keep", { checkInId: kits })).toMatchObject({ ok: false });
+    expect(await request(e.peers.kit, "checkin.keep", { checkInId: kits })).toMatchObject({
+      ok: true,
+    });
+    expect(await each()).toEqual({ ...all, kit: [] });
+    await e.mark(e.peers.sam, chat!, false);
+    expect(await each()).toEqual({ ...all, kit: [], sam: [] });
+  });
+
+  it("#5649: the days count from when the routine's own person last opened or marked one of its chats, whoever marks one since", async () => {
+    const e = await engine();
+    e.team();
+    const schedule = { kind: "once", at: 86_400_000 };
+    const routine = { botId: "ada", name: "Morning", text: "Plan", target: "new-task", schedule };
+    for (const [who, other] of [
+      ["sam", "me"],
+      ["sam", "kit"],
+      ["me", "kit"],
+    ] as const) {
+      const checkInId = e.done("checkin.create", routine, FROM[who]).receipt.made[0]!;
+      const chats = Array.from({ length: UNREAD_RUNS + 1 }, () => {
+        const { events } = e.done("checkin.run", { checkInId });
+        const { taskId, payload } = events.find(({ kind }) => kind === "message.sent")!;
+        const turnId = e.turnOf(String(payload.messageId));
+        e.done("turn.begin", { turnId, subscriptionId: "codex", canSteer: false });
+        e.say(turnId);
+        e.end(turnId);
+        return taskId!;
+      });
+      const named = (now: number) => {
+        const read = e.record.readers()["checkins.unread"]!({ now });
+        const { routines } = (read as { value: { routines: Frame[] } }).value;
+        return routines.some((each) => each.checkInId === checkInId);
+      };
+      const from = (at: number, said: string) =>
+        expect([named(at + UNREAD_FOR - 1), named(at + UNREAD_FOR)], said).toEqual([false, true]);
+      const mark = (by: Person, unread: boolean) =>
+        e.done("task.mark", { taskId: chats[0]!, unread }, FROM[by]).events[0]!.occurredAt;
+      const opened = mark(who, false);
+      from(opened, `${who} opened one`);
+      // The other one's own mark of the same chat moves nothing, nor does what they do there.
+      mark(other, true);
+      mark(other, false);
+      e.done("task.pin", { taskId: chats[0]!, pinned: true }, FROM[other]);
+      from(opened, `${other} marked it after ${who}`);
+      from(mark(who, true), `${who} marked it unread`);
+    }
+  });
+
+  it("#5463: what someone else writes or answers in a run's chat isn't its person opening it, and what they do themselves is", async () => {
+    const e = await engine();
+    const schedule = { kind: "once", at: 86_400_000 };
+    const routine = { botId: "ada", name: "Morning", text: "Plan", target: "new-task", schedule };
+    /** 5 runs of `who`'s that nobody opened, the last asking what `by` answers or skips, and its chat. */
+    const ran = (who: Person, press?: "answer" | "skip", by?: From) => {
+      const checkInId = e.done("checkin.create", routine, FROM[who]).receipt.made[0]!;
+      let last = "";
+      for (let run = 0; run < UNREAD_RUNS; run += 1) {
+        const { events } = e.done("checkin.run", { checkInId });
+        const { taskId, payload } = events.find(({ kind }) => kind === "message.sent")!;
+        const turnId = e.turnOf(String(payload.messageId));
+        e.done("turn.begin", { turnId, subscriptionId: "codex", canSteer: false });
+        if (press !== undefined && run === UNREAD_RUNS - 1) {
+          const requestId = e.ask(turnId, "approval");
+          const answer = { optionId: "allow_once" };
+          e.done(
+            `request.${press}`,
+            { turnId, requestId, ...(press === "answer" && { answer }) },
+            by,
+          );
+        }
+        e.say(turnId);
+        e.end(turnId);
+        last = taskId!;
+      }
+      return { checkInId, last };
+    };
+    const named = async () => {
+      const read = e.record.readers()["checkins.unread"]!({ now: UNREAD_FOR + 1_000_000 });
+      const { routines } = (read as { value: { routines: Frame[] } }).value;
+      return routines.map((each) => each.checkInId);
+    };
+    // From before there was a team, whatever was written is the owner's, also with no sender kept.
+    const before = ran("me");
+    const sent = e.done("message.send", { taskId: before.last, text: "Thanks." });
+    const turnId = e.turnOf(sent.receipt.made[0]!);
+    e.done("turn.begin", { turnId, subscriptionId: "codex", canSteer: false });
+    e.say(turnId);
+    e.end(turnId);
+    e.db.prepare("UPDATE messages SET created_at = 0 WHERE id = ?").run(sent.receipt.made[0]!);
+    e.team();
+    const mine = ran("me");
+    const sams = ran("sam");
+    const both = [mine.checkInId, sams.checkInId];
+    expect(await named()).toEqual(both);
+    e.answered(FROM.kit, mine.last);
+    e.answered(FROM.me, sams.last);
+    expect(await named()).toEqual(both);
+    e.answered(FROM.me, mine.last);
+    e.answered(FROM.sam, sams.last);
+    expect(await named()).toEqual([]);
+    const others = (["answer", "skip"] as const).map((press) => ran("sam", press, FROM.me));
+    for (const press of ["answer", "skip"] as const) ran("sam", press, FROM.sam);
+    expect(await named()).toEqual(others.map(({ checkInId }) => checkInId));
   });
 
   it("#3617: Mark as read and Mark as unread are for who pressed, on each of their devices, also of someone else's chat", async () => {

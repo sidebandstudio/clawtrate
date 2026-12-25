@@ -24,23 +24,26 @@ import { createPortal, flushSync } from "react-dom";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { versionLabel } from "./version-label.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { focusUnmoved } from "./chat-focus.ts";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
-import { notYetOf } from "./background-engine.ts";
+import { backgroundFoot, notYetOf } from "./background-engine.ts";
+import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { useUsagePage } from "./settings/UsagePage.tsx";
 import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
 import type { AskedService } from "./connections/ServiceLinks.tsx";
 import { t3CodeListed, useT3Code } from "./connections/T3Code.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
-import { OWN_MARK_ROW } from "./setup/own-mark-words.ts";
+import { MARKED_DEVICES, OWN_MARK_FROM_CONNECTIONS, OWN_MARK_ROW } from "./setup/own-mark-words.ts";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
 import { ComputerUsePage, computerUseGone, computerUseShown } from "./settings/ComputerUsePage.tsx";
 import { NotificationsPage } from "./settings/NotificationsPage.tsx";
 import { VoicePage } from "./settings/VoicePage.tsx";
 import { useLanguages } from "./speech-languages.ts";
 import { useSpokenReplies } from "./call-offered.ts";
+import { connectionDot } from "./connection-dot.ts";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { useLastVerified, useMachineChange } from "./machine-change.ts";
@@ -55,7 +58,7 @@ import { AboutYouPage, useAboutYou } from "./settings/AboutYouPage.tsx";
 import { AdvancedPage } from "./settings/AdvancedPage.tsx";
 import { GeneralPage } from "./settings/GeneralPage.tsx";
 import { BotTeamsSection, type OpenTask } from "./settings/BotTeams.tsx";
-import { PageActionSlot, TitleRow } from "./settings/parts.tsx";
+import { BackTo, PageActionSlot, TitleRow } from "./settings/parts.tsx";
 import { PeoplePage } from "./settings/PeoplePage.tsx";
 import { PEOPLE_NAME } from "./settings/people-words.ts";
 import { skillsGone, skillsShown, useSkillsSection } from "./settings/SkillsPage.tsx";
@@ -106,6 +109,7 @@ import {
   type SettingsSection,
 } from "./settings-meta.ts";
 import { runsBots } from "./whose.ts";
+import { OFFLINE_TRYING_AGAIN } from "./format.ts";
 export {
   sectionNameOn,
   SETTINGS_SECTIONS,
@@ -138,7 +142,7 @@ export function gatewayState(connection: ConnectionState): string {
 export function gatewayWords(connection: ConnectionState): string {
   const state = gatewayState(connection);
   const trying = connection.status === "connecting" || connection.status === "reconnecting";
-  return trying && state === "Offline" ? "Offline, trying again" : state;
+  return trying && state === "Offline" ? OFFLINE_TRYING_AGAIN : state;
 }
 
 type Section = SettingsSection;
@@ -328,6 +332,14 @@ export function Settings({
   const [pane, setPane] = useState<"nav" | "section">(initialSection ? "section" : "nav");
   const narrow = useNarrow();
   const sectionShown = pane === "section" || !narrow;
+  /** The list in the section's place, with the keyboard on it once the shell shows it, a frame on. */
+  const backToList = () => {
+    setPane("nav");
+    const unmoved = focusUnmoved();
+    requestAnimationFrame(() => {
+      if (unmoved()) toList();
+    });
+  };
   const [announcer, announceHere] = useAnnouncer();
   // The line belongs to the machine verified now (#2701): a confirmed switch empties it, saying
   // nothing, and nothing asked for on a machine before (an answer late, or its frame) says, empties
@@ -373,7 +385,6 @@ export function Settings({
     flushSync(() => setPageState(null));
     (find(`[data-page="${was}"]`) ?? find("#b-section-title"))?.focus();
   };
-  const state = gatewayState(connection);
   /** Settings › Updates' OpenClaw section, brought into view with focus on its heading. */
   const toOpenClaw = () => {
     const heading = find(`#${OPENCLAW_UPDATES_HEADING}`);
@@ -450,11 +461,10 @@ export function Settings({
     // Opened on the list alone (a one-pane window): on the section it would open. Otherwise on the
     // section's heading, as choosing a section does. On the next frame: the shell shows the part
     // Settings asked for (`onPane`) only once Settings is drawn.
-    const opener = document.activeElement;
+    const unmoved = focusUnmoved();
     const focusOpened = () => {
       // Focus moved on since it opened (to a control of the section) stays there.
-      const now = document.activeElement;
-      if (now !== opener && now !== null && now !== document.body) return;
+      if (!unmoved()) return;
       const current = find('.b-nav-item[aria-current="page"]');
       if (!sectionShown && current) return void current.focus();
       // Opened at a row (search found it by its words): that row's control, in view.
@@ -492,10 +502,8 @@ export function Settings({
           const back = sectionRef.current?.querySelector<HTMLElement>(".b-section-head > .b-back");
           // Wide, the section's own Back to the list is hidden: the list is beside it.
           if (back && (narrow || back.dataset.b !== "to-nav")) back.click();
-          else if (narrow) {
-            setPane("nav");
-            requestAnimationFrame(toList);
-          } else return false;
+          else if (narrow) backToList();
+          else return false;
           return true;
         }
       : null;
@@ -512,29 +520,9 @@ export function Settings({
     return () => globalThis.removeEventListener?.("keydown", onKey);
   }, []);
 
-  const dot =
-    state === "Connected"
-      ? "connected"
-      : state === "Connecting" || state === "Pairing pending"
-        ? "connecting"
-        : state === "Offline"
-          ? "error"
-          : "disconnected";
-
+  const dot = connectionDot(connection, useWait(connection).stage);
   const toNav = (
-    <button
-      type="button"
-      className="icon-button b-back"
-      data-variant="quiet"
-      data-b="to-nav"
-      aria-label="Back to settings"
-      onClick={() => {
-        setPane("nav");
-        requestAnimationFrame(toList);
-      }}
-    >
-      <ArrowBackIcon />
-    </button>
+    <BackTo name="Settings" label="Back to settings" data-b="to-nav" onClick={backToList} />
   );
   const backToChats = (
     <button
@@ -621,16 +609,14 @@ export function Settings({
   // Escape presses the Back on screen, so it waits too.
   const [aboutYouBusy, setAboutYouBusy] = useState(false);
   const pageBack = (
-    <button
-      type="button"
-      className="icon-button b-back"
-      data-variant="quiet"
-      aria-label={`Back to ${sectionName(section, SETTINGS_SECTIONS.find(([id]) => id === section)?.[1] ?? ACCESS_WORDS.section)}`}
+    <BackTo
+      name={sectionName(
+        section,
+        SETTINGS_SECTIONS.find(([id]) => id === section)?.[1] ?? ACCESS_WORDS.section,
+      )}
       onClick={closePage}
       disabled={aboutYouBusy}
-    >
-      <ArrowBackIcon />
-    </button>
+    />
   );
   // On the engine this section is Machines: where the bots live, the other machines, and phones.
   const enginePane = useEngineMachines({
@@ -639,14 +625,28 @@ export function Settings({
     hereState: (
       <span className="settings-state" data-testid="gateway-state">
         <span className="status-dot" data-status={dot} aria-hidden="true" />
-        {connection.status === "connected" ? "Running" : gatewayWords(connection)}
+        {connection.status === "connected"
+          ? "Running"
+          : (backgroundFoot(connection) ??
+            (dot === "error" && connection.status !== "error"
+              ? OTHER_WORDS.notResponding
+              : gatewayWords(connection)))}
       </span>
     ),
     toNav,
     onClose,
     announce,
     initialMachine,
-    initialOwnMark: initialRow === OWN_MARK_ROW,
+    initialOwnMark: initialRow === OWN_MARK_ROW || initialRow === OWN_MARK_FROM_CONNECTIONS,
+    initialDevices: initialRow === MARKED_DEVICES,
+    // Its switch, once this device is marked; until then the button that led there.
+    ownMarkBack:
+      initialRow === OWN_MARK_FROM_CONNECTIONS
+        ? () => {
+            setSection("access");
+            find('[data-testid="t3-code-switch"], [data-testid="t3-code"] button')?.focus();
+          }
+        : null,
     phoneAsk,
     onPhone: () => setSection("gateway", true),
     machineAsk,
@@ -662,7 +662,6 @@ export function Settings({
         return {
           title,
           back: pageBack,
-          backTo: sectionName("general", "General"),
           body: (
             // Another engine's list is another person's, or none.
             <AboutYouPage
@@ -802,7 +801,6 @@ export function Settings({
         <>
           <TitleRow
             back={view.back}
-            backTo={view.backTo}
             mark={view.mark}
             title={view.title}
             actions={view.actions}

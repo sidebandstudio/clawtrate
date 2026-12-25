@@ -19,18 +19,19 @@ import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
 import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
 import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { MOVE_PROJECTORS } from "./move.ts";
-import { keptWriter, ownersOwn, writerLabel } from "./moved-writer.ts";
+import { broughtMarks, keptWriter, labelShown, ownersOwn } from "./moved-writer.ts";
 import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
-import { broughtIn, HEARD_SERVICE, type Outside } from "./chat/tables.ts";
+import { broughtIn, HEARD_SERVICE, othersFiles, type Outside } from "./chat/tables.ts";
 import { ownerName, PEOPLE_PROJECTORS } from "./devices/people.ts";
 import type { Role } from "./devices/roles.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { T3_PROJECTORS, t3View } from "./t3code/record.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
+import { atRest } from "./tasks/at-rest.ts";
 import { chainOf } from "./tasks/chain.ts";
 import {
   giverOf,
@@ -241,6 +242,9 @@ function handedFile(json: unknown): TaskFile | null {
   return file;
 }
 
+/** Whether a row is a message brought over in the person's place. */
+const isBrought = (row: Row): boolean => row.role === "person" && row.source != null;
+
 /** A message's line as its row keeps it; some kinds are a field of the message of their own. */
 function keptLine(
   row: Row,
@@ -255,13 +259,16 @@ function keptLine(
   | "chatGiven"
   | "chatStopped"
   | "from"
+  | "writerUnknown"
+  | "broughtOver"
 > {
-  if (row.line_json == null) return { line: lineOf(row) };
+  if (row.line_json == null)
+    return { line: lineOf(row), ...(isBrought(row) && broughtMarks(undefined)) };
   // As the owner is told it; with a team, each person as `whoseMessages` says.
   const moved = keptWriter(row);
   if (moved !== undefined) {
-    const name = writerLabel(moved, "Your");
-    return { line: null, ...(name !== undefined && { from: { name } }) };
+    const name = labelShown(moved, "Your");
+    return { line: null, ...(name !== undefined && { from: { name } }), ...broughtMarks(moved) };
   }
   const line = JSON.parse(String(row.line_json)) as
     | TaskLine
@@ -702,6 +709,7 @@ export function stateView(
       return row !== undefined && row.title_source !== "person" && words;
     },
     heardService: () => stmt(db, SQL_HEARD_SERVICE).get() !== undefined,
+    othersFiles: () => othersFiles(db),
     chatService(taskId) {
       const via = stmt(db, SQL_VIA).get(taskId)?.via;
       return via == null ? undefined : (via as ChatService);
@@ -731,6 +739,7 @@ export function stateView(
     },
     askingFrom: (taskId, takes) => askingFrom(db, taskId, takes),
     unreadOf: (person) => unreadOf(db, person),
+    atRest: (taskIds, now) => atRest(db, taskIds, now),
     reactionsOn: (messageIds) =>
       new Map(
         stmt(db, SQL_REACTIONS)
@@ -1005,8 +1014,14 @@ export const PROJECTORS: Record<string, Projector> = {
       event.payload.via === undefined &&
       !late;
     // One a bot sent carries whose words it is from, who didn't read the task.
+    const byClient = event.payload.byClient === true;
     if (byPerson)
-      markRead(db, String(event.taskId), event.payload.byClient === true && event.payload.speaker);
+      markRead(
+        db,
+        String(event.taskId),
+        byClient && event.payload.speaker,
+        byClient ? event.occurredAt : null,
+      );
     if (typeof startsTurn !== "string") return;
     queueTurn(db, event, startsTurn, text(event, "messageId"));
     refreshTask(db, event);
@@ -1025,7 +1040,7 @@ export const PROJECTORS: Record<string, Projector> = {
       messageId,
     );
     db.prepare("UPDATE tasks SET last_sequence = ? WHERE id = ?").run(event.sequence, event.taskId);
-    markRead(db, String(event.taskId), event.payload.speaker);
+    markRead(db, String(event.taskId), event.payload.speaker, event.occurredAt);
   },
   /** The people's reactions on the message, as they are now; none clears the column. */
   "message.reacted"(db, event) {
@@ -1064,8 +1079,15 @@ export const PROJECTORS: Record<string, Projector> = {
       kind,
       (db: DatabaseSync, event: StoredEvent) => {
         TURN_PROJECTORS[kind]?.(db, event);
+        // An answer given by what the person allowed for good: nobody was there.
+        const nobody = (event.payload.answer as Payload | undefined)?.standing === true;
         if (typeof event.payload.stoppedFrom !== "string")
-          markRead(db, String(event.taskId), event.payload.speaker);
+          markRead(
+            db,
+            String(event.taskId),
+            event.payload.speaker,
+            nobody ? null : event.occurredAt,
+          );
       },
     ]),
   ),

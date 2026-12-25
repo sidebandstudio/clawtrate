@@ -95,6 +95,30 @@
   margin: 0 0 14px;
 }
 
+/* Behind a stop's own words, closed: the line for Terminal, and the command it speaks of. */
+.b-disclosure.other-ways {
+  margin: 10px 0 0 -6px;
+}
+
+.facts > .b-disclosure.other-ways {
+  margin: -6px 0 10px -6px;
+  border-top: 0;
+}
+
+.b-disclosure.other-ways > .b-disclosure-body {
+  padding-left: 25px;
+}
+
+.other-ways p {
+  margin: 0 0 10px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.other-ways .command {
+  margin: 0;
+}
+
 /* The sheet: its title centred between an empty corner and Close, as the design draws it. */
 .other-sheet-head {
   display: grid;
@@ -195,7 +219,32 @@ div.other-added p {
   animation: other-in 160ms ease-out;
 }
 
-.other-where code {
+/* The sheet is too narrow for the words and the button side by side. */
+.other-where .other-where-ssh {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+
+.other-where-ssh .settings-card-text {
+  flex: 1 0 100%;
+}
+
+.other-sheet .other-where-ways {
+  margin-top: 8px;
+  animation: other-in 160ms ease-out;
+}
+
+.other-sheet .other-where-ways > summary {
+  font-size: var(--text-sm);
+}
+
+.other-sheet .other-where-ways > p {
+  margin: 2px 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.other-where-ways code {
   font-family: var(--font-mono);
   color: var(--text);
 }
@@ -394,6 +443,7 @@ div.other-added p {
 
 @media (prefers-reduced-motion: reduce) {
   .other-where,
+  .other-sheet .other-where-ways,
   .other-screen-card {
     animation: none;
   }
@@ -493,6 +543,16 @@ div.other-added p {
   display: inline-block;
   margin-right: 5px;
   vertical-align: 1px;
+}
+
+/* Where a computer's state is a sentence, it stands under the name and wraps in full. */
+[data-machine="work"] .mh-sub-own {
+  display: block;
+}
+
+[data-machine="work"] .mh-sub-own > .mh-sub-word {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 520px) {

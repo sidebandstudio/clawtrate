@@ -58,6 +58,7 @@ import {
   opensAtLatest,
 } from "../presentation/conversation-words.ts";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -182,8 +183,8 @@ import { useGatewayRead, useOpenedOn } from "../gateway-read.ts";
 import { generationOf } from "../host/secrets.ts";
 import { redactCall, scrubAction } from "../presentation/action-details.ts";
 import {
+  createKeyedView,
   createMessagedCards,
-  createSameView,
   messagedKey,
   messagedView,
   receivedView,
@@ -199,7 +200,7 @@ import {
   sendWait,
 } from "../presentation/composer.ts";
 import { draftParts } from "../presentation/draft-card.ts";
-import { createDrawn, createKept, createLast } from "../presentation/kept.ts";
+import { createKept, createKeyedDrawn, createLast } from "../presentation/kept.ts";
 import {
   BackLayer,
   SwipeBack,
@@ -221,6 +222,7 @@ import {
 } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
+import { useQuickSteps } from "../../../../packages/ui/src/actions/quick-steps.ts";
 import { allowedOn, engineMachine } from "../../../../packages/ui/src/format.ts";
 import { replyCount } from "../presentation/reply-thread.ts";
 import {
@@ -1026,7 +1028,8 @@ export function Chat({
   /** "Open in <bot>" on a card: the task it names. */
   onOpenTask?: (target: OpenTarget) => void;
   onTasks?: (() => void) | undefined;
-  onInfo?: ((opened: GatewayStamp, file?: Attachment) => void) | undefined;
+  /** Task info beside the chat: at a file, or at a Model page, the chat's own or its bot's. */
+  onInfo?: ((opened: GatewayStamp, file?: Attachment, model?: "task" | "bot") => void) | undefined;
   onProfile?: (() => void) | undefined;
   /** Opens the bot's Rules page. */
   onRules?: (() => void) | undefined;
@@ -1062,7 +1065,7 @@ export function Chat({
   // while a reply streams scrubs and draws again only what changed (`presentation/kept.ts`).
   const [scrubbed] = useState(() => createKept<ShownRow, ShownRow>());
   const [liveCalls] = useState(() => createKept<Step, ActionCall>());
-  const [drawn] = useState(() => createDrawn<ReactNode>());
+  const [drawn] = useState(() => createKeyedDrawn<ReactNode>());
   const generation = generationOf(redact);
   // A bot's files are read only from the gateway whose history drew them (`historyStamps`).
   const files = transcript
@@ -1113,13 +1116,14 @@ export function Chat({
   // An event was closed: once the content shrinks, a reader left at the end follows it.
   const closedEvent = useRef(false);
   const [atEnd, setAtEnd] = useState(startAtEnd);
-  const [contentHeight, setContentHeight] = useState(0);
+  const [transcriptFits, setTranscriptFits] = useState(true);
   const [viewHeight, setViewHeight] = useState(0);
   // Jump to latest's height once it has shown: the transcript keeps that room above the composer.
   const [jumpHeight, setJumpHeight] = useState(0);
   const [headerHeight, setHeaderHeight] = useState(0);
   const navBar = useNavBar();
   const [chatHeight, setChatHeight] = useState(0);
+  const chatHeightRef = useRef(0);
   const [noticeHeight, setNoticeHeight] = useState(0);
   const { height: windowHeight, fontScale } = useWindowDimensions();
   const keyboardHeight = useKeyboardHeight();
@@ -1198,13 +1202,24 @@ export function Chat({
   const wait = sendWait(opened, state);
   const modelStore = modelChanges(runtime);
   const receipts = useSyncExternalStore(modelStore.subscribe, modelStore.get);
-  const visibleChanges = elsewhere(opened, gatewayStamp(state.connection))
-    ? []
-    : changesHere(receipts, task, opened);
-  const [info, setInfo] = useState(false);
+  const [lastVisibleChanges] = useState(() => createLast<ReturnType<typeof changesHere>>());
+  const visibleChanges = lastVisibleChanges(
+    [
+      opened.gatewayId,
+      opened.target,
+      state.connection.gatewayId,
+      state.connection.target,
+      receipts,
+      task,
+    ],
+    () =>
+      elsewhere(opened, gatewayStamp(state.connection)) ? [] : changesHere(receipts, task, opened),
+  );
+  // "task" or "bot": opened at that Model page.
+  const [info, setInfo] = useState<boolean | "task" | "bot">(false);
   const menuGateway = gatewayStamp(state.connection);
   const canShowInfo = !covered && !elsewhere(opened, menuGateway);
-  const showingInfo = info && canShowInfo;
+  const showingInfo = info !== false && canShowInfo;
   if (info && !canShowInfo) setInfo(false);
   const [focusMore, setFocusMore] = useState(false);
   const closeInfo = () => {
@@ -1213,21 +1228,25 @@ export function Chat({
   };
   const [infoReveal, setInfoReveal] = useState<BackReveal | null>(null);
   const obscured = covered || showingInfo;
-  const transcriptFits = contentHeight <= viewHeight - keyboardInset;
   const visible = useRef(!obscured);
   useLayoutEffect(() => {
+    const fits = extent.current.content <= extent.current.view - keyboardInset;
+    setTranscriptFits(fits);
     visible.current = !obscured;
     // Once the whole reply fits there's no hidden end to drag to.
-    if (!obscured && unseenAt !== null && transcriptFits) {
+    if (!obscured && unseenAt !== null && fits) {
       setUnseenAt(null);
       following.current = openedEvent.current === null;
       setAtEnd(true);
     }
-  }, [obscured, unseenAt, transcriptFits]);
+  }, [obscured, unseenAt, transcriptFits, keyboardInset]);
   useEffect(() => {
     if (ready && !obscured) onRead(task);
   }, [ready, task, onRead, obscured]);
   useGatewayRead(state.connection, task, ready && !obscured, send);
+  const current = liveFlags(state, phase, task.key).current;
+  // A step that ends at once keeps its running words for a moment, in its card and the live line.
+  const quick = useQuickSteps(transcript?.runs ?? [], current);
   const cards = useActionCards(
     task.key,
     transcript,
@@ -1235,10 +1254,11 @@ export function Chat({
     opened,
     taskOpen && !obscured,
     task.botId,
+    quick,
   );
   // The Messaged cards: core's selection, each state only moving forward from the last, and each
   // card's view, kept while it says the same, so only a card that changed is drawn again.
-  const [messaged] = useState(() => ({ select: createMessagedCards(), same: createSameView() }));
+  const [messaged] = useState(() => ({ select: createMessagedCards(), view: createKeyedView() }));
   const selected = transcript && messaged.select(transcript);
   const messagedEnv: MessagedEnv = {
     bots: state.bots,
@@ -1367,7 +1387,32 @@ export function Chat({
   const failed = retry.shown;
   const inChat = failureInChat(state, phase);
   // The run's line says what was last seen until the task has caught up with this connection.
-  const fresh = { ...link, current: liveFlags(state, phase, task.key).current };
+  const [lastFresh] = useState(() =>
+    createLast<{
+      connected: boolean;
+      closed: boolean;
+      canApprove: boolean;
+      current: boolean;
+      quick: ReadonlySet<string>;
+    }>(),
+  );
+  const fresh = lastFresh(
+    [
+      online,
+      state.connection.status,
+      state.connection.engine,
+      state.connection.canApprove,
+      current,
+      quick,
+    ],
+    () => ({
+      connected: online,
+      closed: state.connection.status === "disconnected",
+      canApprove: state.connection.engine === true && state.connection.canApprove,
+      current,
+      quick,
+    }),
+  );
   const tryAgain = (testID: string) => (
     <Button
       label={retry.pending ? W.retrying : W.tryAgain}
@@ -1390,51 +1435,106 @@ export function Chat({
     files?.drawnOn != null &&
     !elsewhere(files.drawnOn, opened) &&
     !elsewhere(opened, gatewayStamp(state.connection));
-  const shownRows = transcript
-    ? withQuestions(
-        withTeam(
-          withOutgoing(
-            chatRows(task, transcript, bot.name, now, fresh, redact, {
-              showThinking: thinkingHere,
-              writes: sends,
-              bots: state.bots,
-              on: machine,
-              mac: allowedOn(state.connection),
-              modelChanges: visibleChanges,
-            }),
+  const steers = runningTurn(runtime.work?.record(task.key))?.steers !== false;
+  const [lastShownRows] = useState(() => createLast<ReturnType<typeof withQuestions>>());
+  const shownRows = lastShownRows(
+    [
+      transcript,
+      task,
+      bot,
+      now,
+      fresh,
+      redact,
+      redactExcerpt,
+      generation,
+      thinkingHere,
+      sends,
+      online,
+      here,
+      state.bots,
+      machine,
+      steers,
+      state.workMachines,
+      state.connection,
+      visibleChanges,
+      cards?.ctx,
+    ],
+    () =>
+      transcript
+        ? withQuestions(
+            withTeam(
+              withOutgoing(
+                chatRows(task, transcript, bot.name, now, fresh, redact, {
+                  showThinking: thinkingHere,
+                  writes: sends,
+                  bots: state.bots,
+                  on: machine,
+                  machines: state.workMachines,
+                  mac: allowedOn(state.connection),
+                  modelChanges: visibleChanges,
+                }),
+                transcript,
+                online,
+                bot.name,
+                sends,
+                here,
+                state.bots,
+                machine,
+                steers,
+                state.workMachines,
+              ),
+              bot,
+            ).map((row) =>
+              scrubbed(row, generation, [], () =>
+                redactRow(row, redact, cards?.ctx, redactExcerpt),
+              ),
+            ),
             transcript,
-            online,
-            bot.name,
-            sends,
-            here,
-            state.bots,
-            machine,
-            runningTurn(runtime.work?.record(task.key))?.steers !== false,
-            state.workMachines,
-          ),
-          bot,
-        ).map((row) =>
-          scrubbed(row, generation, [], () => redactRow(row, redact, cards?.ctx, redactExcerpt)),
-        ),
-        transcript,
-        state.connection,
-      )
-    : [];
-  const [, refreshActivity] = useState(0);
-  const expanded = (id: string) => readView(task.key, viewKeys.run(id)) === true;
-  const rows = transcript
-    ? withRunActivity(
-        may.writes ? shownRows : othersRows(shownRows),
-        transcript,
-        thinkingHere,
-        (step, run) =>
-          liveCalls(step, generation, [online, run.state, run.error, run.ending, run.origin], () =>
-            redactCall({ ...callFromStep(step, run), lastSeen: !online, readOnly: true }, redact),
-          ),
-        redactExcerpt,
-        expanded,
-      )
-    : shownRows;
+            state.connection,
+          )
+        : [],
+  );
+  const [activityVersion, refreshActivity] = useState(0);
+  const expanded = useCallback(
+    (id: string) => readView(task.key, viewKeys.run(id)) === true,
+    [task.key],
+  );
+  const [lastRows] = useState(() => createLast<ConversationRow[]>());
+  const rows = lastRows(
+    [
+      transcript,
+      shownRows,
+      may.writes,
+      thinkingHere,
+      generation,
+      online,
+      redact,
+      redactExcerpt,
+      expanded,
+      activityVersion,
+    ],
+    () =>
+      transcript
+        ? withRunActivity(
+            may.writes ? shownRows : othersRows(shownRows),
+            transcript,
+            thinkingHere,
+            (step, run) =>
+              liveCalls(
+                step,
+                generation,
+                [online, run.state, run.error, run.ending, run.origin],
+                () =>
+                  redactCall(
+                    { ...callFromStep(step, run), lastSeen: !online, readOnly: true },
+                    redact,
+                  ),
+              ),
+            redactExcerpt,
+            expanded,
+          )
+        : shownRows,
+  );
   // Home names a particular question, or passes null for an approval.
   const pendingCard = question
     ? { kind: "question", id: question }
@@ -1506,12 +1606,16 @@ export function Chat({
   // The large creature is the face of an empty task; once there are messages, they get the room.
   // A saved place is in a conversation: the loading view before it keeps the compact header, so
   // the content's top doesn't move under the list as the conversation comes (#3400).
+  const effectiveChatHeight = chatHeight || chatHeightRef.current;
   const compactHeader =
     hasMessages ||
     restoring ||
     tightChat ||
-    (chatHeight > 0 &&
-      compactChatHeader(Math.max(1, chatHeight - keyboardInset - noticeHeight), headerHeight));
+    (effectiveChatHeight > 0 &&
+      compactChatHeader(
+        Math.max(1, effectiveChatHeight - keyboardInset - noticeHeight),
+        headerHeight,
+      ));
   // Under the system's navigation bar the transcript passes under the bar, not a band of the
   // header's own: the empty chat's face stands in the page above it.
   const floating = !compactHeader && !navBar;
@@ -1521,7 +1625,16 @@ export function Chat({
   );
   const running = runningRow?.kind === "activity" ? runningRow.running : runningRow;
   // A failed turn is heard in its card's words, whose reason core may have cut.
-  useRunAnnouncement(bot.name, transcript, redact, redactExcerpt, obscured, machine);
+  useRunAnnouncement(
+    bot.name,
+    transcript,
+    redact,
+    redactExcerpt,
+    obscured,
+    machine,
+    link.canApprove,
+    state.workMachines,
+  );
   const note = refreshNoteShown(state, phase, failed) ? refreshNoteWords(failed) : null;
   // The list draws each row in a cell of its own under its header, from the top of the content: a
   // row's place there is its cell's and its own in the cell. A row the list hasn't placed is where
@@ -1877,38 +1990,63 @@ export function Chat({
       shown.remove();
     };
   }, []);
+  const [lastFileSets] = useState(() =>
+    createLast<{ withFiles: ReadonlySet<string>; botFiles: ReadonlySet<string> }>(),
+  );
+  const { withFiles, botFiles } = lastFileSets([rows, rowKey], () => {
+    const withFiles = new Set<string>();
+    const botFiles = new Set<string>();
+    for (const row of rows) {
+      if ((row.kind === "user" || row.kind === "outgoing") && row.files.length > 0)
+        withFiles.add(rowKey(row));
+      else if (row.kind === "files") botFiles.add(rowKey(row));
+    }
+    return { withFiles, botFiles };
+  });
   /** Mark the messages with files that are on screen now; a message once seen stays so. */
   const look = () => {
     if (obscured) return;
     const view = visibleHeight();
     if (view === 0) return;
+    const top = scrollY.current + readingTop;
+    const span = view - readingTop;
     const line = runningRow && boxOf(rowKey(runningRow));
     setLineOnScreen(
-      line !== undefined &&
-        rowsOnScreen([{ key: "running", ...line }], scrollY.current + readingTop, view - readingTop)
-          .length > 0,
+      line !== undefined && rowsOnScreen([{ key: "running", ...line }], top, span).length > 0,
     );
-    const withFiles = new Set(
-      rows.flatMap((row) =>
-        (row.kind === "user" || row.kind === "outgoing") && row.files.length > 0
-          ? [rowKey(row)]
-          : [],
-      ),
+    const cardBox = shownCard !== null ? boxOf(shownCard) : undefined;
+    setCardOnScreen(
+      cardBox !== undefined &&
+        rowsOnScreen([{ key: shownCard!, ...cardBox }], top, span).length > 0,
     );
-    const botFiles = new Set(rows.filter((row) => row.kind === "files").map(rowKey));
-    const visibleRows = rowsOnScreen(laidOut(), scrollY.current + readingTop, view - readingTop);
-    setCardOnScreen(shownCard !== null && visibleRows.includes(shownCard));
-    const visibleFiles = visibleRows.filter((key) => botFiles.has(key));
-    if (
-      visibleFiles.length !== visibleBotFiles.size ||
-      !visibleFiles.every((key) => visibleBotFiles.has(key))
-    )
-      setVisibleBotFiles(new Set(visibleFiles));
-    const visible = visibleRows.filter((key) => withFiles.has(key));
-    if (visible.every((key) => onScreen.has(key))) return;
-    setOnScreen((was) =>
-      visible.every((key) => was.has(key)) ? was : new Set([...was, ...visible]),
-    );
+    if (botFiles.size > 0 || visibleBotFiles.size > 0) {
+      const botFileBoxes: RowBox[] = [];
+      for (const key of botFiles) {
+        const box = boxOf(key);
+        if (box) botFileBoxes.push({ key, ...box });
+      }
+      const visibleFiles = botFileBoxes.length > 0 ? rowsOnScreen(botFileBoxes, top, span) : [];
+      if (
+        visibleFiles.length !== visibleBotFiles.size ||
+        !visibleFiles.every((key) => visibleBotFiles.has(key))
+      )
+        setVisibleBotFiles(new Set(visibleFiles));
+    }
+    if (withFiles.size > 0) {
+      const fileBoxes: RowBox[] = [];
+      for (const key of withFiles) {
+        if (onScreen.has(key)) continue;
+        const box = boxOf(key);
+        if (box) fileBoxes.push({ key, ...box });
+      }
+      if (fileBoxes.length > 0) {
+        const visible = rowsOnScreen(fileBoxes, top, span);
+        if (visible.length > 0)
+          setOnScreen((was) =>
+            visible.every((key) => was.has(key)) ? was : new Set([...was, ...visible]),
+          );
+      }
+    }
   };
 
   useEffect(() => {
@@ -1965,19 +2103,39 @@ export function Chat({
     refreshActivity((version) => version + 1);
   });
   const line = { bot, onScreen: lineOnScreen };
+  // Get help's Change model (#5230): the Model page of the model the run went by, as on the Mac
+  // (`requestRunModel`): this chat's own where it has one, else its bot's. Made once, as "Open in
+  // <bot>" is: a kept card calls the chat as it is now.
+  const changeModel = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    changeModel.current = () => {
+      const page = task.modelOverride === undefined ? "bot" : "task";
+      if (onInfo) onInfo(opened, undefined, page);
+      else {
+        Keyboard.dismiss();
+        setInfo(page);
+      }
+    };
+  });
+  const [onModel] = useState(() => () => changeModel.current());
   // What a run's ending acts in: one object while the task, its bot and the gateway stay.
   const [endingEnv] = useState(() => createLast<{ env: EndingEnv; effort: string | null }>());
-  const ending = endingEnv([task.key, bot.id, bot.name, opened, task.effort ?? null], () => ({
-    env: { taskKey: task.key, botId: bot.id, bot: bot.name, opened },
-    effort: task.effort ? redactExcerpt(task.effort) : null,
-  }));
+  const ending = endingEnv(
+    [task.key, bot.id, bot.name, opened, task.effort ?? null, !onOpenTask],
+    () => ({
+      env: {
+        taskKey: task.key,
+        botId: bot.id,
+        bot: bot.name,
+        opened,
+        onModel,
+        onOpenTask: onOpenTask && ((target) => onOpen({ ...target, runId: null })),
+      },
+      effort: task.effort ? redactExcerpt(task.effort) : null,
+    }),
+  );
 
-  // Each draw keeps only the rows it draws: one with none lets go of every row, and of every card's
-  // view.
-  const draw = drawn();
-  const sameView = messaged.same();
-  // The rows the list draws, each drawn here as before: the list places what it shows of them.
-  const drawnRows = new Map<string, ReactNode>();
+  // Each draw keeps only rows still in `listRows`, letting go of gone rows and empty chats.
   let listRows: ConversationRow[] = [];
   let body: ReactNode;
   if (!online && !hasConversation) {
@@ -2080,225 +2238,291 @@ export function Chat({
         )}
       </>
     );
-    rows.forEach((row, index) => {
-      const parentId = (row.kind === "user" || row.kind === "bot") && row.messageId;
-      const count = parentId ? (actions.threads.get(parentId)?.count ?? 0) : 0;
-      const botReplyTo = row.kind === "bot" && row.replyToId;
-      const previous = rows[index - 1];
-      const next = rows[index + 1];
-      const above = inColumn(row) && inColumn(previous) && previous.activityId === row.activityId;
-      const below = inColumn(row) && inColumn(next) && next.activityId === row.activityId;
-      // A projected action or thought can have a new array of the same calls or segments.
-      const content =
-        row.kind === "action"
-          ? { text: row.text, spoken: row.spoken }
-          : row.kind === "thought"
-            ? { ms: row.thought.ms, revision: row.revision }
-            : row;
-      const details =
-        row.kind === "action"
-          ? row.calls
-          : row.kind === "thought"
-            ? row.thought.segments.flatMap(({ id, text, startedAt, endedAt }) => [
-                id,
-                text,
-                startedAt,
-                endedAt,
-              ])
-            : [];
-      const made = viewOf(row);
-      const found = foundCard?.key === rowKey(row) ? foundCard : undefined;
-      const view = made && sameView(rowKey(row), made);
-      const mainChat =
-        row.kind === "action" && row.calls.length === 1
-          ? makeBotMainChat(cards?.stepOf(row.calls[0]!.id)?.step, task.key, state)
-          : null;
-      // 16 points when the sender changes or a card comes or ends, 4 within one sender.
-      const changes =
-        (previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row)) ||
-        row.kind === "approval-card" ||
-        row.kind === "question" ||
-        row.kind === "late-question" ||
-        row.kind === "asked" ||
-        row.kind === "turn-error" ||
-        previous?.kind === "approval-card" ||
-        previous?.kind === "question" ||
-        previous?.kind === "late-question" ||
-        previous?.kind === "asked" ||
-        previous?.kind === "turn-error";
-      const gap = previous || note !== null || loadingEarlier ? 4 : 0;
-      drawnRows.set(
-        rowKey(row),
-        <View
-          ref={ringed === rowKey(row) ? setRingRow : undefined}
-          style={{ marginTop: gap + (changes ? 12 : 0) }}
-          onLayout={(event) => measure(rowKey(row), event)}
-        >
-          {botReplyTo && (
-            <Button
-              label="View thread"
-              variant="quiet"
-              testID="bot-reply-thread"
-              onPress={() => actions.env?.openThread(botReplyTo)}
-            />
-          )}
-          {row.kind === "question" ? (
-            <QuestionCard
-              card={row.card}
-              botName={bot.name}
-              taskKey={task.key}
-              connection={state.connection}
-              opened={opened}
-              wait={wait}
-              run={transcript?.runs.find((run) => run.id === row.card.runId)}
-              onOwn={state.connection.engine ? () => switchAnswer(row.id, true) : undefined}
-              messageOnly={extras || filesAttached}
-              onFieldFocus={fieldFocused}
-              othersChat={!may.writes}
-            />
-          ) : row.kind === "late-question" ? (
-            <LateQuestionCard
-              card={row.card}
-              sessionId={transcript?.sessionId ?? null}
-              botName={bot.name}
-              taskKey={task.key}
-              connection={state.connection}
-              opened={opened}
-              wait={wait}
-              onFieldFocus={fieldFocused}
-              othersChat={!may.writes}
-            />
-          ) : row.kind === "asked" ? (
-            <AskedLine row={row} connection={state.connection} />
-          ) : row.kind === "approval-card" ? (
-            <ApprovalCard
-              card={row.card}
-              bot={bot}
-              taskKey={task.key}
-              opened={opened}
-              enabled={decides && link.canApprove && fresh.current}
-              connection={state.connection}
-              onRules={onRules}
-            />
-          ) : row.kind === "approval" ? (
-            draw(rowKey(row), row, [], () => (
-              <Txt testID="pending-approval" size={S["text-sm"]} style={{ paddingHorizontal: 14 }}>
-                {actionWords.STATE_WORDS.waitingForApproval}
-              </Txt>
-            ))
-          ) : row.kind === "activity" ? (
-            draw(
-              rowKey(row),
-              row.running ?? row.finished ?? { text: row.text },
-              [
-                bot,
-                expanded(row.id),
-                runUnfolds(row, ending?.effort ?? null),
-                !obscured && (row.running ? lineOnScreen : onScreen.has(rowKey(row))),
-                // Only a finished run's line is held, so a running one isn't drawn again for it.
-                row.finished && actions.env?.drawn,
-              ],
-              () => (
-                <RunActivity
-                  id={row.id}
-                  taskKey={task.key}
-                  line={row.running}
-                  finished={row.finished}
-                  text={row.text}
-                  hasDetails={runUnfolds(row, ending?.effort ?? null)}
-                  bot={bot}
-                  open={expanded(row.id)}
-                  onScreen={!obscured && (row.running ? lineOnScreen : onScreen.has(rowKey(row)))}
-                  onToggle={toggleActivity}
-                  held={actions.env}
-                />
-              ),
-            )
-          ) : (
-            // Drawn again only when it or what it draws from changed (`MessageEnv.drawn`,
-            // `ActionCards.drawn`), or a credential was learned since. A message in the outbox
-            // is a new row each draw, so it is drawn every time. What a row acts in reads the
-            // chat now (`useCurrent`), so a kept row holds nothing of an earlier draw.
-            draw(
-              rowKey(row),
-              content,
-              [
-                ...details,
-                task.key,
-                generation,
-                row.kind === "files"
-                  ? !obscured && visibleBotFiles.has(rowKey(row))
-                  : !obscured && onScreen.has(rowKey(row)),
-                files?.drawnOn,
-                files?.canLoad,
-                row.kind === "files" && !!files?.onOpen,
-                row.kind === "action" || row.kind === "thought" ? cards?.drawn : actions.env?.drawn,
-                row.kind === "user" &&
-                  row.replyTo?.text === null &&
-                  actions.threads.get(row.replyTo.id)?.parent[0]?.item,
-                above,
-                below,
-                // The status line, again only when what it draws beside its words changes.
-                row.kind === "running" ? bot : null,
-                row.kind === "running" && line.onScreen,
-                ringed === rowKey(row),
-                found,
-                reduce,
-                row.kind === "turn-error" || row.kind === "run-line" ? ending : null,
-                view,
-                mainChat?.bot.name,
-                mainChat?.key,
-                index === 0,
-              ],
-              () => (
-                <RowView
-                  row={row}
-                  taskKey={task.key}
-                  onScreen={
-                    row.kind === "files"
-                      ? !obscured && visibleBotFiles.has(rowKey(row))
-                      : onScreen.has(rowKey(row))
-                  }
-                  files={files}
-                  actions={actions.env}
-                  cards={cards}
-                  column={{ above, below }}
-                  line={line}
-                  rowKey={rowKey(row)}
-                  onEventDisclosureChange={eventDisclosureChanged}
-                  shelf={shelf}
-                  ring={ringed === rowKey(row) ? { reduce, done: unring } : undefined}
-                  ending={ending}
-                  messaged={{ view, onOpen, found }}
-                  mainChat={
-                    mainChat && {
-                      name: mainChat.bot.name,
-                      open: () =>
-                        onOpen({ botId: mainChat.bot.id, key: mainChat.key, runId: null }),
-                    }
-                  }
-                  first={index === 0}
-                />
-              ),
-            )
-          )}
-          {parentId && count > 0 && (
-            <Button
-              label={replyCount(count)}
-              hint="Opens the thread"
-              variant="quiet"
-              testID="thread-count-link"
-              style={{
-                alignSelf: row.kind === "user" ? "flex-end" : "flex-start",
-                minHeight: TOUCH.taskRow,
-              }}
-              onPress={() => actions.env?.openThread(parentId)}
-            />
-          )}
-        </View>,
-      );
-    });
   }
+  const lastPrunedRows = useRef<ConversationRow[] | null>(null);
+  if (listRows.length === 0) {
+    drawn.clear();
+    messaged.view.clear();
+    lastPrunedRows.current = null;
+  } else if (lastPrunedRows.current !== listRows) {
+    lastPrunedRows.current = listRows;
+    const activeKeys = new Set<string>();
+    for (let i = 0; i < listRows.length; i += 1) activeKeys.add(rowKey(listRows[i]!));
+    drawn.keep(activeKeys);
+    messaged.view.keep(activeKeys);
+  }
+  const renderRowRef = useRef<(row: ConversationRow, index: number) => ReactNode>(() => null);
+  renderRowRef.current = (row: ConversationRow, index: number): ReactNode => {
+    const key = rowKey(row);
+    const parentId = (row.kind === "user" || row.kind === "bot") && row.messageId;
+    const count = parentId ? (actions.threads.get(parentId)?.count ?? 0) : 0;
+    const botReplyTo = row.kind === "bot" && row.replyToId;
+    const previous = listRows[index - 1];
+    const next = listRows[index + 1];
+    const above = inColumn(row) && inColumn(previous) && previous.activityId === row.activityId;
+    const below = inColumn(row) && inColumn(next) && next.activityId === row.activityId;
+    // A projected action or thought can have a new array of the same calls or segments.
+    const content =
+      row.kind === "action"
+        ? { text: row.text, spoken: row.spoken }
+        : row.kind === "thought"
+          ? { ms: row.thought.ms, revision: row.revision }
+          : row;
+    const details =
+      row.kind === "action"
+        ? row.calls
+        : row.kind === "thought"
+          ? row.thought.segments.flatMap(({ id, text, startedAt, endedAt }) => [
+              id,
+              text,
+              startedAt,
+              endedAt,
+            ])
+          : [];
+    const made = viewOf(row);
+    const found = foundCard?.key === key ? foundCard : undefined;
+    const view = made && messaged.view.same(key, made);
+    const mainChat =
+      row.kind === "action" && row.calls.length === 1
+        ? makeBotMainChat(cards?.stepOf(row.calls[0]!.id)?.step, task.key, state)
+        : null;
+    // 16 points when the sender changes or a card comes or ends, 4 within one sender.
+    const changes =
+      (previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row)) ||
+      row.kind === "approval-card" ||
+      row.kind === "question" ||
+      row.kind === "late-question" ||
+      row.kind === "asked" ||
+      row.kind === "turn-error" ||
+      previous?.kind === "approval-card" ||
+      previous?.kind === "question" ||
+      previous?.kind === "late-question" ||
+      previous?.kind === "asked" ||
+      previous?.kind === "turn-error";
+    const gap = previous || note !== null || loadingEarlier ? 4 : 0;
+    return (
+      <View
+        ref={ringed === key ? setRingRow : undefined}
+        style={{ marginTop: gap + (changes ? 12 : 0) }}
+        onLayout={(event) => measure(key, event)}
+      >
+        {botReplyTo && (
+          <Button
+            label="View thread"
+            variant="quiet"
+            testID="bot-reply-thread"
+            onPress={() => actions.env?.openThread(botReplyTo)}
+          />
+        )}
+        {row.kind === "question" ? (
+          <QuestionCard
+            card={row.card}
+            botName={bot.name}
+            taskKey={task.key}
+            connection={state.connection}
+            opened={opened}
+            wait={wait}
+            run={transcript?.runs.find((run) => run.id === row.card.runId)}
+            onOwn={state.connection.engine ? () => switchAnswer(row.id, true) : undefined}
+            messageOnly={extras || filesAttached}
+            onFieldFocus={fieldFocused}
+            othersChat={!may.writes}
+          />
+        ) : row.kind === "late-question" ? (
+          <LateQuestionCard
+            card={row.card}
+            sessionId={transcript?.sessionId ?? null}
+            botName={bot.name}
+            taskKey={task.key}
+            connection={state.connection}
+            opened={opened}
+            wait={wait}
+            onFieldFocus={fieldFocused}
+            othersChat={!may.writes}
+          />
+        ) : row.kind === "asked" ? (
+          <AskedLine row={row} connection={state.connection} />
+        ) : row.kind === "approval-card" ? (
+          <ApprovalCard
+            card={row.card}
+            bot={bot}
+            taskKey={task.key}
+            opened={opened}
+            enabled={decides && link.canApprove && fresh.current}
+            connection={state.connection}
+            onRules={onRules}
+          />
+        ) : row.kind === "approval" ? (
+          drawn.draw(key, row, [], () => (
+            <Txt testID="pending-approval" size={S["text-sm"]} style={{ paddingHorizontal: 14 }}>
+              {actionWords.STATE_WORDS.waitingForApproval}
+            </Txt>
+          ))
+        ) : row.kind === "activity" ? (
+          drawn.draw(
+            key,
+            row.running ?? row.finished ?? { text: row.text },
+            [
+              bot,
+              expanded(row.id),
+              runUnfolds(row, ending?.effort ?? null),
+              !obscured && (row.running ? lineOnScreen : onScreen.has(key)),
+              // Only a finished run's line is held, so a running one isn't drawn again for it.
+              row.finished && actions.env?.drawn,
+            ],
+            () => (
+              <RunActivity
+                id={row.id}
+                taskKey={task.key}
+                line={row.running}
+                finished={row.finished}
+                text={row.text}
+                hasDetails={runUnfolds(row, ending?.effort ?? null)}
+                bot={bot}
+                open={expanded(row.id)}
+                onScreen={!obscured && (row.running ? lineOnScreen : onScreen.has(key))}
+                onToggle={toggleActivity}
+                held={actions.env}
+              />
+            ),
+          )
+        ) : (
+          // Drawn again only when it or what it draws from changed (`MessageEnv.drawn`,
+          // `ActionCards.drawn`), or a credential was learned since. A message in the outbox
+          // is a new row each draw, so it is drawn every time. What a row acts in reads the
+          // chat now (`useCurrent`), so a kept row holds nothing of an earlier draw.
+          drawn.draw(
+            key,
+            content,
+            [
+              ...details,
+              task.key,
+              generation,
+              row.kind === "files"
+                ? !obscured && visibleBotFiles.has(key)
+                : !obscured && onScreen.has(key),
+              files?.drawnOn,
+              files?.canLoad,
+              row.kind === "files" && !!files?.onOpen,
+              row.kind === "action" || row.kind === "thought" ? cards?.drawn : actions.env?.drawn,
+              row.kind === "user" &&
+                row.replyTo?.text === null &&
+                actions.threads.get(row.replyTo.id)?.parent[0]?.item,
+              above,
+              below,
+              // The status line, again only when what it draws beside its words changes.
+              row.kind === "running" ? bot : null,
+              row.kind === "running" && line.onScreen,
+              ringed === key,
+              found,
+              reduce,
+              row.kind === "turn-error" || row.kind === "run-line" ? ending : null,
+              row.kind === "outgoing" ? shelf.notes : null,
+              view,
+              mainChat?.bot.name,
+              mainChat?.key,
+              index === 0,
+            ],
+            () => (
+              <RowView
+                row={row}
+                taskKey={task.key}
+                onScreen={
+                  row.kind === "files" ? !obscured && visibleBotFiles.has(key) : onScreen.has(key)
+                }
+                files={files}
+                actions={actions.env}
+                cards={cards}
+                column={{ above, below }}
+                line={line}
+                rowKey={key}
+                onEventDisclosureChange={eventDisclosureChanged}
+                shelf={shelf}
+                ring={ringed === key ? { reduce, done: unring } : undefined}
+                ending={ending}
+                messaged={{ view, onOpen, found }}
+                mainChat={
+                  mainChat && {
+                    name: mainChat.bot.name,
+                    open: () => onOpen({ botId: mainChat.bot.id, key: mainChat.key, runId: null }),
+                  }
+                }
+                first={index === 0}
+              />
+            ),
+          )
+        )}
+        {parentId && count > 0 && (
+          <Button
+            label={replyCount(count)}
+            hint="Opens the thread"
+            variant="quiet"
+            testID="thread-count-link"
+            style={{
+              alignSelf: row.kind === "user" ? "flex-end" : "flex-start",
+              minHeight: TOUCH.taskRow,
+            }}
+            onPress={() => actions.env?.openThread(parentId)}
+          />
+        )}
+      </View>
+    );
+  };
+  useEffect(
+    () => () => {
+      renderRowRef.current = () => null;
+      drawn.clear();
+      messaged.view.clear();
+    },
+    [drawn, messaged],
+  );
+  const renderItem = useCallback(
+    ({ item, index }: { item: ConversationRow; index: number }) =>
+      renderRowRef.current(item, index),
+    [],
+  );
+  const [lastExtraData] = useState(() => createLast<object>());
+  const listExtraData = lastExtraData(
+    [
+      listRows,
+      note !== null,
+      loadingEarlier,
+      bot,
+      task.key,
+      generation,
+      obscured,
+      lineOnScreen,
+      onScreen,
+      visibleBotFiles,
+      files?.drawnOn,
+      files?.canLoad,
+      !!files?.onOpen,
+      cards?.drawn,
+      actions.env?.drawn,
+      actions.threads,
+      ringed,
+      foundCard,
+      reduce,
+      ending,
+      shelf.notes,
+      activityVersion,
+      decides,
+      link.canApprove,
+      fresh.current,
+      state.connection,
+      extras,
+      filesAttached,
+      may.writes,
+      wait,
+      opened,
+      selected,
+      state.bots,
+      state.tasksByBot,
+      transcript?.runs,
+      transcript?.sessionId,
+    ],
+    () => ({}),
+  );
 
   // Jump to latest and a send are newer than a Search result or card still to be brought in (#3401).
   const toEnd = () => {
@@ -2400,7 +2624,10 @@ export function Chat({
       <View
         style={{ flex: 1 }}
         onTouchStart={outside.tap}
-        onLayout={({ nativeEvent }) => setChatHeight(nativeEvent.layout.height)}
+        onLayout={({ nativeEvent }) => {
+          chatHeightRef.current = nativeEvent.layout.height;
+          if (!hasMessages && !restoring && !tightChat) setChatHeight(nativeEvent.layout.height);
+        }}
       >
         {/* Reserve the notice's space before placing the blur below it. */}
         <ScrollView
@@ -2479,9 +2706,8 @@ export function Chat({
           accessibilityLabel="Conversation"
           data={listRows}
           keyExtractor={rowKey}
-          renderItem={({ item }) => drawnRows.get(rowKey(item))}
-          // Each draw of the chat draws the rows again; a row kept from the last draw stays as it is.
-          extraData={drawnRows}
+          renderItem={renderItem}
+          extraData={listExtraData}
           // A mounted row never takes another row's state. Offscreen rows can still unmount.
           recycleItems={false}
           initialScrollAtEnd={startAtEnd}
@@ -2647,6 +2873,7 @@ export function Chat({
             const { height } = nativeEvent.layout;
             setViewHeight(height);
             extent.current.view = height;
+            setTranscriptFits(extent.current.content <= height - keyboardInset);
             resize("view", nativeEvent.layout.width);
             look();
             bringIntoView();
@@ -2655,9 +2882,9 @@ export function Chat({
             earlierByItself();
           }}
           onContentSizeChange={(width, height) => {
-            setContentHeight(height);
             const grew = height > extent.current.content;
             extent.current.content = height;
+            setTranscriptFits(height <= extent.current.view - keyboardInset);
             resize("content", width);
             // A held event isn't followed, so content that comes in below it shows
             // Jump to latest, however near the end the hold left the reader.
@@ -2942,6 +3169,7 @@ export function Chat({
           onClose={closeInfo}
           left={backSwipe?.left ?? 0}
           onPreviewChat={backSwipe ? setInfoReveal : undefined}
+          model={typeof info === "string" ? info : undefined}
         />
       )}
     </View>

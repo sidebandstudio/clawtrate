@@ -1,19 +1,19 @@
 - status
 - region "This PC Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "This PC Your bots" [level=3]
-  - text: Bots work while this PC is on. Running
+  - text: Bots work while Clawtrate is open and this PC is awake. Running
   - button "Bring your bots over None found on this PC yet"
-  - heading "Phones and other apps" [level=4]
-  - text: Connect a phone Makes a setup code to scan.
+  - heading "Phones and other computers" [level=4]
+  - text: Connect a phone or computer Makes a setup code to scan or copy.
   - button "Make a code"
-  - dialog "Connect a phone":
-    - heading "Connect a phone" [level=2]
+  - dialog "Connect a phone or computer":
+    - heading "Connect a phone or computer" [level=2]
     - button "Close"
-    - paragraph: A phone needs a way to reach this PC.
+    - paragraph: It needs a way to reach this PC.
     - text: With Tailscale
     - button "About With Tailscale"
-    - text: Your phone connects from anywhere when it uses Tailscale too.
+    - text: Connects from anywhere when it uses Tailscale too.
     - button "Try again"
     - alert: Tailscale took too long to answer. Press Try again.
     - button "Have a secure address?"

@@ -19,12 +19,13 @@ describe("a followed task an import writes into", () => {
     const entries = [
       said("mine", { who: "owner", owners: true }),
       said("Ana's", { who: "person", name: "Ana" }),
+      said("nobody's", undefined),
     ];
     const from = { computer: "MacBook", others: true };
     const payload = { taskId, entries, from };
     record.commit({ id: "moved", kind: "import.messages", payload, at: 5000 });
     // As the engine's socket sends the page.
-    const viewer = { owner: true, person: null, standing: "owner" } as never;
+    const viewer = { owner: true, person: null, standing: "owner", scopes: ["manage"] } as never;
     const events = record.eventsAfter(held.sequence, { taskId }).map((event) => ({
       ...event,
       payload: record.view((state) => movedFor(state, event.payload, viewer)),
@@ -32,7 +33,12 @@ describe("a followed task an import writes into", () => {
     const folded = applyEvents(held, events);
     expect(folded.messages).toEqual(record.snapshot(taskId).messages);
     const { items } = transcriptOf(taskId, folded, null);
-    expect(items.map((item) => item.from)).toEqual([undefined, { name: "Ana, on MacBook" }]);
+    expect(items.map((item) => item.from)).toEqual([
+      undefined,
+      { name: "Ana, on MacBook" },
+      { name: "MacBook didn't keep the name" },
+    ]);
+    expect(items.map((item) => item.writerUnknown)).toEqual([undefined, undefined, true]);
   });
 
   it("folds the imported messages, turns and work items as a fresh snapshot has them", () => {
@@ -78,7 +84,16 @@ describe("a followed task an import writes into", () => {
     });
     commit("import.line", { taskId, importId: "import-1", product: "openclaw" });
 
-    const folded = applyEvents(held, record.eventsAfter(held.sequence, { taskId }));
+    // As the engine's socket sends each page.
+    const viewer = { owner: true, person: null, standing: "owner", scopes: ["manage"] } as never;
+    const events = record
+      .eventsAfter(held.sequence, { taskId })
+      .map((event) =>
+        event.kind === "import.messages"
+          ? { ...event, payload: record.view((state) => movedFor(state, event.payload, viewer)) }
+          : event,
+      );
+    const folded = applyEvents(held, events);
     const fresh = record.snapshot(taskId);
     expect(folded.messages.map((each) => each.text)).toContain("Standup at ten.");
     expect(folded.messages).toEqual(fresh.messages);

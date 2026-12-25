@@ -22,10 +22,18 @@ export const AGENT_COMMANDS = {
   async installAgent({ agent }, { client }) {
     return (await client.call("agent.install", { agent })) as AgentInstallEnd;
   },
+  // Then its list as it is now: one read right after an install can still have models that are gone.
+  async useFreeModels(_command, { client }) {
+    await client.command("settings.set", { freeModels: true });
+    await client.call("agents.look", { fresh: true });
+  },
   // Away, for a person at another computer: what the answer holds goes to the screen alone.
-  async signInAgent({ agent, away, profileId }, { client }) {
+  async signInAgent({ agent, away, profileId, account }, { client }) {
     const kind = away === true ? "agent.sign-in.away" : "agent.sign-in";
-    return (await client.call(kind, signInOf(client, agent, profileId))) as AgentSignInStart;
+    return (await client.call(kind, {
+      ...signInOf(client, agent, profileId),
+      ...(account === undefined ? {} : { account }),
+    })) as AgentSignInStart;
   },
   async stopAgentSignIn({ agent, away, profileId }, { client }) {
     await client.call(

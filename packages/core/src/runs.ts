@@ -450,14 +450,17 @@ export type RunError = {
   reason?: FailureReason;
   /** On the engine, a run its subscription's usage limit stopped: when that limit resets. */
   resetsAt?: number;
+  /** On such a run: what is used up is its agent's own free models, whatever else it can run. */
+  free?: true;
   /**
    * On the engine, the subscription the run ran on, by the engine's id for it (an account's
    * `subscription`), as the record kept it when the run began. Not there when it isn't known.
    */
   subscription?: string;
   /**
-   * On the engine, for a `not-found` or `not-signed-in` run: the machine it ran on, by its id
-   * (`WorkMachine`), whatever its bot has moved to since. Not there for the engine's own computer.
+   * On the engine, for a `not-found`, `not-signed-in` or `model-refused` run: the machine it ran
+   * on, by its id (`WorkMachine`), whatever its bot has moved to since. Not there for the engine's
+   * own computer.
    */
   worksOn?: string;
   /**
@@ -555,6 +558,12 @@ export type Run = {
   messageId: string | null;
   /** Whether this device still holds the files for a retry after the message left the outbox. */
   retryFiles?: "held" | "gone";
+  /**
+   * On the engine, on a run its plan's limit stopped, once the person asked for its message to go
+   * again at the reset, `at`: it waits, went (`sent`), or didn't, as the engine wasn't running then
+   * (`missed`) or its bot couldn't run (`not-sent`). None once anything else ended the wait.
+   */
+  atReset?: { at: number; state: "waiting" | "sent" | "missed" | "not-sent" };
   /** The direct address now answers as another gateway. This run's message stays here. */
   retryGatewayChanged?: true;
   /** A Computer Use change from this card belongs to the previous gateway. */
@@ -638,6 +647,10 @@ export type Run = {
   finishedBeforeStop: boolean;
   /** Set when the stop request itself failed and the run kept going. */
   stopError: string | null;
+  /** With `stopError`: when it came. A person dismisses that one, never the next in the same words. */
+  stopErrorAt?: number;
+  /** With `stopError`: no answer came to that Stop, so the run may be stopped all the same. */
+  stopUnconfirmed?: true;
   /** Highest per-run `agent` event seq seen, for gap detection. */
   lastSeq: number | null;
   /** The terminal lifecycle or chat event's structured fields, when it carried any. */

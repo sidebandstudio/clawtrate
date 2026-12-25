@@ -17,6 +17,8 @@ import { ExchangePage } from "../src/work/ExchangePage.tsx";
 import {
   act,
   create,
+  setOpen,
+  setUpOpenWatch,
   setUpRailWorld,
   storage,
   type Instance,
@@ -24,6 +26,7 @@ import {
 } from "./rail-harness.ts";
 
 setUpRailWorld();
+setUpOpenWatch();
 beforeAll(() => {
   vi.stubGlobal("HTMLDetailsElement", class {});
   storage.set("clawtrate.commands", "show");
@@ -77,22 +80,30 @@ const within = (element: ReactElement) =>
     children: createElement(CardEnvContext.Provider, { value: env, children: element }),
   });
 
+/** The `<details>` each tree drew, as the page holds it. */
+const cardOn = new WeakMap<Renderer, object>();
 async function drawn(element: ReactElement): Promise<Renderer> {
   let tree!: Renderer;
+  let card: object | undefined;
   await act(async () => {
     tree = create(within(element), {
-      createNodeMock: () => ({ focus: () => {}, querySelector: () => null, contains: () => false }),
+      createNodeMock: (host: { type: unknown }) => {
+        const node = { focus: () => {}, querySelector: () => null, contains: () => false };
+        if (host.type === "details") card ??= node;
+        return node;
+      },
     });
   });
+  if (card) cardOn.set(tree, card);
   return tree;
 }
-/** The card as the browser opens or closes it. */
+/** The card as the browser opens or closes it: one that draws its own state hears it change. */
 const toggle = (tree: Renderer, open: boolean) =>
   act(async () => {
     const card = tree.root.findAll((node) => node.type === "details")[0]!;
-    (card.props.onToggle as (event: unknown) => void)({
-      currentTarget: { open, contains: () => false },
-    });
+    const onToggle = card.props.onToggle as ((event: unknown) => void) | undefined;
+    if (onToggle) onToggle({ currentTarget: { open, contains: () => false } });
+    else setOpen(cardOn.get(tree)!, open);
   });
 const all = (tree: Renderer, type: string) => tree.root.findAll((node) => node.type === type);
 /** The words boxes of the messages in the card or view, each as it is drawn. */

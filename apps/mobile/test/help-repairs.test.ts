@@ -1,7 +1,8 @@
 // Get help's repairs on the iPhone (#1649): each check comes from the engine client's own words
 // (`engineHelpChecks`), and the sheet offers the repair the phone can make, says who can or where
-// in place of one it can't, and checks again as the connection comes and goes. The engine's answers
-// are the test's; the bot, its computer and its subscriptions are made up.
+// in place of one it can't, and checks again as the connection comes and goes. Under the checks, a
+// bot that can answer is asked to fix the problem, as `helpAsk` decides. The engine's answers are
+// the test's; the bot, its computer and its subscriptions are made up.
 import {
   createStore,
   initialState,
@@ -22,8 +23,12 @@ import {
   type HelpViewer,
 } from "../../../packages/engine-client/src/commands/help.ts";
 import { RUNS_ON_WORDS } from "../../../packages/ui/src/bots/runs-on-words.ts";
+import { HELP_ASK_WORDS } from "../../../packages/ui/src/help-ask.ts";
 import { HELP_WORDS, OUTCOME_WORDS } from "../../../packages/ui/src/help-prompt.ts";
-import { FIRST_RUN_WORDS as W } from "../../../packages/ui/src/setup/first-run-words.ts";
+import {
+  FIRST_RUN_WORDS as W,
+  INSTALL_ENDS,
+} from "../../../packages/ui/src/setup/first-run-words.ts";
 import { HelpSheet } from "../src/components/HelpSheet.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
@@ -74,6 +79,9 @@ vi.mock("../src/runtime.ts", async () => {
 
 const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>(async () => undefined);
 const onClose = vi.fn();
+const onOpenTask = vi.fn();
+/** As a chat's run gives it: Change model is offered. */
+const onModel = vi.fn();
 const SUBJECT = { botId: "pip", run: { key: "task-1", runId: "run-1" } };
 const COMPUTER = "Garden Mac";
 /** The joined phone: it manages the engine, and isn't its owner's own app. */
@@ -155,18 +163,20 @@ afterEach(async () => {
   send.mockReset();
   send.mockImplementation(async () => undefined);
   onClose.mockReset();
+  onOpenTask.mockReset();
+  onModel.mockReset();
   native.opened.length = 0;
   native.announced.length = 0;
 });
 
-async function open(checks: HelpCheck[]) {
-  store.set({ ...BASE, help: ready(checks) });
+async function open(checks: HelpCheck[], connection: Partial<ClawtrateState["connection"]> = {}) {
+  store.set({ ...BASE, connection: { ...BASE.connection, ...connection }, help: ready(checks) });
   await act(async () => {
     view = create(
       createElement(
         ThemeContext.Provider,
         { value: themeFor("light") },
-        createElement(HelpSheet, { subject: SUBJECT, onClose }),
+        createElement(HelpSheet, { subject: SUBJECT, onClose, onModel, onOpenTask }),
       ),
     );
   });
@@ -318,6 +328,22 @@ describe("#1649: Get help's repairs, on iPhone", () => {
     expect(textOf(view!.root)).toContain(why);
     expect(native.announced).toEqual([why]);
     expect(off("help-program-fix")).toBe(false);
+  });
+
+  it("#5405: on iPhone, an install another copy already runs is said as being installed, not as one that didn't finish", async () => {
+    const checks = engineHelpChecks(
+      answer({ agents: [{ agent: "codex", state: "not-found", signInCommand: null }] }),
+      PHONE,
+    );
+    send.mockImplementation(async (command) =>
+      command.type === "installAgent" ? { result: "failed", reason: "busy" } : undefined,
+    );
+    await open(checks);
+    await press("help-program-fix");
+    const why = `${W.beingInstalled("Codex")} ${INSTALL_ENDS.busy!("Codex", COMPUTER)}`;
+    expect(textOf(view!.root)).toContain(why);
+    expect(textOf(view!.root)).not.toContain(W.didntInstall("Codex"));
+    expect(native.announced).toEqual([why]);
   });
 
   it("#1649: on iPhone, Sign in signs in by code: the sign-in page opens, the code pasted goes once, and closing stops a sign-in still waiting", async () => {
@@ -517,5 +543,142 @@ describe("#1649: Get help's repairs, on iPhone", () => {
     await press("help-close");
     await connection({ status: "reconnecting" });
     expect(sent("helpCheck")).toHaveLength(5);
+  });
+});
+
+describe("#1649: Get help asks a bot to fix the problem, on iPhone", () => {
+  /** An engine whose bots can find out why another can't answer. */
+  const CHECKS_BOTS = { checksBots: true };
+  /** Pip can answer: the computer is almost out of space, which has no repair here. */
+  const answerable = () => engineHelpChecks(answer({ lowOnSpace: true }), PHONE);
+  const ASK = {
+    type: "createTask",
+    botId: "pip",
+    text: HELP_ASK_WORDS.message("Pip"),
+    label: null,
+  } as const;
+  /** createTask held until the test answers it. */
+  function held() {
+    const made: { answer: (key: string) => void; refuse: (error: Error) => void } = {
+      answer: () => {},
+      refuse: () => {},
+    };
+    send.mockImplementation(async (command) =>
+      command.type === "createTask"
+        ? new Promise((done, fail) => {
+            made.answer = (key) => done({ key });
+            made.refuse = fail;
+          })
+        : undefined,
+    );
+    return made;
+  }
+
+  it("#1649: on iPhone, two presses of Ask make one chat, and the button is off while it is made", async () => {
+    held();
+    await open(answerable(), CHECKS_BOTS);
+    expect(byId("help-ask").props.label).toBe(HELP_ASK_WORDS.ask("Pip"));
+    await act(async () => {
+      byId("help-ask").props.onPress({ nativeEvent: {} });
+      byId("help-ask").props.onPress({ nativeEvent: {} });
+    });
+    expect(sent("createTask")).toEqual([ASK]);
+    expect(off("help-ask")).toBe(true);
+    await press("help-ask");
+    expect(sent("createTask")).toHaveLength(1);
+  });
+
+  it("#1649: on iPhone, the chat Ask made opens in the sheet's place, and nothing opens once the sheet was closed", async () => {
+    let made = held();
+    await open(answerable(), CHECKS_BOTS);
+    await press("help-ask");
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => made.answer("task-9"));
+    expect(sent("helpClose")).toHaveLength(1);
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onOpenTask).toHaveBeenCalledExactlyOnceWith({ botId: "pip", key: "task-9" });
+
+    await act(async () => view?.unmount());
+    onClose.mockReset();
+    onOpenTask.mockReset();
+    made = held();
+    await open(answerable(), CHECKS_BOTS);
+    await press("help-ask");
+    await press("help-close");
+    await act(async () => made.answer("task-10"));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onOpenTask).not.toHaveBeenCalled();
+  });
+
+  it("#1649: on iPhone, a refused Ask keeps the sheet open and says why in its status", async () => {
+    const made = held();
+    await open(answerable(), CHECKS_BOTS);
+    expect(all("help-status")).toHaveLength(0);
+    await press("help-ask");
+    await act(async () => made.refuse(new Error("The engine refused a new chat.")));
+    expect(textOf(byId("help-status"))).toBe("The engine refused a new chat.");
+    expect(native.announced).toEqual(["The engine refused a new chat."]);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onOpenTask).not.toHaveBeenCalled();
+    expect(off("help-ask")).toBe(false);
+  });
+
+  it("#1649: on iPhone, with no bot that can answer, the sheet says so, and to fix it here only where a check has a button", async () => {
+    // A moved folder keeps Pip from answering, and is confirmed only on the computer.
+    await open(engineHelpChecks(answer({}, { homeChanged: true }), PHONE), CHECKS_BOTS);
+    expect(textOf(byId("help-ask-none"))).toBe(HELP_ASK_WORDS.none(false));
+    expect(all("help-ask")).toHaveLength(0);
+
+    await act(async () => view?.unmount());
+    await open(engineHelpChecks(notSignedIn(), PHONE), CHECKS_BOTS);
+    expect(byId("help-program-fix").props.label).toBe("Sign in");
+    expect(textOf(byId("help-ask-none"))).toBe(HELP_ASK_WORDS.none(true));
+    expect(all("help-ask")).toHaveLength(0);
+  });
+
+  it("#1649: on iPhone, no bot is offered and nothing is said where helpAsk gives none, as from an engine whose bots can't check another", async () => {
+    await open(answerable());
+    expect(all("help-ask")).toHaveLength(0);
+    expect(all("help-ask-none")).toHaveLength(0);
+  });
+
+  it("#1649: on iPhone, Ask is the sheet's main button only when no check has a repair of its own", async () => {
+    await open(answerable(), CHECKS_BOTS);
+    expect(modifierOf(byId("help-ask").props, "buttonStyle")).toBe("borderedProminent");
+    // Its label takes the colour of the person's own messages on the accent, readable in dark too.
+    expect(modifierOf(byId("help-ask").props, "foregroundStyle")).toBe(
+      themeFor("light").c["accent-on"],
+    );
+
+    await act(async () => view?.unmount());
+    await open([engineCheck("not-connected"), ...answerable().slice(1)], CHECKS_BOTS);
+    expect(byId("help-engine-fix").props.label).toBe("Reconnect");
+    expect(modifierOf(byId("help-ask").props, "buttonStyle")).toBe("bordered");
+    expect(modifierOf(byId("help-ask").props, "foregroundStyle")).toBeUndefined();
+  });
+
+  it("#1649: on iPhone, Change model is a repair of the sheet's own: Ask is the second button beside it, and with no bot to ask the sheet says to fix it here first", async () => {
+    // Pip's agent wouldn't run its model, which keeps Pip from answering.
+    const turn = { id: "run-1", status: "failed", failureKind: "model-refused", resetsAt: null };
+    await open(engineHelpChecks(answer({ turn } as Partial<Answer>), PHONE), CHECKS_BOTS);
+    expect(byId("help-attempt-fix").props.label).toBe("Change model");
+    expect(all("help-ask")).toHaveLength(0);
+    expect(textOf(byId("help-ask-none"))).toBe(HELP_ASK_WORDS.none(true));
+
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        bots: [...state.bots, { ...state.bots[0]!, id: "otto", name: "Otto" }],
+        accounts: {
+          ...state.accounts,
+          bindings: [
+            ...state.accounts.bindings,
+            { botId: "otto", provider: "codex", account: "codex:codex" } as BotBinding,
+          ],
+        },
+      })),
+    );
+    expect(byId("help-ask").props.label).toBe(HELP_ASK_WORDS.ask("Otto"));
+    expect(modifierOf(byId("help-ask").props, "buttonStyle")).toBe("bordered");
   });
 });

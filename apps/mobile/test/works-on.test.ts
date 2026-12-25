@@ -316,6 +316,34 @@ describe("F-046: on iPhone, a bot's profile", () => {
     expect(textOf(byId("moved-note"))).toBe(W.movedNote("Pip", "Spare laptop"));
   });
 
+  it("#3617: on iPhone, Works on says where a bot works with nothing to press for a person kept from the engine's computer, and is a menu for one who runs it", async () => {
+    const pip = { ...stateWith().bots[0]!, worksOn: "m-pro" };
+    const items = () => view!.root.findAll((node) => node.type === ("Toggle" as never));
+    for (const kept of [{ cantRunComputer: true }, { onlyReads: true }] as const) {
+      const state = stateWith({ bots: [pip], connection: { ...stateWith().connection, ...kept } });
+      await draw(createElement(WhereItWorks, { bot: pip, state }));
+      expect(textOf(byId("works-on-value"))).toBe("Studio");
+      expect(found("works-on")).toEqual([]);
+      expect(items()).toEqual([]);
+    }
+    await draw(createElement(WhereItWorks, { bot: pip, state: stateWith({ bots: [pip] }) }));
+    expect(labelOf(byId("works-on"))).toBe("Works on, Studio");
+    expect(items()).toHaveLength(5);
+  });
+
+  it("#3617: on iPhone, Runs on says what a bot runs on with nothing to press for a person kept from the engine's computer, and opens its sheet for one who runs it", async () => {
+    const pip = stateWith().bots[0]!;
+    for (const kept of [{ cantRunComputer: true }, { onlyReads: true }] as const) {
+      const state = stateWith({ connection: { ...stateWith().connection, ...kept } });
+      await draw(createElement(WhereItWorks, { bot: pip, state }));
+      expect(textOf(view!.root)).toContain(`${RUNS_ON_WORDS.row}Your ChatGPT plan`);
+      expect(found("profile-runs-on")).toEqual([]);
+    }
+    await draw(createElement(WhereItWorks, { bot: pip, state: stateWith() }));
+    await act(async () => byId("profile-runs-on").props.onPress({ nativeEvent: {} }));
+    expect(textOf(byId("move-bot-title"))).toBe(RUNS_ON_WORDS.sheetTitle("Pip"));
+  });
+
   it("F-046: on iPhone, Runs on of a bot on a machine names that machine's own sign-in, and with several there Move stays off until one is picked; the engine's refusal is said", async () => {
     const state = stateWith({
       bots: [{ ...stateWith().bots[0]!, worksOn: "m-mini" }],
@@ -411,6 +439,20 @@ describe("F-046: on iPhone, a chat", () => {
       }),
     );
     expect(header("move-bot-confirm").props.disabled).toBe(true);
+  });
+
+  it("#3617: on iPhone, a bot with no subscription here says so to everyone, and offers Choose… only to a person who runs the engine's computer", async () => {
+    const bots = [{ ...stateWith().bots[0]!, needsSubscription: true as const }];
+    for (const kept of [{ cantRunComputer: true }, { onlyReads: true }] as const) {
+      const state = stateWith({ bots, connection: { ...stateWith().connection, ...kept } });
+      await draw(createElement(NeedsSubscriptionLine, { bot: bots[0]!, state }));
+      expect(textOf(byId("needs-subscription-line"))).toContain(
+        "Pip needs a subscription on Garden Mac before it can work",
+      );
+      expect(found("needs-subscription-choose")).toEqual([]);
+    }
+    await draw(createElement(NeedsSubscriptionLine, { bot: bots[0]!, state: stateWith({ bots }) }));
+    expect(found("needs-subscription-choose")).toHaveLength(1);
   });
 
   it("F-046: on iPhone, while its machine isn't connected, its chat's strip says so with nothing to press, Home's Recent row says Waiting, and a run cut off says only the engine's line", () => {

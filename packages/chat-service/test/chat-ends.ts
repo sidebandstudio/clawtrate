@@ -81,6 +81,8 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
   const open = new Set<Socket>();
   /** The engine's computer has no network. */
   let offline = false;
+  /** What is stuck on its way out of the engine's computer, or into it. Both ends see a whole line. */
+  let stuck: { way: "out" | "in"; bytes: (() => void)[]; words: string } | null = null;
   // The service has a new port after each start. Its address stays, as a real one's does.
   const relay = createRelay((from) => {
     if (offline) return void from.destroy();
@@ -88,9 +90,9 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
     const name = `connection ${from.remotePort}`;
     journal.note(`${name} opens`);
     from.on("close", () => journal.note(`${name} is closed`));
-    for (const [one, other] of [
-      [from, to],
-      [to, from],
+    for (const [one, other, way] of [
+      [from, to, "out"],
+      [to, from, "in"],
     ] as const) {
       open.add(one);
       one.on("error", () => other.destroy());
@@ -98,7 +100,13 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
         open.delete(one);
         other.destroy();
       });
-      one.pipe(other);
+      one.on("data", (bytes) => {
+        const pass = () => void other.write(bytes);
+        if (stuck?.way !== way) return pass();
+        stuck.bytes.push(pass);
+        stuck.words += String(bytes);
+      });
+      one.on("end", () => other.end());
     }
   });
   await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
@@ -179,8 +187,24 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
       await soon(() => expect(engine.links()?.reachable).toBe(false));
       await world.host.settled();
     },
+    /** From now on nothing gets through one way, until the function given is called or a new line. */
+    sticks(way: "out" | "in") {
+      const bytes: (() => void)[] = [];
+      stuck = { way, bytes, words: "" };
+      return () => {
+        stuck = null;
+        for (const pass of bytes) pass();
+      };
+    },
+    /** What is stuck, as far as it can be read: only the service's own words can. */
+    stuck: () => stuck?.words ?? "",
+    /** What is stuck is lost, and what comes from now on gets through. */
+    unsticks() {
+      stuck = null;
+    },
     async online() {
       offline = false;
+      stuck = null;
       await engine.call("retry");
     },
     /** The engine is there and has said the last of everything that ran. */
@@ -188,6 +212,14 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
       await soon(() => expect(engine.links()?.reachable).toBe(true));
       await soon(() => expect(world.host.running()).toEqual([]));
       await world.host.settled();
+    },
+    /** The line is cut and there again, with whatever was stuck on it lost. */
+    async blinks() {
+      for (const one of open) one.destroy();
+      stuck = null;
+      await soon(() => expect(engine.links()?.reachable).toBe(false));
+      await engine.call("retry");
+      await soon(() => expect(engine.links()?.reachable).toBe(true));
     },
     /** Time passes for both ends, and the service does what it planned for it. */
     async passes(ms: number) {
@@ -543,19 +575,21 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
     url: `https://cdn.discordapp.com/attachments/1/2/${name}?ex=1`,
   });
 
+  const opens = async (url: string) => {
+    const { there, cookie } = await world.open(url);
+    const code = `code-${(count += 1)}`;
+    discord.people.set(code, { id: BEA, global_name: "Bea" });
+    const state = there!.searchParams.get("state")!;
+    const back = await world.get(`/discord/return?${new URLSearchParams({ code, state })}`, {
+      cookie,
+    });
+    return /code=([A-Za-z0-9_-]+)"/.exec(await back.text())![1]!;
+  };
   const person: Person = {
     service: "discord",
+    opens,
     async allows(where) {
-      const request = await signsIn(ends, "discord", async (url) => {
-        const { there, cookie } = await world.open(url);
-        const code = `code-${(count += 1)}`;
-        discord.people.set(code, { id: BEA, global_name: "Bea" });
-        const state = there!.searchParams.get("state")!;
-        const back = await world.get(`/discord/return?${new URLSearchParams({ code, state })}`, {
-          cookie,
-        });
-        return /code=([A-Za-z0-9_-]+)"/.exec(await back.text())![1]!;
-      });
+      const request = await signsIn(ends, "discord", opens);
       if (where !== "own") await person.chooses(where);
       return chosen(ends, request, where === "own" ? BEA : CHANNELS[where]);
     },

@@ -21,13 +21,14 @@ import {
 import { hostname } from "node:os";
 import { basename, isAbsolute, join, relative } from "node:path";
 import { addAbortSignal, type Readable, type Writable } from "node:stream";
-import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
 import { WebSocket, type RawData } from "ws";
 import {
   ASK_LABEL_MAX_CHARS,
   ASK_PROMPT_MAX_CHARS,
   CantAskEveryTimeError,
+  FolderSettingsError,
+  type SettingsRefusal,
   checkAskFirst,
   checkRules,
   COMMAND_TEXT_MAX_CHARS,
@@ -54,7 +55,7 @@ import type {
   TurnLink,
 } from "@clawtrate/agents";
 import { BOT_FOLDER } from "./bots/bot.ts";
-import { partsInside } from "./bots/index.ts";
+import { partsInside, type DiskNames } from "./bots/index.ts";
 import { hashText, isDeviceName as isWindowsDevice, readSteadyBytes, walk } from "./bots/files.ts";
 import { RECEIVED_FOLDER, receiveFiles } from "./bots/received.ts";
 import {
@@ -65,16 +66,18 @@ import {
   type Receiving,
   writeFailed,
 } from "./carry.ts";
-import { CANT_ASK_REFUSED } from "./devices/roles.ts";
+import { CANT_ASK_REFUSED, updateToAskLine } from "./devices/roles.ts";
 import { HomeInUseError, prepareHome } from "./home.ts";
-import { keyedSocket, keyUrl, showsKey } from "./key-check.ts";
-import { PIN_PATTERN, pinOf } from "./lan/key.ts";
+import { keyedSocket, keyUrl, pinnedSocket, showsKey } from "./key-check.ts";
+import { PIN_PATTERN } from "./lan/key.ts";
 import {
   MOVE_LOST,
   MOVE_NOT_JOINED,
   MOVE_NOT_LINKED,
   MOVE_TOO_OLD,
+  leavingFor,
   moveOut,
+  MoveRefused,
   type Moved,
   type OwnBots,
 } from "./move.ts";
@@ -88,7 +91,14 @@ import { setEffort } from "./tools/run-settings.ts";
 import { shellModels, type KeptModel } from "./agents/models.ts";
 import { sendFile } from "./tools/send-file.ts";
 import { processStartedAt } from "./update.ts";
-import { ENGINE_PROTOCOL, isDeviceName, isOffered } from "./wire/frames.ts";
+import {
+  AGENT_NAMES,
+  type BotAgent,
+  ENGINE_PROTOCOL,
+  isDeviceName,
+  isOffered,
+  type Payload,
+} from "./wire/frames.ts";
 import { MAX_CLIENT_FRAME_BYTES } from "./wire/protocol.ts";
 
 /** This computer's switch and limit, in its home. */
@@ -240,6 +250,15 @@ const HIDDEN = "[hidden]";
  * program's error naming a path here, reaches the home only as a fixed line.
  */
 export class Said extends Error {}
+/** A refusal the home says in words of its own: these are for one from before it could. */
+class SaidThere extends Said {
+  readonly why: { readonly cantAsk: true } | { readonly folderSettings: SettingsRefusal };
+
+  constructor(why: SaidThere["why"], message: string) {
+    super(message);
+    this.why = why;
+  }
+}
 /** A frame to the home stays within what the home takes from a socket. */
 const WORK_FRAME_BYTES = MAX_CLIENT_FRAME_BYTES;
 
@@ -801,18 +820,10 @@ function socketTo({ address, pin, key }: Reached, other?: () => void): WebSocket
     const carrier = new WebSocket(keyUrl(url), options);
     return keyedSocket(carrier, key, (found) => found === "other" && other?.(), options);
   }
-  const socket = new WebSocket(url, {
-    ...options,
-    ...(pin !== undefined && { rejectUnauthorized: false }),
-  });
+  if (pin !== undefined) return pinnedSocket(url, pin, undefined, options);
+  const socket = new WebSocket(url, options);
   // Every failure also closes the socket, which is where each is handled.
   socket.on("error", () => {});
-  if (pin !== undefined) {
-    socket.once("upgrade", (response) => {
-      const shown = (response.socket as TLSSocket).getPeerX509Certificate();
-      if (shown === undefined || pinOf(shown.publicKey) !== pin) socket.terminate();
-    });
-  }
   return socket;
 }
 
@@ -1162,6 +1173,8 @@ export interface Work {
    * time (`move.ts`). Refused before it has joined, while it leaves, and while the link is down.
    */
   move(botIds: readonly string[]): Promise<Moved[]>;
+  /** The first of these bots that can't go there, and why, with nothing sent; refused as `move` is. */
+  check(botIds: readonly string[]): Promise<{ botId: string; reason: string } | undefined>;
   /** Settles once the work has ended: aborted, or the home ended this computer's session there. */
   readonly done: Promise<void>;
 }
@@ -1243,8 +1256,8 @@ export function startWork(options: WorkOptions): Work {
         askFirst: boolean;
         /** Which of `MOVED_LIMITS` it said a bot moved to it arrives with. */
         movesLimits: readonly unknown[];
-        /** And that its disk holds two files whose names differ only in capitals. */
-        tellsCaseApart: boolean;
+        /** And which names of files its disk holds. */
+        names: DiskNames;
         /** The home's version, as its welcome said it. */
         version?: string;
       }
@@ -1294,6 +1307,8 @@ export function startWork(options: WorkOptions): Work {
               error instanceof Said || error instanceof RulesNotHeldError
                 ? error.message
                 : otherwise,
+            // Beside the reason, which a home from before reads.
+            ...(error instanceof SaidThere && error.why),
             ...(error instanceof NotCarriedError && {
               notCarried: { why: error.why, fileId: error.fileId },
             }),
@@ -1926,7 +1941,11 @@ export function startWork(options: WorkOptions): Work {
           movesWeekLimit: frame.movesWeekLimit === true,
           askFirst: typeof frame.askFirst === "object",
           movesLimits: Array.isArray(frame.movesLimits) ? frame.movesLimits : [],
-          tellsCaseApart: frame.tellsCaseApart === true,
+          names: {
+            takesNames: frame.takesNames === true,
+            tellsCaseApart: frame.tellsCaseApart === true,
+            tellsAccentsApart: frame.tellsAccentsApart === true,
+          },
           ...(typeof frame.version === "string" && { version: frame.version }),
         };
         // Read each time it is said: what a program can be held to goes by its last look.
@@ -2010,30 +2029,40 @@ export function startWork(options: WorkOptions): Work {
     }),
   );
 
+  /** This engine's bots, the home they move to and the link they go on, or why none can now. */
+  const movingTo = () => {
+    if (options.own === undefined) throw new Said(MOVE_NOT_JOINED);
+    const joined = now()?.home;
+    if (joined === undefined || refusal(joined) !== undefined) throw new Said(MOVE_NOT_JOINED);
+    const linked = link;
+    if (linked === undefined || !sameJoin(linked.joined, joined)) throw new Said(MOVE_NOT_LINKED);
+    // A home from before moves would leave every part unanswered.
+    if (!linked.moves) throw new Said(MOVE_TOO_OLD);
+    // Where this computer runs the home's bots, as `open` names each one's folder.
+    const parent = walk(botsRoot, [joined.engineId], true)!.at(-1)!.path;
+    const { movesWeekLimit, askFirst, movesLimits, names } = linked;
+    const takes = [movesWeekLimit, askFirst, movesLimits, names] as const;
+    return { own: options.own, linked, parent, key: joinKey(joined), takes };
+  };
+
   const work: Work = {
     done,
     async move(botIds) {
-      if (options.own === undefined) throw new Said(MOVE_NOT_JOINED);
-      const joined = now()?.home;
-      if (joined === undefined || refusal(joined) !== undefined) throw new Said(MOVE_NOT_JOINED);
-      const linked = link;
-      if (linked === undefined || !sameJoin(linked.joined, joined)) throw new Said(MOVE_NOT_LINKED);
-      // A home from before moves would leave every part unanswered.
-      if (!linked.moves) throw new Said(MOVE_TOO_OLD);
-      // Where this computer runs the home's bots, as `open` names each one's folder.
-      const parent = walk(botsRoot, [joined.engineId], true)!.at(-1)!.path;
-      return moveOut(
-        options.own,
-        (body) => linked.served.move(body),
-        parent,
-        joinKey(joined),
-        botIds,
-        linked.version,
-        linked.movesWeekLimit,
-        linked.askFirst,
-        linked.movesLimits,
-        linked.tellsCaseApart,
-      );
+      const { own, linked, parent, key, takes } = movingTo();
+      const ask = (body: Payload) => linked.served.move(body);
+      return moveOut(own, ask, parent, key, botIds, linked.version, ...takes);
+    },
+    async check(botIds) {
+      const { own, parent, key, takes } = movingTo();
+      for (const botId of botIds) {
+        try {
+          leavingFor(own, parent, key, botId, ...takes);
+        } catch (error) {
+          if (error instanceof MoveRefused) return { botId, reason: error.message };
+          throw error;
+        }
+      }
+      return undefined;
     },
     async open(asked, own = {}, link) {
       const state = readWork(home);
@@ -2121,8 +2150,22 @@ export function startWork(options: WorkOptions): Work {
             (value) => (cancel(), resolve(value)),
             (error: unknown) => {
               cancel();
+              if (error instanceof FolderSettingsError)
+                return reject(new SaidThere({ folderSettings: error.refusal }, error.message));
               const cant = error instanceof CantAskEveryTimeError;
-              reject(cant ? new Said(CANT_ASK_REFUSED) : error);
+              reject(
+                cant
+                  ? asked.asksEveryTime === true
+                    ? new Said(CANT_ASK_REFUSED)
+                    : new SaidThere(
+                        { cantAsk: true },
+                        updateToAskLine(
+                          AGENT_NAMES[asked.agent as BotAgent],
+                          "the computer it works on",
+                        ),
+                      )
+                  : error,
+              );
             },
           );
         });

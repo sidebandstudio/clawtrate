@@ -147,7 +147,8 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
         const models = [
           ["default", "Claude Code picks", []],
           ["sonnet", "Sonnet", ["low", "medium", "high"]],
-        ].map(([id, name, levels]) => ({
+          ["free", "Free one", [], "Free. Its maker may use your chats."],
+        ].map(([id, name, levels, note]) => ({
           provider: "claude",
           id: id as string,
           name: name as string,
@@ -155,6 +156,7 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
           levels: levels as string[],
           defaultLevel: (levels as string[]).length > 0 ? "medium" : null,
           supportsFast: false,
+          ...(note === undefined ? {} : { note: note as string }),
         }));
         const invoke = fixture.invoke.bind(fixture);
         fixture.invoke = (command) =>
@@ -192,6 +194,13 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`task-model-engine-no-effort-dark-${size.name}.png`);
+      // What to know of a model before it is chosen stands under its name in the menu.
+      await select.click();
+      const menu = page.getByRole("menu", { name: "Model" });
+      await expect(
+        menu.getByRole("menuitemradio", { name: "Free one" }),
+      ).toHaveAccessibleDescription("Free. Its maker may use your chats.");
+      await expect(menu.getByRole("menuitemradio", { name: "Sonnet" })).toHaveText("Sonnet");
     });
 
     test(`F-045: a change the gateway refused says why, ${size.name}`, async ({ page }) => {

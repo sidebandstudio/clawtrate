@@ -9,9 +9,12 @@
 // no run saves again one Gmail never confirmed in it or in those, until the person has spoken since.
 import { z } from "zod";
 import { KeychainUnavailable, type GoogleUse } from "../connections/accounts.ts";
+import { googleDay, MAX_CALENDAR_READS } from "../connections/log.ts";
+import { RUNS_ELSEWHERE, runsMayUseGoogle } from "../connections/google-models.ts";
 import type { GrantUse } from "../connections/record.ts";
 import {
   draftMessage,
+  GoogleDayUsedUp,
   GoogleRefused,
   MAX_ADDRESSES,
   MAX_EVENTS,
@@ -21,6 +24,7 @@ import { ACCOUNT_TOOLS } from "../devices/accounts.ts";
 import type { EngineRecord } from "../record.ts";
 import type { StateView } from "../types.ts";
 import type { ConnectionCapability, DraftSave } from "../wire/frames.ts";
+import { ownZone } from "../turns/run-limit.ts";
 import { allFromConnector } from "../turns/speaker.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import {
@@ -28,6 +32,8 @@ import {
   elsewhere,
   hasAccess,
   heldFor,
+  modelRefused,
+  modelRefuses,
   notTheirs,
   openFor,
   readRefused,
@@ -81,6 +87,8 @@ const DAY_MS = 86_400_000;
 
 type Why =
   | Exclude<GrantUse, "allow">
+  | "model"
+  | "runs-elsewhere"
   | "changed"
   | "changed-after-draft"
   | "asks"
@@ -97,9 +105,20 @@ class Blocked extends Error {
   }
 }
 
-function refusal(why: Exclude<Why, "off">, ability: Ability, address: string): string {
+/** The account has had the day's calendar reads, so this one never went. */
+class ReadsUsedUp extends Error {}
+
+/** When the day Google counts by ends, on this computer's clock: `3:00 AM`. */
+const nextGoogleDay = (): string =>
+  new Date(googleDay(Date.now()).to)
+    .toLocaleTimeString("en-US", { timeZone: ownZone(), hour: "numeric", minute: "2-digit" })
+    .replace(/\s/gu, " ");
+
+function refusal(why: Exclude<Why, "off" | "model">, ability: Ability, address: string): string {
   const what = ABILITY[ability];
   switch (why) {
+    case "runs-elsewhere":
+      return RUNS_ELSEWHERE;
     case "ask":
       return `The owner set ${address} to ask before you ${what}. Clawtrate can't ask yet, so this was refused.`;
     case "stale":
@@ -150,10 +169,12 @@ const told = (
   ability: Ability,
   named: string,
   began = false,
-): string =>
-  why === "off" || (why === "someone-else" && !began)
+): string => {
+  if (why === "model") return modelRefused(context);
+  return why === "off" || (why === "someone-else" && !began)
     ? usable(context, ability)
     : refusal(why, ability, named);
+};
 
 /**
  * Why the bot may not use the account now, for every word in the call's turn and in the running one,
@@ -167,13 +188,18 @@ function blockedNow(
   connectionId: string,
   began = false,
 ): Why | undefined {
+  if (modelRefuses(context) !== undefined) return "model";
   if (!began && (context.noAccess || !hasAccess(context, connectionId, ability))) return "off";
   // The words before the grant.
   if (!wordsMay(context, connectionId)) return "someone-else";
   // A confirmed disconnect under way stops the account here, as its record does.
   if (use.stopping(connectionId)) return "disconnected";
   const why = context.record.view((s) => s.grantUse(connectionId, context.botId, ability, began));
-  return why === "allow" ? undefined : why;
+  if (why !== "allow") return why;
+  const reads = ability !== "draft";
+  return reads && !context.record.view((state) => runsMayUseGoogle(state, context.botId))
+    ? "runs-elsewhere"
+    : undefined;
 }
 
 /**
@@ -276,6 +302,10 @@ async function using(
       throw error instanceof KeychainUnavailable ? error : new GoogleRefused(-1);
     });
     check();
+    // The bot is marked before anything is asked of Google, whatever comes back.
+    if (ability === "calendar-read" && !record.countCalendarRead(connectionId, botId))
+      throw new ReadsUsedUp();
+    if (ability === "read") record.markGmailRead(botId);
     sent = token;
     return token;
   };
@@ -312,18 +342,22 @@ async function using(
     if (error instanceof Blocked && began && (error.why === "off" || error.why === "ask"))
       error = new Blocked("changed");
     // Once a draft request may have reached Gmail, any hold says a draft may be saved there.
-    if (error instanceof Blocked && ability === "draft" && sent !== undefined)
+    const drafted = ability === "draft" && sent !== undefined;
+    if (error instanceof Blocked && error.why !== "model" && drafted)
       error = new Blocked(
         error.why === "someone-else" ? "someone-else-after-draft" : "changed-after-draft",
       );
     const blocked = error instanceof Blocked;
     finish(
-      blocked && !began
+      (blocked && !began) || error instanceof ReadsUsedUp
         ? { outcome: "blocked", count: 0, itemIds: [], atOnce: true }
         : { outcome: blocked ? "blocked" : "failed", count: 0, itemIds: [] },
     );
     if (error instanceof Blocked) {
-      const maybe = error.why === "changed-after-draft" || error.why === "someone-else-after-draft";
+      const maybe =
+        error.why === "changed-after-draft" ||
+        error.why === "someone-else-after-draft" ||
+        (error.why === "model" && drafted);
       throw new ToolRefusal(
         told(context, error.why, ability, named, began),
         maybe ? { title: to } : {},
@@ -332,6 +366,14 @@ async function using(
     if (error instanceof KeychainUnavailable)
       return refuse(
         `Clawtrate can't read the sign-in for ${named} from the Keychain right now. Try again later, and tell the owner if it keeps failing.`,
+      );
+    if (error instanceof ReadsUsedUp)
+      return refuse(
+        `Your bots have read this calendar ${MAX_CALENDAR_READS} times today, the most Clawtrate allows. They can read it again at ${nextGoogleDay()}.`,
+      );
+    if (error instanceof GoogleDayUsedUp)
+      return refuse(
+        `Google's daily limit for Clawtrate is used up. Your bots can read your calendar again at ${nextGoogleDay()}.`,
       );
     const status = error instanceof GoogleRefused ? error.status : 0;
     // Only a status from 400 to 499 is Gmail's no. Any other end after the request went, a lost
@@ -409,11 +451,11 @@ const readCalendar = (use: GoogleUse) =>
         async (access, named) => {
           const { signal } = context;
           if (event_id !== undefined) {
-            const event = await use.api.event(await access(), event_id, signal);
+            const event = await use.api.event(access, event_id, signal);
             return { text: JSON.stringify({ account: named, event }), count: 1 };
           }
           const range = { from: start!, to: end!, query, max: max ?? MAX_EVENTS };
-          const events = await use.api.events(await access(), range, signal);
+          const events = await use.api.events(access, range, signal);
           return { text: fitted({ account: named }, "events", events), count: events.length };
         },
         invalid,
@@ -663,7 +705,8 @@ export const usedFor = (tool: string): Ability | "send" | undefined =>
  * bot for this that its words may use, it is for that one, settled here before any card and never
  * another later. With several the bot is asked to name one, and with none it is told so. Where none
  * is open or its words may use none, a single one the bot has access to is still the one meant: the
- * tool then says why not, and never which.
+ * tool then says why not, and never which. On a model that may use no account, that is said first,
+ * before any is looked for or named.
  */
 export function withAccount(
   tool: string,
@@ -671,6 +714,11 @@ export function withAccount(
   context: ToolContext,
 ): Record<string, unknown> {
   const capability = usedFor(tool);
+  const closed = capability === undefined ? undefined : modelRefuses(context);
+  if (closed !== undefined) {
+    refusedAccess(context.record, context.botId, tool, input);
+    return refuse(closed);
+  }
   if (capability === undefined || input.account !== undefined) return input;
   const { held, theirs, usable: open } = within(context, capability);
   const meant = [open, theirs, held].find((accounts) => accounts.length > 0) ?? [];

@@ -15,6 +15,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   // Scheduling a retry and moving to try again are the engine's own until clients can show a
   // retry apart from a waiting message: no client may send either yet.
   "turn.retry.cancel": "operate",
+  // The person's own message sent again at the reset, as a new one, which every app can show.
+  "message.at-reset": "operate",
   "queued.cancel": "operate",
   "queued.send-now": "operate",
   "queued.take-back": "operate",
@@ -28,6 +30,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "task.mark": "operate",
   "task.archive": "operate",
   "task.restore": "operate",
+  "tasks.archive": "operate",
+  "tasks.restore": "operate",
   "task.delete": "operate",
   "task.model.set": "operate",
   "task.main.new": "operate",
@@ -71,6 +75,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.update": "manage",
   "checkin.enable": "manage",
   "checkin.disable": "manage",
+  "checkin.keep": "manage",
   "checkin.remove": "manage",
   "checkin.restore": "manage",
   "checkin.line.undo": "manage",
@@ -143,7 +148,9 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.created": "manage",
   "checkin.removed": "read",
   "checkin.runs": "read",
+  "checkin.runs.old": "read",
   "checkins.runs": "read",
+  "checkins.unread": "read",
   // How many runs started since a time, by bot, routine and source: counts, never a share.
   "work.counts": "read",
   // What runs used by hour or day, by bot, subscription and model: as their programs reported it.
@@ -218,6 +225,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "connection.understands": "read",
   // That a task this connection follows is only held, not read: a reply there is left unread.
   "task.unseen": "read",
+  // That somebody is at a chat this connection follows: their own phones aren't told of its answer.
+  "task.present": "read",
   // The owner was told of deleted bots (`bots.deleted`); from anyone else it does nothing.
   "bots.deleted.said": "read",
   "connection.connect": "owner",
@@ -323,6 +332,9 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "device.here": "read",
   "device.rename": "manage",
   "device.owner.set": "owner",
+  // Another device's mark, taken back and never given: it lowers what that device may do, and whoever
+  // manages the devices may remove it anyway.
+  "device.owner.unmark": "manage",
   // The calling device asks to be marked as the owner's own; only the owner can mark it.
   "device.owner.ask": "read",
   // The calling device's own mark, and no other's: read, or taken back.
@@ -334,6 +346,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "machine.remove": "manage",
   // Lets a linked machine bring its own engine's bots here for a while: a person's consent here.
   "machine.move.allow": "manage",
+  // The models a linked machine's programs list, asked of them again when told to.
+  "machine.models": "manage",
   // Moves this engine's bots to the engine this computer joined, and drops them here.
   "bots.move": "manage",
   // A device's own push address, set or cleared by that device's socket alone.

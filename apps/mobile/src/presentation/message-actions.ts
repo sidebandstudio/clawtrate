@@ -6,14 +6,14 @@
 // given that way. The words, the reactions offered and the text a Copy takes are the desktop's
 // (`packages/ui/src/message-words.ts`). Pure, so the unit tests cover it.
 
-import type { MessageReaction, Transcript } from "@clawtrate/core";
+import type { MessageReaction, ReplyReference, Transcript } from "@clawtrate/core";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import {
   messageOf,
   REACTIONS,
   replyQuoteWords,
 } from "../../../../packages/ui/src/message-words.ts";
-import { writtenBy } from "../../../../packages/ui/src/whose.ts";
+import { quotedAs, quotedInside, type Sent } from "../../../../packages/ui/src/whose.ts";
 import type { ChatMenuRow } from "./chat-menu.ts";
 
 export const MESSAGE_ACTION_WORDS = {
@@ -100,11 +100,16 @@ export const reactsIn = (transcript: Transcript | undefined): boolean =>
   transcript?.reactions !== undefined;
 
 /** The message a reply names, as the composer shows it: who wrote it and its text. */
-export type ReplyTarget = { messageId: string; sender: string; text: string };
+export type ReplyTarget = {
+  messageId: string;
+  sender: string;
+  text: string;
+  writerUnknown?: Sent["writerUnknown"];
+};
 
 /**
  * What a reply to a message names, from the loaded history; null when it no longer shows it. A
- * person's is "You", or with a team who sent it, or the account it came from (`writtenBy`).
+ * person's is "You", or with a team who sent it, or the account it came from (`quotedAs`).
  */
 export function replyTarget(
   transcript: Transcript,
@@ -113,27 +118,34 @@ export function replyTarget(
 ): ReplyTarget | null {
   const message = messageOf(transcript, messageId);
   if (!message) return null;
-  const sender = message.role === "user" ? (writtenBy(message) ?? "You") : botName;
-  return { messageId, sender, text: message.text };
+  const sender = message.role === "user" ? quotedAs(message) : botName;
+  return { messageId, sender, text: message.text, writerUnknown: message.writerUnknown };
 }
 
 /** The first line of the bar above the composer while a reply is being written. */
-export const replyingTo = (target: Pick<ReplyTarget, "sender">) => `Replying to ${target.sender}`;
+export const replyingTo = (target: Pick<ReplyTarget, "sender" | "writerUnknown">) =>
+  `Replying to ${quotedInside(target, target.sender)}`;
+
+type Quoted = Pick<ReplyReference, "text" | "sender"> & Pick<Sent, "writerUnknown">;
+
+/** A reply's line inside a sentence, as VoiceOver says it after "Replying to". */
+export const replyQuoteInside = (quoted: Quoted) =>
+  replyQuoteWords({ ...quoted, sender: quoted.sender && quotedInside(quoted, quoted.sender) });
 
 /**
  * The line above a reply still in the outbox: what it answers, as the history's line will say it
- * once the gateway holds the reply, from what this device shows of that message (`shown`).
+ * once the gateway holds the reply, from what this device shows of that message (`shown`); `say`
+ * puts it inside a sentence for VoiceOver (`replyQuoteInside`).
  */
 export function outboxQuoteWords(
   transcript: Transcript,
   replyToId: string,
   botName: string,
   shown: (text: string) => string,
+  say: (quoted: Quoted) => string = replyQuoteWords,
 ): string {
   const target = replyTarget(transcript, replyToId, botName);
-  return replyQuoteWords(
-    target ? { sender: target.sender, text: shown(target.text) } : { sender: null, text: null },
-  );
+  return say(target ? { ...target, text: shown(target.text) } : { sender: null, text: null });
 }
 
 /** When the gateway stored a message, as a long press shows it; "" when it didn't say. */

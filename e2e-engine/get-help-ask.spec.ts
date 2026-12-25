@@ -30,7 +30,7 @@ for (const [name, viewport] of [
           return [
             { type: "end", outcome: "failed", failure: { kind: "other", message: "It ended." } },
           ];
-        if (!text.startsWith("Get help found a problem with Ostrel.")) return undefined;
+        if (!text.startsWith('Get help found a problem with "Ostrel".')) return undefined;
         return [
           tool("look", "check_bot", { bot: "Ostrel" }),
           tool("list", "list_subscriptions", {}),
@@ -73,13 +73,14 @@ for (const [name, viewport] of [
       // Pip's new chat, with the one fixed message, and what Pip found.
       const transcript = page.getByTestId("transcript");
       await expect(transcript).toContainText(
-        "Get help found a problem with Ostrel. Find out what's wrong, fix what you can and check that it worked.",
+        `Get help found a problem with "Ostrel". Find out what's wrong, fix what you can and check that it worked.`,
       );
       await expect(transcript).toContainText("Codex is signed out on the bot's computer.");
       // The move waits for the person, on a card that names the bot and where it goes.
       const card = page.locator('[data-testid="approval-card"][data-state="pending"]');
-      await expect(card).toContainText("Ostrel");
-      await expect(card).toContainText("Claude Code");
+      await expect(card).toContainText(
+        'Move "Ostrel" to Claude Code, with the model Claude Code picks',
+      );
       expect(engine.owner.bot(ids.Ostrel!)).toMatchObject({ agent: "codex" });
       await picture("card");
       await card.getByRole("button", { name: "Allow", exact: true }).click();

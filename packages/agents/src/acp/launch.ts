@@ -6,6 +6,8 @@ import { isProgram, programOnPath } from "../find.ts";
 import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "../codex/launch.ts";
 import type { QuestionForm } from "./asks.ts";
 import type { SettingName } from "./config.ts";
+import type { PrintedSignIn } from "./device-sign-in.ts";
+import type { LocalAccess, OwnFile } from "./local-access.ts";
 
 /** One agent that speaks ACP: its program and what it does differently. */
 export interface AcpAgent {
@@ -17,6 +19,11 @@ export interface AcpAgent {
   readonly program: string;
   /** What starts the program as an ACP agent on its standard input and output. */
   readonly args: readonly string[];
+  /**
+   * npm's own settings for every start of the program, a look's runs too: each variable, unless
+   * the environment sets it, in any case, as npm reads its variables.
+   */
+  readonly npmSettings?: Readonly<Record<string, string>>;
   /**
    * The variable the program reads its settings and sign-in folder from; none when it has no one
    * such folder, and then a session cannot be given a `home`.
@@ -94,6 +101,15 @@ export interface AcpAgent {
     readonly read: (stdout: string) => boolean | undefined;
   };
   /**
+   * The arguments of its own sign-in that opens its page in the browser of this computer and ends
+   * by itself, with nothing asked in a terminal. Not given: it has none such.
+   */
+  readonly signIn?: readonly string[];
+  /** Its sign-in that prints a page and a short code. Not given: it has none such. */
+  readonly deviceSignIn?: PrintedSignIn;
+  /** It keeps its sign-in in the system's key store, and asks in a terminal where there is none. */
+  readonly keepsInKeyStore?: true;
+  /**
    * How a look lists the models the program can run: the arguments of one short run of it, and
    * what its standard output says, read; undefined when it says nothing usable. Not given: a look
    * only finds the program.
@@ -106,6 +122,17 @@ export interface AcpAgent {
   readonly modelList?: {
     readonly args: readonly string[];
     readonly read: (stdout: string) => readonly AgentModel[] | undefined;
+    /**
+     * How a look learns which of them are the agent's own free ones, for an agent that has some:
+     * one more short run, only when the list has a model `of` takes, and whether each model it
+     * names is free, undefined where it doesn't say. It is the newer list: a model `of` takes that
+     * it doesn't name is gone. A run that fails, or names none, says nothing of any.
+     */
+    readonly free?: {
+      readonly of: (id: string) => boolean;
+      readonly args: readonly string[];
+      readonly read: (stdout: string) => ReadonlyMap<string, boolean | undefined>;
+    };
   };
   /**
    * For an agent with no `modelList`: how a look reads its models from a session it opens with no
@@ -133,6 +160,47 @@ export interface AcpAgent {
    */
   readonly permissionKinds?: readonly string[];
   /**
+   * For a program that says when its own free models are used up outside the protocol: what is
+   * asked of it while a turn on one of those models is quiet. Not given: nothing is asked.
+   */
+  readonly freeLimit?: {
+    /** Whether `model` is one of its own. */
+    readonly of: (model: string) => boolean;
+    /** The one path asked, for the conversations in the folder `cwd`. */
+    readonly path: (cwd: string) => string;
+    /** What the answer says of the conversation `id`; undefined unless its turn can't go on. */
+    readonly read: (answer: unknown, id: string, now: number) => FreeLimit | undefined;
+  };
+  /**
+   * What each start of the program gets of its own: the arguments after `args`, and the variables
+   * over the session's, `env`. Not given: every start is the same.
+   */
+  readonly ownStart?: (given: {
+    readonly access: LocalAccess;
+    readonly env: Readonly<Record<string, string>>;
+    /** Where this start's `ownFile` is. */
+    readonly file?: string;
+  }) => {
+    readonly args: readonly string[];
+    readonly env: Readonly<Record<string, string>>;
+  };
+  /** A program each start gets of its own, gone when it ends; undefined when it needs none. */
+  readonly ownFile?: (
+    input: Pick<OpenSessionInput, "env" | "permissionMode">,
+    host: LaunchHost,
+  ) => OwnFile | undefined;
+  /**
+   * For a program that runs nothing it asked about before the answer: a turn ends when such a call
+   * goes on while its question is still open. Not given: the turn goes on.
+   */
+  readonly waitsForAnswer?: true;
+  /**
+   * The first version that runs here, and the first that runs a session that asks before changes
+   * and takes all of `ownStart`. The program's version is read before each start. Not given: none
+   * is read.
+   */
+  readonly from?: { readonly runs: string; readonly asks: string };
+  /**
    * How the program is started for one question (`askOnce`) so it has no tools at all: no files,
    * commands, network, tool servers, plugins or hooks, whatever the person's own settings say. Set
    * only where its own settings are shown to hold it so; "asks first" is never a stand-in. Not
@@ -150,6 +218,15 @@ export interface AcpAgent {
      */
     readonly bind?: (model: string) => Readonly<Record<string, string>> | undefined;
   };
+}
+
+/** Whether `env` sets npm's variable `name`, which npm reads in any case. */
+export const setsForNpm = (env: Readonly<Record<string, string>>, name: string): boolean =>
+  Object.keys(env).some((key) => key.toLowerCase() === name);
+
+/** The program's own free models are used up: `until` when, in milliseconds since the epoch. */
+export interface FreeLimit {
+  readonly until?: number;
 }
 
 /** The agent's program: `programPath`, or the first on the session's PATH; undefined when none. */
@@ -179,6 +256,8 @@ export function acpLaunch(
   host: LaunchHost = THIS_HOST,
 ): ProgramLaunch {
   const env: Record<string, string> = { ...input.env };
+  for (const [name, value] of Object.entries(agent.npmSettings ?? {}))
+    if (!setsForNpm(input.env, name)) env[name] = value;
   if (input.home !== undefined) {
     if (agent.homeVariable === undefined)
       throw new Error(`${agent.name} has no setting for a folder of its own`);

@@ -63,17 +63,14 @@ export function engineIdOf(pathname: string): string | null {
 /** Sockets one address may open: enough for an engine that keeps losing its connection. */
 export const SOCKETS_A_MINUTE = 10;
 export const SOCKETS_A_DAY = 500;
+/** The last half of an IPv6 address is its network's to choose, so all of them count as one. */
+export const networkOf = (client: string): string =>
+  client.includes(":") ? client.split("::")[0]!.split(":").slice(0, 4).join(":") : client;
 /** Asked before a socket reaches a room, so an invented engine costs nothing but this. */
-export function createSocketLimit(now: () => number): (client: string) => boolean {
+export function createSocketLimit(now: () => number): (network: string) => boolean {
   const minute = minuteLimit(SOCKETS_A_MINUTE, now);
   const day = minuteLimit(SOCKETS_A_DAY, now, DAY);
-  return (client) => {
-    // The last half of an IPv6 address is its network's to choose, so all of them count as one.
-    const known = client.includes(":")
-      ? client.split("::")[0]!.split(":").slice(0, 4).join(":")
-      : client;
-    return minute(known) && day(known);
-  };
+  return (network) => minute(network) && day(network);
 }
 
 async function readBody(request: Request): Promise<Uint8Array<ArrayBuffer> | null> {
@@ -148,15 +145,17 @@ a{display:inline-block;padding:.75rem 1.25rem;border-radius:.625rem;background:C
 
 function fileSend(value: string): ChatFileSend | null {
   try {
-    const { sendId, at, threadId, reply } = record(JSON.parse(value)) ?? {};
+    const { sendId, at, threadId, eventId, reply } = record(JSON.parse(value)) ?? {};
     return typeof sendId === "string" &&
       typeof at === "number" &&
       typeof threadId === "string" &&
+      (eventId === undefined || typeof eventId === "string") &&
       (reply === undefined || typeof reply === "string")
       ? {
           sendId,
           at,
           threadId,
+          ...(eventId !== undefined && { eventId }),
           ...(reply !== undefined && { reply }),
         }
       : null;
@@ -356,12 +355,16 @@ export function createHandler(parts: Parts): Handler {
       }
       return Response.json(came);
     }
-    const target = send && (await room.discordFile(engineId, linkId, send, name, size));
-    if (!send || !target) return answer(400);
+    if (!send) return answer(400);
     let came: ChatSendOutcome | null = await engine.beginFileSend(linkId, send);
     if (came === null) {
-      came = outcome(await postFile(parts.fetch, target, name, request.body, size));
+      // Only now: it takes away what stands there, and a file that may not go leaves that.
+      const target = await room.discordFile(engineId, linkId, send, name, size);
+      came = target
+        ? outcome(await postFile(parts.fetch, target, name, request.body, size))
+        : { outcome: "failed", why: "refused" };
       await engine.endFileSend(send, came);
+      if (!target) return answer(400);
     }
     return Response.json(came);
   };

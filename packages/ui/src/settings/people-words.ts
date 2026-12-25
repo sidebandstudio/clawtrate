@@ -1,9 +1,28 @@
 // Settings › People's words: who uses the bots, what each role may do, the codes and what each
 // question says before a yes. Pure, so the phone can take them too.
-import type { Person, PersonRole } from "@clawtrate/core";
+import type { MadeBy, Person, PersonRole } from "@clawtrate/core";
 import { clockTime } from "../format.ts";
 
 export const PEOPLE_NAME = "People";
+
+/** The most of a joined device's name its notice shows. */
+const DEVICE_SHOWN = 32;
+/**
+ * The name a joined device gave itself, as its notice shows it: one line, cut, with no mark that
+ * ends a sentence before a space or at its end.
+ */
+export function shownDevice(name: string): string {
+  const line = name
+    .replace(/(?!\u200d)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
+    .replace(/(\p{M}{2})\p{M}+/gu, "$1")
+    .replace(/\s+/gu, " ")
+    .trim();
+  const plain = line.replace(/[.!?…:;。！？：；]+(?=\s|$)/gu, "").trim() || line;
+  const letters = [...new Intl.Segmenter().segment(plain)].map(({ segment }) => segment);
+  return letters.length <= DEVICE_SHOWN
+    ? plain
+    : `${letters.slice(0, DEVICE_SHOWN).join("").trimEnd()}…`;
+}
 
 export const ROLE_NAMES: Record<PersonRole, string> = {
   owner: "Owner",
@@ -117,9 +136,14 @@ export const PEOPLE_WORDS = {
   notThemTell: (name: string) => `If that isn't ${name}, tell an Owner.`,
   connected: (device: string) => `${device} is connected`,
   notTheirs: (name: string) => `If that isn't ${name}'s, remove it in Settings › Computers.`,
-  notTheirsTell: (name: string) => `If that isn't ${name}'s, tell an Owner.`,
   notYours: "If that isn't yours, remove it in Settings › Computers.",
   done: "Done",
+
+  // Another device that joined as this person, on their others, and where a Member looks for a code.
+  joinedAsYou: "A new device joined as you:",
+  madeCode: (by: MadeBy) => `${by.you ? "You" : (by.name ?? "The owner")} made its code.`,
+  thatComputer: "that computer",
+  ownerAdds: "An Owner can add another device for you.",
 
   // Change role, and the question before someone is made an Owner.
   roleOf: (name: string) => `What ${name} can do`,

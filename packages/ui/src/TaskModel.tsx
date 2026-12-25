@@ -12,6 +12,8 @@ import {
   taskFastLine,
   taskFastAnnouncement,
   offersFastMode,
+  modelsThere,
+  withModelsOf,
   type Bot,
   type CatalogModel,
   type ConnectionState,
@@ -26,9 +28,10 @@ import { useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { isNotAvailable, notAvailable } from "./NotAvailable.tsx";
+import { ModelsUnknown } from "./bots/ModelPair.tsx";
 import { Select } from "./bots/parts.tsx";
 import { FastSwitch } from "./bots/FastModeSwitch.tsx";
-import { EFFORT_LABEL, levelWord, modelsOf, todayNote } from "./bots/words.ts";
+import { EFFORT_LABEL, levelWord, modelNote, modelsOf, noFastLine } from "./bots/words.ts";
 import {
   liveRead,
   modelChangeWords,
@@ -143,14 +146,19 @@ export function TaskModel({
   announce: (text: string) => void;
 }) {
   const bridge = useBridge();
-  const { discovery, accounts } = useClawtrateState();
+  const { discovery, accounts, workMachines } = useClawtrateState();
+  const runsOn = accounts.bindings.find((each) => each.botId === bot.id);
+  // The bot's program's models on the machine it works on, once known; else its own subscription's.
   const ref = taskModelRef(task);
+  const there = modelsThere(workMachines, bot.worksOn, ref?.provider);
+  const catalog = withModelsOf(accounts, runsOn?.account, there);
+  const machine = workMachines?.find((each) => each.id === bot.worksOn);
   // On the engine a model goes by the name its agent gives it; on a gateway, by its id.
   const engine = connection.engine === true;
   const nameOf = (model: string) => {
     if (!engine) return model;
     const id = parseModelRef(model)?.model ?? model;
-    return modelsOf(accounts, ref?.provider ?? "").find((m) => m.id === id)?.name ?? id;
+    return modelsOf(catalog, ref?.provider ?? "").find((m) => m.id === id)?.name ?? id;
   };
   // The models read for this task on this connection, by the key they were read under: an answer
   // under another key is not this one's, and reads as loading.
@@ -175,9 +183,15 @@ export function TaskModel({
   useEffect(() => {
     scopeNow.current = scope;
   }, [scope]);
-  // The catalog is the bot's agent's and subscription's as well: a move of the bot reads it again.
-  const runsOn = accounts.bindings.find((each) => each.botId === bot.id);
-  const readKey = JSON.stringify([scope, runsOn?.provider ?? null, runsOn?.account ?? null]);
+  // The catalog is the bot's agent's, subscription's and machine's as well: a move of the bot, or
+  // other models there, reads it again.
+  const readKey = JSON.stringify([
+    scope,
+    runsOn?.provider ?? null,
+    runsOn?.account ?? null,
+    bot.worksOn ?? null,
+    there ?? null,
+  ]);
   const models = held?.key === readKey ? held.answer : { status: "loading" as const };
   // Only the newest read's answer is taken, and none after the task, connection or bot's
   // subscription changed.
@@ -301,13 +315,27 @@ export function TaskModel({
   // What it costs, under every fast switch, after where the task's setting comes from.
   const from = taskFastLine(task.fast, bot.name, binding);
   const fastLine = from ? `${from}. ${FAST_MODE_COST}` : FAST_MODE_COST;
+  // A switch left on for a model that can't run fast goes with its press: the model takes focus.
+  const focusModel = () => {
+    if (document.activeElement === null || document.activeElement === document.body)
+      document.querySelector<HTMLElement>('[data-testid="task-model-select"]')?.focus();
+  };
   const fastSwitch = (modelRow: CatalogModel | undefined, offered: boolean) => {
     // No switch where the gateway reports no fast mode, or confirms it does nothing for the model;
     // on the engine, only where its agent's list says the model can run fast.
     const offers = engine
-      ? modelsOf(accounts, ref.provider).find((m) => m.id === ref.model)?.supportsFast === true
+      ? modelsOf(catalog, ref.provider).find((m) => m.id === ref.model)?.supportsFast === true
       : offersFastMode(modelRow);
-    if (!task.fast || !offers) return null;
+    // Left on for a model that can't run fast: it says so, and goes once it is off. Another
+    // computer's models may not be known, and a bot that needs a model chosen runs on none yet.
+    const lost =
+      engine &&
+      isFast(task.fast?.mode) &&
+      (bot.worksOn === undefined || there !== undefined) &&
+      !(binding?.modelChoice === "needed" && task.modelOverride === undefined)
+        ? noFastLine(catalog, ref.provider, ref.model)
+        : null;
+    if (!task.fast || (!offers && lost === null)) return null;
     const fast = task.fast;
     const going = status.kind === "saving" ? status.patch.fastMode : undefined;
     // While a press goes, what was chosen.
@@ -317,9 +345,13 @@ export function TaskModel({
         id="task-fast"
         testId="task-fast-mode"
         on={on}
-        line={fastLine}
+        line={lost ?? fastLine}
         disabled={!offered || busy || read === null}
-        onSwitch={(next) => void save({ fastMode: next })}
+        onSwitch={(next) =>
+          void save({ fastMode: next }).then(() => {
+            if (lost !== null) requestAnimationFrame(focusModel);
+          })
+        }
       />
     );
   };
@@ -358,7 +390,7 @@ export function TaskModel({
           ? notAvailable("Choosing a model", models.status === "error" ? models.failure : null)
           : // No model list is read here: the gateway's picker says whether the model takes it.
             fastSwitch(
-              modelsOf(accounts, ref.provider).find((m) => m.id === ref.model),
+              modelsOf(catalog, ref.provider).find((m) => m.id === ref.model),
               false,
             )}
       </>
@@ -378,16 +410,22 @@ export function TaskModel({
         )
       : [];
   const row = unchosen ? undefined : list.find((m) => m.id === ref.model);
+  // Why the bot can't have some of them: only bots on some models can use a Google account.
+  const why = bot.google?.choice;
+  const inherited = parseModelRef(task.inheritedModel ?? null)?.model;
+  const ownHeld = list.some((m) => m.id === inherited && m.noGoogle) ? why : undefined;
   const modelChoices = [
     // The chosen model always has a checked row, listed or not.
     ...(row || unchosen ? [] : [{ value: ref.model, label: nameOf(ref.model) }]),
-    ...list.map((m) => ({
-      value: m.id,
-      label: (engine && m.name) || m.id,
-      ...(m.available ? {} : { disabled: true, note: "Not available" }),
-      // On the engine, the agent's default names the model it runs today.
-      ...(m.available && m.today ? { note: todayNote(m.today) } : {}),
-    })),
+    ...list.map((m) => {
+      const note = modelNote(m, why);
+      return {
+        value: m.id,
+        label: (engine && m.name) || m.id,
+        ...(m.available && !(why && m.noGoogle) ? {} : { disabled: true }),
+        ...(note === undefined ? {} : { note }),
+      };
+    }),
   ];
   const levels = row?.levels ?? [];
   // While a change waits or goes, the selects show what was chosen; then what the gateway has.
@@ -419,6 +457,7 @@ export function TaskModel({
           labelShown={false}
           value={shownModel}
           choices={modelChoices}
+          roomy={list.some((m) => m.note !== undefined || (why && m.noGoogle))}
           rows={
             // The bot's own is no way on while it needs a model itself.
             own || (needed && task.modelOverride !== undefined)
@@ -426,6 +465,7 @@ export function TaskModel({
               : [
                   {
                     label: `Use ${bot.name}'s own`,
+                    ...(ownHeld === undefined ? {} : { note: ownHeld, disabled: true }),
                     close: "back",
                     onSelect: () => void save({ model: null, thinkingLevel: null }),
                   },
@@ -467,6 +507,9 @@ export function TaskModel({
             </p>
           )}
         </>
+      )}
+      {machine && !there && models.status !== "error" && (
+        <ModelsUnknown key={machine.id} machine={machine} connection={connection} />
       )}
       {fastSwitch(row, models.status === "ready")}
       {status.kind === "saving" && (

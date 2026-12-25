@@ -11,14 +11,18 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { PassThrough } from "node:stream";
 import {
+  AcpAdapter,
   ClaudeAdapter,
+  COPILOT,
   type AgentAdapter,
   type AgentLook,
   type ClaudeAdapterOptions,
@@ -32,12 +36,16 @@ import {
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  fetchInstaller,
+  INSTALL_LOCKS,
   INSTALLER_FETCH_MS,
   INSTALLER_MAX_BYTES,
   INSTALLERS,
   installCheck,
+  installLaunch,
   installLockFile,
   LOCK_BUSY,
+  ownRuntime,
   startRecord,
   type InstallerGet,
   type InstallerResponse,
@@ -45,16 +53,19 @@ import {
 import {
   createAgentWork,
   setUpStarter,
+  type StartSetUpProgram,
   SIGN_IN_END_WAIT_MS,
   type SetUpChild,
   type SetUpEnd,
 } from "../src/agents/setup.ts";
+import type { WindowsPrograms } from "../src/agents/windows-sign-in.ts";
 import { runEngine } from "../src/bin.ts";
 import {
   FOLLOW_LOOK_MS,
   MODELS_EMPTY_KEEP_MS,
   MODELS_KEEP_MS,
   INSTALL_HOLD_MS,
+  LOCK_TRY_MS,
   INSTALL_LIMIT_MS,
   LOOK_AGAIN_MS,
   SIGN_IN_LIMIT_MS,
@@ -66,7 +77,7 @@ import {
   subscriptionDeciders,
   type ShellAgent,
 } from "../src/index.ts";
-import { MODEL_DESCRIPTION_MAX_CHARS } from "../src/wire/frames.ts";
+import { MODEL_DESCRIPTION_MAX_CHARS, offerUnreleased } from "../src/wire/frames.ts";
 import { callScope } from "../src/wire/scopes.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
@@ -242,10 +253,22 @@ function codexChecks() {
 
 /** Stands in for the installer's and the sign-in's start; each child ends when the test says. */
 function setUpStand() {
+  type Child = SetUpChild & { exit(code: number | null): void; ends: number };
   const launches: ProgramLaunch[] = [];
-  const children: (SetUpChild & { exit(code: number | null): void; ends: number })[] = [];
+  const children: Child[] = [];
+  /** Linux's lock: how each try of it ends, free unless a test says else, and the waits for it. */
+  const lock = {
+    tries: [] as ProgramLaunch[],
+    says: (_scoped: boolean): number | null | "stalls" => 0,
+    /** The tries that end only when they are ended. */
+    stalled: [] as Child[],
+    waits: [] as (Child & { launch: ProgramLaunch })[],
+  };
   const start = (launch: ProgramLaunch) => {
-    launches.push(launch);
+    const { command, args } = launch;
+    const onlyLock = args.slice(-2).join(" ") === "-c exit 0";
+    const waits = args[0] === "-w";
+    if (!onlyLock) launches.push(launch);
     let ended!: (end: SetUpEnd) => void;
     const exited = new Promise<SetUpEnd>((resolve) => (ended = resolve));
     const child = {
@@ -257,10 +280,17 @@ function setUpStand() {
         ended({ code: null, signal: "SIGTERM", started: true });
       },
     };
-    children.push(child);
+    if (!onlyLock) children.push(child);
+    else if (waits) lock.waits.push(Object.assign(child, { launch }));
+    else {
+      lock.tries.push(launch);
+      const code = lock.says(command !== "/usr/bin/flock");
+      if (code === "stalls") lock.stalled.push(child);
+      else child.exit(code);
+    }
     return child;
   };
-  return { launches, children, start };
+  return { launches, children, start, lock };
 }
 
 /** What the stand-in installer is: never run. */
@@ -312,13 +342,23 @@ function setUpWork(
     setUp?: boolean;
     env?: Record<string, string>;
     platform?: NodeJS.Platform;
+    /** The programs that can't be run here; every one can by default. */
+    without?: readonly string[];
+    /** Whether the person's own runtime folder is there: only a test of the scope says so. */
+    ownRuntime?: () => boolean;
     home?: string;
+    /** The engine's folder, as an engine before it left it. */
+    cwd?: string;
+    /** Starts the installers and sign-ins in place of the stand-in. */
+    start?: StartSetUpProgram;
     /** Stand-in adapters in place of the two over stand-in programs. */
     agents?: ReadonlyMap<string, AgentAdapter>;
+    /** On Windows, the computer's programs, made up. */
+    windows?: WindowsPrograms;
   } = {},
 ) {
   const folder = tempDir("agents-path-");
-  const cwd = tempDir("engine-home-");
+  const cwd = options.cwd ?? tempDir("engine-home-");
   const path = recordPath();
   const record = testRecord(path, { deciders: subscriptionDeciders({ engineHome: cwd }) });
   const claude = claudeChecks();
@@ -328,12 +368,15 @@ function setUpWork(
   const env = options.env ?? { PATH: folder, [MARKER]: "from-the-engine" };
   const home = options.home ?? realpathSync(tempDir("person-"));
   const fetcher = fetchStand();
+  const platform = options.platform ?? "darwin";
   const setUp = {
-    start: stand.start,
-    platform: options.platform ?? "darwin",
+    start: options.start ?? stand.start,
+    platform,
     home,
     fetch: fetcher.get,
-    canRun: () => true,
+    canRun: (program: string) => !(options.without ?? []).includes(program),
+    ...(options.windows === undefined ? {} : { windows: options.windows }),
+    ownRuntime: options.ownRuntime ?? (() => false),
   };
   const work = createAgentWork({
     record,
@@ -362,16 +405,20 @@ function setUpWork(
     });
     return { id: receipt.made[0] as string, home };
   };
-  const lockFile = (agent: "claude" | "codex") => installLockFile(home, INSTALLERS[agent]!);
+  const lockFile = (agent: "claude" | "codex") =>
+    installLockFile(INSTALL_LOCKS[platform]!, home, INSTALLERS[agent]!);
   const records = (agent: "claude" | "codex") =>
     startRecord(dirname(lockFile(agent)), INSTALLERS[agent]!.starts);
+  /** An install a bot's `install_agent` asks for. */
+  const byBot = (agent: "claude" | "codex") =>
+    work.installUnlessStopped(agent, new AbortController().signal, () => {});
   const attempts = () => {
     const root = join(cwd, "installs");
     return existsSync(root) ? readdirSync(root) : [];
   };
   return {
     ...{ work, folder, cwd, env, home, claude, codex, stand, fetcher, clock, call, entry },
-    ...{ addSubscription, lockFile, records, attempts, record, path },
+    ...{ addSubscription, lockFile, records, attempts, record, path, byBot },
   };
 }
 
@@ -890,10 +937,15 @@ describe("the look at the agents' programs", () => {
     const { work, entry } = setUpWork({ env });
     await work.lookAll();
     expect(entry("claude").state).toBe("not-found");
-    mkdirSync(env.PATH!, { recursive: true });
-    placeProgram(env.PATH!, "claude");
-    await work.lookAll();
-    expect(entry("claude").state).toBe("not-signed-in");
+    for (const folder of env.PATH!.split(":")) {
+      mkdirSync(folder, { recursive: true });
+      placeProgram(folder, "claude");
+      await work.lookAll();
+      expect(entry("claude").state, folder).toBe("not-signed-in");
+      rmSync(folder, { recursive: true });
+      await work.lookAll();
+      expect(entry("claude").state, folder).toBe("not-found");
+    }
   });
 });
 
@@ -978,6 +1030,97 @@ describe("an install", () => {
     ]);
     expect(stand.launches).toEqual([]);
     expect(attempts()).toEqual([]);
+  });
+
+  it("#5467: takes GitHub Copilot's installer only from GitHub's own repository for it, and starts nothing after any other address", async () => {
+    offerUnreleased(true);
+    onTestFinished(() => offerUnreleased(false));
+    const { stand, fetcher, call, attempts } = setUpWork({
+      agents: new Map<string, AgentAdapter>([
+        ["copilot", new AcpAdapter({ agent: COPILOT, version: "0.0.0" })],
+      ]),
+    });
+    const raw = "https://raw.githubusercontent.com";
+    const own = `${raw}/github/copilot-cli/refs/heads/main/install.sh`;
+    for (const to of [
+      `${raw}/someone/copilot-cli/refs/heads/main/install.sh`,
+      `${raw}/github/another/refs/heads/main/install.sh`,
+      `${raw}/github/copilot-cli-other/refs/heads/main/install.sh`,
+      `${raw}/github/copilot-cli`,
+      `${raw}/GitHub/copilot-cli/refs/heads/main/install.sh`,
+      `${raw}/github/Copilot-CLI/refs/heads/main/install.sh`,
+      `${raw}/github/copilot-cli/refs/pull/1/head/install.sh`,
+      `${raw}/github/copilot-cli/0123456789abcdef0123456789abcdef01234567/install.sh`,
+      `${raw}/github/copilot-cli/refs/heads/../../../../someone/copilot-cli/install.sh`,
+      `${raw}/github/copilot-cli/refs/heads/%2e%2e/%2E%2E/pull/1/head/install.sh`,
+      `${raw}/github/copilot-cli/refs/heads/..%2f..%2fpull/1/head/install.sh`,
+      `${raw}/github/copilot-cli/refs/heads/..%5c..%5cpull/1/head/install.sh`,
+      `${raw}/github/copilot-cli/refs/heads/..\\..\\pull\\1\\head\\install.sh`,
+      `${raw}//github/copilot-cli/refs/heads/main/install.sh`,
+      "https://gist.githubusercontent.com/github/copilot-cli/refs/heads/main/install.sh",
+    ]) {
+      // From the short address, and from the script's own.
+      for (const from of ["https://gh.io/copilot-install", own]) {
+        fetcher.asked.length = 0;
+        fetcher.answer = (url) => {
+          if (url.href === from) return answer(302, [], to);
+          return url.hostname === "gh.io" ? answer(301, [], own) : answer(200, [SCRIPT]);
+        };
+        expect([to, await call("agent.install", { agent: "copilot" })]).toEqual([
+          to,
+          { value: { result: "failed", reason: "download-failed" } },
+        ]);
+        expect(fetcher.asked.at(-1)).toBe(from);
+      }
+    }
+    expect(stand.launches).toEqual([]);
+    expect(attempts()).toEqual([]);
+
+    fetcher.asked.length = 0;
+    fetcher.answer = (url) =>
+      url.hostname === "gh.io" ? answer(301, [], own) : answer(200, [SCRIPT]);
+    const installing = call("agent.install", { agent: "copilot" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    expect(fetcher.asked).toEqual(["https://gh.io/copilot-install", own]);
+    stand.children[0]!.exit(1);
+    await installing;
+  });
+
+  it("#5467: takes OpenCode's installer only from its own address and its maker's own repository", async () => {
+    const raw = "https://raw.githubusercontent.com";
+    const own = `${raw}/anomalyco/opencode/refs/heads/dev/install`;
+    const from = (to: string) =>
+      fetchInstaller(
+        INSTALLERS.opencode!,
+        () => () => {},
+        async (url) =>
+          url.href === "https://opencode.ai/install" ? answer(302, [], to) : answer(200, [SCRIPT]),
+      );
+    await expect(from(own)).resolves.toEqual(new Uint8Array(SCRIPT));
+    for (const to of [
+      `${raw}/someone/opencode/refs/heads/dev/install`,
+      `${raw}/anomalyco/another/refs/heads/dev/install`,
+      `${raw}/anomalyco/opencode/0123456789abcdef0123456789abcdef01234567/install`,
+      `${raw}/anomalyco/opencode/refs/pull/1/head/install`,
+      "https://opencode.ai.example/install",
+    ])
+      await expect(from(to), to).rejects.toThrow("refusing to fetch");
+  });
+
+  it("#5467: holds an installer's first address to its path too", async () => {
+    const at = (path: string) =>
+      fetchInstaller(
+        {
+          ...INSTALLERS.copilot!,
+          url: `https://host.example${path}`,
+          hosts: ["host.example/own/"],
+        },
+        () => () => {},
+        async () => answer(200, [SCRIPT]),
+      );
+    await expect(at("/own/install.sh")).resolves.toEqual(new Uint8Array(SCRIPT));
+    for (const path of ["/other/install.sh", "/own", "/own/%2f/install.sh"])
+      await expect(at(path)).rejects.toThrow("refusing to fetch");
   });
 
   it("refuses a home that can't go on an installer's PATH, before anything is fetched", async () => {
@@ -1136,9 +1279,509 @@ describe("an install", () => {
     expect(work.stand.launches).toEqual([]);
   });
 
-  it("is not offered on Linux or Windows, which still show the maker's line", async () => {
-    for (const platform of ["linux", "win32"] as const) {
-      const { stand, fetcher, call, entry } = setUpWork({ platform });
+  it("#5429: on Linux runs under flock, its lock and start records in the person's state folder", async () => {
+    const work = setUpWork({ platform: "linux" });
+    const { folder, home, stand, fetcher, call, entry, lockFile, records, attempts } = work;
+    for (const [at, agent] of (["claude", "codex"] as const).entries()) {
+      expect(entry(agent).canInstall).toBe(true);
+      const installing = call("agent.install", { agent });
+      await until(() => expect(stand.children).toHaveLength(at + 1));
+      const launch = stand.launches[at]!;
+      const script = launch.args[5]!;
+      const lock = join(
+        home,
+        ".local",
+        "state",
+        "clawtrate",
+        `${agent === "claude" ? "claude-code" : "codex"}-install.lock`,
+      );
+      expect(launch).toEqual({
+        command: "/usr/bin/flock",
+        args: ["-n", "-E", "75", lock, "/bin/bash", script],
+        cwd: dirname(script),
+        env: { ...fixed(home), ...INSTALLERS[agent]!.env },
+      });
+      expect(fetcher.asked[at]).toBe(INSTALLERS[agent]!.url);
+      expect(lockFile(agent)).toBe(lock);
+      expect(statSync(dirname(lock)).mode & 0o777).toBe(0o700);
+      expect(statSync(lock).mode & 0o777).toBe(0o600);
+      expect(records(agent).names()).toHaveLength(1);
+      placeProgram(folder, agent);
+      stand.children[at]!.exit(0);
+      expect(await installing).toEqual({ value: { result: "installed" } });
+      expect(records(agent).names()).toEqual([]);
+      expect(attempts()).toEqual([]);
+    }
+    expect(existsSync(join(home, "Library"))).toBe(false);
+  });
+
+  it("#5429: on Linux is busy when the lock is held elsewhere, and keeps its record", async () => {
+    const { stand, call, records } = setUpWork({ platform: "linux" });
+    const held = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    stand.children[0]!.exit(LOCK_BUSY);
+    expect(await held).toEqual({ value: { result: "failed", reason: "busy" } });
+    expect(records("claude").names()).toHaveLength(1);
+  });
+
+  it("#5429: on Linux, one whose installer was ended can be tried again at once: the lock says whether it still runs", async () => {
+    const { stand, call, records, attempts } = setUpWork({ platform: "linux" });
+    // 137: ended by the system for want of memory, say. 70 and 71 are the script's own there.
+    for (const [at, code] of [137, 143, 70].entries()) {
+      const ended = call("agent.install", { agent: "claude" });
+      await until(() => expect(stand.children).toHaveLength(at + 1));
+      stand.children[at]!.exit(code);
+      expect(await ended).toEqual({ value: { result: "failed", reason: "installer-failed" } });
+      expect(records("claude").names()).toEqual([]);
+      expect(attempts()).toEqual([]);
+    }
+  });
+
+  it("#5429: on Linux, an installer that ends with an error leaves no start on record, and a second press starts it again", async () => {
+    const work = setUpWork({ platform: "linux" });
+    const { folder, stand, fetcher, call, records, attempts } = work;
+    for (const [at, agent] of (["claude", "codex"] as const).entries()) {
+      const first = call("agent.install", { agent });
+      await until(() => expect(stand.children).toHaveLength(2 * at + 1));
+      expect(records(agent).names()).toHaveLength(1);
+      stand.children[2 * at]!.exit(1);
+      expect(await first).toEqual({ value: { result: "failed", reason: "installer-failed" } });
+      expect(records(agent).names()).toEqual([]);
+      expect(attempts()).toEqual([]);
+
+      // At once, with no wait: its own installer, fetched anew.
+      const second = call("agent.install", { agent });
+      await until(() => expect(stand.children).toHaveLength(2 * at + 2));
+      const launch = stand.launches[2 * at + 1]!;
+      expect(launch.command).toBe("/usr/bin/flock");
+      expect(launch.args.at(-1)).toMatch(/\/attempt-[a-z]+-[A-Za-z0-9]{6}\/install\.sh$/);
+      expect(launch.args.at(-1)).not.toBe(stand.launches[2 * at]!.args.at(-1));
+      expect(fetcher.asked).toHaveLength(2 * at + 2);
+      placeProgram(folder, agent);
+      stand.children[2 * at + 1]!.exit(0);
+      expect(await second).toEqual({ value: { result: "installed" } });
+      expect(records(agent).names()).toEqual([]);
+    }
+  });
+
+  /** The try of `agent`'s lock alone, as it is started without a scope. */
+  const tryOf = ({ home, lockFile }: ReturnType<typeof setUpWork>, agent: "claude" | "codex") => ({
+    command: "/usr/bin/flock",
+    args: ["-n", "-E", "75", lockFile(agent), "/bin/bash", "-c", "exit 0"],
+    cwd: dirname(lockFile(agent)),
+    env: { HOME: home, LANG: "en_US.UTF-8", PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
+  });
+  const busy = { value: { result: "failed", reason: "busy" } };
+
+  it("#5459: on Linux, a start on record whose lock is free did not finish, however young: the row says so, a bot's request too, and a person's press goes on", async () => {
+    const work = setUpWork({ platform: "linux" });
+    const { stand, fetcher, clock, call, entry, records, byBot } = work;
+    const ended = records("claude").reserve(clock.now())!;
+    await call("agents.look", { agent: "claude" });
+    expect(entry("claude")).toMatchObject({ installing: false, installUnfinished: true });
+    expect(await byBot("claude")).toEqual({ value: { result: "failed", reason: "unfinished" } });
+    expect(fetcher.asked).toEqual([]);
+
+    const pressed = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    for (const each of stand.lock.tries) expect(each).toEqual(tryOf(work, "claude"));
+    expect(stand.launches[0]!.args.at(-1)).toMatch(/install\.sh$/);
+    expect(records("claude").names()).toHaveLength(1);
+    expect(records("claude").names()).not.toContain(ended.name);
+    stand.children[0]!.exit(1);
+    expect(await pressed).toEqual({ value: { result: "failed", reason: "installer-failed" } });
+    expect(records("claude").names()).toEqual([]);
+  });
+
+  it("#5459: on Linux, a held lock is busy whether or not a start is on record, and one that can't be tried starts nothing: nothing is fetched", async () => {
+    const { stand, fetcher, clock, call, records } = setUpWork({ platform: "linux" });
+    const press = () => call("agent.install", { agent: "codex" });
+    for (const [code, reason] of [
+      [LOCK_BUSY, "busy"],
+      [66, "cannot-start"],
+      [null, "cannot-start"],
+    ] as const) {
+      stand.lock.says = () => code;
+      expect(await press()).toEqual({ value: { result: "failed", reason } });
+    }
+    expect(stand.lock.waits).toEqual([]);
+    const running = records("codex").reserve(clock.now())!;
+    stand.lock.says = () => LOCK_BUSY;
+    expect(await press()).toEqual(busy);
+    expect(fetcher.asked).toEqual([]);
+    expect(stand.launches).toEqual([]);
+    expect(records("codex").names()).toEqual([running.name]);
+  });
+
+  describe("#5459: in a scope of its own on Linux", () => {
+    const SCOPE = ["--user", "--scope", "--collect", "--quiet", "--"];
+    const scopedOf = ({ command, args, env, ...rest }: ProgramLaunch): ProgramLaunch => ({
+      command: "/usr/bin/systemd-run",
+      args: [...SCOPE, command, ...args],
+      env: { ...env, XDG_RUNTIME_DIR: `/run/user/${process.getuid!()}` },
+      ...rest,
+    });
+
+    it("#5459: the lock is tried and the installer started by the same command, with the person's own runtime folder and never one from the engine's environment", async () => {
+      vi.stubEnv("XDG_RUNTIME_DIR", "/run/user/4242");
+      onTestFinished(() => void vi.unstubAllEnvs());
+      const env = { PATH: tempDir("path-"), XDG_RUNTIME_DIR: "/run/user/4242" };
+      const work = setUpWork({ platform: "linux", ownRuntime: () => true, env });
+      const { home, stand, call, lockFile, records, attempts } = work;
+      const installing = call("agent.install", { agent: "codex" });
+      await until(() => expect(stand.children).toHaveLength(1));
+      expect(stand.lock.tries).toEqual([scopedOf(tryOf(work, "codex"))]);
+      const script = stand.launches[0]!.args.at(-1)!;
+      expect(stand.launches[0]).toEqual(
+        scopedOf({
+          command: "/usr/bin/flock",
+          args: ["-n", "-E", "75", lockFile("codex"), "/bin/bash", script],
+          cwd: dirname(script),
+          env: { ...fixed(home), ...INSTALLERS.codex!.env },
+        }),
+      );
+      // Its ends are the installer's own, as without a scope.
+      stand.children[0]!.exit(143);
+      expect(await installing).toEqual({ value: { result: "failed", reason: "installer-failed" } });
+      expect(records("codex").names()).toEqual([]);
+      expect(attempts()).toEqual([]);
+    });
+
+    it("#5459: without one where systemd-run isn't there, the runtime folder isn't the person's own, or no scope can be made", async () => {
+      const plain = async (options: Parameters<typeof setUpWork>[0], tries: number) => {
+        const work = setUpWork({ platform: "linux", ownRuntime: () => true, ...options });
+        // As systemd-run ends when no service manager answers.
+        work.stand.lock.says = (scoped) => (scoped ? 1 : 0);
+        const installing = work.call("agent.install", { agent: "claude" });
+        await until(() => expect(work.stand.children).toHaveLength(1));
+        expect(work.stand.lock.tries).toHaveLength(tries);
+        expect(work.stand.lock.tries.at(-1)).toEqual(tryOf(work, "claude"));
+        expect(work.stand.launches[0]!.command).toBe("/usr/bin/flock");
+        expect(work.stand.launches[0]!.env).toEqual(fixed(work.home));
+        work.stand.children[0]!.exit(1);
+        await installing;
+      };
+      await plain({ without: ["/usr/bin/systemd-run"] }, 1);
+      await plain({ ownRuntime: () => false }, 1);
+      await plain({}, 2);
+    });
+
+    it("#5459: a try of the lock that doesn't end is ended after ten seconds, and with the engine", async () => {
+      const work = setUpWork({ platform: "linux", ownRuntime: () => true });
+      const { stand, call, clock } = work;
+      stand.lock.says = (scoped) => (scoped ? "stalls" : 0);
+      const installing = call("agent.install", { agent: "claude" });
+      await until(() => expect(stand.lock.stalled).toHaveLength(1));
+      clock.advance(LOCK_TRY_MS - 1);
+      await settle();
+      expect(stand.lock.stalled[0]!.ends).toBe(0);
+      clock.advance(1);
+      // No scope can be made then: the install goes on without one.
+      await until(() => expect(stand.children).toHaveLength(1));
+      expect(stand.lock.stalled[0]!.ends).toBe(1);
+      expect(stand.launches[0]!.command).toBe("/usr/bin/flock");
+      stand.children[0]!.exit(1);
+      await installing;
+
+      const closing = call("agent.install", { agent: "codex" });
+      await until(() => expect(stand.lock.stalled).toHaveLength(2));
+      const tries = stand.lock.tries.length;
+      await work.work.close();
+      expect(stand.lock.stalled[1]!.ends).toBe(1);
+      await closing;
+      expect(stand.lock.tries).toHaveLength(tries);
+      expect(stand.children).toHaveLength(1);
+    });
+
+    it("#5459: the runtime folder counts only as a folder of the person's own that no one else can write in", () => {
+      const at = tempDir("run-");
+      const folder = join(at, "own");
+      mkdirSync(folder, { mode: 0o700 });
+      expect(ownRuntime(folder)).toBe(true);
+      symlinkSync(folder, join(at, "link"));
+      expect(ownRuntime(join(at, "link"))).toBe(false);
+      writeFileSync(join(at, "file"), "");
+      expect(ownRuntime(join(at, "file"))).toBe(false);
+      expect(ownRuntime(join(at, "none"))).toBe(false);
+      chmodSync(folder, 0o770);
+      expect(ownRuntime(folder)).toBe(false);
+      // Another person's: this process says it is someone else.
+      chmodSync(folder, 0o700);
+      const uid = vi.spyOn(process, "getuid").mockReturnValue(process.getuid!() + 1);
+      onTestFinished(() => uid.mockRestore());
+      expect(ownRuntime(folder)).toBe(false);
+    });
+
+    it("#5459: without one when the runtime folder stops being the person's own before the start", async () => {
+      let own = true;
+      const work = setUpWork({ platform: "linux", ownRuntime: () => own });
+      work.fetcher.answer = () => {
+        own = false;
+        return answer(200, [SCRIPT]);
+      };
+      const installing = work.call("agent.install", { agent: "claude" });
+      await until(() => expect(work.stand.children).toHaveLength(1));
+      expect(work.stand.lock.tries[0]!.command).toBe("/usr/bin/systemd-run");
+      expect(work.stand.launches[0]!.command).toBe("/usr/bin/flock");
+      work.stand.children[0]!.exit(1);
+      await installing;
+    });
+
+    it("#5459: refuses a scoped start that isn't exactly the one built, or without the scope", () => {
+      const root = "/engine/installs";
+      const home = "/people/someone";
+      const lock = `${home}/.local/state/clawtrate/codex-install.lock`;
+      const linux = INSTALL_LOCKS.linux!;
+      const spec = INSTALLERS.codex!;
+      const script = `${root}/attempt-codex-AbC123/install.sh`;
+      const built = (scoped: boolean) =>
+        installLaunch(linux, spec, lock, script, home, "en_US.UTF-8", scoped);
+      const check = installCheck(linux, spec, lock, root, home, true);
+      const good = built(true);
+      expect(() => check(good)).not.toThrow();
+      const { XDG_RUNTIME_DIR: _, ...bare } = good.env;
+      for (const changed of [
+        built(false),
+        { ...good, command: "systemd-run" },
+        { ...good, args: good.args.filter((each) => each !== "--user") },
+        { ...good, args: ["--setenv=A=1", ...good.args] },
+        { ...good, args: good.args.map((each) => (each === "/usr/bin/flock" ? "flock" : each)) },
+        { ...good, env: bare },
+        { ...good, env: { ...good.env, XDG_RUNTIME_DIR: "/run/user/4242" } },
+        { ...good, env: { ...good.env, XDG_RUNTIME_DIR: `${good.env.XDG_RUNTIME_DIR}/` } },
+        { ...good, env: { ...good.env, DBUS_SESSION_BUS_ADDRESS: "unix:path=/tmp/bus" } },
+      ])
+        expect(() => check(changed)).toThrow(/refusing/u);
+      expect(() => installCheck(linux, spec, lock, root, home)(good)).toThrow(/refusing/u);
+    });
+  });
+
+  describe("#5459: an install that goes on when its Linux engine starts again", () => {
+    /** An engine that starts while an install made before it, `ago` milliseconds since, holds its lock. */
+    const startedAgain = async (ago = 0) => {
+      const cwd = tempDir("engine-home-");
+      const name = "attempt-claude-AbC123";
+      mkdirSync(join(cwd, "installs", name), { recursive: true });
+      writeFileSync(join(cwd, "installs", name, "install.sh"), SCRIPT);
+      const home = realpathSync(tempDir("person-"));
+      const lockFile = installLockFile(INSTALL_LOCKS.linux!, home, INSTALLERS.claude!);
+      const now = countingClock().now();
+      startRecord(dirname(lockFile), INSTALLERS.claude!.starts).reserve(now - ago);
+      let code = LOCK_BUSY;
+      const stand = setUpStand();
+      stand.lock.says = () => code;
+      const work = setUpWork({ platform: "linux", cwd, home, start: stand.start });
+      await settle();
+      const free = () => (code = 0);
+      return { ...work, stand, free, attempt: name };
+    };
+
+    it("#5459: its row says installing until the lock is free, a second press and a bot's are busy, and then its program is found", async () => {
+      const e = await startedAgain(60_000);
+      expect(e.stand.lock.waits).toHaveLength(1);
+      expect(e.stand.lock.waits[0]!.launch).toEqual({
+        ...tryOf(e, "claude"),
+        args: ["-w", "840", "-E", "75", e.lockFile("claude"), "/bin/bash", "-c", "exit 0"],
+      });
+      expect(e.entry("claude").installing).toBe(true);
+      expect(e.entry("codex").installing).toBe(false);
+      expect(e.work.isInstalling("claude")).toBe(true);
+      expect(await e.call("agent.install", { agent: "claude" })).toEqual(busy);
+      expect(await e.byBot("claude")).toEqual(busy);
+      expect(e.entry("claude")).toMatchObject({ state: "not-found", installUnfinished: false });
+      expect(e.stand.lock.waits).toHaveLength(1);
+      expect(e.fetcher.asked).toEqual([]);
+      expect(e.attempts()).toEqual([e.attempt]);
+
+      placeProgram(e.folder, "claude");
+      e.free();
+      e.stand.lock.waits[0]!.exit(0);
+      await until(() => expect(e.entry("claude").state).toBe("not-signed-in"));
+      expect(e.entry("claude")).toMatchObject({ installing: false, installUnfinished: false });
+      expect(e.work.isInstalling("claude")).toBe(false);
+      expect(e.records("claude").names()).toEqual([]);
+      expect(e.attempts()).toEqual([]);
+    });
+
+    it("#5459: one that ends with no program there was cut off, as after a logout, and the next press installs it", async () => {
+      const e = await startedAgain();
+      const seen: ShellAgent[] = [];
+      e.work.subscribe(() => seen.push(e.entry("claude")));
+      e.free();
+      e.stand.lock.waits[0]!.exit(0);
+      await until(() => expect(e.entry("claude").installUnfinished).toBe(true));
+      // From installing to cut off in one step.
+      expect(seen.map((row) => [row.installing, row.installUnfinished])).toEqual([[false, true]]);
+      expect(e.attempts()).toEqual([]);
+      const pressed = e.call("agent.install", { agent: "claude" });
+      await until(() => expect(e.stand.children).toHaveLength(1));
+      placeProgram(e.folder, "claude");
+      e.stand.children[0]!.exit(0);
+      expect(await pressed).toEqual({ value: { result: "installed" } });
+    });
+
+    it("#5459: is followed for fifteen minutes from its start and no longer, though its lock stays held", async () => {
+      const e = await startedAgain(60_000);
+      e.clock.advance(INSTALL_LIMIT_MS);
+      e.stand.lock.waits[0]!.exit(LOCK_BUSY);
+      await until(() => expect(e.entry("claude").installing).toBe(false));
+      await settle();
+      expect(e.entry("claude")).toMatchObject({ state: "not-found", installUnfinished: false });
+      expect(e.stand.lock.waits).toHaveLength(1);
+      expect(e.attempts()).toEqual([e.attempt]);
+      expect(await e.call("agent.install", { agent: "claude" })).toEqual(busy);
+      // One already older as the engine starts isn't followed at all.
+      const old = await startedAgain(INSTALL_LIMIT_MS);
+      expect(old.stand.lock.waits).toEqual([]);
+      expect(old.entry("claude").installing).toBe(false);
+    });
+
+    it("#5459: closing the engine ends only its own wait, and nothing is looked at or removed after", async () => {
+      const e = await startedAgain();
+      await e.work.close();
+      expect(e.stand.lock.waits[0]!.ends).toBe(1);
+      await settle();
+      expect(e.stand.launches).toEqual([]);
+      expect(e.attempts()).toEqual([e.attempt]);
+      expect(e.records("claude").names()).toHaveLength(1);
+    });
+  });
+
+  describe("what an engine that starts on Linux finds of installs that ended with the one before", () => {
+    /** An engine's folder with these attempts in it, each with its script, and an engine started. */
+    const after = (names: readonly string[], more: (installs: string) => void = () => {}) => {
+      const cwd = tempDir("engine-home-");
+      const installs = join(cwd, "installs");
+      for (const name of names) {
+        mkdirSync(join(installs, name), { recursive: true });
+        writeFileSync(join(installs, name, "install.sh"), SCRIPT);
+      }
+      more(installs);
+      const started = (platform: NodeJS.Platform = "linux", start?: StartSetUpProgram) =>
+        setUpWork({ platform, cwd, ...(start && { start }) });
+      return { installs, started };
+    };
+    /** Every start held until the test ends it, a try of the lock too. */
+    const tryStand = () => {
+      const stand = setUpStand();
+      const start = (launch: ProgramLaunch) => {
+        const child = stand.start({ ...launch, args: [...launch.args, "held"] });
+        stand.launches[stand.launches.length - 1] = launch;
+        return child;
+      };
+      return { ...stand, start };
+    };
+    const claude = ["attempt-claude-AbC123", "attempt-claude-dEf456"];
+
+    it("#5429: a script left there goes, once its agent's lock is found free, before any install starts", async () => {
+      const { started } = after([...claude, "attempt-codex-AbC123"]);
+      const held = tryStand();
+      const work = started("linux", held.start);
+      const { attempts, call } = work;
+      // One agent after the other: its lock's try, and nothing gone before that answers.
+      const pressed = call("agent.install", { agent: "claude" });
+      for (const [at, agent] of (["codex", "claude"] as const).entries()) {
+        await until(() => expect(held.launches).toHaveLength(at + 1));
+        await settle();
+        expect(held.launches.slice(at)).toEqual([tryOf(work, agent)]);
+        expect(attempts()).toHaveLength(at === 0 ? 3 : 2);
+        held.children[at]!.exit(0);
+      }
+      // Then the press's own try, and its installer.
+      await until(() => expect(held.launches).toHaveLength(3));
+      held.children[2]!.exit(0);
+      await until(() => expect(held.launches).toHaveLength(4));
+      expect(attempts()).toEqual([basename(held.launches[3]!.cwd)]);
+      held.children[3]!.exit(1);
+      await pressed;
+    });
+
+    it("#5429: the script of an install that still runs stays, as all do where the lock can't be tried", async () => {
+      for (const code of [LOCK_BUSY, 66, null]) {
+        const held = tryStand();
+        const { attempts } = after(claude).started("linux", held.start);
+        held.children[0]!.exit(code);
+        await settle();
+        expect(attempts().toSorted()).toEqual(claude);
+        expect(held.launches).toHaveLength(1);
+      }
+      // A Mac's lock doesn't tell whether an installer runs.
+      const mac = after(claude).started("darwin");
+      await settle();
+      expect([...mac.stand.launches, ...mac.stand.lock.tries]).toEqual([]);
+      expect(mac.attempts().toSorted()).toEqual(claude);
+    });
+
+    it("#5429: whatever has another name stays, and a folder with anything else in it", async () => {
+      const others = ["attempt-AbC123", "attempt-claude-AbC1234", "attempt-other-AbC123", "notes"];
+      const { installs, started } = after([...others, ...claude], (folder) => {
+        writeFileSync(join(folder, "attempt-claude-fIle12"), "text");
+        writeFileSync(join(folder, claude[1]!, "notes.txt"), "text");
+      });
+      const { attempts } = started();
+      await until(() => expect(attempts()).not.toContain(claude[0]));
+      await settle();
+      expect(attempts().toSorted()).toEqual(
+        [...others, claude[1]!, "attempt-claude-fIle12"].toSorted(),
+      );
+      expect(readdirSync(join(installs, claude[1]!)).toSorted()).toEqual([
+        "install.sh",
+        "notes.txt",
+      ]);
+      for (const name of others) expect(readdirSync(join(installs, name))).toEqual(["install.sh"]);
+    });
+
+    it("#5429: a link by such a name is not followed, for the folder or for its script", async () => {
+      const elsewhere = tempDir("elsewhere-");
+      writeFileSync(join(elsewhere, "install.sh"), "kept");
+      const { installs, started } = after(claude.slice(0, 1), (folder) => {
+        symlinkSync(elsewhere, join(folder, "attempt-claude-lInk12"));
+        mkdirSync(join(folder, "attempt-claude-lInk34"));
+        symlinkSync(
+          join(elsewhere, "install.sh"),
+          join(folder, "attempt-claude-lInk34", "install.sh"),
+        );
+      });
+      const { attempts } = started();
+      await until(() => expect(attempts()).not.toContain(claude[0]));
+      await settle();
+      expect(attempts().toSorted()).toEqual(["attempt-claude-lInk12", "attempt-claude-lInk34"]);
+      expect(readdirSync(join(installs, "attempt-claude-lInk34"))).toEqual(["install.sh"]);
+      expect(readFileSync(join(elsewhere, "install.sh"), "utf8")).toBe("kept");
+    });
+  });
+
+  it("#5429: on Linux, a lock that can't be opened or taken there starts nothing, and leaves no record", async () => {
+    const { stand, call, records } = setUpWork({ platform: "linux" });
+    for (const [at, code] of [65, 66, 69, 71, 73].entries()) {
+      const ended = call("agent.install", { agent: "codex" });
+      await until(() => expect(stand.children).toHaveLength(at + 1));
+      stand.children[at]!.exit(code);
+      expect(await ended).toEqual({ value: { result: "failed", reason: "cannot-start" } });
+      expect(records("codex").names()).toEqual([]);
+    }
+  });
+
+  it("#5429: a row stops saying it installs as soon as its lock couldn't be taken", async () => {
+    const { work, stand, call } = setUpWork({ platform: "linux" });
+    const seen: ShellAgent[][] = [];
+    work.subscribe(() => seen.push(work.list()));
+    const said = () => seen.at(-1)?.find((each) => each.agent === "codex")?.installing;
+    const ended = call("agent.install", { agent: "codex" });
+    await until(() => expect(said()).toBe(true));
+    stand.children[0]!.exit(65);
+    expect(await ended).toEqual({ value: { result: "failed", reason: "cannot-start" } });
+    expect(said()).toBe(false);
+  });
+
+  it("#5429: is not offered on Windows, or on a Linux without flock or bash, which still show the maker's line", async () => {
+    for (const options of [
+      { platform: "win32" },
+      { platform: "linux", without: ["/usr/bin/flock"] },
+      { platform: "linux", without: ["/bin/bash"] },
+    ] as const) {
+      const { platform } = options;
+      const { stand, fetcher, call, entry } = setUpWork(options);
       expect(await call("agent.install", { agent: "claude" })).toEqual({
         value: { result: "failed", reason: "not-supported" },
       });
@@ -1156,19 +1799,25 @@ describe("an install", () => {
   it("refuses at the start anything but the command built from the table", () => {
     const root = "/engine/installs";
     const lock = "/people/someone/Library/Application Support/Clawtrate/claude-code-install.lock";
-    const script = `${root}/attempt-AbC123/install.sh`;
+    const script = `${root}/attempt-claude-AbC123/install.sh`;
     const built = {
       command: "/usr/bin/lockf",
       args: ["-k", "-s", "-t", "0", lock, "/bin/bash", script],
-      cwd: `${root}/attempt-AbC123`,
+      cwd: `${root}/attempt-claude-AbC123`,
       env: fixed("/people/someone"),
     };
-    const check = installCheck(INSTALLERS.claude!, lock, root, "/people/someone");
+    const check = installCheck(
+      INSTALL_LOCKS.darwin!,
+      INSTALLERS.claude!,
+      lock,
+      root,
+      "/people/someone",
+    );
     expect(() => check(built)).not.toThrow();
     for (const changed of [
       { ...built, command: "/bin/sh" },
       { ...built, args: [...built.args.slice(0, 5), "/bin/zsh", script] },
-      { ...built, args: [...built.args.slice(0, 6), "/tmp/attempt-AbC123/install.sh"] },
+      { ...built, args: [...built.args.slice(0, 6), "/tmp/attempt-claude-AbC123/install.sh"] },
       { ...built, env: { ...built.env, [MARKER]: "1" } },
       { ...built, env: { ...built.env, PATH: "/opt/bin:/usr/bin" } },
       // The system's folders alone, the person's folder first, or another person's home.
@@ -1182,8 +1831,65 @@ describe("an install", () => {
     ])
       expect(() => check(changed)).toThrow(/refusing/u);
     expect(() =>
-      installCheck(INSTALLERS.codex!, lock, root, "/people/someone")({ ...built, env: built.env }),
+      installCheck(
+        INSTALL_LOCKS.darwin!,
+        INSTALLERS.codex!,
+        lock,
+        root,
+        "/people/someone",
+      )({ ...built, env: built.env }),
     ).toThrow(/refusing/u);
+    // Linux's own command, and only there: its tool, its flags, every one of its arguments.
+    const onLinux = {
+      ...built,
+      command: "/usr/bin/flock",
+      args: ["-n", "-E", "75", ...built.args.slice(4)],
+    };
+    const linux = installCheck(
+      INSTALL_LOCKS.linux!,
+      INSTALLERS.claude!,
+      lock,
+      root,
+      "/people/someone",
+    );
+    expect(() => linux(onLinux)).not.toThrow();
+    expect(() => check(onLinux)).toThrow(/refusing/u);
+    for (const changed of [
+      built,
+      { ...onLinux, args: onLinux.args.slice(1) },
+      { ...onLinux, args: ["-n", "-E", "0", ...onLinux.args.slice(3)] },
+      { ...onLinux, args: [...onLinux.args, "-x"] },
+    ])
+      expect(() => linux(changed)).toThrow(/refusing/u);
+  });
+
+  it("#5467: starts OpenCode's, Kiro's and GitHub Copilot's installers for one fixed version, and with nothing more", () => {
+    const root = "/engine/installs";
+    const script = `${root}/attempt-kiro-AbC123/install.sh`;
+    const home = "/people/someone";
+    const version = (fixed: string) => ["--version", fixed, "--no-modify-path"];
+    for (const [agent, args, env] of [
+      ["opencode", version("1.19.6"), {}],
+      ["kiro", version("3.14.0"), {}],
+      ["copilot", [], { VERSION: "v1.0.129" }],
+    ] as const) {
+      const spec = INSTALLERS[agent]!;
+      for (const lock of [INSTALL_LOCKS.darwin!, INSTALL_LOCKS.linux!]) {
+        const file = installLockFile(lock, home, spec);
+        const launch = installLaunch(lock, spec, file, script, home, "en_US.UTF-8");
+        expect(launch.args.slice(lock.flags.length)).toEqual([file, "/bin/bash", script, ...args]);
+        expect(launch.env).toEqual({ ...fixed(home), ...env });
+        const check = installCheck(lock, spec, file, root, home);
+        expect(() => check(launch)).not.toThrow();
+        expect(() => check({ ...launch, args: [...launch.args, "--force"] })).toThrow(/refusing/u);
+        if (args.length > 0)
+          expect(() => check({ ...launch, args: launch.args.slice(0, -1) })).toThrow(/refusing/u);
+      }
+    }
+    // Each has a lock and start records of its own.
+    const all = Object.values(INSTALLERS);
+    expect(new Set(all.map((each) => each.lock)).size).toBe(all.length);
+    expect(new Set(all.map((each) => each.starts)).size).toBe(all.length);
   });
 
   it("is refused by an engine not started to set agents up", async () => {
@@ -1507,7 +2213,7 @@ describe("a sign-in", () => {
 });
 
 describe("the set-up starter", () => {
-  it("starts a plain child with every stream ignored", () => {
+  it("starts a plain child with every stream ignored, and on Windows no console window", () => {
     const calls: unknown[][] = [];
     const child = Object.assign(new EventEmitter(), { pid: 1, kill: () => true });
     const spawn = ((...args: unknown[]) => {
@@ -1526,6 +2232,7 @@ describe("the set-up starter", () => {
           stdio: ["ignore", "ignore", "ignore"],
           detached: false,
           shell: false,
+          windowsHide: true,
         },
       ],
     ]);
@@ -1989,13 +2696,13 @@ describe("what a row shows", () => {
 
 describe("an install's start on record", () => {
   it("is busy while young, unfinished once older, and gone when the program is found", async () => {
-    const { work, folder, stand, clock, call, entry, records } = setUpWork();
+    const { work, folder, stand, clock, call, entry, records, byBot } = setUpWork();
     records("claude").reserve(clock.now());
     expect(await call("agent.install", { agent: "claude" })).toEqual({
       value: { result: "failed", reason: "busy" },
     });
     clock.advance(INSTALL_HOLD_MS);
-    expect(await call("agent.install", { agent: "claude" })).toEqual({
+    expect(await byBot("claude")).toEqual({
       value: { result: "failed", reason: "unfinished" },
     });
     expect(entry("claude")).toMatchObject({ state: "not-found", installUnfinished: true });
@@ -2008,6 +2715,95 @@ describe("an install's start on record", () => {
     expect(entry("claude").installUnfinished).toBe(false);
     await work.lookAll();
     expect(stand.launches).toEqual([]);
+  });
+
+  it("#5403: once older, gives way to a person's install, and never to a bot's", async () => {
+    const { stand, fetcher, clock, call, records, byBot } = setUpWork();
+    const old = records("claude").reserve(clock.now())!;
+    clock.advance(INSTALL_HOLD_MS);
+    expect(await byBot("claude")).toEqual({ value: { result: "failed", reason: "unfinished" } });
+    expect(fetcher.asked).toEqual([]);
+    expect(records("claude").names()).toEqual([old.name]);
+
+    const pressed = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    const [now, ...more] = records("claude").names();
+    expect(more).toEqual([]);
+    expect(now).not.toBe(old.name);
+    stand.children[0]!.exit(1);
+    expect(await pressed).toEqual({ value: { result: "failed", reason: "installer-failed" } });
+    expect(records("claude").names()).toEqual([]);
+  });
+
+  it("#5403: stays when the installer couldn't be fetched, so the next look still tells of it", async () => {
+    const { fetcher, stand, clock, call, records } = setUpWork();
+    const old = records("claude").reserve(clock.now())!;
+    clock.advance(INSTALL_HOLD_MS);
+    fetcher.answer = () => answer(404);
+    expect(await call("agent.install", { agent: "claude" })).toEqual({
+      value: { result: "failed", reason: "download-failed" },
+    });
+    expect(records("claude").names()).toEqual([old.name]);
+    expect(stand.launches).toEqual([]);
+  });
+
+  it("#5403: whose installer still runs holds the lock: a person's install is busy", async () => {
+    const { stand, clock, call, records } = setUpWork();
+    records("claude").reserve(clock.now());
+    clock.advance(INSTALL_HOLD_MS);
+    const pressed = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    stand.children[0]!.exit(LOCK_BUSY);
+    expect(await pressed).toEqual({ value: { result: "failed", reason: "busy" } });
+    expect(records("claude").names()).toHaveLength(1);
+  });
+
+  it("#5403: however old, answers busy while the installer this engine started still runs", async () => {
+    const { stand, fetcher, clock, call, records, byBot } = setUpWork();
+    const late = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    const left = records("claude").names();
+    clock.advance(INSTALL_LIMIT_MS);
+    expect(await late).toEqual({ value: { result: "failed", reason: "timed-out" } });
+    // Older than the ten minutes, and its installer is still there.
+    const asked = fetcher.asked.length;
+    const busy = { value: { result: "failed", reason: "busy" } };
+    expect(await call("agent.install", { agent: "claude" })).toEqual(busy);
+    expect(await byBot("claude")).toEqual(busy);
+    expect(fetcher.asked).toHaveLength(asked);
+    expect(records("claude").names()).toEqual(left);
+    expect(stand.launches).toHaveLength(1);
+
+    // Seen to end: a person's press goes on.
+    stand.children[0]!.exit(null);
+    const again = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(2));
+    stand.children[1]!.exit(1);
+    expect(await again).toEqual({ value: { result: "failed", reason: "installer-failed" } });
+  });
+
+  it("#5403: gives way once that installer has ended, though its process id is another program's now", async () => {
+    // Each program gets the id of one that runs: this test's own.
+    const programs: EventEmitter[] = [];
+    const spawn = () => {
+      const program = Object.assign(new EventEmitter(), { pid: process.pid, kill: () => true });
+      programs.push(program);
+      return program;
+    };
+    const start = setUpStarter(spawn as unknown as Parameters<typeof setUpStarter>[0]);
+    const { clock, call } = setUpWork({ start });
+    const late = call("agent.install", { agent: "claude" });
+    await until(() => expect(programs).toHaveLength(1));
+    clock.advance(INSTALL_LIMIT_MS);
+    expect(await late).toEqual({ value: { result: "failed", reason: "timed-out" } });
+    expect(await call("agent.install", { agent: "claude" })).toEqual({
+      value: { result: "failed", reason: "busy" },
+    });
+    programs[0]!.emit("exit", 1, null);
+    const again = call("agent.install", { agent: "claude" });
+    await until(() => expect(programs).toHaveLength(2));
+    programs[1]!.emit("exit", 1, null);
+    expect(await again).toEqual({ value: { result: "failed", reason: "installer-failed" } });
   });
 
   it("is left in place, with its script, when the engine stops waiting at the limit", async () => {
@@ -2089,14 +2885,328 @@ describe("a sign-in's command", () => {
     for (const call of claude.state.calls) expect(call.env).toEqual(env);
     expect((codex.state.launches[0] as ProgramLaunch).env).toEqual(env);
   });
+});
 
-  it("is not started on Windows", async () => {
-    const { folder, stand, call } = setUpWork({ platform: "win32" });
+/** Where each agent's program is on a made-up Windows computer, under a profile of many scripts. */
+const PROFILE = "C:\\Users\\Zoë Ünal & 100%\\";
+const CLAUDE_EXE = `${PROFILE}.local\\bin\\claude.exe`;
+const CODEX_EXE = `${PROFILE}AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe`;
+
+/**
+ * A made-up Windows computer: the program a session of each agent starts, and each file's real
+ * path, a path in another letter case naming the same file unless a file has that very path, as
+ * in a folder that tells case apart. A session starts each program with its environment and what
+ * `added` gives for its agent, as Codex's own launcher adds its own.
+ */
+function windowsComputer(
+  found: Partial<Record<"claude" | "codex", string>>,
+  real: Readonly<Record<string, string>> = Object.fromEntries(
+    Object.values(found).map((path) => [path, path]),
+  ),
+  added: Partial<Record<"claude" | "codex", Record<string, string>>> = {},
+): WindowsPrograms {
+  return {
+    find: async (agent, env) => {
+      const path = found[agent as "claude" | "codex"];
+      return path === undefined
+        ? undefined
+        : { path, env: { ...env, ...added[agent as "claude" | "codex"] } };
+    },
+    realpath: async (path) => {
+      const file = Object.hasOwn(real, path)
+        ? path
+        : Object.keys(real).find((each) => each.toUpperCase() === path.toUpperCase());
+      if (file === undefined) throw new Error("no such file");
+      return real[file]!;
+    },
+  };
+}
+
+/**
+ * An agent on that computer: its look finds it signed out, and its sign-in starts what `launch`
+ * gives, by default its program found as a session finds it, with a session's environment, as
+ * the adapters build it: what the computer adds, then a named subscription's folder.
+ */
+function windowsAgent(
+  kind: "claude" | "codex",
+  windows: WindowsPrograms,
+  change: (launch: ProgramLaunch) => ProgramLaunch = (launch) => launch,
+): AgentAdapter {
+  const real = kind === "claude" ? new ClaudeAdapter() : new CodexAdapter({ version: "0.0.0" });
+  const home = kind === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
+  return {
+    kind,
+    capabilities: () => real.capabilities(),
+    openSession: (input) => real.openSession(input),
+    look: async () => ({ found: true, signedIn: false }),
+    async signInLaunch(input) {
+      const found = await windows.find(kind, input.env);
+      if (found === undefined) return undefined;
+      const env =
+        input.home === undefined ? { ...found.env } : { ...found.env, [home]: input.home };
+      const args = kind === "claude" ? ["auth", "login"] : ["login"];
+      return change({ command: found.path, args, cwd: input.cwd, env });
+    },
+  };
+}
+
+/** Both agents on a made-up Windows computer, an engine there, and its look done. */
+async function windowsWork(
+  windows: WindowsPrograms,
+  change?: (launch: ProgramLaunch) => ProgramLaunch,
+) {
+  const agents = new Map<string, AgentAdapter>([
+    ["claude", windowsAgent("claude", windows, change)],
+    ["codex", windowsAgent("codex", windows, change)],
+  ]);
+  const set = setUpWork({ platform: "win32", windows, agents });
+  await set.work.lookAll();
+  return set;
+}
+
+describe("a sign-in on Windows", () => {
+  it("#2108: starts the .exe a session would start, directly, for each agent and a named subscription", async () => {
+    const windows = windowsComputer({ claude: CLAUDE_EXE, codex: CODEX_EXE });
+    const { cwd, env, stand, call, entry, addSubscription } = await windowsWork(windows);
+    expect(entry("claude")).toMatchObject({ state: "not-signed-in", canSignIn: true });
+    expect(entry("codex")).toMatchObject({ state: "not-signed-in", canSignIn: true });
+    const started = { value: { result: "started", id: expect.any(String) } };
+    expect(await call("agent.sign-in", { agent: "claude" })).toEqual(started);
+    expect(await call("agent.sign-in", { agent: "codex" })).toEqual(started);
+    await call("agent.sign-in.stop", { agent: "claude" });
+    const named = addSubscription("claude");
+    expect(await call("agent.sign-in", { subscription: named.id })).toEqual(started);
+    // Each exactly as given: no shell, and no arguments quoted for one.
+    expect(stand.launches).toStrictEqual([
+      { command: CLAUDE_EXE, args: ["auth", "login"], cwd, env },
+      { command: CODEX_EXE, args: ["login"], cwd, env },
+      {
+        command: CLAUDE_EXE,
+        args: ["auth", "login"],
+        cwd,
+        env: { ...env, CLAUDE_CONFIG_DIR: named.home },
+      },
+    ]);
+  });
+
+  it("#2108: starts only the program a session would, the same path in any case, never another program or another spelling of it", async () => {
+    const OTHER = `${PROFILE}Downloads\\claude.exe`;
+    const LINKED = "C:\\Tools\\claude.exe";
+    const windows = windowsComputer(
+      { claude: CLAUDE_EXE },
+      { [CLAUDE_EXE]: CLAUDE_EXE, [OTHER]: OTHER, [LINKED]: CLAUDE_EXE },
+    );
+    const cases: [(launch: ProgramLaunch) => ProgramLaunch, boolean, WindowsPrograms?][] = [
+      [(launch) => launch, true],
+      [(launch) => ({ ...launch, command: CLAUDE_EXE.toLowerCase() }), true],
+      [(launch) => ({ ...launch, command: CLAUDE_EXE.toUpperCase() }), true],
+      // In a folder that tells case apart, the same path in another case is another file.
+      [
+        (launch) => ({ ...launch, command: CLAUDE_EXE.toUpperCase() }),
+        false,
+        windowsComputer(
+          { claude: CLAUDE_EXE },
+          { [CLAUDE_EXE]: CLAUDE_EXE, [CLAUDE_EXE.toUpperCase()]: CLAUDE_EXE.toUpperCase() },
+        ),
+      ],
+      // Another program, the same one by another path, and one that isn't there.
+      [(launch) => ({ ...launch, command: OTHER }), false],
+      [(launch) => ({ ...launch, command: LINKED }), false],
+      [(launch) => ({ ...launch, command: `${PROFILE}.local\\bin\\claude.exe.exe` }), false],
+      // Through a shell.
+      [
+        (launch) => ({
+          ...launch,
+          command: "C:\\Windows\\System32\\cmd.exe",
+          args: ["/d", "/s", "/c", `"${launch.command} auth login"`],
+          windowsVerbatimArguments: true,
+        }),
+        false,
+      ],
+      [(launch) => ({ ...launch, windowsVerbatimArguments: true }), false],
+    ];
+    for (const [change, starts, computer = windows] of cases) {
+      const { stand, call } = await windowsWork(computer, change);
+      expect(await call("agent.sign-in", { agent: "claude" })).toEqual(
+        starts
+          ? { value: { result: "started", id: expect.any(String) } }
+          : { value: { result: "failed", reason: "could-not-start" } },
+      );
+      expect(stand.launches).toHaveLength(starts ? 1 : 0);
+    }
+  });
+
+  it("#2108: starts Codex installed with npm, the program in its package, with what its own launcher sets, for its own and a named subscription", async () => {
+    const npm = `${PROFILE}AppData\\Roaming\\npm\\node_modules\\@openai\\codex`;
+    const program = `${npm}\\node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\bin\\codex.exe`;
+    const managed = { CODEX_MANAGED_PACKAGE_ROOT: npm, CODEX_MANAGED_BY_NPM: "1" };
+    const windows = windowsComputer({ codex: program }, undefined, { codex: managed });
+    const { cwd, env, stand, call, entry, addSubscription } = await windowsWork(windows);
+    expect(entry("codex")).toMatchObject({ state: "not-signed-in", canSignIn: true });
+    const started = { value: { result: "started", id: expect.any(String) } };
+    expect(await call("agent.sign-in", { agent: "codex" })).toEqual(started);
+    await call("agent.sign-in.stop", { agent: "codex" });
+    const named = addSubscription("codex");
+    expect(await call("agent.sign-in", { subscription: named.id })).toEqual(started);
+    expect(stand.launches).toStrictEqual([
+      { command: program, args: ["login"], cwd, env: { ...env, ...managed } },
+      {
+        command: program,
+        args: ["login"],
+        cwd,
+        env: { ...env, ...managed, CODEX_HOME: named.home },
+      },
+    ]);
+    // A sign-in that would start it with anything else is refused: without the launcher's
+    // variables, or with one more.
+    for (const change of [
+      (launch: ProgramLaunch) => ({ ...launch, env: { ...env } }),
+      (launch: ProgramLaunch) => ({
+        ...launch,
+        env: { ...launch.env, CODEX_MANAGED_BY_PNPM: "1" },
+      }),
+    ]) {
+      const other = await windowsWork(windows, change);
+      expect(await other.call("agent.sign-in", { agent: "codex" })).toEqual({
+        value: { result: "failed", reason: "could-not-start" },
+      });
+      expect(other.stand.launches).toEqual([]);
+    }
+  });
+
+  it("#2108: a look whose search for the program doesn't answer ends at the look's deadline, and offers no sign-in", async () => {
+    const answers = windowsComputer({ codex: CODEX_EXE });
+    let asked = 0;
+    let holds = true;
+    const windows: WindowsPrograms = {
+      ...answers,
+      // A PATH folder on a share that never answers.
+      find: (agent, env) => {
+        asked += 1;
+        return holds ? new Promise(() => {}) : answers.find(agent, env);
+      },
+    };
+    const agents = new Map<string, AgentAdapter>([["codex", windowsAgent("codex", windows)]]);
+    const { work, clock, entry, call } = setUpWork({ platform: "win32", windows, agents });
+    const looked = work.lookAll();
+    await until(() => expect(asked).toBe(1));
+    clock.advance(LOOK_DEADLINE_MS);
+    const ends = await Promise.race([
+      looked.then(() => "ended"),
+      new Promise((resolve) => setTimeout(resolve, 1_000, "still waiting")),
+    ]);
+    expect(ends).toBe("ended");
+    expect(entry("codex")).toMatchObject({ checkFailed: "timed-out", canSignIn: false });
+    // The setup is sound: once the search answers, the same look offers it.
+    holds = false;
+    await work.lookAll();
+    expect(entry("codex")).toMatchObject({ state: "not-signed-in", canSignIn: true });
+    expect(await call("agent.sign-in", { agent: "codex" })).toMatchObject({
+      value: { result: "started" },
+    });
+  });
+
+  it("#2108: is neither offered nor started where a session would start a launcher, or a program from no drive or share", async () => {
+    const TOOLS = "C:\\Tools\\codex.exe";
+    const refused: [string | undefined, Record<string, string>?][] = [
+      ["C:\\npm\\codex.cmd"],
+      ["C:\\npm\\codex.bat"],
+      ["C:\\npm\\codex.ps1"],
+      ["C:\\npm\\codex"],
+      // The current folder, the current drive, a drive's current folder, and device paths.
+      ["codex.exe"],
+      [".\\codex.exe"],
+      ["\\Tools\\codex.exe"],
+      ["C:codex.exe"],
+      ["C:/Tools/codex.exe"],
+      ["\\\\?\\C:\\Tools\\codex.exe"],
+      ["\\\\.\\C:\\Tools\\codex.exe"],
+      // A link to a launcher, a launcher's name on a link to a program, and a file that isn't there.
+      [TOOLS, { [TOOLS]: "C:\\npm\\codex.cmd" }],
+      ["C:\\npm\\codex.cmd", { "C:\\npm\\codex.cmd": TOOLS }],
+      [TOOLS, {}],
+      [undefined],
+    ];
+    for (const [found, real] of refused) {
+      const windows = windowsComputer(found === undefined ? {} : { codex: found }, real);
+      const { stand, call, entry } = await windowsWork(windows);
+      expect(entry("codex").canSignIn, found).toBe(false);
+      expect(await call("agent.sign-in", { agent: "codex" }), found).toEqual({
+        value: { result: "failed", reason: "not-supported" },
+      });
+      expect(stand.launches).toEqual([]);
+    }
+    // A drive's folder and a share's are taken.
+    for (const found of [TOOLS, "\\\\server\\share\\Codex\\codex.EXE"]) {
+      const { stand, call, entry } = await windowsWork(windowsComputer({ codex: found }));
+      expect(entry("codex").canSignIn, found).toBe(true);
+      expect(await call("agent.sign-in", { agent: "codex" })).toMatchObject({
+        value: { result: "started" },
+      });
+      expect(stand.launches).toHaveLength(1);
+    }
+  });
+});
+
+describe("a sign-in's start", () => {
+  it("#2108: answers started only once its program has started, and one that can't start leaves no sign-in", async () => {
+    let gone = true;
+    const { folder, call, entry } = setUpWork({
+      // The program is taken away between the check and the start, the first time.
+      start: (launch) => {
+        if (gone) rmSync(launch.command);
+        gone = false;
+        return setUpStarter()(launch);
+      },
+    });
     placeProgram(folder, "claude");
     expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
-      value: { result: "failed", reason: "not-supported" },
+      value: { result: "failed", reason: "could-not-start" },
     });
-    expect(stand.launches).toEqual([]);
+    expect(entry("claude")).toMatchObject({
+      signingIn: false,
+      lastSignIn: null,
+      lastSignInId: null,
+    });
+    // Nothing holds its place: with the program there, the next one starts.
+    placeProgram(folder, "claude");
+    expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
+      value: { result: "started", id: expect.any(String) },
+    });
+  });
+
+  it("#2108: a Stop while its program starts ends that program, and keeps no sign-in", async () => {
+    const stand = setUpStand();
+    const starting: ((started: boolean) => void)[] = [];
+    const { folder, call, entry } = setUpWork({
+      start: (launch) => {
+        const child = stand.start(launch);
+        const started = new Promise<boolean>((resolve) => starting.push(resolve));
+        return Object.assign(child, { started });
+      },
+    });
+    placeProgram(folder, "claude");
+    const stopped = call("agent.sign-in", { agent: "claude" });
+    await until(() => expect(starting).toHaveLength(1));
+    expect(entry("claude").signingIn).toBe(false);
+    expect(await call("agent.sign-in.stop", { agent: "claude" })).toEqual({
+      value: { result: "stopped" },
+    });
+    expect(stand.children[0]!.ends).toBe(1);
+    starting[0]!(true);
+    expect(await stopped).toEqual({ value: { result: "failed", reason: "could-not-start" } });
+    expect(entry("claude")).toMatchObject({ signingIn: false, lastSignIn: null });
+    // One the system couldn't start says so; one it started shows.
+    const failed = call("agent.sign-in", { agent: "claude" });
+    await until(() => expect(starting).toHaveLength(2));
+    starting[1]!(false);
+    expect(await failed).toEqual({ value: { result: "failed", reason: "could-not-start" } });
+    expect(entry("claude")).toMatchObject({ signingIn: false, lastSignIn: null });
+    const started = call("agent.sign-in", { agent: "claude" });
+    await until(() => expect(starting).toHaveLength(3));
+    starting[2]!(true);
+    expect(await started).toEqual({ value: { result: "started", id: expect.any(String) } });
+    expect(entry("claude").signingIn).toBe(true);
   });
 });
 

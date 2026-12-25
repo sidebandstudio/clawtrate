@@ -38,6 +38,7 @@ export function BotJob({
   scope,
   load,
   onPersonality,
+  onSaved,
 }: {
   active?: boolean;
   bot: Bot;
@@ -45,6 +46,8 @@ export function BotJob({
   scope: string | null;
   load: () => Promise<JobRead>;
   onPersonality?: () => void;
+  /** The job is saved: what else shows the files it is kept in reads them again. */
+  onSaved?: () => void;
 }) {
   const { client, send, redact } = useRuntime();
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -122,6 +125,7 @@ export function BotJob({
       setSaved({ read: loaded, job: result.job });
       setDraft(null);
       say("Saved");
+      onSaved?.();
     } catch (error) {
       if (!current()) return;
       if (error instanceof Error && error.message === JOB_CHANGED) {

@@ -45,7 +45,6 @@ export const ComposeIcon = (props: IconProps) => <SystemIcon name="square.and.pe
 export const PinIcon = (props: IconProps) => <SystemIcon name="pin" {...props} />;
 export const PlusIcon = (props: IconProps) => <SystemIcon name="plus" {...props} />;
 export const LinkIcon = (props: IconProps) => <SystemIcon name="link" {...props} />;
-export const KeyboardIcon = (props: IconProps) => <SystemIcon name="keyboard" {...props} />;
 export const WarnIcon = (props: IconProps) => (
   <SystemIcon name="exclamationmark.triangle" {...props} />
 );

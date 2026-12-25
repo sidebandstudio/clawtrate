@@ -242,9 +242,8 @@ test.describe("dark fields unchanged", () => {
       const fields = await measureCardFields(page);
       expect(fields.map((f) => f.testId)).toEqual(FIELDS[name]);
       for (const field of fields) {
-        // The reply limit's field is a lighter box in its card (#4658); the others keep the inset.
-        if (field.testId === "turn-limit") expect(field.fieldBg).not.toBe(field.cardBg);
-        else expect(field.fieldBg, `${field.testId} dark inset stays #1a1b1d`).toBe("26,27,29,255");
+        // Each is a lighter box in its card: the reply limit's (#4658) and quiet hours' (#5506).
+        expect(field.fieldBg, `${field.testId} is lighter than its card`).toBe("44,45,47,255");
         expect(field.cardBg, `${field.testId} dark card stays #1f2022`).toBe("31,32,34,255");
       }
     }

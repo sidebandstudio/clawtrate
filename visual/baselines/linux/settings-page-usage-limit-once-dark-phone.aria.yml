@@ -9,7 +9,7 @@
     - radio "90d"
   - group "Choose a metric to chart":
     - button "Total tokens 8.13M" [pressed]
-    - button "API equivalent $13.05"
+    - button "API equivalent $13.05 Not a bill"
     - button "Cached input 5.04M"
     - button "About how usage is calculated"
   - button "Claude Code" [disabled]

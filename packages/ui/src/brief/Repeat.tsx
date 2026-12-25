@@ -30,6 +30,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { awayWords } from "../background-engine.ts";
 import { Select } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../cards/context.tsx";
@@ -1512,7 +1513,7 @@ function RepeatHere({
           <p>
             {owner.name} couldn&apos;t write {pastDayWords(due, now, tz)}&apos;s brief
             {missed
-              ? `: ${machineName(env.connection)} was away at ${clockIn(due, tz)}.`
+              ? `: ${machineName(env.connection)} ${awayWords(env.connection)} at ${clockIn(due, tz)}.`
               : reason
                 ? `: ${reason}`
                 : "."}

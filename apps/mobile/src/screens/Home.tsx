@@ -8,6 +8,7 @@ import {
 import { LIST_WORDS, listNote } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -62,6 +63,7 @@ import {
   SettingsButton,
   settingsButtonLabel,
   settingsButtonValue,
+  settingsDotTone,
   Top,
 } from "../components/Top.tsx";
 import { Button, Dot, dotColor, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
@@ -570,7 +572,7 @@ function WorkItem({
   const preview = redactExcerpt(row.draft ?? row.preview);
   const call = row.call === undefined ? null : redactExcerpt(row.call);
   const titleText = (
-    <Txt
+    <Name
       weight={row.settled ? "regular" : "strong"}
       color={row.settled ? "text-muted" : "text"}
       size={S["text-base"]}
@@ -578,7 +580,7 @@ function WorkItem({
       style={{ flexShrink: 1 }}
     >
       {title}
-    </Txt>
+    </Name>
   );
   const status = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
@@ -663,9 +665,9 @@ function WorkItem({
               titleText
             )}
             {name && (
-              <Txt size={S["text-sm"]} color="text-muted" numberOfLines={stack ? undefined : 1}>
+              <Name size={S["text-sm"]} color="text-muted" numberOfLines={stack ? undefined : 1}>
                 {name}
-              </Txt>
+              </Name>
             )}
             {!stack && <View style={{ marginLeft: "auto" }}>{status}</View>}
           </View>
@@ -782,7 +784,7 @@ type Entry =
   | { kind: "chat"; id: string; chat: ConversationRow }
   | { kind: "chats-more"; id: string; more: MoreRow };
 
-export function Home({
+function HomeInner({
   state,
   embedded = false,
   otherMachines,
@@ -1175,7 +1177,9 @@ export function Home({
       )}
     </>
   );
-  const { dot, label: status } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
+  const link = gatewayState(state.connection);
+  const { dot, label: status } = GATEWAY_APPEARANCE[link];
+  const settingsDot = dotColor(c, settingsDotTone(state));
   const heading = machine && (
     <View
       style={{
@@ -1195,13 +1199,16 @@ export function Home({
       >
         {machine}
       </Txt>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
+      {/* Alone on its line at large text, the words wrap rather than run off the screen. */}
+      <View
+        style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"], flexShrink: 1 }}
+      >
         <Dot tone={dot === "disconnected" ? "off" : dot} />
-        <Txt size={S["text-sm"]} color="text-muted">
+        <Txt size={S["text-sm"]} color="text-muted" style={{ flexShrink: 1 }}>
           {status}
         </Txt>
       </View>
-      {(dot === "error" || dot === "disconnected") && (
+      {(link === "trying" || dot === "error" || dot === "disconnected") && (
         <Button
           small
           label="Reconnect"
@@ -1257,6 +1264,7 @@ export function Home({
                     {
                       label: sample ? "Settings" : settingsButtonLabel(state),
                       ...(!sample && settingsValue !== undefined && { value: settingsValue }),
+                      ...(!sample && { badge: settingsDot }),
                     },
                   ),
                   ...(!work && sort
@@ -1293,9 +1301,7 @@ export function Home({
                       // The system's badge in place of the round button's dot.
                       badge: {
                         value: " ",
-                        style: {
-                          backgroundColor: dotColor(c, dot === "disconnected" ? "off" : dot),
-                        },
+                        style: { backgroundColor: settingsDot },
                       },
                     }),
                   },
@@ -1727,3 +1733,14 @@ export function Home({
     );
   }
 }
+
+export const Home = memo(
+  HomeInner,
+  (prev, next) =>
+    prev.active === false &&
+    next.active === false &&
+    !prev.besideChat &&
+    !next.besideChat &&
+    prev.state.connection.target === next.state.connection.target &&
+    prev.state.connection.gatewayId === next.state.connection.gatewayId,
+);

@@ -8,7 +8,7 @@
 import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
 import type { ComputerAsk, ComputerAsks } from "./computer-asks.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
-import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
+import type { BackgroundEngine, BackgroundEngineUpdate, OtherComputer } from "./other-computer.ts";
 import type { LanState, PhoneJoined, TunnelState } from "./phone-wifi.ts";
 import {
   MAX_JOIN_COMMAND_CHARS,
@@ -72,6 +72,7 @@ import {
   type SkillNoteSkill,
 } from "./skill-notes.ts";
 import {
+  MAX_ACCOUNT_MODELS,
   MAX_ACCOUNTS,
   MAX_CATALOG_MODELS,
   MAX_EFFORT_LEVELS,
@@ -188,8 +189,6 @@ import {
   type SidebarState,
 } from "./sidebar.ts";
 import type { Digest } from "./bounds.ts";
-import { MAX_COMPUTER_PANES, type ComputerPane, type ComputerState } from "./computer.ts";
-import type { DesktopPane } from "./desktop.ts";
 import type { ComputerUseUndo } from "./not-run.ts";
 import { MAX_ACTION_FACTS_CHARS } from "./actions.ts";
 import { MAX_RECORD_CHANGES } from "./bot-names.ts";
@@ -240,6 +239,7 @@ import type {
   TaskAskingAction,
   TaskContext,
   TaskRoutine,
+  TaskRoutineRun,
   TaskServiceWait,
   TaskStarter,
   TaskCreation,
@@ -287,6 +287,8 @@ export const MAX_ID_CHARS = 1_024;
 export const MAX_NAME_CHARS = 256;
 /** The machines bots work on a client keeps, of one engine. */
 export const MAX_WORK_MACHINES = 64;
+/** The models of all those machines together. */
+export const MAX_MACHINE_MODELS = 1_024;
 /** A bot's `closedTo`: the engine names at most 64 bots, each id a folder name of at most 48. */
 export const MAX_CLOSED_TO_CHARS = 64 * 51 + 16;
 /** A step's title. */
@@ -669,6 +671,7 @@ const runError = object<RunError>()({
   quiet: FLAG,
   reason: ENUM,
   resetsAt: NUMBER,
+  free: FLAG,
   subscription: ID,
   worksOn: ID,
   choice: ID,
@@ -724,6 +727,8 @@ export const RUN: Bound = flagged<Run>()({
   stopRequestedAt: NUMBER,
   finishedBeforeStop: FLAG,
   stopError: text(MAX_ATTEMPT_ERROR_CHARS),
+  stopErrorAt: NUMBER,
+  stopUnconfirmed: FLAG,
   lastSeq: NUMBER,
   ending: runEnding,
   outcomeKnown: FLAG,
@@ -744,6 +749,7 @@ export const RUN: Bound = flagged<Run>()({
   recovery: runRecovery,
   anchorKeyed: FLAG,
   retryFiles: ENUM,
+  atReset: object<NonNullable<Run["atReset"]>>()({ at: NUMBER, state: ENUM }),
   retryGatewayChanged: FLAG,
   computerUseGatewayChanged: FLAG,
   computerUseReadback: ENUM,
@@ -1096,6 +1102,13 @@ const engineLine = union<EngineLine, "kind">("kind")({
     kind: ENUM,
     agent: ENUM,
   }),
+  "folder-tools-off": object<Extract<EngineLine, { kind: "folder-tools-off" }>>()({ kind: ENUM }),
+  "folder-asks-each": object<Extract<EngineLine, { kind: "folder-asks-each" }>>()({ kind: ENUM }),
+  "folder-settings-off": object<Extract<EngineLine, { kind: "folder-settings-off" }>>()({
+    kind: ENUM,
+    missing: list(4, ENUM),
+    skills: ENUM,
+  }),
   // The engine cuts what was blocked and the rule to 200 characters each.
   blocked: object<Extract<EngineLine, { kind: "blocked" }>>()({
     kind: ENUM,
@@ -1231,6 +1244,15 @@ const engineLine = union<EngineLine, "kind">("kind")({
     by: ENUM,
     device: LINE_NAME,
   }),
+  "bot-moved": object<Extract<EngineLine, { kind: "bot-moved" }>>()({
+    kind: ENUM,
+    botId: ID,
+    from: LINE_NAME,
+    permissions: ENUM,
+    decides: LINE_NAME,
+    rules: FLAG,
+    routines: NUMBER,
+  }),
   // The engine cuts a job in a line to 300 characters (`LINE_JOB_CHARS`), as a made bot's: room
   // for its quotes and six JSON characters each keeps them whole, whatever they are.
   "bot-setting-changed": object<Extract<EngineLine, { kind: "bot-setting-changed" }>>()({
@@ -1362,6 +1384,7 @@ const missedRun = object<MissedRun>()({
   dueAt: NUMBER,
   timeZone: NAME,
   wallAt: NUMBER,
+  plan: object<NonNullable<MissedRun["plan"]>>()({ id: ID, name: NAME, until: NUMBER }),
 });
 const limitLowered = object<LimitLowered>()({
   kind: ENUM,
@@ -1406,8 +1429,11 @@ const item = flagged<TranscriptItem>()({
   sessionNotice: FLAG,
   sessionNoticeAfter: NUMBER,
   sender: ENUM,
+  routineId: ID,
   via: ENUM,
   from: person,
+  writerUnknown: FLAG,
+  broughtOver: FLAG,
   cantChange: FLAG,
   engineLine,
   missedRun,
@@ -1580,6 +1606,7 @@ const connection = object<ConnectionState>()({
   botTeamProposals: FLAG,
   botTeamOpen: FLAG,
   routineRestore: FLAG,
+  sendsAtReset: FLAG,
   routineGuards: FLAG,
   checksBots: FLAG,
   macComputer: FLAG,
@@ -1622,6 +1649,7 @@ const connection = object<ConnectionState>()({
     host: text(MAX_GATEWAY_URL_CHARS),
     current: FLAG,
     here: NAME,
+    lan: FLAG,
   }),
   machine: object<MachineState>()({
     kept: object<KeptMachineState>()({
@@ -1642,7 +1670,13 @@ const connection = object<ConnectionState>()({
         trying: FLAG,
         failed: json(MAX_MACHINE_RESULTS_CHARS),
         unfinished: FLAG,
-        check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID }),
+        check: object<MachineCheck>()({
+          state: ENUM,
+          name: NAME,
+          key: NUMBER,
+          id: ID,
+          target: NAME,
+        }),
       }),
     ),
     run: object<MachineRun>()({
@@ -1652,8 +1686,9 @@ const connection = object<ConnectionState>()({
       results: json(MAX_MACHINE_RESULTS_CHARS),
       opened: FLAG,
       again: FLAG,
+      by: ID,
     }),
-    check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID }),
+    check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID, target: NAME }),
     setup: object<NonNullable<MachineState["setup"]>>()({ by: ID, removal: FLAG, join: joinWait }),
   }),
   sendLimits: object<SendLimits>()({
@@ -1700,6 +1735,7 @@ const connection = object<ConnectionState>()({
     sharing: FLAG,
     service: FLAG,
     launcher: FLAG,
+    update: object<BackgroundEngineUpdate>()({ state: ENUM, why: ENUM, missing: NUMBER }),
     offer: ENUM,
     lists: FLAG,
     app: ENUM,
@@ -1727,6 +1763,7 @@ const bot = flagged<Bot>()({
   createdAt: NUMBER,
   renameId: ID,
   permissions: ENUM,
+  routinesOn: NUMBER,
   closedTo: json(MAX_CLOSED_TO_CHARS),
   canUseMac: FLAG,
   macLevel: ENUM,
@@ -1737,6 +1774,7 @@ const bot = flagged<Bot>()({
   // At most 64 names, as its rules.
   askFirst: json(MAX_BOT_RULES_CHARS),
   canAsk: json(2_048),
+  google: json(2_048),
   allowed: json(MAX_BOT_ALLOWED_CHARS),
   // A time or null for each of the 64 actions the engine keeps at most (`ALLOWED_MAX`).
   allowedAt: json(1_024),
@@ -1926,6 +1964,8 @@ const task = flagged<Task>()({
   filesRev: NUMBER,
   noMessages: FLAG,
   cutOff: FLAG,
+  waitsForReset: FLAG,
+  lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
   activityAt: NUMBER,
   teamChat: object<TeamChat>()({
@@ -1941,6 +1981,7 @@ const task = flagged<Task>()({
     deleted: FLAG,
     named: FLAG,
   }),
+  routineRun: object<TaskRoutineRun>()({ id: ID, endedAt: NUMBER, failed: FLAG, brief: FLAG }),
   personAtMac: FLAG,
   usesMac: FLAG,
   mayUseMac: FLAG,
@@ -2046,22 +2087,20 @@ const retentionAlarm = object<ClawtrateState["retention"]>()({
   near: FLAG,
 });
 
-/** The gateway's own computer on the iPhone (`computer.ts`): codes and plain facts, never a ticket. */
-const computerPane = object<ComputerPane>()({
-  key: ID,
-  desktop: object<DesktopPane>()({
-    status: ENUM,
-    asks: ENUM,
-    control: FLAG,
-    refused: FLAG,
-    n: NUMBER,
-  }),
-});
-export const COMPUTER = object<ComputerState>()({
-  desktop: FLAG,
-  panes: map(MAX_COMPUTER_PANES, MAX_ID_CHARS, computerPane),
-});
 // Provider accounts (accounts.ts). Nothing here holds a credential or anything typed.
+const catalogModel = object<CatalogModel>()({
+  alias: ID,
+  provider: ID,
+  id: ID,
+  name: NAME,
+  available: FLAG,
+  levels: list(MAX_EFFORT_LEVELS, ENUM),
+  defaultLevel: ENUM,
+  supportsFast: FLAG,
+  today: NAME,
+  note: NAME,
+  noGoogle: FLAG,
+});
 const account = object<GatewayAccount>()({
   id: ID,
   provider: ID,
@@ -2080,14 +2119,17 @@ const account = object<GatewayAccount>()({
   nameMax: NUMBER,
   startsHere: FLAG,
   homeChanged: FLAG,
-  out: object<NonNullable<GatewayAccount["out"]>>()({ until: NUMBER }),
+  out: object<NonNullable<GatewayAccount["out"]>>()({ until: NUMBER, skips: FLAG }),
   ownSignIn: ENUM,
   ownSignedOutBecause: ENUM,
   neverSignedIn: FLAG,
+  freeModels: ENUM,
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
   subscription: ID,
+  models: list(MAX_ACCOUNT_MODELS, catalogModel),
+  noGoogle: FLAG,
 });
 const signInMethod = object<SignInMethod>()({
   id: ID,
@@ -2100,17 +2142,6 @@ const signInMethod = object<SignInMethod>()({
   billing: ENUM,
 });
 const keyProvider = object<KeyProvider>()({ provider: ID, hasKey: FLAG, method: ID });
-const catalogModel = object<CatalogModel>()({
-  alias: ID,
-  provider: ID,
-  id: ID,
-  name: NAME,
-  available: FLAG,
-  levels: list(MAX_EFFORT_LEVELS, ENUM),
-  defaultLevel: ENUM,
-  supportsFast: FLAG,
-  today: NAME,
-});
 const pickerCut = object<PickerCut>()({ provider: ID, total: NUMBER });
 const modelAllowlist = object<ModelAllowlist>()({
   whole: list(MAX_KEY_PROVIDERS, ID),
@@ -2311,6 +2342,7 @@ const routine = object<Routine>()({
   lastDueAt: NUMBER,
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
   lastTurn: ENUM,
+  waitsFor: ID,
   waitingSessionKey: ID,
   madeBy: ENUM,
   pausedReason: ENUM,
@@ -2395,15 +2427,28 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   botHomeId: ID,
   // A partial list could hide the focused home. Keep the sidebar collection whole or omit it.
   botHomes: json(8_388_608),
+  newEngine: object<NonNullable<ClawtrateState["newEngine"]>>()({ id: ID, name: NAME }),
   deviceMarked: object<NonNullable<ClawtrateState["deviceMarked"]>>()({
     id: ID,
     name: NAME,
     computer: NAME,
     app: FLAG,
   }),
+  markedAlready: object<NonNullable<ClawtrateState["markedAlready"]>>()({
+    id: ID,
+    computer: NAME,
+    count: NUMBER,
+  }),
+  deviceJoined: object<NonNullable<ClawtrateState["deviceJoined"]>>()({
+    id: ID,
+    name: NAME,
+    computer: NAME,
+    by: object<NonNullable<ClawtrateState["deviceJoined"]>["by"]>()({ name: NAME, you: FLAG }),
+  }),
   discovery,
   bots: list(MAX_BOTS, bot),
   tasksByBot: map(MAX_BOTS, MAX_ID_CHARS, list(MAX_LISTED_TASKS, task, { pool: "tasks" })),
+  taskNews: list(MAX_LISTED_TASKS, ID),
   transcripts: map(MAX_TRACKED_TASKS, MAX_ID_CHARS, TRANSCRIPT),
   unroutedApprovals: list(MAX_UNROUTED, APPROVAL),
   unroutedApprovalsOmitted: NUMBER,
@@ -2416,7 +2461,6 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     kept: ENUM,
     open: list(MAX_OPEN_QUESTIONS, object<OpenQuestion>()({ key: ID, session: ID, since: NUMBER })),
   }),
-  computer: COMPUTER,
   help: HELP,
   computerUseUndo: object<ComputerUseUndo>()({
     taskKey: ID,
@@ -2435,6 +2479,9 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       canAskFirst: FLAG,
       canInstall: FLAG,
       canSignIn: FLAG,
+      signsInBy: ENUM,
+      freeModels: ENUM,
+      signInAccounts: list(4, ENUM),
       installCommand: text(512),
       signInCommand: text(512),
       installing: FLAG,
@@ -2458,11 +2505,18 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       lastSeenAt: NUMBER,
       agents: list(
         8,
-        object<NonNullable<WorkMachine["agents"]>[number]>()({ agent: ENUM, state: ENUM }),
+        object<NonNullable<WorkMachine["agents"]>[number]>()({
+          agent: ENUM,
+          state: ENUM,
+          tooOldToAsk: list(3, ENUM),
+        }),
       ),
       bringing: FLAG,
       sendsFiles: FLAG,
+      twoConnected: FLAG,
+      models: list(MAX_MACHINE_MODELS, catalogModel, { pool: "machineModels" }),
     }),
+    { pools: { machineModels: MAX_MACHINE_MODELS } },
   ),
   botsElsewhere: FLAG,
   cantMakeBots: FLAG,
@@ -2650,6 +2704,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       state: ENUM,
       waitsForAllow: FLAG,
       reason: text(MAX_MOVE_REASON_CHARS),
+      cantGo: ID,
     }),
   }),
   engineUpdate: union<EngineUpdateState, "phase">("phase")({
@@ -2668,6 +2723,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     updating: object<Extract<EngineUpdateState, { phase: "updating" }>>()({
       phase: ENUM,
       waitsForBots: FLAG,
+      stopsBots: FLAG,
     }),
     restarting: object<Extract<EngineUpdateState, { phase: "restarting" }>>()({ phase: ENUM }),
     updated: object<Extract<EngineUpdateState, { phase: "updated" }>>()({
@@ -2679,6 +2735,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     "rolled-back": object<Extract<EngineUpdateState, { phase: "rolled-back" }>>()({
       phase: ENUM,
       version: NAME,
+      ssh: ENUM,
     }),
     failed: object<Extract<EngineUpdateState, { phase: "failed" }>>()({
       phase: ENUM,
@@ -2687,6 +2744,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       cutOff: FLAG,
       detail: ENUM,
       missing: NUMBER,
+      ssh: ENUM,
     }),
   }),
   showChannelChats: FLAG,

@@ -233,6 +233,34 @@ test("#4177: after a press on Send or Don't send, by keyboard or mouse, focus is
   }
 });
 
+test("#5578: Enter held since the message was sent sends no email when the keyboard gets to Send, and a new Enter sends it once", async ({
+  page,
+}) => {
+  const { google, engine, send } = await withAccount();
+  try {
+    await send("ask");
+    await engine.openAsOwner(page);
+    await botRow(page, "Wren").click();
+    await page.getByTestId("composer-input").fill(SEND);
+    await page.keyboard.down("Enter");
+    const card = transcript(page).getByTestId("mail-card");
+    const button = card.getByRole("button", { name: "Send", exact: true });
+    await button.focus();
+    for (let count = 0; count < 5; count++) await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    // No press is on its way: the card still takes one.
+    await expect(button).toBeEnabled();
+    await expect(button).not.toHaveAttribute("aria-disabled", "true");
+    expect(google.fake.sent).toEqual([]);
+    await page.keyboard.press("Enter");
+    await expect(card.getByRole("heading", { level: 2 })).toHaveText("Sent");
+    expect(google.fake.sent).toHaveLength(1);
+  } finally {
+    await engine.remove();
+    await google.close();
+  }
+});
+
 test("#4146: once the owner says another computer is theirs, Send turns off and the card open there closes; with Send on again it sends the next email once", async ({
   page,
   browser,

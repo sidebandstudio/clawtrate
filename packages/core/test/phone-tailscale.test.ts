@@ -65,3 +65,15 @@ describe("#2112: With Tailscale on the bridge", () => {
     expect(enforceState(state).connection.tunnel).toEqual(tunnel);
   });
 });
+
+describe("#5138: a screen's look at Tailscale on the bridge", () => {
+  it("#5138: takes the look only with the id of the engine the screen shows, and nothing else of it", () => {
+    const type = "phoneTailscaleLook";
+    expect(parseBridgeCommand({ type, engineId: "engine-1", on: true })).toEqual({
+      type,
+      engineId: "engine-1",
+    });
+    for (const engineId of [undefined, 7, null, "x".repeat(MAX_ID_CHARS + 1)])
+      expect(() => parseBridgeCommand({ type, engineId })).toThrow("Invalid engine.");
+  });
+});

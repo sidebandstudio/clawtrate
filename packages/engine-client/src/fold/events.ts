@@ -20,6 +20,7 @@ import {
   type Payload,
   type PersonShown,
   type RequestAction,
+  type RetryWhy,
   type StoredEvent,
   type T3Call,
   type T3CallOutcome,
@@ -27,6 +28,7 @@ import {
   type TaskChange,
   type TaskLink,
   type Turn,
+  type TurnRetry,
   type WorkItem,
 } from "@clawtrate/engine/wire";
 import { MAX_TASK_CALLS } from "@clawtrate/core";
@@ -296,6 +298,12 @@ const editTurn = (record: TaskRecord, id: string, edit: (turn: Turn) => Turn): T
   turns: change(record.turns, (turn) => turn.id === id, edit),
 });
 
+/** A failed turn's retry as it stands from here on. */
+const retryNow = (record: TaskRecord, { payload }: StoredEvent, now: Partial<TurnRetry>) =>
+  editTurn(record, text(payload, "turnId"), (turn) =>
+    turn.retry === undefined ? turn : { ...turn, retry: { ...turn.retry, ...now } },
+  );
+
 const editRequest = (
   record: TaskRecord,
   payload: Payload,
@@ -496,6 +504,8 @@ export const PROJECT: Record<string, Projector> = {
         reactions: [],
         commandId: null,
         ...(each.from != null && { from: each.from as NonNullable<Message["from"]> }),
+        ...(each.writerUnknown === true && { writerUnknown: true as const }),
+        ...(each.broughtOver === true && { broughtOver: true as const }),
         createdAt: Number(each.at),
         ordinal: Number(each.ordinal),
       };
@@ -840,6 +850,22 @@ export const PROJECT: Record<string, Projector> = {
       ),
     };
   },
+  /** Its message waits for its plan's reset, went again then, or didn't (`atResetOf`). */
+  "turn.retry.scheduled": (record, { payload }) =>
+    editTurn(record, text(payload, "turnId"), (turn) => ({
+      ...turn,
+      retry: {
+        at: Number(payload.at),
+        subscriptionId: text(payload, "subscriptionId"),
+        state: "scheduled",
+      },
+    })),
+  "turn.retry.queued": (record, event) => retryNow(record, event, { state: "queued" }),
+  "turn.retry.cancelled": (record, event) =>
+    retryNow(record, event, {
+      state: "cancelled",
+      why: text(event.payload, "why") as RetryWhy,
+    }),
   "turn.cancelled"(record, event) {
     const turnId = text(event.payload, "turnId");
     const turns = record.turns.filter((turn) => turn.id !== turnId);

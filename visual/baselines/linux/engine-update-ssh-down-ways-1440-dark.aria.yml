@@ -1,0 +1,8 @@
+- dialog "Engine update":
+  - group "Engine update":
+    - status: Clawtrate on Devbox didn't start again after the update. Its bots and chats are still there. Clawtrate keeps looking for it. If its disk is full, make some room first.
+    - button "Try again"
+    - group:
+      - text: Other ways Run this in Terminal on Devbox.
+      - code: ~/.local/bin/clawtrate-engine update
+      - button "Copy"

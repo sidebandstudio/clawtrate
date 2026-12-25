@@ -30,7 +30,7 @@ export const CREDITS_SECTIONS: readonly CreditGroup[] = [
         url: "https://github.com/openclaw/openclaw",
         license: "MIT",
         credit:
-          "The OpenClaw Foundation builds OpenClaw. Clawtrate brings bots over from it, and includes its gateway client and protocol packages and the macOS computer-use and view-only RFB code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw.",
+          "The OpenClaw Foundation builds OpenClaw. Clawtrate brings bots over from it, and includes its gateway client and protocol packages and the macOS computer-use code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw.",
       },
       {
         name: "T3 Code",
@@ -44,13 +44,6 @@ export const CREDITS_SECTIONS: readonly CreditGroup[] = [
   {
     title: "Viewers, parsers, and cryptography",
     items: [
-      {
-        name: "noVNC",
-        url: "https://github.com/novnc/noVNC",
-        license: "MPL-2.0",
-        credit:
-          "The noVNC authors build the VNC viewer used to watch and control a computer from the iPhone app, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT).",
-      },
       {
         name: "pdf.js",
         url: "https://github.com/mozilla/pdf.js",
@@ -165,7 +158,6 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     license: "MIT",
     sourceUrl: "https://github.com/openclaw/openclaw",
     packages: [
-      "packages/core/src/desktop.ts (src/gateway/desktop/rfb-view-only-filter.ts (v2026.10.6))",
       "packages/engine/src/tools/computer.ts (extensions/cua-computer/src/actions.ts (v2026.12.2))",
       "packages/engine/src/mac/driver.ts (CuaDriverHostCoordinator.swift and extensions/cua-computer/src/mcp-driver-client.ts (v2026.12.2))",
       "packages/engine/src/mac/host.ts (extensions/cua-computer/src/commands.ts and mcp-driver-client.ts (v2026.12.2))",
@@ -1487,11 +1479,11 @@ export const DESKTOP_NOTICES: readonly ShippedNotice[] = [
     text: "(The MIT license)\n\nCopyright (c) 2015 Titus Wormer\n\nPermission is hereby granted, free of charge, to any person obtaining\na copy of this software and associated documentation files (the\n'Software'), to deal in the Software without restriction, including\nwithout limitation the rights to use, copy, modify, merge, publish,\ndistribute, sublicense, and/or sell copies of the Software, and to\npermit persons to whom the Software is furnished to do so, subject to\nthe following conditions:\n\nThe above copyright notice and this permission notice shall be\nincluded in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,\nEXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF\nMERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.\nIN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,\nTORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE\nSOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.",
   },
   {
-    name: "ws 8.23.0",
+    name: "ws 8.23.4",
     category: "libraries",
     license: "MIT",
     sourceUrl: "https://github.com/websockets/ws",
-    packages: ["ws 8.23.0"],
+    packages: ["ws 8.23.4"],
     text: 'Copyright (c) 2011 Einar Otto Stangvik\nCopyright (c) 2013 Arnout Kazemier and contributors\nCopyright (c) 2016 Luigi Pinca and contributors\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of\nthis software and associated documentation files (the "Software"), to deal in\nthe Software without restriction, including without limitation the rights to\nuse, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software is furnished to do so,\nsubject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS\nFOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR\nCOPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER\nIN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN\nCONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.',
   },
   {

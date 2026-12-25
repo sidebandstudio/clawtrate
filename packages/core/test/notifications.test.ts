@@ -14,6 +14,7 @@ import {
   notifyTaskListed,
   QUIET_HOURS_DEFAULT,
   taskNotifies,
+  routinesEnded,
   waitingNotices,
   waitingWords,
   type NoticeState,
@@ -108,6 +109,20 @@ describe("what notifies (docs/design/notifications.md, section 3)", () => {
       task(A, { status: "done", isMain: true }),
     );
     expect(notice?.body).toBe("Finished.");
+  });
+
+  it("#5612: a failed run is told once, whatever becomes of its message's wait for the reset", () => {
+    const failed = task(A, { status: "failed" });
+    const waits = task(A, { status: "idle", waitsForReset: true });
+    expect(between(running(), failed)).toHaveLength(1);
+    expect(between(failed, waits)).toEqual([]);
+    // Cancelled, missed or not sent.
+    expect(between(waits, failed)).toEqual([]);
+    // Between two lists it failed and was asked for again: that it failed is still told.
+    expect(between(running(), waits).map(({ event }) => event)).toEqual(["failed"]);
+    // It went, and used the plan up again.
+    expect(between(waits, running())).toEqual([]);
+    expect(between(running(), failed)).toHaveLength(1);
   });
 
   it("F-204 a question says Has a question for you., and goes to its card", () => {
@@ -288,6 +303,62 @@ describe("what notifies (docs/design/notifications.md, section 3)", () => {
   });
 });
 
+describe("a run between two lists of the engine", () => {
+  const listed = (tasks: Task[], taskNews?: readonly string[]) => ({
+    ...state({ marlow: tasks }),
+    ...(taskNews && { taskNews }),
+  });
+  const events = (before: NoticeState, after: NoticeState) =>
+    noticesBetween(before, after, VIEW).map(({ taskKey, event, requestId }) => [
+      taskKey,
+      event,
+      ...(requestId === undefined ? [] : [requestId]),
+    ]);
+  const asks = task(A, {
+    status: "waiting",
+    waitingFor: "question",
+    asking: { requestId: "q1", kind: "question", prompt: "Which?", createdAt: 1 },
+  });
+
+  it("#5332: a chat first listed with its run over, failed or waiting notifies as any other, and only for news", () => {
+    const cases: [Task, unknown[]][] = [
+      [task(A, { status: "done" }), [A, "finished"]],
+      [task(A, { status: "failed" }), [A, "failed"]],
+      [asks, [A, "question", "q1"]],
+    ];
+    for (const [first, notice] of cases) {
+      expect(events(listed([]), listed([first], [A]))).toEqual([notice]);
+      // Its bot is as new as the chat.
+      expect(events(state({}), listed([first], [A]))).toEqual([notice]);
+      // Brought back from the archive, or first shown to this person.
+      expect(events(listed([]), listed([first]))).toEqual([]);
+      expect(events(listed([]), listed([first], [B]))).toEqual([]);
+    }
+    expect(events(listed([]), listed([running()], [A]))).toEqual([]);
+    expect(events(listed([]), listed([task(A, { status: "stopped" })], [A]))).toEqual([]);
+    const anothers = task(A, { status: "done", cantWrite: true });
+    expect(events(listed([]), listed([anothers], [A]))).toEqual([]);
+  });
+
+  it("#5332: a chat whose next run ended as the one before notifies again, once", () => {
+    for (const [status, event] of [
+      ["done", "finished"],
+      ["failed", "failed"],
+    ] as const) {
+      const row = task(A, { status });
+      const after = listed([row], [A]);
+      expect(events(listed([row], [A]), after)).toEqual([[A, event]]);
+      expect(events(listed([task(A)]), after)).toEqual([[A, event]]);
+      // The same list still: only a message or the title came since.
+      expect(events(after, { ...after, tasksByBot: { marlow: [{ ...row, title: "B" }] } })).toEqual(
+        [],
+      );
+    }
+    // Another run ended, and the question asked before it still waits.
+    expect(events(listed([asks]), listed([asks], [A]))).toEqual([]);
+  });
+});
+
 describe("who is looking (section 2)", () => {
   const before = state({ marlow: [running(A)], pip: [running(B)] });
   const after = state({
@@ -427,6 +498,16 @@ describe("one notification per event (section 2)", () => {
       "taskKey",
       "title",
     ]);
+  });
+
+  it("#5349: a question that closes after its run was over tells of no finished run", () => {
+    const asking = { requestId: "q1", kind: "question" as const, prompt: "Which?", createdAt: 1 };
+    const waits = { status: "waiting" as const, waitingFor: "question" as const };
+    const done = task(A, { status: "done" });
+    expect(between(task(A, { ...waits, asking }), done)).toEqual([]);
+    // Its run still under way: that one finished.
+    const live = task(A, { ...waits, asking: { ...asking, live: true } });
+    expect(between(live, done).map((each) => each.event)).toEqual(["finished"]);
   });
 
   it("#3783: [q1, a2, q1] on one task tells of q1 and a2, once each", () => {
@@ -1035,6 +1116,43 @@ describe("what waits for the person now", () => {
     const before = { gatewayId: GATEWAY, connectedAt: 1 };
     expect(waitingNotices(state({ marlow: [waits] }, { connectedAt: 2, read: before }))).toBeNull();
     expect(waitingNotices(state({}))).toEqual([]);
+  });
+
+  it("#5276: a routine's last run counts by when it ended, while its chat is unread and the person's", () => {
+    const ran = (endedAt: number, more: Partial<Task> = {}): Task =>
+      task(A, { status: "done", unread: true, routineRun: { id: "backup", endedAt }, ...more });
+    const ended = (...tasks: Task[]) =>
+      routinesEnded(state({ marlow: tasks }), [{ from: 100, to: 200 }]).map(
+        ({ notice, at, brief }) => [notice.event, at, brief],
+      );
+    const failed = { id: "backup", endedAt: 150, failed: true } as const;
+    const brief = { id: "brief", endedAt: 160, brief: true } as const;
+    // Neither the chat's last line nor how its last turn ended says anything of the run.
+    expect(ended(ran(0, { routineRun: failed, updatedAt: 9000 }))).toEqual([
+      ["failed", 150, false],
+    ]);
+    expect(ended(ran(0, { routineRun: brief, updatedAt: 1 }))).toEqual([["finished", 160, true]]);
+    expect([99, 100, 199, 200].map((at) => ended(ran(at)).length)).toEqual([0, 1, 1, 0]);
+    const { routineRun: _, ...older } = ran(150);
+    for (const none of [ran(150, { unread: false }), ran(150, { cantWrite: true }), older])
+      expect(ended(none)).toEqual([]);
+    expect(
+      routinesEnded(state({ marlow: [ran(150)] }, { status: "disconnected" }), [
+        { from: 100, to: 200 },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("#5276: what routines did stands in the same sentence, after what waits", () => {
+    expect(waitingWords(0, 1, { failed: 1 })).toBe("1 routine couldn't finish.");
+    expect(waitingWords(0, 1, { finished: 1 })).toBe("1 routine finished.");
+    expect(waitingWords(2, 1, { failed: 1 })).toBe(
+      "2 things need you, and 1 routine couldn't finish.",
+    );
+    expect(waitingWords(1, 1, { finished: 2 })).toBe("1 thing needs you, and 2 routines finished.");
+    expect(waitingWords(3, 2, { failed: 2, finished: 1 })).toBe(
+      "3 things need you on 2 computers, 2 routines couldn't finish, and 1 finished.",
+    );
   });
 
   it("#5081: several say how many, and on how many computers past one", () => {

@@ -8,6 +8,7 @@ import type {
   ClawtrateState,
   ConnectionState,
   CreatedBot,
+  EngineAgentKind,
   HostInfo,
   ReadStamp,
 } from "@clawtrate/core";
@@ -20,6 +21,7 @@ import {
   NEEDS_A_JOB,
   STARTER_BOTS,
   waitsForMark,
+  withModelsOf,
   type StarterBot,
   type StarterBotId,
 } from "@clawtrate/core";
@@ -38,6 +40,8 @@ import { BackIcon, CloseIcon, LockIcon } from "../icons.tsx";
 import { AccountChoices } from "./AccountChoices.tsx";
 import { AvatarPicker, PicturePreview, pictureFor, type PictureDraft } from "./AvatarPicker.tsx";
 import { chooseJob, JOB_IDEAS, type JobDrafts } from "./job-ideas.ts";
+import { decidesItself } from "./decides-itself.ts";
+import { DecidesItselfRow } from "./DecidesItself.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { useFindAccounts } from "./FoundAccounts.tsx";
 import { Note, Select, useAnnouncer, Wait } from "./parts.tsx";
@@ -135,6 +139,8 @@ type Draft = {
   account: string | null;
   model: string | null;
   effort: string | null;
+  /** The model and effort the person last chose, for a subscription chosen again that lists it. */
+  picked?: { provider: string; model: string; effort: string | null } | undefined;
   /** Unset: it asks before changes. */
   permissions?: "full" | "ask";
   /** New bot's optional first request, kept as typed: sent only by Create and ask. */
@@ -145,7 +151,7 @@ type Draft = {
 const STARTER: PictureDraft = { choice: firstChoice("clawling", "blue"), upload: null };
 const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose another.";
 
-const unchosen = { chosenOn: null, account: null, model: null, effort: null };
+const unchosen = { chosenOn: null, account: null, model: null, effort: null, picked: undefined };
 const freshDraft = (homeId: string | undefined): Draft => ({
   homeId,
   name: "",
@@ -644,29 +650,46 @@ export function NewBot({
     : showAccounts
       ? providerOf(draft.account)
       : null;
-  // Refresh for this dialog, and the effort resolved once from the model's row: what Effort
-  // shows and what Create sends.
-  const list = useModelList(provider ?? "", connection, !first && step === "account");
-  const shownEffort = effortFor(rowFor(accounts, provider, draft.model), draft.effort);
-  // An agent the engine can't hold to ask first keeps working without asking, as it always has.
-  const canAskFirst =
-    state.engineAgents?.find((each) => each.agent === provider)?.canAskFirst !== false;
+  // The models of the subscription chosen, where it lists its own; Refresh for this dialog; and the
+  // effort resolved once from the model's row: what Effort shows and what Create sends.
+  const offered = withModelsOf(accounts, first ? firstChoice?.account.id : draft.account);
+  const list = useModelList(
+    provider ?? "",
+    draft.account,
+    connection,
+    !first && step === "account",
+  );
+  const shownEffort = effortFor(rowFor(offered, provider, draft.model), draft.effort);
+  // On an agent that decides by itself when it asks, a line says so in the choice's place.
+  const canAskFirst = !decidesItself(state.engineAgents, provider);
 
   function choose(value: string) {
     const nextProvider = providerOf(value);
+    const next = withModelsOf(accounts, value);
+    // One chosen from a list stays only where the next subscription lists it too.
     const modelGone =
-      stuck !== null && !choicesUsable({ ...stuck.choices, account: value }, accounts, computer);
+      (stuck !== null &&
+        !choicesUsable({ ...stuck.choices, account: value }, accounts, computer)) ||
+      (rowFor(offered, provider, draft.model) !== undefined &&
+        rowFor(next, nextProvider, draft.model) === undefined);
     if (stuck) attemptDone(stuck, first);
     setDraft((was) => {
       const keepModel =
         nextProvider && providerOf(was.account) === nextProvider && !modelGone ? was.model : null;
-      const model = keepModel ?? (nextProvider ? firstModel(accounts, nextProvider) : null);
+      const { picked } = was;
+      const back =
+        picked?.provider === nextProvider && rowFor(next, nextProvider, picked.model)?.available
+          ? picked
+          : null;
+      const model =
+        back?.model ?? keepModel ?? (nextProvider ? firstModel(next, nextProvider) : null);
+      const effort = back?.effort ?? was.effort;
       return {
         ...was,
         account: value,
         chosenOn: homeId ? accounts.readOn : null,
         model,
-        effort: nextProvider ? firstEffort(accounts, nextProvider, model, was.effort) : null,
+        effort: nextProvider ? firstEffort(next, nextProvider, model, effort) : null,
       };
     });
   }
@@ -674,14 +697,14 @@ export function NewBot({
   // An account chosen before its provider's rows arrived gets its first model when they do.
   // A model the person chose is never null, so it is never replaced.
   const lateModel =
-    draft.account && provider && !draft.model ? firstModel(accounts, provider) : null;
+    draft.account && provider && !draft.model ? firstModel(offered, provider) : null;
   if (lateModel && provider)
     setDraft((was) =>
       was.model === null && was.account === draft.account
         ? {
             ...was,
             model: lateModel,
-            effort: firstEffort(accounts, provider, lateModel, was.effort),
+            effort: firstEffort(offered, provider, lateModel, was.effort),
           }
         : was,
     );
@@ -713,7 +736,7 @@ export function NewBot({
     name,
     account: firstChoice?.account.id ?? null,
     model: firstChoice?.model ?? null,
-    effort: provider ? firstEffort(accounts, provider, firstChoice?.model ?? null) : null,
+    effort: provider ? firstEffort(offered, provider, firstChoice?.model ?? null) : null,
   });
   /**
    * `ask`: Create and ask, which sends the first request as the field shows it; Create sends none.
@@ -1093,6 +1116,8 @@ export function NewBot({
       onKeyDown={(event) => {
         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
           event.preventDefault();
+          // A held key makes no bot (#5578).
+          if (event.repeat) return;
           if (optional) void create();
           else toAccount();
         }
@@ -1104,6 +1129,12 @@ export function NewBot({
       <BackIcon />
     </button>
   );
+  // An agent whose own step is still open is set up there, and the page comes back here.
+  const onSetUp = canSetUp
+    ? (agent: EngineAgentKind) => {
+        if (requestAgentsPage(agent, "new-bot")) onClose();
+      }
+    : undefined;
   // Where no agent is ready, the way to the welcome's list of agents to set up: the one thing the
   // dialog asks for then, filled, while Create stays off.
   const setUpAgents = canSetUp && (
@@ -1234,7 +1265,7 @@ export function NewBot({
               disabled={preparing || (held && !stuck)}
               gatewayLine=""
               now={now}
-              engine={{ computer }}
+              engine={{ computer, onSetUp }}
             />
             {accounts.accounts.length > 0 && (
               <FirstRequestField
@@ -1423,7 +1454,7 @@ export function NewBot({
         ? engineCreateLine(chosenAccount, anyReady, computer)
         : null;
     // An agent that listed its models offers them; one with only its default says it in words.
-    const listed = provider !== null && modelsOf(accounts, provider).length > 1;
+    const listed = provider !== null && modelsOf(offered, provider).length > 1;
     const machines =
       homes ??
       (homeId !== botHomeId && botHomeId
@@ -1529,14 +1560,14 @@ export function NewBot({
           disabled={!admin || (holding && !stuck)}
           gatewayLine=""
           now={now}
-          engine={{ computer }}
+          engine={{ computer, onSetUp }}
         />
         {provider && !listed && (
           // The one model an account has, in words: nothing to open.
           <>
             <h4 className="b-group">Model</h4>
             <p className="b-model-plain" data-testid="model-plain">
-              {modelsOf(accounts, provider).find((m) => m.id === draft.model)?.name ?? draft.model}
+              {modelsOf(offered, provider).find((m) => m.id === draft.model)?.name ?? draft.model}
             </p>
           </>
         )}
@@ -1544,7 +1575,7 @@ export function NewBot({
           <>
             <h4 className="b-group">Model</h4>
             <ModelPair
-              accounts={accounts}
+              accounts={offered}
               provider={provider}
               announce={announce}
               model={draft.model}
@@ -1552,12 +1583,26 @@ export function NewBot({
               effort={shownEffort}
               disabled={!admin || holding}
               onModel={(model, row) =>
-                setDraft((was) => ({ ...was, model, effort: effortFor(row, was.effort) }))
+                setDraft((was) => {
+                  const effort = effortFor(row, was.effort);
+                  return { ...was, model, effort, picked: { provider, model, effort } };
+                })
               }
-              onEffort={(effort) => setDraft((was) => ({ ...was, effort }))}
+              onEffort={(effort) =>
+                setDraft((was) => {
+                  const { model, picked } = was;
+                  // Under another model, as where this subscription doesn't list the one picked.
+                  const other =
+                    picked !== undefined &&
+                    (picked.provider !== provider || picked.model !== model);
+                  if (!model || other) return { ...was, effort };
+                  return { ...was, effort, picked: { provider, model, effort } };
+                })
+              }
             />
           </>
         )}
+        {provider && !canAskFirst && <DecidesItselfRow agent={provider} />}
         {provider && canAskFirst && (
           <>
             <h4 className="b-group">{ASK_FIRST_LABEL}</h4>

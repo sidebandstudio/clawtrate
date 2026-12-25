@@ -93,9 +93,23 @@ export const opensSignIn = (
   context: ToolContext,
   programs: ToolPrograms,
   subscription: Pick<Subscription, "agent" | "id">,
-) =>
-  agentRow(programs, subscription.agent)?.canSignIn === true &&
-  signInOpens(subscription.agent, subscription.id, context);
+) => {
+  const row = agentRow(programs, subscription.agent);
+  return (
+    (row?.canSignIn === true || row?.signsInBy === "page") &&
+    signInOpens(subscription.agent, subscription.id, context)
+  );
+};
+
+/**
+ * Where the person signs a subscription of `agent` in: from Settings, on the bot's computer where
+ * an app on another one can't sign it in (a Windows engine's), as the shell shows that app.
+ */
+export const signInPlace = (programs: ToolPrograms, agent: BotAgent): string =>
+  agentRow(programs, agent)?.canSignIn === true &&
+  programs.list(true).find((each) => each.agent === agent)?.canSignIn !== true
+    ? "the person signs it in from Settings on the bot's computer"
+    : "the person signs it in from Settings";
 
 /** The models the agent's own subscription's last look listed; null where it listed none. */
 function agentListed(programs: ToolPrograms, agent: BotAgent): readonly ShellModel[] | null {
@@ -122,9 +136,11 @@ export function ownListed(
 const modelsOf = (context: ToolContext, programs: ToolPrograms, subscription: Subscription) =>
   ownListed(context, programs, subscription) ?? agentListed(programs, subscription.agent) ?? [];
 
-/** A model as these tools name it: its id, then its name. */
-const modelWords = (model: Pick<ShellModel, "id" | "name">) =>
-  model.name === model.id ? model.id : `${model.id} (${model.name})`;
+/** A model as these tools name it: its id, then its name and what to know before choosing it. */
+const modelWords = ({ id, name, note }: Pick<ShellModel, "id" | "name" | "note">) => {
+  const more = [...(name === id ? [] : [name]), ...(note === undefined ? [] : [note])];
+  return more.length === 0 ? id : `${id} (${more.join("; ")})`;
+};
 
 /**
  * What a subscription's models are, in a sentence: the agent's own choice first where a turn can
@@ -204,7 +220,8 @@ export const listSubscriptions = defineTool({
     "Lists the subscriptions the bots can run on, as Settings › Providers (called " +
     "Subscriptions in the iPhone app and older apps) shows them, after " +
     "the same look at the agents' programs: each one's agent, name and id, whether it is signed " +
-    "in, whether it is at its usage limit, the models it offers (each model's id, then its name) " +
+    "in, whether it is at its usage limit, the models it offers (each model's id, then its name " +
+    "and, for some, what the person should know before it is chosen: say so when you suggest it) " +
     "and the bots on it with their models. Use its ids with set_bot_model and refresh_models.",
   input: {},
   async run(_input, context) {
@@ -347,7 +364,7 @@ export const setBotModel = defineTool({
         : `${name} is ${signInWords(signIn, undefined)}, so ${bot.name} can't answer until ` +
           (opensSignIn(context, programs, subscription)
             ? "it is signed in: open its sign-in page with sign_in_agent."
-            : "the person signs it in from Settings.");
+            : `${signInPlace(programs, subscription.agent)}.`);
     return `${runsOn} ${ready}`;
   },
 });
@@ -443,7 +460,7 @@ export const addSubscription = defineTool({
     "makes a new, empty folder for its sign-in. Use it only when the person asks for one, once a " +
     "turn, in a turn their own message started. It isn't signed in yet: its answer says whether " +
     "to open its sign-in page with sign_in_agent in the same turn, where the person signs in, or " +
-    "the person signs it in from Settings. It moves no bot and doesn't change where new bots " +
+    "where the person signs it in. It moves no bot and doesn't change where new bots " +
     "start; once it is signed in, set_bot_model " +
     "moves a bot onto it. The task shows a line saying you added it, and the person can undo it " +
     "until it is signed in or a bot runs on it. Returns its name and id once it is added, or why " +
@@ -496,7 +513,7 @@ export const addSubscription = defineTool({
     if (added === undefined) return refuse(SUBSCRIPTION_REFUSALS.noSubscription);
     const signIn = opensSignIn(context, programs, added)
       ? `open its sign-in page now with sign_in_agent, agent ${added.agent} and subscription ${added.id}`
-      : "the person signs it in from Settings";
+      : signInPlace(programs, added.agent);
     return (
       `Added ${subscriptionName(added)}, id ${added.id}, in a new, empty folder Clawtrate made ` +
       `for it. It isn't signed in yet: ${signIn}. No bot runs on it.`

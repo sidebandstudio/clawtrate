@@ -46,6 +46,7 @@ import {
   usedUpOf,
 } from "../src/bots/runs-on-words.ts";
 import { UsedUp } from "../src/bots/UsedUp.tsx";
+import { HelpProvider } from "../src/help-context.tsx";
 import { RunEnding } from "../src/LiveTurn.tsx";
 import { Settings } from "../src/Settings.tsx";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
@@ -980,7 +981,7 @@ describe("a subscription whose folder moved or changed", () => {
       { message: line, kind: "other", subscription: "work" },
     ]) {
       const html = failedCard(changed(true), error);
-      expect(html).toContain("The reason is under Details.");
+      expect(html).toContain(`<p class="turn-error-reason">${line}</p>`);
       expect(html).not.toContain('data-testid="home-changed-line"');
       expect(html).toBe(failedCard(changed(false), error));
     }
@@ -1126,6 +1127,42 @@ describe("a bot whose subscription is used up", () => {
   const times = (html: string, text: string) => html.split(text).length - 1;
   const LIMIT = ">This turn hit a usage limit.<";
   const RESET = "The reported reset time is";
+
+  it("#1649: a signed-out, missing or used-up card has Get help after its own button, also for someone who can't repair it", () => {
+    const all = (bot: Bot, error: object, state: ClawtrateState, manage = true) => {
+      const run = {
+        ...newRun("run-1", { state: "running", origin: "local", bound: true }, NOW),
+        ...{ state: "failed", outcomeKnown: true, endedAt: NOW + 300, error, anchorItemId: "m1" },
+      } as Run;
+      const on = { ...connection, canManage: manage };
+      const html = draw(
+        { ...state, connection: on },
+        createElement(HelpProvider, {
+          open: () => {},
+          children: createElement(RunEnding, {
+            ...{ run, bot, taskKey: `agent:${bot.id}:task`, connection: on },
+            transcript: {
+              ...{ ...emptyActivity, sessionKey: `agent:${bot.id}:task`, status: "ready" },
+              ...{ items: [], runs: [run], outbox: [], error: null, hasMore: false },
+            },
+          } as never),
+        }),
+      );
+      return [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((each) => each[1]);
+    };
+    const [, juniper, marlow] = BOTS as [Bot, Bot, Bot];
+    const plain = folded();
+    const signedOutRun = { message: "", kind: "not-signed-in" };
+    const missingRun = { message: "", kind: "not-found" };
+    expect(all(marlow, signedOutRun, plain)).toEqual(["Sign in", "Get help"]);
+    expect(all(marlow, signedOutRun, plain, false)).toEqual(["Get help"]);
+    expect(all(marlow, missingRun, plain)).toEqual(["Set up", "Get help"]);
+    const limit = failed("usage-limit", UNTIL).error;
+    const spent = recordWith({ work: UNTIL });
+    const line = ["Move to Claude Code", "View in Providers", "Get help"];
+    expect(all(juniper, limit, spent)).toEqual(line);
+    expect(all(juniper, limit, spent, false)).toEqual(line.slice(1));
+  });
 
   it("a turn from before the update, naming no subscription: its words, no account named, no Move", () => {
     // Work and Max are both used up until the reset the turn reported.

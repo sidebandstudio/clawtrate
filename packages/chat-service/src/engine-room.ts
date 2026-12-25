@@ -4,6 +4,7 @@
 import {
   CHAT_FRAME_MAX_BYTES,
   CHAT_GOT_MS,
+  CHAT_PRESS_MS,
   CHAT_PROTOCOL,
   CHAT_SEND_MAX_AGE_MS,
   chatEngineId,
@@ -30,7 +31,7 @@ import {
 } from "@clawtrate/core";
 import { digest, engineSigned, randomToken } from "./crypto.ts";
 import { createDiscord } from "./discord.ts";
-import { begins, DAY, ENDED, KEEP_MS, MINUTE, minuteLimit, sweep } from "./room.ts";
+import { begins, DAY, ENDED, KEEP_MS, MINUTE, minuteLimit, settles, sweep } from "./room.ts";
 import type {
   ChatRemoved,
   Delivered,
@@ -95,6 +96,7 @@ const KEEPS = {
   "ended:": KEEP_MS,
   "left:": KEEP_MS,
   "stop:": KEEP_MS,
+  "late:": KEEP_MS,
   away: KEEP_MS,
 };
 /** How long an engine may be gone while something runs before its person reads that. */
@@ -104,6 +106,8 @@ export const HERE_MS = 5_000;
 /** One that didn't was gone before it was asked, so it gets only this long to come back by itself. */
 export const BACK_MS = 30_000;
 const MAX_RUNS = 30;
+/** What was given up that one `ready` names, so that it stays far from too long. */
+export const MAX_LATE = 300;
 
 /** Close codes the engine can tell apart. */
 export const CLOSED = {
@@ -164,6 +168,25 @@ interface Stopped {
   linkId: string;
   threadId: string;
 }
+/**
+ * A question whose person read that it won't run, as no word of the engine's came in time. Or a press
+ * on Post or Don't post the engine hasn't taken: kept from before it is handed over.
+ */
+interface Late {
+  at: number;
+  linkId: string;
+  eventId: string;
+}
+interface Open {
+  linkId: string;
+  threadId: string;
+  settle: (result: ChatGot["result"]) => void;
+  /**
+   * A press on this card: whether it posts, what hands it over again once the engine connects anew,
+   * and what gives it up for a no that came after it.
+   */
+  press?: { card: string; posts: boolean; again: () => void; giveUp: () => void };
+}
 /** What ran when the engine went, for as long as it is gone. */
 interface Away {
   at: number;
@@ -218,7 +241,7 @@ export class EngineRoom implements EnginePort {
   readonly #parts: Parts;
   readonly #host: RoomHost & { sockets(): RoomSocket[] };
   /** Deliveries whose `got` hasn't come, by link and event. */
-  readonly #open = new Map<string, (result: ChatGot["result"]) => void>();
+  readonly #open = new Map<string, Open>();
   /** What the engine has said it took, for a `got` that comes twice. */
   readonly #taken = new Set<string>();
   readonly #sending = new Map<string, Promise<ChatSendOutcome>>();
@@ -352,12 +375,22 @@ export class EngineRoom implements EnginePort {
     this.#late.delete(state.id);
     this.#tidy();
     const ended = kept.list<{ why: ChatEnded }>("ended:");
+    // It may have begun them, with its word lost on the connection before.
+    const late = kept
+      .list<Late>("late:")
+      .map(([, one]) => one)
+      .filter(({ eventId, linkId }) => !this.#open.has(`${linkId} ${eventId}`))
+      .toSorted((a, b) => b.at - a.at)
+      .slice(0, MAX_LATE)
+      .map(({ eventId, linkId }) => ({ linkId, eventId }));
     this.#frame(socket, {
       t: "ready",
       engineId: this.#id,
+      at: this.#parts.now(),
       links: kept.list("link:").map(([name]) => name.slice("link:".length)),
       ended: ended.map(([name, { why }]) => ({ linkId: name.slice("ended:".length), why })),
       stopped: stopped.map(([, { linkId, threadId }]) => ({ linkId, threadId })),
+      ...(late.length > 0 && { late }),
       ...(this.#parts.settings.slack?.reads && {
         reads: true as const,
         reading: kept
@@ -369,6 +402,9 @@ export class EngineRoom implements EnginePort {
       if (request.shared) this.#sendPlace(name.slice("request:".length), request.shared);
     for (const [, { now, service, workspaceId }] of kept.list<Left>("left:"))
       if (now !== "revoking") this.#frame(socket, { t: now, service, workspaceId });
+    // For an engine that doesn't read them in `ready`.
+    for (const one of late) this.#frame(socket, { t: "late", ...one });
+    for (const { press } of this.#open.values()) press?.again();
   }
 
   // --- What runs -------------------------------------------------------------------------------
@@ -524,7 +560,14 @@ export class EngineRoom implements EnginePort {
 
   async deliver(delivery: ChatDelivery): Promise<Delivered> {
     const result = await this.#hand(delivery);
-    const { kind, linkId, threadId } = delivery;
+    const { eventId, kind, linkId, threadId } = delivery;
+    // It may run there all the same, so its answer has to be known from any other.
+    if (result === "silent" && (begins(delivery) || settles(delivery))) {
+      this.#keepLate(linkId, eventId);
+      // One that connected anew since has read its `ready`, and says nothing more of it.
+      const socket = this.#socket();
+      if (socket) this.#frame(socket, { t: "late", linkId, eventId });
+    }
     // The engine alone knows all that runs there, so it hears of the Stop first once it is back. One
     // that is there and said nothing has to come back too: until then nothing of it is taken.
     if (kind === "stop" && (result === "away" || result === "silent")) {
@@ -540,11 +583,28 @@ export class EngineRoom implements EnginePort {
     }
     return result;
   }
+  #keepLate(linkId: string, eventId: string): void {
+    const at = this.#parts.now();
+    this.#host.kept.put(`late:${linkId} ${eventId}`, { at, linkId, eventId } satisfies Late);
+    this.#wake(at + KEEP_MS);
+  }
   async #hand(delivery: ChatDelivery): Promise<Delivered> {
     const { linkId, eventId, threadId } = delivery;
     if (!this.#host.kept.get(`link:${linkId}`)) return "not-linked";
-    const socket = this.#socket();
-    if (!socket) return "away";
+    const press = delivery.kind === "press" && settles(delivery) ? delivery : undefined;
+    const card = press?.card;
+    // The first press on a card is the one that counts. What comes of it is said once, for both. But
+    // a no holds however late it comes: it gives up a Post that the engine hasn't taken.
+    for (const open of this.#open.values()) {
+      if (open.linkId !== linkId || open.press === undefined) continue;
+      const same = card !== undefined && open.press.card === card;
+      const no = same
+        ? press?.press === "dont"
+        : delivery.kind === "stop" && open.threadId === threadId;
+      if (no && open.press.posts) open.press.giveUp();
+      else if (same) return "running";
+    }
+    if (!this.#socket() && card === undefined) return "away";
     if (this.#open.size >= MAX_OPEN_DELIVERIES) return "full";
     // Its answer might not be posted any more. A stop and a press still go through.
     if ("text" in delivery && this.#today().calls >= CALLS_A_DAY - CALLS_KEPT) return "spent";
@@ -561,10 +621,24 @@ export class EngineRoom implements EnginePort {
         this.#wake(until);
       }
     }
+    // Written down first: a room that stops before the engine's word can't know that it came.
+    if (card !== undefined) this.#keepLate(linkId, eventId);
+    const ms = card === undefined ? CHAT_GOT_MS : (this.#parts.pressMs ?? CHAT_PRESS_MS);
+    const frame = card === undefined ? delivery : { ...delivery, until: this.#parts.now() + ms };
+    const hands = () => {
+      const socket = this.#socket();
+      return socket !== undefined && this.#frame(socket, frame);
+    };
     return new Promise((resolve) => {
       const settle = (result: Delivered) => {
         clearTimeout(timer);
         this.#open.delete(name);
+        if (result !== "silent" && result !== "away") {
+          // A `got` may still come after a send that said as much.
+          if (this.#taken.size >= MAX_TAKEN) this.#taken.clear();
+          this.#taken.add(name);
+          if (card !== undefined) this.#host.kept.delete(`late:${name}`);
+        }
         const at = this.#parts.now();
         const alone = delivery.reply !== undefined && { alone: true as const };
         if (result === "running" && begins(delivery))
@@ -574,9 +648,20 @@ export class EngineRoom implements EnginePort {
         resolve(result);
       };
       // From here on it won't run: whatever the engine says later is answered with `late`.
-      const timer = setTimeout(() => settle("silent"), CHAT_GOT_MS);
-      this.#open.set(name, settle);
-      if (!this.#frame(socket, delivery)) settle("away");
+      const timer = setTimeout(() => settle("silent"), ms);
+      // As after its time, but whoever pressed it reads no word of that: the no is theirs too.
+      const giveUp = () => {
+        clearTimeout(timer);
+        this.#open.delete(name);
+        const socket = this.#socket();
+        if (socket) this.#frame(socket, { t: "late", linkId, eventId });
+        resolve("running");
+      };
+      const pressed = press && {
+        press: { card: press.card, posts: press.press === "post", again: hands, giveUp },
+      };
+      this.#open.set(name, { linkId, threadId, settle, ...pressed });
+      if (!hands() && card === undefined) settle("away");
     });
   }
 
@@ -591,13 +676,9 @@ export class EngineRoom implements EnginePort {
     const name = `${linkId} ${eventId}`;
     const results = ["running", "waiting", "refused", "duplicate", "full", "gone"] as const;
     const known = results.find((one) => one === result);
-    const settle = this.#open.get(name);
-    if (settle) {
-      if (known) {
-        if (this.#taken.size >= MAX_TAKEN) this.#taken.clear();
-        this.#taken.add(name);
-        settle(known);
-      }
+    const open = this.#open.get(name);
+    if (open) {
+      if (known) open.settle(known);
       // The engine stops what a `late` names, and a duplicate may be of something that runs.
     } else if (known !== "duplicate" && !this.#taken.has(name))
       this.#frame(socket, { t: "late", linkId, eventId });
@@ -645,27 +726,26 @@ export class EngineRoom implements EnginePort {
       case "finish":
         return this.#finish(frame.request, frame.code);
       case "link": {
-        const { linkId, placeId } = frame;
-        const shown = face(frame.face);
-        const request = this.#request(frame.request);
-        if (!token(linkId) || typeof placeId !== "string" || !shown) throw new Refused("refused");
-        if (request.through && !kept.get(`link:${request.through.linkId}`))
-          throw new Refused("expired");
-        const place = [request.private, request.shared?.place].find(
-          (one) => one?.placeId === placeId,
-        );
-        if (request.stage !== "finished" || !place) throw new Refused("refused");
-        if (kept.get(`link:${linkId}`)) throw new Refused("used");
+        const { linkId, place, shown } = this.#toLink(frame);
         if (!this.#count("calls")) throw new Refused("full");
-        // Here first: from the moment the installation has it, a message can come.
-        kept.put(`link:${linkId}`, { installationId: place.installationId } satisfies Link);
+        // Here first: an "end" finds it, and once the installation has it a message can come. So the
+        // name is asked for before that, as a message could be there before the answer to this.
+        const link: Link = { installationId: place.installationId };
+        kept.put(`link:${linkId}`, link);
+        const server = await this.#serverName(place);
+        const stood = kept.get(`link:${linkId}`) !== undefined;
+        kept.delete(`link:${linkId}`);
+        if (!stood) throw new Refused("expired");
+        // What it is made of may have been given up meanwhile too.
+        this.#toLink(frame);
+        kept.put(`link:${linkId}`, link);
         const linked: boolean | null = await this.#parts
           .installation(place.installationId)
           .link({
             linkId,
             engineId: this.#id,
             request: frame.request as string,
-            placeId,
+            placeId: place.placeId,
             face: shown,
           })
           .catch(() => null);
@@ -673,7 +753,7 @@ export class EngineRoom implements EnginePort {
           kept.delete(`link:${linkId}`);
           // It may have it and only the answer was lost: then it ends there too.
           if (linked === null) {
-            kept.put(`ending:${linkId}`, { installationId: place.installationId } satisfies Link);
+            kept.put(`ending:${linkId}`, link);
             this.#wake(this.#parts.now() + MINUTE);
           }
           throw new Refused("refused");
@@ -682,7 +762,7 @@ export class EngineRoom implements EnginePort {
         // That was of the sign-in before this one.
         const old = `left:${place.workspaceId}`;
         if (kept.get<Left>(old)?.now === "unrevoked") kept.delete(old);
-        return null;
+        return server ? { server } : null;
       }
       case "face": {
         const shown = face(frame.face);
@@ -737,6 +817,28 @@ export class EngineRoom implements EnginePort {
     }
   }
 
+  /** What a `link` names, while it can still be linked. */
+  #toLink({ face: given, linkId, placeId, request: name }: Record<string, unknown>) {
+    const { kept } = this.#host;
+    const shown = face(given);
+    const request = this.#request(name);
+    if (!token(linkId) || !shown) throw new Refused("refused");
+    if (request.through && !kept.get(`link:${request.through.linkId}`))
+      throw new Refused("expired");
+    const place = [request.private, request.shared?.place].find((one) => one?.placeId === placeId);
+    if (request.stage !== "finished" || !place) throw new Refused("refused");
+    if (kept.get(`link:${linkId}`)) throw new Refused("used");
+    return { linkId, place, shown };
+  }
+  /** What a Discord server is called, where the app was added to it. Passed on and kept nowhere here. */
+  async #serverName({ audience, service, workspaceId: server }: ChatServicePlace): Promise<string> {
+    if (service !== "discord" || audience !== "shared") return "";
+    const { listener } = this.#parts;
+    const answer = await listener.call({ call: "server", server }).catch(() => null);
+    const name = answer?.ok ? answer.value.name : "";
+    return typeof name === "string" ? name.slice(0, 100) : "";
+  }
+
   /** Tells the installation that a link is over, and keeps that in mind until it has it. */
   async #end(linkId: string): Promise<void> {
     const { kept } = this.#host;
@@ -772,8 +874,9 @@ export class EngineRoom implements EnginePort {
   async #channel(linkId: unknown): Promise<ChatBegun> {
     const { kept } = this.#host;
     const link = token(linkId) ? kept.get<Link>(`link:${linkId}`) : undefined;
-    if (!token(linkId) || !link?.installationId.startsWith("slack:")) throw new Refused("refused");
+    if (!token(linkId) || !link) throw new Refused("refused");
     const { installationId } = link;
+    const service = installationId.startsWith("slack:") ? "slack" : "discord";
     // The one before it was given up, and its hold goes with the new one.
     const before = kept
       .list<Request>("request:")
@@ -782,7 +885,7 @@ export class EngineRoom implements EnginePort {
     const through = { linkId, installationId };
     let begun: ChatBegun;
     try {
-      begun = this.#begin({ service: "slack", stage: "finished", through });
+      begun = this.#begin({ service, stage: "finished", through });
     } catch (refused) {
       // With no new one, that hold has to go by itself.
       for (const [name, request] of before)
@@ -796,7 +899,7 @@ export class EngineRoom implements EnginePort {
     if (held) return begun;
     await this.#drop(this.#secret(begun.request), {
       ...begun,
-      service: "slack",
+      service,
       stage: "finished",
       through,
     }).catch(() => {});
@@ -1094,14 +1197,16 @@ export class EngineRoom implements EnginePort {
     );
   }
 
-  /** Who it is, asked once. The sign-in that told us is given back in the same step. */
+  /**
+   * Who it is, asked once. The sign-in that told us is kept nowhere, and it isn't given back:
+   * Discord counts that as the app being removed, which ends every link that person has.
+   */
   async #finishDiscord(request: string, code: string, until: number): Promise<ChatFinished | null> {
     const { settings } = this.#parts;
     const { applicationId: id, clientSecret: secret } = settings.discord!;
     const discord = createDiscord(this.#parts.fetch);
-    const basic = { id, secret };
     const answer = await discord("token", {
-      basic,
+      basic: { id, secret },
       form: {
         grant_type: "authorization_code",
         code,
@@ -1111,11 +1216,6 @@ export class EngineRoom implements EnginePort {
     const bearer = answer.ok ? answer.value.access_token : null;
     if (typeof bearer !== "string") return null;
     const me = await discord("me", { bearer });
-    const revoked = await discord("revoke", {
-      basic,
-      form: { token: bearer, token_type_hint: "access_token" },
-    });
-    if (!revoked.ok) this.#parts.log("A Discord sign-in wasn't revoked.");
     const senderId = me.ok ? stableId(me.value.id) : null;
     if (!me.ok || !senderId) return null;
     const place = await this.#parts.installation(`discord:${senderId}`).install({
@@ -1130,6 +1230,7 @@ export class EngineRoom implements EnginePort {
       place && {
         workspace: "",
         person: typeof person === "string" ? person.slice(0, 200) : "",
+        appId: id,
         places: [{ place, name: "" }],
       }
     );
@@ -1140,6 +1241,7 @@ export class EngineRoom implements EnginePort {
     place: ChatServicePlace,
     at: number,
     later: boolean,
+    called: string,
   ): Promise<void> {
     const secret = name.split(".")[1] ?? "";
     const request = this.#host.kept.get<Request>(`request:${secret}`);
@@ -1147,17 +1249,18 @@ export class EngineRoom implements EnginePort {
     if (request.shared && (request.shared.later || !later)) return;
     const shared: NonNullable<Request["shared"]> = { place, at, ...(later && { later }) };
     this.#host.kept.put(`request:${secret}`, { ...request, shared } satisfies Request);
-    this.#sendPlace(secret, shared);
+    this.#sendPlace(secret, shared, called);
   }
-  #sendPlace(secret: string, shared: NonNullable<Request["shared"]>): void {
+  #sendPlace(secret: string, shared: NonNullable<Request["shared"]>, name = ""): void {
     const socket = this.#socket();
     if (socket)
-      this.#frame(socket, { t: "place", request: `${this.#id}.${secret}`, name: "", ...shared });
+      this.#frame(socket, { t: "place", request: `${this.#id}.${secret}`, name, ...shared });
   }
 
   // --- Out -----------------------------------------------------------------------------------
 
   #send(frame: Record<string, unknown>): ChatSendOutcome | Promise<ChatSendOutcome> {
+    const { kept } = this.#host;
     const { sendId, linkId, threadId, at, eventId } = frame;
     if (
       !token(sendId) ||
@@ -1175,17 +1278,34 @@ export class EngineRoom implements EnginePort {
     const keep = as !== "card-gone";
     // Refused, a "Working on it" or a card would stand there for hours.
     const ends = !keep || (as === "status" && ENDED_AS.has(status));
+    // Its `got` was lost with the connection before, and this says as much.
+    this.#open.get(`${linkId} ${eventId}`)?.settle("running");
+    const late = typeof eventId === "string" && kept.get(`late:${linkId} ${eventId}`);
+    // Of a press, as nothing of a question's names a card that goes.
+    if (late && !keep) return { outcome: "failed", why: "too-late" };
     // Nothing more comes for it by itself, whatever becomes of this.
     if (eventId !== undefined && (as === "card" || (as === "status" && status !== "working")))
       this.#change((runs) =>
         runs.filter((run) => run.linkId !== linkId || run.eventId !== eventId),
       );
+    let send = frame as unknown as ChatSend;
+    // What went before it was given up has its outcome, and keeps it.
+    if (late && !kept.get(`send:${sendId}`)) {
+      if (!ends) return { outcome: "failed", why: "too-late" };
+      // The line at an address of its own already says that it won't run. Elsewhere a sign may still
+      // stand, and goes with no other word, unless it is now that of another question.
+      const others = [...this.#runs(), ...this.#open.values()].some(
+        (one) => one.linkId === linkId && one.threadId === threadId,
+      );
+      if (others || send.reply !== undefined || "alone" in send.what) return { outcome: "posted" };
+      send = { ...send, what: { as: "status", status: "done" } };
+    }
     const most = CALLS_A_DAY + (ends ? ENDS_PAST : 0);
     const link = this.#consume({ sendId, at }, linkId, keep, most);
     if ("outcome" in link) return link;
     const work = this.#parts
       .installation(link.installationId)
-      .send(this.#id, frame as unknown as ChatSend)
+      .send(this.#id, send)
       .catch((): ChatSendOutcome => ({ outcome: "uncertain" }))
       .then((outcome) => {
         if (keep) this.#settle(sendId, outcome);
@@ -1241,6 +1361,14 @@ export class EngineRoom implements EnginePort {
   async beginFileSend(linkId: string, send: ChatFileSend): Promise<ChatSendOutcome | null> {
     if (!token(send.sendId) || typeof send.at !== "number")
       return { outcome: "failed", why: "refused" };
+    // As in `#send`, for what it names.
+    const { eventId, sendId } = send;
+    if (eventId !== undefined) {
+      const { kept } = this.#host;
+      this.#open.get(`${linkId} ${eventId}`)?.settle("running");
+      if (kept.get(`late:${linkId} ${eventId}`) && !kept.get(`send:${sendId}`))
+        return { outcome: "failed", why: "too-late" };
+    }
     const link = this.#consume(send, linkId);
     return "outcome" in link ? link : null;
   }

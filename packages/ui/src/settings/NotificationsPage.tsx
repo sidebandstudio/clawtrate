@@ -44,17 +44,8 @@ import {
   SettingsRow,
   SettingsSwitchRow,
 } from "./parts.tsx";
+import { NOTIFICATIONS_PAGE_WORDS } from "./notifications-words.ts";
 import "./NotificationsPage.css";
-
-/** The words of this page that no other screen says. */
-export const NOTIFICATIONS_PAGE_WORDS = {
-  bots: "Bots",
-  quietLine: "Pause notifications during these hours.",
-  until: "Until",
-  iphone: "Your iPhone",
-  iphoneRow: "Phone notifications",
-  iphoneLine: "Set on the iPhone, in Clawtrate's Settings.",
-} as const;
 
 /** A phone pairs by its model's name, such as "iPhone 17 Pro" or "iPhone"; a computer by its own. */
 const isPhone = (name: string) => /iphone/i.test(name);
@@ -305,11 +296,12 @@ export function NotificationsPage({
             )}
             <SettingsRow
               icon={<MoonIcon />}
-              title={<span id="quiet-hours-label">Quiet hours</span>}
-              info={<InfoTip id="quiet-hours-note" about="Quiet hours" />}
+              title={<span id="quiet-hours-label">{NOTIFICATIONS_PAGE_WORDS.quiet}</span>}
+              info={<InfoTip id="quiet-hours-note" about={NOTIFICATIONS_PAGE_WORDS.quiet} />}
               line={
                 <span id="quiet-hours-line">
                   {enabled ? NOTIFICATIONS_PAGE_WORDS.quietLine : offLine}
+                  {enabled && paired === true && ` ${NOTIFICATIONS_PAGE_WORDS.quietNotPhone}`}
                 </span>
               }
             >
@@ -337,7 +329,7 @@ export function NotificationsPage({
                 role="group"
                 aria-labelledby="quiet-hours-label"
               >
-                {time("from", "From")}
+                {time("from", NOTIFICATIONS_PAGE_WORDS.from)}
                 {time("to", NOTIFICATIONS_PAGE_WORDS.until)}
               </div>
             )}

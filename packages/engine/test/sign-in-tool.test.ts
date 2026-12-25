@@ -322,6 +322,12 @@ async function engineWith(
       await new Promise((resolve) => setTimeout(resolve, 5));
     return id;
   };
+  // A bot starts on OpenCode only once a look has said what it can run.
+  if (options.bot?.agent === "opencode") {
+    const looked = ({ agent, state }: Frame) => agent === "opencode" && state !== "looking";
+    while (!((await shellOf(peer)).agents as Frame[]).some(looked))
+      await new Promise((resolve) => setTimeout(resolve, 5));
+  }
   const botId = await newBot("Ada");
   const bo = await newBot("Bo");
   // The look a client's following asks for is over, so a later one is a sign-in's own.
@@ -1230,14 +1236,14 @@ describe("#4127: a sign-in that didn't finish is a failed card with its reason",
     expect(e.stand.launches).toEqual([]);
   });
 
-  it("#4127: OpenCode and Kiro are the person's to sign in to, and an unknown agent is refused", async () => {
+  it("#4127: OpenCode is the person's to sign in to, Kiro needs a code, and an unknown agent is refused", async () => {
     const e = await engineWith({
       [ASK]: [signIn("opencode", "opencode"), signIn("kiro", "kiro"), signIn("other", "someone")],
     });
     await e.say(ASK);
     expect(replies(await e.ended(1))).toEqual([
       "Only the person can sign in to OpenCode, from Terminal on the bot's computer.",
-      "Only the person can sign in to Kiro, from Terminal on the bot's computer.",
+      "This sign-in needs a code. Use Settings.",
       "That agent isn't listed. Call list_subscriptions for the ids.",
     ]);
     expect(e.stand.launches).toEqual([]);
@@ -1293,7 +1299,8 @@ describe("#4127: a refusal before the card", () => {
     owner = true;
     await lasts("codex", contextOf(first), NOT_THE_OWNER);
     // What the agent and the engine alone decide.
-    await lasts("kiro", contextOf(first), SIGN_IN_WORDS.inTerminal("Kiro"));
+    await lasts("opencode", contextOf(first), SIGN_IN_WORDS.inTerminal("OpenCode"));
+    await lasts("kiro", contextOf(first), SIGN_IN_WORDS.needsCode);
     await lasts("someone", contextOf(first), SIGN_IN_WORDS.noAgent);
     await lasts("codex", contextOf(first, {}), SUBSCRIPTION_REFUSALS.noPrograms);
     expect(opened).toBe(0);
@@ -1452,8 +1459,8 @@ describe("#4127: what the sign-in shows stays on its page", () => {
     const device = await e.pairDevice();
     await e.say(ASK);
     let shown = await e.when((each) => openCard(each) !== undefined);
-    // One the person signs in to in Terminal, and one that isn't there, ask for nothing.
-    expect(refusal(shown, "kiro")).toBe(SIGN_IN_WORDS.inTerminal("Kiro"));
+    // One the person signs in to with a code, and one that isn't there, ask for nothing.
+    expect(refusal(shown, "kiro")).toBe(SIGN_IN_WORDS.needsCode);
     expect(refusal(shown, "other")).toBe(SIGN_IN_WORDS.noAgent);
     expect(shown.requests).toMatchObject([
       { status: "open", prompt: "Open Codex's sign-in page on the bot's computer" },
@@ -1674,7 +1681,7 @@ describe("#3873: a bot installs an agent's program", () => {
     e.stand.hold.catch(() => undefined);
     e.stand.children[0]!.exit(0);
     expect(refusal(await e.ended(1), "install")).toBe(
-      "The installer finished. Clawtrate couldn't check whether Codex is there. Look in Settings › Providers.",
+      "The installer finished. Clawtrate couldn't check whether Codex is there. Look in Settings › Computers, under What your bots run on.",
     );
   });
 
@@ -1764,13 +1771,13 @@ describe("#3873: a bot installs an agent's program", () => {
   });
 
   it("#3873: where the engine can't install it, and while someone else's install is under way, the bot is told so and nobody is asked", async () => {
-    const linux = await without({ [INSTALL]: [install()] }, { platform: "linux" });
-    await linux.say(INSTALL);
-    let shown = await linux.ended(1);
+    const windows = await without({ [INSTALL]: [install()] }, { platform: "win32" });
+    await windows.say(INSTALL);
+    let shown = await windows.ended(1);
     expect(refusal(shown, "install")).toBe(
-      "Clawtrate can't install Codex on the bot's computer. Settings › Providers shows the command to run there.",
+      "Clawtrate can't install Codex on the bot's computer. Settings › Computers shows how to do it, under What your bots run on.",
     );
-    expect(linux.stand.fetched).toEqual([]);
+    expect(windows.stand.fetched).toEqual([]);
 
     // Even a bot that asks first: no card is put up for it.
     const e = await without({ [INSTALL]: [install()] }, { bot: { permissions: "ask" } });
@@ -1780,7 +1787,7 @@ describe("#3873: a bot installs an agent's program", () => {
     await e.say(INSTALL);
     shown = await e.ended(1);
     expect(refusal(shown, "install")).toBe(
-      "Codex is being installed already. Look again in a minute, in Settings › Providers.",
+      "Codex is being installed already. Look again in a few minutes, in Settings › Computers, under What your bots run on.",
     );
     // The person's own install is theirs: no line gives it to the bot.
     e.stand.looks.codex = SIGNED_OUT;
@@ -2069,7 +2076,7 @@ describe("#1649: a bot finds what is wrong with one, repairs it and checks that 
     const card = openCard(await e.when((each) => !!openCard(each)));
     expect(card).toMatchObject({
       kind: "approval",
-      prompt: 'Change what "Bo" runs on: model-3 on Claude Code',
+      prompt: 'Move "Bo" to Claude Code, with model-3',
     });
     await e.answer("decline");
     expect(refusal(await e.ended(1), "move")).toBe(DECLINED);
@@ -2081,7 +2088,7 @@ describe("#1649: a bot finds what is wrong with one, repairs it and checks that 
     // Its own move names it too.
     await e.say(MORE);
     expect(openCard(await e.when((each) => !!openCard(each)))).toMatchObject({
-      prompt: 'Change what "Ada" runs on: model-3 on Codex',
+      prompt: 'Move "Ada" to Codex, with model-3',
     });
     await e.answer("decline");
   });

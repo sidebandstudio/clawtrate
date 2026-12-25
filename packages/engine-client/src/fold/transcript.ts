@@ -187,6 +187,16 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       return { kind: line.kind, count: line.count };
     case "tools-shadowed":
       return { kind: line.kind, agent: line.agent };
+    case "folder-tools-off":
+    case "folder-asks-each":
+      return { kind: line.kind };
+    case "folder-settings-off":
+      return {
+        kind: line.kind,
+        // A line from before `missing` says only this.
+        missing: line.missing ?? (line.helpers ? ["helpers", "commands"] : []),
+        ...(line.skills && { skills: line.skills }),
+      };
     case "blocked":
       return { kind: line.kind, what: line.what, rule: line.rule };
     case "bot-made": {
@@ -264,6 +274,15 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
     case "asking-turned-off": {
       const { botId, by, device } = line;
       return { kind: line.kind, botId, by, ...(device === undefined ? {} : { device }) };
+    }
+    case "bot-moved": {
+      const { kind, botId, from, permissions, decides, rules, routines } = line;
+      return {
+        ...{ kind, botId, permissions, routines },
+        ...(from !== undefined && { from }),
+        ...(decides !== undefined && { decides }),
+        ...(rules && { rules }),
+      };
     }
     case "run-setting-changed": {
       // The words name the level as the engine says it; what Undo puts back stays the engine's.
@@ -343,14 +362,18 @@ export const viaOf = ({ via }: Pick<Message, "via">): Pick<TranscriptItem, "via"
   via !== undefined && CHAT_SERVICES.includes(via) ? { via } : {};
 
 /**
- * Who sent a person's message, the service it came through, and whether it isn't this person's to
- * change, as the engine says.
+ * Who sent a person's message, the service it came through, whether it was brought over and its
+ * writer isn't known, and whether it isn't this person's to change, as the engine says.
  */
-function whoseOf(message: Message): Pick<TranscriptItem, "from" | "via" | "cantChange"> {
-  const { from, cantChange } = message;
+function whoseOf(
+  message: Message,
+): Pick<TranscriptItem, "from" | "via" | "writerUnknown" | "broughtOver" | "cantChange"> {
+  const { from, writerUnknown, broughtOver, cantChange } = message;
   return {
     ...(from && { from: personOf(from) }),
     ...viaOf(message),
+    ...(writerUnknown === true && { writerUnknown }),
+    ...(broughtOver === true && { broughtOver }),
     ...(cantChange === true && { cantChange }),
   };
 }
@@ -610,8 +633,14 @@ function handedOfItem(
   };
 }
 
-/** A bot's change to one of the person's settings says, once undone, what Undo put back. */
-const settingWords = ({ text, change }: Message): string => change?.undoneText ?? text;
+/**
+ * The words of a message that isn't a bot's: the engine's as it wrote them. A bot's change to one of
+ * the person's settings says, once undone, what Undo put back, and whoever started a main chat that
+ * is somebody else's reads that it was them.
+ */
+const toldWords = ({ text, change, line }: Message): string =>
+  change?.undoneText ??
+  (line?.kind === "main-started" && line.you ? "You started a new main chat." : text);
 
 /** What the line of a bot's change to one of the person's settings offers: Undo, while it may work. */
 const settingChangeOf = ({
@@ -632,9 +661,13 @@ const settingChangeOf = ({
 
 /** Older missed runs have just checkInId and text. Leave those words alone. */
 function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
-  if (role !== "system" || !isId(checkInId) || missedRun?.kind !== "routine-missed") return null;
-  const { kind, name, dueAt, timeZone, wallAt } = missedRun;
-  if (!isId(name)) return null;
+  if (role !== "system" || !isId(checkInId) || missedRun === undefined) return null;
+  const { kind, name, dueAt, timeZone, wallAt, plan } = missedRun;
+  const out =
+    kind === "routine-plan-out" && plan !== undefined && isId(plan.id) && isId(plan.name)
+      ? { id: plan.id, name: plan.name, until: plan.until }
+      : undefined;
+  if (!isId(name) || (kind !== "routine-missed" && !(out && isCount(out.until)))) return null;
   const date = (at: unknown) =>
     isCount(at) && Number.isFinite(new Date(at).getTime()) ? at : null;
   return {
@@ -644,6 +677,7 @@ function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
     dueAt: dueAt >= 0 ? date(dueAt) : null,
     timeZone: words(timeZone),
     wallAt: date(wallAt),
+    ...(out && { plan: out }),
   };
 }
 
@@ -681,7 +715,7 @@ function itemOf(
     blocks: [
       bot
         ? { kind: "text", text: message.text, messageId: message.id }
-        : { kind: "text", text: answer?.words ?? settingWords(message) },
+        : { kind: "text", text: answer?.words ?? toldWords(message) },
     ],
     model: null,
     messageId: message.id,
@@ -693,6 +727,7 @@ function itemOf(
       : {}),
     // In the person's place, sent by a routine or a bot: said, so nothing takes it as the person's.
     ...(sender === null ? {} : { sender }),
+    ...(sender === "check-in" && message.checkInId !== null && { routineId: message.checkInId }),
     ...whoseOf(message),
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
@@ -1357,9 +1392,13 @@ function staticFoldOf(
     if (from !== null) incoming.push(from);
     if (turn !== undefined && own) {
       outbox.push(outgoing(message, turn, answerOf(turnIndexes.requestByKey, message)));
-    } else if (message.line && drawnLine(message.line, message.id) === null) {
+    } else if (
+      message.line &&
+      message.line.kind !== "main-started" &&
+      drawnLine(message.line, message.id) === null
+    ) {
       // A system line is drawn from its fields, in place: one of a kind this build does not draw
-      // is left out (`drawnLine`).
+      // is left out (`drawnLine`). Who started a main chat is said in words alone (`toldWords`).
       continue;
     } else if (message.role === "system" && message.text === RESTARTED_LINE) {
       // The run an earlier engine's restart stopped says so itself (`restarted`).

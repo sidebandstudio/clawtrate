@@ -25,6 +25,7 @@ import {
 } from "@clawtrate/engine";
 import { onTestFinished } from "vitest";
 import { WebSocket } from "ws";
+import { saysWhere } from "../../../test/says-where.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   createEngineClient,
@@ -314,11 +315,13 @@ export function until<T>(
   client: EngineClient,
   pick: (state: ClawtrateState) => T | undefined | null | false,
 ): Promise<T> {
+  const here = saysWhere();
   return new Promise((resolve) => {
     const check = () => {
       const found = pick(client.state);
       if (found === undefined || found === null || found === false) return;
       stop();
+      here();
       resolve(found);
     };
     const stop = client.store.subscribe(check);

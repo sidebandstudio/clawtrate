@@ -6,6 +6,7 @@ import {
   type ClawtrateState,
   firstChoice,
   pictureWithChoice,
+  randomId,
   type AccountsState,
   type AvatarChoice,
   type BotCreationState,
@@ -13,6 +14,10 @@ import {
   type GatewayStamp,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
+import {
+  createCommand,
+  type CreateChoices,
+} from "../../../../packages/ui/src/bots/first-request.ts";
 import {
   CREATE_AND_SET_UP,
   MADE_SETUP_ASK,
@@ -87,6 +92,8 @@ export type NewBotDraft = {
   account: string | null;
   /** Unset: it asks before changes. */
   permissions?: "full" | "ask";
+  /** The Create a press sent on the engine and no answer ended (`engineCreate`). */
+  tried: TriedCreate | null;
 };
 
 export const freshNewBot = (): NewBotDraft => ({
@@ -96,7 +103,29 @@ export const freshNewBot = (): NewBotDraft => ({
   submittedJob: null,
   picture: null,
   account: null,
+  tried: null,
 });
+
+/** One Create on the engine: the id every try of it goes under, and the form it was pressed with. */
+export type TriedCreate = { id: string; form: string };
+
+/**
+ * The Create a press sends on the engine, as the desktop's New bot sends it: under the id of the
+ * one `tried` while the form is the same, so a try after a lost answer is answered with the bot the
+ * first made, never a refusal of its name (#1430). Anything the bot is made with changed since, its
+ * look too, makes it a new Create.
+ */
+export function engineCreate(
+  tried: TriedCreate | null,
+  choices: CreateChoices,
+  look: AvatarChoice | null,
+  stamp: GatewayStamp,
+) {
+  // Each press draws the picture again: the look it is drawn from stands for it.
+  const form = JSON.stringify([stamp.gatewayId, { ...choices, avatar: look }]);
+  const now = tried?.form === form ? tried : { id: randomId(), form };
+  return { tried: now, command: createCommand(choices, stamp, now.id) };
+}
 
 /**
  * The ask a bot made with New bot opens with. On the engine (`engine`) its job is already its own

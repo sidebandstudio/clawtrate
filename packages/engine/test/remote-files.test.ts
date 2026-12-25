@@ -783,9 +783,12 @@ describe("files with a message to a bot moved to another computer", { timeout: 6
   });
 
   it("#2531: a second message with files waits for its own run as any waiting message does, and runs with them", async () => {
-    const at = await movedBot(
-      scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }], SAID),
-    );
+    // The first run goes on until `going`. A script starts over in a new session, so the second run
+    // finishes in either.
+    const going = Promise.withResolvers<void>();
+    const turns: ScriptStep[][] = [[{ type: "pause", ms: 1 }], SAID];
+    const clock = { sleep: () => going.promise };
+    const at = await movedBot(new ScriptedAgent({ turns, capabilities: CAN, clock }));
     await at.send("Plan it.");
     await settle(async () => expect(at.agent.started).toHaveLength(1));
     await at.ends({ status: "running" });
@@ -794,9 +797,7 @@ describe("files with a message to a bot moved to another computer", { timeout: 6
     const messageId = (sent.made as string[])[0];
     at.me.send({ t: "command", id: "now", kind: "queued.send-now", payload: { messageId } });
     expect(await until(at.me, (frame) => frame.id === "now")).toMatchObject({ ok: false });
-    const [turn] = (await at.task()).turns;
-    const answer = { text: "Friday" };
-    await done(at.me, "command", "request.answer", { turnId: turn!.id, requestId: "q1", answer });
+    going.resolve();
     await at.ends({ status: "finished" }, { status: "finished" });
     expect(at.agent.steered).toEqual([]);
     expect(at.agent.started[1]!.files.map(({ name }) => name)).toEqual(["plan.txt"]);

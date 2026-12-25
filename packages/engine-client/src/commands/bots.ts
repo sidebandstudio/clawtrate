@@ -66,7 +66,13 @@ const STALE = "stale";
 const JOB = "SOUL.md";
 
 type BotFile = { text: string; hash: string | null };
-type FileEntry = { name: string; size: number; hash: string | null };
+type FileEntry = {
+  name: string;
+  size: number;
+  hash: string | null;
+  /** Not there from an older engine. */
+  changedAt?: number;
+};
 
 /** The job a `SOUL.md` holds: none without the file, or with only blank text in it. */
 const jobOf = ({ text, hash }: BotFile) =>
@@ -413,19 +419,26 @@ export const BOT_COMMANDS = {
   },
   async changeBotAccount(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, effort } = command;
+    const { botId, effort, withoutAsking } = command;
     const on = runsOn(client, command.account, command.provider);
     const model = modelOf(command.model);
     // With none named, the engine starts the bot on the subscription's own (#2988), as it needs one.
     const starts = model === null && CHOICE_REQUIRED[on.agent];
-    await client.command("bot.update", { botId, ...on, ...(!starts && { model }), effort });
+    await client.command("bot.update", {
+      ...{ botId, ...on, effort },
+      ...(!starts && { model }),
+      ...(withoutAsking !== undefined && { withoutAsking }),
+    });
   },
 
   async moveBot(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, worksOn, account } = command;
+    const { botId, worksOn, account, withoutAsking } = command;
     const { subscription } = runsOn(client, account, account.split(":")[0]!);
-    await client.command("bot.relocate", { botId, worksOn, subscription });
+    await client.command("bot.relocate", {
+      ...{ botId, worksOn, subscription },
+      ...(withoutAsking !== undefined && { withoutAsking }),
+    });
   },
 
   async readBotInstructions(command, { client }) {
@@ -449,7 +462,7 @@ export const BOT_COMMANDS = {
     };
     const memory: MemoryFile[] = files
       .filter((file) => isNote(file.name))
-      .map((file) => ({ path: file.name, hash: file.hash, modifiedAt: null }));
+      .map(({ name, hash, changedAt }) => ({ path: name, hash, modifiedAt: changedAt ?? null }));
     return { files: memory, notesError: null, truncated: false };
   },
   async listMemoryItems(command, { client }) {

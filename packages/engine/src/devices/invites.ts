@@ -12,6 +12,8 @@ export const ROLES: readonly Role[] = ["owner", "manager", "member"];
 const NO_ROLE = "Choose what they can do.";
 const MEMBERS_ONLY = "A Manager can invite Members only.";
 export const NO_PERSON = "That person isn't here any more.";
+/** Why a Member gets no code for another device of theirs. */
+export const OWNER_ADDS = "An Owner can add another device for you.";
 const NO_INVITE = "That code isn't open any more.";
 
 /** What a code made for a person of the engine says of them. */
@@ -57,22 +59,25 @@ export function inviteFrom(
   return { personId, joins: { name: named.name, role: wanted }, by: askerOf(devices, caller) };
 }
 
-/**
- * What `person.device.code` makes a code for: another device of someone here, whose role stays. Made
- * by whoever may invite that role.
- */
+/** Whether someone adds a device for a person: an Owner for anyone, a Manager for themselves. */
+const addsDevice = (caller: Asked, asker: string | null, personId: string): boolean =>
+  mayInvite(caller.role, caller.owner === true).length === ROLES.length ||
+  (caller.role === "manager" && asker === personId);
+
+/** What `person.device.code` makes a code for: another device of someone here, whose role stays. */
 export function deviceFor(
   state: StateView,
   devices: Devices,
   { personId }: Payload,
   caller: Asked,
 ): PersonCode | { refused: string } {
-  const allowed = mayInvite(caller.role, caller.owner === true);
-  if (allowed.length === 0) return { refused: OWNER_DOES };
+  const by = askerOf(devices, caller);
+  if (caller.role === "member" && by !== null && by === personId) return { refused: OWNER_ADDS };
+  if (mayInvite(caller.role, caller.owner === true).length === 0) return { refused: OWNER_DOES };
   const person = typeof personId === "string" ? state.person(personId) : undefined;
   if (person === undefined || person.removed) return { refused: NO_PERSON };
-  if (!allowed.includes(person.role)) return { refused: OWNER_DOES };
-  return { personId: personId as string, by: askerOf(devices, caller) };
+  if (!addsDevice(caller, by, personId as string)) return { refused: OWNER_DOES };
+  return { personId: personId as string, by };
 }
 
 /** Takes back an open invite, or a code for a device of someone's: a Manager only their own. */
@@ -109,12 +114,13 @@ export function peopleList(
     ...(name !== undefined && { name }),
     owner: true,
     role: "owner",
-    ...(caller.owner === true && { you: true as const }),
+    ...(caller.owner === true && { you: true as const, addsDevice: true as const }),
     devices: devices.ownedBy(null),
   };
   const others = state.people().map((person): PersonListed => ({
     ...person,
     ...(person.id === me && { you: true as const }),
+    ...(addsDevice(caller, me, person.id) && { addsDevice: true as const }),
     devices: devices.ownedBy(person.id),
   }));
   const open = devices

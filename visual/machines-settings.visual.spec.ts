@@ -236,6 +236,51 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("ssh-page"));
       });
 
+      if (theme === "dark") {
+        /** As a press just connected to another Clawtrate on homelab than the one known. */
+        const another = async (page: Page) => {
+          await page.evaluate(() => {
+            const { clawtrateFixture } = window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              };
+            };
+            clawtrateFixture.setState((state) => ({
+              ...state,
+              newEngine: { id: "engine-1", name: "homelab" },
+            }));
+          });
+          const notice = page.getByTestId("rail-notice");
+          await expect(notice).toContainText(
+            "Clawtrate on homelab isn't the one this Mac knew, so its bots and chats may be different.",
+          );
+          return notice;
+        };
+
+        test("#5462: a computer whose Clawtrate has changed is said on its page until it is dismissed", async ({
+          page,
+        }) => {
+          const settings = await open(page, theme, onBox());
+          await machinePage(page, settings, "ssh");
+          const notice = await another(page);
+          await picture(page, name("new-engine"));
+          await notice.getByRole("button", { name: "Dismiss notice" }).click();
+          await expect(notice).toHaveCount(0);
+        });
+
+        test("#5462: a computer whose Clawtrate has changed is said beside the chat", async ({
+          page,
+        }) => {
+          await openFixture(
+            page,
+            `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected`,
+            theme,
+          );
+          await another(page);
+          await picture(page, name("new-engine-chat"));
+        });
+      }
+
       /** The SSH machine's page with its phone's code asked for, answered with `phone`. */
       const phonePage = async (page: Page, phone: unknown, joins = false) => {
         const settings = await open(page, theme, onBox(), null, phone, joins);
@@ -302,7 +347,7 @@ for (const theme of ["dark", "light"] as const) {
         for (const [state, line, button] of [
           [
             "no-phone",
-            "Your phone can't reach homelab yet. Check that Tailscale is on and signed in on homelab, then press Try again.",
+            "Your other devices can't reach homelab yet. Check that Tailscale is on and signed in on homelab, then press Try again.",
             "Try again",
           ],
           ["not-installed", "Clawtrate isn't installed on homelab any more.", "Install again"],
@@ -311,11 +356,7 @@ for (const theme of ["dark", "light"] as const) {
             "Clawtrate isn't running on homelab. Press Try again to start it there.",
             "Try again",
           ],
-          [
-            "phone-code-failed",
-            "Couldn't make a code for your phone. Press Try again.",
-            "Try again",
-          ],
+          ["phone-code-failed", "Couldn't make a code. Press Try again.", "Try again"],
         ] as const)
           test(`the SSH machine's phone: ${state}`, async ({ page }) => {
             const card = await phonePage(page, { kind: "refused", state, at: "pair" });
@@ -355,7 +396,7 @@ for (const theme of ["dark", "light"] as const) {
         });
         await machinePage(page, settings, "ssh");
         const card = settings.getByTestId("other-waiting");
-        await expect(card.getByRole("status")).toHaveText("Engine restarting…");
+        await expect(card.getByRole("status")).toHaveText("Restarting Clawtrate on homelab…");
         await expect(card.getByRole("button")).toHaveCount(0);
         await picture(page, name("ssh-restarting"));
       });
@@ -444,6 +485,55 @@ for (const theme of ["dark", "light"] as const) {
         await line.getByRole("button", { name: /^About/ }).click();
         await expect(settings.getByText("loginctl disable-linger sam")).toBeVisible();
         await picture(page, name("removed"));
+      });
+
+      test("#5139: removed while Tailscale may keep its address, its i open", async ({ page }) => {
+        const settings = await open(page, theme, onBox(), {
+          state: "removed",
+          lingering: "off",
+          lingerOffCommand: null,
+          tailscaleOffCommands: ["tailscale serve --https=443 --set-path=/ off"],
+        });
+        await machinePage(page, settings, "ssh");
+        const sheet = await removeSheet(page, settings, /^Remove Clawtrate from homelab/);
+        await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+        await expect(sheet).toHaveCount(0);
+        const line = settings.getByTestId("machine-removed");
+        await expect(line).toContainText(
+          "Removed Clawtrate from homelab. Your bots and their files stay there, and its address on Tailscale may too.",
+        );
+        await line.getByRole("button", { name: /^About/ }).click();
+        await expect(
+          settings.getByText(
+            "If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run this on homelab:",
+          ),
+        ).toBeVisible();
+        await expect(
+          settings.getByText("tailscale serve --https=443 --set-path=/ off"),
+        ).toBeVisible();
+        await expect(settings.getByText(/Lingering/)).toHaveCount(0);
+        await picture(page, name("removed-tailscale"));
+      });
+
+      test("#5139: removed with lingering on too: the address comes first, then lingering", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, onBox(), {
+          state: "removed",
+          lingering: "on",
+          lingerOffCommand: "loginctl disable-linger sam",
+          tailscaleOffCommands: ["tailscale serve --https=443 --set-path=/ off"],
+        });
+        await machinePage(page, settings, "ssh");
+        const sheet = await removeSheet(page, settings, /^Remove Clawtrate from homelab/);
+        await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+        await expect(sheet).toHaveCount(0);
+        const line = settings.getByTestId("machine-removed");
+        await line.getByRole("button", { name: /^About/ }).click();
+        await expect(line).toContainText(
+          /If the address is still there.*tailscale serve.*Lingering stays on.*loginctl disable-linger sam/s,
+        );
+        await picture(page, name("removed-tailscale-lingering"));
       });
 
       test("a computer added with a setup code: its page", async ({ page }) => {

@@ -12,9 +12,11 @@ import type {
   PhoneTailscaleCode,
   PhoneWifiCode,
   SharingOff,
+  TailscaleLook,
   TailscaleOff,
   TailscaleProblem,
   WifiOn,
+  WifiProblem,
 } from "@clawtrate/core";
 import {
   EngineRefusal,
@@ -49,6 +51,13 @@ export function takenPort(error: unknown): number | undefined {
   return Number.isInteger(port) && error.reason === lanPortTaken(port) ? port : undefined;
 }
 
+/** Why the engine refused to turn the local network on, as a kind. */
+export function wifiProblem(error: unknown): WifiProblem {
+  const port = takenPort(error);
+  if (port !== undefined) return { kind: "port-taken", port };
+  return keyMissing(error) ?? { kind: "failed" };
+}
+
 /** Turns the local network on, when it isn't: on, or why not, as a kind. */
 export async function wifiOn(engine: OwnerCalls, caller: () => boolean): Promise<WifiOn> {
   const failed = { kind: "failed" } as const;
@@ -57,8 +66,7 @@ export async function wifiOn(engine: OwnerCalls, caller: () => boolean): Promise
   try {
     on = await engine.call("lan.on", {});
   } catch (error) {
-    const port = takenPort(error);
-    return port === undefined ? (keyMissing(error) ?? failed) : { kind: "port-taken", port };
+    return wifiProblem(error);
   }
   const { addresses } = (on ?? {}) as { addresses?: unknown };
   return Array.isArray(addresses) && addresses.length === 0
@@ -230,7 +238,7 @@ const thrown = (error: unknown): "refused" | "failed" =>
   error instanceof EngineRefusal || error instanceof NotAvailable ? "refused" : "failed";
 
 /** The engine's answer to `tunnel.on`: the host its entry serves the engine at, or why none. */
-function tunnelHost(on: unknown): { host: string } | { reason: TailscaleProblem } {
+export function tunnelHost(on: unknown): { host: string } | { reason: TailscaleProblem } {
   const { result, host, reason } = (on ?? {}) as Record<string, unknown>;
   if (result === "on" && typeof host === "string" && host !== "") return { host };
   return { reason: result === "failed" ? reasonOf(ON_REASONS, reason) : "failed" };
@@ -290,6 +298,28 @@ export async function tailscaleOff(
   return { kind: "failed", reason: result === "failed" ? reasonOf(OFF_REASONS, reason) : "failed" };
 }
 
+/**
+ * A screen's look at Tailscale as it opens: the engine looks, unless it just did, and its shell
+ * shows what it saw. A look that couldn't read Tailscale (`failed`) tells nothing of the entry.
+ */
+export async function tailscaleLook(
+  engine: OwnerCalls,
+  target: () => boolean,
+): Promise<TailscaleLook> {
+  if (!target()) return { kind: "failed", reason: "refused" };
+  let looked: unknown;
+  try {
+    looked = await engine.call("tunnel.look", {});
+  } catch (error) {
+    return { kind: "failed", reason: thrown(error) };
+  }
+  const { tunnel } = (looked ?? {}) as Record<string, unknown>;
+  const { available, reason } = (tunnel ?? {}) as Record<string, unknown>;
+  if (typeof available !== "boolean" || (!available && reason === "failed"))
+    return { kind: "failed", reason: "failed" };
+  return { kind: "looked" };
+}
+
 /** The host's side of the three, on this computer's engine. */
 export interface PhoneWifiHost {
   code(caller: () => boolean): Promise<PhoneWifiCode>;
@@ -303,6 +333,8 @@ export interface PhoneWifiHost {
    */
   tailscaleCode(engineId: string, caller: () => boolean): Promise<PhoneTailscaleCode>;
   tailscaleOff(engineId: string, caller: () => boolean): Promise<TailscaleOff>;
+  /** A look at Tailscale on that engine, beside either ask: it changes nothing. */
+  tailscaleLook(engineId: string, caller: () => boolean): Promise<TailscaleLook>;
   renewKey(caller: () => boolean): Promise<EngineKeyRenewal>;
   /** Stops following the engine's word that a code was redeemed. */
   stop(): void;
@@ -388,6 +420,8 @@ export function phoneWifiHost(engine: OwnerEngine, shown?: ShownView): PhoneWifi
       oneAtATime({ kind: "failed", reason: "busy" }, () =>
         tailscaleOff(engine, phoneTarget(engine, local(caller), engineId)),
       ),
+    tailscaleLook: (engineId, caller) =>
+      tailscaleLook(engine, phoneTarget(engine, local(caller), engineId)),
     renewKey: (caller) => renewKey(engine, caller),
     stop() {
       unfollow();

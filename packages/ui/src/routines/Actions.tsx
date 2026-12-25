@@ -38,10 +38,6 @@ export function deletesAtOnce(connection: Pick<ConnectionState, "routineRestore"
   return connection.routineRestore === true;
 }
 
-export function canManage(connection: ConnectionState): boolean {
-  return connection.status === "connected" && connection.canManage;
-}
-
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export type { RunNote };
@@ -71,7 +67,7 @@ export function useRoutineActions(
   const bridge = useBridge();
   /** A switch turned and not yet confirmed: the value it shows meanwhile. */
   const [pending, setPending] = useState<Record<string, boolean>>({});
-  /** A pause or resume that failed, said under its row. */
+  /** A pause or resume that failed, said under its row and on its page. */
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [runs, setRuns] = useState<Record<string, RunNote>>({});
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -97,6 +93,7 @@ export function useRoutineActions(
   const putNote = (id: string, value: string | null) => setNotes((all) => assign(all, id, value));
   const putRun = (id: string, value: RunNote | null) => setRuns((all) => assign(all, id, value));
 
+  /** Whether the engine confirmed it. */
   const setEnabled = useCallback(
     async function setRoutineEnabled(
       routine: Routine,
@@ -104,7 +101,7 @@ export function useRoutineActions(
       undoing = false,
       /** An Undo's: the change it undoes, so it does nothing once another has superseded it. */
       ifChange?: string | null,
-    ): Promise<void> {
+    ): Promise<boolean> {
       putPending(routine.id, enabled);
       if (!undoing) haptic("align");
       putNote(routine.id, null);
@@ -142,8 +139,10 @@ export function useRoutineActions(
                 void setRoutineEnabled({ ...routine, enabled }, !enabled, true, result.change),
             },
           });
+        return result.status === "saved";
       } catch (error) {
         failed(`Couldn't ${word}: ${errorText(error)}`);
+        return false;
       } finally {
         putPending(routine.id, null);
       }
@@ -314,6 +313,16 @@ export function RunNoteLine({ note, paused }: { note: RunNote | undefined; pause
       data-tone={note.status === "failed" ? "danger" : undefined}
     >
       {runNoteWords(note, paused)}
+    </p>
+  );
+}
+
+/** Under the page's header: why a pause or resume failed, as its row says it. */
+export function SwitchNoteLine({ note }: { note: string | undefined }) {
+  if (note === undefined) return null;
+  return (
+    <p className="r-hint r-run-note" role="alert" data-testid="switch-note" data-tone="danger">
+      {note}
     </p>
   );
 }

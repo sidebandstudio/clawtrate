@@ -16,7 +16,8 @@ import { bindSpeechServices, speechServices } from "../src/main/speech-services.
 import { desktopServices } from "../src/preload/speech-services.ts";
 
 /** Made up. No service gave it out. */
-const KEY = "made-up-KEY-0123456789-abcdef";
+// No six characters of it in a row are ones an id or a time can have.
+const KEY = "made-up-KEY-qrstuvwxyz-klmnop";
 /** Every run of six characters of it, so that no part of it goes unseen. */
 const PARTS = Array.from({ length: KEY.length - 5 }, (_, at) => KEY.slice(at, at + 6));
 const partsIn = (text: string) => PARTS.filter((part) => text.includes(part));

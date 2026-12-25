@@ -2,6 +2,7 @@
 // one account a subscription; each agent's models, its own default first, then the models its
 // program listed; and each bot's binding to the account it runs on.
 import {
+  modelsThere,
   unreadEvidence,
   type AccountsState,
   type BotBinding,
@@ -9,12 +10,14 @@ import {
   type ClawtrateState,
   type GatewayAccount,
   type ReadStamp,
+  type WorkMachine,
 } from "@clawtrate/core";
 import {
   CHOICE_REQUIRED,
   offeredBy,
   SUBSCRIPTION_NAME_MAX_CHARS,
   type BotAgent,
+  type MachineModels,
   type Shell,
   type ShellBot,
   type ShellModel,
@@ -89,6 +92,7 @@ function accountOf(
 ): GatewayAccount {
   const { agent } = subscription;
   const id = accountIdOf(subscription);
+  const models = ownModels(subscription, shell);
   const own = held.accounts.find((each) => each.id === id);
   const found = shell.agents?.find((each) => each.agent === agent);
   // The plan is reported only while ready: a look under way keeps the title it had.
@@ -137,7 +141,18 @@ function accountOf(
     ...(subscription.isDefault ? {} : { nameMax: SUBSCRIPTION_NAME_MAX_CHARS }),
     ...(subscription.startsHere ? { startsHere: true as const } : {}),
     ...(subscription.homeChanged ? { homeChanged: true as const } : {}),
-    ...(subscription.out ? { out: { until: subscription.out.until } } : {}),
+    // A look under way says nothing of them: what was known stays.
+    ...((found?.state === "looking" ? own?.freeModels : found?.freeModels) === "offered"
+      ? { freeModels: "offered" as const }
+      : {}),
+    ...(subscription.out
+      ? {
+          out: {
+            until: subscription.out.until,
+            ...(subscription.out.skips ? { skips: true as const } : {}),
+          },
+        }
+      : {}),
     ...(!subscription.isDefault && subscription.state !== undefined
       ? {
           ownSignIn: subscription.state,
@@ -153,7 +168,15 @@ function accountOf(
         }
       : {}),
     subscription: subscription.id,
+    ...(models === null ? {} : { models }),
+    ...(subscription.noGoogle === true && { noGoogle: true as const }),
   };
+}
+
+/** A named subscription's own models, where they aren't the ones its agent lists. */
+function ownModels({ agent, id }: ShellSubscription, shell: Shell): CatalogModel[] | null {
+  const own = subscriptionModels({ agent, subscription: id }, shell.subscriptions);
+  return JSON.stringify(own) === JSON.stringify(agentModels(agent, shell)) ? null : own;
 }
 
 /** A model the agent's program listed, as the screens read a row of a gateway's catalog. */
@@ -165,6 +188,8 @@ const catalogOf = (agent: BotAgent, model: ShellModel): CatalogModel => ({
   levels: model.efforts,
   defaultLevel: model.defaultEffort,
   supportsFast: model.fast,
+  ...(model.note === undefined ? {} : { note: model.note }),
+  ...(model.noGoogle === true && { noGoogle: true as const }),
 });
 
 /**
@@ -173,9 +198,9 @@ const catalogOf = (agent: BotAgent, model: ShellModel): CatalogModel => ({
  * listed none offers its default alone, with no effort and no fast mode, as a turn runs it.
  *
  * A bot on a named subscription runs on that subscription's own list when it has one
- * (`modelsListed`), and on its agent's otherwise. The accounts hold one list an agent, as the
- * screens read models by provider alone: they show the agent's list, and the checks this client
- * makes for a bot (its fast mode, a task's models) read the bot's own (`subscriptionModels`).
+ * (`modelsListed`), and on its agent's otherwise. The accounts' `models` hold one list an agent; a
+ * subscription's own is on its account (`GatewayAccount.models`), and the checks this client makes
+ * for a bot (its fast mode, a task's models) read the bot's own (`subscriptionModels`).
  */
 export function agentModels(agent: BotAgent, shell: Shell): CatalogModel[] {
   const found = shell.agents?.find((each) => each.agent === agent);
@@ -196,8 +221,16 @@ export function subscriptionModels(
   return own?.modelsListed === true ? listModels(bot.agent, own.models) : null;
 }
 
+/** The models a machine's programs list, as `machine.models` answers, of the agents known here. */
+export const machineCatalog = (agents: MachineModels["agents"]): CatalogModel[] =>
+  agents.flatMap(({ agent, models }) =>
+    AGENT_NAMES[agent] === undefined ? [] : listModels(agent, models),
+  );
+
 function listModels(agent: BotAgent, listed: readonly ShellModel[]): CatalogModel[] {
   const own = listed.find((each) => each.isDefault);
+  // What a bot made on it with no model named starts on, as the engine chooses it (`startingModel`).
+  const starts = own ?? (CHOICE_REQUIRED[agent] ? listed[0] : undefined);
   return [
     {
       ...catalogOf(agent, {
@@ -207,6 +240,8 @@ function listModels(agent: BotAgent, listed: readonly ShellModel[]): CatalogMode
         efforts: own?.efforts ?? [],
         defaultEffort: own?.defaultEffort ?? null,
         fast: own?.fast === true,
+        ...(starts?.pickNote === undefined ? {} : { note: starts.pickNote }),
+        ...(starts?.noGoogle === true && { noGoogle: true as const }),
       }),
       ...(own ? { today: own.name } : {}),
     },
@@ -217,13 +252,16 @@ function listModels(agent: BotAgent, listed: readonly ShellModel[]): CatalogMode
 /**
  * The levels the bot's model offers now, as the engine reads them for Undo of its effort (`modelOf`
  * in its `bots/run-settings.ts`): none for a model its list doesn't have. Undefined where the
- * engine doesn't look at its agent.
+ * engine doesn't look at its agent, and while the machine it works on hasn't said its models.
  */
-function levelsOf(bot: ShellBot, shell: Shell): string[] | undefined {
+function levelsOf(bot: ShellBot, shell: Shell, machines?: WorkMachine[]): string[] | undefined {
   const looked = shell.agents?.some((each) => each.agent === bot.agent) === true;
   const models =
-    subscriptionModels(bot, shell.subscriptions) ?? (looked ? agentModels(bot.agent, shell) : null);
-  if (models === null) return undefined;
+    bot.worksOn === undefined
+      ? (subscriptionModels(bot, shell.subscriptions) ??
+        (looked ? agentModels(bot.agent, shell) : undefined))
+      : modelsThere(machines, bot.worksOn, bot.agent);
+  if (models === undefined) return undefined;
   return models.find((each) => each.id === (bot.model ?? DEFAULT_MODEL))?.levels ?? [];
 }
 
@@ -237,8 +275,13 @@ export const needsModel = (
   CHOICE_REQUIRED[bot.agent] && (bot.model === null || bot.modelSubscription !== bot.subscription);
 
 /** A bot's binding: the account of its subscription, and its model or the agent's default. */
-function bindingOf(bot: ShellBot, accounts: readonly GatewayAccount[], shell: Shell): BotBinding {
-  const levels = levelsOf(bot, shell);
+function bindingOf(
+  bot: ShellBot,
+  accounts: readonly GatewayAccount[],
+  shell: Shell,
+  machines?: WorkMachine[],
+): BotBinding {
+  const levels = levelsOf(bot, shell, machines);
   const account = accountIdOf({ agent: bot.agent, id: bot.subscription });
   const model = bot.model ?? DEFAULT_MODEL;
   return {
@@ -295,7 +338,7 @@ export function foldAccounts(
   const models = agents.flatMap((agent) => agentModels(agent, shell));
   const bindings = keepBindings(
     held.bindings,
-    shownBots(shell).map((bot) => bindingOf(bot, accounts, shell)),
+    shownBots(shell).map((bot) => bindingOf(bot, accounts, shell, state.workMachines)),
   );
   const next: AccountsState = {
     ...held,
@@ -311,8 +354,8 @@ export function foldAccounts(
   };
   const shown = (each: AccountsState) =>
     JSON.stringify([each.status, each.readOn, each.labels, each.accounts, each.models]);
-  // Named catalogs stay in the shell. Refresh readers even when only one of those changed
-  // and the provider's shared catalog is identical.
+  // The designer asks for the named catalogs again when the accounts change: also when one was only
+  // read again, with nothing changed in what is shown.
   const ownModelsChanged =
     previous &&
     shell.subscriptions.some((row, index) => {

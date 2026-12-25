@@ -17,7 +17,7 @@ export type FoundMachine = {
 
 /**
  * One call's result, as the machines package gave it: its `state`, and the fields the package
- * gives with that state (`at`, `runOnce`, `lingerCommand`, `phone`, …), each its own fixed word or
+ * gives with that state (`at`, `key`, `lingerCommand`, `phone`, …), each its own fixed word or
  * checked value.
  */
 export type MachineResult = { readonly state: string };
@@ -39,7 +39,19 @@ export type MachineRun = {
   opened?: false;
   /** Connect again, of a machine kept here; else an Add. */
   again?: true;
+  /** The window that pressed it, when one did. */
+  by?: string;
 };
+
+/** The key a computer that isn't known here showed, as `ssh` writes it: its kind and fingerprint. */
+export type ShownKey = { type: string; fingerprint: string };
+
+/** The key a run stopped at, for the person to say yes to before anything signs in; else null. */
+export function shownKeyOf({ status, results }: MachineRun): ShownKey | null {
+  const stop = results.connect ?? results.reach;
+  if (status !== "stopped" || stop?.state !== "host-unknown") return null;
+  return (stop as { key?: ShownKey }).key ?? null;
+}
 
 /** The machine kept here. */
 export type KeptMachineState = {
@@ -147,11 +159,15 @@ export type MachineCheck = {
   key: number;
   /** The id of the machine kept here that it is for; absent while that machine is first added. */
   id?: string;
+  /** In place of `id` then: the name `ssh` reaches it by, which an Add again takes. */
+  target?: string;
 };
 
 /** The most machines the window is told of. */
 export const MAX_KEPT_MACHINES = 64;
 /** The longest name a machine command takes: `user@host` at its longest. */
 export const MAX_SSH_NAME_CHARS = 286;
+/** The longest fingerprint of a computer's key. */
+export const MAX_KEY_PRINT_CHARS = 64;
 /** The most JSON characters of a run's results kept in the state. */
 export const MAX_MACHINE_RESULTS_CHARS = 2048;

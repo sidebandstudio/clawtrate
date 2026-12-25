@@ -39,9 +39,10 @@ import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
 import { fullDate, machineName } from "../format.ts";
 import { isNotAvailable } from "../NotAvailable.tsx";
 import { railTaskTitle } from "../rail-task-title.ts";
-import { BackIcon, ChevronIcon, ClockIcon, RowsIcon } from "../icons.tsx";
+import { ChevronIcon, ClockIcon, RowsIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
+  BackTo,
   AgentTile,
   PageAction,
   SettingsCard,
@@ -590,11 +591,11 @@ const PRICES_READ = new Date(`${PRICE_SOURCES.claude.read}T12:00:00`).toLocaleDa
   year: "numeric",
 });
 
-/** Under the API equivalent, how much of the use it covers, where that isn't all of it. */
-const coverage = (covered: number) =>
+/** Under the API equivalent: that nobody owes it, and how much of the use it covers, unless all. */
+export const costNote = (covered: number) =>
   covered < 1
-    ? `Prices cover ${Math.min(99, Math.max(1, Math.floor(covered * 100)))}% of tokens`
-    : undefined;
+    ? `Not a bill · Prices cover ${Math.min(99, Math.max(1, Math.floor(covered * 100)))}% of tokens`
+    : "Not a bill";
 
 /**
  * The large figures, each choosing what the chart shows; the lines; the chart; its range and View
@@ -643,7 +644,7 @@ function Report({
     none[kind]
       ? MISSING_WORDS[none[kind]]
       : kind === "cost" && cost
-        ? coverage(cost.covered)
+        ? costNote(cost.covered)
         : undefined;
   const bucket = (start: number) => bucketName(start, view.every, zone, view.every === "hour");
   const counted = history.countedFrom;
@@ -1576,19 +1577,8 @@ export function useUsagePage({
     const on = history ? accountsOf(history, bot, accounts) : [];
     return {
       title: <bdi>{names.bot(bot)}</bdi>,
-      backTo: USAGE,
       mark: <Face bot={own} className="u-title-face" />,
-      back: (
-        <button
-          type="button"
-          className="icon-button b-back"
-          data-variant="quiet"
-          aria-label={`Back to ${USAGE}`}
-          onClick={() => show(null)}
-        >
-          <BackIcon />
-        </button>
-      ),
+      back: <BackTo name={USAGE} onClick={() => show(null)} />,
       body: page(
         <>
           {read.online && own?.weekLimit !== undefined && (

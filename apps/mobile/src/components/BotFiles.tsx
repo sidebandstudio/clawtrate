@@ -30,13 +30,13 @@ import {
 } from "../presentation/document-previews.ts";
 import { fileSize } from "../presentation/sent-files.ts";
 import { stampTime } from "../../../../packages/ui/src/format.ts";
+import { readFailedTitle } from "../../../../packages/ui/src/bots/knowledge-words.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
-import { splitBotFiles, type BotAttachment } from "../transcript.ts";
+import type { BotAttachment } from "../transcript.ts";
 import { BotPicture } from "./BotPicture.tsx";
 import { FileIcon } from "./icons.tsx";
-import { LookedAtPictures } from "./LookedAtPictures.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 const InteractivePage = lazy(() => import("./InteractivePage.tsx"));
@@ -52,20 +52,19 @@ function useThumbnail(file: ChatFile, taskKey: string, drawnOn: ShownStamp, visi
 
   useEffect(() => {
     if (key === null || artifactId === null || documentThumbnails.get(key) !== null) return;
-    let visible = true;
+    const row = createViewer();
     const connection = client.store.get().connection;
     const source = { getState: client.store.get, subscribe: client.store.subscribe };
-    const gone = () => !visible || !samePreviewConnection(connection, source.getState().connection);
+    const gone = () =>
+      row.gone() || !samePreviewConnection(connection, source.getState().connection);
     void readBotFile(send, source, drawnOn, taskKey, artifactId, gone)
       .then(async (read) => {
         if (read?.status !== "content" || gone()) return;
-        const image = await previews.thumbnail(name, read.bytes);
+        const image = await previews.thumbnail(name, read.bytes, row);
         if (image && !gone()) documentThumbnails.put(key, image);
       })
       .catch(() => {});
-    return () => {
-      visible = false;
-    };
+    return row.leave;
   }, [key, artifactId, client, send, drawnOn, taskKey, previews, name]);
   return thumbnail;
 }
@@ -79,7 +78,7 @@ function usePreview(
   drawnOn: ShownStamp,
   onOpen: ((file: Attachment) => void) | undefined,
 ) {
-  const { send, client, previews } = useRuntime();
+  const { send, client, previews, redact } = useRuntime();
   // A row that has left the screen reads nothing more and opens no sheet. It is marked gone in
   // the commit that removes it (a layout effect's cleanup runs then, not after paint), and that
   // reaches a share waiting to be presented at once (`host/share.ts`).
@@ -132,10 +131,7 @@ function usePreview(
           return fail(W.tooLarge, false);
         }
         if (read.status === "failed")
-          return fail(
-            read.retryable ? "Couldn't read this file." : "This file is unavailable.",
-            read.retryable,
-          );
+          return fail(redact(`${readFailedTitle(name)} ${read.message}`), read.retryable);
         setReading(false);
         const time = file.sentAt === undefined ? null : `Sent ${stampTime(file.sentAt)}`;
         const end = await previews.open(name, read.bytes, shown, time);
@@ -509,7 +505,6 @@ export function BotFiles({
   fill?: boolean;
   onOpen?: ((file: Attachment) => void) | undefined;
 }) {
-  const { shown, lookedAt } = fill ? { shown: files, lookedAt: [] } : splitBotFiles(files);
   const pictureKey = JSON.stringify([
     taskKey,
     drawnOn.target,
@@ -522,7 +517,7 @@ export function BotFiles({
       testID="bot-files"
       style={{ alignSelf: "stretch", alignItems: fill ? "stretch" : "flex-start", gap: 6 }}
     >
-      {shown.map((file, index) =>
+      {files.map((file, index) =>
         !fill && file.picture ? (
           <BotPicture
             key={`${pictureKey}:${file.artifactId}`}
@@ -544,16 +539,6 @@ export function BotFiles({
             onOpen={onOpen}
           />
         ),
-      )}
-      {lookedAt.length > 0 && (
-        <LookedAtPictures
-          key={pictureKey}
-          taskKey={taskKey}
-          pictures={lookedAt}
-          drawnOn={drawnOn}
-          canLoad={canLoad}
-          onScreen={onScreen}
-        />
       )}
     </View>
   );

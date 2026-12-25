@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
-import { ASK_FIRST_TOOLS, ASKS_HELD, DECLINES } from "@clawtrate/agents";
+import { ASK_FIRST_TOOLS, asksHeld, ASKS_HELD, DECLINES } from "@clawtrate/agents";
 import { FOLLOW_LOOK_MS, type AgentWork } from "./agents/setup.ts";
 import {
   appSettingChange,
@@ -31,6 +31,7 @@ import { briefOf } from "./devices/brief.ts";
 import { askedOnce } from "./bots/can-ask.ts";
 import { botChangers, botChanges, isOwnersLine } from "./bots/changes.ts";
 import { deletedBots } from "./bots/deleted.ts";
+import type { DiskNames } from "./bots/index.ts";
 import type { OwnSkills } from "./bots/own-skills.ts";
 import { isOwnSkillKey, putSkillBack } from "./bots/skill-changes.ts";
 import {
@@ -51,15 +52,20 @@ import {
   mailRefused,
   peopleOn,
   seesMail,
+  shown as personShown,
   viewerShown,
   type Viewer,
 } from "./devices/people.ts";
 import {
   chatFor,
+  archivable,
+  unreadFor,
   hitsFor,
   movedFor,
   isToldApart,
   lineFor,
+  movedLineFor,
+  namesComputer,
   cantWrite,
   notTheirs,
   notWritten,
@@ -78,6 +84,7 @@ import {
 } from "./devices/writes.ts";
 import { tells } from "./devices/waits.ts";
 import type { ListedRun } from "./checkins/state.ts";
+import type { UnreadRoutine } from "./checkins/unread.ts";
 import {
   answerableApproval,
   createPushNotifier,
@@ -157,6 +164,7 @@ import {
 } from "./wire/frames.ts";
 import { CALLS, CALLS_OFF } from "./calls/on.ts";
 import { CALL_NOT_SETTLEABLE, CALL_NOT_YOURS, callNamed } from "./calls/record.ts";
+import { shownGoogle } from "./connections/google-models.ts";
 import { connectedAccounts } from "./connections/record.ts";
 import {
   answersInWords,
@@ -181,6 +189,7 @@ import {
   type WeekLimitRefused,
   type Scope,
   type ServerFrame,
+  type Shell,
 } from "./wire/protocol.ts";
 import type {
   AgentRequest,
@@ -368,8 +377,8 @@ export interface EngineServerOptions {
   push?: { url: string; log?: (line: string) => void };
   /** Runs turns on the machines bots work on, over each one's socket; without it none runs. */
   machines?: MachineHub;
-  /** Whether the disk its bots are on holds two names that differ only in capitals. */
-  tellsCaseApart?: () => boolean;
+  /** Which names of files the disk its bots are on holds. */
+  diskNames?: () => DiskNames;
   /** When a device that joins with a code from the control socket waits for a yes (`WaitForYes`). */
   waitForYes?: WaitForYes;
   /**
@@ -429,7 +438,7 @@ export interface EngineServer {
   readonly pairedDevices: PairedDevices;
   /** What a bot's `check_bot` looks at besides the programs, as `help.check` does. */
   readonly help: HelpReach;
-  /** The last error a command threw; a client is told only that it failed. */
+  /** The last error a command threw or a socket was closed for; a client is told only that it failed. */
   readonly lastError: unknown;
   /** The calls the owner makes on devices and the tunnel, and what the shell says of both. */
   readonly owner: ServerOwner;
@@ -487,6 +496,9 @@ export type OwnerCall =
 const UNDERSTANDS = "connection.understands";
 /** The call by which a connection says no one reads a task it follows, or reads it again. */
 const UNSEEN = "task.unseen";
+const PRESENT = "task.present";
+/** How long somebody counts as at a chat after the connection last said so (`task.present`). */
+const PRESENT_MS = 45_000;
 /** The call by which a carrier says what it did with a request the engine sent it (#3873). */
 const COMPUTERS_ANSWER = "computers.answer";
 /** The same, for a request about the app's own settings. */
@@ -513,6 +525,14 @@ interface Connection {
   shell: boolean;
   /** Its shells carry the bot teams: it asked for them (`follow`). */
   botTeams: boolean;
+  /** After a whole shell it is sent only the tasks that changed: it asked for that (`follow`). */
+  changes: boolean;
+  /** Each task it holds as text, while it is sent only what changed; none before the first shell. */
+  rows: ReadonlyMap<string, string> | undefined;
+  /** How many shells it was sent since the whole one (`ShellChanges`). */
+  nth: number;
+  /** The tasks in which a run ended or a request opened since the last of them. */
+  news: Set<string>;
   /** Each followed task, with the last sequence this connection has of it. */
   tasks: Map<string, number>;
   /** Each followed task's unfollow of `live`. */
@@ -522,8 +542,12 @@ interface Connection {
    * follow of one leaves a reply in it unread.
    */
   unseen: Set<string>;
+  /** The task whose chat it said somebody is at (`task.present`), and until when that holds. */
+  present: { taskId: string; until: number } | undefined;
   /** The size of the last frame sent while nothing was waiting: it may still be going out. */
   inFlight: number;
+  /** A shell is on its way out, and whether something changed since: then the newest goes next. */
+  shellOut: "no" | "out" | "out, changed since";
   /** Aborts when the socket closes: a call still running for it is ended. */
   gone: AbortController;
   /** Whether the socket has sent anything since the last ping (its answer or a frame), or had none yet. */
@@ -657,6 +681,24 @@ function raisePayloadLimit(socket: WebSocket): void {
   receiver._maxPayload = HARD_FRAME_BYTES;
 }
 
+/**
+ * Whether the shell reads otherwise after `event`. A run's step changes only its task's `updatedAt`
+ * and `lastSequence` there, which no app shows while a run goes on, unless it changed files. An app
+ * holds a command's answer until a shell has its `sequence`, which can be a step's: so a command
+ * that made no such event sends one all the same (`command`).
+ */
+const inShell = ({ kind, payload }: StoredEvent): boolean =>
+  kind !== "item.changed" || payload.changes !== undefined;
+
+/** A shell as the connections shown the same are sent it, with its texts once they are needed. */
+interface ShellView {
+  frame: ShellFrame;
+  whole?: string;
+  /** Each task's row, by its id. */
+  rows?: ReadonlyMap<string, string>;
+}
+type ShellFrame = Extract<ServerFrame, { t: "shell" }>;
+
 /** Throws unless `secret` is long and varied enough to be the owner's. */
 export function checkOwnerSecret(secret: unknown): void {
   if (typeof secret !== "string" || secret.length < MIN_SECRET_CHARS) {
@@ -745,13 +787,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const devices = createDevices({
     rows: record.deviceRows(),
     clock,
-    ended: (ids, machines, removed) => {
+    ended: (ids, gone, removed) => {
       for (const id of ids) marks.requests.end(id, "gone");
       closeDevices((id) => ids.includes(id), removed);
       programs?.endSignInsBy(ids);
       sessionsChanged?.();
       peopleRead();
-      for (const { id, name } of machines) machineGone(id, name);
+      for (const { id, name } of gone) {
+        machines?.forget(id);
+        machineGone(id, name);
+      }
+      for (const each of connections)
+        if (each.deviceId !== undefined && !each.refused) tellOthers(each, each.deviceId);
       queueEnded();
     },
     sharingChanged: () => queueShell(),
@@ -811,6 +858,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /** Another Owner removes and renames any device but the original owner's own. */
   const isKeptFrom = (role: Standing | undefined, deviceId: string): boolean =>
     role === "owner" && isOwners([], deviceId);
+  /** Whether it is another device of the person whose the asking one is; a nobody's device has none. */
+  const isAnotherOfTheirs = (asking: string | undefined, deviceId: string): boolean => {
+    if (!peopleManaged || asking === undefined || asking === deviceId) return false;
+    const person = devices.person(asking);
+    return person !== null && devices.person(deviceId) === person;
+  };
+  /** Who made the code a person's device joined with, as `caller` is told of them. */
+  const madeByShown = (deviceId: string, caller: Caller | undefined) => {
+    const eyes = { owner: caller?.owner === true, person: caller?.from?.person ?? null };
+    const by = record.view((state) => personShown(state, devices.madeBy(deviceId), eyes));
+    return by && { by };
+  };
   const recordReads = record.readers();
   const readTable: Readonly<Record<string, DirectRequest | DirectCall>> = {
     ...recordReads,
@@ -835,8 +894,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         )
         .map((each) => ({
           ...each,
+          ...(each.person !== undefined && madeByShown(each.id, caller)),
+          // Its own mark is asked for and taken back apart from the list.
+          ...(caller?.deviceId !== undefined &&
+            caller.deviceId !== each.id &&
+            roleRefusal(caller.role, "device.owner.unmark") === undefined &&
+            isOwners([], each.id) && { mayUnmark: true as const }),
           ...((roleRefusal(caller?.role, "device.rename") !== undefined ||
-            isKeptFrom(caller?.role, each.id)) && { cantChange: true as const }),
+            isKeptFrom(caller?.role, each.id)) && {
+            cantChange: true as const,
+            ...(isAnotherOfTheirs(caller?.deviceId, each.id) && { mayRemove: true as const }),
+          }),
         })),
     }),
     "people.list": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) =>
@@ -854,6 +922,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // Today is the engine's clock's, as it is where a run is stopped.
     "bot.runs": (payload: Payload) => recordReads["bot.runs"]!({ ...payload, now: clock.now() }),
     "bot.week": (payload: Payload) => recordReads["bot.week"]!({ ...payload, now: clock.now() }),
+    // So are the 30 days after which a run is old, and the 14 of those nobody opened.
+    "checkin.runs.old": (payload: Payload) =>
+      recordReads["checkin.runs.old"]!({ ...payload, now: clock.now() }),
+    "checkins.unread": () => recordReads["checkins.unread"]!({ now: clock.now() }),
     ...readers,
   };
   const startId = randomUUID();
@@ -914,13 +986,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   let closing: Promise<void> | undefined;
   let lastError: unknown;
 
-  const sendText = (connection: Connection, text: string): void => {
+  const sendText = (connection: Connection, text: string, out?: () => void): void => {
     const { socket } = connection;
     if (socket.readyState !== WebSocket.OPEN) return;
     const waiting = bufferedAmount(socket);
     if (waiting === 0) connection.inFlight = Buffer.byteLength(text);
     else if (waiting - connection.inFlight > MAX_BUFFERED_BYTES) return void socket.terminate();
-    socket.send(text);
+    socket.send(text, out);
   };
   const send = (connection: Connection, frame: ServerFrame): void =>
     sendText(connection, JSON.stringify(frame));
@@ -952,7 +1024,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const shellFrame = (
     connection: Connection,
     shell = record.shell(clock.now(), tools?.computer !== undefined),
-  ): ServerFrame => {
+  ): ShellFrame => {
     if (isUnclaimed(connection))
       return {
         ...{ t: "shell", sequence: shell.sequence, tasks: [], bots: [], subscriptions: [] },
@@ -966,6 +1038,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const here = askedOnce(asksHere);
     const asks = (bot: WhereItRuns) => (bot.worksOn == null ? here(bot.agent) : asksFirst(bot));
     const cant = (bot: WhereItRuns) => cantChat(bot, asks(bot));
+    const sees = seesAccounts(connection);
+    const closed = accountsClosed(connection);
+    const google = (bot: ShellBot) =>
+      record.view((state) =>
+        shownGoogle(state, { ...bot, worksOn: bot.worksOn ?? null }, { accounts: sees, closed }),
+      );
     const joins = devices.joins();
     const links = options.serviceLinks?.shown(fromOf(connection.scopes ?? [], connection.deviceId));
     const member = isMember(connection);
@@ -995,8 +1073,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ? bots.map((bot) => {
               // Read with no team too: a program that needs an update is then asked again.
               const old = bot.status !== "removed" && cant(bot) && asks(bot) === "needs-update";
+              const held = bot.status === "removed" ? undefined : google(bot);
               return {
                 ...bot,
+                ...(held !== undefined && { google: held }),
                 ...(bot.status !== "removed" && canAsk && { canAsk: canAsk(bot) }),
                 ...(you !== undefined && old && { membersCantChat: "needs-update" as const }),
               };
@@ -1025,7 +1105,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ...(home !== undefined && seesFolders(connection) && { home }),
           ...programs?.signInOf(each),
         })),
-        ...(programs === undefined ? {} : { agents: programs.list() }),
+        // An app without the owner's scope signs in by code (`seesAccounts` is that scope).
+        ...(programs === undefined ? {} : { agents: programs.list(!seesAccounts(connection)) }),
         offered: [...AGENTS],
         runsOnItsOwn: options.runsOnItsOwn === true,
         sharing: devices.sharing(),
@@ -1127,22 +1208,35 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       looking ??= look().finally(() => (looking = undefined));
       void looking.then(resolve, () => resolve(undefined)).finally(cancelLate);
     });
+  /** The kinds `agent` asks about before each use that Clawtrate on that machine is too old for. */
+  const tooOldToAsk = (machineId: string, agent: string): string[] => {
+    const there = machines?.adapter(machineId, { botId: "", agent, subscription: agent });
+    if (there === undefined) return [];
+    const held = asksHeld(agent, there.capabilities());
+    return asksHeld(agent).filter((kind) => !held.includes(kind));
+  };
   /**
    * Each machine bots work on, with its agents' own sign-ins while its link says them, whether it
-   * brings its own engine's bots here now, and whether a bot there can send a file.
+   * brings its own engine's bots here now, whether a bot there can send a file, and the mark of the
+   * models its programs list.
    */
   const shellMachines = (kinds: ReadonlySet<string>): ShellMachine[] =>
     devices.list(deviceConnected, "machines").map((machine) => {
       const sendsFiles = machines?.sendsFiles(machine.id);
+      const modelsMark = machines?.allModels(machine.id)?.mark ?? undefined;
       const says = {
         ...(machines?.bringing(machine.id) === true && { bringing: true as const }),
         ...(sendsFiles !== undefined && { sendsFiles }),
+        ...(modelsMark !== undefined && { modelsMark }),
       };
       const signIns = machine.connected ? machines?.signIns(machine.id) : undefined;
       if (signIns === undefined) return { ...machine, ...says };
       const agents = Object.entries(signIns)
         .filter(([agent]) => kinds.has(agent) && isOffered(agent))
-        .map(([agent, state]) => ({ agent: agent as BotAgent, state }));
+        .map(([agent, state]) => {
+          const cant = tooOldToAsk(machine.id, agent);
+          return { agent: agent as BotAgent, state, ...(cant.length > 0 && { tooOldToAsk: cant }) };
+        });
       return { ...machine, agents, ...says };
     });
   const mayCall = (connection: Connection, kind: string): boolean => {
@@ -1265,10 +1359,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   /** The bot a message is for: in a chat it has, or the one a new chat is with or it is handed to. */
   const messagedBot = (state: StateView, kind: string, payload: Payload): unknown =>
-    kind === "message.send" ? state.task(String(payload.taskId))?.botId : payload.botId;
+    kind === "message.send" || kind === "message.at-reset"
+      ? state.task(String(payload.taskId))?.botId
+      : payload.botId;
   /** Whether a command says something to a bot: a message, or a new chat that begins with one. */
   const saysWords = (kind: string, { text, links }: Payload): boolean =>
     kind === "message.send" ||
+    kind === "message.at-reset" ||
     kind === "task.handTo" ||
     (kind === "task.create" && (text !== undefined || links !== undefined));
   /**
@@ -1510,11 +1607,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * event, to each connection. A request itself never goes by it.
    */
   let chatsFrom: ReadonlyMap<string, string> | undefined;
+  const whoStarted = (state: StateView) => (chatsFrom ??= state.chatsFrom());
   /** Chats as `viewer` is sent them: with a team, with what they can't do in each. */
   const chatsFor = <T extends Task>(tasks: T[], viewer: Viewer): T[] =>
     record.view((state) => {
       if (!state.team()) return tasks;
-      const from = (chatsFrom ??= state.chatsFrom());
+      const from = whoStarted(state);
       const marked = marksFor(state, viewer);
       return tasks.map((task) => chatFor(state, task, viewer, from, marked));
     });
@@ -1565,9 +1663,24 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ),
         }
       : called;
-    const held = viewer.owner
-      ? all
-      : { ...all, messages: all.messages.filter(({ line }) => !isOwnersLine(line)) };
+    const lines = viewer.owner
+      ? all.messages
+      : all.messages.filter(({ line }) => !isOwnersLine(line));
+    const sees = seesMachines(to);
+    // With a team, each person's message says whose it is below.
+    const labels = sees
+      ? undefined
+      : record.view((state) => {
+          const said = lines.filter(({ role }) => role === "person").map(({ id }) => id);
+          return whoseMessages(state, said, viewer);
+        });
+    const held = {
+      ...all,
+      messages: lines.map((message) => ({
+        ...movedLineFor(message, sees),
+        ...labels?.get(message.id),
+      })),
+    };
     if (!record.view((state) => state.team())) {
       if (!given.requests?.some(opensTheirs)) return held;
       const requests = record.view((state) =>
@@ -1601,9 +1714,25 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return { ...held, messages, requests: named };
   };
   /** What a search of the messages found, with who sent each. */
-  const foundFor = <T extends { hits: { messageId: string }[] }>(found: T, to: Connection): T => {
+  const foundFor = <T extends { hits: Parameters<typeof hitsFor>[1] }>(
+    found: T,
+    to: Connection,
+  ) => {
     const viewer = viewerOf(to);
-    return record.view((state) => ({ ...found, hits: hitsFor(state, found.hits, viewer) }));
+    return record.view((state) => {
+      const hits = hitsFor(state, found.hits, viewer, () => whoStarted(state));
+      return { ...found, hits };
+    });
+  };
+  /** The chats a read offers to archive many at once: those this person may. */
+  const oldRunsFor = ({ taskIds }: { taskIds: string[] }, to: Connection) => {
+    const viewer = viewerOf(to);
+    return { taskIds: record.view((state) => archivable(state, taskIds, viewer)) };
+  };
+  /** The routines whose runs this person left unread. */
+  const unreadRoutinesFor = ({ routines }: { routines: UnreadRoutine[] }, to: Connection) => {
+    const viewer = viewerOf(to);
+    return { routines: record.view((state) => unreadFor(state, routines, viewer)) };
   };
   /** What a bot team's chat reads of its bots' tasks, their requests and runs as `heldFor` has them. */
   type TeamChat = Partial<BotTeamEntries & BotTeamAskedList>;
@@ -1666,22 +1795,34 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     viewer = eventViewer(given, to),
     closed = saysAccounts(given) && accountsClosed(to),
   ) => {
-    const open = closed ? record.view((state) => closedEvent(given, state)) : given;
+    // What a program says of a command is the engine's alone (`checkins/unread.ts`).
+    const { onlyReads: _, ...payload } = given.payload;
+    const said = given.kind === "item.changed" ? { ...given, payload } : given;
+    const open = closed ? record.view((state) => closedEvent(said, state)) : said;
     const seen = viewEvent(open, to, isOwners(to.scopes ?? [], to.deviceId));
     const change = seen.kind === "message.sent" ? seen.payload.change : undefined;
     const event =
-      change === undefined
+      seen.kind !== "message.sent"
         ? seen
-        : { ...seen, payload: { ...seen.payload, change: changeFor(change as SettingChange, to) } };
+        : {
+            ...seen,
+            payload: {
+              ...movedLineFor(seen.payload, seesMachines(to)),
+              ...(change !== undefined && { change: changeFor(change as SettingChange, to) }),
+            },
+          };
     if (event.kind === "call.started") {
       const yours = isYours(to, given.payload.startedBy as string | null);
       return { ...event, payload: { ...event.payload, yours } };
     }
-    if (event.kind === "import.messages")
+    if (event.kind === "import.messages") {
+      // Asked first: the record can't be read again inside a read of it.
+      const reader = viewerOf(to);
       return {
         ...event,
-        payload: record.view((state) => movedFor(state, event.payload, viewerOf(to))),
+        payload: record.view((state) => movedFor(state, event.payload, reader)),
       };
+    }
     if (viewer === undefined) return event;
     if (event.kind === "file.put")
       return { ...event, payload: record.view((state) => putFor(state, given, viewer)) };
@@ -1734,18 +1875,28 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { ...answer, value: { ...page, checkIns: page.checkIns.map(shown) } };
     });
   };
-  /** `checkin.runs`' or `checkins.runs`' answer: a run waits only for those it tells (`waits.ts`). */
+  /**
+   * `checkin.runs`' or `checkins.runs`' answer: a run waits only for those it tells (`waits.ts`),
+   * and names the machine it starts on only to whoever is shown the machines.
+   */
   const runsFor = (kind: string, answer: ServerFrame, to: Connection): ServerFrame => {
     if (kind !== "checkin.runs" && kind !== "checkins.runs") return answer;
     if (answer.t !== "answer" || !answer.ok) return answer;
     const page = answer.value as { runs: ListedRun[] };
     const waiting = page.runs.filter(({ turn }) => turn?.waiting).map(({ turnId }) => turnId);
     const theirs = waitingRuns(waiting, to);
-    if (theirs.size === waiting.length) return answer;
+    const machines = seesMachines(to);
     const runs = page.runs.map((run) => {
-      if (!run.turn?.waiting || theirs.has(run.turnId)) return run;
-      const { waiting: _, ...turn } = run.turn;
-      return { ...run, turn };
+      if (run.turn === null) return run;
+      const { waiting: waits, waitsFor, ...turn } = run.turn;
+      return {
+        ...run,
+        turn: {
+          ...turn,
+          ...(waits && theirs.has(run.turnId) && { waiting: waits }),
+          ...(waitsFor !== undefined && machines && { waitsFor }),
+        },
+      };
     });
     return { ...answer, value: { ...page, runs } };
   };
@@ -1847,26 +1998,76 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     queueChats();
   };
 
+  /**
+   * Whether a shell goes to `connection` now. A whole one grows with every chat, so on a slow link
+   * they would pile up until the socket is cut (`MAX_BUFFERED_BYTES`): while one is on its way no
+   * other is sent, and what changed meanwhile goes in the one after it, as it stands then. On its
+   * way until `ws` calls back: the system has taken all of it, not that the app has received it, so
+   * what the system's own buffer holds can still be ahead of the next.
+   */
+  const takesShell = (connection: Connection): boolean => {
+    if (!connection.shell) return false;
+    if (connection.shellOut !== "no") connection.shellOut = "out, changed since";
+    return connection.shellOut === "no";
+  };
+  /** Each view's shell, until something in it changes: slow connections share it. */
+  const shellViews = new Map<string, ShellView>();
+  /** The shell `connection` is sent next: whole, or what changed since the one before (`changes`). */
+  const nextShell = (connection: Connection, shell?: Shell): string => {
+    const key = shellKey(connection);
+    const view = shellViews.get(key) ?? { frame: shellFrame(connection, shell) };
+    shellViews.set(key, view);
+    const { frame } = view;
+    const held = connection.rows;
+    const told = [...connection.news];
+    connection.news.clear();
+    if (connection.changes)
+      connection.rows = view.rows ??= new Map(
+        frame.tasks.map((task) => [task.id, JSON.stringify(task)]),
+      );
+    const { rows } = connection;
+    if (held === undefined || rows === undefined) return (view.whole ??= JSON.stringify(frame));
+    const nth = (connection.nth += 1);
+    const at = [...frame.tasks.keys()].filter(
+      (place) => rows.get(frame.tasks[place]!.id) !== held.get(frame.tasks[place]!.id),
+    );
+    const gone = [...held.keys()].filter((id) => !rows.has(id));
+    const tasks = at.map((place) => frame.tasks[place]!);
+    const news = told.filter((id) => rows.has(id));
+    const changed = { nth, at, gone, of: rows.size, ...(news.length > 0 && { news }) };
+    return JSON.stringify({ ...frame, tasks, changed });
+  };
+  const sendShell = (connection: Connection, text = nextShell(connection)): void => {
+    connection.shellOut = "out";
+    sendText(connection, text, () => {
+      const changed = connection.shellOut === "out, changed since";
+      connection.shellOut = "no";
+      if (!changed || !connection.shell || connection.refused || closing !== undefined) return;
+      try {
+        sendShell(connection);
+      } catch (error) {
+        lastError = error;
+      }
+    });
+  };
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;
   const queueShell = (): void => {
+    shellViews.clear();
     if (shellQueued) return;
     shellQueued = true;
     queueMicrotask(() => {
       shellQueued = false;
-      const followers = [...connections].filter((connection) => connection.shell);
+      const followers = [...connections].filter(takesShell);
       if (followers.length === 0 || closing !== undefined) return;
-      const texts = new Map<string, string>();
+      const texts: string[] = [];
       try {
         const shell = record.shell(clock.now(), tools?.computer !== undefined);
-        for (const connection of followers) {
-          const key = shellKey(connection);
-          if (!texts.has(key)) texts.set(key, JSON.stringify(shellFrame(connection, shell)));
-        }
+        for (const connection of followers) texts.push(nextShell(connection, shell));
       } catch {
         return; // The record was closed after the commit: there is nothing more to tell.
       }
-      for (const connection of followers) sendText(connection, texts.get(shellKey(connection))!);
+      followers.forEach((connection, n) => sendShell(connection, texts[n]!));
     });
   };
   let endedQueued = false;
@@ -2164,7 +2365,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // owner's own, by their credential or a device they marked as theirs. A repeat of an earlier
       // command keeps who sent that one.
       const from = fromOf(scopes, deviceId);
-      const { committed, receipt } = record.commit({
+      const { committed, receipt, events } = record.commit({
         isTheirs: (device) => isTheirCall(device, scopes, deviceId),
         id,
         kind,
@@ -2174,6 +2375,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(from && { from }),
       });
       if (committed && receipt.status === "accepted") approved?.();
+      // It changed nothing in the shell, and its answer waits in the app on one with its `sequence`.
+      if (receipt.status === "accepted" && !events.some(inShell)) queueShell();
       // A start, under any id, or a settle answers only from its own kind's receipt, or a start
       // from a settle made before it came: one of another kind kept under the id, as a record from
       // before these formats may hold, is never given back, nor any of its words or ids.
@@ -2235,15 +2438,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       frame.t === "read"
         ? [readScope(kind), readTable]
         : [callScope(kind, options.macComputer, options.virtualScreen), callers];
-    // With a team, any device may still end its own session: that only gives access away.
+    // With a team, any device may still end its own session, and anyone that of another device of
+    // theirs: that only gives access away. Two devices that are nobody's are never one person's.
+    const person = connection.deviceId === undefined ? null : devices.person(connection.deviceId);
+    const theirs =
+      peopleManaged && person !== null && devices.person(String(payload.deviceId)) === person;
     const leaves =
       role !== undefined &&
       kind === "device.revoke" &&
       (scopes.includes("read") || role === "unclaimed") &&
-      payload.deviceId === connection.deviceId;
+      (payload.deviceId === connection.deviceId || theirs);
     // A session without the scope must get the same refusal with or without the feature.
     const asksOwn = role === "unclaimed" && UNCLAIMED_KINDS.has(kind);
-    if (needs !== undefined && !leaves && !asksOwn && !scopes.includes(needs))
+    // A Member is told who can add a device for them (`deviceFor`).
+    const asksDevice = peopleManaged && role === "member" && kind === "person.device.code";
+    if (needs !== undefined && !leaves && !asksOwn && !asksDevice && !scopes.includes(needs))
       return { t: "answer", id, ok: false, reason: "not allowed" };
     const refused =
       needs === undefined || leaves ? undefined : roleRefusal(role, kind, names.own());
@@ -2624,7 +2833,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         kinds.size !== connection.kinds.size ||
         [...kinds].some((each) => !connection.kinds.has(each));
       connection.kinds = kinds;
-      if (changed && connection.shell) send(connection, shellFrame(connection));
+      if (changed && takesShell(connection)) sendShell(connection);
     }
     return {
       t: "answer",
@@ -2676,6 +2885,43 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return { t: "answer", id, ok: true, value: null };
   };
 
+  /**
+   * `task.present { taskId }`: that somebody is at this task's chat on this connection's device, for
+   * `PRESENT_MS` unless it is said again; a null `taskId` ends it. In memory only, told to nobody.
+   */
+  const present = (
+    connection: Connection,
+    scopes: readonly Scope[],
+    frame: ClientFrame & { t: "call" },
+  ): ServerFrame => {
+    const { id, payload } = frame;
+    if (!scopes.includes(callScope(PRESENT)!)) {
+      return { t: "answer", id, ok: false, reason: "not allowed" };
+    }
+    const { taskId } = payload;
+    if (taskId === null) connection.present = undefined;
+    else if (typeof taskId !== "string") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    } else if (!connection.tasks.has(taskId)) {
+      return { t: "answer", id, ok: false, reason: "not followed" };
+    } else {
+      connection.present = { taskId, until: clock.now() + PRESENT_MS };
+    }
+    return { t: "answer", id, ok: true, value: null };
+  };
+  /**
+   * Whether the person whose device this is is at the task's chat now, on another of their devices.
+   * An engine with no team is one person's, and so is every device of it.
+   */
+  const isAtChat = (taskId: string, scopes: readonly Scope[], deviceId: string): boolean =>
+    [...connections].some(
+      (each) =>
+        each.present?.taskId === taskId &&
+        clock.now() < each.present.until &&
+        (standing(scopes, deviceId) === undefined ||
+          isTheirCall(each.deviceId ?? null, scopes, deviceId)),
+    );
+
   // One live.follow subscription per followed task, stringifying each streaming piece once across
   // all connections watching that task.
   const liveChannels = new Map<string, { followers: Set<Connection>; unfollow: () => void }>();
@@ -2708,7 +2954,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
 
   const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
-    // Answered once and followed no more: it connects again when the owner says it is theirs.
+    // Answered once and followed no more: it connects again when the owner says it is theirs. Its
+    // shell is an empty one, and as it follows none, no other is ever sent after it.
     if (isUnclaimed(connection))
       return frame.stream === "shell"
         ? send(connection, shellFrame(connection))
@@ -2716,7 +2963,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (frame.stream === "shell") {
       connection.shell = true;
       connection.botTeams = frame.botTeams === true;
-      send(connection, shellFrame(connection));
+      connection.changes = frame.changes === true;
+      connection.rows = undefined;
+      connection.nth = 0;
+      shellViews.clear();
+      if (takesShell(connection)) sendShell(connection);
       tunnel?.followed();
       return programs?.followed();
     }
@@ -2798,6 +3049,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unfollowTask = (connection: Connection, taskId: string): void => {
     connection.tasks.delete(taskId);
     connection.unseen.delete(taskId);
+    if (connection.present?.taskId === taskId) connection.present = undefined;
     connection.live.get(taskId)?.();
     connection.live.delete(taskId);
   };
@@ -2832,6 +3084,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         sessionsChanged?.();
         welcome(connection, scopes, id, { device: { id, token } });
         paired({ codeId, deviceId: id, name, pairedAt: createdAt });
+        for (const each of connections)
+          if (each.deviceId !== undefined && each.deviceId !== id && !each.refused)
+            if (devices.joinedAfter(each.deviceId, createdAt).includes(id)) tellJoined(each, id);
       };
       const { administratorCommand: command } = options;
       const look = command === undefined ? undefined : options.markAdministrator;
@@ -2900,7 +3155,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (standing(given, session?.id) === "removed") return refuseRemoved(connection);
     if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
     welcome(connection, given, session?.id);
-    if (session !== undefined) markedMeanwhile(connection, session);
+    if (session !== undefined) {
+      markedMeanwhile(connection, session);
+      tellOthers(connection, session.id);
+      for (const id of devices.joinedAfter(session.id, session.seenAt)) tellJoined(connection, id);
+    }
     // Only a session with `work`, which no other scope comes with, runs turns.
     if (session !== undefined && given.includes("work")) {
       const { socket } = connection;
@@ -2924,6 +3183,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const name = devices.name(deviceId) ?? "";
       send(connection, { t: "device.marked", deviceId, name, app: marks.ownerApp() });
     }
+  };
+
+  /** Tells a person's device which others of theirs are here. */
+  const tellOthers = (connection: Connection, deviceId: string): void => {
+    const deviceIds = peopleManaged ? devices.others(deviceId) : undefined;
+    if (deviceIds !== undefined) send(connection, { t: "device.others", deviceIds });
+  };
+
+  /** Tells a person's device of another that joined as them, and who made its code. */
+  const tellJoined = (connection: Connection, deviceId: string): void => {
+    const viewer = viewerOf(connection);
+    const by = record.view((state) => personShown(state, devices.madeBy(deviceId), viewer));
+    if (!peopleManaged || by === undefined) return;
+    send(connection, { t: "device.joined", deviceId, name: devices.name(deviceId) ?? "", by });
   };
 
   /**
@@ -2971,7 +3244,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * What `bot.relocate` finds where it would move a bot, as the command comes: for a machine bots work
    * on, its name, whether it runs turns and is linked, whether two computers have connected on its
    * join, whether it has said its sign-ins, and the agents signed in there, each by its kind as the
-   * one sign-in a machine runs; for this engine (null), its own signed-in subscriptions.
+   * one sign-in a machine runs, with what Clawtrate there is too old to ask about (`tooOldToAsk`);
+   * for this engine (null), its own signed-in subscriptions.
    */
   const thereNow = (worksOn: unknown): Payload => {
     if (worksOn === null) return { known: true, ready: readyHere() };
@@ -2979,6 +3253,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (machine === undefined) return { known: false };
     const linked = machines?.linked(machine.id) === true;
     const signIns = linked ? machines!.signIns(machine.id) : undefined;
+    const ready = Object.entries(signIns ?? {}).flatMap(([agent, state]) =>
+      state === "ready" ? [agent] : [],
+    );
     return {
       known: true,
       name: names.machine(machine.id) ?? machine.name,
@@ -2986,8 +3263,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       two: machine.twoConnected === true,
       connected: machine.connected && linked,
       reported: signIns !== undefined,
-      ready: Object.entries(signIns ?? {}).flatMap(([agent, state]) =>
-        state === "ready" ? [agent] : [],
+      ready,
+      tooOldToAsk: Object.fromEntries(
+        ready.map((agent) => [agent, tooOldToAsk(machine.id, agent)]),
       ),
     };
   };
@@ -3131,6 +3409,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       replyQuotes: true,
       pushKinds: true,
       routineRestore: true,
+      sendsAtReset: true,
       ...(callsOn && { calls: true as const }),
       briefs: true,
       briefRoutines: true,
@@ -3143,6 +3422,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       queueSends: true,
       ...(given.includes("operate") && { handTo: {} }),
       botTeams: { proposals: true, open: true },
+      shellChanges: true,
       // A machine's own bots may be moved here on its link (`move.ts`), while this takes them.
       // One moved here keeps its weekly limit, and arrives with all that limits it.
       ...(scopes.includes("work") && {
@@ -3150,7 +3430,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           moves: true as const,
           movesWeekLimit: true as const,
           movesLimits: MOVED_LIMITS,
-          ...(options.tellsCaseApart?.() === true && { tellsCaseApart: true as const }),
+          // Only what its disk holds is said.
+          ...Object.fromEntries(Object.entries(options.diskNames?.() ?? {}).filter(([, is]) => is)),
         }),
         // And it takes a file a bot there sends (`offer.ts`).
         takesFiles: true as const,
@@ -3343,6 +3624,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (frame.t === "call" && frame.kind === UNSEEN) {
           return send(connection, unseen(connection, scopes, frame));
         }
+        if (frame.t === "call" && frame.kind === PRESENT) {
+          return send(connection, present(connection, scopes, frame));
+        }
         // A page of a task's history is a task sent, in the connection's view.
         const history = frame.t === "read" && frame.kind === "task.history";
         // So is what a bot team's chat reads of its bots' tasks.
@@ -3379,10 +3663,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               : frame.kind === "task.item" && accountsClosed(connection)
                 ? record.view((state) => closedItem(answer.value as { item: WorkItem }, state))
                 : frame.kind === "messages.search"
-                  ? foundFor(answer.value as { hits: { messageId: string }[] }, connection)
-                  : connection.dailyNotRun
-                    ? answer.value
-                    : viewCheckIns(frame.kind, answer.value);
+                  ? foundFor(answer.value as Parameters<typeof foundFor>[0], connection)
+                  : frame.kind === "checkin.runs.old"
+                    ? oldRunsFor(answer.value as { taskIds: string[] }, connection)
+                    : frame.kind === "checkins.unread"
+                      ? unreadRoutinesFor(answer.value as { routines: UnreadRoutine[] }, connection)
+                      : connection.dailyNotRun
+                        ? answer.value
+                        : viewCheckIns(frame.kind, answer.value);
           return {
             ...answer,
             value: listed
@@ -3418,6 +3706,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ...(role !== undefined && { role }),
           ...(!connection.deviceHost && { ownHost: true }),
           ...(deviceName && { deviceName }),
+          ...(!seesAccounts(connection) && { signsInByCode: true }),
           removed: () => deviceId !== undefined && devices.name(deviceId) === undefined,
         };
         const answer = direct(scopes, frame, connection, caller, role);
@@ -3429,8 +3718,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           return refuse(connection, "credential");
         return follow(connection, frame);
       case "unfollow":
-        if (frame.stream === "shell") connection.shell = false;
-        else unfollowTask(connection, frame.taskId);
+        if (frame.stream === "shell") {
+          connection.shell = false;
+          connection.rows = undefined;
+        } else unfollowTask(connection, frame.taskId);
         return;
       case "ping":
         return send(connection, { t: "pong" });
@@ -3446,11 +3737,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (frame.body.kind !== "agents") return connection.work?.receive(frame.body);
         // Its agents' sign-ins there are in the shell's machines: sent again only once they change,
         // and the hub takes only so many lists a minute. Nothing with remote turns off.
-        // So is whether a bot there can be held to ask first, and whether it can send a file.
+        // So is whether a bot there can be held to ask first, whether it can send a file, and the
+        // mark of its models.
         const says = () =>
           JSON.stringify([
             machines?.signIns(deviceId!),
             machines?.sendsFiles(deviceId!),
+            machines?.allModels(deviceId!)?.mark,
             AGENTS.map((agent) => machines?.canAskEveryTime(deviceId!, agent)),
           ]);
         const said = says();
@@ -3474,10 +3767,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       lan: lanDoor,
       shell: false,
       botTeams: false,
+      changes: false,
+      rows: undefined,
+      nth: 0,
+      news: new Set(),
       tasks: new Map(),
       live: new Map(),
       unseen: new Set(),
+      present: undefined,
       inFlight: 0,
+      shellOut: "no",
       gone: new AbortController(),
       answered: true,
       bufferedAtPing: 0,
@@ -3504,8 +3803,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.answered = true;
       try {
         receive(connection, data, isBinary);
-      } catch {
+      } catch (error) {
         // The record could not answer (it was closed): this socket can do nothing more.
+        lastError = error;
         socket.close(1011);
       }
     });
@@ -3627,8 +3927,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
 
   /**
    * An upgrade on the local network's listener: one `Host`, naming one of the computer's private
-   * addresses or the engine's Bonjour name with the listener's port; no browser page but one of that
-   * very address; and a device only, by a code or a session made for the local network.
+   * addresses, its own name there or the engine's Bonjour name, with the listener's port; no browser
+   * page but one of that very address; and a device only, by a code or a session made for the local network.
    */
   const lanUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
     const host = request.headers.host?.toLowerCase() ?? "";
@@ -3780,6 +4080,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           request ? tells(state, request, viewer) : mayWrite(state, role, taskId, person),
         );
         if (!theirs) return false;
+        // An answer they are at in the app isn't also one for their phone.
+        const answers = moment.kind === "finished" || moment.kind === "routine";
+        if (answers && isAtChat(taskId, scopes, id)) return false;
         return pushAllowed(choices, moment.kind, moment.botId, taskId, now);
       });
       const base = { ...shared, engineId: record.engineId, taskId };
@@ -3858,7 +4161,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       purged(event.payload);
       tasksGone();
     }
-    queueShell();
+    if (inShell(event)) queueShell();
+    if (
+      event.kind === "turn.ended" ||
+      (event.kind === "request.changed" && event.payload.status === "open")
+    )
+      for (const { rows, news } of connections) if (rows) news.add(event.taskId!);
     markUnread(event);
     notify(event);
     if (event.taskId === null) return;
@@ -3875,10 +4183,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const addressed = event.payload.address !== undefined && isOwners(scopes, deviceId);
       const closed = saysAccounts(event) && accountsClosed(connection);
       const key = `${closed}:${addressed}:${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}:${connection.drafts}:${JSON.stringify(viewer)}`;
-      // A call's start, and a change of an app's own setting, say whether it is each person's own.
+      // A call's start, and a change of an app's own setting, say whether it is each person's own. A
+      // moved bot's line, and a page of a moved chat, go by who reads them, which the key hasn't got.
       const change = event.payload.change as SettingChange | undefined;
       const own =
-        event.kind === "call.started" || (change !== undefined && isAppSettingKey(change.setting));
+        event.kind === "call.started" ||
+        event.kind === "import.messages" ||
+        namesComputer(event.payload.line) ||
+        (change !== undefined && isAppSettingKey(change.setting));
       let text = own ? undefined : texts.get(key);
       if (text === undefined) {
         text = JSON.stringify({

@@ -180,7 +180,6 @@ describe("sample bots", () => {
     // The session answers what the screens send, as the engine's does.
     expect((await session.apply({ type: "readBotJob", botId: "pip" })).job).toBeTruthy();
     expect(session.openTasks().size).toBe(0);
-    expect(session.computerViewer()).toBeNull();
     const key = main(sample);
     // The engine's rule for a link: the sample's id is no engine's, so no chip links a task.
     expect(client.linkTasks([key])).toEqual([]);

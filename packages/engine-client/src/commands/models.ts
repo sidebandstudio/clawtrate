@@ -4,13 +4,27 @@ import {
   CHANGED_WHILE_CHOOSING,
   MAX_REFRESH_NAME_CHARS,
   MAX_REFRESH_NAMES,
+  modelsThere,
   NO_FAST_MODE,
   type CatalogModel,
   type ModelRefresh,
 } from "@clawtrate/core";
-import type { Shell, ShellAgent, ShellBot } from "@clawtrate/engine/wire";
+import type {
+  MachineModels,
+  Shell,
+  ShellAgent,
+  ShellBot,
+  ShellSubscription,
+} from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
-import { agentModels, DEFAULT_MODEL, needsModel, subscriptionModels } from "../fold/accounts.ts";
+import {
+  accountIdOf,
+  agentModels,
+  DEFAULT_MODEL,
+  machineCatalog,
+  needsModel,
+  subscriptionModels,
+} from "../fold/accounts.ts";
 import type { Handlers } from "../session.ts";
 import { agentOf, heldTo } from "./bots.ts";
 
@@ -18,9 +32,17 @@ import { agentOf, heldTo } from "./bots.ts";
 const foldedModels = (client: EngineClient, agent: string): CatalogModel[] =>
   client.state.accounts.models.filter((each) => each.provider === agent);
 
-/** The models a bot's turns run on: its named subscription's own list, else its agent's. */
+/**
+ * The models a bot's turns run on: its program's on the machine it works on, once that said them;
+ * its named subscription's own list, else its agent's.
+ */
 const botModels = (client: EngineClient, bot: ShellBot): CatalogModel[] =>
-  subscriptionModels(bot, client.subscriptions()) ?? foldedModels(client, bot.agent);
+  modelsThere(client.state.workMachines, bot.worksOn, bot.agent) ??
+  subscriptionModels(bot, client.subscriptions()) ??
+  foldedModels(client, bot.agent);
+
+/** A bot on that subscription, as its models are read for one. */
+const runsOn = ({ agent, id }: ShellSubscription) => ({ agent, subscription: id });
 
 /** The models a look found that the list before it did not have, by name, and how many. */
 function newIn(now: readonly CatalogModel[], before: readonly CatalogModel[]) {
@@ -45,11 +67,33 @@ export const MODEL_COMMANDS = {
   async refreshModels(command, { client }) {
     heldTo(client, command.stamp);
     const agent = agentOf(command.provider);
-    const before = foldedModels(client, agent);
-    const { agents } = (await client.call("agents.look", {})) as { agents: ShellAgent[] };
-    const now = agentModels(agent, { agents } as Shell);
+    // A named subscription's program is asked itself: its list is its own, or its agent's.
+    const named = client
+      .subscriptions()
+      ?.find((each) => !each.isDefault && accountIdOf(each) === command.account);
+    const agents = foldedModels(client, agent);
+    const { machine } = command;
+    const there = modelsThere(client.state.workMachines, machine, agent);
+    const before = there ?? (named && subscriptionModels(runsOn(named), [named])) ?? agents;
+    let now: CatalogModel[];
+    if (machine !== undefined) {
+      const look = await client.call("machine.models", { machineId: machine, look: true });
+      const found = machineCatalog((look as MachineModels).agents);
+      now = found.filter((each) => each.provider === agent);
+      // It lists none for this agent, so the menu stays as it was.
+      if (now.length === 0) now = before;
+    } else if (named) {
+      const look = await client.call("agents.look", { subscription: named.id });
+      const { models, modelsListed } = look as Pick<ShellSubscription, "models" | "modelsListed">;
+      now = subscriptionModels(runsOn(named), [{ ...named, models, modelsListed }]) ?? agents;
+    } else {
+      const look = (await client.call("agents.look", {})) as { agents: ShellAgent[] };
+      now = agentModels(agent, look as Shell);
+    }
     const added = newIn(now, before);
-    const removed = newIn(before, now);
+    // Another computer's list never had what the menu showed before it was known.
+    const unknown = machine !== undefined && there === undefined;
+    const removed = newIn(unknown ? now : before, now);
     const result: ModelRefresh = {
       status: "done",
       provider: agent,
@@ -75,7 +119,11 @@ export const MODEL_COMMANDS = {
       if (bot === undefined) throw new Error("This bot no longer exists.");
       const model = bot.model ?? DEFAULT_MODEL;
       const row = botModels(client, bot).find((each) => each.id === model);
-      if (row?.supportsFast !== true) throw new Error(NO_FAST_MODE);
+      // While another computer hasn't said its models, this one's say nothing of the bot's.
+      const known =
+        bot.worksOn === undefined ||
+        modelsThere(client.state.workMachines, bot.worksOn, bot.agent) !== undefined;
+      if (known && row?.supportsFast !== true) throw new Error(NO_FAST_MODE);
     }
     await client.command("bot.update", { botId: command.botId, fast: command.on });
   },

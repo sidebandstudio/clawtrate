@@ -660,11 +660,22 @@ describe("#3617: what each role may ask for", () => {
     expect((await snapshotOf(sam, own!)).task).not.toHaveProperty("cantChange");
     for (const peer of [kit, me])
       expect(Object.values(await marks(peer)).flat()).toEqual(Array(6).fill(undefined));
+    e.end(e.send(own!, MEMBERS).turnId);
+    e.end(e.send(owners!, OWNERS).turnId);
+    e.end(e.send(kits!, MANAGERS).turnId);
     // One put away says it too.
     for (const taskId of [own!, owners!]) await request(kit, "command", "task.archive", { taskId });
     const { value } = await request(sam, "read", "tasks.archived", { botId: e.ada });
     const away = (value as { tasks: Frame[] }).tasks.map(({ id, cantChange }) => [id, cantChange]);
     expect(Object.fromEntries(away)).toEqual({ [own!]: undefined, [owners!]: true });
+    // So does a message a search finds in one, and only there (#5364).
+    const found = async (peer: Peer) => {
+      const answer = await request(peer, "read", "messages.search", { text: "hello" });
+      const { hits } = answer.value as { hits: Frame[] };
+      return Object.fromEntries(hits.map(({ taskId, cantChange }) => [taskId, cantChange]));
+    };
+    expect(await found(sam)).toEqual({ [own!]: undefined, [owners!]: true, [kits!]: undefined });
+    expect(Object.values(await found(kit))).toEqual([undefined, undefined, undefined]);
   });
 
   it("#3617: a Member's chat stays theirs, also with someone else's answers and messages in it", async () => {
@@ -1638,6 +1649,7 @@ describe("#3617: what each role may ask for", () => {
     const open = [
       ["read", "devices.list"],
       ["read", "machines.list"],
+      ["call", "machine.models"],
       ["command", "bot.update"],
       ["command", "checkin.create"],
       // Whether the asking device itself is marked as the owner's.
@@ -2132,7 +2144,7 @@ describe("#3617: what each role may ask for", () => {
     // A new command, read or call fails here until it is named: below when anyone in the team, a
     // Member or a Manager may ask for it, else in `devices/roles.ts` as refused to them.
     const managers = [
-      // For Members alone, which each asks beside its scope (`people.test.ts`).
+      // For Members, or a device of their own, which each asks beside its scope (`people.test.ts`).
       "people.list",
       "person.invite",
       "person.invite.cancel",
@@ -2154,12 +2166,14 @@ describe("#3617: what each role may ask for", () => {
       "checkin.update",
       "checkin.enable",
       "checkin.disable",
+      "checkin.keep",
       "checkin.remove",
       "checkin.restore",
       "checkin.line.undo",
       "checkin.created",
       "devices.list",
       "machines.list",
+      "machine.models",
       "bot.file.write",
       // It answers everyone but the original owner that it can't be told (`kept-always.test.ts`).
       "bot.kept-always",
@@ -2204,6 +2218,8 @@ describe("#3617: what each role may ask for", () => {
       "message.delete",
       "message.unlink",
       "message.react",
+      // Their own message alone, in a chat of theirs (`whose.ts`).
+      "message.at-reset",
       "request.answer",
       "request.skip",
       "task.rename",
@@ -2211,6 +2227,9 @@ describe("#3617: what each role may ask for", () => {
       "task.mark",
       "task.archive",
       "task.restore",
+      // Many chats at once: each has to be theirs, as one alone has.
+      "tasks.archive",
+      "tasks.restore",
       "task.model.set",
       "call.start",
       "call.settle",
@@ -2261,6 +2280,8 @@ describe("#3617: what each role may ask for", () => {
       "checkin.get",
       "checkin.removed",
       "checkin.runs",
+      "checkin.runs.old",
+      "checkins.unread",
       "checkins.runs",
       "work.counts",
       "bot.runs",
@@ -2291,6 +2312,7 @@ describe("#3617: what each role may ask for", () => {
       "t3code.look",
       "connection.understands",
       "task.unseen",
+      "task.present",
       "agents.look",
       "device.push.set",
       "device.push.clear",
@@ -2457,35 +2479,49 @@ describe("#3617: what each role may ask for", () => {
     expect(await see(sam.peer)).not.toBe("not allowed");
   });
 
-  it("#3617: anyone may remove the device they are on, and only the owner another, also of their own; the person stays", async () => {
+  it("#3617: anyone may remove the device they are on and another of theirs, and only the owner any other; the person stays", async () => {
     const e = engine();
     addPerson(e.db);
     addPerson(e.db, "kit", "manager");
     const devices = () => e.record.deviceRows().all();
-    const tokens = ["sam", "sam", "kit", null].map((person) => {
+    const whose = ["sam", "sam", "kit", "kit", null, null];
+    const tokens = whose.map((person) => {
       const before = devices().map((row) => row.id);
       const credential = deviceOf(e, person, DEVICES);
-      return { credential, id: devices().find((row) => !before.includes(row.id))!.id };
+      return { person, credential, id: devices().find((row) => !before.includes(row.id))!.id };
     });
+    deviceOf(e, null, DEVICES, true);
+    const owners = devices().find((row) => row.ownerDevice)!.id;
     const server = await serve(e.record);
-    const all: { id: string; peer: Peer }[] = [];
-    for (const { credential, id } of tokens)
-      all.push({ id, peer: (await welcomed(server.port, { credential })).peer });
+    const all: { person: string | null; id: string; peer: Peer }[] = [];
+    for (const { person, credential, id } of tokens)
+      all.push({ person, id, peer: (await welcomed(server.port, { credential })).peer });
     const revoke = (peer: Peer, deviceId: string) =>
       request(peer, "call", "device.revoke", { deviceId });
-    for (const { id, peer } of all)
-      for (const other of all)
-        if (other.id !== id)
+    for (const { person, id, peer } of all)
+      for (const other of [...all, { person: "owner", id: owners }])
+        if (other.id !== id && (person === null || other.person !== person))
           expect(await revoke(peer, other.id)).toMatchObject({ ok: false, reason: "not allowed" });
-    expect(devices()).toHaveLength(4);
-    const [sam, ...rest] = all;
+    expect(devices()).toHaveLength(7);
+    const [sam, samsOther, kit, kitsOther, ...rest] = all;
+    for (const [one, other] of [
+      [sam, samsOther],
+      [kit, kitsOther],
+    ]) {
+      expect(await revoke(one!.peer, other!.id)).toMatchObject({ ok: true });
+      expect(await until(other!.peer, (frame) => frame.t === "refused")).toMatchObject({
+        reason: "revoked",
+      });
+    }
+    rest.push(kit!);
     for (const { id, peer } of rest) expect(await revoke(peer, id)).toMatchObject({ ok: true });
-    expect(devices().map((row) => row.id)).toEqual([sam!.id]);
+    expect(devices().map((row) => row.id)).toEqual(expect.arrayContaining([sam!.id, owners]));
+    expect(devices()).toHaveLength(2);
     expect(await revoke(sam!.peer, sam!.id)).toMatchObject({ ok: true });
     expect(await until(sam!.peer, (frame) => frame.t === "refused")).toMatchObject({
       reason: "revoked",
     });
-    expect(devices()).toEqual([]);
+    expect(devices().map((row) => row.id)).toEqual([owners]);
     expect(e.record.view((state) => state.person("sam"))).toMatchObject({ removed: false });
   });
 
@@ -2515,6 +2551,41 @@ describe("#3617: what each role may ask for", () => {
       expect(await change(noor, unmarked)).toMatchObject({ ok: true });
     for (const change of [rename, revoke])
       expect(await change(own, phone!.id)).toMatchObject({ ok: true });
+  });
+
+  it("#4146: with a team, only the original owner's marked devices are told of the others' marks and take them back", async () => {
+    const e = engine();
+    addPerson(e.db, "noor", "owner");
+    addPerson(e.db, "kit", "manager");
+    const phone = deviceOf(e, null, DEVICES, true);
+    const phoneId = e.record.deviceRows().all()[0]!.id;
+    const laptop = deviceOf(e, null, DEVICES, true);
+    const others = [
+      deviceOf(e, "noor", DEVICES),
+      deviceOf(e, "kit", DEVICES),
+      // One of nobody's yet.
+      deviceOf(e, null, DEVICES),
+    ];
+    const server = await serve(e.record);
+    const told = async (peer: Peer) => {
+      const rows = (await request(peer, "read", "devices.list", {})).value ?? [];
+      return (rows as Frame[]).filter((row) => "mayUnmark" in row).map(({ id }) => id);
+    };
+    const unmark = (peer: Peer) =>
+      request(peer, "call", "device.owner.unmark", { deviceId: phoneId });
+    for (const credential of others) {
+      const { peer } = await welcomed(server.port, { credential });
+      expect(await told(peer)).toEqual([]);
+      expect(await unmark(peer)).toMatchObject({ ok: false });
+    }
+    const its = (await welcomed(server.port, { credential: phone })).peer;
+    const mine = async () =>
+      ((await request(its, "call", "device.owner.get", {})).value as Frame).mine;
+    expect(await mine()).toBe(true);
+    const own = (await welcomed(server.port, { credential: laptop })).peer;
+    expect(await told(own)).toEqual([phoneId]);
+    expect(await unmark(own)).toMatchObject({ ok: true });
+    expect(await told(own)).toEqual([]);
   });
 
   it("#3617: with no team, a device that may change settings removes and renames any device", async () => {
@@ -4153,6 +4224,67 @@ describe("#3617: the owner's profile on a shared engine", () => {
     e.end(e.send(mine.taskId, MEMBERS).turnId);
     expect(await given(mine.taskId)).toEqual([false, false]);
     expect(e.record.view((state) => chatMayUseProfile(state, undefined))).toBe(false);
+  });
+
+  it("#5363: whether a memory is too long counts exactly what the turn gets", async () => {
+    const e = engine();
+    const { record, botsRoot, profile } = e;
+    const options = { record, botsRoot, profile };
+    const resolver = createBotResolver({ ...options, rules: "" });
+    addPerson(e.db);
+    const mine = e.working(e.ada, OWNERS);
+    const theirs = e.working(e.ada, MEMBERS);
+    const about = (lines: number) =>
+      writeFileSync(join(profile, "USER.md"), `${`- ${"Likes tea ".repeat(100)}\n`.repeat(lines)}`);
+    const { signal } = new AbortController();
+    /** The tool's answer to one more note of the chat, once the bot's next turn there is as it says. */
+    const told = async (taskId: string, turnId: string, text: string, elsewhere = false) => {
+      const note = { scope: "task", text };
+      const said = (await e.call({ taskId, turnId }, rememberTool, note, elsewhere)).text;
+      const setup = await resolver.preview(e.ada, taskId);
+      expect(said.includes("too long")).toBe(!setup!.instructions.includes(text));
+      const { value } = botReaders(options)["bot.memory"]!({ botId: e.ada }, signal) as {
+        value: { items: MemoryEntry[] };
+      };
+      const listed = value.items.find((item) => item.taskId === taskId && item.text === text);
+      expect(listed?.leftOut === true).toBe(said.includes("too long"));
+      return said;
+    };
+    // The bot's own memory leaves room for a few notes, or for most of the profile.
+    writeFileSync(join(botsRoot, e.ada, "MEMORY.md"), `- ${"Dry soil ".repeat(160)}\n`.repeat(10));
+    about(0);
+    expect(await told(mine.taskId, mine.turnId, "Book on Friday.")).not.toContain("too long");
+    const short = await told(theirs.taskId, theirs.turnId, "Water at six.");
+    about(4);
+    expect(await told(mine.taskId, mine.turnId, "Book on Monday.")).toContain(
+      "Shorten your memory",
+    );
+    expect(await told(theirs.taskId, theirs.turnId, "Water at ten.")).toBe(
+      short.replace("six", "ten"),
+    );
+    // One of theirs in the owner's chat, and its next turn is given no profile to count.
+    e.end(mine.turnId);
+    const joined = e.send(mine.taskId, MEMBERS);
+    expect(await told(mine.taskId, joined.turnId, "Book on Tuesday.")).not.toContain("too long");
+    // Nor is any turn of a bot on another computer.
+    const own = e.working(e.ada, OWNERS);
+    expect(await told(own.taskId, own.turnId, "Pack a map.")).toContain("too long");
+    e.db.prepare("UPDATE bots SET works_on = 'garden' WHERE id = ?").run(e.ada);
+    expect(await told(own.taskId, own.turnId, "Pack a hat.", true)).not.toContain("too long");
+  });
+
+  it("#5363: where a turn may not change the bot's memory, the bot is only asked to tell the person that it's too long", async () => {
+    const e = engine();
+    addPerson(e.db);
+    const theirs = e.working(e.ada, MEMBERS);
+    writeFileSync(
+      join(e.botsRoot, e.ada, "MEMORY.md"),
+      `- ${"Dry soil ".repeat(200)}\n`.repeat(10),
+    );
+    const note = { scope: "task", text: "Water at six." };
+    expect((await e.call(theirs, rememberTool, note)).text).toBe(
+      "Remembered in this task's notes: Water at six. But your memory is too long. At the start of a turn you get only its first part, so you won't see this note next time. Tell the person that it's too long.",
+    );
   });
 
   it("#3617: with a team, only the owner's devices show or change the owner's profile", async () => {

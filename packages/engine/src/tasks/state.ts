@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { shortAddress, webAddress } from "@clawtrate/core/web-address";
 import { cancelTaskEffects } from "../effects.ts";
 import { page } from "../log.ts";
+import { broughtMarks, keptWriter } from "../moved-writer.ts";
 import { stmt } from "../statements.ts";
 import type {
   Payload,
@@ -22,6 +23,7 @@ import {
   type ShellAsking,
   type ShellOpenRequest,
   type ShellRoutine,
+  type ShellRoutineRun,
 } from "../wire/frames.ts";
 import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
@@ -115,6 +117,46 @@ const BRIEF = `(tasks.started_by_bot = tasks.bot_id AND messages.role = 'person'
   AND messages.check_in_id IS NULL AND messages.from_bot IS NULL AND messages.by_client = 0
   AND messages.ordinal = (SELECT MIN(first.ordinal) FROM messages AS first
     WHERE first.task_id = messages.task_id))`;
+
+const SEARCHED = `messages.id, messages.task_id, messages.role, messages.created_at,
+    messages.check_in_id, messages.from_bot, messages.via, messages.source, messages.line_json,
+    tasks.bot_id, tasks.title, tasks.archived_at,
+    ${BRIEF} AS brief,
+    CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")} END AS hit`;
+const SEARCHED_PAGE = `WHERE messages.role <> 'system' AND (? IS NULL OR tasks.bot_id = ?)
+    AND (? IS NULL OR messages.created_at < ?
+    OR (messages.created_at = ? AND messages.id < ?))
+  ORDER BY messages.created_at DESC, messages.id DESC LIMIT ?`;
+
+/** One page of a search, the newest messages first, read by `messages_by_time` and no other way. */
+const SEARCH_PAGE = `SELECT ${SEARCHED}
+  FROM messages INDEXED BY messages_by_time JOIN tasks ON tasks.id = messages.task_id
+  ${SEARCHED_PAGE}`;
+
+/**
+ * The same page of one bot's search, read from its own tasks: their messages are put in order, then
+ * the text of that page alone is read. By time, a bot with few messages costs a walk past everyone's.
+ */
+const BOT_SEARCH_PAGE = `SELECT ${SEARCHED}
+  FROM (SELECT messages.rowid AS place
+    FROM tasks CROSS JOIN messages ON messages.task_id = tasks.id ${SEARCHED_PAGE}) AS page
+  CROSS JOIN messages ON messages.rowid = page.place JOIN tasks ON tasks.id = messages.task_id
+  ORDER BY messages.created_at DESC, messages.id DESC`;
+
+/** The most messages of a bot whose search starts from its own; with more, by time is sooner. */
+const BOT_SEARCH_MESSAGES = 20_000;
+
+/** How a page of the search of `botId`, or of every bot, is read. */
+export function searchPage(db: DatabaseSync, botId: string | null): string {
+  if (botId === null) return SEARCH_PAGE;
+  const { count } = db
+    .prepare(
+      `SELECT COUNT(*) AS count FROM (SELECT 1 FROM tasks
+         CROSS JOIN messages ON messages.task_id = tasks.id WHERE tasks.bot_id = ? LIMIT ?)`,
+    )
+    .get(botId, BOT_SEARCH_MESSAGES + 1)!;
+  return Number(count) > BOT_SEARCH_MESSAGES ? SEARCH_PAGE : BOT_SEARCH_PAGE;
+}
 
 /** Claude Code's tool that opens a web page: its request says the tool, then the address. */
 const WEB_PAGE_TOOL = "WebFetch";
@@ -218,6 +260,30 @@ function openRequests(db: DatabaseSync): {
   const asks = new Map<string, ShellAsking>();
   for (const [taskId, { row, running }] of picked) asks.set(taskId, askingOf(row, running));
   return { asks, open };
+}
+
+/** How the last run of a task with these open requests ended (`ShellTask.lastRun`). */
+function lastRunOf(
+  db: DatabaseSync,
+  taskId: string,
+  open: readonly ShellOpenRequest[],
+): Pick<ShellTask, "lastRun" | "cutOff"> | undefined {
+  if (open.length === 0) return undefined;
+  const last = stmt(
+    db,
+    `SELECT turns.id, turns.status, turns.failure_kind FROM turns
+       JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
+     WHERE turns.task_id = ? AND turns.status IN ('finished', 'failed', 'stopped')
+     ORDER BY turns.rowid DESC LIMIT 1`,
+  ).get(taskId);
+  if (last === undefined || last.status === "stopped") return undefined;
+  const turnId = String(last.id);
+  const status = last.status === "failed" ? "failed" : "finished";
+  const asks = open.some((each) => each.turnId === turnId);
+  return {
+    lastRun: { turnId, status, ...(asks && { asks }) },
+    ...(last.failure_kind === "machine-away" && { cutOff: true }),
+  };
 }
 
 /** An open request as the list carries it, from its row; `running` while its turn still is. */
@@ -329,22 +395,68 @@ const ACTIVITY_AT = `COALESCE(
     ORDER BY ordinal LIMIT 1) IS NULL THEN tasks.created_at END)`;
 
 /**
+ * How each routine's last run went, by the chat it ended in, for the chats someone hasn't read: a
+ * notification counts no other. Read from the routines, so the many chats their runs made cost
+ * nothing. Runs that were skipped or missed have no turn. After the run's own turn, only one that
+ * tries it again or one the person began counts: with theirs, they were there.
+ */
+function routineRuns(db: DatabaseSync): Map<string, ShellRoutineRun> {
+  const rows = stmt(
+    db,
+    `SELECT runs.task_id, runs.check_in_id, routines.purpose, ended.ended_at, ended.status
+     FROM check_ins AS routines
+       JOIN check_in_runs AS runs ON runs.rowid = (SELECT each.rowid FROM check_in_runs AS each
+           JOIN turns ON turns.id = each.turn_id AND turns.ended_at IS NOT NULL
+         WHERE each.check_in_id = routines.id ORDER BY each.rowid DESC LIMIT 1)
+       JOIN tasks ON tasks.id = runs.task_id AND tasks.archived_at IS NULL
+         AND (tasks.unread = 1 OR tasks.id IN (SELECT task_id FROM unread_chats))
+       JOIN turns AS ran ON ran.id = runs.turn_id
+       JOIN turns AS ended ON ended.rowid = (SELECT turns.rowid FROM turns
+           JOIN messages AS asked ON asked.id = turns.message_id
+         WHERE turns.task_id = tasks.id AND turns.rowid >= ran.rowid AND turns.ended_at IS NOT NULL
+           AND (turns.message_id = ran.message_id OR (asked.role = 'person'
+             AND asked.check_in_id IS NULL AND asked.from_bot IS NULL))
+         ORDER BY turns.rowid DESC LIMIT 1)
+     WHERE ended.message_id = ran.message_id AND ended.status IN ('finished', 'failed')
+       AND ended.failure_kind IS NOT 'machine-away'
+     ORDER BY ended.ended_at`,
+  ).all();
+  return new Map(
+    rows.map((row) => [
+      String(row.task_id),
+      {
+        id: String(row.check_in_id),
+        endedAt: Number(row.ended_at),
+        ...(row.status === "failed" && { failed: true as const }),
+        ...(row.purpose === "brief" && { brief: true as const }),
+      },
+    ]),
+  );
+}
+
+/**
  * The tasks not archived, pinned first, then by their last message (or creation), newest first.
  * `computer` says that the engine has a Mac to use, which a yes given in a task is for.
  */
 export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
   const { asks, open } = openRequests(db);
   const routines = routineTasks(db);
+  const runs = routineRuns(db);
   return stmt(
     db,
     `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
          CASE WHEN last.role = 'system' THEN last.check_in_id END AS missed_id,
-         last.missed_run_json,
+         CASE WHEN json_extract(last.missed_run_json, '$.kind') = 'routine-missed'
+           THEN last.missed_run_json END AS missed_run_json,
          CASE WHEN tasks.status = 'failed' THEN (
            SELECT turns.failure_kind FROM turns
              JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
            WHERE turns.task_id = tasks.id AND turns.status IN ('finished', 'failed', 'stopped')
            ORDER BY turns.rowid DESC LIMIT 1) END AS last_failure,
+         (tasks.status = 'failed' AND EXISTS (SELECT 1 FROM retries
+           WHERE retries.task_id = tasks.id AND retries.state = 'scheduled'
+             AND retries.turn_id = (SELECT turns.id FROM turns WHERE turns.task_id = tasks.id
+               ORDER BY turns.rowid DESC LIMIT 1))) AS waits_for_reset,
          (SELECT turns.works_on FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'queued' AND turns.works_on IS NOT NULL
            ORDER BY turns.rowid LIMIT 1) AS waits_for,
@@ -380,11 +492,14 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       filesRev: Number(row.files_rev),
       ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
       ...(row.last_failure === "machine-away" && { cutOff: true as const }),
+      ...(row.waits_for_reset === 1 && { waitsForReset: true as const }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
       ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
       ...openRequestsOf(row, open.get(String(row.id)) ?? []),
+      ...lastRunOf(db, String(row.id), open.get(String(row.id)) ?? []),
       activityAt: row.activity_at === null ? null : Number(row.activity_at),
       ...(routines.has(String(row.id)) && { routine: routines.get(String(row.id))! }),
+      ...(runs.has(String(row.id)) && { routineRun: runs.get(String(row.id))! }),
     }));
 }
 
@@ -440,24 +555,23 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
     const title_person = titlePerson(db, titledBy);
     setTask(db, event, { title, title_source: source, title_person });
     // A person's name is the person's doing: the task is read for them.
-    if (source === "person") markRead(db, String(event.taskId), titledBy);
+    if (source === "person") markRead(db, String(event.taskId), titledBy, event.occurredAt);
   },
   "task.pinned"(db, event) {
     setTask(db, event, { pinned: event.payload.pinned === true ? 1 : 0 });
-    markRead(db, String(event.taskId), event.payload.speaker);
+    markRead(db, String(event.taskId), event.payload.speaker, event.occurredAt);
   },
   "task.marked"(db, event) {
-    const marked = event.payload.unread === true && event.payload.byPerson === true;
     setTask(db, event, {});
-    markAs(db, String(event.taskId), event.payload, marked ? event.occurredAt : null);
+    markAs(db, String(event.taskId), event.payload, event.occurredAt);
   },
   "task.archived"(db, event) {
     setTask(db, event, { archived_at: event.occurredAt });
-    markRead(db, String(event.taskId), event.payload.speaker);
+    markRead(db, String(event.taskId), event.payload.speaker, event.occurredAt);
   },
   "task.restored"(db, event) {
     setTask(db, event, { archived_at: null });
-    markRead(db, String(event.taskId), event.payload.speaker);
+    markRead(db, String(event.taskId), event.payload.speaker, event.occurredAt);
   },
   /** What its turns run on, from its next one: each field given, null being the bot's. */
   "task.model.set"(db, event) {
@@ -551,6 +665,9 @@ const fold = (text: string): string => {
   return folded;
 };
 
+/** `fold` without accents, for a name, as an app matches the names of the chats it lists. */
+const foldName = (name: string): string => fold(name.normalize("NFD").replace(/\p{M}/gu, ""));
+
 /**
  * `EXCERPT_CHARS` characters of `text` around the first match of `folded` (already folded), cut
  * between whole characters; a match longer than that from its start.
@@ -581,6 +698,7 @@ const folding = new WeakSet<DatabaseSync>();
 function withFold(db: DatabaseSync): DatabaseSync {
   if (!folding.has(db)) {
     db.function("fold", { deterministic: true }, (text) => fold(String(text)));
+    db.function("fold_name", { deterministic: true }, (name) => foldName(String(name)));
     folding.add(db);
   }
   return db;
@@ -611,17 +729,23 @@ function itemForWire(item: WorkItem): { item: WorkItem; cut: boolean } {
 
 /** Each read kind, by name. Each is in the scope table. */
 export const TASK_READERS: Record<string, Reader> = {
+  /** One bot's archived tasks, the last archived first, or with `text` those named so of any bot. */
   "tasks.archived"(db, payload) {
     const botId = optionalText(payload, "botId");
+    const text = optionalText(payload, "text");
     const pages = paging(payload);
-    if (typeof botId !== "string" || pages === undefined) return { refused: "Bad read." };
-    const rows = db
+    if (botId === undefined || text === undefined || (botId ?? text) === null || !pages) {
+      return { refused: "Bad read." };
+    }
+    const named = text === null ? null : foldName(text);
+    const rows = withFold(db)
       .prepare(
-        `SELECT * FROM tasks WHERE bot_id = ? AND archived_at IS NOT NULL
+        `SELECT * FROM tasks WHERE archived_at IS NOT NULL
+           AND (? IS NULL OR bot_id = ?) AND (? IS NULL OR instr(fold_name(title), ?) > 0)
            AND (? IS NULL OR archived_at < ? OR (archived_at = ? AND id < ?))
          ORDER BY archived_at DESC, id DESC LIMIT ?`,
       )
-      .all(botId, ...afterValues(pages.after), pages.limit + 1);
+      .all(botId, botId, named, named, ...afterValues(pages.after), pages.limit + 1);
     const tasks = rows.slice(0, pages.limit).map(toTask);
     const last = tasks.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
@@ -639,17 +763,7 @@ export const TASK_READERS: Record<string, Reader> = {
     // The newest messages after the cursor, at most `SEARCH_SCAN_ROWS`; the text only of a match.
     // The engine's own lines are not searched.
     const scanned = withFold(db)
-      .prepare(
-        `SELECT messages.id, messages.task_id, messages.role, messages.created_at,
-           messages.check_in_id, messages.from_bot, messages.via, tasks.bot_id, tasks.title,
-           ${BRIEF} AS brief,
-           CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")} END AS hit
-         FROM messages JOIN tasks ON tasks.id = messages.task_id
-         WHERE messages.role <> 'system' AND (? IS NULL OR tasks.bot_id = ?)
-           AND (? IS NULL OR messages.created_at < ?
-           OR (messages.created_at = ? AND messages.id < ?))
-         ORDER BY messages.created_at DESC, messages.id DESC LIMIT ?`,
-      )
+      .prepare(searchPage(db, botId))
       .all(folded, botId, botId, ...afterValues(pages.after), SEARCH_SCAN_ROWS);
     const rows = scanned.filter((row) => row.hit !== null);
     const cursor = (row: Record<string, unknown>) => ({
@@ -675,6 +789,7 @@ export const TASK_READERS: Record<string, Reader> = {
       taskId: String(row.task_id),
       botId: String(row.bot_id),
       title: String(row.title),
+      ...(row.archived_at === null ? {} : { archived: true as const }),
       messageId: String(row.id),
       // Its bot's own words: a brief, or a message the bot sent from another task of its own. An app
       // from before names that bot as it names its reply.
@@ -690,6 +805,10 @@ export const TASK_READERS: Record<string, Reader> = {
         : {}),
       // The service a person's message came through.
       ...(row.via == null ? {} : { via: String(row.via) }),
+      // One brought over whose writer isn't known.
+      ...(row.role === "person" &&
+        row.source != null &&
+        broughtMarks(keptWriter(row)).writerUnknown && { writerUnknown: true as const }),
       createdAt: Number(row.created_at),
       ...excerptOf(row),
     }));
@@ -697,7 +816,10 @@ export const TASK_READERS: Record<string, Reader> = {
     const full = rows.length > pages.limit;
     const stoppedEarly = !full && scanned.length === SEARCH_SCAN_ROWS;
     const end = full ? rows[pages.limit - 1] : stoppedEarly ? scanned.at(-1) : undefined;
-    return { value: { hits, next: end === undefined ? null : cursor(end), stoppedEarly } };
+    // `quick`: a page takes as long with a large record (`messages_by_time`), so an app may read on
+    // through the whole of it by itself.
+    const next = end === undefined ? null : cursor(end);
+    return { value: { hits, next, stoppedEarly, quick: true } };
   },
 
   "task.history"(db, payload) {

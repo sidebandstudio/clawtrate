@@ -76,6 +76,7 @@ function longWait(timeout: number) {
 }
 
 type ProbeWindow = Window & {
+  notes?: string[];
   clawtrateHost: { desktopUpdates: DesktopUpdates };
   seenUpdates: string[];
 };
@@ -373,7 +374,8 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   await expect(line).toHaveText(checking);
   await expect(page.locator(".updates-section").getByRole("status")).toHaveText(checking);
   await expect(page.getByRole("button", { name: "Restart to Update", exact: true })).toHaveCount(0);
-  // The log shows the held inspection still running, after both read-backs and the watch (#577).
+  // The log shows the held inspection still running (#577), and that the watch began before the
+  // file's last read (#5512).
   await expect
     .poll(
       () =>
@@ -385,8 +387,8 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
     .toEqual([
       ["folders", "made"],
       ["read-back", "read"],
-      ["read-back", "read"],
       ["watch", "watching"],
+      ["read-back", "read"],
       ["inspect", "running"],
     ]);
   rmSync(hold);
@@ -1011,11 +1013,39 @@ if (hostedMac)
     });
   });
 
+/** Notes, from here on, each key the window gets, and each time Settings or the sidebar comes or goes. */
+function noteWindow() {
+  const notes: string[] = ((window as unknown as ProbeWindow).notes = []);
+  const note = (what: string, at = performance.now()) =>
+    notes.push(`${Math.round(at)} ms: ${what}`);
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      const at = performance.now();
+      // Whether the window took it is known once every listener has had it.
+      setTimeout(() => note(`key ${event.key}${event.defaultPrevented ? ", taken" : ""}`, at));
+    },
+    true,
+  );
+  new MutationObserver((changes) => {
+    for (const { addedNodes, removedNodes } of changes)
+      for (const [nodes, went] of [
+        [removedNodes, "went"],
+        [addedNodes, "came"],
+      ] as const)
+        for (const node of nodes)
+          for (const part of [".settings-pane", ".rail"])
+            if (node instanceof Element && (node.matches(part) || node.querySelector(part)))
+              note(`${part} ${went}`);
+  }).observe(document, { subtree: true, childList: true });
+}
+
 /**
  * Settings › Updates, by the keyboard. When Settings doesn't open, the error says what the window
- * shows in its place, and whether a second press opens it (#4971).
+ * got and shows in its place, and whether a second press opens it (#4971).
  */
 async function openUpdates(page: Page) {
+  await page.evaluate(noteWindow);
   const section = page.locator(".updates-section");
   const entry = page.getByRole("button", { name: "Updates", exact: true });
   const opens = async () => {
@@ -1035,6 +1065,7 @@ async function openUpdates(page: Page) {
       focused: document.hasFocus(),
       visibility: document.visibilityState,
       sinceStart: Math.round(performance.now()),
+      notes: (window as unknown as ProbeWindow).notes,
     }));
     const shown = (await page.locator("body").ariaSnapshot()).slice(0, 4_000);
     const again = await opens();

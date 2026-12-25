@@ -137,7 +137,7 @@ export const DEVICE_NOTIFY_NOTE =
 
 /** What the "i" beside quiet hours says. */
 export const QUIET_HOURS_NOTE =
-  "No notifications from the start to the end time, by this device's clock. When they end, you get one for what still waits for you. Kept on this device.";
+  "No notifications from the start to the end time, by this device's clock. When they end, you get one for what still waits for you and what your routines did. Kept on this device.";
 
 /** What the "i" beside a task's own Notifications says. */
 export const TASK_NOTIFY_NOTE = "For this task only. Quiet hours still apply. Kept on this device.";
@@ -299,8 +299,8 @@ export function listenTaskSaves(
 
 /**
  * The bot whose conversation is on screen, for the host's focus rule: none while Routines or a
- * failed conversation takes its place, while Settings covers the app, or while the one-pane
- * layout shows the list.
+ * failed conversation takes its place, while Settings, a file or a dialog covers it, or while the
+ * one-pane layout shows the list.
  */
 export function botOnScreen(view: {
   botId: string | null;

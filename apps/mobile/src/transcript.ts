@@ -25,8 +25,10 @@ import { shownLineOf } from "./presentation/memory.ts";
 import {
   activeRun,
   callFromBlock,
+  callSteps,
   MAX_PICTURE_BYTES,
   cleanFileName,
+  guessKind,
   type Bot,
   foldLineOf,
   groupFeed,
@@ -39,6 +41,7 @@ import {
   textBlockCut,
   type Thought,
   type ActionCall,
+  type CallSteps,
   type ChatServiceName,
   type FeedEntry,
   type InterSessionMessage,
@@ -50,10 +53,10 @@ import {
   type ReplyReference,
   type Run,
   type SentAttachment,
-  type Step,
   type Task,
   type Transcript,
   type TranscriptItem,
+  type WorkMachine,
 } from "@clawtrate/core";
 import { actionWords, echoesRunError, isTerminal, openServiceWaits } from "@clawtrate/core";
 import { redactCall } from "./presentation/action-details.ts";
@@ -190,6 +193,8 @@ export type RunningLine = {
   label?: string;
   tone: "live" | "lost" | "off";
   warn?: true;
+  /** It waits for someone else, whom `text` names (`statusLineName`). */
+  waitsForAnother?: true;
   state: AvatarState;
   badge: "waiting" | "blocked" | null;
   shimmer: boolean;
@@ -199,9 +204,21 @@ export type RunningLine = {
 /**
  * How the connection stands, for what a run is said to be doing. `current`: what the task shows
  * is this connection's (`liveFlags`), false after a reconnect until it has loaded again; true when
- * not given.
+ * not given. `quick`: the calls that have just ended and still say they run (`useQuickSteps`).
  */
-export type Link = { connected: boolean; closed: boolean; current?: boolean; canApprove?: boolean };
+export type Link = {
+  connected: boolean;
+  closed: boolean;
+  current?: boolean;
+  canApprove?: boolean;
+  quick?: ReadonlySet<string>;
+};
+
+/** Whether this phone answers what the run waits on: a question, or an approval where it may approve. */
+export const answersHere = (transcript: Transcript, run: Run, canApprove: boolean | undefined) =>
+  questionPending(transcript, run) ||
+  (canApprove === true &&
+    transcript.approvals.some((card) => card.status === "pending" && card.runId === run.id));
 
 /** A credential scrubber (`Runtime.redact`). */
 type Scrub = (text: string) => string;
@@ -224,22 +241,13 @@ type Ref = {
   cut?: "local" | "gateway";
 };
 
-/** Every tool step of the task's runs, by tool call id: history's block reads better with it. */
-function stepIndex(runs: Run[]): Map<string, { step: Step; run: Run }> {
-  const index = new Map<string, { step: Step; run: Run }>();
-  for (const run of runs)
-    for (const step of run.steps)
-      if (step.kind === "tool" && step.toolCallId) index.set(step.toolCallId, { step, run });
-  return index;
-}
-
 /**
  * One assistant item's record, in order, for the engine's grouping. The text block the live reply
  * draws (`reply`) is left out.
  */
 function entriesOf(
   item: TranscriptItem,
-  index: Map<string, { step: Step; run: Run }>,
+  index: CallSteps,
   reply: number,
   showThinking: boolean,
   run: Run | undefined,
@@ -280,7 +288,7 @@ function entriesOf(
             : { id: `${item.id}:r${i}`, text: block.text, startedAt: null, endedAt: null },
       });
     } else {
-      const found = index.get(block.callId);
+      const found = index.get(block.callId, item.runId);
       // A message to another bot is its card in the column: it never folds (7.4, section 10).
       if (isMessagedStep(found?.step))
         entries.push({ type: "card", id: block.callId, ref: { text: "" } });
@@ -310,11 +318,9 @@ export function runningWords(
     const view = statusLineFor(run, transcript, {
       connected: link.connected,
       current,
-      interactive:
-        questionPending(transcript, run) ||
-        (link.canApprove === true &&
-          transcript.approvals.some((card) => card.status === "pending" && card.runId === run.id)),
+      interactive: answersHere(transcript, run, link.canApprove),
       ...(scrub ? { readCall: (call: ActionCall) => redactCall(call, scrub) } : {}),
+      ...(link.quick ? { quick: link.quick } : {}),
     });
     const phrase = link.closed
       ? view.phrase.replace(/^Reconnecting\./, "Disconnected.")
@@ -324,6 +330,7 @@ export function runningWords(
       name: botName,
       tone,
       ...(view.tone === "warn" ? { warn: true as const } : {}),
+      ...(view.waitsForAnother ? { waitsForAnother: true as const } : {}),
       state: view.state,
       badge: view.badge,
       // The desktop's light crosses the phrase while the bot thinks or works.
@@ -465,7 +472,8 @@ export function pictureFile(picture: ChatPicture): BotAttachment {
     ...(drawn ? { picture } : {}),
     artifactId: picture.artifactId,
     name:
-      extension && !/\.[a-z0-9]+$/i.test(name)
+      // Core's picture names leave TIFF out.
+      extension && guessKind(name) !== "picture" && !/\.tiff?$/i.test(name)
         ? cleanFileName(`${name}.${extension === "jpeg" ? "jpg" : extension}`)
         : name,
     mimeType,
@@ -514,17 +522,6 @@ export function handedOverEntries(transcript: Transcript): HandedOverEntry[] {
   return entries;
 }
 
-/** The gateway's label is the only thing that puts a picture behind the disclosure. */
-export function splitBotFiles(files: readonly BotAttachment[]) {
-  const shown: BotAttachment[] = [];
-  const lookedAt: ChatPicture[] = [];
-  for (const file of files) {
-    if (file.picture?.lookedAt) lookedAt.push(file.picture);
-    else shown.push(file);
-  }
-  return { shown, lookedAt };
-}
-
 /** A bot's turn with each of its files under the bubble of the row that carried it, the rest at its end. */
 function placeFiles(
   item: TranscriptItem,
@@ -550,7 +547,7 @@ function placeFiles(
 /** One item's rows: a message, a bot's turn with its actions and files, or the gateway's event. */
 function rowsOf(
   item: TranscriptItem,
-  index: Map<string, { step: Step; run: Run }>,
+  index: CallSteps,
   ctx: ReadingContext,
   link: Link,
   given: number,
@@ -700,6 +697,8 @@ export type Ends = {
   bots?: readonly Pick<Bot, "id" | "name">[];
   /** On the engine, its machine's name: its failed turn's card follows the engine's rule. */
   on?: string | undefined;
+  /** On the engine, the machines bots work on: a card of a run on one names it (`endingRows`). */
+  machines?: readonly WorkMachine[] | undefined;
   /** The bots' Mac as this device names it in the engine's words about it (`macAsk`). */
   mac?: string | undefined;
   modelChanges?: readonly ModelChange[];
@@ -745,7 +744,15 @@ export function chatRows(
   const places = endPlaces(transcript);
   const ended = (runs: readonly Run[] | undefined) =>
     (runs ?? []).flatMap((run) =>
-      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots, ends.on).map((row) =>
+      endingRows(
+        run,
+        transcript,
+        botName,
+        ends.writes ?? false,
+        ends.bots,
+        ends.on,
+        ends.machines,
+      ).map((row) =>
         row.kind === "run-line" && effortChanges.length > 0
           ? { ...row, effort: requestedTaskEffort(effortChanges, run.startedAt, task.effort) }
           : row,
@@ -756,7 +763,7 @@ export function chatRows(
   if (transcript.startsInRun || transcript.earlierLimit)
     rows.push({ kind: "note", id: "earlier", text: CONVERSATION_WORDS.earlier });
   const ctx = readingContextOf(transcript);
-  const index = stepIndex(transcript.runs);
+  const index = callSteps(transcript);
   // Messages from other sessions by their item, each with the run it started here (`anchorItemId`).
   const started = new Map(
     transcript.runs.flatMap((run) => (run.anchorItemId ? [[run.anchorItemId, run]] : [])),
@@ -808,7 +815,7 @@ export function chatRows(
     const given = reply?.itemId === item.id ? reply.block : -1;
     const steps = item.blocks.flatMap((block) => {
       if (block.kind !== "tool-call") return [];
-      const found = index.get(block.callId);
+      const found = index.get(block.callId, item.runId);
       return [
         found?.step,
         found?.run.id,
@@ -825,7 +832,9 @@ export function chatRows(
     const thoughtRun =
       showThinking && !item.runless
         ? (item.blocks
-            .flatMap((block) => (block.kind === "tool-call" ? [index.get(block.callId)?.run] : []))
+            .flatMap((block) =>
+              block.kind === "tool-call" ? [index.get(block.callId, item.runId)?.run] : [],
+            )
             .find(Boolean) ?? (previousUser ? started.get(previousUser) : undefined))
         : undefined;
     const read = [

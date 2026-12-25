@@ -15,10 +15,14 @@ export type ListedDevice = {
   lastSeenAt: number;
   /** Whether it is connected now. */
   connected: boolean;
-  /** The owner said it is theirs. Only their app on the engine's own computer is told. */
+  /** It is marked as the owner's, and this app may take that back. Told to the owner's devices alone. */
   mine?: true;
-  /** With a team, the engine refuses this app its new name and its removal. */
+  /** With a team, the engine refuses this app its new name and, without `mayRemove`, its removal. */
   cantChange?: true;
+  /** Beside `cantChange`: another device of this person's, which they may remove. */
+  mayRemove?: true;
+  /** Another person's or their own, with a team: who made the code it joined with (`JoinedNotice`). */
+  by?: MadeBy;
   /** They may say so, there: with a `team`, it then does more than approve their bots' emails. */
   mayMark?: "alone" | "team";
   /** Beside `mayMark`: it is shown nothing there until they say so. */
@@ -131,6 +135,21 @@ export type OwnMarkEnd =
  * `app`: the owner's app is on that computer, where a mark is taken back.
  */
 export type MarkedNotice = { id: string; name: string; computer: string; app: boolean };
+
+/**
+ * On a computer added just now, how many other devices are marked as the owner's own there already,
+ * to say once: `computer` is that one, as the app names it.
+ */
+export type AlreadyNotice = { id: string; computer: string; count: number };
+
+/** Who made the code a device joined with; no name: the engine's owner, who gave none. */
+export type MadeBy = { name?: string; you?: true };
+
+/**
+ * Another device that joined as this person, said until they close it or the device is gone: its
+ * name, the computer it joined as the app calls it, and who made its code.
+ */
+export type JoinedNotice = { id: string; name: string; computer: string; by: MadeBy };
 
 /** A control, line or paragraph break, or a format character other than a joiner. */
 const NOT_ONE_LINE = /[\p{Cc}\p{Zl}\p{Zp}]|(?!\u200d)\p{Cf}/u;

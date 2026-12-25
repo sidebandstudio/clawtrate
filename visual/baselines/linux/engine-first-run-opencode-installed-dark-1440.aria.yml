@@ -1,0 +1,42 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - strong: No bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
+  - heading "What your bots run on" [level=3]
+  - button "Set up both"
+  - list:
+    - listitem:
+      - paragraph: OpenCode
+      - paragraph: Installed
+      - button "Set up"
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Your Claude plan. Not on this Mac.
+      - button "Set up"
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Your ChatGPT plan. Not on this Mac.
+      - button "Set up"
+  - button "Skip for now"
+  - button "Start" [disabled]
+- status

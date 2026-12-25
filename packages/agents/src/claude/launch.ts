@@ -4,7 +4,8 @@
 // whose `query` starts the program with these options:
 // - pathToClaudeCodeExecutable: always the person's own installed `claude`, never the program
 //   that ships inside the SDK's package (those are not even installed). An explicit path must be
-//   absolute: the program starts in the bot's folder, which the bot's agent can write.
+//   absolute: the program starts in the bot's folder, which the bot's agent can write. On Windows
+//   the path found is always a program, never npm's or pnpm's launcher (`findClaude`).
 // - cwd: the bot's folder, where Claude Code works.
 // - env: the environment the session was opened with, plus CLAUDE_CODE_STARTUP_FAILURE_RESULTS,
 //   which makes Claude Code report a failed start (such as a conversation to resume that is gone)
@@ -36,15 +37,22 @@
 //   effort or speed is applied to the live session with `setModel` and `applyFlagSettings`. In a
 //   session that asks every time, or asks first about a tool Claude Code asks about,
 //   `disableAllHooks` too: the hooks and mods set up in Claude Code don't run there, so only the
-//   person's answer counts. The hooks above still do, as an administrator's do; in the second, and
-//   in one kept to the bot's folder, one that fails blocks the call (`onFailure`). A session that
+//   person's answer counts. So it is in Ask before changes where the bot's folder isn't plain
+//   (`strict`, see `plain.ts`), and the tool servers the folder brings stay off there
+//   (`disabledMcpjsonServers`). The hooks above still do, as an administrator's do; in the last two,
+//   and in one kept to the bot's folder, one that fails blocks the call (`onFailure`). A session that
 //   asks every time has CLAUDE_CODE_DISABLE_CRON in its environment, so nothing Claude Code's own
 //   scheduler was given earlier in the conversation comes due there.
+//   For a bot whose rules refuse commands, `disableSkillShellExecution` on a version older than
+//   `SKILL_COMMANDS_FROM`, or on one not known: a skill's text says in a command's place that it
+//   isn't run. From there on the hook answers for each of them.
+// - env: when asking or for a bot with rules, CLAUDE_CODE_DISABLE_FILE_MENTIONS too: the bot opens
+//   a file a message names with its own tools. Claude Code knows it from `ASKS_FIRST_FROM` on.
 // - A session kept to the bot's folder (`ownFolderOnly`) has more left out: the person's settings,
 //   the instructions of the folders above, Claude Code's own memory, connectors, every tool server
 //   but the bot's (`strictMcpConfig`), a running editor and every skill but the bot's own
 //   (`ownSkills`). Prompts go as written, so an `@path` in one is never read, nor a `/command` run;
-//   one in a skill's text or arguments is only named (`CLAUDE_CODE_DISABLE_FILE_MENTIONS`). Claude
+//   one in a skill's text or arguments is only named, as it is whenever a bot asks. Claude
 //   Code itself refuses a file outside the folder (`blockReadsOutsideWorkingDirectories`), beside
 //   the hook above. The bot waits for each of its helpers and commands, as a turn ends without what
 //   still runs in the background (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`). Of Claude Code's own
@@ -95,11 +103,19 @@ import type {
   ToolServer,
 } from "../adapter.ts";
 import { askPrompt } from "../ask.ts";
-import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
+import {
+  isProgram,
+  programOnPath,
+  ProgramNotFoundError,
+  THESE_FILES,
+  windowsProgramOnPath,
+  type WindowsFiles,
+} from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
 import { ENGINE_TICKET_ARGUMENT, TOOL_CALL_LIMIT_MS, TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { heldByEngine, SHELL_TOOLS } from "../rules.ts";
 import { foldersAbove, KEPT_TOOLS, ownSkills } from "./asks.ts";
+import type { FolderSetup } from "./plain.ts";
 
 /**
  * Whether each call of the engine's own tool carries the engine's ticket from Claude Code, put in
@@ -213,24 +229,33 @@ function claudeMode(mode: PermissionMode = "full-access"): ClaudeMode {
   throw new Error(`Claude Code does not offer the "${mode}" permission mode`);
 }
 
+/** Claude Code's npm package's program, below `node_modules`: its launchers start it directly. */
+const CLAUDE_NPM_PROGRAM: readonly string[] = ["@anthropic-ai", "claude-code", "bin", "claude.exe"];
+
 /**
  * The `claude` to start: the absolute path given, or else the first `claude` on the session's PATH
- * that is a file Claude Code could be started from. This is also the program `readClaudeStatus` asks.
+ * that is a file Claude Code could be started from. On Windows that is `claude.exe`, or the program
+ * in Claude Code's own package that npm's or pnpm's `claude.cmd` starts (`windowsProgramOnPath`),
+ * so the program is always started directly and never through a shell. This is also the program
+ * `readClaudeStatus` asks.
  */
 export async function findClaude(
   env: Readonly<Record<string, string>>,
   explicitPath?: string,
+  platform: NodeJS.Platform = process.platform,
+  files: WindowsFiles = THESE_FILES,
 ): Promise<string> {
   if (explicitPath !== undefined && !isAbsolute(explicitPath)) {
     throw new Error(`Claude Code's path must be absolute, not ${explicitPath}`);
   }
-  const name = process.platform === "win32" ? "claude.exe" : "claude";
   const found =
-    explicitPath === undefined
-      ? await programOnPath(name, env)
-      : (await isProgram(explicitPath))
+    explicitPath !== undefined
+      ? (await isProgram(explicitPath))
         ? explicitPath
-        : undefined;
+        : undefined
+      : platform === "win32"
+        ? await windowsProgramOnPath("claude", CLAUDE_NPM_PROGRAM, env, files)
+        : await programOnPath("claude", env);
   if (found !== undefined) return found;
   throw new ProgramNotFoundError(
     explicitPath === undefined
@@ -299,6 +324,8 @@ export interface QueryCallbacks {
   readonly canUseTool: CanUseTool;
   /** Installed when asking, for a bot with rules or to protect a working computer's settings. */
   readonly beforeTool?: HookCallback;
+  /** Called once a call has ended or failed, before the program goes on, while the bot asks first. */
+  readonly afterTool?: HookCallback;
   /** The hook that gives each call of the engine's tool its ticket; given only with tickets on. */
   readonly ticketTool?: HookCallback;
   readonly stderr: (data: string) => void;
@@ -313,6 +340,7 @@ function hooksOf(
   asking: HookCallback | undefined,
   ticket: HookCallback | undefined,
   blocks: boolean,
+  after: HookCallback | undefined,
 ) {
   const asks = asking && { hooks: [asking], ...(blocks && { onFailure: "block" as const }) };
   const before = [
@@ -324,6 +352,10 @@ function hooksOf(
     hooks: {
       PreToolUse: before,
       ...(asks === undefined ? {} : { PreSkillShellCommand: [asks] }),
+      ...(after && {
+        PostToolUse: [{ hooks: [after] }],
+        PostToolUseFailure: [{ hooks: [after] }],
+      }),
     },
   };
 }
@@ -365,25 +397,45 @@ const askRules = (askFirst: readonly string[]): string[] =>
     pattern === "shell" ? [...SHELL_TOOLS] : pattern === "web" ? [] : [pattern],
   );
 
-/** The options `query` is started with. `resumeSessionId` absent starts a new conversation. */
+/** Whether the bot's rules refuse commands: its shell, or a tool that runs a skill's. */
+export const refusesCommands = ({ rules }: OpenSessionInput): boolean =>
+  rules?.deny.some((pattern) => ["shell", "Bash", "PowerShell"].includes(pattern)) === true;
+
+/**
+ * The options `query` is started with. `resumeSessionId` absent starts a new conversation. `strict`:
+ * how it is started in a folder that isn't plain, for a bot that asks (`heldFolder`).
+ * `skillCommands`: whether its version is one whose hook answers for a skill's commands.
+ */
 export function queryOptions(
   input: OpenSessionInput,
   executable: string,
   callbacks: QueryCallbacks,
+  strict?: FolderSetup,
+  skillCommands = false,
 ): Options {
   const permissionMode = claudeMode(input.permissionMode);
   const server = input.toolServer;
   const askFirst = connectedAsks(input);
+  const append = [input.instructions, strict?.instructions].filter(Boolean).join("\n\n");
+  const sources =
+    input.ownFolderOnly === true
+      ? (["project", "local"] as const)
+      : (["user", "project", "local"] as const);
+  const { deny = [], ask = [] } = strict?.rules ?? {};
+  // Claude Code's own rule to ask, beside the hook's: either alone puts the call to us.
+  const asked = [...askRules(askFirst), ...ask];
   return {
     pathToClaudeCodeExecutable: executable,
     cwd: input.cwd,
     env: {
       ...claudeEnv(input.env, input.home),
       CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
+      ...((permissionMode === "default" || input.rules !== undefined) && {
+        CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+      }),
       ...(input.asksEveryTime === true && { CLAUDE_CODE_DISABLE_CRON: "1" }),
       ...(input.ownFolderOnly === true && {
         CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-        CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
         CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
         CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
         ENABLE_CLAUDEAI_MCP_SERVERS: "false",
@@ -392,15 +444,24 @@ export function queryOptions(
     systemPrompt: {
       type: "preset",
       preset: "claude_code",
-      ...(input.instructions === "" ? {} : { append: input.instructions }),
+      ...(append === "" ? {} : { append }),
     },
-    settingSources:
-      input.ownFolderOnly === true ? ["project", "local"] : ["user", "project", "local"],
+    settingSources: sources.filter(
+      (source) => source === "user" || strict?.without.includes(source) !== true,
+    ),
+    ...(strict !== undefined &&
+      strict.skills.length > 0 && {
+        plugins: strict.skills.map(({ path }) => ({
+          type: "local" as const,
+          path,
+          skipMcpDiscovery: true,
+        })),
+      }),
     ...(input.ownFolderOnly === true && {
       verbatimPrompts: true,
       strictMcpConfig: true,
       tools: [...KEPT_TOOLS],
-      skills: ownSkills(input.cwd),
+      skills: [...ownSkills(input.cwd), ...(strict?.skills ?? []).flatMap(({ names }) => names)],
     }),
     permissionMode,
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
@@ -413,7 +474,8 @@ export function queryOptions(
         ? callbacks.beforeTool
         : undefined,
       callbacks.ticketTool,
-      askFirst.length > 0 || input.ownFolderOnly === true,
+      askFirst.length > 0 || input.ownFolderOnly === true || strict !== undefined,
+      callbacks.afterTool,
     ),
     stderr: callbacks.stderr,
     includePartialMessages: true,
@@ -423,16 +485,23 @@ export function queryOptions(
     ...(input.effort === undefined ? {} : { effort: input.effort as EffortLevel }),
     settings: {
       fastMode: input.fast === true,
-      ...((input.asksEveryTime === true || askFirst.length > 0) && { disableAllHooks: true }),
+      ...((input.asksEveryTime === true || askFirst.length > 0 || strict !== undefined) && {
+        disableAllHooks: true,
+      }),
+      ...(refusesCommands(input) && !skillCommands && { disableSkillShellExecution: true }),
+      ...(strict !== undefined &&
+        strict.servers.length > 0 && { disabledMcpjsonServers: [...strict.servers] }),
       ...(input.ownFolderOnly === true && {
         autoMemoryEnabled: false,
         disableClaudeAiConnectors: true,
         claudeMdExcludes: instructionsAbove(input.cwd),
       }),
-      ...((input.ownFolderOnly === true || askFirst.length > 0) && {
+      ...((input.ownFolderOnly === true ||
+        askFirst.length > 0 ||
+        asked.length + deny.length > 0) && {
         permissions: {
-          // Claude Code's own rule to ask, beside the hook's: either alone puts the call to us.
-          ...(askFirst.length > 0 && { ask: askRules(askFirst) }),
+          ...((askFirst.length > 0 || asked.length > 0) && { ask: asked }),
+          ...(deny.length > 0 && { deny: [...deny] }),
           ...(input.ownFolderOnly === true && {
             blockReadsOutsideWorkingDirectories: true,
             ...(input.filesFolder !== undefined && { blockReadsExemptPaths: [input.filesFolder] }),
@@ -688,7 +757,7 @@ function claudePrintCall(
       "dontAsk",
     ],
     cwd: input.cwd,
-    env: claudeEnv(input.env, input.home),
+    env: { ...claudeEnv(input.env, input.home), CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" },
     stdin,
   };
 }

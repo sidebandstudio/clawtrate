@@ -1,19 +1,21 @@
 import { LIVE_UPDATES_NOT_STARTED, type ClawtrateState, type Transcript } from "@clawtrate/core";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ordinaryUpdate, updatingHere, updatingStripWords } from "./bots/update-words.ts";
 import { computerTitle, otherInside } from "./computer-title.ts";
-import { machineName } from "./format.ts";
+import { botsElsewhere, machineName } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { taskInSync, type SyncPhase } from "./live-flags.ts";
 import {
   lineText,
   OTHER_WORDS,
+  LocalNetworkButton,
   unreachedWords,
   waitLine,
   type WaitStage,
 } from "./OtherComputer.tsx";
 import { detailText } from "./strip-detail.ts";
-import { ENGINE_RESTARTING } from "./engine-update.ts";
+import { ENGINE_RESTARTING, restartingOn } from "./engine-update.ts";
+import { OpenLoginItems, type StartHere } from "./BackgroundEngine.tsx";
 import { BACKGROUND_WORDS, backgroundStopped, onBackground } from "./background-engine.ts";
 
 export { DETAIL_SHOWN_CHARS, detailText } from "./strip-detail.ts";
@@ -22,6 +24,8 @@ export { liveFlags, taskInSync, type SyncPhase } from "./live-flags.ts";
 export const SYNCED_FOR_MS = 4000;
 /** How long the bot of a wait that ended takes to fade from the strip. */
 const SCENE_LEAVES_MS = 200;
+/** What `--strip-band` holds beside the strip's own height: 42px for one of 34px. */
+const BAND_BESIDE_PX = 8;
 
 /** The open task failed to reload but still shows what was loaded before. */
 export function refreshFailed(transcript: Transcript | undefined): boolean {
@@ -71,8 +75,11 @@ export function useSyncPhase(state: ClawtrateState, taskKey: string | null): Syn
   return phase;
 }
 
+/** The strip's explanation while what is on screen loads again after a reconnect. */
+export const CATCHING_UP = "catching up";
+
 export type Strip = {
-  /** `busy`: OpenClaw updating or restarting as it should, grey with its pulse. */
+  /** `busy`: what goes on by itself and needs nothing from the person, grey with its pulse. */
   tone: "warn" | "danger" | "ok" | "off" | "busy";
   /** The state. It keeps its place beside the action and shortens only after the explanation. */
   text: string;
@@ -88,13 +95,18 @@ export type Strip = {
   /**
    * `tryAgain`: the host stopped trying, and a press starts it again; `restart`: this computer's
    * own engine stopped responding, and a press starts it again at once; `computer`: what to do is on
-   * the page of the computer in use, which a press opens.
+   * the page of the computer in use, which a press opens; `start`: this Mac's background bots
+   * stopped, and a press starts them (`StartHere`).
    */
-  action: "retry" | "reload" | "reconnect" | "tryAgain" | "restart" | "computer" | null;
+  action: "retry" | "reload" | "reconnect" | "tryAgain" | "restart" | "computer" | "start" | null;
   /** Show the host's retry countdown in the text. */
   countdown: boolean;
   /** The wait for the engine: its bot at work beside the line, in place of the dot. */
   scene?: true;
+  /** Beside its action, a button opens System Settings (`LocalNetworkButton`). */
+  settings?: true;
+  /** The whole line shows, on as many rows as it needs, and the band grows with it. */
+  whole?: true;
 };
 
 /**
@@ -121,7 +133,7 @@ export function stripFor(
   if (unreached?.key)
     return {
       tone: "danger",
-      text: unreached.title,
+      text: unreached.title.replace(/\.$/, ""),
       more: null,
       action: "computer",
       countdown: false,
@@ -130,17 +142,20 @@ export function stripFor(
     return {
       tone: "danger",
       text: unreached.title.replace(/\.$/, ""),
-      more: unreached.code ? OTHER_WORDS.runOnce(unreached.code) : lineText(unreached.line),
+      more: lineText(unreached.line),
       action: "tryAgain",
       countdown: false,
+      // What to check on the local network is more than one row.
+      ...(otherComputer?.lan && { whole: true as const }),
+      ...(unreached.settings && { settings: true as const }),
     };
-  // This Mac's background bots, the app on them: their engine stopped. The app can't restart it.
+  // This Mac's background bots, the app on them: their engine stopped.
   if (backgroundStopped(connection))
     return {
       tone: "danger",
       text: BACKGROUND_WORDS.stopped,
       more: null,
-      action: "tryAgain",
+      action: connection.backgroundEngine?.launcher ? "start" : "tryAgain",
       countdown: false,
     };
   switch (connection.status) {
@@ -186,9 +201,11 @@ export function stripFor(
       // press: the client tries again every second until the engine is back.
       if (connection.engine && stage !== null && stage !== "unreached" && stage !== "stopped") {
         const restarting = state.engineUpdate?.phase === "restarting";
+        const name = machineName(connection);
+        const restart = botsElsewhere(connection) ? restartingOn(name) : ENGINE_RESTARTING;
         return {
           tone: "busy",
-          text: restarting ? ENGINE_RESTARTING : waitLine(stage, machineName(connection)),
+          text: restarting ? restart : waitLine(stage, name),
           more: null,
           action: restarting ? null : "retry",
           countdown: false,
@@ -196,7 +213,7 @@ export function stripFor(
         };
       }
       return {
-        tone: "warn",
+        tone: "busy",
         text: "Reconnecting",
         more: "showing saved messages",
         action: "retry",
@@ -263,7 +280,7 @@ export function stripFor(
       };
     }
     // Back, but bots, tasks or the open task have not loaded again yet.
-    return { tone: "warn", text: "Connected", more: "catching up", action: null, countdown: false };
+    return { tone: "busy", text: "Connected", more: CATCHING_UP, action: null, countdown: false };
   }
   if (phase === "synced") {
     return { tone: "ok", text: "Synced", more: null, action: null, countdown: false };
@@ -274,7 +291,8 @@ export function stripFor(
 /**
  * One compact pill in the protected band under the title pill, centred on the
  * conversation. It overlays the transcript, so nothing moves when it comes or
- * goes, and it mounts only when needed, so its countdown starts then.
+ * goes, and it mounts only when needed, so its countdown starts then. A `whole`
+ * one of more than one row makes the band as much taller.
  */
 export function StatusStrip({
   strip,
@@ -282,6 +300,7 @@ export function StatusStrip({
   onRetry,
   onReload,
   onOpenComputer,
+  start,
   detailOpen = false,
   figure = null,
 }: {
@@ -291,6 +310,8 @@ export function StatusStrip({
   onReload: () => void;
   /** Opens the page of the computer in use (`computer`). */
   onOpenComputer?: (() => void) | undefined;
+  /** This Mac's background bots' Start (`start`). */
+  start?: StartHere | undefined;
   /** Whether the gateway's message starts open. */
   detailOpen?: boolean;
   /** For a wait (`scene`): the bot at work, in place of the dot. */
@@ -311,6 +332,21 @@ export function StatusStrip({
     const timer = setTimeout(() => setLeaving(null), SCENE_LEAVES_MS);
     return () => clearTimeout(timer);
   }, [leaving]);
+  const pill = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = pill.current;
+    const conversation = element?.closest<HTMLElement>(".conversation");
+    if (!strip.whole || !element || !conversation) return;
+    const fit = () =>
+      conversation.style.setProperty("--strip-band", `${element.offsetHeight + BAND_BESIDE_PX}px`);
+    fit();
+    const size = new ResizeObserver(fit);
+    size.observe(element, { box: "border-box" });
+    return () => {
+      size.disconnect();
+      conversation.style.removeProperty("--strip-band");
+    };
+  }, [strip.whole]);
   const detailId = useId();
   const detail = strip.detail ? detailText(strip.detail) : null;
   useEffect(() => {
@@ -325,14 +361,18 @@ export function StatusStrip({
       ? `Reconnecting in ${seconds}s`
       : "Reconnecting…"
     : strip.text;
+  const starts = strip.action === "start" ? start : undefined;
   return (
     <>
       <div
+        ref={pill}
         className="status-strip"
         role="status"
         data-tone={strip.tone}
         data-testid="status-strip"
         {...(scene ? { "data-scene": "" } : {})}
+        {...(strip.whole ? { "data-whole": "" } : {})}
+        {...(strip.settings ? { "data-settings": "" } : {})}
         title={strip.more ? `${text} · ${strip.more}` : text}
       >
         {scene ? (
@@ -351,7 +391,12 @@ export function StatusStrip({
           ) : (
             <strong {...(scene ? { className: "wait-line" } : {})}>{text}</strong>
           )}
-          {strip.more && <span>· {strip.more}</span>}
+          {strip.more && (
+            <span>
+              <span className="strip-between">· </span>
+              {strip.more}
+            </span>
+          )}
         </span>
         {/* On a phone the button is its chevron alone, so the strip stays one line and its
             state stays whole; its name is the same everywhere. */}
@@ -368,30 +413,45 @@ export function StatusStrip({
             <ChevronIcon className="strip-short" />
           </button>
         )}
+        {strip.settings && <LocalNetworkButton />}
         {strip.action && (
           <button
             type="button"
             className="button"
+            aria-disabled={starts?.running || undefined}
             onClick={
-              strip.action === "reload"
-                ? onReload
-                : strip.action === "computer"
-                  ? onOpenComputer
-                  : onRetry
+              starts
+                ? starts.press
+                : strip.action === "reload"
+                  ? onReload
+                  : strip.action === "computer"
+                    ? onOpenComputer
+                    : onRetry
             }
           >
-            {strip.action === "retry"
-              ? "Retry now"
-              : strip.action === "reconnect"
-                ? "Reconnect"
-                : strip.action === "restart"
-                  ? OTHER_WORDS.restartEngine
-                  : strip.action === "computer"
-                    ? OTHER_WORDS.openMachineSettings
-                    : OTHER_WORDS.tryAgain}
+            {starts && !starts.failed
+              ? starts.running
+                ? BACKGROUND_WORDS.startingNow
+                : BACKGROUND_WORDS.start
+              : strip.action === "retry"
+                ? "Retry now"
+                : strip.action === "reconnect"
+                  ? "Reconnect"
+                  : strip.action === "restart"
+                    ? OTHER_WORDS.restartEngine
+                    : strip.action === "computer"
+                      ? OTHER_WORDS.openMachineSettings
+                      : OTHER_WORDS.tryAgain}
           </button>
         )}
       </div>
+      {/* Why Start didn't go through: whole, where the strip's own line would cut it. */}
+      {starts?.failed && (
+        <div className="status-strip-detail" data-testid="status-strip-failed">
+          <p role="alert">{starts.failed.words}</p>
+          {starts.failed.loginItems && <OpenLoginItems />}
+        </div>
+      )}
       {/* Outside the live region: opened on request, never announced by itself. */}
       {detail && open && (
         <div

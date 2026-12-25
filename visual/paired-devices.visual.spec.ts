@@ -13,7 +13,9 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  repeatsAlone,
   settingsPage,
+  settle,
   SIZES,
 } from "./fixture.ts";
 
@@ -441,6 +443,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     const own = (devices: unknown[]) => ({ ...listed(devices), self: null });
     const NOBODYS = { ...PHONE_NEW, name: "Phone", mayMark: "alone" };
     const MINE = { ...PHONE_NEW, name: "Phone", mine: true };
+    const NOBODY_THERE = { ...PHONE_NEW, name: "Phone" };
 
     test("#4146: This is mine asks once, then the row begins with Yours and has Not mine", async ({
       page,
@@ -503,6 +506,46 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         },
       ]);
       await picture(page, name("mine"));
+    });
+
+    test("#5578: a held Enter or Space marks no device as the person's own, in the code's field or on the button, and a new Enter does", async ({
+      page,
+    }) => {
+      const { section } = await openHere(page, [own([NOBODYS]), own([MINE])], [{ kind: "done" }]);
+      await row(section, NOBODYS.id).getByTestId("device-mark").click();
+      const question = page.getByTestId("device-mark-confirm");
+      const code = question.getByTestId("device-mark-code");
+      await code.fill("ABCD2345");
+      await repeatsAlone(page, "Enter");
+      await question.getByRole("button", { name: "Yes, it's mine" }).focus();
+      for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
+      await settle(page);
+      expect(await sentOf(page, "pairedDeviceMark")).toEqual([]);
+      await code.press("Enter");
+      await expect.poll(() => sentOf(page, "pairedDeviceMark")).toHaveLength(1);
+    });
+
+    test("#4146: from another computer each marked device says Yours, and Not mine takes that back at once", async ({
+      page,
+    }) => {
+      const pad = { ...IPAD, mine: true };
+      const { section } = await open(
+        page,
+        [listed([OWN, MINE, pad, PHONE_OLD]), listed([OWN, NOBODY_THERE, pad, PHONE_OLD])],
+        [{ kind: "done" }],
+      );
+      await expect(row(section, MINE.id)).toContainText("Yours · Connected");
+      await expect(row(section, pad.id)).toContainText("Yours · ");
+      // This app's own row and an unmarked one have no button for it, as a mark is never given here.
+      await expect(section.getByRole("button", { name: /^(Not mine|This is mine)/ })).toHaveCount(
+        2,
+      );
+      await picture(page, name("marked-there"));
+      await row(section, MINE.id).getByTestId("device-mark").click();
+      await expect(row(section, MINE.id)).not.toContainText("Yours");
+      expect(await sentOf(page, "pairedDeviceMark")).toEqual([
+        { type: "pairedDeviceMark", stamp: STAMP, deviceId: MINE.id, mine: false },
+      ]);
     });
 
     test("#4146: with a team the question also says it can read the accounts and manage the team", async ({
@@ -738,6 +781,109 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Laptop was marked as yours on homelab. If that wasn't you, press Not mine beside it under Paired devices on homelab.",
       );
       await picture(page, name("notice"));
+      await notice.getByRole("button", { name: "Dismiss notice" }).click();
+      await expect(notice).toHaveCount(0);
+    });
+
+    test("#4146: on a computer just added, the devices marked there already are said once, and the way to them", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected`);
+      await page.evaluate(
+        ({ devices, connection }) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: {
+              invoke(command: { type: string }): Promise<unknown>;
+              setState(change: (state: ClawtrateState) => ClawtrateState): void;
+            };
+          };
+          const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+          clawtrateFixture.invoke = (command) => {
+            if (command.type === "machinesFound") return Promise.resolve([]);
+            return command.type === "pairedDevices" ? Promise.resolve(devices) : invoke(command);
+          };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, engine: true, ...connection },
+            markedAlready: { id: "already-1", computer: "homelab", count: 2 },
+          }));
+        },
+        {
+          devices: listed([OWN, { ...PHONE_NEW, mine: true }, { ...IPAD, mine: true }]),
+          connection: onBox(),
+        },
+      );
+      const notice = page.getByTestId("rail-notice");
+      await expect(notice).toContainText(
+        "2 devices are already marked as yours on homelab. Check that you know them.",
+      );
+      await picture(page, name("already"));
+      await notice.getByRole("button", { name: "See them" }).click();
+      const section = settingsPage(page).getByTestId("paired-devices");
+      await expect(section.getByRole("heading")).toBeFocused();
+      await expect(section.getByRole("button", { name: /^Not mine/ })).toHaveCount(2);
+    });
+
+    const joinedAs = (page: Page, device: string) =>
+      page.evaluate((called) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          deviceJoined: {
+            ...{ id: "joined-1", name: called, computer: "Studio" },
+            by: { name: "Noor" },
+          },
+        }));
+      }, device);
+
+    test("#3617: another device that joined as this person is said with who made its code, and Remove", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed`);
+      await joinedAs(page, "iPhone");
+      const notice = page.getByTestId("rail-notice");
+      await expect(notice).toContainText("A new device joined as you: iPhone.");
+      await expect(notice).toContainText("Noor made its code.");
+      await picture(page, name("joined"));
+      await notice.getByRole("button", { name: "Remove", exact: true }).click();
+      const question = page.getByTestId("joined-remove-confirm");
+      await expect(question).toContainText("iPhone will no longer open the bots on Studio.");
+      await question.getByRole("button", { name: "Remove", exact: true }).click();
+      await expect(question).toHaveCount(0);
+      await expect(notice.filter({ hasText: "Removed iPhone" })).toBeVisible();
+      const removed = await page.evaluate(() =>
+        (
+          window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
+        ).clawtrateFixture.sent.filter(({ type }) => type === "removeDeviceJoined"),
+      );
+      expect(removed).toEqual([{ type: "removeDeviceJoined", id: "joined-1" }]);
+    });
+
+    test("#3617: with the sidebar folded it stands above the message box, and the longest name leaves who made the code whole", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed`);
+      if (size.name !== "phone") await page.keyboard.press("ControlOrMeta+b");
+      await joinedAs(page, "Noor's old travel laptop. You made its code. Nothing to do.");
+      const notice = page.locator(".conversation > [data-testid=rail-notice]");
+      await expect(notice).toContainText(
+        "A new device joined as you: Noor's old travel laptop You mad…",
+      );
+      const made = notice.getByText("Noor made its code.", { exact: true });
+      await expect(made).toBeVisible();
+      const [line, box, composer] = await Promise.all([
+        made.evaluate((each) => [
+          each.scrollWidth <= each.clientWidth,
+          each.scrollHeight <= each.clientHeight,
+        ]),
+        notice.boundingBox(),
+        page.locator(".composer-inner").boundingBox(),
+      ]);
+      expect(line).toEqual([true, true]);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(composer!.y);
+      await picture(page, name("joined-longest"));
       await notice.getByRole("button", { name: "Dismiss notice" }).click();
       await expect(notice).toHaveCount(0);
     });

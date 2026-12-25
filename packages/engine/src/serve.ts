@@ -2,7 +2,7 @@
 // sits at. `serve` runs it in the foreground; the others reach it through its control socket.
 // `status` and `pair` take `--json`: one JSON object on standard output in place of the sentences.
 import { randomBytes } from "node:crypto";
-import { chmodSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Writable } from "node:stream";
@@ -246,22 +246,38 @@ export function sharingOffCommand(
   return `${typed?.program ?? "clawtrate-engine"} sharing off${inHome ? "" : ` --home ${typed?.home ?? home}`}`;
 }
 
-/** The program and the home as a person types them; undefined where one is outside their home. */
+/**
+ * The program and the home as a person types them; undefined where one is outside their home. A home
+ * folder that is a link is told by the folder it leads to as well, as Node tells a program's own path.
+ */
 function typedAs(
   programRoot: string | undefined,
   home: string,
   personHome: string,
 ): { program: string; home: string } | undefined {
   if (programRoot === undefined) return undefined;
+  const within = (folder: string, path: string) => {
+    const rest = relative(folder, path);
+    return rest === "" || isAbsolute(rest) || rest.split(sep)[0] === ".." ? undefined : rest;
+  };
   const typed = (path: string) => {
-    const rest = relative(personHome, path);
-    if (rest === "" || isAbsolute(rest) || rest.split(sep)[0] === "..") return undefined;
+    const rest = within(personHome, path) ?? within(ledTo(personHome), path);
+    if (rest === undefined) return undefined;
     return /^[\w@%+=:,./-]+$/.test(rest) ? `~/${rest}` : `~/'${rest.replaceAll("'", `'\\''`)}'`;
   };
   const program = join(programRoot, CURRENT_LINK, "bin", PROGRAM_NAME);
   const named = launcherLeads(programRoot, personHome) ? launcherFile(personHome) : program;
   const [typedName, typedHome] = [typed(named), typed(home)];
   return typedName && typedHome ? { program: typedName, home: typedHome } : undefined;
+}
+
+/** The folder itself, every link followed; as it is where it can't be. */
+function ledTo(folder: string): string {
+  try {
+    return realpathSync(folder);
+  } catch {
+    return folder;
+  }
 }
 
 /**
@@ -301,8 +317,10 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   const command = servedCommand(options.programRoot, home, options.personHome);
   const program = servedProgram(options.programRoot, home, options.personHome);
   const google = options.google?.(home);
+  const typed = typedProgram(options.programRoot, options.personHome);
   const engine = await startEngine({
     home,
+    program: typed,
     ...(google && { google }),
     ownerSecret: makeSecret(),
     waitForYes: "never",
@@ -342,7 +360,6 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     if (options.stop.aborted) return close();
     options.stop.addEventListener("abort", close, { once: true });
   });
-  const typed = typedProgram(options.programRoot, options.personHome);
   options.stdout.write(
     engine.held !== undefined
       ? // Held closed: it listens nowhere, and no device can be let in.

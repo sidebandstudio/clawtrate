@@ -112,9 +112,16 @@ describe("#95: when quiet hours end", () => {
   it("#95: the last end is the one before now, the very minute included, and the next one a day on", () => {
     const night = quiet(22, 7);
     const ends = (now: Date) => quietEnds(night, now);
-    expect(ends(at(7, 29))).toEqual({ last: at(7, 30, 22).getTime(), next: at(7, 30).getTime() });
+    expect(ends(at(7, 29))).toMatchObject({ last: +at(7, 30, 22), next: +at(7, 30) });
     for (const now of [at(7, 30), at(23)])
-      expect(ends(now)).toEqual({ last: at(7, 30).getTime(), next: at(7, 30, 24).getTime() });
+      expect(ends(now)).toMatchObject({ last: +at(7, 30), next: +at(7, 30, 24) });
+  });
+
+  it("#5276: those that ended last began the evening before, or the same day when they don't pass midnight", () => {
+    expect(quietEnds(quiet(22, 7), at(12))!.began).toBe(+at(22, 0, 22));
+    expect(quietEnds(quiet(22, 7), at(6))!.began).toBe(+at(22, 0, 21));
+    expect(quietEnds(quiet(13, 15), at(16))!.began).toBe(+at(13));
+    expect(quietEnds(quiet(13, 15), at(14))!.began).toBe(+at(13, 0, 22));
   });
 
   it("#95: none that are off, or that start as they end, ever end", () => {

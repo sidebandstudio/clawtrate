@@ -4,7 +4,13 @@
 // that never ran, held to the engine the chat was opened on. What the engine does with each is in
 // engine-not-run.test.ts. Every name and text is invented.
 
-import { initialState, type BridgeCommand, type ClawtrateState } from "@clawtrate/core";
+import {
+  initialState,
+  type BotBinding,
+  type BridgeCommand,
+  type ClawtrateState,
+  type GatewayAccount,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,8 +18,10 @@ import { fromSnapshot } from "../../../packages/engine-client/src/fold/record.ts
 import { transcriptOf } from "../../../packages/engine-client/src/fold/transcript.ts";
 import { writeView } from "../../../packages/ui/src/actions/view-state.ts";
 import { RUNS_ON_WORDS, untilWords } from "../../../packages/ui/src/bots/runs-on-words.ts";
+import { WarnIcon } from "../src/components/icons.tsx";
 import { TurnError } from "../src/components/RunEnd.tsx";
 import { endingRows, type TurnErrorRow } from "../src/presentation/endings.ts";
+import { chatRows } from "../src/transcript.ts";
 import type * as MobileRuntime from "../src/runtime.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
@@ -162,16 +170,33 @@ afterEach(async () => {
   writeView(KEY, "turn-error:dismissed:u1", false);
 });
 
-/** The card drawn on the engine, and what its presses send. */
-async function drawn(handed: boolean, on?: typeof OPENED, fields?: Partial<Turn>) {
-  const state = stateWith(handed, on, fields);
+/**
+ * The card drawn on the engine, what its presses send, and `update`, which gives the store the
+ * state `dress` makes of the one it holds.
+ */
+async function drawn(
+  handed: boolean,
+  on?: typeof OPENED,
+  fields?: Partial<Turn>,
+  dress: (state: ClawtrateState) => ClawtrateState = (state) => state,
+) {
+  let state = dress(stateWith(handed, on, fields));
   const transcript = state.transcripts[KEY]!;
   const row = endingRows(transcript.runs[0]!, transcript, "Ada", true, [], "Garden Mac").find(
     (each): each is TurnErrorRow => each.kind === "turn-error",
   )!;
   const sent: BridgeCommand[] = [];
+  const listeners = new Set<() => void>();
   runtime.mockReturnValue({
-    client: { store: { get: () => state } },
+    client: {
+      store: {
+        get: () => state,
+        subscribe: (listener: () => void) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      },
+    },
     send: async (command: BridgeCommand) => {
       sent.push(command);
     },
@@ -197,8 +222,22 @@ async function drawn(handed: boolean, on?: typeof OPENED, fields?: Partial<Turn>
         .find((node) => typeof node.type === "string" && node.props.testID === id)
         .props.onPress({ nativeEvent: {} }),
     );
-  return { sent, press };
+  const update = (next: (state: ClawtrateState) => ClawtrateState) =>
+    act(async () => {
+      state = next(state);
+      for (const listener of listeners) listener();
+    });
+  return { sent, press, update };
 }
+
+/** The testIDs drawn, in order, of those that are host nodes. */
+const drawnIds = () =>
+  view!.root
+    .findAll((node) => typeof node.type === "string" && typeof node.props.testID === "string")
+    .map((node) => node.props.testID as string);
+const textOf = (id: string) =>
+  view!.root.find((node) => typeof node.type === "string" && node.props.testID === id).props
+    .children as string;
 
 describe("a failed turn's card on the engine, on iPhone: its presses", () => {
   it("Try again sends the message the engine handed on again, by its id", async () => {
@@ -277,5 +316,303 @@ describe("#5236: a usage limit's reset on a failed turn's card, on iPhone", () =
     await act(async () => view?.unmount());
     await limited(null);
     expect(reset()).toEqual([]);
+  });
+});
+
+describe("#5230: a program missing or signed out on another computer, on iPhone", () => {
+  const ids = () =>
+    view!.root
+      .findAll(
+        (node) =>
+          typeof node.type === "string" &&
+          ["turn-error-retry", "turn-error-help"].includes(node.props.testID as string),
+      )
+      .map((node) => node.props.testID as string);
+
+  it("#5230: the card offers only Try again, as its main button, and no Get help; on the engine's own computer it stays as it was", async () => {
+    for (const failureKind of ["not-found", "not-signed-in"] as const) {
+      const card = (worksOn?: string) => {
+        const transcript = stateWith(true, OPENED, {
+          failureKind,
+          failureMessage: "codex: command not found",
+          ...(worksOn !== undefined && { worksOn }),
+        }).transcripts[KEY]!;
+        return endingRows(transcript.runs[0]!, transcript, "Ada", true, [], "Garden Mac").find(
+          (each): each is TurnErrorRow => each.kind === "turn-error",
+        );
+      };
+      expect(card("shed-mini")).toMatchObject({
+        tryAgain: "offered",
+        tryAgainLeads: true,
+        help: false,
+      });
+      expect(card()).toMatchObject({ tryAgain: "offered", tryAgainLeads: false, help: true });
+
+      await drawn(true, undefined, { failureKind, worksOn: "shed-mini" });
+      expect(ids()).toEqual(["turn-error-retry"]);
+      await act(async () => view?.unmount());
+      await drawn(true, undefined, { failureKind });
+      expect(ids()).toEqual(["turn-error-retry", "turn-error-help"]);
+      await act(async () => view?.unmount());
+    }
+  });
+});
+
+describe("#5230: the computer a program was missing or signed out on, on iPhone", () => {
+  const SHED = { id: "shed-mini", name: "Shed mini", connected: true, lastSeenAt: 1 };
+  /** The card's reason, as the chat's rows say it on the engine's computer "Garden Mac". */
+  const reason = (
+    failureKind: "not-found" | "not-signed-in",
+    worksOn?: string,
+    machines = [SHED],
+  ) => {
+    const transcript = stateWith(true, OPENED, {
+      failureKind,
+      failureMessage: "codex: command not found",
+      ...(worksOn !== undefined && { worksOn }),
+    }).transcripts[KEY]!;
+    const task = {
+      key: KEY,
+      botId: "ada",
+      sessionId: null,
+      title: "Plan",
+      preview: null,
+      updatedAt: null,
+      status: "idle" as const,
+      unread: false,
+    };
+    const link = { connected: true, closed: false };
+    return chatRows(task, transcript, "Ada", 0, link, undefined, {
+      writes: true,
+      on: "Garden Mac",
+      machines,
+    }).find((row): row is TurnErrorRow => row.kind === "turn-error")?.reason;
+  };
+
+  it("#5230: a run on another computer names that one, or the other computer once it's gone from the list", () => {
+    expect(reason("not-found", "shed-mini")).toBe("The agent program isn't on Shed mini.");
+    expect(reason("not-signed-in", "shed-mini")).toBe(
+      "The agent program isn't signed in on Shed mini.",
+    );
+    expect(reason("not-found", "shed-mini", [])).toBe(
+      "The agent program isn't on the other computer.",
+    );
+  });
+
+  it("#5230: a run on the engine's own computer still names that one", () => {
+    expect(reason("not-found")).toBe("The agent program isn't on Garden Mac.");
+    expect(reason("not-signed-in")).toBe("The agent program isn't signed in on Garden Mac.");
+  });
+});
+
+describe("#5258: the used-up card, on iPhone", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const NOW = new Date(2026, 11, 24, 15, 0).getTime();
+  const UNTIL = NOW + 80 * 60_000;
+  const plan = (id: string, label: string | null, out?: GatewayAccount["out"]) =>
+    ({
+      id: `claude:${id}`,
+      provider: "claude",
+      label,
+      status: "ok",
+      kind: "subscription",
+      subscription: id,
+      ...(out && { out }),
+    }) as GatewayAccount;
+  /** Ada on `runsOn`, with Claude's own and Work, used up as `out` says (none: not used up). */
+  const subscriptions =
+    (out?: GatewayAccount["out"], runsOn = "work") =>
+    (state: ClawtrateState): ClawtrateState => ({
+      ...state,
+      connection: { ...state.connection, canManage: true },
+      accounts: {
+        ...state.accounts,
+        status: "ready",
+        readOn: { ...OPENED, connectedAt: 5 },
+        accounts: [plan("claude", null), plan("work", "Work", out)],
+        bindings: [
+          {
+            botId: "ada",
+            provider: "claude",
+            account: `claude:${runsOn}`,
+            model: "opus",
+            effort: "high",
+          } as BotBinding,
+        ],
+      },
+    });
+  const limited = (subscriptionId: string | undefined, resetsAt: number | null = UNTIL) =>
+    ({
+      failureKind: "usage-limit",
+      resetsAt,
+      ...(subscriptionId !== undefined && { subscriptionId }),
+    }) as Partial<Turn>;
+  const WORK = "Your Claude plan\u00a0·\u00a0Work";
+  const OWN = "your Claude plan\u00a0·\u00a0Default";
+
+  it("#5258: a run its named subscription's limit stopped says which one is used up and until when, in the Mac's words, and not the turn's own limit line", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(NOW);
+    await drawn(true, undefined, limited("work"), subscriptions({ until: UNTIL }));
+    expect(textOf("turn-error-title")).toBe(RUNS_ON_WORDS.usedUp(WORK, untilWords(UNTIL, NOW)));
+    expect(drawnIds()).not.toContain("turn-error-reason");
+    expect(drawnIds()).not.toContain("turn-error-reset");
+    // The card stands until the reset; then it is the failed turn's card again.
+    await act(async () => {
+      vi.advanceTimersByTime(80 * 60_000);
+    });
+    expect(textOf("turn-error-reason")).toBe(RUNS_ON_WORDS.turnUsageLimit);
+    await act(async () => view?.unmount());
+
+    await drawn(true, undefined, limited("work", null), subscriptions({ until: null }));
+    expect(textOf("turn-error-title")).toBe(RUNS_ON_WORDS.usedUpForNow(WORK));
+  });
+
+  it("#5258: Move sends the Mac's move to another of the agent's subscriptions, keeping the bot's model and effort; once moved, the card says so and offers Try again", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(NOW);
+    const { sent, press, update } = await drawn(
+      true,
+      undefined,
+      limited("work"),
+      subscriptions({ until: UNTIL }),
+    );
+    expect(drawnIds()).not.toContain("turn-error-retry");
+    expect(
+      view!.root.find(
+        (node) => typeof node.type === "string" && node.props.testID === "turn-error-move",
+      ).props.accessibilityLabel,
+    ).toBe(RUNS_ON_WORDS.moveTo(OWN));
+    await press("turn-error-move");
+    expect(sent).toEqual([
+      {
+        type: "changeBotAccount",
+        botId: "ada",
+        account: "claude:claude",
+        provider: "claude",
+        model: "opus",
+        effort: "high",
+        stamp: OPENED,
+      },
+    ]);
+    // The engine moved Ada.
+    await update(subscriptions({ until: UNTIL }, "claude"));
+    expect(textOf("turn-error-title")).toBe(RUNS_ON_WORDS.nowRunsOn("Ada", OWN));
+    expect(drawnIds()).toContain("turn-error-retry");
+    expect(drawnIds()).not.toContain("turn-error-move");
+  });
+
+  it("#5258: the used-up card is a plain card, with no triangle and no red, before and after Move; a run that names no subscription keeps the failed turn's card", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(NOW);
+    const { c } = themeFor("dark");
+    const look = () => ({
+      fill: view!.root.find(
+        (node) => typeof node.type === "string" && node.props.testID === "turn-error",
+      ).props.style.backgroundColor as string,
+      triangles: view!.root.findAllByType(WarnIcon).length,
+    });
+    const { press, update } = await drawn(
+      true,
+      undefined,
+      limited("work"),
+      subscriptions({ until: UNTIL }),
+    );
+    expect(look()).toEqual({ fill: c["bg-inset"], triangles: 0 });
+    await press("turn-error-move");
+    await update(subscriptions({ until: UNTIL }, "claude"));
+    expect(look()).toEqual({ fill: c["bg-inset"], triangles: 0 });
+    await act(async () => view?.unmount());
+
+    await drawn(true, undefined, limited(undefined), subscriptions({ until: UNTIL }));
+    expect(look()).toEqual({ fill: c["danger-soft"], triangles: 1 });
+  });
+
+  it("#5258: a run that names no subscription keeps the turn's limit line and its reset time, with no move; a named one the card no longer takes says no reset time", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(NOW);
+    await drawn(true, undefined, limited(undefined), subscriptions({ until: UNTIL }));
+    expect(textOf("turn-error-reason")).toBe(RUNS_ON_WORDS.turnUsageLimit);
+    expect(textOf("turn-error-reset")).toBe(RUNS_ON_WORDS.reportedReset(untilWords(UNTIL, NOW)));
+    expect(drawnIds()).not.toContain("turn-error-move");
+    await act(async () => view?.unmount());
+
+    // Work is no longer used up.
+    await drawn(true, undefined, limited("work"), subscriptions());
+    expect(textOf("turn-error-reason")).toBe(RUNS_ON_WORDS.turnUsageLimit);
+    expect(drawnIds()).not.toContain("turn-error-reset");
+    expect(drawnIds()).not.toContain("turn-error-move");
+  });
+
+  describe("#5516: the message again at the reset, on iPhone", () => {
+    const AT = untilWords(UNTIL, NOW);
+    /** As `subscriptions`, Work used up, on an engine that holds a message to its plan's reset. */
+    const holds =
+      (more: Partial<ClawtrateState["connection"]> = {}) =>
+      (state: ClawtrateState): ClawtrateState => {
+        const dressed = subscriptions({ until: UNTIL })(state);
+        return { ...dressed, connection: { ...dressed.connection, sendsAtReset: true, ...more } };
+      };
+    const retry = (state: "scheduled" | "queued") =>
+      ({ retry: { at: UNTIL, subscriptionId: "work", state } }) as Partial<Turn>;
+    const props = (id: string) =>
+      view!.root.find((node) => typeof node.type === "string" && node.props.testID === id).props;
+
+    it("#5516: the used-up card offers Try again at the reset where the engine holds the wait and the person may send, and sends the engine's sendAtReset; elsewhere it isn't offered", async () => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(NOW);
+      const { sent, press } = await drawn(true, undefined, limited("work"), holds());
+      expect(props("turn-error-try-at-reset").accessibilityLabel).toBe(RUNS_ON_WORDS.tryAt(AT));
+      await press("turn-error-try-at-reset");
+      expect(sent).toEqual([{ type: "sendAtReset", key: KEY, runId: "u1" }]);
+      const later = (state: ClawtrateState): ClawtrateState => {
+        const dressed = holds()(state);
+        const transcript = dressed.transcripts[KEY]!;
+        const runs = [...transcript.runs, { ...transcript.runs[0]!, id: "u2" }];
+        return { ...dressed, transcripts: { [KEY]: { ...transcript, runs } } };
+      };
+      // An engine that can't hold it, a person who may not send, a run the chat has gone past, and
+      // a run that names no subscription, which has no used-up card.
+      for (const [fields, dress] of [
+        [limited("work"), subscriptions({ until: UNTIL })],
+        [limited("work"), holds({ canOperate: false })],
+        [limited("work"), later],
+        [limited(undefined), holds()],
+      ] as const) {
+        await act(async () => view?.unmount());
+        await drawn(true, undefined, fields, dress);
+        expect(drawnIds()).not.toContain("turn-error-try-at-reset");
+      }
+    });
+
+    it("#5516: a message that waits for the reset says Trying again at, with Cancel, which sends the engine's cancel, and offers no Try again at the reset", async () => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(NOW);
+      const { sent, press } = await drawn(
+        true,
+        undefined,
+        { ...limited("work"), ...retry("scheduled") },
+        holds(),
+      );
+      expect(textOf("turn-error-waits")).toBe(RUNS_ON_WORDS.tryingAt(AT));
+      expect(props("turn-error-cancel-at-reset").accessibilityLabel).toBe("Cancel");
+      expect(drawnIds()).not.toContain("turn-error-try-at-reset");
+      await press("turn-error-cancel-at-reset");
+      expect(sent).toEqual([{ type: "sendAtReset", key: KEY, runId: "u1", cancel: true }]);
+    });
+
+    it("#5516: once the message went again at the reset, the card gives way to Tried again at", () => {
+      const state = holds()(
+        stateWith(true, undefined, { ...limited("work"), ...retry("queued"), endedAt: NOW }),
+      );
+      const transcript = state.transcripts[KEY]!;
+      const rows = endingRows(transcript.runs[0]!, transcript, "Ada", true, [], "Garden Mac");
+      expect(rows.map((row) => row.kind)).not.toContain("turn-error");
+      expect(rows.find((row) => row.kind === "ending")).toMatchObject({
+        text: RUNS_ON_WORDS.triedAt(AT),
+      });
+    });
   });
 });

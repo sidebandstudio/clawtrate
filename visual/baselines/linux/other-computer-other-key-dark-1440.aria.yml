@@ -1,0 +1,20 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - button "Routines"
+  - button "studio, not connected."
+  - button "Settings"
+- separator "Sidebar width"
+- status: This may not be studio. It shows a different key than the one this Mac knows, so Clawtrate didn't connect. Either studio was set up again, or another computer answers at its address.
+- group: Other ways
+- button "Try again"
+- status
+- status

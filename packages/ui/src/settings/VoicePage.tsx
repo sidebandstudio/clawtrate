@@ -21,20 +21,21 @@ import { useSpokenReplies } from "../call-offered.ts";
 import { DICTATION_WORDS } from "../dictation.ts";
 import { useDictatingNow, useSpeechOn } from "../Dictation.tsx";
 import {
-  CallIcon,
+  ChatIcon,
   CloseIcon,
+  CloudIcon,
   GlobeIcon,
   KeyIcon,
   MicIcon,
+  MicOffIcon,
   PlayIcon,
-  ReplyIcon,
   ShieldIcon,
-  SpeakerIcon,
   SpeedIcon,
   StopIcon,
   WaveIcon,
 } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { LaptopIcon } from "../setup/machine-icons.tsx";
 import { chooseLanguage, offersLanguage, useLanguages } from "../speech-languages.ts";
 import { useSpeechServices } from "../speech-services.ts";
 import { SPEEDS, voiceSettings } from "../voice-settings.ts";
@@ -87,6 +88,7 @@ export const VOICE_PAGE_WORDS = {
   bot: "Your bot",
   botGets: "Only text goes to the bot.",
   close: "Close",
+  done: "Done",
 } as const;
 const W = VOICE_PAGE_WORDS;
 
@@ -163,6 +165,7 @@ export function VoicePage({
                 ? W.audioAt(service)
                 : speechWithName(services?.dictation ?? "device")
           }
+          by={service ? "service" : services?.dictation === "off" ? "off" : "here"}
           calls={speaks && service !== null}
           speaks={speaks}
           onClose={() => setShowing(false)}
@@ -499,12 +502,15 @@ function RepliesGroup({ source }: { source: VoiceSource }) {
 /** Where each thing the page offers is done, and what a bot is given. */
 function WhereSpeechGoes({
   dictation,
+  by,
   calls,
   speaks,
   onClose,
 }: {
   /** Where Dictate's speech becomes text, or null where there is no Dictate. */
   dictation: string | null;
+  /** What does it: this Mac, a service somewhere else, or nothing. */
+  by: "here" | "service" | "off";
   /** Say that calls stay here, where Dictate doesn't. */
   calls: boolean;
   speaks: boolean;
@@ -513,7 +519,7 @@ function WhereSpeechGoes({
   const title = useId();
   return (
     <Dialog kind="confirm" labelledBy={title} onClose={onClose} testId="where-speech-goes">
-      <div className="b-confirm voice-sheet">
+      <div className="b-confirm voice-sheet goes-sheet">
         <div className="voice-sheet-head">
           <h2 id={title} tabIndex={-1}>
             {W.goes}
@@ -529,11 +535,24 @@ function WhereSpeechGoes({
           </button>
         </div>
         <SettingsCard>
-          {dictation && <SettingsRow icon={<MicIcon />} title={W.dictation} line={dictation} />}
-          {calls && <SettingsRow icon={<CallIcon />} title={W.calls} line={W.here} />}
-          {speaks && <SettingsRow icon={<SpeakerIcon />} title={W.replies} line={W.here} />}
-          <SettingsRow icon={<ReplyIcon />} title={W.bot} line={W.botGets} />
+          {dictation && (
+            <SettingsRow
+              icon={
+                by === "service" ? <CloudIcon /> : by === "off" ? <MicOffIcon /> : <LaptopIcon />
+              }
+              title={W.dictation}
+              line={dictation}
+            />
+          )}
+          {calls && <SettingsRow icon={<LaptopIcon />} title={W.calls} line={W.here} />}
+          {speaks && <SettingsRow icon={<LaptopIcon />} title={W.replies} line={W.here} />}
+          <SettingsRow icon={<ChatIcon />} title={W.bot} line={W.botGets} />
         </SettingsCard>
+        <div className="b-actions">
+          <button type="button" className="button" data-variant="primary" onClick={onClose}>
+            {W.done}
+          </button>
+        </div>
       </div>
     </Dialog>
   );

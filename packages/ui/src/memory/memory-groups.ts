@@ -1,8 +1,8 @@
 // A bot's memory on the engine, in three groups, and the words for each item's source. Plain
 // functions with no React, so the iPhone's memory screen reads the same groups and words.
 
-import { engineRowTitle, type MemoryEntry } from "@clawtrate/core";
-import { rowTime } from "../format.ts";
+import { engineRowTitle, type MemoryEntry, type MemoryFile } from "@clawtrate/core";
+import { daysAgo, listDay, rowTime } from "../format.ts";
 
 export const ABOUT_YOU = "About you";
 export const ABOUT_YOU_LINE = "Shared with every bot that uses your profile.";
@@ -13,11 +13,20 @@ export const conversationLine = (bot: string) =>
   `Only ${bot} sees these, and only in the conversation they're from.`;
 export const profileOffLine = (bot: string) =>
   `${bot} doesn't use your profile, so About you isn't shown here.`;
+export const NOTES = "Notes";
+export const notesLine = (bot: string) => `Files ${bot} wrote for itself.`;
+export const BACK_TO_MEMORY = "Back to memory";
 export const USES_PROFILE = "Uses your profile";
 /** What a forgotten item's Undo stands beside: "Forgot “…”", cut at 60 characters. */
 export const forgotLine = (text: string) =>
   `Forgot “${text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text}”`;
 export const usesProfileLine = (bot: string) => `${bot} gets what you've shared in About you.`;
+
+/** Over the page of a memory longer than a turn is given, beside Preview context. */
+export const tooLongLine = (bot: string) =>
+  `This is too long for ${bot} to read at once. It reads the first part and misses the rest.`;
+/** After the last memory the bot is given whole. */
+export const readsToHere = (bot: string) => `${bot} reads up to here.`;
 
 export type MemoryGroups = {
   /** Null while the bot doesn't use the person's profile. */
@@ -38,6 +47,19 @@ export function memoryGroups(items: readonly MemoryEntry[], usesProfile: boolean
     bot: items.filter((item) => item.scope === "bot"),
     tasks: [...tasks].map(([taskId, items]) => ({ taskId, items })),
   };
+}
+
+/**
+ * The items the bot's reading stops before: the first one left out of About you, and of its own
+ * memory, or of each conversation's notes when it gets all of its own.
+ */
+export function readingStops({ personal, bot, tasks }: MemoryGroups): ReadonlySet<MemoryEntry> {
+  const stop = (items: readonly MemoryEntry[]) => items.filter((item) => item.leftOut).slice(0, 1);
+  const own = stop(bot);
+  return new Set([
+    ...stop(personal ?? []),
+    ...(own.length > 0 ? own : tasks.flatMap(({ items }) => stop(items))),
+  ]);
 }
 
 /** A bot's name and a conversation's name, by id; null for one the app no longer has. */
@@ -76,3 +98,20 @@ export function rememberedItem(
   );
   return found.length === 1 ? found[0]! : null;
 }
+
+/** The bot's own notes, newest first: not a conversation's, whose items stand in the group above. */
+export const ownNotes = (files: readonly MemoryFile[]): MemoryFile[] =>
+  files
+    .filter((file) => !file.path.startsWith("memory/tasks/"))
+    .sort((a, b) => (b.modifiedAt ?? 0) - (a.modifiedAt ?? 0));
+
+/** A note's name: its path in the bot's memory, with no ending and nothing that turns the line round. */
+export const noteName = (path: string): string =>
+  path.replace(/^memory\/|\.md$/gi, "").replace(/\p{Bidi_Control}/gu, "");
+
+/** An open note's title: the last part of its name, "schedule" for watering/schedule. */
+export const noteTitle = (path: string): string => noteName(path).split("/").at(-1)!;
+
+/** A note's day in the list, with its year when that is another one. */
+export const noteTime = (at: number, now = Date.now()): string =>
+  daysAgo(at, now) < 7 ? rowTime(at, now) : listDay(at, now);

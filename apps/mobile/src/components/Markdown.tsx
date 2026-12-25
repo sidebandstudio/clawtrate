@@ -318,6 +318,7 @@ function StreamingCaret({ onScreen }: { onScreen: boolean }) {
 
 function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
   const { c } = useTheme();
+  const { fontScale, width } = useWindowDimensions();
   const held = useHeldText();
   const preview = useContext(FilePreview);
   const { redact } = useRuntime();
@@ -376,7 +377,10 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                 key={index}
                 style={{ flexGrow: 0, backgroundColor: c.bg, borderRadius: S["radius-sm"] }}
               >
-                <HeldContent style={{ padding: S["space-3"] }}>
+                {/* The caret is beside the text, not in it, so Copy takes the code alone. */}
+                <HeldContent
+                  style={{ padding: S["space-3"], flexDirection: "row", alignItems: "flex-end" }}
+                >
                   <Txt
                     size={S["text-sm"]}
                     style={{ fontFamily: FONTS.mono }}
@@ -385,8 +389,8 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                     {...busy}
                   >
                     {preview ? redact(block.text) : block.text}
-                    {tail}
                   </Txt>
+                  {tail}
                 </HeldContent>
               </SidewaysScroll>
             );
@@ -406,7 +410,9 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
           case "rule":
             return <View key={index} style={{ height: 1, backgroundColor: c.border }} />;
           case "table": {
-            const widths = columnWidths(block, S["text-base"]);
+            // Less the transcript's and the reply's own padding on each side, in Chat.tsx.
+            const visible = width - 2 * (S["space-4"] + 14);
+            const widths = columnWidths(block, S["text-base"], fontScale, visible);
             return (
               // A horizontal scroller keeps the base style's flexGrow, which lets it grow
               // down the bubble; it is as tall as its rows.
@@ -430,18 +436,22 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                             paddingRight: S["space-4"],
                           }}
                         >
+                          {/* In the last cell, so the table is as tall streaming as complete. */}
                           <ThreadLine
                             nodes={cell}
                             plain={preview}
                             spoken={held}
-                            renderText={(nodes) => (
+                            tail={r === block.rows.length && k === row.length - 1 && tail}
+                            renderText={(nodes, tail) => (
                               <Txt
                                 size={S["text-base"]}
                                 weight={r === 0 ? "medium" : "regular"}
                                 {...spoken(nodes)}
                                 {...held}
+                                {...(tail ? busy : {})}
                               >
                                 <Inlines nodes={nodes} />
+                                {tail}
                               </Txt>
                             )}
                           />
@@ -455,8 +465,14 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
           }
         }
       })}
-      {caret && (!blocks.length || blocks.at(-1)?.t === "rule" || blocks.at(-1)?.t === "table") && (
-        <View accessible accessibilityLabel="Reply is streaming" {...streamingText}>
+      {caret && (!blocks.length || blocks.at(-1)?.t === "rule") && (
+        // Its label says the reply streams, so no hint says it again.
+        <View
+          accessible
+          testID={streamingText.testID}
+          accessibilityState={streamingText.accessibilityState}
+          accessibilityLabel={streamingText.accessibilityHint}
+        >
           {caret}
         </View>
       )}

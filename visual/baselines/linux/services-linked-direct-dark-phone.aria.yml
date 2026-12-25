@@ -1,6 +1,6 @@
 - status
 - region "Connections":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Connections" [level=3]
   - button "Activity"
   - button "Add app"
@@ -11,8 +11,8 @@
     - heading "Connected apps" [level=4]
     - button "Google, desk@example.com No access": Google, desk@example.com desk@example.com No access
     - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
-    - button "Discord, Direct messages in Discord Otto has access":
-      - text: Discord, Direct messages in Discord Direct messages in Discord
+    - button "Discord, Direct messages Otto has access":
+      - text: Discord, Direct messages Direct messages
       - img "Otto has access"
     - paragraph: Access to an account is separate for every bot. A new bot starts with none.
   - dialog "Otto is linked":
@@ -20,6 +20,6 @@
     - paragraph: Send Clawtrate a message in Discord to ask Otto.
     - button "Done"
     - link "Open Discord":
-      - /url: https://discord.com/channels/@me
+      - /url: https://discord.com/users/900000000000000001
   - status
 - status

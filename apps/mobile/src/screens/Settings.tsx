@@ -9,6 +9,7 @@ import {
 } from "@clawtrate/core";
 import {
   Button as UIButton,
+  DatePicker,
   Form,
   HStack,
   Host,
@@ -109,7 +110,7 @@ import { Access } from "../components/Access.tsx";
 import { settingsColumn } from "../components/SettingsRows.tsx";
 import { DESKTOP_LICENSES, FONT_LICENSES, THIRD_PARTY_LICENSES } from "../font-licenses.ts";
 import { Cleartext, ForgetComputer } from "./Connect.tsx";
-import { dotColor, SHEET_TURNS, Txt, type DotTone } from "../components/ui.tsx";
+import { dotColor, mainButton, SHEET_TURNS, Txt, type DotTone } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import type { Permission } from "../host/push.ts";
 import { machineLabel, sharedMachineLabel, useMachines } from "../machine.ts";
@@ -137,7 +138,9 @@ import {
   type UpdatePress,
 } from "../presentation/engine-update.ts";
 import { Bar, Usage, USAGE_TITLE } from "./Usage.tsx";
+import { OWNER_UPDATES, runsComputer } from "../../../../packages/ui/src/access.ts";
 import { BOT_SETTINGS_SECTIONS } from "../../../../packages/ui/src/bots/settings-sections.ts";
+import { NOTIFICATIONS_PAGE_WORDS as N } from "../../../../packages/ui/src/settings/notifications-words.ts";
 import { noPlanLimits, planCard, PLAN_SECTION } from "../../../../packages/ui/src/usage/words.ts";
 import type { Panes } from "../presentation/panes.ts";
 import { toldPlans } from "../presentation/usage.ts";
@@ -519,7 +522,7 @@ function NotificationSwitches({
 }: {
   push: Push;
   pushKinds: boolean;
-  results?: { kinds: typeof NOTIFICATION_KINDS; showWords: boolean };
+  results?: { kinds: typeof NOTIFICATION_KINDS; showWords: boolean; quiet: boolean };
 }) {
   const { offKinds } = useSyncExternalStore(push.choices.subscribe, push.choices.get);
   const kinds = results?.kinds ?? NOTIFICATION_KINDS;
@@ -552,7 +555,42 @@ function NotificationSwitches({
           ))}
         </Group>
       )}
+      {(!results || results.quiet) && <QuietHoursGroup push={push} pushKinds={pushKinds} />}
     </>
+  );
+}
+
+/** This phone's own quiet hours, sent to the engine with its time zone (`push.ts`). */
+function QuietHoursGroup({ push, pushKinds }: { push: Push; pushKinds: boolean }) {
+  const { quiet } = useSyncExternalStore(push.choices.subscribe, push.choices.get);
+  const time = (which: "from" | "to", title: string) => (
+    <DatePicker
+      testID={`quiet-hours-${which}`}
+      title={title}
+      displayedComponents={["hourAndMinute"]}
+      selection={new Date(2000, 0, 1, quiet[which].hour, quiet[which].minute)}
+      onDateChange={(picked) =>
+        push.setQuiet({
+          ...quiet,
+          [which]: { hour: picked.getHours(), minute: picked.getMinutes() },
+        })
+      }
+      modifiers={pushKinds ? [] : [disabled(true)]}
+    />
+  );
+  return (
+    <Group>
+      <SwitchRow
+        id="quiet-hours"
+        label={N.quiet}
+        line={N.phoneQuietLine}
+        on={quiet.on}
+        off={!pushKinds}
+        onSwitch={(on) => push.setQuiet({ ...quiet, on })}
+      />
+      {quiet.on && time("from", N.from)}
+      {quiet.on && time("to", N.until)}
+    </Group>
   );
 }
 
@@ -740,9 +778,11 @@ function GatewayDetails({
           engine &&
           !updateRow && (
             <Words style="footnote" color="text-muted" testID="engine-update-access">
-              {connection.status === "connected"
-                ? "This iPhone doesn't have permission to install updates."
-                : "Reconnect to check for updates."}
+              {connection.cantRunComputer === true
+                ? OWNER_UPDATES
+                : connection.status === "connected"
+                  ? "This iPhone doesn't have permission to install updates."
+                  : "Reconnect to check for updates."}
             </Words>
           )
         }
@@ -991,7 +1031,8 @@ export function Settings({
   if (!visible && laidOut) setLaidOut(0);
   const update = state.engineUpdate;
   const phase = update?.phase;
-  const manage = engine === true && !sample && connection.canManage;
+  // Updates are an Owner's: no Check for updates, and no check as Settings opens, for the rest.
+  const manage = engine === true && !sample && connection.canManage && runsComputer(connection);
   const asked = updateAsked(update);
   const result = updateEnded(update);
   const machine = engine
@@ -1178,6 +1219,7 @@ export function Settings({
     matches(`${alertTerms} ${label} ${kind === "approval" ? "approvals" : ""}`),
   );
   const showWords = !!push?.showWords && matches(`${alertTerms} show what bots say previews`);
+  const quiet = matches(`${alertTerms} ${N.quiet} ${N.from} ${N.until}`);
   const chats =
     !sample && !engine
       ? DEVICE_SWITCHES.filter(({ label, note }) => matches(`${W.conversation} ${label} ${note}`))
@@ -1274,7 +1316,7 @@ export function Settings({
             label="Connect to your computer"
             testID="settings-leave-sample-bots"
             onPress={sample.leave}
-            modifiers={[buttonStyle("borderedProminent")]}
+            modifiers={mainButton(c)}
           />
         )}
       </Group>
@@ -1331,13 +1373,13 @@ export function Settings({
     ),
     push &&
       permission &&
-      (kinds.length > 0 || showWords) &&
+      (kinds.length > 0 || showWords || quiet) &&
       (searching && permission === "granted" ? (
         <NotificationSwitches
           key="alerts"
           push={push}
           pushKinds={connection.pushKinds === true}
-          results={{ kinds, showWords }}
+          results={{ kinds, showWords, quiet }}
         />
       ) : (
         <NotificationsGroup key="alerts" push={push} permission={permission} />

@@ -3,8 +3,7 @@
 // engine would, one step at a time and with no service behind them. No workspace, server or
 // person here is real, and nothing goes anywhere.
 //   offered    both offered, nothing linked
-//   linked     Otto answers your Slack messages in Harbour Press; Pip answers in #rota on
-//              the Riverside Rowing server
+//   linked     Otto answers your Slack messages in Harbour Press; Pip answers in Discord's #rota
 //   others     as linked, and another Owner, Rae, has Quartermaster answering Rae's Slack messages
 //   use        as linked, with Otto let to use what it can use in Clawtrate
 //   nouse      as linked, with a bot on Codex in Slack, which can't be let to
@@ -35,15 +34,19 @@
 //   made       Otto linked to your Slack messages, before this window opened
 //   admin      offered, and Slack said before then that its admin has to approve the app first
 //   codex      offered, and every bot runs on Codex
+//   servers    as linked, and Pip answers your Discord messages, and Otto in another #rota, of
+//              another server
 //   answers    your own messages linked in Slack and Discord, where the engine lets a bot answer and
 //              nothing more, as an engine does today
 //   rooms      as answers, with a channel in each instead of Discord's messages, with no name given
 //   elsewhere  offered, and the person linking Slack on another device: nothing of it comes here
-// `servicesay=` says how it answers: `refuse`, every command is refused; `wait`, Slack stays open in
-// the browser; `late`, a place's time runs out just before it is confirmed. `clawtrateServices(step)`
-// in the page has it take the next step: the person comes `back` from Slack, or `mentioned` Clawtrate
-// in a channel there; the wait `expired`, was `refused` or needs the `admin`; a link was `made` on
-// another device; or, from now on, it does `answer` or `refuse`.
+// `servicesay=` says how it answers: `refuse`, every command is refused; `wait`, the service stays
+// open in the browser when a channel is linked, and Slack also at a first link; `late`, a place's
+// time runs out just before it is confirmed; `not`, linking it ends with nothing linked.
+// `clawtrateServices(step)` in the page has it take the next step: the person
+// comes `back` from Slack, or `mentioned` Clawtrate in a channel there, which in Discord is its
+// command used in #rota; the wait `expired`, was `refused` or needs the `admin`; a link was `made`
+// on another device; or, from now on, it does `answer` or `refuse`.
 
 import type {
   BridgeCommand,
@@ -89,6 +92,7 @@ const SCENES = [
   "made",
   "admin",
   "codex",
+  "servers",
   "answers",
   "rooms",
   "elsewhere",
@@ -124,7 +128,8 @@ const DISCORD: OwnLink = {
   id: "link-discord",
   service: "discord",
   workspaceId: "880000000000000001",
-  workspace: "Riverside Rowing",
+  // Known only where the app was added to the server.
+  workspace: null,
   placeId: "880000000000000002",
   place: "#rota",
   direct: false,
@@ -163,14 +168,13 @@ const ANSWERS: { slack: OwnLink; discord: OwnLink; desk: OwnLink; rota: OwnLink 
   discord: {
     ...DISCORD,
     workspaceId: "@me",
-    workspace: null,
     placeId: "880000000000000003",
     place: null,
     direct: true,
     use: "off",
   },
   desk: { ...DESK, place: null, offers: [], read: null },
-  rota: { ...DISCORD, workspace: null, place: null, audience: "shared" },
+  rota: { ...DISCORD, place: null, audience: "shared" },
 };
 /** Two channels Slack gave no name for, as while Read channel is off. */
 const UNNAMED: OwnLink[] = [
@@ -294,6 +298,24 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
       return { ...base, links: [SLACK, { ...DESK, read: "asking" }, DISCORD] };
     case "mention":
       return { ...base, links: [SLACK, DISCORD], linking: MENTIONED };
+    case "servers":
+      return {
+        ...base,
+        links: [
+          SLACK,
+          { ...ANSWERS.discord, id: "link-discord-direct", offers: ["use"] },
+          { ...DISCORD, workspace: "Harbour Press" },
+          {
+            ...DISCORD,
+            id: "link-discord-other",
+            workspaceId: "880000000000000011",
+            workspace: "Night crew",
+            placeId: "880000000000000012",
+            botId: "otto",
+            linkedAt: LINKED_AT + 68 * 60_000,
+          },
+        ],
+      };
     case "answers":
       return { ...base, links: [ANSWERS.slack, ANSWERS.discord] };
     case "rooms":
@@ -355,7 +377,7 @@ export function servicesScene(scene: ServicesScene, state: ClawtrateState): Claw
   return { ...state, serviceLinks: sceneState(scene, state.bots) };
 }
 
-const SAYS = ["refuse", "wait", "late"] as const;
+const SAYS = ["refuse", "wait", "late", "not"] as const;
 let says: (typeof SAYS)[number] | null = null;
 /** How the engine answers link commands from now on (`servicesay=`): at once, unless named. */
 export const servicesSay = (value: string | null) => {
@@ -389,7 +411,10 @@ export function servicesStep(
     step === "back"
       ? { linking: BACK_FROM_SLACK }
       : step === "mentioned"
-        ? { linking: { ...MENTIONED, place: null } }
+        ? {
+            linking:
+              links.linking?.service === "discord" ? USED_IN_ROTA : { ...MENTIONED, place: null },
+          }
         : step === "made"
           ? { links: [...links.links, SLACK] }
           : {
@@ -429,14 +454,16 @@ export function servicesCommand(
             : BACK_FROM_DISCORD,
       });
       return Promise.resolve();
-    case "linkServiceChannel":
+    case "linkServiceChannel": {
+      const service = links.links.find((each) => each.id === command.linkId)?.service ?? "slack";
       put({
         linking:
           says === "wait"
-            ? { step: "browser", service: "slack" }
-            : { step: "command", service: "slack", person: null },
+            ? { step: "browser", service }
+            : { step: "command", service, person: null },
       });
       return Promise.resolve();
+    }
     case "cancelServiceLink":
       if (links.linking)
         put({ linking: { step: "ended", service: links.linking.service, why: "cancelled" } });
@@ -444,13 +471,20 @@ export function servicesCommand(
     case "confirmServiceLink": {
       const { linking } = links;
       if (linking?.step !== "confirm") return Promise.reject(new Error("That request ended."));
-      if (says === "late") {
-        put({ linking: { step: "ended", service: linking.service, why: "expired" } });
+      if (says === "late" || says === "not") {
+        const late = says === "late";
+        put({
+          linking: { step: "ended", service: linking.service, why: late ? "expired" : "refused" },
+        });
         // The refusal comes once the page has drawn that end.
         return new Promise((_, refuse) =>
           requestAnimationFrame(() =>
             requestAnimationFrame(() =>
-              refuse(new Error("This can't be finished any more. Start again.")),
+              refuse(
+                new Error(
+                  late ? "This can't be finished any more. Start again." : "Nothing was linked.",
+                ),
+              ),
             ),
           ),
         );
@@ -490,7 +524,9 @@ export function servicesCommand(
           step: "linked",
           service: linking.service,
           linkId: made.id,
-          ...(linking.service === "slack" && linking.direct && { appId: "A0CLAWTRATE" }),
+          ...(linking.direct && {
+            appId: linking.service === "slack" ? "A0CLAWTRATE" : "900000000000000001",
+          }),
         },
       });
       return Promise.resolve();
@@ -536,7 +572,11 @@ export function servicesCommand(
       put({ reachable: true });
       return Promise.resolve();
     case "unlinkService":
-      put({ links: links.links.filter((each) => each.id !== command.linkId), linking: null });
+      put({
+        links: links.links.filter((each) => each.id !== command.linkId),
+        // How one ended stays until another starts, as in the engine.
+        linking: links.linking?.step === "ended" ? links.linking : null,
+      });
       return Promise.resolve();
     default:
       return undefined;

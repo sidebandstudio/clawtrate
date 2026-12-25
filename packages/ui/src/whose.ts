@@ -74,7 +74,12 @@ export const sentByInside = (from: PersonShown | undefined): string | null => {
 };
 
 /** What a person's message says of where it is from: who sent it, and the service it came through. */
-export type Sent = { from?: PersonShown | undefined; via?: ChatServiceName | undefined };
+export type Sent = {
+  from?: PersonShown | undefined;
+  via?: ChatServiceName | undefined;
+  /** It isn't known who wrote it: it is no one's by name, and never the person's own. */
+  writerUnknown?: true | undefined;
+};
 
 const written = ({ from, via }: Sent, by: string | null, own: string, nobodys: string) =>
   via === undefined
@@ -88,7 +93,15 @@ const written = ({ from, via }: Sent, by: string | null, own: string, nobodys: s
 export const writtenBy = (sent: Sent): string | null =>
   written(sent, sentBy(sent.from), "Your", "A");
 
-/** The same inside a sentence. */
+/** Who a person's message is by where it is quoted or named: one's own says You. */
+export const quotedAs = (sent: Sent): string =>
+  sent.writerUnknown ? "Message" : (writtenBy(sent) ?? "You");
+
+/** Such a name, `quoted`, inside a sentence: one nobody knows the writer of is "a message". */
+export const quotedInside = (sent: Sent, quoted: string): string =>
+  sent.writerUnknown ? "a message" : quoted;
+
+/** Who wrote it, inside a sentence. */
 export const writtenByInside = (sent: Sent): string | null =>
   written(sent, sentByInside(sent.from), "your", "a");
 
@@ -105,6 +118,7 @@ export const namedAfter = (message: Sent, before: Sent | undefined): string | nu
 
 /** Such a message, inside a sentence. */
 export const messageOfWords = (sent: Sent): string => {
+  if (sent.writerUnknown) return "message";
   const by = writtenByInside(sent);
   if (by === null) return "your message";
   return sent.via === undefined ? `${by}'s message` : `the message from ${by}`;

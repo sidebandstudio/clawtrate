@@ -95,7 +95,8 @@ describe("a question from the Claude Code program", () => {
       answer: "Amber.",
     });
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ command: claude.path, cwd: "/tmp/ask-empty", env });
+    expect(calls[0]).toMatchObject({ command: claude.path, cwd: "/tmp/ask-empty" });
+    expect(calls[0]?.env).toEqual({ ...env, CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" });
     expect(calls[0]?.args).toEqual([
       "-p",
       "--output-format",

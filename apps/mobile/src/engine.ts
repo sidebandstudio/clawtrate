@@ -170,6 +170,8 @@ export function engineClient(
     here: false,
     // Only to say that something waits: its card is answered on the computer for now (#4898).
     showsServiceWaits: true,
+    // Keep recently visited chats ready for instant reopening via incremental `after` follow.
+    cacheClosedTasks: 16,
   });
   // A saved address can come to point at another machine. Never publish its welcome
   // to the session, even if it accepts the same device credential.
@@ -285,7 +287,6 @@ export function noEngine(): { client: PhoneClient; session: BridgeSession } {
   const session: BridgeSession = {
     apply: refuseRead,
     openTasks: () => new Set(),
-    computerViewer: () => null,
     dispose: () => {},
   };
   return { client, session };

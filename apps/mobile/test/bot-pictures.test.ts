@@ -6,9 +6,9 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { BotFiles } from "../src/components/BotFiles.tsx";
 import { SHARE_WORDS, type ShareFile } from "../src/host/share.ts";
-import { createInlinePictures } from "../src/inline-pictures.ts";
+import { createInlinePictures, DISPLAY_PIXELS } from "../src/inline-pictures.ts";
 import { DARK } from "../src/theme/tokens.ts";
-import { handedOverFiles, splitBotFiles } from "../src/transcript.ts";
+import { handedOverFiles } from "../src/transcript.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
 import { said } from "./fixtures/run-model.ts";
 
@@ -60,29 +60,6 @@ const turn = said("assistant", "carrier:0", [], {
   pictures: [{ ...image, messageId: "carrier" }],
 });
 const files = handedOverFiles(turn);
-
-it("F-683: splits the pictures the bot only looked at from the rest and keeps the order of each group", () => {
-  const looked = (id: string | number): ChatPicture => ({
-    ...image,
-    artifactId: `looked-${id}`,
-    alt: `codex-tool-output-image-${id}.png`,
-    lookedAt: true,
-  });
-  const sent = { ...image, artifactId: "sent-picture" };
-  const made = { ...image, artifactId: "made-picture", alt: "codex-image-generation-1.png" };
-  const reply = said("assistant", "row-0:0", [], { pictures: [looked(1), made, looked(2), sent] });
-  const mixed = handedOverFiles(reply);
-  const document = { artifactId: "doc", name: "Notes.txt", mimeType: null, sizeBytes: null };
-  const { shown, lookedAt } = splitBotFiles([document, ...mixed]);
-  expect(shown.map(({ artifactId }) => artifactId)).toEqual([
-    "doc",
-    "made-picture",
-    "sent-picture",
-  ]);
-  expect(lookedAt.map(({ artifactId }) => artifactId)).toEqual(["looked-1", "looked-2"]);
-  expect(splitBotFiles(files)).toEqual({ shown: files, lookedAt: [] });
-  expect(splitBotFiles([])).toEqual({ shown: [], lookedAt: [] });
-});
 
 let tree: ReactTestRenderer | undefined;
 afterEach(async () => {
@@ -300,6 +277,30 @@ it("F-115: opening a file beside chat carries its send time to the reader", asyn
   expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ artifactId, sentAt: 42 }));
 });
 
+it("#1488: a file that won't open in the reader says the engine's reason in the Mac's words, and Try again only while asking again may help", async () => {
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce({ status: "failed", message: "The file didn't load." })
+    .mockResolvedValueOnce({ status: "failed", message: "This file is gone.", gone: true });
+  phone(send);
+  await act(async () => {
+    tree = create(
+      createElement(BotFiles, {
+        taskKey: key,
+        drawnOn: stamp,
+        files: [{ artifactId, name: "plan.md", mimeType: "text/markdown", sizeBytes: 4 }],
+        onScreen: false,
+        canLoad: true,
+      }),
+    );
+  });
+  await act(async () => host("bot-file-info").props.onPress({ nativeEvent: {} }));
+  expect(host("bot-file-note").props.children).toBe("Couldn't open plan.md. The file didn't load.");
+  await act(async () => host("bot-file-preview-retry").props.onPress({ nativeEvent: {} }));
+  expect(host("bot-file-note").props.children).toBe("Couldn't open plan.md. This file is gone.");
+  expect(() => host("bot-file-preview-retry")).toThrow();
+});
+
 it("F-535: the same picture in the task's file list keeps its file preview and Save button", async () => {
   const send = vi.fn();
   await phone(send).show(false, true, true);
@@ -386,4 +387,57 @@ it("F-535: only one gateway picture transfer runs at once, and queued rows that 
     batch[3]!.artifactId,
   ]);
   expect(images()).toHaveLength(1);
+});
+
+it("#1667: a picture that failed stays failed when its row scrolls away and back, and reads again only on Try again", async () => {
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce({ status: "failed", message: "Service unavailable." })
+    .mockResolvedValue(content);
+  const app = phone(send);
+  const away = async () => {
+    await app.show(false);
+    await app.show(true);
+    // Far offscreen the transcript unmounts the row itself.
+    await act(async () => tree!.unmount());
+    tree = undefined;
+    await app.show(true);
+  };
+  await app.show(true);
+  await away();
+  expect(JSON.stringify(host("bot-picture-error").props.children)).toContain(
+    "Service unavailable.",
+  );
+  expect(send).toHaveBeenCalledTimes(1);
+  await act(async () => host("bot-picture-retry").props.onPress({ nativeEvent: {} }));
+  expect(send).toHaveBeenCalledTimes(2);
+  await act(async () => images()[0]!.props.onError());
+  await away();
+  expect(JSON.stringify(host("bot-picture-error").props.children)).toContain("couldn't draw");
+  expect(send).toHaveBeenCalledTimes(2);
+  await act(async () => host("bot-picture-retry").props.onPress({ nativeEvent: {} }));
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(images()).toHaveLength(1);
+});
+
+it("#1667: a picture that fails to draw gives its share of the on-screen budget to the next one", async () => {
+  const app = phone(vi.fn().mockResolvedValue(content));
+  app.picturePixels.mockResolvedValue(DISPLAY_PIXELS);
+  await app.show(true, true, false, attachments(2));
+  expect(images()).toHaveLength(1);
+  expect(host("bot-picture-show").props.accessibilityLabel).toBe("Show picture: Picture 2");
+  await act(async () => images()[0]!.props.onError());
+  expect(host("bot-picture-error")).toBeDefined();
+  expect(() => host("bot-picture-show")).toThrow();
+  expect(images()).toHaveLength(1);
+});
+
+it("#1667: VoiceOver reads a picture by the description it was made from", async () => {
+  await phone(vi.fn().mockResolvedValue(content)).show(true, true, false, attachments(1));
+  await act(async () =>
+    images()[0]!.props.onLoad({ nativeEvent: { source: { width: 800, height: 400 } } }),
+  );
+  expect(host("bot-picture").props.accessibilityLabel).toBe(
+    "Picture made from the description: Picture 1",
+  );
 });

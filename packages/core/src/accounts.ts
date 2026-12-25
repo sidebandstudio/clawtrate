@@ -13,7 +13,7 @@ import { openClawAtLeast } from "./gateway-version.ts";
 import type { FoundAccounts } from "./found-accounts.ts";
 import { type FastMode } from "./fast-mode.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
-import type { ClawtrateState, EngineAgent, ReadStamp } from "./types.ts";
+import type { ClawtrateState, EngineAgent, ReadStamp, WorkMachine } from "./types.ts";
 
 // Bounds --------------------------------------------------------------------------
 
@@ -25,6 +25,8 @@ export const MAX_SIGNIN_METHODS = 32;
 export const MAX_KEY_PROVIDERS = 64;
 /** Models in the gateway's catalogue. */
 export const MAX_CATALOG_MODELS = 128;
+/** Models of a subscription's own list: the engine's most (`MODELS_MAX`), and its agent's own pick. */
+export const MAX_ACCOUNT_MODELS = 51;
 /**
  * Models of one provider in its full list (`view: "all"`), as kept. The gateway
  * sends the whole list in one answer, with no pages; a longer list is kept to
@@ -93,8 +95,17 @@ export type GatewayAccount = {
   startsHere?: true;
   /** On the engine, on one whose folder has moved or changed until the person confirms it. */
   homeChanged?: true;
+  /**
+   * On the engine, on one whose program has only its own free models, which nobody chose yet
+   * (`EngineAgent.freeModels`): a new bot waits for that. Bots already on it run as they did.
+   */
+  freeModels?: "offered";
   /** On the engine, while a turn on it last stopped on its usage limit: when that resets, if said. */
-  out?: { until: number | null };
+  out?: {
+    until: number | null;
+    /** While the engine skips the routines due on it for that. Absent from one that doesn't say. */
+    skips?: true;
+  };
   /**
    * On the engine, a named one's own sign-in, as its program's last finished look of its own folder
    * found it: `unchecked` until one has finished. Absent on an agent's own, whose `status` is its
@@ -115,6 +126,13 @@ export type GatewayAccount = {
   ownLastSignInId?: string;
   /** On the engine, the engine's own id of the subscription, as a run names the one it ran on. */
   subscription?: string;
+  /**
+   * On the engine, on a named one whose program lists other models than its agent's own does: what
+   * a bot on it chooses from (`withModelsOf`), the agent's default first.
+   */
+  models?: CatalogModel[];
+  /** On the engine, none of the models a bot on it can run on may be used with a Google account. */
+  noGoogle?: true;
 };
 
 /**
@@ -237,6 +255,10 @@ export type CatalogModel = {
   supportsFast?: boolean;
   /** On the engine, its agent's default: the name of the model the agent marks as its default. */
   today?: string;
+  /** On the engine, a line to read before choosing it, shown under its name. */
+  note?: string;
+  /** On the engine, a bot on it can't use a Google account: not for one held to that (`Bot.google`). */
+  noGoogle?: true;
 };
 
 /**
@@ -704,6 +726,37 @@ export type AccountsState = {
   /** What the gateway's finder found on the connection it was asked on (`found-accounts.ts`). */
   found?: FoundAccounts | null;
 };
+
+/**
+ * The models `provider`'s program lists on the machine a bot works on (`Bot.worksOn`). Undefined
+ * for one that works on the engine's own computer, and while that machine has said none.
+ */
+export function modelsThere(
+  machines: readonly WorkMachine[] | undefined,
+  worksOn: string | undefined,
+  provider: string | null | undefined,
+): CatalogModel[] | undefined {
+  if (worksOn === undefined) return undefined;
+  const models = machines?.find((each) => each.id === worksOn)?.models;
+  const listed = models?.filter((each) => each.provider === provider);
+  return listed?.length ? listed : undefined;
+}
+
+/**
+ * The accounts as a bot on `accountId` chooses its model from them: with the models `there`, on the
+ * machine it works on (`modelsThere`), else that account's own list (`GatewayAccount.models`), as
+ * its provider's, where it has one.
+ */
+export function withModelsOf(
+  accounts: AccountsState,
+  accountId: string | null | undefined,
+  there?: CatalogModel[],
+): AccountsState {
+  const own = there ?? accounts.accounts.find((each) => each.id === accountId)?.models;
+  if (own === undefined) return accounts;
+  const others = accounts.models.filter((each) => each.provider !== own[0]?.provider);
+  return { ...accounts, models: [...others, ...own] };
+}
 
 /** A bot whose own model its model list refuses for the tasks it starts (#799). */
 export type RefusedBotModel = {

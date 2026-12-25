@@ -301,6 +301,50 @@ describe.each(RELEASES)(
       expect(reread.outbox).toEqual([ordinary]);
     });
 
+    it("#5276: a message sent again at its plan's reset is an ordinary one with its answer, and the first stays once", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const f = e.failed();
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, f.taskId);
+      await older.look((seen) => seen.runs.length === 1);
+
+      // Pressed for on a newer app: nothing of it shows here, and nothing waits to be sent.
+      e.ok("message.at-reset", { taskId: f.taskId, turnId: f.turnId });
+      const waiting = await older.look(() => true);
+      expect(waiting.outbox).toEqual([]);
+      expect(waiting.runs.map((run) => run.id)).toEqual([f.turnId]);
+
+      e.ok("message.at-reset.send", { turnId: f.turnId }, RESET);
+      const turn = e.turns(f.taskId).at(-1)!;
+      expect(turn.id).not.toBe(f.turnId);
+      const on = { turnId: turn.id, subscriptionId: "codex", folder: "/work" };
+      e.ok("turn.begin", on, RESET + 1);
+      e.ok("turn.hand", { turnId: turn.id }, RESET + 2);
+      const answer = randomUUID();
+      e.ok(
+        "turn.message",
+        { turnId: turn.id, messageId: answer, text: "It says hello.", whole: true },
+        RESET + 3,
+      );
+      e.ok("turn.end", { turnId: turn.id, status: "finished" }, RESET + 4);
+      const { port: again } = await serve(e.record());
+      // Followed live, and read anew.
+      for (const seen of [older, await app(dir, again, f.taskId)]) {
+        const drawn = await seen.look(({ runs }) =>
+          runs.some((run) => run.id === turn.id && run.state === "completed"),
+        );
+        const order = [f.messageId, turn.messageId].map((id) => drawn.history.indexOf(id));
+        expect(order[0]).toBeGreaterThanOrEqual(0);
+        expect(order[1]).toBeGreaterThan(order[0]!);
+        for (const id of [f.messageId, turn.messageId]) expect(once(drawn.history, id)).toBe(1);
+        expect(drawn.outbox).toEqual([]);
+        expect(drawn.runs.map((run) => run.id)).toEqual([f.turnId, turn.id]);
+        expect(drawn.runs[1]!.anchor).toBe(turn.messageId);
+        expect(seen.errors()).toBe("");
+      }
+    });
+
     it("a turn a restart puts back, its input never given: still one running run, its message once and never waiting, then finished as any", async () => {
       const dir = release(tag, commit);
       const e = engine();
@@ -1501,6 +1545,58 @@ describe.each(ROWS)(
       // An ordinary message after it: once the app has that one, it has been sent the line too.
       e.ok("message.send", { taskId, text: "Thanks" });
       e.ok("turn.begin", { turnId: e.turns(taskId).at(-1)!.id, subscriptionId: "codex" });
+      const live = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(live.history).toEqual(held().rest);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A bot that moved here says so in a line no released app draws: each leaves it out, in a snapshot
+// and live, and draws the rest of the conversation as before.
+describe.each(ROWS)(
+  "$tag, given the line of a bot that moved here",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#2531: leaves the line out in a snapshot and live, throws nothing, and draws the rest as before", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      e.ok("task.main.check", {});
+      const taskId = e
+        .record()
+        .shell()
+        .tasks.find((task) => task.botId === "ada" && task.isMain)!.id;
+      const say = (text: string) => {
+        e.ok("message.send", { taskId, text });
+        const { id } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+        e.ok("turn.end", { turnId: id, status: "finished" });
+      };
+      /** The task's messages as the engine holds them: the lines, and every other. */
+      const held = () => {
+        const messages = e.record().snapshot(taskId).messages;
+        const line = (each: (typeof messages)[number]) => each.line?.kind === "bot-moved";
+        return {
+          lines: messages.filter(line).map((each) => each.id),
+          rest: messages.filter((each) => !line(each)).map((each) => each.id),
+        };
+      };
+      say("Plan hikes");
+      e.ok("move.said", { botId: "ada", from: "MacBook" });
+      expect(held().lines).toHaveLength(1);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(kept.history).toEqual(held().rest);
+
+      // Live, with an ordinary message after it: once the app has that one, it was sent the line too.
+      e.ok("move.said", { botId: "ada" });
+      expect(held().lines).toHaveLength(2);
+      say("Thanks");
       const live = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
       expect(live.history).toEqual(held().rest);
       const { state } = (await older.ask("state")) as { state: Held };

@@ -12,8 +12,19 @@ import type { BotAgent } from "../wire/frames.ts";
 import { callScope } from "../wire/scopes.ts";
 import { AGENT_NAMES } from "../wire/subscription-name.ts";
 import { ask, heldToRun, runAsks } from "./change-setting.ts";
-import { agentRow, called, opensSignIn, SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
+import {
+  agentRow,
+  called,
+  opensSignIn,
+  signInPlace,
+  SUBSCRIPTION_REFUSALS,
+} from "./subscriptions.ts";
 import { defineTool, refuse, type ToolContext, type ToolPrograms } from "./tool.ts";
+
+/** The agents a bot can install; the rest are the person's to set up. */
+const INSTALLED_BY_BOTS = ["claude", "codex"] as const;
+export const botInstalls = (agent: BotAgent): boolean =>
+  INSTALLED_BY_BOTS.some((each) => each === agent);
 
 export const INSTALL_TOOL_WORDS = {
   already: (program: string) => `${program} is on the bot's computer already.`,
@@ -30,9 +41,10 @@ export const INSTALL_TOOL_WORDS = {
 /** How `agent` stands signed in, and who signs it in when it isn't; nothing where it is or isn't known. */
 function signInNext(context: ToolContext, programs: ToolPrograms, agent: BotAgent): string {
   if (agentRow(programs, agent)?.state !== "not-signed-in") return "";
-  return opensSignIn(context, programs, { agent, id: agent })
-    ? ` Open its sign-in page now with sign_in_agent, agent ${agent}.`
-    : " The person signs it in from Settings.";
+  if (opensSignIn(context, programs, { agent, id: agent }))
+    return ` Open its sign-in page now with sign_in_agent, agent ${agent}.`;
+  const place = signInPlace(programs, agent);
+  return ` ${place[0]!.toUpperCase()}${place.slice(1)}.`;
 }
 
 export const installAgent = defineTool({
@@ -47,7 +59,7 @@ export const installAgent = defineTool({
     "in, and whether to open its sign-in page with sign_in_agent in the same turn, or why it wasn't " +
     "installed.",
   input: {
-    agent: z.enum(["claude", "codex"]).describe("The agent to install: claude or codex."),
+    agent: z.enum(INSTALLED_BY_BOTS).describe("The agent to install: claude or codex."),
   },
   ownCard: true,
   title: ({ agent }) => AGENT_NAMES[agent],

@@ -2,10 +2,12 @@ import { graphemes } from "@clawtrate/agents";
 import { BotError } from "../bots/files.ts";
 import { chatPerson } from "../devices/writes.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
+import { googleChoiceRefused } from "../connections/google-models.ts";
 import { closedUnanswered, goneHandoffs, setAside, stopTurn } from "../turns/commands.ts";
 import { cancelled } from "../turns/retry.ts";
 import { senderOf } from "../turns/sender.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import { MAX_TASKS_AT_ONCE } from "./at-rest.ts";
 import { MAIN_TASK_STAYS } from "./main.ts";
 import { marksOf } from "./marks.ts";
 import type {
@@ -120,6 +122,22 @@ function stopTurns(state: StateView, taskId: string): { events: NewEvent[]; effe
   return { events, effects };
 }
 
+const archivedNow = (state: StateView, taskId: string): NewEvent[] => [
+  { kind: "task.archived", taskId, payload: {} },
+  ...notifySender(state, taskId, "archived"),
+];
+
+const restoredNow = (state: StateView, taskId: string): NewEvent[] => [
+  { kind: "task.restored", taskId, payload: {} },
+  ...notifySender(state, taskId, "open"),
+];
+
+/** The tasks a command names, each once; undefined for anything but a list of at most the most. */
+function tasksOf({ taskIds }: Command["payload"]): string[] | undefined {
+  if (!Array.isArray(taskIds) || taskIds.length > MAX_TASKS_AT_ONCE) return undefined;
+  return taskIds.every((id) => typeof id === "string") ? [...new Set(taskIds)] : undefined;
+}
+
 /** What a person does to a task. Each is in the scope table. */
 export const TASK_DECIDERS: Record<string, Decider> = {
   "task.rename"(state, command) {
@@ -165,6 +183,15 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (Object.keys(change).length === 0) return { refused: "Name a model, an effort or fast." };
     if (Object.entries(change).every(([key, value]) => task[key as keyof Task] === value)) {
       return NOTHING;
+    }
+    const bot = "model" in change ? state.bot(task.botId) : undefined;
+    if (bot !== undefined) {
+      const chosen = { ...bot, model: (change.model as string | null) ?? bot.model };
+      const held = googleChoiceRefused(state, command, bot, chosen, {
+        ...bot,
+        model: task.model ?? bot.model,
+      });
+      if (held !== undefined) return { refused: held };
     }
     return { events: [{ kind: "task.model.set", taskId: task.id, payload: change }], effects: [] };
   },
@@ -226,15 +253,8 @@ export const TASK_DECIDERS: Record<string, Decider> = {
           payload: { turnId: request.turnId, requestId: request.id },
         },
     );
-    const archived: NewEvent = { kind: "task.archived", taskId: task.id, payload: {} };
     return {
-      events: [
-        ...stopped.events,
-        ...retries,
-        ...closed,
-        archived,
-        ...notifySender(state, task.id, "archived"),
-      ],
+      events: [...stopped.events, ...retries, ...closed, ...archivedNow(state, task.id)],
       effects: stopped.effects,
     };
   },
@@ -243,13 +263,32 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.archivedAt === null) return NOTHING;
-    return {
-      events: [
-        { kind: "task.restored", taskId: task.id, payload: {} },
-        ...notifySender(state, task.id, "open"),
-      ],
-      effects: [],
-    };
+    return { events: restoredNow(state, task.id), effects: [] };
+  },
+
+  /**
+   * Archives those of the tasks that are at rest now (`at-rest.ts`), whatever an app counted
+   * before, and leaves the others, stopping nothing. The receipt's `made` are the ids archived, for
+   * an Undo of exactly those with the time it was taken.
+   */
+  "tasks.archive"(state, command) {
+    const named = tasksOf(command.payload);
+    if (named === undefined) return { refused: "Name the tasks." };
+    const made = state.atRest(named, command.at);
+    return { events: made.flatMap((id) => archivedNow(state, id)), effects: [], made };
+  },
+
+  /**
+   * Restores those of the tasks archived at `archivedAt`, when `tasks.archive` took them: not one
+   * restored since, nor one archived again. `made` are their ids.
+   */
+  "tasks.restore"(state, command) {
+    const named = tasksOf(command.payload);
+    const { archivedAt } = command.payload;
+    if (named === undefined || !Number.isSafeInteger(archivedAt))
+      return { refused: "Name the tasks and when they were archived." };
+    const made = named.filter((id) => state.task(id)?.archivedAt === archivedAt);
+    return { events: made.flatMap((id) => restoredNow(state, id)), effects: [], made };
   },
 
   "task.delete"(state, command) {

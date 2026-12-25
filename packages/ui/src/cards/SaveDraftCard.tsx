@@ -75,7 +75,8 @@ export function SaveDraftCardView({
     if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
     event.preventDefault();
     event.stopPropagation();
-    if (saves) void decide("allow-once");
+    // A held key saves nothing (#5578).
+    if (saves && !event.repeat) void decide("allow-once");
   };
   // A press leaves the buttons focusable: turning one off drops the focus it has, and the answered
   // card's line then has none to take.

@@ -2,7 +2,8 @@
 // subscription is used up and until when, from the record. Two presses, each one write: Move to
 // another of the agent's that isn't used up, then, once moved, the not-run card's own Try again.
 // Past the reset the not-run card shows as it is, with its Try again. Nothing moves or runs by
-// itself. While it says the subscription is used up, View in Providers opens that
+// itself, but for the message the person asks to go again at the reset (`atReset`), which waits here
+// with Cancel. While it says the subscription is used up, View in Providers opens that
 // subscription's own page, the one the turn's record names: a way there, never a write.
 
 import type { AccountsState, BotBinding, ConnectionState } from "@clawtrate/core";
@@ -10,6 +11,7 @@ import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "../usage/parts.tsx";
+import type { RunNowParts } from "../routines/RunNow.tsx";
 import { requestProvidersPage } from "./providers-page.ts";
 import {
   carryOnWith,
@@ -91,6 +93,56 @@ export type Retry = {
   held?: boolean;
 };
 
+/** The message going again at its plan's reset, as the card holds it: null where it can't. */
+export type AtReset = {
+  at: number;
+  /** Pressed for: it waits. */
+  waiting: boolean;
+  /** Has it go again then, or no longer. */
+  set: (cancel: boolean) => void;
+  busy: boolean;
+  error: string | null;
+  /** Its button or Cancel, whichever is there, for focus to go from one to the other. */
+  button: RefObject<HTMLButtonElement | null>;
+};
+
+/**
+ * That it waits, with Cancel, under whichever card the run has. The status is there, empty, before
+ * it waits, so that a screen reader says it once it does.
+ */
+export function WaitsForReset({
+  atReset,
+  now,
+  className,
+}: {
+  atReset: AtReset;
+  now: number;
+  className: string;
+}) {
+  const { at, waiting } = atReset;
+  return (
+    <p
+      className={waiting ? `${className} reset-wait` : "visually-hidden"}
+      data-testid={waiting ? "waits-for-reset" : undefined}
+    >
+      <span role="status">{waiting && W.tryingAt(untilWords(at, Math.min(at, now)))}</span>
+      {waiting && (
+        <button
+          ref={atReset.button}
+          type="button"
+          className="button"
+          data-size="sm"
+          data-testid="cancel-at-reset"
+          disabled={atReset.busy}
+          onClick={() => atReset.set(true)}
+        >
+          Cancel
+        </button>
+      )}
+    </p>
+  );
+}
+
 export function UsedUp({
   runId,
   botName,
@@ -98,7 +150,10 @@ export function UsedUp({
   binding,
   accounts,
   connection,
+  help,
   retry,
+  atReset = null,
+  runNow,
 }: {
   runId: string;
   botName: string;
@@ -106,7 +161,12 @@ export function UsedUp({
   binding: BotBinding;
   accounts: AccountsState;
   connection: ConnectionState;
+  /** The card's Get help, while the subscription it names is still the bot's. */
+  help?: ReactNode;
   retry: Retry | null;
+  atReset?: AtReset | null;
+  /** On a routine's run: Run now, where a person's message is sent again. */
+  runNow?: RunNowParts | undefined;
 }) {
   const bridge = useBridge();
   const now = useNow();
@@ -145,13 +205,18 @@ export function UsedUp({
       setMoving(false);
     }
   };
+  const [until, forNow] = used.free
+    ? [W.freeUsedUp, W.freeUsedUpForNow]
+    : [W.usedUp, W.usedUpForNow];
   const line =
     movedTo !== undefined
       ? W.nowRunsOn(botName, providerName(movedTo, accounts.accounts))
       : used.until === null
-        ? W.usedUpForNow(name)
-        : W.usedUp(name, untilWords(used.until, now));
-  const refused = error ?? (canRetry ? retry.error : null);
+        ? forNow(name)
+        : until(name, untilWords(used.until, now));
+  const runs = movedTo !== undefined && runNow?.button;
+  const refused = error ?? (canRetry ? retry.error : (atReset?.error ?? null));
+  const again = movedTo === undefined && atReset !== null && !atReset.waiting ? atReset : null;
   return (
     <div className="card fr-notice" data-testid="used-up" data-run={runId}>
       <p className="fr-name">{line}</p>
@@ -160,9 +225,28 @@ export function UsedUp({
           {refused}
         </p>
       )}
+      {movedTo === undefined && atReset && (
+        <WaitsForReset atReset={atReset} now={now} className="fr-line" />
+      )}
       {canRetry && retry.atLimit}
-      {((canRetry && !retry.refusing) || other || movedTo === undefined) && (
+      {runNow?.under}
+      {((canRetry && !retry.refusing) || runs || other || movedTo === undefined) && (
         <div className="fr-acts">
+          {runs}
+          {again && (
+            <button
+              ref={again.button}
+              type="button"
+              className="button"
+              data-size="sm"
+              data-variant="primary"
+              data-testid="try-at-reset"
+              disabled={again.busy}
+              onClick={() => again.set(false)}
+            >
+              {W.tryAt(untilWords(again.at, now))}
+            </button>
+          )}
           {canRetry ? (
             <button
               ref={retry.button}
@@ -182,7 +266,7 @@ export function UsedUp({
                 type="button"
                 className="button"
                 data-size="sm"
-                data-variant="primary"
+                {...(atReset === null && { "data-variant": "primary" })}
                 data-testid="move-to"
                 disabled={moving}
                 onClick={() => void move()}
@@ -203,6 +287,7 @@ export function UsedUp({
               {W.viewInProviders}
             </button>
           )}
+          {movedTo === undefined && help}
         </div>
       )}
     </div>

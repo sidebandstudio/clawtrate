@@ -39,7 +39,7 @@ import { copyText } from "./clipboard.ts";
 import { wordsShown } from "./cards/question-draft.ts";
 import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
-import { messageOfWords, namedAfter, writtenBy, type Sent } from "./whose.ts";
+import { messageOfWords, namedAfter, quotedAs, type Sent } from "./whose.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
 import { ShelfRow } from "./Composer.tsx";
 import { readDraft, writeDraft } from "./kept-drafts.ts";
@@ -1134,6 +1134,7 @@ function threadsOf(transcript: Transcript) {
         text: itemText(item),
         from: item.from,
         via: item.via,
+        writerUnknown: item.writerUnknown,
         cut: userCut(item),
       });
     if (item.role !== "assistant") continue;
@@ -1441,7 +1442,7 @@ export function ThreadView({
         data-testid="thread-message"
       >
         <p className="thread-author">
-          {item.author ?? (role === "user" ? (writtenBy(item) ?? "You") : env.botName)}
+          {item.author ?? (role === "user" ? quotedAs(item) : env.botName)}
         </p>
         <MessageWords text={item.text} person={role === "user"} bubble={inBubble}>
           {role === "user" ? (
@@ -1574,7 +1575,8 @@ export function ThreadView({
                 if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
                   return;
                 event.preventDefault();
-                void send();
+                // A held key sends nothing (#5578), such as words that came back refused.
+                if (!event.repeat) void send();
               }}
             />
             <button

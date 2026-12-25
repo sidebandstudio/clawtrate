@@ -50,7 +50,7 @@ import {
 import { createPortal } from "react-dom";
 import { Avatar, type FaceState } from "./Avatar.tsx";
 import { useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
-import { awayMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
+import { waitingMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
 import {
   botListStamp,
   editStamp,
@@ -138,6 +138,7 @@ import {
   useTaskMoves,
   useTaskHighlight,
 } from "./rail-motion.ts";
+import { lastFailed } from "./routines/schedule.ts";
 import {
   botRowLabel,
   listKey,
@@ -150,7 +151,8 @@ import {
   type SelectionModel,
 } from "./selection.ts";
 import type { SettingsSection } from "./Settings.tsx";
-import { backgroundFoot } from "./background-engine.ts";
+import { backgroundFoot, backgroundUpdating } from "./background-engine.ts";
+import { connectionDot } from "./connection-dot.ts";
 import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
 import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
@@ -182,6 +184,7 @@ import {
   OTHER_WORDS,
   useHeldChatLink,
   useWait,
+  type WaitStage,
 } from "./OtherComputer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { chatLinkTarget, LINK_WORDS, type ChatDelivery } from "./chat-links.ts";
@@ -241,22 +244,20 @@ export function presenceWords(
 }
 
 /**
- * The footer dot: the gateway's presence, never a single task's trouble. OpenClaw updating or
- * restarting as it should is `busy`: grey, with the pulse.
+ * The footer dot: the gateway's presence, never a single task's trouble. Whatever goes on by itself,
+ * as it should, is `busy`: grey, with the pulse.
  */
 function presenceDot(
   connection: ConnectionState,
+  stage: WaitStage,
   catchingUp: boolean,
   updating: UpdatingHere | null,
 ): string {
-  if (updating && ordinaryUpdate(updating)) return "busy";
-  // Another computer's engine being reached again needs nothing from the person: grey, as its card.
-  if (
-    connection.otherComputer?.current &&
-    (connection.status === "reconnecting" || connection.status === "connecting")
-  )
-    return "busy";
-  return connection.status === "connected" && catchingUp ? "connecting" : connection.status;
+  // One that takes longer than it should stays amber.
+  if (updating) return ordinaryUpdate(updating) ? "busy" : connection.status;
+  return connection.status === "connected" && catchingUp
+    ? "busy"
+    : connectionDot(connection, stage);
 }
 
 function RunTime({ start }: { start: number }) {
@@ -273,13 +274,15 @@ function RunTime({ start }: { start: number }) {
 function faceFor(state: RunState | null): FaceState {
   if (state === "done-with-failures") return "done";
   if (state === null || state === "queued") return "idle";
+  if (state === "disconnected") return "stopped";
   return state;
 }
 
-/** The 12 px mark for a state. Done with failures shows the failed mark. */
+/** The 12 px mark for a state. Done with failures shows the failed mark, disconnected the stopped. */
 function StateMark({ state }: { state: RunState | null }) {
   if (!state) return null;
-  const shape = state === "done-with-failures" ? "failed" : state;
+  const shape =
+    state === "done-with-failures" ? "failed" : state === "disconnected" ? "stopped" : state;
   return <span className="glyph" data-state={shape} aria-hidden="true" />;
 }
 
@@ -333,7 +336,8 @@ type Tip = { text: string; top: number; left: number };
 
 /** A routine run counts as working; anything more urgent the bot's tasks show wins (automation.md section 8). */
 function withRoutine(summary: BotSummary, running: Routine | null): BotSummary {
-  return running && (!summary.state || summary.state === "stopped")
+  return running &&
+    (!summary.state || summary.state === "stopped" || summary.state === "disconnected")
     ? { ...summary, state: "working" }
     : summary;
 }
@@ -361,7 +365,7 @@ function RoutineRow({
   now: number;
   onOpen: (id: string, runAt: number | null) => void;
 }) {
-  const failed = routine.runningAt === null && routine.lastStatus === "error";
+  const failed = routine.runningAt === null && lastFailed(routine);
   const at = routine.runningAt ?? routine.lastRunAt!;
   return (
     <button
@@ -495,6 +499,7 @@ const SPOKEN: Record<RunState, string> = {
   failed: ", last run failed",
   "done-with-failures": ", done with failures",
   stopped: ", stopped",
+  disconnected: ", disconnected",
   queued: ", queued",
 };
 
@@ -778,7 +783,9 @@ function TaskRows({
     /** It waits, works or failed with no good run since. Unread alone keeps no run in view. */
     const speaks = (run: Task) => {
       const state = past.has(run.key) ? null : taskState(run, seenHere, onScreenHere);
-      return state !== null && state !== "queued" && state !== "stopped";
+      return (
+        state !== null && state !== "queued" && state !== "stopped" && state !== "disconnected"
+      );
     };
     const shortRuns = short(under.runs, speaks);
     // Closed, only the run on screen stays under it, as under a folded bot.
@@ -970,8 +977,8 @@ function TaskRows({
             <RunTime start={task.runStartedAt} />
           )}
           <span className="task-mark" aria-hidden="true">
-            {/* A run waiting for a machine that isn't connected says so where its time was. */}
-            {state === "queued" && awayMachine(workMachines, task.waitsFor) ? (
+            {/* A run waiting for its machine says so where its time was. */}
+            {state === "queued" && waitingMachine(workMachines, task.waitsFor) ? (
               <span className="task-time">{WORKS_ON_WORDS.waiting}</span>
             ) : state ? (
               <StateMark state={state} />
@@ -1242,7 +1249,7 @@ export const Rail = memo(function Rail({
    */
   const runsUnder = (bot: Bot) =>
     recentRoutineRuns(bot, routines, now).filter(
-      (each) => showRoutineRuns || (each.runningAt === null && each.lastStatus === "error"),
+      (each) => showRoutineRuns || (each.runningAt === null && lastFailed(each)),
     );
   // The arrangement belongs to the gateway. Its identity arrives with its bots,
   // so the scope is settled only once there are bots.
@@ -1349,6 +1356,7 @@ export const Rail = memo(function Rail({
   const away = backgroundFoot(connection);
   const loading =
     away ??
+    backgroundUpdating(connection) ??
     footWords(connection, wait.stage, engineRestarting) ??
     (saved && (connection.status === "connected" || !stopped)
       ? OTHER_WORDS.syncing
@@ -1379,7 +1387,10 @@ export const Rail = memo(function Rail({
     : null;
   // The name given on this device, or else the address (titlebar.md, section 4).
   const gateway = engineAt?.computer ?? connection.gatewayName ?? address;
-  const dot = away ? "error" : saved ? "busy" : presenceDot(connection, catchingUp, updating);
+  const dot =
+    saved && connection.status === "connected"
+      ? "busy"
+      : presenceDot(connection, wait.stage, catchingUp, updating);
   const onScreenKey = routinesOpen ? null : (selection.task?.key ?? null);
   const manual = roster.prefs.sort === "manual";
   const sortLabel = SORT_ORDERS.find((order) => order.id === roster.prefs.sort)!.label;

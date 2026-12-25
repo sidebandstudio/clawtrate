@@ -1,8 +1,8 @@
 // The Computer tab on the engine, against approved baselines, dark, at 1440 and at phone width. It is
 // there only while it tells something: a screen, or another computer the bot works on. Its first
 // row names that computer and says whether it's connected, from what the engine recorded: one that
-// is connected, and one that isn't, with when it was last seen. The machines are made up, as the
-// engine's client folds them (packages/engine-client/src/fold/shell.ts).
+// is connected, one that isn't, with when it was last seen, and one two have connected as. The
+// machines are made up, as the engine's client folds them (packages/engine-client/src/fold/shell.ts).
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, WorkMachine } from "../packages/core/src/index.ts";
 import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
@@ -84,6 +84,24 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(row.locator(".settings-card-state")).toHaveText("Not connected");
       await expect(row.locator(".settings-card-dot")).toHaveAttribute("data-tone", "danger");
       await picture(page, `computer-place-away-dark-${size.name}.png`);
+    });
+
+    test("#2531: a bot on a computer two have connected as has a Computer tab whose row says so", async ({
+      page,
+    }) => {
+      await openFixture(page, OPEN);
+      await onEngine(page, "m-air");
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          workMachines: state.workMachines!.map((each) => ({ ...each, twoConnected: true })),
+        }));
+      });
+      const row = await computerTab(page);
+      await expect(row).toHaveText("MacBook AirTwo computers have connected as MacBook AirWaiting");
+      await expect(row.locator(".settings-card-dot")).toHaveAttribute("data-tone", "danger");
+      await picture(page, `computer-place-two-dark-${size.name}.png`);
     });
   });
 }

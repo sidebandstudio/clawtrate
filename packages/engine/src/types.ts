@@ -1,5 +1,6 @@
 import type { UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
+import type { KeptModel } from "./agents/models.ts";
 import type { ChangesView } from "./bots/changes.ts";
 import type { DeletedView } from "./bots/deleted.ts";
 import type { MakeView } from "./bots/make.ts";
@@ -36,7 +37,6 @@ import type {
   Payload,
   RefusalKind,
   ShellAsking,
-  ShellModel,
   StoredEvent,
   TargetEnd,
   Task,
@@ -166,7 +166,7 @@ export interface MacYes {
 }
 
 /** The models `agent`'s program lists on another computer, as it last said; undefined until then. */
-export type ModelsThere = (machineId: string, agent: string) => readonly ShellModel[] | undefined;
+export type ModelsThere = (machineId: string, agent: string) => readonly KeptModel[] | undefined;
 
 export interface StateView
   extends
@@ -295,6 +295,8 @@ export interface StateView
   namedFrom(taskId: string, person: string): boolean;
   /** Whether a message ever came to this engine through Slack or Discord (`chat/`), also once deleted. */
   heardService(): boolean;
+  /** Whether a file a bot was given, or another bot sent it, may be someone else's (`chat/tables.ts`). */
+  othersFiles(): boolean;
   /** The service a message in the task came through, if any did. */
   chatService(taskId: string): ChatService | undefined;
   /** Whether the turn was given words from Slack or Discord of another chat, by a tool or a brief's list. */
@@ -331,6 +333,8 @@ export interface StateView
    * marked it so themselves, else null.
    */
   unreadOf(person: string): ReadonlyMap<string, number | null>;
+  /** Those of these tasks that may be archived many at once at `now` (`tasks/at-rest.ts`), in order. */
+  atRest(taskIds: readonly string[], now: number): string[];
   /** Everyone's reactions on each of these messages that has any, by its id, in the order given. */
   reactionsOn(messageIds: readonly string[]): ReadonlyMap<string, readonly KeptReaction[]>;
   /** Who started each chat, by its id, of those that keep someone (`chatFrom`). */
@@ -378,6 +382,8 @@ export interface StateView
   turn(id: string): Turn | undefined;
   /** The task's running turn, if it has one. */
   runningTurn(taskId: string): Turn | undefined;
+  /** The running turns of the bot's tasks. */
+  runningTurnsOf(botId: string): Turn[];
   /** The task's turns running or queued, oldest first. */
   activeTurns(taskId: string): Turn[];
   /** The tasks with a turn running or queued, or a retry that hasn't run. */
@@ -484,10 +490,10 @@ export interface StateView
    */
   personSpokeIn(turnId: string, after?: number): boolean;
   /**
-   * The bot's run that failed last, across its tasks, whether one that began later finished, and
-   * the ids of those begun later that are still going.
+   * The bot's run that failed last, across its tasks, and whether one that began later finished.
+   * `same`: one begun later on that run's own model and subscription finished or is still going.
    */
-  newestFailed(botId: string): { id: string; since: boolean; going: string[] } | undefined;
+  newestFailed(botId: string): { id: string; since: boolean; same: boolean } | undefined;
   /** The bot's open card asking to turn its Ask before changes off, in any of its tasks. */
   stopAskingCard(botId: string): AgentRequest | undefined;
   /** Whether the person said no to such a card in the task and hasn't written there since. */
@@ -502,6 +508,8 @@ export interface StateView
   openRequests(taskId: string): AgentRequest[];
   /** Every chat's open requests, one of a running turn before others, then oldest first. */
   everyOpenRequest(): AgentRequest[];
+  /** The questions still open that other runs of the turn's routine asked; none for any other turn. */
+  routineQuestions(turnId: string): AgentRequest[];
   /** Every request of the turn, in the order they came. */
   requestsOf(turnId: string): AgentRequest[];
   /** The cards of the emails the turn's calls asked to send, oldest first. */

@@ -1,4 +1,4 @@
 - dialog "Engine update":
   - group "Engine update":
-    - status: Couldn't update the engine. The update on Devbox was cut off. Try again to finish it.
+    - status: Couldn't update Clawtrate on Devbox. The update on Devbox was cut off. Try again to finish it.
     - button "Try again"

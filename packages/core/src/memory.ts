@@ -38,6 +38,11 @@ export type MemoryEntry = {
   taskId?: string;
   /** In the notes of another person's chat, on an engine several people share: only they change it. */
   cantChange?: true;
+  /**
+   * The bot's memory is too long, and its next turn isn't given this item whole (#5363). An older
+   * engine never says so.
+   */
+  leftOut?: true;
   file: string;
   text: string;
   source: MemorySource;

@@ -58,7 +58,13 @@
     - button "Close"
     - paragraph: Google may ask about Calendar again. What's connected stays as it is.
     - status
-    - paragraph: Mail or events a bot uses may go to its AI provider. No Clawtrate server can read your Google data or gets your Google sign-in.
+    - paragraph: What a bot uses from your mail or calendar goes to its AI provider, such as Anthropic or OpenAI. No Clawtrate server gets your Google sign-in.
+    - paragraph:
+      - text: Their settings decide whether your chats may help train their AI. Turn that off before you connect.
+      - link "Claude settings":
+        - /url: https://claude.ai/settings/data-privacy-controls
+      - link "ChatGPT settings":
+        - /url: https://chatgpt.com/#settings/DataControls
     - button "Cancel"
     - button "Continue with Google"
   - status

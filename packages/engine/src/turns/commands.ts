@@ -8,6 +8,7 @@ import {
   CARD_TEXT_MAX_CHARS,
   cleanText,
   COPILOT,
+  FOLDER_PARTS,
   ownCommandIn,
   ruledOut,
   sameAllowed,
@@ -85,10 +86,14 @@ import {
   REACTION_NOT_ONE,
   REACTION_TOO_MANY,
   REPLY_PREVIEW_CHARS,
+  FREE_MODELS_CHOICE,
   RULES_CHOICE,
   type RequestAction,
   isReaction,
   type TaskLine,
+  folderAsksEachText,
+  folderSettingsOffText,
+  folderToolsOffText,
   toolsShadowedText,
 } from "../wire/frames.ts";
 import type { BotRow } from "../bots/record.ts";
@@ -175,13 +180,34 @@ export function skillLineText(line: SkillLine): string {
 type NoticeLine = Extract<
   TaskLine,
   {
-    kind: "agent-warning" | "agent-warnings" | "tool-server-failed" | "tools-shadowed" | "blocked";
+    kind:
+      | "agent-warning"
+      | "agent-warnings"
+      | "tool-server-failed"
+      | "tools-shadowed"
+      | "folder-tools-off"
+      | "folder-asks-each"
+      | "folder-settings-off"
+      | "blocked";
   }
 >;
 
 /** The line a `turn.notice` report gives, cut; undefined for one that is not. */
 function noticeLine(payload: Payload): NoticeLine | undefined {
   const { warning, more, toolServer, agent, toolsShadowed, blocked, rule } = payload;
+  if (payload.folderToolsOff === true) return { kind: "folder-tools-off" };
+  if (payload.folderAsksEach === true) return { kind: "folder-asks-each" };
+  if (typeof payload.folderSettingsOff === "object" && payload.folderSettingsOff !== null) {
+    const { helpers, missing, skills } = payload.folderSettingsOff as Payload;
+    return {
+      kind: "folder-settings-off",
+      helpers: helpers === true,
+      ...(Array.isArray(missing) && {
+        missing: FOLDER_PARTS.filter((part) => missing.includes(part)),
+      }),
+      ...((skills === "some" || skills === "all") && { skills }),
+    };
+  }
   // Only the two programs that say their servers' state: another server has the engine's name.
   if (toolsShadowed === "claude" || toolsShadowed === "codex") {
     return { kind: "tools-shadowed", agent: toolsShadowed };
@@ -221,6 +247,12 @@ export function noticeLineText(line: NoticeLine, bot: string): string {
       return `The tool server "${line.name}" didn't start.`;
     case "tools-shadowed":
       return toolsShadowedText(bot, AGENT_NAMES[line.agent]);
+    case "folder-tools-off":
+      return folderToolsOffText(bot);
+    case "folder-asks-each":
+      return folderAsksEachText(bot);
+    case "folder-settings-off":
+      return folderSettingsOffText(bot, line);
     case "blocked":
       return blockedText(line.what, line.rule);
   }
@@ -1119,7 +1151,7 @@ function attemptOf(state: StateView, turn: Turn, tool: Handoff["tool"]): Handoff
  * The hand-off of a person's message to another bot whose run `turn` is: the first turn of that
  * message, or a retry of it. Undefined for any other turn.
  */
-const handedAttempt = (state: StateView, turn: Turn): Handoff | undefined =>
+export const handedAttempt = (state: StateView, turn: Turn): Handoff | undefined =>
   attemptOf(state, turn, "person");
 
 /**
@@ -2050,12 +2082,14 @@ const RUNNER: Record<string, Decider> = {
         ? { failureDetail }
         : {};
     // The choice an authentication was asked for, or the model refused, on those failures alone;
-    // the bot's rules, on a failure their agent couldn't be held to.
+    // the bot's rules, on a failure their agent couldn't be held to; the agent's free models, on
+    // their own limit.
     const choice =
       ((failureKind === "auth-required" || failureKind === "model-refused") &&
         typeof failureChoice === "string" &&
         failureChoice !== "") ||
-      (failureKind === "other" && failureChoice === RULES_CHOICE)
+      (failureKind === "other" && failureChoice === RULES_CHOICE) ||
+      (failureKind === "usage-limit" && failureChoice === FREE_MODELS_CHOICE)
         ? { failureChoice }
         : {};
     const failure =
@@ -2176,6 +2210,7 @@ const RUNNER: Record<string, Decider> = {
     // title it gave, cut to the limit.
     const { engineTool, engineTitle, engineExisted, engineRefused, refusedFiles, filesRead } =
       command.payload;
+    const onlyReads = command.payload.onlyReads === true;
     const engine =
       typeof engineTool === "string" && ENGINE_TOOL_NAME.test(engineTool)
         ? {
@@ -2229,6 +2264,7 @@ const RUNNER: Record<string, Decider> = {
       ...asked,
       ...engine,
       ...(filesRead === undefined ? {} : { filesRead }),
+      ...(onlyReads && { onlyReads }),
     };
     const item: NewEvent = { kind: "item.changed", taskId: turn.taskId, payload };
     // The rest of a completed item's changes go to its task's list in events of the same size.
@@ -2332,7 +2368,15 @@ const RUNNER: Record<string, Decider> = {
     };
     const changed: NewEvent = { kind: "request.changed", taskId: turn.taskId, payload };
     if (standing === undefined) {
-      return { events: [...resumedBy(state, turn, command.at), ...kept, changed], effects: [] };
+      // A routine has one question open at most: asking anew closes what an earlier run asked.
+      const older = kind === "question" && status === "open" ? state.routineQuestions(turn.id) : [];
+      const closed = older.map((each): NewEvent => ({
+        kind: "request.closed",
+        taskId: each.taskId,
+        payload: { turnId: each.turnId, requestId: each.id },
+      }));
+      const events = [...resumedBy(state, turn, command.at), ...kept, ...closed, changed];
+      return { events, effects: [] };
     }
     const answer = { ...standing, standing: true };
     const ids = { taskId: turn.taskId, turnId: turn.id, id: String(requestId) };
@@ -2439,8 +2483,10 @@ const RUNNER: Record<string, Decider> = {
 
   /**
    * What the agent's program said of itself, in one line in the task: a `warning`, a count of
-   * `more` warnings than a turn names, or a `toolServer` that did not start. The runner has taken
-   * the paths out; each is cut again here.
+   * `more` warnings than a turn names, a `toolServer` that did not start, or what the bot's folder
+   * means while it asks first: the connected tools it brings stay off (`folderToolsOff`), every
+   * command asks (`folderAsksEach`), or its settings are left out (`folderSettingsOff`). The runner
+   * has taken the paths out; each is cut again here.
    */
   "turn.notice"(state, command, newId) {
     const taskId = text(command, "taskId");

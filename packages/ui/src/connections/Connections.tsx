@@ -20,12 +20,12 @@ import { flushSync } from "react-dom";
 import { BACKGROUND_WORDS } from "../background-engine.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Avatar } from "../Avatar.tsx";
-import { BackIcon, HistoryIcon, PlusIcon } from "../icons.tsx";
+import { HistoryIcon, PlusIcon } from "../icons.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { changersLine } from "../bots/changed-words.ts";
 import { DeletedBots } from "../bots/DeletedBots.tsx";
 import { chatBotId } from "../selection.ts";
-import { SettingsPage } from "../settings/parts.tsx";
+import { BackTo, SettingsPage } from "../settings/parts.tsx";
 import {
   AccountPage,
   AccountsDialog,
@@ -204,13 +204,15 @@ export function useConnectionsSection({
   const adds = connects || offersServices;
   /** Where the bot answers in Slack or Discord. */
   const placesOf = (id: string) =>
-    services.places.filter((place) => place.bots.some((each) => each.id === id));
+    services.places
+      .filter((place) => place.bots.some((each) => each.id === id))
+      .map((place) => ({ ...place, where: place.whereBot(id) }));
   // A refusal, the answer of an account's last write when it went wrong (a write that worked is
   // said through Settings' announcer): kept by account, with the bot it was for, and drawn once,
   // on that account's page, while that bot is shown. It goes only when a new write for that
-  // account is sent, or the account leaves the list; moving between pages never clears it. One from
-  // setting up a task has what was `asked`: a dropped connection leaves it, so it is said once the
-  // account is back, and it goes once all of that is on.
+  // account is sent, or the account leaves the list; moving between pages never clears it, and a
+  // dropped connection leaves it, so it is said once the account is back. One from setting up a
+  // task has what was `asked`, and goes once all of that is on.
   const [answers, setAnswers] = useState<
     Readonly<
       Record<
@@ -230,6 +232,8 @@ export function useConnectionsSection({
   const leaves = useRef(new Map<string, number>());
   const listed = useRef<ReadonlySet<string>>(new Set());
   useEffect(() => {
+    // No list, as on a dropped connection, doesn't mean an account left.
+    if (accounts === NO_ACCOUNTS) return;
     const now = new Set(accounts.map((each) => each.id));
     for (const was of listed.current)
       if (!now.has(was)) leaves.current.set(was, (leaves.current.get(was) ?? 0) + 1);
@@ -238,7 +242,7 @@ export function useConnectionsSection({
       const kept = Object.entries(held).filter(([of, { botId: to, asked }]) => {
         if (!asked || to === undefined) return now.has(of);
         const on = accounts.find((each) => each.id === of);
-        if (!on) return accounts.length === 0;
+        if (!on) return false;
         const allowed = allowedFor(on, to);
         return asked.some((ability) => !allowed.includes(ability));
       });
@@ -712,18 +716,7 @@ export function useConnectionsSection({
       foot: null,
     };
 
-  const crumb = (
-    <button
-      type="button"
-      className="icon-button b-back"
-      data-variant="quiet"
-      aria-label={`Back to ${ACCESS_WORDS.section}`}
-      onClick={() => go({ page: "list" })}
-    >
-      <BackIcon />
-      {ACCESS_WORDS.section}
-    </button>
-  );
+  const crumb = <BackTo name={ACCESS_WORDS.section} onClick={() => go({ page: "list" })} />;
 
   if (services.page) return services.page;
 
@@ -756,7 +749,6 @@ export function useConnectionsSection({
     return {
       title: ACCESS_WORDS.activity,
       back: crumb,
-      backTo: ACCESS_WORDS.section,
       actions: <ActivityFilter bots={bots} value={of} onChange={setFilter} />,
       body: (
         <ActivityPage
@@ -780,7 +772,6 @@ export function useConnectionsSection({
       title: ACCESS_WORDS.google,
       mark: <GoogleMark size={26} tile />,
       back: crumb,
-      backTo: ACCESS_WORDS.section,
       actions: more && (
         <MoreButton
           buttonRef={moreButton}
@@ -859,7 +850,6 @@ export function useConnectionsSection({
       title: pageBot.name,
       mark: <Avatar bot={pageBot} className="cx-bot-face" />,
       back: crumb,
-      backTo: ACCESS_WORDS.section,
       body: (
         <>
           <BotPage
@@ -1020,7 +1010,7 @@ export function useConnectionsSection({
           />
         )}
         {signInCard}
-        {services.refused}
+        {services.refused(by === "app" || t3Alone)}
         {t3.refused}
         {over === null && services.card}
       </>

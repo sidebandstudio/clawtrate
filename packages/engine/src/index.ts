@@ -212,6 +212,7 @@ export {
   awayStarter,
   FOLLOW_LOOK_MS,
   INSTALL_HOLD_MS,
+  LOCK_TRY_MS,
   INSTALL_LIMIT_MS,
   LOOK_AGAIN_MS,
   LOOK_DEADLINE_MS,
@@ -233,7 +234,12 @@ export {
   type StartSetUpProgram,
   type SubscriptionLook,
 } from "./agents/setup.ts";
-export { installLine, signInCommand, withInstallerFolders } from "./agents/installers.ts";
+export {
+  installLine,
+  signInCommand,
+  signInNeededLine,
+  withInstallerFolders,
+} from "./agents/installers.ts";
 export { INSTALLER_FETCH_MS, INSTALLER_MAX_BYTES, type InstallerGet } from "./agents/install.ts";
 export {
   EngineHeldError,
@@ -258,7 +264,6 @@ export {
   type TunnelStarter,
 } from "./tunnel/tunnel.ts";
 export { TAILSCALE_FORMS } from "./tunnel/tailscale.ts";
-export { ciaoBonjour } from "./lan/ciao.ts";
 export type { LanSetUp } from "./lan/lan.ts";
 export type { DeviceTunnel, ShellTunnel, TunnelReason } from "./wire/frames.ts";
 export { HomeInUseError } from "./home.ts";

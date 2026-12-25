@@ -22,7 +22,9 @@ import {
   unansweredMessage,
   type Bot,
   type Run,
+  type RunError,
   type Transcript,
+  type WorkMachine,
   isPersonsOwn,
 } from "@clawtrate/core";
 import {
@@ -38,6 +40,8 @@ import {
   type RunEnding,
   type TurnErrorEnding,
 } from "../../../../packages/ui/src/live.ts";
+import { RUNS_ON_WORDS, untilWords } from "../../../../packages/ui/src/bots/runs-on-words.ts";
+import { ranOnComputer } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { isElses } from "../../../../packages/ui/src/whose.ts";
 import { createKept } from "./kept.ts";
 
@@ -81,8 +85,13 @@ export type TurnErrorRow = {
   releases: boolean;
   /** On the engine, Get help is offered: it says what the engine knows of why the run failed. */
   help: boolean;
-  /** On the engine, when a usage limit that stopped the run resets, as reported; said while ahead. */
-  resetsAt: number | null;
+  /**
+   * On the engine, a usage limit that stopped the run, as the record says: when it resets, as
+   * reported, and the subscription the run ran on (`usedUpOf`).
+   */
+  limit: Pick<RunError, "kind" | "resetsAt" | "subscription"> | null;
+  /** A routine's run: the routine Run now runs, and when the run began (`failedRunOffer`). */
+  routine: { id: string; at: number } | null;
 };
 
 /** "Worked for 1m 12s · 14 actions · 1 failed" (7.7). */
@@ -234,7 +243,8 @@ function stopNote(
  * what this device still holds of it doesn't matter there (`again`). A routine's message, or another
  * bot's, is not the person's to send again (`isPersonsOwn`, as the engine client refuses it), and
  * with a team neither is someone else's (`isElses`), as the desktop offers it only to its sender.
- * Nor does a bot that takes no message of this person's (`withTeam`).
+ * Nor does a bot that takes no message of this person's (`withTeam`). A routine's run offers Run
+ * now of its routine (`routineId`) in place of every way to send its message again.
  */
 export function turnErrorPlan(
   run: Run,
@@ -243,14 +253,20 @@ export function turnErrorPlan(
   bot: string,
   /** On the engine, its machine's name. */
   on: string | undefined,
+  /** On the engine, the machines bots work on: a run on one of them names it, as the desktop's. */
+  machines?: readonly WorkMachine[],
 ) {
-  const said = turnErrorOf(run, ending, transcript, transcript.sessionKey, bot, onEngine(on));
+  const there = run.error?.worksOn;
+  const ranOn = there === undefined ? on : ranOnComputer(machines, there);
+  const said = turnErrorOf(run, ending, transcript, transcript.sessionKey, bot, onEngine(ranOn));
   // Only the person's own message: a routine's or another bot's is never sent again as theirs.
   const anchor = transcript.items.find((item) => item.id === run.anchorItemId);
+  const routineId = on === undefined ? null : (anchor?.routineId ?? null);
+  if (routineId !== null) return { ...said, resend: null, retry: null, routineId };
   const again = on !== undefined && anchor && isPersonsOwn(anchor, []) ? anchor.id : null;
-  if (again === null) return said;
+  if (again === null) return { ...said, routineId };
   const resend = isElses(transcript, again) ? null : ({ kind: "again", messageId: again } as const);
-  return { ...said, resend, retry: null };
+  return { ...said, resend, retry: null, routineId };
 }
 
 /** A failed turn's card, as the desktop's says it; null where it draws none. */
@@ -262,7 +278,8 @@ function turnError(
   bots: readonly Pick<Bot, "id" | "name">[],
   writes: boolean,
   on: string | undefined,
-): TurnErrorRow | null {
+  machines: readonly WorkMachine[] | undefined,
+): TurnErrorRow | StopNoteRow | null {
   if (
     ending.kind === "stopped" ||
     ending.kind === "stop-unknown" ||
@@ -271,8 +288,20 @@ function turnError(
     return null;
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
-  const said = turnErrorPlan(run, ending, transcript, bot, on);
+  const said = turnErrorPlan(run, ending, transcript, bot, on, machines);
   if (said.resentAway) return null;
+  // Its message went again at the plan's reset: the Mac's note, in the card's place, the clock alone
+  // on the day it failed.
+  if (run.atReset?.state === "sent")
+    return {
+      kind: "ending",
+      id: `ending:${run.id}`,
+      runId: run.id,
+      mark: "stopped",
+      lead: "",
+      text: RUNS_ON_WORDS.triedAt(untilWords(run.atReset.at, run.endedAt ?? run.atReset.at)),
+      lines: "",
+    };
   const W = ENDING_WORDS;
   const retry = said.retry;
   const notes = [
@@ -298,6 +327,9 @@ function turnError(
   const details = refused ? null : said.details;
   // The engine keeps a failed turn's sentence, never its program's raw output: no Raw there.
   const raw = on === undefined ? run.error?.raw : undefined;
+  // A program missing or signed out on another computer (#5230): only Try again helps, once it is
+  // put right there. Get help's Install and Sign in are for the engine's own computer.
+  const otherComputer = run.error?.worksOn !== undefined;
   return {
     kind: "turn-error",
     id: `turn-error:${run.id}`,
@@ -306,7 +338,7 @@ function turnError(
     reason: reason ?? "",
     notes: notes.join("\n"),
     tryAgain: writes && said.resend ? (said.sending ? "busy" : "offered") : null,
-    tryAgainLeads: said.retryLeads,
+    tryAgainLeads: said.retryLeads || otherComputer,
     requestId,
     details,
     raw: requestId !== null || raw !== undefined || details !== null,
@@ -320,11 +352,13 @@ function turnError(
     help:
       on !== undefined &&
       !run.retryGatewayChanged &&
+      !otherComputer &&
       (ending.kind === "not-run" || ending.kind === "failed" || ending.kind === "gateway-timeout"),
-    // The desktop says it only for a run that names no subscription, as its used-up card says the
-    // rest; the phone has no used-up card, so every such run says it here.
-    resetsAt:
-      on !== undefined && run.error?.kind === "usage-limit" ? (run.error.resetsAt ?? null) : null,
+    limit: on !== undefined && run.error?.kind === "usage-limit" ? run.error : null,
+    routine:
+      said.routineId === null
+        ? null
+        : { id: said.routineId, at: run.startedAt ?? run.endedAt ?? 0 },
   };
 }
 
@@ -380,7 +414,8 @@ const NO_BOTS: readonly Pick<Bot, "id" | "name">[] = [];
  * receipt of each memory it replaced.
  * None while it goes on. `writes`: Try again is offered, where the connection writes to the
  * gateway the chat was opened on. `bots` name the other bots' runs a stop stopped. `on`: the
- * chat is on the engine, on this machine (`turnErrorPlan`).
+ * chat is on the engine, on this machine, and `machines` the others its bots work on
+ * (`turnErrorPlan`).
  */
 export function endingRows(
   run: Run,
@@ -389,6 +424,7 @@ export function endingRows(
   writes: boolean,
   bots: readonly Pick<Bot, "id" | "name">[] = NO_BOTS,
   on?: string,
+  machines?: readonly WorkMachine[],
 ): EndingRow[] {
   if (!isTerminal(run.state)) return [];
   const ending = endingOf(run, transcript, onEngine(on));
@@ -400,6 +436,7 @@ export function endingRows(
     writes,
     bots,
     on,
+    run.error?.worksOn !== undefined && machines,
     transcript.sessionKey,
     transcript.items,
     transcript.outbox,
@@ -431,7 +468,7 @@ export function endingRows(
     else if (ending) {
       const said =
         stopNote(run, ending, transcript, bot, bots, on) ??
-        turnError(run, ending, transcript, bot, bots, writes, on);
+        turnError(run, ending, transcript, bot, bots, writes, on, machines);
       if (said) rows.push(said);
     }
     if (unansweredMessage(run, transcript) !== null)
@@ -484,12 +521,10 @@ const keptPlaces = createKept<
 // The transcript and outbox read the same places from this snapshot.
 const keptEndPlaces = createKept<Transcript, EndPlaces>();
 
-/** Where each run ends, with another bot's message treated as the start of a turn on iPhone. */
+/** Where each run ends. */
 export function endPlaces(transcript: Transcript): EndPlaces {
   return keptEndPlaces(transcript, null, [], () => placeRuns(transcript));
 }
-
-const keptTurns = createKept<Transcript["items"], Transcript["items"]>();
 
 function placeRuns(transcript: Transcript): EndPlaces {
   const active = activeRun(transcript);
@@ -501,15 +536,7 @@ function placeRuns(transcript: Transcript): EndPlaces {
     incomplete: new Set(),
     resent: resentCopies(transcript, transcript.sessionKey),
   };
-  // Some gateways keep a message that started a run from another bot as an assistant row.
   const { placement } = runShape(transcript.runs);
-  const turns = keptTurns(transcript.items, null, [placement], () => {
-    const anchors = new Set(transcript.runs.map((run) => run.anchorItemId));
-    return transcript.items.map((item) =>
-      item.role !== "user" && anchors.has(item.id) ? { ...item, role: "user" as const } : item,
-    );
-  });
-  const history = { ...transcript, items: turns };
   for (const run of transcript.runs) {
     if (places.resent.runs.has(run.id)) continue;
     const place = keptPlaces(
@@ -528,7 +555,7 @@ function placeRuns(transcript: Transcript): EndPlaces {
         const atFoot = run === active || heldByEngine(run, transcript) || run.anchorItemId === null;
         if (atFoot && (run.anchorItemId === null || run.state !== "failed"))
           return { foot: true, next: null, cut: null };
-        const ending = historyEnding(run, history);
+        const ending = historyEnding(run, transcript);
         if (atFoot)
           return { foot: true, next: null, cut: ending.cut?.kind === "echo" ? ending.cut : null };
         return { foot: ending.foot.length > 0, next: ending.at, cut: ending.cut };
@@ -552,9 +579,10 @@ export function failedSaid(
   transcript: Transcript,
   bot: string,
   on?: string,
+  machines?: readonly WorkMachine[],
 ): string | null {
   if (run.state !== "failed") return null;
-  const card = endingRows(run, transcript, bot, false, NO_BOTS, on).find(
+  const card = endingRows(run, transcript, bot, false, NO_BOTS, on, machines).find(
     (row) => row.kind === "turn-error",
   );
   return card ? [card.title, card.reason].filter(Boolean).join(". ") : null;

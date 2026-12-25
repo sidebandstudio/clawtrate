@@ -11,7 +11,14 @@ import {
   type ScriptStep,
   type ToolServer,
 } from "@clawtrate/agents";
-import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -22,6 +29,7 @@ import {
   linkOf,
   saysNothingSent,
   t3Args,
+  T3_NO_PROJECT,
   T3_READ_MESSAGES,
 } from "../src/t3code/answers.ts";
 import { findT3, type T3Found } from "../src/t3code/find.ts";
@@ -103,7 +111,17 @@ function standIn(home: string, more: Frame = {}) {
       find: async () => APP,
       env: { HOME: home, PATH: process.env.PATH ?? "", SECRET_TOKEN: "never" },
       cwd: home,
-      ms: typeof more.ms === "number" ? more.ms : 10_000,
+      /**
+       * `more.ms` is for the command that hangs. The look before a send keeps the usual time: on a
+       * busy computer it can take longer than that, and then nothing would be sent.
+       */
+      get ms() {
+        const usual = 10_000;
+        if (typeof more.ms !== "number") return usual;
+        const log = join(home, "t3-stand-in.log");
+        const looked = existsSync(log) && readFileSync(log, "utf8").includes('"command":"show"');
+        return more.hang === "send" && !looked ? usual : more.ms;
+      },
     } satisfies T3CodeReach,
     runs: (): Frame[] =>
       readFileSync(join(home, "t3-stand-in.log"), "utf8")
@@ -241,6 +259,9 @@ async function engineWith(
       computer: { host: "Studio.local", os: "darwin", arch: "arm64" },
       t3Code: {
         ...t3.reach,
+        get ms() {
+          return t3.reach.ms;
+        },
         find: () => {
           looks += 1;
           return options.gone === true ? Promise.resolve(undefined) : t3.reach.find();
@@ -958,6 +979,68 @@ describe("#49: a bot's tools for T3 Code", () => {
     e.t3.change({ running: true, garbage: true });
     await e.say(LIST);
     expect(replies(await e.ended(2)).at(-1)).toBe(T3_WORDS.turnOnCommand("Studio"));
+  });
+
+  const LOOK = "Is T3 Code on?";
+  const looks = { [LOOK]: [tool("look", "list_t3_threads")] };
+  const lookedAt = (shown: Frame) =>
+    (shown.items as Frame[]).find((each) => each.engineTool === "list_t3_threads");
+
+  it("#49: a list without a project says that T3 Code is on, and its call is done, not failed", async () => {
+    const e = await engineWith(looks);
+    await e.say(LOOK);
+    const shown = await e.ended(1);
+    expect(replies(shown)).toEqual([
+      "T3 Code is on. It can't list its projects here. To see threads, name a project by its id or " +
+        "the full path of its folder. If you don't know one, ask the person.",
+    ]);
+    expect(lookedAt(shown)).toMatchObject({ status: "completed", engineTitle: "T3 Code" });
+    expect(e.t3.runs().map(({ argv }) => argv)).toEqual([
+      ["thread", "list", "--json", `--project=${T3_NO_PROJECT}`],
+    ]);
+  });
+
+  it("#49: T3 Code is on also when a project holds the folder its command runs in, and none of its threads is told", async () => {
+    const e = await engineWith(looks, { t3: { projects: [{ id: T3_NO_PROJECT }] } });
+    await e.say(LOOK);
+    const shown = await e.ended(1);
+    expect(replies(shown)).toEqual([T3_WORDS.isOn]);
+    expect(lookedAt(shown)).toMatchObject({ status: "completed", engineTitle: "T3 Code" });
+  });
+
+  const noProject = (id: string) =>
+    `No T3 Code project matches '${id}'. Pass a project id or a path inside a project.`;
+  it.each([
+    {
+      now: "is off",
+      t3: { running: false },
+      told: T3_WORDS.said("No running T3 Code server uses …. Start T3 Code, then retry."),
+    },
+    { now: "isn't installed", gone: true, told: T3_WORDS.notFound("Studio") },
+    { now: "doesn't answer in time", t3: { hang: true, ms: 300 }, told: T3_WORDS.noAnswer },
+    { now: "answers with no JSON", t3: { garbage: true }, told: T3_WORDS.turnOnCommand("Studio") },
+    ...["Unknown command.", `Found no project '${T3_NO_PROJECT}'.`, noProject("project-9")].map(
+      (line) => ({ now: `says “${line}”`, t3: { failList: line }, told: T3_WORDS.said(line) }),
+    ),
+  ])(
+    "#49: a list without a project fails in today's words when T3 Code $now, and never says it is on",
+    async ({ told, ...options }) => {
+      const e = await engineWith(looks, options);
+      await e.say(LOOK);
+      const shown = await e.ended(1);
+      expect(replies(shown)).toEqual([told]);
+      expect(lookedAt(shown)).toMatchObject({ status: "failed", engineTitle: "T3 Code" });
+    },
+  );
+
+  it("#49: a project T3 Code doesn't know fails as before, and its call isn't named as a look", async () => {
+    const LIST = "List the shop's threads";
+    const e = await engineWith({ [LIST]: [tool("list", "list_t3_threads", { project: "shop" })] });
+    await e.say(LIST);
+    const shown = await e.ended(1);
+    expect(replies(shown)).toEqual([T3_WORDS.said(noProject("shop"))]);
+    expect(lookedAt(shown)).toMatchObject({ status: "failed" });
+    expect(lookedAt(shown)).not.toHaveProperty("engineTitle");
   });
 
   it("#49: a send is in the record before T3 Code answers, and one it doesn't answer in time stays unknown: the bot is told to read the thread first", async () => {

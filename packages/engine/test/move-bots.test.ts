@@ -7,6 +7,7 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -19,6 +20,7 @@ import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ScriptedAgent, type AgentAdapter, type OpenSessionInput } from "@clawtrate/agents";
+import { MAX_MOVE_REASON_CHARS } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -53,13 +55,18 @@ import {
   OTHER_DISK,
   OTHER_SIGN_IN,
   sameNames,
+  cantHold,
+  namedAlike,
   skillAside,
   skillWaits,
   thereAlready,
   type OwnBots,
   updateFirst,
 } from "../src/move.ts";
+import type { DiskNames } from "../src/bots/index.ts";
 import { botEffectHandlers } from "../src/bots/work.ts";
+import { othersFiles } from "../src/chat/tables.ts";
+import { googleReads, markGoogleRead } from "../src/connections/google-models.ts";
 import { createMachineHub, MOVE_ALLOW_MAX_MS, MOVE_ALLOW_MS } from "../src/remote.ts";
 import { EngineRecord } from "../src/record.ts";
 import { arrivingAwayLine, noSubscriptionLine, STILL_ARRIVING } from "../src/turns/commands.ts";
@@ -85,14 +92,14 @@ import {
   startWork,
   WORK_HELD,
 } from "../src/work.ts";
-import { BEFORE_ARRIVAL_JOINS, testRecord } from "./helpers.ts";
+import { addPerson, BEFORE_ARRIVAL_JOINS, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 /** A folder whose disk this file says is another, as `statSync` answers for it. */
 let otherDisk: string | undefined;
-/** Whether the home's disk holds two names that differ only in capitals, as its try of it is told. */
-let homeTellsApart: boolean | undefined;
-/** A folder that lists this name too, on a disk that holds one of two that differ in capitals. */
+/** Which names the home's disk holds, as its try of it is told: what isn't given is as it is here. */
+let homeDisk: Partial<DiskNames> = {};
+/** A folder that lists this name too, on a disk that holds one of two it can't tell apart. */
 let listsToo: { folder: string; name: string } | undefined;
 
 // The switch is read again as each of the home's frames comes; with no watcher, only then.
@@ -109,11 +116,21 @@ vi.mock("node:fs", async (original) => {
       return stats;
     }) as typeof fs.statSync,
     lstatSync: ((path: nodeFs.PathLike, ...rest: never[]) => {
-      const tried = /^\.CREATING-CASE-/.test(basename(String(path)));
-      if (!tried || homeTellsApart === undefined) return fs.lstatSync(path, ...rest);
-      if (homeTellsApart) throw Object.assign(new Error("not there"), { code: "ENOENT" });
+      const name = basename(String(path));
+      const apart = name.startsWith(".CREATING-CASE-")
+        ? homeDisk.tellsCaseApart
+        : name.startsWith(".creating-case-e\u0301")
+          ? homeDisk.tellsAccentsApart
+          : undefined;
+      if (apart === undefined) return fs.lstatSync(path, ...rest);
+      if (apart) throw Object.assign(new Error("not there"), { code: "ENOENT" });
       return fs.lstatSync(dirname(String(path)));
     }) as typeof fs.lstatSync,
+    mkdirSync: ((path: nodeFs.PathLike, ...rest: never[]) => {
+      if (homeDisk.takesNames === false && basename(String(path)).startsWith(".creating-case-"))
+        throw Object.assign(new Error("not a name"), { code: "EINVAL" });
+      return fs.mkdirSync(path, ...rest);
+    }) as typeof fs.mkdirSync,
     readdirSync: ((path: nodeFs.PathLike, ...rest: never[]) => {
       const entries = fs.readdirSync(path, ...rest) as unknown as (string | nodeFs.Dirent)[];
       if (String(path) !== listsToo?.folder) return entries;
@@ -389,6 +406,12 @@ async function stillHere(at: At) {
   expect(readFileSync(join(at.macHome, "bots", at.wren, "notes.txt"), "utf8")).toBe("Draft.");
 }
 
+/** What Wren's main chat at home says last, once it has moved there. */
+const MOVED = {
+  role: "system",
+  text: "Wren moved here from another computer, and keeps working there. It asks before changes, and one of its routines is on.",
+};
+
 const wrenAtHome = async (at: At) =>
   (await shellNow(at.home.me)).bots.filter((bot) => bot.name === "Wren");
 
@@ -469,15 +492,31 @@ const LIMITED: Record<
   },
   // Only a card or the owner's own app sets it.
   macViewOnly: { shown: true, bad: "yes" },
+  googleRead: { shown: ["calendar"], bad: ["another account's"] },
+  othersFiles: { shown: true, bad: "yes" },
+};
+/** Those no command of a person's sets, in the record of the computer the bot is on. */
+const IN_RECORD: Partial<
+  Record<(typeof MOVED_LIMITS)[number], (db: DatabaseSync, id: string) => void>
+> = {
+  macViewOnly: (db, id) =>
+    void db.prepare("UPDATE bots SET mac_view_only = 1 WHERE id = ?").run(id),
+  googleRead: (db, id) => markGoogleRead(db, id, ["calendar"]),
+  // Someone else used that engine.
+  othersFiles: (db) => {
+    if (!othersFiles(db)) addPerson(db);
+  },
 };
 const ALL_LIMITS = Object.fromEntries(MOVED_LIMITS.map((limit) => [limit, LIMITED[limit].shown]));
 
 /** Limits Wren here so, and in no other way. */
 async function limitWren(at: At, limits: readonly (typeof MOVED_LIMITS)[number][]) {
-  if (limits.includes("macViewOnly"))
-    await at.restartMac((db) =>
-      db.prepare("UPDATE bots SET mac_view_only = 1 WHERE id = ?").run(at.wren),
-    );
+  const kept = limits.flatMap((limit) => IN_RECORD[limit] ?? []);
+  if (kept.length > 0) await at.restartMac((db) => kept.forEach((set) => set(db, at.wren)));
+  if (limits.includes("othersFiles")) {
+    const rota = { name: "rota.txt", text: "Noor rows on Monday." };
+    await ask(at.mac.me, "call", "bot.reference.add", { botId: at.wren, ...rota });
+  }
   const set = limits.map((limit) => LIMITED[limit].set?.(at));
   const payload = Object.assign({ botId: at.wren, permissions: "full" }, ...set) as Payload;
   expect(await command(at.mac.me, "bot.update", payload)).toMatchObject({ ok: true });
@@ -494,8 +533,9 @@ const stoppedOnceMade = (own: OwnBots): OwnBots => ({
 });
 
 /**
- * Wren at home, with whether it may only look at a Mac, which the shell doesn't say of a bot that
- * lands. The engine there holds its record alone, so this reads a copy.
+ * Wren at home, with what the shell doesn't say of a bot that lands: whether it may only look at a
+ * Mac, what it has read of a Google account and whether its files may be someone else's. The engine
+ * there holds its record alone, so this reads a copy.
  */
 async function limitsAtHome(at: At): Promise<Frame & { id: string }> {
   const bot = (await wrenAtHome(at)).find(({ status }) => status !== "removed");
@@ -506,7 +546,10 @@ async function limitsAtHome(at: At): Promise<Frame & { id: string }> {
   const db = new DatabaseSync(join(copy, "record.sqlite"));
   try {
     const row = db.prepare("SELECT mac_view_only FROM bots WHERE id = ?").get(bot!.id);
-    return { ...bot!, macViewOnly: row!.mac_view_only === 1 };
+    return {
+      ...{ ...bot!, macViewOnly: row!.mac_view_only === 1 },
+      ...{ googleRead: googleReads(db, bot!.id), othersFiles: othersFiles(db) },
+    };
   } finally {
     db.close();
   }
@@ -572,6 +615,7 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(await messagesOf(at.home.me, mainThere.id)).toEqual([
       { role: "person", text: "Remember the plan." },
       { role: "bot", text: "Noted." },
+      MOVED,
     ]);
     expect(
       (await ask(at.home.me, "read", "bot.file", { botId, name: "MEMORY.md" })).value,
@@ -793,6 +837,24 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(await part(sent)).toMatchObject({ ok: true });
     expect(await landed()).toMatchObject({ id: "wren" });
     expect(await landed()).not.toHaveProperty("askFirst");
+  });
+
+  it("#5510: what comes of a bot on a second try adds what it has read and whose files it may have, and takes neither off", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const part = await machineParts(at);
+    const settings = { label: null, picture: null, model: null, effort: null, fast: false };
+    const limits = { permissions: "full", usesProfile: true, rules: null };
+    const bot = { name: "Wren", agent: "codex", ...settings, ...limits };
+    const sends = async (more: Payload) => {
+      await at.allowed();
+      const sent = { from: "wren", born: 1, part: "bot", tasks: [], bot: { ...bot, ...more } };
+      expect(await part(sent)).toMatchObject({ ok: true });
+      return limitsAtHome(at);
+    };
+    const marked = { googleRead: ["calendar"], othersFiles: true };
+    expect(await sends({})).toMatchObject({ googleRead: [], othersFiles: false });
+    expect(await sends(marked)).toMatchObject(marked);
+    expect(await sends({})).toMatchObject(marked);
   });
 
   it("#4320: a bot that moves arrives with its permissions, its rules and all else that limits it, also when a first try stopped or a person at home removed what it left", async () => {
@@ -1055,6 +1117,7 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(await messagesOf(at.home.me, tasks.find((task) => task.isMain)!.id)).toEqual([
       { role: "person", text: "Remember the plan." },
       { role: "bot", text: "Noted." },
+      MOVED,
     ]);
     expect(await routinesOf(at.home.me, landing!.id)).toEqual([{ name: "Morning", enabled: true }]);
     const folder = join(at.work, "bots", at.home.running.engineId, landing!.id);
@@ -1380,7 +1443,7 @@ describe("moving this computer's bots to the engine it joined", () => {
     const { tasks } = await movedHome(at, apart);
     const main = tasks.find((task) => task.isMain)!;
     const shown = await snapshot(at.home.me, main.id);
-    expect(shown.messages.map(({ role }) => role)).toEqual(["person", "bot"]);
+    expect(shown.messages.map(({ role }) => role)).toEqual(["person", "bot", "system"]);
     expect(shown.turns).toHaveLength(1);
   });
 
@@ -1480,6 +1543,7 @@ describe("moving this computer's bots to the engine it joined", () => {
       expect(await messagesOf(at.home.me, moved.tasks.find((task) => task.isMain)!.id)).toEqual([
         { role: "person", text: "Remember the plan." },
         { role: "bot", text: "Noted." },
+        MOVED,
       ]);
       expect(await routinesOf(at.home.me, botId)).toEqual([{ name: "Morning", enabled: true }]);
       expect(readFileSync(join(moved.folder, "notes.txt"), "utf8")).toBe("Draft.");
@@ -2088,24 +2152,34 @@ describe("moving this computer's bots to the engine it joined", () => {
   });
 
   describe("two files whose names differ only in capitals", () => {
-    const WORDS =
-      "Wren has two files whose names differ only in capitals: memory/Notes.md and memory/notes.md. Ask Wren to rename one, then move Wren again.";
+    /** The two are named in whichever order this disk lists them. */
+    const eitherWay = (why: string, names: string[]) =>
+      [names, names.toReversed()].map(
+        (two) =>
+          `Wren has two files ${why}: ${two.join(" and ")}. Ask Wren to rename one, then move Wren again.`,
+      );
+    const reasonOf = (move: Promise<unknown>) =>
+      move.catch((error: unknown) => (error as Error).message);
+
+    const ACCENTS = ["memory/Caf\u00e9.md", "memory/Cafe\u0301.md"];
 
     /** Wren with both, and a home whose disk holds both or not, which its engine there says or not. */
-    async function withBoth(apart: boolean) {
-      homeTellsApart = apart;
+    async function withBoth(apart: boolean, names = ["memory/Notes.md", "memory/notes.md"]) {
+      homeDisk = { tellsCaseApart: apart, tellsAccentsApart: apart };
       onTestFinished(() => {
-        homeTellsApart = undefined;
+        homeDisk = {};
         listsToo = undefined;
       });
       const at = await thisComputerAndHome({ joined: true });
-      const both = ["memory/Notes.md", "memory/notes.md"].map((name) => putFile(at, name, "Kept."));
+      const both = names.map((name) => putFile(at, name, "Kept."));
       const folder = dirname(both[0]!);
-      listsToo = { folder, name: "notes.md" };
+      const inFolder = names.map((name) => basename(name));
+      // Such a disk lists the name it was made by, the first.
+      listsToo = { folder, name: inFolder[1]! };
       const bothStay = async () => {
         await stillHere(at);
         expect(readdirSync(folder, { withFileTypes: true }).map(({ name }) => name)).toEqual(
-          expect.arrayContaining(["Notes.md", "notes.md"]),
+          expect.arrayContaining(inFolder),
         );
         for (const path of both) expect(readFileSync(path, "utf8")).toBe("Kept.");
       };
@@ -2116,7 +2190,9 @@ describe("moving this computer's bots to the engine it joined", () => {
       const { at, both, bothStay } = await withBoth(false);
       const link = at.startLink();
       await at.allowed();
-      await expect(link.running.move([at.wren])).rejects.toThrow(WORDS);
+      expect(
+        eitherWay("whose names differ only in capitals", ["memory/Notes.md", "memory/notes.md"]),
+      ).toContain(await reasonOf(link.running.move([at.wren])));
       await bothStay();
       expect(await wrenAtHome(at)).toEqual([]);
 
@@ -2149,6 +2225,143 @@ describe("moving this computer's bots to the engine it joined", () => {
       expect(sameNames("Wren", ["memory/A.md", "memory/a.md", "memory/B.md", "memory/b.md"])).toBe(
         "Wren has files whose names differ only in capitals, such as memory/A.md and memory/a.md. Ask Wren to rename them, then move Wren again.",
       );
+    });
+
+    it("#2531: a bot with two names that differ only in how an accent is written isn't moved to a disk that takes them as one, and moves to one that holds both", async () => {
+      const { at, bothStay } = await withBoth(false, ACCENTS);
+      const link = at.startLink();
+      await at.allowed();
+      expect(
+        eitherWay("with names that the engine this computer joined can't tell apart", ACCENTS),
+      ).toContain(await reasonOf(link.running.move([at.wren])));
+      await bothStay();
+      expect(await wrenAtHome(at)).toEqual([]);
+
+      const other = await withBoth(true, ACCENTS);
+      const { botId } = await movedHome(other.at);
+      for (const name of ACCENTS)
+        expect(
+          (await ask(other.at.home.me, "read", "bot.file", { botId, name })).value,
+        ).toMatchObject({ text: "Kept." });
+    });
+
+    it("#2531: two names count as one as the disk they go to takes them, a folder on the way to a file among them", () => {
+      const one = { takesNames: true, tellsCaseApart: false, tellsAccentsApart: false };
+      const byCapitals = { ...one, tellsCaseApart: true };
+      const both = { ...byCapitals, tellsAccentsApart: true };
+      const alike = (home: DiskNames, ...names: string[]) => namedAlike(names, home);
+      for (const [a, b, ...apartOn] of [
+        ["memory/A.md", "memory/a.md", byCapitals, both],
+        ["memory/A/x.md", "memory/a/x.md", byCapitals, both],
+        ["memory/D.md", "memory/d.md/x.md", byCapitals, both],
+        ["memory/Stra\u00dfe.md", "memory/STRASSE.md", byCapitals, both],
+        [ACCENTS[0]!, ACCENTS[1]!, both],
+        ["memory/x\u00b2.md", "memory/x2.md", one, byCapitals, both],
+        ["memory/\u0131.md", "memory/i.md", one, byCapitals, both],
+        ["memory/A/x.md", "memory/a/y.md", one, byCapitals, both],
+      ] as [string, string, ...DiskNames[]][])
+        for (const home of [one, byCapitals, both])
+          expect(alike(home, a, "memory/other.md", b)).toEqual(
+            apartOn.includes(home) ? [] : [a, b],
+          );
+      expect(sameNames("Wren", ["memory/D.md", "memory/d.md/x.md"])).toContain(
+        "two files with names that the engine this computer joined can't tell apart: memory/D.md and memory/d.md/x.md.",
+      );
+    });
+  });
+
+  describe("a file's name that isn't a plain one", () => {
+    const LONG = "a".repeat(220);
+    const NAMES = [
+      "memory/Caf\u00e9.md",
+      "memory/My trip/Day 1: plans?.md",
+      "skills/\u65e5\u8a18 notes/SKILL.md",
+    ];
+
+    it("#2531: a note or a skill with an accent, a space or a sign in its name moves with its bot, and a hidden file stays", async () => {
+      const at = await thisComputerAndHome({ joined: true });
+      for (const name of [...NAMES, "memory/.draft.md"]) putFile(at, name, `This is ${name}.`);
+      const { botId, folder } = await movedHome(at);
+      const atHome = join(at.homeHome, "bots", botId);
+      for (const name of NAMES)
+        for (const place of [atHome, folder])
+          expect(readFileSync(join(place, name), "utf8")).toBe(`This is ${name}.`);
+      expect(existsSync(join(atHome, "memory/.draft.md"))).toBe(false);
+      expect(existsSync(join(folder, "memory/.draft.md"))).toBe(true);
+    });
+
+    it("#2531: a home that takes only plain names gets nothing of such a bot, and the move names the files", async () => {
+      homeDisk = { takesNames: false };
+      onTestFinished(() => void (homeDisk = {}));
+      const at = await thisComputerAndHome({ joined: true });
+      const paths = NAMES.map((name) => putFile(at, name, "Kept."));
+      const link = at.startLink();
+      await at.allowed();
+      await expect(link.running.move([at.wren])).rejects.toThrow(
+        /^Wren has files whose names the engine this computer joined can't hold: memory\/.+, memory\/.+ and 1 more\. Ask Wren to rename them, then move Wren again\.$/,
+      );
+      await stillHere(at);
+      expect(await wrenAtHome(at)).toEqual([]);
+
+      for (const path of paths.slice(1)) rmSync(path);
+      await expect(link.running.move([at.wren])).rejects.toThrow(
+        `Wren has a file whose name the engine this computer joined can't hold: ${NAMES[0]}. Ask Wren to rename it, then move Wren again.`,
+      );
+      expect(await wrenAtHome(at)).toEqual([]);
+      rmSync(paths[0]!);
+      expect(await link.running.move([at.wren])).toHaveLength(1);
+    });
+
+    it("#2531: a name no engine holds stays with its bot, and the move names the file", async () => {
+      const at = await thisComputerAndHome({ joined: true });
+      const link = at.startLink();
+      await at.allowed();
+      for (const [name, shown] of [
+        ["memory/one\\two.md", "memory/one\\two.md"],
+        ["memory/one\ntwo.md", "memory/one?two.md"],
+        ["memory/con.md", "memory/con.md"],
+        ["skills/nul/SKILL.md", "skills/nul/SKILL.md"],
+        [`memory/${LONG}.md`, `memory/${LONG}.md`],
+        [`memory/${LONG}/plan.md`, `memory/${LONG}/plan.md`],
+        [`skills/${LONG}/SKILL.md`, `skills/${LONG}/SKILL.md`],
+      ] as const) {
+        const path = putFile(at, name, "Kept.");
+        await expect(link.running.move([at.wren])).rejects.toThrow(cantHold("Wren", [shown]));
+        expect(await wrenAtHome(at)).toEqual([]);
+        rmSync(path);
+      }
+      expect(cantHold("Wren", ["memory/one\ntwo.md"])).toContain(": memory/one?two.md. Ask Wren");
+      // The longest name an engine makes goes, a folder's too.
+      const longest = "a".repeat(210);
+      for (const name of [`memory/${longest}/${longest}.md`, `skills/${longest}/SKILL.md`])
+        putFile(at, name, "Kept.");
+      const [moved] = await link.running.move([at.wren]);
+      for (const name of [`memory/${longest}/${longest}.md`, `skills/${longest}/SKILL.md`])
+        expect(readFileSync(join(at.homeHome, "bots", moved!.botId, name), "utf8")).toBe("Kept.");
+    });
+
+    it("#2531: a sentence that names files ends with what to do within what the app shows, however long the names are", () => {
+      const bot = "W".repeat(80);
+      const names = ["a", "b"].map((letter) => `memory/${letter.repeat(230)}.md`);
+      const words = moveWords("studio", "o".repeat(60));
+      for (const text of [cantHold(bot, [...names, ...names]), sameNames(bot, names)]) {
+        const shown = words(text);
+        expect(shown.length).toBeLessThanOrEqual(MAX_MOVE_REASON_CHARS);
+        expect(shown).toMatch(/memory\/a+\u2026a+\.md.+memory\/b+\u2026b+\.md.+ again\.$/);
+      }
+    });
+
+    it("#2531: a bot with a skill that can't be read isn't moved, and the move says so", async () => {
+      const at = await thisComputerAndHome({ joined: true });
+      const path = putFile(at, "skills/tide/SKILL.md", "Kept.");
+      const second = join(tempDir("move-second-"), "SKILL.md");
+      linkSync(path, second);
+      const link = at.startLink();
+      await at.allowed();
+      await expect(link.running.move([at.wren])).rejects.toThrow(UNREADABLE);
+      expect(await wrenAtHome(at)).toEqual([]);
+      rmSync(second);
+      expect(await link.running.move([at.wren])).toHaveLength(1);
     });
   });
 
@@ -3264,6 +3477,9 @@ describe("moving this computer's bots from the app, on a link held only while th
       { name: "Morning", enabled: false },
     ]);
     expect(readFileSync(join(folder, "memory", "2026-12-02.md"), "utf8")).toBe("Written there.");
+    // Its chat says once that it moved, as it was when it arrived.
+    const chat = await messagesOf(at.home.me, (await mainOf(at, arrived!.id)).id);
+    expect(chat.filter(({ role }) => role === "system")).toEqual([MOVED]);
     // Kept once: keeping it again changes nothing.
     at.mac.running.own!.finished(at.wren);
     expect(at.mac.running.own!.unconfirmed()).toEqual([]);
@@ -3412,6 +3628,100 @@ describe("moving this computer's bots from the app, on a link held only while th
     expect(own.unconfirmed()).toEqual([]);
   });
 
+  /** The app's side of a move from this computer, with the names of its bots, and what it shows. */
+  const kept = (at: At, own: OwnBots = at.mac.running.own!) => {
+    const work = keepWork({
+      home: at.work,
+      agents: new Map([["codex", answering("On this Mac.")]]),
+      env: {},
+      own,
+      name: (botId) => ({ [at.wren]: "Wren", [at.otto]: "Otto" })[botId],
+      clock: systemClock,
+    });
+    onTestFinished(() => work.close());
+    const move = (...botIds: string[]) =>
+      work.callers["bots.move"]({ botIds }, new AbortController().signal);
+    return { move, shown: () => work.shell(true).move };
+  };
+  const readyHere = async (at: At) =>
+    (await shellNow(at.mac.me)).bots.filter((bot) => bot.status === "ready").map((bot) => bot.name);
+
+  it("#2531: of two bots of which one can't go, none goes, and the move says which to take out", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    putFile(at, "memory/plans.md", "x".repeat(1024 * 1024 + 1));
+    const { move, shown } = kept(at);
+    const why = words(fileTooLarge("memory/plans.md"));
+    await move(at.otto, at.wren);
+    await settle(() =>
+      expect(shown()).toEqual({
+        id: expect.any(String),
+        bots: [
+          { id: at.otto, name: "Otto" },
+          { id: at.wren, name: "Wren" },
+        ],
+        moved: 0,
+        state: "stopped",
+        reason: `${why} None of the bots moved. Take Wren out to move the others.`,
+        cantGo: at.wren,
+      }),
+    );
+    expect(await readyHere(at)).toEqual(expect.arrayContaining(["Otto", "Wren"]));
+    expect((await shellNow(at.home.me)).bots).toEqual([]);
+    await linked(at.home.me, false);
+
+    // Alone, it says only why; and the other goes without it.
+    await move(at.wren);
+    await settle(() => expect(shown()).toMatchObject({ state: "stopped", moved: 0, reason: why }));
+    expect(shown()).not.toHaveProperty("cantGo");
+    await linked(at.home.me, false);
+    await move(at.otto);
+    await at.allowed();
+    await settle(() => expect(shown()).toMatchObject({ state: "moved", moved: 1 }));
+    expect(await readyHere(at)).toEqual(["Wren"]);
+  });
+
+  it("#2531: a move whose connection drops after the first bot stops there, with one moved and the reason alone", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const own = at.mac.running.own!;
+    const { move, shown } = kept(at, {
+      ...own,
+      landing(botId, joinKey) {
+        own.landing(botId, joinKey);
+        if (botId === at.wren) void at.home.running.close();
+      },
+    });
+    await move(at.otto, at.wren);
+    await at.allowed(2);
+    await settle(() =>
+      expect(shown()).toMatchObject({ state: "stopped", moved: 1, reason: words(MOVE_LOST) }),
+    );
+    expect(shown()).not.toHaveProperty("cantGo");
+    expect(await readyHere(at)).toEqual(["Wren"]);
+  });
+
+  it("#2531: a bot that had left already finishes its move first, though the next one can't go", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    await cutAfterDrop(at);
+    mkdirSync(join(at.macHome, "bots", at.otto, "memory"), { recursive: true });
+    writeFileSync(
+      join(at.macHome, "bots", at.otto, "memory", "plans.md"),
+      "x".repeat(1024 * 1024 + 1),
+    );
+    const { move, shown } = kept(at);
+    // In whatever order they were chosen.
+    await move(at.otto, at.wren);
+    await at.allowed(2);
+    await settle(() =>
+      expect(shown()).toMatchObject({
+        state: "stopped",
+        moved: 1,
+        reason: words(fileTooLarge("memory/plans.md")),
+      }),
+    );
+    expect(at.mac.running.own!.unconfirmed()).toEqual([]);
+    expect(await readyHere(at)).toEqual(["Otto"]);
+  });
+
   it("F-713 #4495: once a bot's move ends as removed on the computer this one joined, the next bot isn't shown waiting for it to allow it", async () => {
     const at = await thisComputerAndHome({ joined: true });
     const landing = await cutAfterDrop(at);
@@ -3466,6 +3776,12 @@ describe("moving this computer's bots from the app, on a link held only while th
     expect(named(WORK_HELD)).toBe(
       "Clawtrate is already working for office, from another program on studio. Stop that program, then move the bots again.",
     );
+    expect(named(cantHold("Otto", ["memory/a.md", "memory/b.md"]))).toBe(
+      "Otto has files whose names office can't hold: memory/a.md and memory/b.md. Ask Otto to rename them, then move Otto again.",
+    );
+    expect(named(sameNames("Otto", ["memory/a.md", "memory/a.md/b.md"]))).toBe(
+      "Otto has two files with names that office can't tell apart: memory/a.md and memory/a.md/b.md. Ask Otto to rename one, then move Otto again.",
+    );
     // A join kept with no name of the computer joined names it by this one.
     expect(moveWords("studio")(MOVE_NOT_TAKEN)).toBe(
       "The computer studio joined didn't take that.",
@@ -3477,7 +3793,7 @@ describe("moving this computer's bots from the app, on a link held only while th
       ...[MOVE_NOT_ALLOWED, MOVE_TOO_OLD, MOVE_TOO_MANY, MOVE_NOT_TAKEN, WORK_HELD, MOVE_CHANGED],
       ...[MOVE_NO_WEEK_LIMIT, MOVE_NO_ASK_FIRST, MOVE_NO_LIMITS, updateFirst()],
       ...[FOLDER_GONE, OTHER_DISK, OTHER_SIGN_IN, MOVE_OTHER_JOIN, MOVE_UNKNOWN_JOIN],
-      ...[MOVE_UPDATE_THERE, MOVE_TOO_LARGE],
+      ...[MOVE_UPDATE_THERE, MOVE_TOO_LARGE, cantHold("Otto", ["a.md"])],
     ];
     for (const words of [named, moveWords("studio"), moveWords()]) {
       for (const text of said) expect(words(text)).not.toMatch(/this (computer|one)|\bhere\b/i);

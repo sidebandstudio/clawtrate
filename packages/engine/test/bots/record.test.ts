@@ -1242,6 +1242,7 @@ describe("bots in the record", () => {
       name: "SOUL.md",
       size: 3,
       hash: newHash,
+      changedAt: expect.any(Number),
     });
   });
 
@@ -1385,7 +1386,6 @@ describe("bots in the record", () => {
       permissions: "ask",
       instructions: "Keeps notes.\n",
       parts: [{ kind: "job", text: "Keeps notes.\n" }],
-      loadedInstructions: "",
       rules: "The engine's rules.",
     });
     expect(await resolve("nobody")).toBeUndefined();
@@ -2061,9 +2061,12 @@ describe("a copy of a bot", () => {
     write(from, "skills/plan/scripts/run.sh", "echo plan");
     write(from, "skills/write/SKILL.md", "Writes.");
     write(from, "skills/write/notes.txt", new Uint8Array([0, 1, 2, 255]));
+    // Under any name that isn't hidden (#5249).
+    write(from, "skills/Caf\u00e9 plan/SKILL.md", "Orders.");
+    write(from, "skills/Caf\u00e9 plan/What to buy.md", "Beans.");
     // Not copied: what is not a skill of its own, its memory, and every other file.
     write(from, "skills/empty/readme.md", "No SKILL.md.");
-    write(from, "skills/.hidden/SKILL.md", "Not a plain name.");
+    write(from, "skills/.hidden/SKILL.md", "Hidden.");
     write(from, "MEMORY.md", "Remembered.");
     write(from, "memory/notes.md", "Kept.");
     write(from, "USER.md", "The person.");
@@ -2111,6 +2114,9 @@ describe("a copy of a bot", () => {
       "bot.json",
       "picture.png",
       "skills",
+      "skills/Caf\u00e9 plan",
+      "skills/Caf\u00e9 plan/SKILL.md",
+      "skills/Caf\u00e9 plan/What to buy.md",
       "skills/plan",
       "skills/plan/SKILL.md",
       "skills/plan/scripts",
@@ -2138,7 +2144,9 @@ describe("a copy of a bot", () => {
     const revOf = (id: string) => w.record.shell().bots.find((bot) => bot.id === id)?.pictureRev;
     expect([revOf("notes"), revOf("notes-copy")]).toEqual([1, 1]);
     const skills = (id: string) =>
-      listBotFiles(w.root, id).filter((file) => file.name.startsWith("skills/"));
+      listBotFiles(w.root, id)
+        .filter((file) => file.name.startsWith("skills/"))
+        .map(({ changedAt: _, ...file }) => file);
     expect(skills("notes-copy")).toEqual(skills("notes"));
     expect(w.record.shell().bots.find((bot) => bot.id === "notes-copy")).toMatchObject({
       subscription,

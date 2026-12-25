@@ -1,0 +1,55 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "This Mac Your bots":
+  - button "Back to Computers": Computers
+  - heading "This Mac Your bots" [level=3]
+  - text: Bots work while Clawtrate is open and this Mac is awake. Running
+  - button "Bring your bots over None found on this Mac yet"
+  - heading "Phones and other computers" [level=4]
+  - text: Connect a phone or computer Makes a setup code to scan or copy.
+  - button "Make a code"
+  - dialog "Connect a phone or computer":
+    - heading "Connect a phone or computer" [level=2]
+    - button "Close"
+    - img "QR code for Clawtrate on TestFlight"
+    - paragraph: Scan with your iPhone camera to open TestFlight.
+    - text: Have the app now?
+    - button "Show setup code"
+  - heading "Sharing" [level=4]
+  - text: Reachable on your Wi-Fi Devices on the same Wi-Fi as this Mac.
+  - button "Turn off sharing…"
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - paragraph: Remove any you don't know.
+    - text: iPhone Connected · Joined Nov 13, 5:40 PM
+    - button "Rename iPhone": Rename
+    - button "Remove iPhone": Remove
+  - button "Details"
+  - status
+- status

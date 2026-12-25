@@ -1,14 +1,14 @@
 - status
 - region "This Mac Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "This Mac Your bots" [level=3]
-  - text: Bots work while this Mac is on. Running
+  - text: Bots work while Clawtrate is open and this Mac is awake. Running
   - button "Bring your bots over None found on this Mac yet"
-  - heading "Phones and other apps" [level=4]
-  - text: Connect a phone Makes a setup code to scan.
+  - heading "Phones and other computers" [level=4]
+  - text: Connect a phone or computer Makes a setup code to scan or copy.
   - button "Make a code"
   - heading "Sharing" [level=4]
-  - text: Not reachable on your Wi-Fi right now. Another program on this Mac is using port 4791. Close it, then press Try again.
+  - text: Not reachable on your Wi-Fi right now. Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.
   - button "Try again"
   - button "Turn off sharing…"
   - region "Paired devices":

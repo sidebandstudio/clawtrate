@@ -29,7 +29,8 @@ export const expect = baseExpect.extend({
     } catch (error) {
       failures.push(error instanceof Error ? error.message : String(error));
     }
-    const breaks = await standardBreaks("goto" in target ? target : target.page());
+    const page = "goto" in target ? target : target.page();
+    const breaks = [...(await standardBreaks(page)), ...(await unevenShortcuts(page))];
     if (breaks.length > 0) failures.push(breaks.join("\n"));
     try {
       await matchText("goto" in target ? target.locator("body") : target, name);
@@ -84,6 +85,23 @@ async function standardBreaks(page: Page): Promise<string[]> {
     }
     return found;
   });
+}
+
+/** Menus whose shortcuts don't all end on one line at the right, checked by `toHaveScreenshot`. */
+export function unevenShortcuts(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll(".menu")].flatMap((menu) => {
+      const ends = [...menu.querySelectorAll(".menu-hint")]
+        .map((hint) => hint.getBoundingClientRect())
+        .filter((box) => box.width > 0)
+        .map((box) => box.right);
+      return Math.max(...ends) - Math.min(...ends) > 0.5
+        ? [
+            `the shortcuts in the menu "${menu.getAttribute("aria-label")}" end at ${ends.join(", ")}`,
+          ]
+        : [];
+    }),
+  );
 }
 
 /**
@@ -482,6 +500,36 @@ export async function openRunActions(page: Page): Promise<void> {
  */
 export async function settle(page: Page): Promise<void> {
   await page.waitForFunction((seen) => ++seen.runs > 2, { runs: 0 }, { polling: "raf" });
+}
+
+/** The page sees a key's repeats and its release, and no first press, as if that went to another app. */
+export async function repeatsAlone(page: Page, key: "Enter" | " ", command = false): Promise<void> {
+  const enter = key === "Enter";
+  const at = { key, code: enter ? key : "Space", windowsVirtualKeyCode: enter ? 13 : 32 };
+  const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+  const modifiers = !command ? 0 : mac ? 4 : 2;
+  const seen = page.evaluate(
+    () =>
+      new Promise<boolean>((resolve) =>
+        window.addEventListener("keydown", (event) => resolve(event.repeat), {
+          capture: true,
+          once: true,
+        }),
+      ),
+  );
+  await settle(page);
+  const cdp = await page.context().newCDPSession(page);
+  const text = enter ? "\r" : " ";
+  for (let count = 0; count < 3; count++)
+    await cdp.send("Input.dispatchKeyEvent", {
+      ...at,
+      type: "keyDown",
+      text,
+      autoRepeat: true,
+      modifiers,
+    });
+  await cdp.send("Input.dispatchKeyEvent", { ...at, type: "keyUp", modifiers });
+  expect(await seen, "the first key the page sees is a repeat").toBe(true);
 }
 
 /**

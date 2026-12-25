@@ -51,8 +51,6 @@ export * from "./bot-job.ts";
 export * from "./starter-bots.ts";
 export * from "./bot-requests.ts";
 export * from "./gateway-bot.ts";
-export * from "./computer.ts";
-export * from "./desktop.ts";
 export * from "./machine.ts";
 export * from "./accounts.ts";
 export * from "./found-accounts.ts";

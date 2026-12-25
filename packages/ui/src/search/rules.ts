@@ -8,6 +8,7 @@ import type {
   ClawtrateState,
   MessageHit,
   MessageSearch,
+  SearchedTo,
   Transcript,
   TranscriptItem,
 } from "@clawtrate/core";
@@ -20,6 +21,11 @@ import { plural, type IndexedLink } from "./match.ts";
 export const PAUSE_MS = 250;
 /** A request not answered in this long is given up. */
 export const DEADLINE_MS = 8_000;
+/**
+ * How many parts of a search on the engine are read before the person is asked: each part reads up
+ * to 10,000 messages (`SEARCH_PAGES`), or fewer when it finds 25 sooner.
+ */
+export const SEARCH_PARTS = 10;
 /** Rows a group shows before "Show all". */
 export const FIRST_ROWS = 5;
 /** Bots one "Search each bot for more" asks. */
@@ -42,6 +48,13 @@ export const SEARCH_WORDS = {
   messagesFailed: (error: string) => `Couldn't search messages: ${error}.`,
   botFailed: (bot: string, error: string) => `${bot} · couldn't search: ${error}`,
   searching: "Searching…",
+  /** On the engine, how far back the messages were read, when older ones weren't. */
+  searchedBack: (day: string) => `Searched back to ${day}.`,
+  nothingBack: (day: string) => `Nothing found back to ${day}.`,
+  older: "Search older messages",
+  /** In the place of that action, once a search for older ones has read them all. */
+  searchedAll: "Searched all messages.",
+  nothingInAll: "Nothing found in any message.",
   nothing: (query: string) => `No results for “${query}”.`,
   notConnected: (sources: string, gateway: string) =>
     `${sources} weren't searched: ${gateway} isn't connected.`,
@@ -64,6 +77,9 @@ export const SEARCH_WORDS = {
   tasksStaleStatus: "Couldn't load the task list. Searched the titles of the tasks loaded before.",
   opening: "Opening…",
   openLatest: "Open the task at its latest",
+  /** After the bot or sender of a result in a settled chat, and after its title as it is read. */
+  settled: "Settled",
+  settledTitle: (title: string) => `${title}, settled`,
   loadFailed: (why: string) => `Couldn't load this conversation: ${why}.`,
 } as const;
 
@@ -122,6 +138,12 @@ export type EachBot = {
   error?: string;
 };
 
+/**
+ * The parts of a search after its first, and whether the next is on its way. `asked`: how many
+ * there were when the person first asked for older ones.
+ */
+export type SearchedOlder = { replies: MessageSearch[]; reading: boolean; asked?: number };
+
 /** The message search for one query, as a screen holds it. */
 export type MessagesState =
   | { status: "idle" }
@@ -135,6 +157,8 @@ export type MessagesState =
       listed: ReadonlySet<string>;
       /** Every bot asked so far, batch after batch, in the order asked. */
       each: { bots: EachBot[] } | null;
+      /** On the engine, what was read after `reply`, older each time, and whether more is on its way. */
+      older?: SearchedOlder;
     };
 
 /** Some of a reply's hits, under the line that goes with them. */
@@ -189,7 +213,17 @@ export function messagesGroup(
       actions: [{ kind: "retry", key: "messages:retry", label: SEARCH_WORDS.tryAgain }],
       searching: false,
     };
-  const { reply, each } = messages;
+  const { reply, each, older } = messages;
+  // What it left out is the search's own line then, once it has read on (`searchStatus`).
+  if (older)
+    return {
+      drawn: "yes",
+      count: reply.hits.length,
+      lines: [],
+      sections: [{ line: null, hits: reply.hits, reply }],
+      actions: [],
+      searching: false,
+    };
   const incomplete = reply.truncated || reply.indexing || reply.archivedExcluded > 0;
   // Offered whenever the reply is incomplete and a bot is listed to ask, with or without
   // matches: with none, Messages is drawn as its heading and this action under the
@@ -283,6 +317,94 @@ export function messagesGroup(
   };
 }
 
+/**
+ * What a search that reads on found in the parts after its first: the last group of all, so that
+ * nothing moves while they come. Null while there is nothing to draw.
+ */
+export type OlderGroup = {
+  name: string;
+  count: number;
+  /** What it found by itself, part after part. */
+  sections: HitSection[];
+  /**
+   * Once it stopped with older messages left: how far it got and the way to go on, which both stay
+   * where they are from then on, and under them what the person asked for found. With all read the
+   * line is empty, and the action's own row says so.
+   */
+  below: {
+    line: string;
+    action: { label: string; after: SearchedTo | null };
+    sections: HitSection[];
+  } | null;
+  /** It is still reading by itself, which the search's own line says. */
+  searching: boolean;
+  /** It is reading what the person asked for, which its action says. */
+  reading: boolean;
+};
+
+export function olderGroup(messages: MessagesState): OlderGroup | null {
+  if (messages.status !== "done" || messages.each || !messages.older) return null;
+  const { reply, older } = messages;
+  const { asked, reading, replies } = older;
+  const section = (part: MessageSearch): HitSection => ({
+    line: null,
+    hits: part.hits,
+    reply: part,
+  });
+  const count = replies.reduce((sum, part) => sum + part.hits.length, 0);
+  const none = count + reply.hits.length === 0;
+  const to = [reply, ...replies].at(-1)!.searchedTo;
+  const below = asked !== undefined || (!reading && to !== undefined);
+  const searching = reading && asked === undefined;
+  if (count === 0 && !below && !searching) return null;
+  return {
+    name: reply.hits.length > 0 ? "Older messages" : "Messages",
+    count,
+    sections: replies.slice(0, asked).map(section),
+    below: below
+      ? {
+          line: to ? SEARCH_WORDS[none ? "nothingBack" : "searchedBack"](longDay(to.at)) : "",
+          action: reading
+            ? { label: SEARCH_WORDS.searching, after: null }
+            : to
+              ? { label: SEARCH_WORDS.older, after: to }
+              : { label: SEARCH_WORDS[none ? "nothingInAll" : "searchedAll"], after: null },
+          sections: asked === undefined ? [] : replies.slice(asked).map(section),
+        }
+      : null,
+    searching,
+    reading: reading && asked !== undefined,
+  };
+}
+
+/** Every part of a search so far as one reply. */
+export function wholeReply(first: MessageSearch, older?: SearchedOlder): MessageSearch {
+  if (older === undefined) return first;
+  const parts = [first, ...older.replies];
+  const { searchedTo, truncated } = parts.at(-1)!;
+  const excluded = [...new Set(parts.flatMap((part) => part.excluded ?? []))];
+  return {
+    hits: parts.flatMap((part) => part.hits),
+    titles: Object.assign({}, ...parts.map((part) => part.titles)),
+    truncated,
+    indexing: false,
+    archivedExcluded: excluded.length,
+    excluded,
+    ...(searchedTo && { searchedTo }),
+  };
+}
+
+/** A day in full, with its year when that isn't this one. */
+function longDay(at: number): string {
+  const day = new Date(at);
+  const other = day.getFullYear() !== new Date().getFullYear();
+  return day.toLocaleDateString(undefined, {
+    month: "long",
+    day: "numeric",
+    ...(other && { year: "numeric" }),
+  });
+}
+
 /** A reply's hits newest first: two bots' scores are not on one scale (search.md §8). */
 export const newestFirst = (hits: readonly MessageHit[]): MessageHit[] =>
   [...hits].sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0));
@@ -343,14 +465,18 @@ export const taskRowName = (title: string, bot: string, when: string) =>
  * it (`MessageHit.fromBot`), named by `name` as the chat names it. A message the task's own bot sent
  * is that bot's. Without `name`, another bot's message is the person's role. With a team, someone
  * else is named as the chat names them, `inside` a sentence too, and so is the `account` a message
- * from Slack or Discord came from.
+ * from Slack or Discord came from. `unknown`: it isn't known who wrote it.
  */
 export type HitSender =
   | MessageHit["role"]
   | "routine"
+  | "unknown"
   | { name: string; inside: string; account?: true };
 export const hitSender = (
-  hit: Pick<MessageHit, "role" | "routine" | "fromBot" | "botId" | "from" | "via">,
+  hit: Pick<
+    MessageHit,
+    "role" | "routine" | "fromBot" | "botId" | "from" | "via" | "writerUnknown"
+  >,
   name?: (id: string) => string,
 ): HitSender => {
   if (hit.routine) return "routine";
@@ -359,6 +485,7 @@ export const hitSender = (
     const bot = name(hit.fromBot);
     return { name: bot, inside: bot };
   }
+  if (hit.writerUnknown) return "unknown";
   const by = hit.role === "user" ? writtenBy(hit) : null;
   if (by === null) return hit.role;
   return { name: by, inside: writtenByInside(hit)!, ...(hit.via && { account: true as const }) };
@@ -375,7 +502,9 @@ export const messageSender = (sender: HitSender, bot: string) =>
       ? "Routine"
       : sender === "user"
         ? `You to ${bot}`
-        : bot;
+        : sender === "unknown"
+          ? `Message to ${bot}`
+          : bot;
 
 /** A message row's accessible name. */
 export const messageRowName = (
@@ -385,7 +514,7 @@ export const messageRowName = (
   timestamp: number | null,
   snippet: string,
 ) =>
-  `Message in ${title}, from ${typeof sender === "object" ? `${sender.inside} to ${bot}` : sender === "routine" ? "a routine" : sender === "user" ? `you to ${bot}` : bot}${timestamp !== null ? `, ${dayAndTime(timestamp)}` : ""}: ${snippet}`;
+  `Message in ${title}, ${sender === "unknown" ? "" : "from "}${typeof sender === "object" ? `${sender.inside} to ${bot}` : sender === "routine" ? "a routine" : sender === "user" ? `you to ${bot}` : sender === "unknown" ? `to ${bot}` : bot}${timestamp !== null ? `, ${dayAndTime(timestamp)}` : ""}: ${snippet}`;
 
 /** A link row's accessible name, and why it can't be handed over when it can't. */
 export const linkRowName = (link: Pick<IndexedLink, "address" | "refused">, title: string) =>
@@ -403,7 +532,7 @@ export const openedSaid = (
   bot: string,
   timestamp: number | null,
 ) =>
-  `Opened ${title}, at ${typeof sender === "object" ? (sender.account ? `the message from ${sender.inside}` : `${sender.inside}'s message`) : sender === "routine" ? "the routine's message" : sender === "user" ? "the user message" : `${bot}'s reply`}${timestamp !== null ? ` of ${dayAndTime(timestamp)}` : ""}`;
+  `Opened ${title}, at ${typeof sender === "object" ? (sender.account ? `the message from ${sender.inside}` : `${sender.inside}'s message`) : sender === "routine" ? "the routine's message" : sender === "user" ? "the user message" : sender === "unknown" ? "the message" : `${bot}'s reply`}${timestamp !== null ? ` of ${dayAndTime(timestamp)}` : ""}`;
 
 /** For a task the list doesn't hold whose history lacks the message, why it can't open. */
 export function unheldLine(
@@ -523,6 +652,7 @@ export const GROUP_WORD = {
   bots: ["bot", "bots"],
   tasks: ["task", "tasks"],
   messages: ["message", "messages"],
+  older: ["older message", "older messages"],
   files: ["file", "files"],
   links: ["link", "links"],
   routines: ["routine", "routines"],
@@ -554,6 +684,7 @@ export const isDrawn = (group: GroupFacts) =>
   group.count > 0 ||
   group.tone === "danger" ||
   group.actions.length > 0 ||
+  (group.lines.length > 0 && group.id === "older") ||
   group.sections.some((section) => section.line !== null);
 
 /**
@@ -570,6 +701,10 @@ export function searchStatus(at: {
   pending: boolean;
   groups: readonly Pick<GroupFacts, "id" | "count" | "tone">[];
   firstReply: MessageSearch | null;
+  /** That is all a search that reads on found by itself: what it left out is said here in any case. */
+  readsOn?: boolean;
+  /** The last group says itself how far such a search got, with nothing found too. */
+  saysHowFar?: boolean;
   discoveryFailed: boolean;
   connected: boolean;
   notSearched: string | null;
@@ -580,7 +715,10 @@ export function searchStatus(at: {
   if (!at.query) return [];
   const found = at.groups.reduce((sum, group) => sum + group.count, 0);
   const failed = at.groups.some((group) => group.tone === "danger");
-  const unshown = at.firstReply && at.firstReply.hits.length === 0 ? replyFlags(at.firstReply) : [];
+  const unshown =
+    at.firstReply && (at.readsOn || at.firstReply.hits.length === 0)
+      ? replyFlags(at.firstReply)
+      : [];
   // A list that couldn't be read is still said where none of its rows matched, as a status line
   // in its own words: what was searched is the list loaded before. Beside a match it is the
   // group's own line.
@@ -602,7 +740,7 @@ export function searchStatus(at: {
   return [
     at.pending
       ? SEARCH_WORDS.searching
-      : found === 0 && !failed
+      : found === 0 && !failed && !at.saysHowFar
         ? SEARCH_WORDS.nothing(at.query)
         : "",
     ...(at.pending ? [] : unshown),

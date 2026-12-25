@@ -2,7 +2,8 @@
 // engine, each with Rename, and Remove after a confirmation; never Remove for this app's own
 // device. The owner's app on the engine's own computer also says which are theirs: "This is mine"
 // asks once, with the code that device shows, "Not mine" doesn't, and a device of someone else's
-// has neither. The host reads the list and sends each change only on the list it was pressed on
+// has neither. Another device of theirs that manages these has "Not mine" on each that is marked.
+// The host reads the list and sends each change only on the list it was pressed on
 // (`paired-devices.ts`); this screen draws what it is given and says only what is known.
 //
 // What is open here (a confirmation, a name being typed, the list's actions) belongs to one
@@ -30,6 +31,7 @@ import {
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge } from "../bridge.tsx";
 import { fullDate, stampTime } from "../format.ts";
+import { PEOPLE_WORDS } from "../settings/people-words.ts";
 import { PAIRED_WORDS as W, type DeviceAction as Action } from "./paired-device-words.ts";
 
 type Listed = Extract<PairedDevicesRead, { kind: "listed" }>;
@@ -152,6 +154,7 @@ export function PairedDevices({
   computer = "this computer",
   needsWayBack = false,
   joined,
+  opened = false,
   announce,
 }: {
   machine: string;
@@ -167,6 +170,8 @@ export function PairedDevices({
   needsWayBack?: boolean;
   /** The latest device the engine said has joined, by its id: the list is read again for it. */
   joined?: string | undefined;
+  /** Settings was opened for them: the heading takes the keyboard once the list is there. */
+  opened?: boolean;
   announce: ((text: string) => void) | null;
 }) {
   const bridge = useBridge();
@@ -210,6 +215,25 @@ export function PairedDevices({
     if (active !== null && active !== document.body) return;
     (renameButtons.current.get(pending.id) ?? heading.current)?.focus();
   }, [editing, boundTo]);
+  // "Not mine" goes from its row with the mark where only the engine's computer can give one: the
+  // keyboard goes to that row's Rename then, once the press is through, in the same way.
+  const unmarkedAt = useRef<{ id: string; on: string } | null>(null);
+  useEffect(() => {
+    const was = unmarkedAt.current;
+    if (pending !== null || was === null) return;
+    unmarkedAt.current = null;
+    const active = document.activeElement;
+    if (was.on !== boundTo || (active !== null && active !== document.body)) return;
+    (renameButtons.current.get(was.id) ?? heading.current)?.focus();
+  }, [pending, boundTo]);
+  const toHeading = useRef(opened);
+  const isListed = read.kind === "listed";
+  useEffect(() => {
+    if (!isListed || !toHeading.current) return;
+    toHeading.current = false;
+    heading.current?.scrollIntoView?.({ block: "start" });
+    heading.current?.focus({ preventScroll: true });
+  }, [isListed]);
   // Another connection or grant: nothing open on the last one stays.
   const [shownFor, setShownFor] = useState(boundTo);
   if (shownFor !== boundTo) {
@@ -359,6 +383,7 @@ export function PairedDevices({
     if (action === "mark" && !isMarkCode(code)) return turnCodeAway(W.markCodeForm);
     const lived = life.current;
     setCodeNote(null);
+    if (action === "unmark") unmarkedAt.current = { id: device.id, on: boundTo };
     setPending(action);
     bridge
       .invoke(
@@ -536,6 +561,7 @@ export function PairedDevices({
                             detail ?? W.joined(fullDate(device.createdAt), null),
                           ].join(" · ")}
                         </small>
+                        {device.by && <small>{PEOPLE_WORDS.madeCode(device.by)}</small>}
                         {needs !== null && <small>{needs}</small>}
                       </span>
                       <span className="pd-acts">
@@ -577,7 +603,7 @@ export function PairedDevices({
                             {W.rename}
                           </button>
                         )}
-                        {!self && !device.cantChange && (
+                        {!self && (!device.cantChange || device.mayRemove) && (
                           <button
                             type="button"
                             className="button"
@@ -655,7 +681,11 @@ export function PairedDevices({
                       setCodeNote(null);
                     }}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter") send(asking.action, asking);
+                      if (event.key !== "Enter") return;
+                      // Answered at once, the question goes before the browser makes a press of the
+                      // key: that would land on the button that gets the keyboard next (#5578).
+                      event.preventDefault();
+                      if (!event.repeat) send(asking.action, asking);
                     }}
                   />
                 </div>

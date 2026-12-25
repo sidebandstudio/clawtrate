@@ -1,8 +1,9 @@
 // The engine's shell (its bots and its task list) as the state's bots, tasks and discovery. A bot
 // or task that did not change keeps its object, and so does a list none of whose rows changed.
-import { DEFAULT_MODEL, MAX_WORK_MACHINES } from "@clawtrate/core";
+import { DEFAULT_MODEL, MAX_MACHINE_MODELS, MAX_WORK_MACHINES } from "@clawtrate/core";
 import type {
   Bot,
+  CatalogModel,
   ClawtrateState,
   DiscoveryState,
   EngineAgent,
@@ -23,8 +24,10 @@ import { connectionsOf } from "./connections.ts";
 import { serviceLinksOf, serviceWaitsIn } from "./service-links.ts";
 import {
   offeredBy,
+  type BotCheckIns,
   type DeviceTunnel,
   type Shell,
+  type ShellChanges,
   type ShellAgent,
   type ShellBot,
   type ShellMachine,
@@ -47,7 +50,7 @@ const TASK_STATUS: Record<string, TaskStatus> = {
 };
 
 /** A bot as the screens draw it; `avatarUrl` its picture file as last read, null for none. */
-export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
+export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | null = null): Bot {
   return {
     id: bot.id,
     name: bot.name,
@@ -86,6 +89,7 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
         ...(bot.canAsk.shellAndWeb && { shellAndWeb: bot.canAsk.shellAndWeb }),
       },
     }),
+    ...(bot.google !== undefined && { google: { ...bot.google } }),
     ...(bot.allowed !== undefined && {
       allowed: bot.allowed.map((each, at) => {
         const on = bot.allowedOn?.[at];
@@ -98,6 +102,7 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     ...(bot.runsADay !== undefined && { runsADay: bot.runsADay }),
     ...(bot.weekLimit !== undefined && { weekLimit: bot.weekLimit && { ...bot.weekLimit } }),
     ...(bot.usedAt !== undefined && { usedAt: bot.usedAt }),
+    ...(bot.checkIns ? { routinesOn: bot.checkIns } : {}),
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
     ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
     ...(bot.needsSubscription === true && { needsSubscription: true as const }),
@@ -245,9 +250,24 @@ function routineOf({ routine, title, titleSource }: ShellTask): Pick<Task, "rout
   };
 }
 
+/** How the last run of a routine there ended, only in the shape this app knows. */
+function routineRunOf({ routineRun: run }: ShellTask): Pick<Task, "routineRun"> {
+  if (run === undefined || !words(run.id) || !Number.isFinite(run.endedAt)) return {};
+  return {
+    routineRun: {
+      id: run.id,
+      endedAt: run.endedAt,
+      ...(run.failed === true && { failed: true as const }),
+      ...(run.brief === true && { brief: true as const }),
+    },
+  };
+}
+
 export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
   const asking = askingOf(task);
   const waitingFor = task.waitingFor === "approval" || task.waitingFor === "question";
+  // Its message goes again by itself at the plan's reset: nothing failed for the lists meanwhile.
+  const waitsForReset = task.status === "failed" && task.waitsForReset === true;
   // The list goes by a task's last message, as the engine orders it.
   const updatedAt = task.lastMessageAt ?? task.updatedAt;
   return {
@@ -258,7 +278,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     preview: task.previewPlain ? task.preview : plainPreview(task.preview),
     ...(task.missedRun && { missedRun: task.missedRun }),
     updatedAt,
-    status: TASK_STATUS[task.status] ?? "idle",
+    status: waitsForReset ? "idle" : (TASK_STATUS[task.status] ?? "idle"),
     unread: task.unread,
     // A person's mark: an open chat's read on opening leaves it (`useGatewayRead`).
     ...(task.markedUnreadAt === undefined ? {} : { unreadMarker: task.markedUnreadAt }),
@@ -271,12 +291,21 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
     ...(task.lastMessageAt === null && { noMessages: true as const }),
-    ...(task.status === "failed" && task.cutOff === true && { cutOff: true as const }),
+    ...(task.cutOff === true && { cutOff: true as const }),
+    ...(waitsForReset && { waitsForReset }),
+    ...(task.lastRun && {
+      lastRun: {
+        id: task.lastRun.turnId,
+        status: task.lastRun.status === "failed" ? ("failed" as const) : ("done" as const),
+        ...(task.lastRun.asks === true && { asks: true as const }),
+      },
+    }),
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
     ...(task.activityAt !== undefined &&
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
     ...(task.teamChat && { teamChat: teamChatOf(task.teamChat) }),
     ...routineOf(task),
+    ...routineRunOf(task),
     ...(task.personAtMac === true && { personAtMac: true as const }),
     ...(task.usesMac === true && { usesMac: true as const }),
     ...(task.mayUseMac === true && { mayUseMac: true as const }),
@@ -322,6 +351,9 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   ...(agent.canAskFirst === undefined ? {} : { canAskFirst: agent.canAskFirst }),
   canInstall: agent.canInstall,
   canSignIn: agent.canSignIn,
+  ...(agent.signsInBy === undefined ? {} : { signsInBy: agent.signsInBy }),
+  ...(agent.freeModels === undefined ? {} : { freeModels: agent.freeModels }),
+  ...(agent.signInAccounts === undefined ? {} : { signInAccounts: agent.signInAccounts }),
   installCommand: agent.installCommand,
   ...(!agent.canSignIn && agent.signInCommand !== null && { signInCommand: agent.signInCommand }),
   installing: agent.installing,
@@ -337,7 +369,11 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
 });
 
 /** A machine bots work on, with only the agents this app knows that the engine offers. */
-const machineOf = (machine: ShellMachine, offers: (agent: string) => boolean): WorkMachine => ({
+const machineOf = (
+  machine: ShellMachine,
+  offers: (agent: string) => boolean,
+  models: CatalogModel[] | undefined,
+): WorkMachine => ({
   id: machine.id,
   name: machine.name,
   connected: machine.connected,
@@ -345,10 +381,16 @@ const machineOf = (machine: ShellMachine, offers: (agent: string) => boolean): W
   ...(machine.agents && {
     agents: machine.agents
       .filter(({ agent }) => offers(agent))
-      .map(({ agent, state }) => ({ agent, state })),
+      .map(({ agent, state, tooOldToAsk }) => ({
+        agent,
+        state,
+        ...(tooOldToAsk && { tooOldToAsk: [...tooOldToAsk] }),
+      })),
   }),
   ...(machine.bringing === true && { bringing: true }),
   ...(typeof machine.sendsFiles === "boolean" && { sendsFiles: machine.sendsFiles }),
+  ...(machine.twoConnected === true && { twoConnected: true }),
+  ...(models && { models }),
 });
 
 /** The running import's counts, as the shell carries them; none while none runs. */
@@ -365,18 +407,20 @@ const importOf = (shell: Shell): EngineImport | undefined => {
 };
 
 /** A bot is shown once its folder is made, and until it is removed. */
-export const shownBots = (shell: Shell): ShellBot[] =>
+export const shownBots = (shell: Shell): Shell["bots"] =>
   shell.bots.filter((bot) => bot.status === "ready" || bot.status === "failed");
 
 export function foldShell(
   state: ClawtrateState,
-  shell: Shell,
+  shell: Shell & { changed?: ShellChanges },
   read: ReadStamp,
   pictureOf: (bot: ShellBot) => string | null = () => null,
   /** The app shows what waits from Slack and Discord (`EngineClientOptions.showsServiceWaits`). */
   showsServiceWaits = false,
   /** The app has the people of a shared engine (`EngineClientOptions.people`). */
   showsPeople: boolean = PEOPLE,
+  /** A machine's models, as last read (`createModelsThere`). */
+  modelsOn: (machineId: string) => CatalogModel[] | undefined = () => undefined,
 ): ClawtrateState {
   const shown = shownBots(shell).map((bot) => botOf(bot, pictureOf(bot)));
   const bots = keep(state.bots, shown, (bot) => bot.id);
@@ -425,9 +469,14 @@ export function foldShell(
   const sameAgents =
     agents === undefined || JSON.stringify(agents) === JSON.stringify(state.engineAgents);
   // To a connection that manages the engine alone; none otherwise.
-  const workMachines = shell.machines
-    ?.slice(0, MAX_WORK_MACHINES)
-    .map((machine) => machineOf(machine, offers));
+  let modelsLeft = MAX_MACHINE_MODELS;
+  const workMachines = shell.machines?.slice(0, MAX_WORK_MACHINES).map((machine) => {
+    // A machine's list is kept whole or not at all: cut, it would offer what its programs don't.
+    const listed = modelsOn(machine.id);
+    const models = listed && listed.length <= modelsLeft ? listed : undefined;
+    modelsLeft -= models?.length ?? 0;
+    return machineOf(machine, offers, models);
+  });
   const sameMachines = JSON.stringify(workMachines) === JSON.stringify(state.workMachines);
   // Whether its bots can work on one: an engine that says nothing runs none there.
   const elsewhere = shell.botsElsewhere === true;
@@ -490,7 +539,9 @@ export function foldShell(
   const serviceLinks = serviceLinksOf(state, shell);
   const botTeams = botTeamsOf(shell);
   const sameTeams = JSON.stringify(botTeams) === JSON.stringify(state.botTeams);
+  const taskNews = shell.changed?.news;
   if (
+    taskNews === undefined &&
     serviceLinks === state.serviceLinks &&
     connections === state.connections &&
     people === state.people &&
@@ -536,6 +587,7 @@ export function foldShell(
     ...(makesNone && { cantMakeBots: true as const }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
+    ...(taskNews && { taskNews }),
     discovery: sameDiscovery ? held : discovery,
     ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
     ...((state.t3Code === true) === t3Code ? {} : { t3Code }),

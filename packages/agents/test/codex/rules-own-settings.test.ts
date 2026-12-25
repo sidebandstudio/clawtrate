@@ -36,7 +36,7 @@ describe("#4320: a bot on Codex with rules runs with the person's own Codex sett
   it.each(["shell", "web", "mcp__mail", "mcp__mail__send"])(
     "#4320: with the rule %s its folder is untrusted for the session, and no folder above it is searched",
     (pattern) => {
-      const { args } = codexLaunch({ ...base, rules: { deny: [pattern] } }, "codex");
+      const { args } = codexLaunch({ ...base, rules: { deny: [pattern] } }, { path: "codex" });
       expect(folderSettings(args)).toEqual(setAside("/bots/ada"));
       // The person's own hooks stay on.
       expect(args.join(" ")).not.toContain("hooks");
@@ -46,8 +46,19 @@ describe("#4320: a bot on Codex with rules runs with the person's own Codex sett
   it("#4320: with no rule its program holds, Codex decides about the folder as it does for the person", () => {
     for (const deny of [undefined, [], ["mcp__clawtrate"], ["mcp__clawtrate__send_gmail"]]) {
       const input = deny === undefined ? base : { ...base, rules: { deny } };
-      expect(folderSettings(codexLaunch(input, "codex").args)).toEqual([]);
+      expect(folderSettings(codexLaunch(input, { path: "codex" }).args)).toEqual([]);
     }
+  });
+
+  it("#5080: while a bot asks first, its session runs with the person's own Codex settings too", () => {
+    for (const rules of [undefined, { deny: ["mcp__clawtrate"] }, { deny: ["web"] }]) {
+      const input = { ...base, permissionMode: "ask" as const, ...(rules && { rules }) };
+      expect(folderSettings(codexLaunch(input, { path: "codex" }).args)).toEqual(
+        setAside("/bots/ada"),
+      );
+    }
+    const full = codexLaunch({ ...base, permissionMode: "full-access" }, { path: "codex" });
+    expect(folderSettings(full.args)).toEqual([]);
   });
 
   it("#4320: a folder reached through a link is named by its real path and as it is written", () => {
@@ -56,7 +67,7 @@ describe("#4320: a bot on Codex with rules runs with the person's own Codex sett
     symlinkSync(join(root, 'a "real" folder'), join(root, "link"));
     const { args } = codexLaunch(
       { ...base, cwd: join(root, "link"), rules: { deny: ["web"] } },
-      "codex",
+      { path: "codex" },
     );
     expect(folderSettings(args)).toEqual(
       setAside(join(root, 'a "real" folder'), join(root, "link")),
@@ -120,7 +131,8 @@ describe("#4320: a bot on Codex with rules runs with the person's own Codex sett
         const text = recordedText(play.recording, "turn/start");
         await session.startTurn({ turnId: "turn-1", text, files: [] });
         await play.events.until(ended);
-        expect(folderSettings(play.launches[0]!.args)).toHaveLength(rules ? 2 : 0);
+        const own = rules !== undefined || permissionMode === "ask";
+        expect(folderSettings(play.launches[0]!.args)).toHaveLength(own ? 2 : 0);
         return play.sent.filter(({ method }) => method === "turn/start").map((each) => each.params);
       };
       const ruled = await started({ deny: ["web"] });

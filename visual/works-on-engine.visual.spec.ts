@@ -1,8 +1,8 @@
 // Where a bot works, on the engine, against approved baselines, dark, at 1440 and at phone width:
 // Works on in a bot's settings, the sheet that moves it to another machine, a bot back with no
-// subscription chosen, and a chat while its machine isn't connected. The machines and accounts are
-// made up, as the engine's client folds them (packages/engine-client/src/fold/shell.ts); a move's
-// answer is the test's.
+// subscription chosen, and a chat while its machine isn't connected or two have connected as it.
+// The machines and accounts are made up, as the engine's client folds them
+// (packages/engine-client/src/fold/shell.ts); a move's answer is the test's.
 import { test, type Page } from "@playwright/test";
 import { MAX_WORK_MACHINES } from "../packages/core/src/index.ts";
 import type {
@@ -11,11 +11,21 @@ import type {
   GatewayAccount,
   WorkMachine,
 } from "../packages/core/src/index.ts";
-import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
 const CHAT = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 const SEEN = NOW.getTime() - 9 * 60_000;
+const LONG_NAME = "Mac mini on the shelf behind the printer in the back office";
 
 const MACHINES: WorkMachine[] = [
   {
@@ -150,6 +160,56 @@ const machinesNow = (page: Page, machines: WorkMachine[]) =>
     clawtrateFixture.setState((state) => ({ ...state, workMachines: machines }));
   }, machines);
 
+/**
+ * Otto's open chat, its queued message bound to the machine `id` and the run before it over by
+ * `SEEN`: cut off, with `cutOff` said of it, or done.
+ */
+const waitsFor = (page: Page, id: string, cutOff?: string) =>
+  page.evaluate(
+    ({ at, id, cutOff }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const key = "agent:otto:disk-space";
+        const transcript = state.transcripts[key]!;
+        return {
+          ...state,
+          tasksByBot: {
+            ...state.tasksByBot,
+            otto: state.tasksByBot.otto!.map((task) =>
+              task.key === key ? { ...task, status: "queued" as const, waitsFor: id } : task,
+            ),
+          },
+          transcripts: {
+            ...state.transcripts,
+            [key]: {
+              ...transcript,
+              // A message on its way when the connection was lost waits again, or was told.
+              items: transcript.items.map(({ steerWaiting: _, ...item }) => item),
+              outbox: transcript.outbox.map((message) =>
+                message.status === "queued" ? { ...message, waitsFor: id } : message,
+              ),
+              runs: transcript.runs.map((run) =>
+                run.state === "queued"
+                  ? run
+                  : {
+                      ...run,
+                      endedAt: at,
+                      ...(cutOff === undefined
+                        ? { state: "completed" as const }
+                        : {
+                            state: "failed" as const,
+                            error: { kind: "machine-away", message: cutOff },
+                          }),
+                    },
+              ),
+            },
+          },
+        };
+      });
+    },
+    { at: SEEN, id, cutOff },
+  );
+
 async function chooseMachine(page: Page, name: string) {
   const tab = page.getByTestId("bot-settings");
   await tab.getByTestId("works-on").click();
@@ -212,6 +272,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const runsOn = group.locator('[data-bs="subscription"]');
       await expect(runsOn).toContainText("Claude Code");
       await expect(runsOn).toContainText("Signed in on MacBook Air");
+      // That computer's models aren't known yet: the line under the menu comes a moment later.
+      await expect(tab.getByTestId("models-unknown")).toHaveText(
+        "MacBook Air's models aren't known here yet. These are this Mac's.",
+      );
       await picture(page, `works-on-moved-dark-${size.name}.png`);
     });
 
@@ -417,54 +481,45 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `works-on-arriving-delete-folder-dark-${size.name}.png`);
     });
 
+    test("#2532: a chat whose computer disconnected has a grey mark in the bot list until it is opened, not a failed run's", async ({
+      page,
+    }) => {
+      await openFixture(page, CHAT);
+      await onEngine(page, { worksOn: "m-pro" });
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          tasksByBot: {
+            ...state.tasksByBot,
+            otto: state.tasksByBot.otto!.map((task) =>
+              task.title === "Weekly backup check"
+                ? { ...task, status: "failed" as const, cutOff: true as const }
+                : task,
+            ),
+          },
+        }));
+      });
+      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
+      const task = page.getByRole("button", {
+        name: "Weekly backup check, disconnected",
+        exact: true,
+      });
+      if (size.phone && !(await task.isVisible()))
+        await page.getByRole("button", { name: "Otto's chats" }).click();
+      await expect(task.locator(".glyph")).toHaveAttribute("data-state", "stopped");
+      await picture(page, `works-on-disconnected-list-dark-${size.name}.png`);
+    });
+
     test("#4485 F-046: a chat distinguishes a disconnected computer from a removed one and explains how to recover a waiting message", async ({
       page,
     }) => {
       await openFixture(page, `scene=run-queued&${OTTO_DISK}&panel=closed`);
       await onEngine(page, { worksOn: "m-pro" });
-      await page.evaluate(
-        ({ at }) => {
-          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-          clawtrateFixture.setState((state) => {
-            const key = "agent:otto:disk-space";
-            const transcript = state.transcripts[key]!;
-            return {
-              ...state,
-              tasksByBot: {
-                ...state.tasksByBot,
-                otto: state.tasksByBot.otto!.map((task) =>
-                  task.key === key
-                    ? { ...task, status: "queued" as const, waitsFor: "m-pro" }
-                    : task,
-                ),
-              },
-              transcripts: {
-                ...state.transcripts,
-                [key]: {
-                  ...transcript,
-                  outbox: transcript.outbox.map((message) =>
-                    message.status === "queued" ? { ...message, waitsFor: "m-pro" } : message,
-                  ),
-                  runs: transcript.runs.map((run) =>
-                    run.state === "queued"
-                      ? run
-                      : {
-                          ...run,
-                          state: "failed" as const,
-                          endedAt: at,
-                          error: {
-                            kind: "machine-away",
-                            message:
-                              "Spare laptop disconnected. We couldn't confirm how this run ended.",
-                          },
-                        },
-                  ),
-                },
-              },
-            };
-          });
-        },
-        { at: SEEN },
+      await waitsFor(
+        page,
+        "m-pro",
+        "Spare laptop disconnected. We couldn't confirm how this run ended.",
       );
       const strip = page.getByTestId("status-strip");
       await expect(strip).toContainText("Spare laptop isn't connected");
@@ -503,6 +558,151 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(row.getByRole("button")).toHaveText(["Edit", "Cancel"]);
       await edit.blur();
       await picture(page, `works-on-removed-chat-dark-${size.name}.png`);
+    });
+
+    test("#2531: a chat whose bot works on a computer two have connected as says so and where to choose one, and its message waits", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=run-queued&${OTTO_DISK}&access=admin&panel=closed`);
+      await onEngine(page, { worksOn: "m-mini" });
+      await waitsFor(page, "m-mini");
+      const strip = page.getByTestId("status-strip");
+      for (const connected of [false, true]) {
+        await machinesNow(page, [{ ...MACHINES[0]!, connected, twoConnected: true }]);
+        await expect(strip).toHaveText(
+          "Two computers have connected as Mac mini, so Otto waits. Choose one in Settings › Computers.",
+        );
+        await expect(page.getByTestId("shelf-row")).toContainText("Waiting for Mac mini");
+        if (size.name === "1440")
+          await expect(page.locator('[data-key="agent:otto:disk-space"] .task-mark')).toHaveText(
+            "Waiting",
+          );
+      }
+      await expect(strip.getByRole("button")).toHaveCount(0);
+      await picture(page, `works-on-two-chat-dark-${size.name}.png`);
+    });
+
+    test("#2531: the line on two computers shows whole on as many rows as it needs, and the chat scrolls clear of it", async ({
+      page,
+    }) => {
+      const strip = page.getByTestId("status-strip");
+      const chat = page.getByTestId("transcript");
+      const first = chat.getByText("The media box has been slow all evening.");
+      const toEnd = () =>
+        chat.evaluate((each) => each.scrollHeight - each.scrollTop - each.clientHeight);
+      /** The strip's rows and the room at its ends, and where the chat shows whole under it. */
+      const drawn = async () => {
+        await settle(page);
+        return strip.evaluate((each) => {
+          const box = each.getBoundingClientRect();
+          const words = document.createRange();
+          words.selectNodeContents(each.querySelector("strong")!);
+          const lines = [...words.getClientRects()];
+          const scroller = document.querySelector<HTMLElement>(".transcript")!;
+          const top = scroller.getBoundingClientRect().top;
+          return {
+            rows: new Set(lines.map((line) => Math.round(line.top))).size,
+            height: Math.round(box.height),
+            cut: [each, ...each.querySelectorAll<HTMLElement>(".status-strip-text, strong")].some(
+              (part) =>
+                part.scrollWidth > part.clientWidth || part.scrollHeight > part.clientHeight,
+            ),
+            left: each.firstElementChild!.getBoundingClientRect().left - box.left,
+            right: box.right - Math.max(...lines.map((line) => line.right)),
+            bottom: box.bottom,
+            clear: top + Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop),
+          };
+        });
+      };
+      await openFixture(page, `scene=run-queued&${OTTO_DISK}&access=admin&panel=closed`);
+      await onEngine(page, { worksOn: "m-mini" });
+      await waitsFor(page, "m-mini");
+      for (const { name, rows } of [
+        { name: "Mac mini", rows: size.phone ? 2 : 1 },
+        { name: LONG_NAME, rows: size.phone ? 3 : 1 },
+      ]) {
+        await chat.evaluate((each) => each.scrollTo(0, each.scrollHeight));
+        await machinesNow(page, [{ ...MACHINES[0]!, name, twoConnected: true }]);
+        await expect(strip).toHaveText(
+          `Two computers have connected as ${name}, so Otto waits. Choose one in Settings › Computers.`,
+        );
+        const whole = await drawn();
+        expect(whole).toMatchObject({ rows, cut: false });
+        expect(whole.left).toBeCloseTo(13, 0);
+        expect(whole.right).toBeGreaterThanOrEqual(12.5);
+        if (rows === 1) expect(whole.right).toBeCloseTo(13, 0);
+        expect(whole.clear - whole.bottom).toBeCloseTo(10, 0);
+        // A chat at its end stays there, and its first message scrolls clear of the line.
+        expect(await toEnd()).toBeLessThanOrEqual(1);
+        if (name === LONG_NAME) await picture(page, `works-on-two-long-chat-dark-${size.name}.png`);
+        await chat.evaluate((each) => each.scrollTo(0, 0));
+        await settle(page);
+        for (const each of [chat.locator(".task-line"), first])
+          expect((await each.boundingBox())!.y).toBeGreaterThanOrEqual(whole.clear - 1);
+        // Find brings its match there too.
+        await chat.evaluate((each) => each.scrollTo(0, each.scrollHeight));
+        await chat.focus();
+        await page.keyboard.press("ControlOrMeta+F");
+        await page.getByRole("textbox", { name: "Find in conversation" }).fill("slow all evening");
+        await expect(page.getByTestId("find-bar").getByRole("status")).toHaveText("1 of 1");
+        await settle(page);
+        await expect(first).toBeInViewport();
+        expect((await first.boundingBox())!.y).toBeGreaterThanOrEqual(whole.clear - 1);
+        await page.keyboard.press("Escape");
+      }
+      // Beside the work pane the chat is narrower, and the line takes the rows it needs there.
+      if (!size.phone) {
+        await page.getByRole("button", { name: "Show work panel" }).click();
+        await expect.poll(async () => (await drawn()).rows).toBe(2);
+        const beside = await drawn();
+        expect(beside.cut).toBe(false);
+        expect(beside.right).toBeGreaterThanOrEqual(12.5);
+        expect(beside.clear - beside.bottom).toBeCloseTo(10, 0);
+        // Find left it a little above its end, where "Jump to latest" hangs on a row of height.
+        await chat.evaluate((each) => each.scrollTo(0, each.scrollHeight));
+        await picture(page, `works-on-two-long-pane-dark-${size.name}.png`);
+      }
+      // Any other line stays on its one row, the chat keeps its usual room, and what is read there
+      // stays where it was.
+      const read = chat.getByText("The usual suspects on a media box, largest first:");
+      await read.evaluate((each) => each.scrollIntoView({ block: "center" }));
+      await settle(page);
+      const place = (await read.boundingBox())!.y;
+      await machinesNow(page, [{ ...MACHINES[0]!, connected: false }]);
+      await expect(strip).toContainText("Mac mini isn't connected");
+      const other = await drawn();
+      expect(other).toMatchObject({ rows: 1, height: 34 });
+      expect(other.clear - other.bottom).toBeCloseTo(10, 0);
+      expect(Math.abs((await read.boundingBox())!.y - place)).toBeLessThanOrEqual(1);
+    });
+
+    test("#2531: Works on, Runs on and the sheet that moves a bot say that two computers have connected as one, and Move stays off", async ({
+      page,
+    }) => {
+      await openFixture(page, PANE);
+      await onEngine(page, { worksOn: "m-air" });
+      await machinesNow(
+        page,
+        MACHINES.map((each) => ({ ...each, twoConnected: true as const })),
+      );
+      const tab = page.getByTestId("bot-settings");
+      await expect(tab.locator('[data-bs="subscription"]')).toContainText(
+        "Two computers have connected as MacBook Air",
+      );
+      // That computer's models aren't known yet: the line under the menu comes a moment later.
+      await expect(tab.getByTestId("models-unknown")).toBeVisible();
+      await tab.getByTestId("works-on").click();
+      for (const { name } of MACHINES)
+        await expect(page.getByRole("menuitemradio", { name: new RegExp(`^${name}`) })).toHaveText(
+          `${name}Two computers have connected as ${name}`,
+        );
+      await picture(page, `works-on-two-menu-dark-${size.name}.png`);
+      await page.keyboard.press("Escape");
+      const sheet = await chooseMachine(page, "Mac mini");
+      await expect(sheet.locator(".b-hint")).toHaveText("Two computers have connected as Mac mini");
+      await expect(sheet.getByRole("radio")).toHaveCount(0);
+      await expect(sheet.getByTestId("move-bot-confirm")).toBeDisabled();
+      await picture(page, `works-on-two-move-dark-${size.name}.png`);
     });
   });
 }

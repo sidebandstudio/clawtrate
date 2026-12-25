@@ -130,11 +130,14 @@ export interface Viewer {
 export const seesMail = (viewer: Viewer, mail: Pick<MailSend, "files">): boolean =>
   viewer.mail && (viewer.mailFiles || mail.files === undefined);
 
+/** Whose eyes a person is shown to. */
+type Eyes = Pick<Viewer, "owner" | "person">;
+
 /** A person as `viewer` is shown them; undefined for one the record doesn't know. */
 export function shown(
   state: StateView,
   person: string | null,
-  viewer: Viewer,
+  viewer: Eyes,
 ): PersonShown | undefined {
   if (person === null) return undefined;
   if (person === state.ownerPerson()) return theOwner(state, viewer);
@@ -152,7 +155,7 @@ export const viewerShown = (state: StateView, viewer: Viewer): PersonShown | und
       ? theOwner(state, viewer)
       : shown(state, viewer.person, viewer);
 
-export function theOwner(state: StateView, viewer: Viewer): PersonShown {
+export function theOwner(state: StateView, viewer: Pick<Viewer, "owner">): PersonShown {
   const name = state.ownerName();
   return {
     owner: true,

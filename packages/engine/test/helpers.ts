@@ -9,8 +9,12 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
+/** A search went through every message for each page before `SEARCH_ORDER_MIGRATION`. */
+export const BEFORE_SEARCH_ORDER = "DROP INDEX messages_by_time;";
+/** No record kept who made the code a device joined with before `MADE_BY_MIGRATION`. */
+export const BEFORE_MADE_BY = `${BEFORE_SEARCH_ORDER} ALTER TABLE devices DROP COLUMN made_by;`;
 /** Every mark was the chat's own, for everyone, before its migration (`UNREAD_CHATS_MIGRATION`). */
-export const BEFORE_UNREAD_CHATS = "DROP TABLE unread_chats;";
+export const BEFORE_UNREAD_CHATS = `${BEFORE_MADE_BY} DROP TABLE unread_chats;`;
 /** No record kept whose a routine of several people's words is before `KEPT_FOR_MIGRATION`. */
 export const BEFORE_KEPT_FOR = `${BEFORE_UNREAD_CHATS} ALTER TABLE check_ins DROP COLUMN kept_for;`;
 /**
@@ -247,7 +251,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_UNREAD_CHATS;
+export const BEFORE_LAST_MIGRATION = BEFORE_SEARCH_ORDER;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;
@@ -607,6 +611,36 @@ export function recordAt(raw: DatabaseSync, version: number): void {
   for (const { name, seq } of sequences)
     raw.prepare("INSERT INTO main.sqlite_sequence (name, seq) VALUES (?, ?)").run(name, seq);
   raw.exec("DETACH kept; PRAGMA foreign_keys = ON");
+}
+
+/**
+ * Clears in `raw` what a newer engine writes on its own that a release at schema `version` never
+ * did, so `recordAt` takes the record back as that release kept it: when a waited reply was given,
+ * who named a task, in its row and in the event that made it, and T3 Code's switch, which
+ * `settings.set` writes as off. Each only where this engine's record has it and that schema
+ * doesn't.
+ */
+export function asReleaseWrote(raw: DatabaseSync, version: number): void {
+  const target = new DatabaseSync(":memory:");
+  try {
+    migrateTo(target, version);
+    const has = (db: DatabaseSync, table: string, column: string) =>
+      db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(column) !==
+      undefined;
+    /** Clears `table.column` where only this engine's record has it; whether it did. */
+    const cleared = (table: string, column: string) => {
+      if (!has(raw, table, column) || has(target, table, column)) return false;
+      raw.exec(`UPDATE "${table}" SET "${column}" = NULL`);
+      return true;
+    };
+    cleared("handoffs", "given_at");
+    cleared("settings", "t3_code");
+    if (cleared("tasks", "title_person"))
+      raw.exec(`UPDATE events SET payload_json = json_remove(payload_json, '$.titledBy')
+        WHERE json_extract(payload_json, '$.titledBy') IS NOT NULL`);
+  } finally {
+    target.close();
+  }
 }
 
 /** Open this test's record without adding a bot. Only a new file gets the empty schema. */

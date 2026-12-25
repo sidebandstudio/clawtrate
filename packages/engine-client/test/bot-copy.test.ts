@@ -7,10 +7,11 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import type { AgentModel } from "@clawtrate/agents";
+import type { AgentAdapter, AgentModel } from "@clawtrate/agents";
 import {
   AttachmentStore,
   CHANGED_WHILE_CHOOSING,
@@ -20,6 +21,7 @@ import {
   type BridgeSession,
 } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { OutcomeUnknownError } from "../src/errors.ts";
 import { createEngineSession, RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
@@ -50,10 +52,11 @@ class HostStore extends AttachmentStore {
   }
 }
 
-async function setUp(options: Parameters<typeof peer>[1] = {}) {
-  const { address, home } = await engine([], {
-    look: async () => ({ found: true, signedIn: true, models: MODELS }),
-  });
+async function setUp(
+  options: Parameters<typeof peer>[1] = {},
+  look: AgentAdapter["look"] = async () => ({ found: true, signedIn: true, models: MODELS }),
+) {
+  const { address, home } = await engine([], { look });
   const me = await peer(address, options);
   await until(me.client, (state) => state.accounts.models.some((each) => each.id === "gpt-a"));
   const store = new HostStore();
@@ -348,6 +351,33 @@ describe("a bot copied, exported and imported on the engine", () => {
       ["AGENTS.md", "Be brief.\n"],
       ["SOUL.md", "Keeps the garden.\n"],
     ]);
+  });
+
+  it("#4240: checks a file's model by the subscription new bots start on, and makes the bot there", async () => {
+    const work = realpathSync(tempDir("engine-client-work-"));
+    const own: AgentModel = { ...MODELS[0]!, id: "gpt-c", name: "GPT C", efforts: ["max"] };
+    const { me, store, session } = await setUp({}, async ({ home }) => ({
+      ...{ found: true, signedIn: true },
+      models: home === work ? [own] : MODELS,
+    }));
+    await bot(me);
+    const added = { agent: "codex", name: "Work", home: work };
+    const id = (await me.client.command("subscription.add", added)).made[0]!;
+    await me.client.call("agents.look", { subscription: id });
+    await me.client.command("subscription.default.set", { agent: "codex", subscription: id });
+    await until(me.client, (state) =>
+      state.accounts.accounts.some((each) => each.startsHere && each.models !== undefined),
+    );
+    const check = (model: string, effort: string) =>
+      session.apply({ type: "checkBotImport", model, effort });
+    expect(await check("codex/gpt-a", "high")).toMatchObject({ model: "unlisted", today: "GPT C" });
+    expect(await check("codex/gpt-c", "max")).toMatchObject({ model: "listed", effort: "offered" });
+    const file = attach(store, { ...FILE, model: "codex/gpt-c", effort: "max" });
+    const outcome = await importOf(session, me, file, "Wren");
+    if (outcome.kind !== "made") throw new Error(`not made: ${JSON.stringify(outcome)}`);
+    expect(me.client.bot(outcome.plan.botId)).toMatchObject({
+      ...{ subscription: id, model: "gpt-c", effort: "max" },
+    });
   });
 
   it("refuses, in its whole words, what the engine wouldn't take, before anything is made", async () => {

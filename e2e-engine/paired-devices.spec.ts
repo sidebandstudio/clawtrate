@@ -349,7 +349,6 @@ test("F-157: a phone paired here that went away, its code sheet closed and the a
                 ? pairedCommand(pressed)
                 : session.apply(pressed)) as BridgeSession["apply"],
           openTasks: () => session.openTasks(),
-          computerViewer: () => session.computerViewer(),
           dispose: () => {
             if (open) openSessions--;
             open = false;

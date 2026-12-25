@@ -165,6 +165,21 @@ describe("where a bot works", () => {
     expect(told()).toEqual([same]);
   });
 
+  it("#2531: what Clawtrate on a computer is too old to ask first about, and how many of a bot's routines are on, reach the state", () => {
+    const machine = { id: MACHINE, name: "Studio", createdAt: AT, lastSeenAt: AT, connected: true };
+    const agent = { agent: "claude" as const, state: "ready" as const };
+    const told = (tooOldToAsk?: string[], checkIns = 0) => {
+      const now = shell({
+        machines: [{ ...machine, agents: [{ ...agent, ...(tooOldToAsk && { tooOldToAsk }) }] }],
+      });
+      now.bots = now.bots.map((bot) => ({ ...bot, checkIns }));
+      const state = foldShell(initialState, now, read);
+      return [state.workMachines?.[0]?.agents, state.bots[0]?.routinesOn];
+    };
+    expect(told(["shell", "web"], 2)).toEqual([[{ ...agent, tooOldToAsk: ["shell", "web"] }], 2]);
+    expect(told()).toEqual([[agent], undefined]);
+  });
+
   it("#4529: a machine that brings its bots here says so in the state, and stops saying it once the engine does", () => {
     const machine = {
       id: MACHINE,
@@ -187,18 +202,18 @@ describe("where a bot works", () => {
     ]);
   });
 
-  it("#2531: a machine two computers are on is shown as any other by an app that doesn't know it", () => {
-    const machine = {
-      id: MACHINE,
-      name: "MacBook Air",
-      createdAt: AT,
-      lastSeenAt: AT,
-      connected: true,
-    };
-    const one = foldShell(initialState, shell({ machines: [machine] }), read);
-    const two = shell({ machines: [{ ...machine, twoConnected: true }] });
-    expect(foldShell(initialState, two, read).workMachines).toEqual(one.workMachines);
-    expect(foldShell(one, two, read)).toBe(one);
+  it("#2531: a machine two computers have connected as says so in the state, connected or not, until the engine no longer does", () => {
+    const machine = { id: MACHINE, name: "MacBook Air", createdAt: AT, lastSeenAt: AT };
+    const shown = { id: MACHINE, name: "MacBook Air", lastSeenAt: AT };
+    for (const connected of [true, false]) {
+      const one = shell({ machines: [{ ...machine, connected }] });
+      const two = shell({ machines: [{ ...machine, connected, twoConnected: true }] });
+      const before = foldShell(initialState, one, read);
+      const state = foldShell(before, two, read);
+      expect(state.workMachines).toEqual([{ ...shown, connected, twoConnected: true }]);
+      expect(foldShell(state, two, read)).toBe(state);
+      expect(foldShell(state, one, read).workMachines).toEqual([{ ...shown, connected }]);
+    }
   });
 
   it("#2535: bots can work elsewhere in the state only while the engine says so: one that says no, or nothing, counts as no", () => {
@@ -272,6 +287,22 @@ describe("where a bot works", () => {
     expect(shown.outbox.find((message) => message.id === "m1")).toMatchObject({
       waitsFor: MACHINE,
     });
+  });
+
+  it("#5612: a failed task is at rest while its message waits for the reset, and failed before and after", () => {
+    const said = (more: Record<string, unknown>) => {
+      const given = shell();
+      given.tasks = [{ ...given.tasks[0]!, cutOff: undefined, ...more }] as never;
+      return foldShell(initialState, given, read).tasksByBot.pip![0]!;
+    };
+    expect(said({ waitsForReset: true })).toMatchObject({ status: "idle", waitsForReset: true });
+    // Without the word, as from an engine before it.
+    expect(said({})).toMatchObject({ status: "failed" });
+    expect(said({})).not.toHaveProperty("waitsForReset");
+    // Only a failed run's message waits so.
+    const running = said({ status: "running", waitsForReset: true });
+    expect(running).toMatchObject({ status: "running" });
+    expect(running).not.toHaveProperty("waitsForReset");
   });
 
   it("#4626: a task whose bot waits while someone uses its Mac says so only as long as the shell does", () => {

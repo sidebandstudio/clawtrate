@@ -68,8 +68,11 @@ for (const size of SHOWN) {
 const STATES: {
   state: string;
   title: string;
+  /** The issue its check is of, where that isn't #1649. */
+  issue?: string;
   row: string;
   line: string;
+  reason?: string;
   fix?: string;
   instead?: string;
   access?: string;
@@ -131,6 +134,14 @@ const STATES: {
     title: "a bot on a computer that isn't connected says so",
     row: "computer",
     line: "This bot works on Spare laptop, which isn't connected.",
+  },
+  {
+    state: "two-computers",
+    title: "a bot on a computer two have connected as says so, and where to choose one",
+    issue: "#2531",
+    row: "computer",
+    line: "Two computers have connected as Spare laptop, where this bot works.",
+    reason: "Its runs wait until you choose one in Settings › Computers.",
   },
   {
     state: "there-signed-out",
@@ -198,7 +209,7 @@ test.describe("each state", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
 
   for (const each of STATES) {
-    test(`#1649: on the engine, ${each.title}`, async ({ page }) => {
+    test(`${each.issue ?? "#1649"}: on the engine, ${each.title}`, async ({ page }) => {
       const panel = await openHelp(page, {
         state: each.state,
         ...(each.access && { access: each.access }),
@@ -206,6 +217,7 @@ test.describe("each state", () => {
       });
       const row = panel.getByTestId(`help-${each.row}`);
       await expect(row).toContainText(each.line);
+      if (each.reason) await expect(row).toContainText(each.reason);
       if (each.fix) await expect(panel.getByTestId(`help-${each.row}-fix`)).toHaveText(each.fix);
       else await expect(panel.getByTestId(`help-${each.row}-fix`)).toHaveCount(0);
       if (each.instead)
@@ -228,36 +240,51 @@ test.describe("each state", () => {
 
 /**
  * The bots as an engine that lets one check another has them: Otto on Claude Code, which is signed
- * out, and the rest on Codex, signed in or, with `none`, signed out too.
+ * out, and the rest on Codex, signed in or, with `none`, signed out too. With `limit`, Claude Code is
+ * at its limit instead.
  */
-const withTakers = (page: Page, { none = false }: { none?: boolean } = {}) =>
-  page.evaluate((none) => {
-    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-    clawtrateFixture.setState((state) => {
-      const [account] = state.accounts.accounts;
-      const [binding] = state.accounts.bindings;
-      const own = (agent: "claude" | "codex", status: string) => ({
-        ...account!,
-        ...{ id: `${agent}:${agent}`, provider: agent, status, subscription: agent },
+const withTakers = (
+  page: Page,
+  { none = false, limit = false }: { none?: boolean; limit?: boolean } = {},
+) =>
+  page.evaluate(
+    ({ none, limit }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const [account] = state.accounts.accounts;
+        const [binding] = state.accounts.bindings;
+        const own = (agent: "claude" | "codex", status: string) => ({
+          ...account!,
+          ...{ id: `${agent}:${agent}`, provider: agent, status, subscription: agent },
+        });
+        return {
+          ...state,
+          connection: { ...state.connection, checksBots: true, canManage: true },
+          accounts: {
+            ...state.accounts,
+            accounts: [
+              limit
+                ? {
+                    ...own("claude", "ok"),
+                    out: { until: Date.parse("2026-11-16T19:20:00-05:00") },
+                  }
+                : own("claude", "missing"),
+              own("codex", none ? "missing" : "ok"),
+            ],
+            bindings: state.bots.map((bot) => {
+              const agent = bot.id === "otto" ? "claude" : "codex";
+              return {
+                ...binding!,
+                ...{ botId: bot.id, provider: agent, account: `${agent}:${agent}` },
+                ...{ model: "default", mode: "account" as const },
+              };
+            }),
+          },
+        };
       });
-      return {
-        ...state,
-        connection: { ...state.connection, checksBots: true, canManage: true },
-        accounts: {
-          ...state.accounts,
-          accounts: [own("claude", "missing"), own("codex", none ? "missing" : "ok")],
-          bindings: state.bots.map((bot) => {
-            const agent = bot.id === "otto" ? "claude" : "codex";
-            return {
-              ...binding!,
-              ...{ botId: bot.id, provider: agent, account: `${agent}:${agent}` },
-              ...{ model: "default", mode: "account" as const },
-            };
-          }),
-        },
-      };
-    });
-  }, none);
+    },
+    { none, limit },
+  );
 
 for (const size of SHOWN) {
   test.describe(`a bot takes over, ${size.name}`, () => {
@@ -276,6 +303,19 @@ for (const size of SHOWN) {
       await expect(panel.getByTestId("help-ask")).not.toHaveAttribute("data-variant");
       await settle(page);
       await expect(page).toHaveScreenshot(`get-help-engine-ask-dark-${size.name}.png`);
+    });
+
+    test("#1649: on a limit, Get help says until when and what else the bot could use", async ({
+      page,
+    }) => {
+      const panel = await openHelp(page, { state: "limit" });
+      await withTakers(page, { limit: true });
+      await expect(panel.getByTestId("help-subscription-note")).toHaveText(
+        "The limit lasts until 7:20 PM. Otto could use Codex.",
+      );
+      await expect(panel.getByTestId("help-ask")).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`get-help-engine-limit-other-dark-${size.name}.png`);
     });
 
     test("#1649: Get help says when no bot can answer, and keeps its own repairs", async ({
@@ -352,7 +392,7 @@ test.describe("behaviour", () => {
       {
         type: "createTask",
         botId: "clawtrate-main-bot",
-        text: "Get help found a problem with Otto. Find out what's wrong, fix what you can and check that it worked.",
+        text: `Get help found a problem with "Otto". Find out what's wrong, fix what you can and check that it worked.`,
         label: null,
       },
     ]);

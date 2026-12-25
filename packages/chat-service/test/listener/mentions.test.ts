@@ -1,4 +1,4 @@
-import type { ChatDelivery, ChatGot } from "@clawtrate/core";
+import type { ChatBegun, ChatDelivery, ChatGot } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EVENTS_A_DAY } from "../../src/installation-room.ts";
 import { HEARD_A_DAY } from "../../src/listener/listener.ts";
@@ -864,6 +864,241 @@ describe("A mention in a server", () => {
       expect(body).not.toHaveProperty("embeds");
       expect(body).not.toHaveProperty("attachments");
     }
+  });
+});
+
+describe("The name of a linked channel's server", () => {
+  const NAME = "canary-server";
+  const looked = () =>
+    server.gateway.asked.filter(({ call }) => call === `GET /guilds/${SERVER}`).length;
+  const listens = async () => {
+    await server.ready(server.listen());
+    server.gateway.names.set(SERVER, NAME);
+  };
+  /** The engine's next message there is the one just asked, so the link stands. */
+  const answers = async (engine: Awaited<ReturnType<typeof server.engine>>) => {
+    server.gateway.happen("MESSAGE_CREATE", server.message());
+    await soon(() => expect(engine.deliveries).toHaveLength(1));
+  };
+
+  it("#5485: is asked once as the channel is linked, goes to that engine and is kept nowhere", async () => {
+    await listens();
+    const engine = await server.engine();
+    const direct = await engine.call(await server.linking(engine, "direct"));
+    expect(direct).toMatchObject({ ok: true, value: null });
+    expect(looked()).toBe(0);
+    const channel = await server.linking(engine, "channel", "link-2");
+    expect(looked()).toBe(0);
+    expect(await engine.call(channel)).toMatchObject({ ok: true, value: { server: NAME } });
+    await answers(engine);
+    expect(looked()).toBe(1);
+    const { host, lines } = server.world;
+    expect(host.everything() + lines.join()).not.toContain(NAME);
+    expect(JSON.stringify(engine.deliveries)).not.toContain(NAME);
+  });
+
+  it("#5485: a channel is linked all the same where the name can't be had", async () => {
+    await listens();
+    const headers = { "retry-after": "1" };
+    const cases = [
+      [undefined, null],
+      ["", null],
+      [{ text: NAME }, null],
+      [new Response("{}", { status: 429, headers }), null],
+      ["x".repeat(300), { server: "x".repeat(100) }],
+    ] as const;
+    for (const [at, [said, value]] of cases.entries()) {
+      server.gateway.names.set(SERVER, said);
+      if (said === undefined) server.gateway.names.delete(SERVER);
+      const engine = await server.engine();
+      const given = await server.linking(engine, "channel", `link-${at}`);
+      expect(await engine.call(given)).toMatchObject({ ok: true, value });
+      await answers(engine);
+      server.world.pass(MINUTE);
+    }
+  });
+
+  it("#5485: a listener that is away, or a Discord that doesn't answer, holds up no link for long", async () => {
+    const first = await server.engine();
+    expect(await first.call(await server.linking(first, "channel"))).toMatchObject({
+      ok: true,
+      value: null,
+    });
+    await listens();
+    const { promise, resolve } = Promise.withResolvers<string>();
+    server.gateway.names.set(SERVER, promise);
+    const engine = await server.engine();
+    const given = await server.linking(engine, "channel", "link-2");
+    const from = performance.now();
+    expect(await engine.call(given)).toMatchObject({ ok: true, value: null });
+    expect(performance.now() - from).toBeLessThan(4_000);
+    resolve(NAME);
+    await answers(engine);
+  });
+
+  it.each(["unlinked", "given up", "begun with a link that went"])(
+    "#5485: what is %s while Discord is asked isn't linked after it",
+    async (how) => {
+      await listens();
+      const { promise, resolve } = Promise.withResolvers<string>();
+      server.gateway.names.set(SERVER, promise);
+      const engine = await server.engine();
+      await server.link(engine, "direct");
+      const given = await server.linking(engine, "channel", "link-2");
+      if (how === "begun with a link that went") {
+        const begun = await engine.call({ kind: "channel", linkId: "link-1" });
+        given.request = (begun as { value: ChatBegun }).value.request;
+        await server.uses(engine);
+      }
+      const linked = engine.call(given);
+      await soon(() => expect(looked()).toBe(1));
+      expect(
+        await engine.call(
+          how === "given up"
+            ? { kind: "cancel", request: given.request }
+            : { kind: "end", linkId: how === "unlinked" ? "link-2" : "link-1" },
+        ),
+      ).toMatchObject({ ok: true });
+      resolve(NAME);
+      expect(await linked).toMatchObject({ ok: false, why: "expired" });
+      expect(server.world.host.everything()).not.toContain("link-2");
+      server.gateway.happen("MESSAGE_CREATE", server.message());
+      await soon(() => expect(server.gateway.texts(CHANNEL)).toHaveLength(1));
+      expect(engine.deliveries).toEqual([]);
+    },
+  );
+});
+
+describe("The role Discord made for the app", () => {
+  const OWN = "700000000000000001";
+  const OTHER = "700000000000000002";
+  /** Discord gives no text of a message that doesn't name the app itself. */
+  const names = (role: string, more: Record<string, unknown> = {}) =>
+    server.gateway.happen(
+      "MESSAGE_CREATE",
+      server.message({ content: "", mentions: [], mention_roles: [role], ...more }),
+    );
+  const asks = (more: Record<string, unknown> = {}) =>
+    server.gateway.happen("MESSAGE_CREATE", server.message(more));
+  const texts = () => server.gateway.texts(CHANNEL);
+  const looked = () =>
+    server.gateway.asked.filter(({ call }) => call === `GET /guilds/${SERVER}/roles`);
+  const listens = async () => {
+    const listener = server.listen();
+    await server.ready(listener);
+    server.gateway.roles.set(SERVER, [
+      { id: SERVER },
+      { id: OTHER, tags: { bot_id: EVE } },
+      { id: OWN, tags: { bot_id: ME } },
+    ]);
+    return listener;
+  };
+
+  it("#5461: whoever names it reads once an hour how to ask, and still what comes of asking", async () => {
+    const engine = await server.engine();
+    await server.link(engine, "channel");
+    await listens();
+    const eve = { author: { id: EVE } };
+    names(OWN, eve);
+    await soon(() => expect(texts()).toEqual([LINES.pickApp()]));
+    names(OWN, eve);
+    asks(eve);
+    await soon(() =>
+      expect(texts()).toEqual([LINES.pickApp(), LINES.serverNotLinked(`<@${EVE}>`)]),
+    );
+    // Its own person reads it too, and only what names the app gets to their bot.
+    names(OWN, { type: 19 });
+    await soon(() => expect(texts()).toHaveLength(3));
+    expect(texts()[2]).toBe(LINES.pickApp());
+    asks();
+    await soon(() => expect(engine.deliveries).toHaveLength(1));
+    server.world.pass(61 * MINUTE);
+    names(OWN, eve);
+    await soon(() => expect(texts()).toHaveLength(4));
+    expect(engine.deliveries).toHaveLength(1);
+  });
+
+  it("#5461: another role, a bot, a changed message and one that names the app too get no such line", async () => {
+    const engine = await server.engine();
+    await server.link(engine, "channel");
+    await listens();
+    names(OTHER);
+    names(OWN, { author: { id: EVE, bot: true } });
+    names(OWN, { webhook_id: "77" });
+    names(OWN, { type: 7 });
+    names(OWN, { edited_timestamp: "2026-12-22T20:00:00Z" });
+    asks({ mention_roles: [OWN] });
+    await soon(() => expect(engine.deliveries).toHaveLength(1));
+    expect(texts()).toEqual([]);
+    expect(looked()).toHaveLength(1);
+  });
+
+  it("#5461: a server is asked for its roles once an hour", async () => {
+    await listens();
+    names(OWN);
+    await soon(() => expect(texts()).toHaveLength(1));
+    server.world.pass(50 * MINUTE);
+    names(OWN, { author: { id: EVE } });
+    await soon(() => expect(texts()).toHaveLength(2));
+    expect(looked()).toHaveLength(1);
+    server.world.pass(11 * MINUTE);
+    names(OWN);
+    await soon(() => expect(texts()).toHaveLength(3));
+    expect(looked()).toHaveLength(2);
+  });
+
+  it("#5461: where Discord can't say a server's roles it is asked again a minute later, or once it wants to be", async () => {
+    const listener = await listens();
+    const all = server.gateway.roles.get(SERVER)!;
+    for (const [index, refusal, after] of [
+      [1, { status: 503 }, 2],
+      [2, { status: 429, headers: { "retry-after": "300" } }, 6],
+    ] as const) {
+      server.gateway.roles.set(SERVER, new Response("{}", refusal));
+      names(OWN);
+      await soon(() => expect(looked()).toHaveLength(index * 2 - 1));
+      server.gateway.roles.set(SERVER, all);
+      server.world.pass((after / 2 - 1) * MINUTE);
+      names(OWN);
+      // Last, so that everything before it was seen.
+      asks({ channel_id: OTHER_CHANNEL });
+      await soon(() => expect(listener.health()).toContain(`heard=${index} `));
+      expect([looked().length, texts().length]).toEqual([index * 2 - 1, index - 1]);
+      server.world.pass(after * MINUTE);
+      names(OWN);
+      await soon(() => expect(texts()).toHaveLength(index));
+      expect(looked()).toHaveLength(index * 2);
+      server.world.pass(61 * MINUTE);
+    }
+  });
+
+  it("#5461: while Discord wants no calls at all, no server is asked for its roles", async () => {
+    const listener = await listens();
+    const headers = { "retry-after": "300", "x-ratelimit-global": "true" };
+    server.gateway.roles.set(SERVER, new Response("{}", { status: 429, headers }));
+    names(OWN);
+    await soon(() => expect(looked()).toHaveLength(1));
+    const elsewhere = { guild_id: "500000000000000009" };
+    const calls = () => server.gateway.asked.filter(({ call }) => call.endsWith("/roles"));
+    names(OWN, elsewhere);
+    // Last, so that everything before it was seen.
+    asks({ channel_id: OTHER_CHANNEL });
+    await soon(() => expect(listener.health()).toContain("heard=1 "));
+    expect(calls()).toHaveLength(1);
+    server.world.pass(6 * MINUTE);
+    names(OWN, elsewhere);
+    await soon(() => expect(calls()).toHaveLength(2));
+  });
+
+  it("#5461: the same message heard again after a restart gets no second line", async () => {
+    await listens();
+    const { d } = names(OWN);
+    await soon(() => expect(texts()).toEqual([LINES.pickApp()]));
+    await listens();
+    server.gateway.happen("MESSAGE_CREATE", d);
+    names(OWN, { author: { id: EVE }, channel_id: OTHER_CHANNEL });
+    await soon(() => expect(server.gateway.texts(OTHER_CHANNEL)).toHaveLength(1));
+    expect(texts()).toHaveLength(1);
   });
 });
 

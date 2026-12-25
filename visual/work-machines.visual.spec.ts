@@ -1,11 +1,17 @@
 // Settings › Computers on this Mac's engine with two computers that run its bots: the list, each
 // with its bots and its state; Add a computer with a work code made; a computer's page, connected
-// and away; and Remove, whose bots need a subscription chosen here, then the line once it is gone.
+// and away; and Remove, whose bots need a subscription chosen here, then the line once it is gone;
+// and the list, the page and Remove where two computers have connected as each.
 // And the same on an engine that runs no bots on another computer: it offers none, and a computer
 // that joined stays listed and can be removed.
 // The engine's shell and answers are the test's; every name, address and code is made up.
 import { test, type Page } from "@playwright/test";
-import type { BridgeCommand, ClawtrateState, WorkMachine } from "../packages/core/src/index.ts";
+import type {
+  Bot,
+  BridgeCommand,
+  ClawtrateState,
+  WorkMachine,
+} from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -42,6 +48,14 @@ const MACHINES: WorkMachine[] = [
   },
 ];
 
+/** How each bot works, and how many of its routines are on, as the engine's shell says them. */
+const HAS: Record<string, Pick<Bot, "permissions" | "routinesOn">> = {
+  pip: { permissions: "ask", routinesOn: 2 },
+  marlow: { permissions: "full" },
+  "clawtrate-main-bot": { permissions: "full", routinesOn: 1 },
+  otto: { permissions: "ask" },
+};
+
 /** The machine each bot works on. */
 const WORKS_ON: Record<string, string> = {
   pip: "machine-pro",
@@ -67,7 +81,7 @@ const CODE = {
 async function open(page: Page, theme: Theme, code: object = CODE, owner = true) {
   await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&access=admin`, theme);
   await page.evaluate(
-    ({ machines, code, on, owner }) => {
+    ({ machines, code, on, has, owner }) => {
       const host = window as unknown as Host;
       const fixture = host.clawtrateFixture;
       host.workCalls = [];
@@ -101,10 +115,12 @@ async function open(page: Page, theme: Theme, code: object = CODE, owner = true)
             : state.connection.scopes.filter((scope) => scope !== "owner"),
         },
         workMachines: machines,
-        bots: state.bots.map((bot) => (on[bot.id] ? { ...bot, worksOn: on[bot.id]! } : bot)),
+        bots: state.bots.map((bot) =>
+          on[bot.id] ? { ...bot, ...has[bot.id], worksOn: on[bot.id]! } : bot,
+        ),
       }));
     },
-    { machines: MACHINES, code, on: WORKS_ON, owner },
+    { machines: MACHINES, code, on: WORKS_ON, has: HAS, owner },
   );
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
@@ -115,6 +131,15 @@ async function open(page: Page, theme: Theme, code: object = CODE, owner = true)
   await expect(settings.getByRole("heading", { name: "Computers" })).toBeVisible();
   return settings;
 }
+
+/** The engine's next shell: two computers have connected as each of these, connected now or not. */
+const twoConnected = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as Host).clawtrateFixture.setState((state) => ({
+      ...state,
+      workMachines: state.workMachines!.map((each) => ({ ...each, twoConnected: true as const })),
+    })),
+  );
 
 const workRow = (settings: ReturnType<Page["getByRole"]>, name: string) =>
   settings.locator('[data-machine="work"]').filter({ hasText: name });
@@ -160,7 +185,7 @@ for (const theme of ["dark", "light"] as const) {
           /Whoever controls this Mac can then do anything on the other computer that you can\.\s*On the other computer, run this/,
         );
         await expect(add).toContainText(
-          "clawtrate-engine work on && clawtrate-engine work join --address 'wss://mac-mini.example.invalid#key=PicturesOnlyPicturesOnlyPicturesOnlyPicturE' --engine engine-pictures-only",
+          "~/.local/bin/clawtrate-engine work on && ~/.local/bin/clawtrate-engine work join --address 'wss://mac-mini.example.invalid#key=PicturesOnlyPicturesOnlyPicturesOnlyPicturE' --engine engine-pictures-only",
         );
         await picture(page, name("add"));
       });
@@ -173,12 +198,28 @@ for (const theme of ["dark", "light"] as const) {
         const shown = settings.getByTestId("work-machine-page");
         await expect(shown).toContainText("Connected");
         await expect(shown.getByRole("heading", { name: "Bots that work here" })).toBeVisible();
-        await expect(shown.getByTestId("work-machine-bots")).toContainText("Marlow");
-        await expect(shown.getByTestId("work-machine-bots")).toContainText("Pip");
+        const bots = shown.getByTestId("work-machine-bots").getByRole("button");
+        await expect(bots).toHaveText([
+          "MarlowWorks without asking",
+          "PipAsks before changes · 2 routines on",
+        ]);
         await expect(
           shown.getByRole("button", { name: "Remove MacBook Pro from this Mac…" }),
         ).toBeVisible();
         await picture(page, name("page"));
+      });
+
+      test("#2531: a bot's name on its computer's page leaves Settings for that bot's own", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme);
+        await workRow(settings, "MacBook Pro").locator(".mh-open").click();
+        await settings
+          .getByTestId("work-machine-bots")
+          .getByRole("button", { name: /^Pip/ })
+          .click();
+        await expect(settings).toHaveCount(0);
+        await expect(page.getByTestId("bot-settings")).toContainText("Pip");
       });
 
       test("F-710 a computer that is away: not connected, and when This Mac last heard from it", async ({
@@ -219,6 +260,40 @@ for (const theme of ["dark", "light"] as const) {
         );
         await expect(settings.locator('[data-machine="work"]')).toHaveCount(1);
         await picture(page, name("removed"));
+      });
+
+      test("#2531: two computers have connected as one: its row, its page and Remove's question say so, connected or not", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme);
+        await twoConnected(page);
+        const rows = settings.locator('[data-machine="work"]');
+        const shown = settings.getByTestId("work-machine-page");
+        for (const [index, computer] of ["MacBook Pro", "MacBook Air"].entries()) {
+          const state = rows.nth(index).locator(".mh-sub-word");
+          await expect(state).toHaveText(
+            new RegExp(`Two computers have connected as ${computer}\\.$`),
+          );
+          // The whole sentence is seen: it ends before the row's chevron.
+          const said = (await state.boundingBox())!;
+          const chevron = (await rows.nth(index).locator(".mh-chev").boundingBox())!;
+          expect(said.x + said.width).toBeLessThanOrEqual(chevron.x);
+          await expect(state.locator(".settings-card-dot")).not.toHaveAttribute("data-tone");
+          await expect(rows.nth(index)).not.toContainText(/^Connected|Last seen/);
+        }
+        await picture(page, name("two-list"));
+
+        await workRow(settings, "MacBook Pro").first().locator(".mh-open").click();
+        await expect(shown.locator(".settings-card-row").first()).toHaveText(
+          "Two computers have connected as MacBook Pro.That can happen after a Mac is copied to a new one. Remove MacBook Pro here, then connect the one you want to keep.",
+        );
+        await picture(page, name("two-page"));
+
+        await settings.getByRole("button", { name: "Remove MacBook Pro from this Mac…" }).click();
+        await expect(page.getByTestId("work-machine-remove").getByRole("paragraph")).toHaveText(
+          "Marlow and Pip need a subscription on this Mac before they can work there. Their working folders stay on both computers, and each may hold work the other doesn't. Check both before you erase one.",
+        );
+        await picture(page, name("two-remove"));
       });
     });
   }

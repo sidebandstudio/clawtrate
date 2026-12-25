@@ -10,9 +10,11 @@ import { posix, win32 } from "node:path";
 import type { AgentModel, PermissionMode, RequestAnswer, RequestOption } from "../adapter.ts";
 import type { LaunchHost } from "../codex/launch.ts";
 import { OWN_TOOLS, TOOL_SERVER_NAME } from "../engine-tools.ts";
+import { pathOf } from "../find.ts";
 import { cleanText, NOT_ONE_LINE } from "../text.ts";
 import { ASK_LABEL_MAX_CHARS, type FormQuestion, type QuestionForm } from "./asks.ts";
-import type { AcpAgent } from "./launch.ts";
+import { setsForNpm, type AcpAgent, type FreeLimit } from "./launch.ts";
+import { LOCAL_HOST, LOCAL_USER } from "./local-access.ts";
 import { isRecord, text } from "./protocol.ts";
 
 const QUESTION_ID = /^q\d+$/;
@@ -293,6 +295,129 @@ export function openCodeModels(stdout: string): readonly AgentModel[] | undefine
   return models;
 }
 
+/** OpenCode's own provider, the one that has its free models. */
+const OWN_PROVIDER = "opencode";
+
+/**
+ * `opencode models opencode --verbose`, read: which of OpenCode's own models cost nothing. Each
+ * model is its id on a line, then what OpenCode knows of it as JSON over the lines after it; only
+ * its prices for input and output are taken, undefined where they can't be read. Output that is cut
+ * short names none. OpenCode itself offers its models with no price to a
+ * person who isn't signed in. Another provider's prices say nothing: a local model has none, and
+ * one on a ChatGPT plan is given as 0.
+ */
+export function openCodeFree(stdout: string): ReadonlyMap<string, boolean | undefined> {
+  const free = new Map<string, boolean | undefined>();
+  const lines = stdout.split(/\r?\n/u);
+  for (const [at, id] of lines.entries()) {
+    if (!id.startsWith(`${OWN_PROVIDER}/`) || lines[at + 1] !== "{") continue;
+    const end = lines.indexOf("}", at);
+    if (end < 0) return new Map();
+    free.set(id, undefined);
+    let told: unknown;
+    try {
+      told = JSON.parse(lines.slice(at + 1, end + 1).join("\n"));
+    } catch {
+      continue;
+    }
+    const cost = isRecord(told) && isRecord(told.cost) ? told.cost : {};
+    if (typeof cost.input === "number" && typeof cost.output === "number")
+      free.set(id, cost.input === 0 && cost.output === 0);
+  }
+  return free;
+}
+
+/** Shells OpenCode runs no command in. */
+const NO_COMMANDS_IN = ["fish", "nu"];
+
+/** The shell OpenCode runs a bot's commands in: the person's own, or the system's. */
+function commandShell(env: Readonly<Record<string, string>>, host: LaunchHost): string {
+  const { SHELL: own } = env;
+  if (own && posix.isAbsolute(own) && !NO_COMMANDS_IN.includes(posix.basename(own).toLowerCase()))
+    if (host.exists(own)) return own;
+  if (host.platform === "darwin") return "/bin/zsh";
+  const folders = pathOf(env).split(":").filter(posix.isAbsolute);
+  return folders.map((each) => posix.join(each, "bash")).find(host.exists) ?? "/bin/sh";
+}
+
+/** npm's variable for the check of what it installs. */
+const NPM_AUDIT = "npm_config_audit";
+
+/**
+ * The shell of a bot whose commands can ask first: `commandShell`, without what only OpenCode's
+ * start is given.
+ * It keeps that shell's name, by which OpenCode tells the bot how to write a command.
+ */
+const openCodeShell: NonNullable<AcpAgent["ownFile"]> = ({ env, permissionMode }, host) => {
+  if (permissionMode === "full-access" || host.platform === "win32") return undefined;
+  const shell = commandShell(env, host);
+  const audit = setsForNpm(env, NPM_AUDIT) ? "" : ` ${NPM_AUDIT}`;
+  const words = [
+    "#!/bin/sh",
+    `unset OPENCODE_SERVER_USERNAME OPENCODE_SERVER_PASSWORD${audit}`,
+    `exec '${shell.replaceAll("'", "'\\''")}' "$@"`,
+  ];
+  return { name: posix.basename(shell), words: `${words.join("\n")}\n` };
+};
+
+/** The binding `env` holds, with `shell` as the one commands run in. */
+function withShell(
+  env: Readonly<Record<string, string>>,
+  shell: string | undefined,
+): Record<string, string> {
+  const binding = env[OPENCODE_BINDING_VARIABLE];
+  if (binding === undefined || shell === undefined) return {};
+  return { [OPENCODE_BINDING_VARIABLE]: JSON.stringify({ ...JSON.parse(binding), shell }) };
+}
+
+/** What one start of OpenCode is given of its own. */
+const openCodeStart: NonNullable<AcpAgent["ownStart"]> = ({
+  access: { port, password },
+  env,
+  file,
+}) => ({
+  // Each value is a word of its own, which every version reads the same way.
+  args: [
+    "--hostname",
+    LOCAL_HOST,
+    "--no-mdns",
+    ...(port === undefined ? [] : ["--port", String(port)]),
+  ],
+  env: {
+    ...withShell(env, file),
+    ...(password === undefined
+      ? {}
+      : { OPENCODE_SERVER_USERNAME: LOCAL_USER, OPENCODE_SERVER_PASSWORD: password }),
+  },
+});
+
+/** A wait shorter than this is no time to tell a person: OpenCode goes on by itself. */
+const SHORT_WAIT_MS = 60_000;
+/** The longest OpenCode waits; a time past it is none. */
+const LONGEST_WAIT_MS = 2 ** 31;
+/** From this try on, a limit OpenCode was given no time for stands. */
+const TRIES_WITH_NO_TIME = 3;
+
+/**
+ * `/session/status`, read: each conversation in the folder by its id, with what it is doing.
+ * OpenCode's free models are used up when the conversation `id` is there and it, or one it
+ * started, waits to try again for that very reason. Any other wait is an ordinary one. `next` is
+ * when it would try again: the reset, or, when it was given none, its own short waits.
+ */
+export function openCodeFreeLimit(answer: unknown, id: string, now: number): FreeLimit | undefined {
+  if (!isRecord(answer) || !Object.hasOwn(answer, id)) return undefined;
+  for (const status of Object.values(answer)) {
+    if (!isRecord(status) || status.type !== "retry") continue;
+    if (!isRecord(status.action) || status.action.reason !== "free_tier_limit") continue;
+    const { next, attempt } = status;
+    const wait = typeof next === "number" ? next - now : 0;
+    if (wait > LONGEST_WAIT_MS) return {};
+    if (wait >= SHORT_WAIT_MS) return { until: now + wait };
+    if (typeof attempt === "number" && attempt >= TRIES_WITH_NO_TIME) return {};
+  }
+  return undefined;
+}
+
 /** A terminal's escape sequence, taken out whole. */
 // eslint-disable-next-line no-control-regex
 const ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/gu;
@@ -318,6 +443,9 @@ export const OPENCODE: AcpAgent = {
   name: "OpenCode",
   program: "opencode",
   args: ["acp"],
+  // On its first start OpenCode installs a package of its own, and npm's check of it can keep
+  // OpenCode from answering for minutes.
+  npmSettings: { [NPM_AUDIT]: "false" },
   canResumeAfterRestart: true,
   // The binding and everything else here were proven on OpenCode 1.x; 2.x shares its name.
   majors: [1],
@@ -328,8 +456,25 @@ export const OPENCODE: AcpAgent = {
   permissionKinds: ["allow_once", "reject_once"],
   bindingOverride: openCodeOverride,
   questionForm: openCodeQuestions,
+  freeLimit: {
+    of: (model) => model.startsWith(`${OWN_PROVIDER}/`),
+    path: (cwd) => `/session/status?directory=${encodeURIComponent(cwd)}`,
+    read: openCodeFreeLimit,
+  },
+  ownStart: openCodeStart,
+  from: { runs: "1.0.216", asks: "1.14.34" },
+  ownFile: openCodeShell,
+  waitsForAnswer: true,
   signInList: { args: ["auth", "list"], read: openCodeSignedIn },
-  modelList: { args: ["models"], read: openCodeModels },
+  modelList: {
+    args: ["models"],
+    read: openCodeModels,
+    free: {
+      of: (id) => id.startsWith(`${OWN_PROVIDER}/`),
+      args: ["models", OWN_PROVIDER, "--verbose"],
+      read: openCodeFree,
+    },
+  },
   // Only an id of OpenCode's own shape, as one argument; never anything that reads as an option.
   removeConversation: (id) =>
     /^ses_[A-Za-z0-9]+$/u.test(id) ? ["session", "delete", id] : undefined,

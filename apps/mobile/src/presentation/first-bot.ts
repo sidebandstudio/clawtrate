@@ -8,6 +8,7 @@ import {
 } from "@clawtrate/core";
 import { accountIdOf, OutcomeUnknownError } from "@clawtrate/engine-client";
 import { useEffect, useRef, useState } from "react";
+import { createOutcome } from "../../../../packages/ui/src/bots/first-request.ts";
 import {
   starterCommand,
   withStarter,
@@ -27,10 +28,12 @@ import {
   accountPlan,
   botAccounts,
   drawBotPicture,
+  engineCreate,
   newBotFoot,
   noAccountsOn,
   PICTURE_FAILED,
   firstLook,
+  type TriedCreate,
 } from "./new-bot.ts";
 
 export const FIRST_DRAFT = "first-bot";
@@ -83,6 +86,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   const [ticked, setTicked] = useState<StarterBotId[]>([]);
   const [progress, setProgress] = useState<Partial<Record<StarterBotId, Row>>>({});
   const interrupted = useRef<Attempt | null>(null);
+  const tried = useRef<TriedCreate | null>(null);
   const pending = useRef(false);
   const shown = !sample && canMake(state);
   const { connection, accounts } = state;
@@ -90,6 +94,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
 
   function openChat(attempt: Attempt, botId: string, automatic: boolean) {
     const { text, agent, use } = attempt;
+    tried.current = null;
     created(botId, {
       botId,
       stamp: use.stamp,
@@ -292,7 +297,16 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       const stamp = editStamp(now, shown);
       const use = { ...plan, account: choice.id, stamp };
       attempt = { name, text, agent: uncheckedAgent(choice), use };
-      const { botId } = await send({ type: "createBot", name, avatar, ...use });
+      const asks = now.engineAgents?.find((each) => each.agent === plan.provider)?.canAskFirst;
+      const permissions = asks === false ? "full" : "ask";
+      const made = engineCreate(
+        tried.current,
+        { ...plan, account: choice.id, name, avatar, permissions },
+        draft.picture,
+        stamp,
+      );
+      tried.current = made.tried;
+      const { botId } = await send(made.command);
       const latest = client.store.get();
       if (
         !sameStamp(stamp, latest.connection) ||
@@ -305,6 +319,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       interrupted.current = null;
       openChat(attempt, botId, true);
     } catch (error) {
+      if (createOutcome(error) === "refused") tried.current = null;
       const botId = reserved(error);
       if (attempt && (botId || error instanceof OutcomeUnknownError))
         interrupted.current = { ...attempt, botId };

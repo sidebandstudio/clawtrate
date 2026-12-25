@@ -3,8 +3,8 @@
 // holds the paired session and answers these; a window only says what was pressed.
 
 import type { JoinWait } from "./joining.ts";
-import type { KeyMissing, MarkMissing } from "./phone-wifi.ts";
-import type { ConnectionState, KeyFound } from "./types.ts";
+import type { KeyMissing, MarkMissing, TailscaleProblem, WifiProblem } from "./phone-wifi.ts";
+import type { ConnectionState, KeyFound, HeldBack } from "./types.ts";
 
 /**
  * The end of the name of the app's own engine while this Mac's background engine is listed beside it
@@ -22,6 +22,8 @@ export type OtherComputer = {
   current: boolean;
   /** This computer, as the app says it on its own engine: "this Mac", "this PC". */
   here: string;
+  /** Reached on the local network, by a code for the same Wi-Fi. */
+  lan?: true;
 };
 
 /**
@@ -43,11 +45,15 @@ export type BackgroundEngine = {
   sharing?: boolean;
   /**
    * Stopped: whether this Mac has the service that starts it at login (`service install`'s launch
-   * agent), and the program's link on the person's `PATH`. Only that each file is there. Open: the
-   * link alone, and only while it is there.
+   * agent, for this engine's own folder), and whether the app can start it (`backgroundEngineStart`).
+   * Too old, and `launcher` alone: whether the app can update it (`backgroundEngineUpdate`). Open:
+   * whether the program's link on the person's `PATH` is there. `launcher` is left out for no, but
+   * while it is stopped.
    */
   service?: boolean;
   launcher?: boolean;
+  /** Not open: an update of it under way, whoever began it, or the one from here that failed. */
+  update?: BackgroundEngineUpdate;
   /** Why the app doesn't join it by itself, and leaves that to the person. */
   offer?:
     | "device-removed"
@@ -73,6 +79,41 @@ export type BackgroundEngine = {
    * how the last wait there ended.
    */
   join?: JoinWait;
+};
+
+/** Why an update of this Mac's background engine didn't go through; each has a sentence of the app's. */
+export type BackgroundUpdateWhy =
+  | "no-feed"
+  | "bad-signature"
+  | "bad-feed"
+  | "bad-download"
+  | "bad-package"
+  /** No release for this kind of Mac. */
+  | "no-file"
+  /** The newest release is the one it runs, or an older one. */
+  | "newest"
+  | "busy"
+  | "no-room"
+  | "disk-full"
+  | "no-copy"
+  /** The new version didn't start, and the one before runs again. */
+  | "rolled-back"
+  /** An earlier update there is neither finished nor undone. */
+  | "unfinished"
+  | "not-packaged"
+  /** The new version is in place, and its engine still runs the one before. */
+  | "restart"
+  /** Anything else, and one that ended without saying how. */
+  | "failed";
+
+/**
+ * Where an update of it stands. `waiting`: it goes on once the bots at work finish. `missing`: with
+ * `no-room`, how many bytes more have to be free.
+ */
+export type BackgroundEngineUpdate = {
+  state: "running" | "waiting" | "failed";
+  why?: BackgroundUpdateWhy;
+  missing?: number;
 };
 
 /**
@@ -121,8 +162,53 @@ export type BackgroundEngineAnswer =
   | { kind: "busy"; message: string }
   /** It didn't connect, and nothing is left there: "Couldn't connect. Press Try again." */
   | { kind: "failed" }
+  /**
+   * Start: it doesn't run. `port`: with `port-in-use`, the port another program has. `loginItems`:
+   * macOS lists it as Clawtrate in Login Items, where switched off it doesn't start.
+   */
+  | { kind: "not-started"; why: BackgroundStartWhy; port?: number; loginItems?: true }
+  /** Let devices in: that way isn't on, and why, as a kind of its own. */
+  | { kind: "not-let-in"; tailscale: TailscaleProblem }
+  | { kind: "not-let-in"; wifi: WifiProblem }
+  /** Make a new key: the engine isn't allowed to move the old one, so none was made. */
+  | { kind: "old-key" }
   /** Nothing was done, and pressing again won't change that: `message` says what to do instead. */
   | { kind: "refused"; message: string };
+
+/** Why this Mac's background engine didn't start. */
+export type BackgroundStartWhy =
+  | "port-in-use"
+  /** Nobody is logged in at this Mac's screen, where its service runs. */
+  | "no-session"
+  /** The program that starts it isn't done yet. */
+  | "slow"
+  /** It was started, and answers nothing yet. */
+  | "no-answer"
+  | "failed";
+
+/** What an engine says of its two ways in for a phone. */
+type PhoneWays = {
+  tunnel?: { on: boolean; available: boolean } | null;
+  lan?: { on: boolean; listening: boolean } | null;
+};
+
+/** Whether an engine that could let devices in says none can reach it, by either way. */
+export const phonesOut = ({ tunnel, lan }: PhoneWays): boolean =>
+  tunnel?.on === false && lan?.listening !== true;
+
+/** The one way Let devices in turns on. */
+export type LetInWay = "tailscale" | "wifi";
+
+/**
+ * That way, for what the engine says: Tailscale where it can be, else the Wi-Fi where it is off.
+ * Null once a phone can get in, and where neither would help: turning on a Wi-Fi that is on and
+ * doesn't listen changes nothing.
+ */
+export function letInWay(ways: PhoneWays): LetInWay | null {
+  if (!phonesOut(ways)) return null;
+  if (ways.tunnel?.available === true) return "tailscale";
+  return ways.lan?.on === false ? "wifi" : null;
+}
 
 /** What a press that did nothing says (`BackgroundEngineAnswer`'s `message`). */
 export const BACKGROUND_ENGINE_SAYS = {
@@ -142,9 +228,10 @@ export const BACKGROUND_ENGINE_SAYS = {
 export type OtherComputerRead =
   /**
    * Where it leads; `here` when that is this computer's own address, `there` when it is the address
-   * of the computer that made it on that computer itself.
+   * of the computer that made it on that computer itself; `lan` for a code for the same Wi-Fi,
+   * `asks` where macOS may first ask whether this app may use the local network.
    */
-  | { kind: "read"; host: string; here: boolean; there?: true }
+  | { kind: "read"; host: string; here: boolean; there?: true; lan?: true; asks?: true }
   /** A link only a newer Clawtrate reads. */
   | { kind: "newer" }
   | { kind: "invalid" };
@@ -164,8 +251,8 @@ export type OtherComputerAnswer =
   | { kind: "not-let-in"; ended: NonNullable<JoinWait["ended"]> }
   /** Its wait for a yes was cancelled here, or the app quit. The code is used up. */
   | { kind: "cancelled" }
-  /** Nothing answered at its address. */
-  | { kind: "unreachable"; name: string }
+  /** Nothing answered at its address; `lan`: one on the local network. */
+  | ({ kind: "unreachable"; name: string; lan?: true } & HeldBack)
   /** What answered there didn't show the key the code came with (`found`): the code wasn't sent. */
   | { kind: "key"; name: string; found: KeyFound }
   /**
@@ -206,7 +293,7 @@ export type OtherComputerAnswer =
   | { kind: "gone" };
 
 /**
- * "Connect a phone" there: a link to that computer, made by its engine. On a machine reached over
+ * "Connect a phone or computer" there: a link to that computer, made by its engine. On a machine reached over
  * SSH, `made` also carries the Tailscale name the link leads to and the code's id (never the code)
  * once its engine gives one, and a code its engine didn't make is `refused`, with the machines
  * package's `state` (and `at`). For an app on that engine's own computer, `port-taken` names the
@@ -224,6 +311,8 @@ export type OtherComputerPhoneCode =
     }
   | KeyMissing
   | { kind: "port-taken"; port: number }
+  /** The engine listens on the local network, and its computer has no address there. */
+  | { kind: "no-network" }
   | MarkMissing
   | { kind: "failed" }
   | { kind: "refused"; state: "no-phone" | "not-installed" | "not-running" | "bad-name" }

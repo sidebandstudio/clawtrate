@@ -3,10 +3,12 @@
 // which no released build offers yet, with every known agent, through the development switch,
 // turned off again when it closes. Its agents are scripted: Claude Code and Codex are installed and
 // signed in; the agent under check is as the check sets it (not on the computer, there and signed
-// out, or there and signed in), with two models, one its own default; the other ACP agents are not
+// out, there with only its own free models, or there and signed in), with two models, one its own default; the other ACP agents are not
 // on the computer.
-// Its programs are files on the engine's PATH that nothing runs, and nothing is installed or
-// signed in here. The app's host serves the built renderer on it, as the desktop app on this
+// Its programs are files on the engine's PATH that nothing runs, and nothing is fetched, installed
+// or signed in here: Set up's installer is a stand-in, after which the agent is there, signed out,
+// OpenCode with only its own free models, and a sign-in of Kiro or GitHub Copilot waits until the check says it is done (`set`).
+// The app's host serves the built renderer on it, as the desktop app on this
 // computer.
 
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -21,8 +23,9 @@ import {
   type AgentAdapter,
   type AgentLook,
   type AgentModel,
+  type DeviceSignIn,
 } from "../packages/agents/src/index.ts";
-import { startEngine } from "../packages/engine/src/index.ts";
+import { startEngine, type SetUpEnd } from "../packages/engine/src/index.ts";
 import { AGENTS, offerUnreleased } from "../packages/engine/src/wire/frames.ts";
 
 const NAMES: Record<AcpKind, string> = {
@@ -66,8 +69,10 @@ const MODELS_OF: Record<AcpKind, AgentModel[]> = {
   kiro: KIRO_MODELS,
   copilot: COPILOT_MODELS,
 };
+/** The page and short code of a sign-in that has them, made up. */
+export const DEVICE = { url: "https://device.example.test/made-up-page", code: "MADE-UPAA" };
 /** How the agent under check is on the engine's computer. */
-export type OpenCodeState = "not-found" | "signed-out" | "ready";
+export type OpenCodeState = "not-found" | "signed-out" | "only-free" | "ready";
 
 export const startOpenCodeEngine = (state: OpenCodeState) => startAcpEngine("opencode", state);
 
@@ -76,6 +81,15 @@ export async function startAcpEngine(agent: AcpKind, state: OpenCodeState) {
   const path = join(dir, "path");
   mkdirSync(path);
   const opencode = { state };
+  /** Ends each sign-in under way, as its program does once the person is done on its page. */
+  const signedIn: (() => void)[] = [];
+  /** A sign-in under way; one that starts once the check has said it is done ends at once. */
+  const underWay = (end: () => void) => {
+    if (opencode.state === "ready") end();
+    else signedIn.push(end);
+  };
+  /** The kind of account each sign-in by a code was started with. */
+  const asked: unknown[] = [];
   const place = (program: string) => {
     writeFileSync(join(path, program), "#!/bin/sh\nexit 3\n");
     chmodSync(join(path, program), 0o755);
@@ -85,12 +99,45 @@ export async function startAcpEngine(agent: AcpKind, state: OpenCodeState) {
   const looks = (kind: string): AgentLook => {
     if (kind === "claude" || kind === "codex") return { found: true, signedIn: true };
     if (kind !== agent || opencode.state === "not-found") return { found: false };
+    if (opencode.state === "only-free")
+      return { found: true, onlyFree: true, models: MODELS_OF[agent] };
     return { found: true, signedIn: opencode.state === "ready", models: MODELS_OF[agent] };
   };
   /** Each session opened: its agent, model and mode. */
   const opened: { agent: string; model?: string; permissionMode?: string }[] = [];
+  /** Kiro's sign-in, by a code alone; GitHub Copilot's, by its page here or by a code. */
+  const signInsOf = (kind: string): Partial<AgentAdapter> => ({
+    ...(kind === "kiro" || kind === "copilot"
+      ? {
+          ...(kind === "kiro" ? { signInAccounts: ["google", "github", "builder-id"] } : {}),
+          async deviceSignIn({ account }) {
+            asked.push(account);
+            const { promise: ended, resolve } = Promise.withResolvers<"completed" | "failed">();
+            underWay(() => resolve("completed"));
+            const started: DeviceSignIn = {
+              ...DEVICE,
+              ended,
+              exited: ended.then(() => {}),
+              stop: async () => resolve("failed"),
+            };
+            return { started };
+          },
+        }
+      : {}),
+    ...(kind === "copilot"
+      ? {
+          signInLaunch: async ({ env, cwd }) => ({
+            command: join(path, "copilot"),
+            args: ["login"],
+            cwd,
+            env: { ...env },
+          }),
+        }
+      : {}),
+  });
   const adapterFor = (kind: string): AgentAdapter => ({
     kind,
+    ...signInsOf(kind),
     capabilities: () =>
       new ScriptedAgent({
         turns: [],
@@ -139,8 +186,28 @@ export async function startAcpEngine(agent: AcpKind, state: OpenCodeState) {
       env: { PATH: path },
       computer: { host: COMPUTER, os: "macOS 26.1", arch: "arm64" },
       setUp: {
-        start: () => {
-          throw new Error("nothing is installed or signed in here");
+        // Never fetched from an agent's maker, and never run: the program is put there instead.
+        fetch: async () => ({
+          status: 200,
+          location: null,
+          body: (async function* () {
+            yield new TextEncoder().encode("#!/bin/sh\nexit 3\n");
+          })(),
+          close: () => {},
+        }),
+        start: ({ args }) => {
+          if (args.length === 1 && args[0] === "login") {
+            const { promise: exited, resolve } = Promise.withResolvers<SetUpEnd>();
+            const done = () => resolve({ code: 0, signal: null, started: true });
+            underWay(done);
+            return { exited, end: async () => done() };
+          }
+          opencode.state = agent === "opencode" ? "only-free" : "signed-out";
+          place(program);
+          return {
+            exited: Promise.resolve({ code: 0, signal: null, started: true }),
+            end: async () => {},
+          };
         },
         platform: "darwin",
         home: join(dir, "person"),
@@ -151,9 +218,11 @@ export async function startAcpEngine(agent: AcpKind, state: OpenCodeState) {
     return {
       opencode,
       opened,
+      asked,
       /** The agent installed or signed in since: the next look finds it so. */
       set(next: OpenCodeState) {
         opencode.state = next;
+        if (next === "ready") for (const end of signedIn.splice(0)) end();
         if (next !== "not-found") place(program);
       },
       /** The desktop app on this engine, as its owner. */

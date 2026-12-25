@@ -95,7 +95,12 @@ function draw(
   host = info,
   limits?: ProviderLimits,
   device: Partial<ClawtrateBridge> = {},
-  keeps: { botTeams?: boolean; cantSetTurnLimit?: true } = {},
+  keeps: Partial<
+    Pick<
+      ConnectionState,
+      "backgroundEngine" | "botTeams" | "cantSetTurnLimit" | "retryAt" | "status"
+    >
+  > = {},
   homes?: BotHome[],
   people?: number,
 ): string {
@@ -232,6 +237,28 @@ describe("Settings on the engine", () => {
     expect(gateway).toContain("For replies started on this device.");
     // Bots has no row left on the engine, so no card; the two switches are in Advanced (#3888).
     expect(groups(html)).toEqual(["Conversation"]);
+  });
+
+  it("#5515: this Mac's dot stays grey while the app tries again by itself, between two tries too", () => {
+    const state = (keeps: Parameters<typeof draw>[6]) =>
+      /data-testid="gateway-state"><span class="status-dot" data-status="([^"]*)"[^>]*><\/span>([^<]*)</
+        .exec(draw("gateway", true, undefined, undefined, undefined, undefined, keeps))
+        ?.slice(1);
+    expect(state({ status: "reconnecting", retryAt: null })).toEqual(["busy", "Connecting"]);
+    expect(state({ status: "reconnecting", retryAt: 1 })).toEqual([
+      "busy",
+      "Offline, trying again",
+    ]);
+    expect(state({ status: "error" })).toEqual(["error", "Offline"]);
+    // Nothing starts its background engine: red, in the words of the sidebar's foot.
+    const backgroundEngine: NonNullable<ConnectionState["backgroundEngine"]> = {
+      app: "on",
+      state: "stopped",
+    };
+    expect(state({ status: "reconnecting", retryAt: null, backgroundEngine })).toEqual([
+      "error",
+      "Not running",
+    ]);
   });
 
   it("Machines: this Mac where the bots live, running, Add a machine and a phone; nothing of a gateway's", () => {

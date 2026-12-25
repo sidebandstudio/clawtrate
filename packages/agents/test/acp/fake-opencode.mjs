@@ -1,0 +1,109 @@
+#!/usr/bin/env node
+// A made-up OpenCode for the tests of its free models' limit: the handshake, a conversation, and
+// what it says it is doing, as OpenCode 1.19 does. The words of a prompt say what its turn does. No model is behind it, and it asks nothing of anyone.
+import { createServer } from "node:http";
+import { createInterface } from "node:readline";
+
+const { argv, env } = process;
+if (argv[2] === "--version") {
+  console.log("1.19.6");
+  process.exit(0);
+}
+if (argv[2] !== "acp") process.exit(2);
+const given = (name) =>
+  argv.includes(`--${name}`) ? argv[argv.indexOf(`--${name}`) + 1] : undefined;
+const SESSION = "ses_fake";
+const send = (frame) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
+const say = (text) =>
+  send({
+    method: "session/update",
+    params: {
+      sessionId: SESSION,
+      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+    },
+  });
+
+/** What each conversation is doing, in the folder they were opened for. */
+let status = {};
+let folder;
+const FREE = {
+  reason: "free_tier_limit",
+  provider: "opencode",
+  title: "Free limit reached",
+  message: "The free models are used up.",
+  label: "more",
+};
+const HOUR = 3_600_000;
+const waits = (attempt, ms, action) => ({
+  type: "retry",
+  attempt,
+  message: "Free usage exceeded",
+  ...(action ? { action } : {}),
+  next: Date.now() + ms,
+});
+
+if (given("port") !== undefined) {
+  const right = Buffer.from(
+    `${env.OPENCODE_SERVER_USERNAME}:${env.OPENCODE_SERVER_PASSWORD}`,
+  ).toString("base64");
+  createServer((request, response) => {
+    if (request.headers.authorization !== `Basic ${right}` || env.FAKE_LOCKED)
+      return response.writeHead(401).end();
+    const url = new URL(request.url, "http://127.0.0.1");
+    if (url.pathname !== "/session/status" || url.searchParams.get("directory") !== folder)
+      return response.writeHead(404).end();
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify(status));
+  }).listen(Number(given("port")), given("hostname"));
+}
+
+const answers = new Map();
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (method === "initialize") {
+    send({
+      id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true },
+        agentInfo: { name: "fake", version: "1.19.6" },
+        authMethods: [],
+      },
+    });
+  } else if (method === "session/new" || method === "session/load") {
+    folder = params.cwd;
+    const bound = JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? "{}").model ?? "unbound";
+    const model = { id: "model", category: "model", type: "select", currentValue: bound };
+    model.options = [{ value: bound, name: bound }];
+    send({ id, result: { sessionId: SESSION, configOptions: [model] } });
+  } else if (method === "session/cancel") {
+    if (env.FAKE_DEAF) return;
+    status = {};
+    for (const each of answers.keys()) send({ id: each, result: { stopReason: "cancelled" } });
+    answers.clear();
+  } else if (method === "session/prompt") {
+    const words = params.prompt.map((block) => block.text).join(" ");
+    answers.set(id, true);
+    const end = () => {
+      status = {};
+      say("Done.");
+      if (answers.delete(id)) send({ id, result: { stopReason: "end_turn" } });
+    };
+    status = { [SESSION]: { type: "busy" } };
+    if (words.includes("used up until")) {
+      status = { [SESSION]: waits(1, 5 * HOUR, FREE) };
+      // Its own wait is over at once here, and it goes on: nobody is to hear it.
+      if (words.includes("goes on")) process.on("SIGTERM", () => (end(), process.exit(0)));
+    } else if (words.includes("helper used up"))
+      status = { [SESSION]: { type: "busy" }, ses_helper: waits(1, 5 * HOUR, FREE) };
+    else if (words.includes("used up for now")) status = { [SESSION]: waits(3, 8_000, FREE) };
+    else if (words.includes("a short error")) {
+      status = { [SESSION]: waits(4, 2 * HOUR) };
+      setTimeout(end, 400);
+    } else if (words.includes("resets in seconds")) {
+      status = { [SESSION]: waits(1, 20_000, FREE) };
+      setTimeout(end, 400);
+    } else if (words.includes("works in silence")) setTimeout(end, 400);
+    else end();
+  }
+});

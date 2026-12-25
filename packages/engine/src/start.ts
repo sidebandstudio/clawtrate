@@ -18,13 +18,20 @@ import {
   type AgentSetUp,
   type AgentWork,
 } from "./agents/setup.ts";
-import { linkBotSkills, removeHalfMade, tellsCaseApart } from "./bots/index.ts";
+import { diskNames, linkBotSkills, removeHalfMade } from "./bots/index.ts";
 import { keepBefore, keepChanges, keepCutOff, lookAt, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
 import { createOwnSkills } from "./bots/own-skills.ts";
 import { canAsk } from "./bots/can-ask.ts";
-import { botCreate, botUpdate, moveFromTwoLine } from "./bots/record.ts";
+import {
+  botCreate,
+  botUpdate,
+  heldToAsking,
+  moveFromTwoLine,
+  onceChosen,
+  STARTS_ON_AGENT,
+} from "./bots/record.ts";
 import { settingChangeBot } from "./setting-changes.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
@@ -75,6 +82,7 @@ import {
   retireGatewayGuides,
   type ImportFrom,
 } from "./import/work.ts";
+import { WRITERS_LEFT_LINE } from "./import/writers.ts";
 import { engineKey } from "./lan/key.ts";
 import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
 import { EngineRecord } from "./record.ts";
@@ -100,8 +108,14 @@ import { createLibrary, type Library } from "./library/library.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, notGivenTo, T3_CHANGES, type ToolEndpoint } from "./tools/server.ts";
 import { keepWork, moveWords, type KeptWork } from "./keep-work.ts";
-import { MOVE_NOT_JOINED, moveLander, ownBots, type OwnBots } from "./move.ts";
-import { createMachineHub, ITS_MACHINE, MOVE_BOTS_MAX, REMOTE_TURNS_OFF } from "./remote.ts";
+import { MOVE_NOT_JOINED, moveLander, moveSaid, ownBots, type OwnBots } from "./move.ts";
+import {
+  createMachineHub,
+  ITS_MACHINE,
+  MOVE_BOTS_MAX,
+  NO_ANSWER_THERE,
+  REMOTE_TURNS_OFF,
+} from "./remote.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { virtualScreen } from "./tools/virtual-screen.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
@@ -121,6 +135,7 @@ import {
 } from "./turns/runner.ts";
 import { createLimitReads } from "./subscriptions/limit-reads.ts";
 import type { Command, CommitResult } from "./types.ts";
+import { DECIDERS } from "./commands.ts";
 import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
 import { updateRuns } from "./update.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type Worker } from "./worker.ts";
@@ -230,8 +245,8 @@ export interface StartEngineOptions {
   tunnel?: TunnelStarter;
   /**
    * Lets the engine listen on the local network once a person turns it on (`lan.on`, `lan.off`),
-   * with its own key and certificate, and publish itself on Bonjour, for an engine started for the
-   * person at this computer. Without it, the shell has no `lan` and the calls are refused.
+   * with its own key and certificate, for an engine started for the person at this computer.
+   * Without it, the shell has no `lan` and the calls are refused.
    */
   lan?: LanSetUp;
   /**
@@ -248,6 +263,8 @@ export interface StartEngineOptions {
    * while `IN_APP_UPDATE` is off.
    */
   update?: StartUpdate;
+  /** This engine's program as a person types it on this computer (`typedProgram`). */
+  program?: string;
   /**
    * The port stays the one from the last start, kept in the record whatever points at it, or
    * `fallback` when none is kept; `free` is asked before listening, and a port it says is held
@@ -631,8 +648,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         // One that hasn't said counts as one that can, as an agent there does (`there`).
         notGivenTo(here, reachesT3)(agent, rules, worksOn != null, sendsFiles(worksOn) !== false),
     });
+    const asksFirst = (agent: unknown) => canAskFirst(agents, agent);
+    const keepsAsking = heldToAsking(asksFirst);
     // A bot's change of its own list is held to the same as a person's.
-    const updateBot = botUpdate(canAskOf);
+    const onlyFree = (agent: unknown) => programs?.foundOnlyFree(agent);
+    const updateBot = keepsAsking(onceChosen(botUpdate(canAskOf), onlyFree));
     // A subscription's home is never the engine's own folder or inside it. A bot's add is undone
     // only while its own last look hasn't found it signed in.
     const deciders = {
@@ -640,10 +660,16 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         engineHome: folder,
         signedIn: (subscription) => programs?.foundSignedIn(subscription) === true,
       }),
-      "bot.create": botCreate((agent) => canAskFirst(agents, agent)),
+      ...Object.fromEntries(
+        STARTS_ON_AGENT.map((kind) => [kind, onceChosen(DECIDERS[kind]!, onlyFree)]),
+      ),
+      "bot.create": onceChosen(botCreate(asksFirst), onlyFree),
       "bot.update": updateBot,
+      "bot.relocate": keepsAsking(onceChosen(DECIDERS["bot.relocate"]!, onlyFree)),
+      "bot.runs-on.undo": keepsAsking(onceChosen(DECIDERS["bot.runs-on.undo"]!, onlyFree)),
       "setting.change.bot": settingChangeBot(updateBot),
-      "bot.setting.change": settingChange((agent) => canAskFirst(agents, agent)),
+      "bot.setting.change": settingChange(asksFirst),
+      "move.said": moveSaid(asksFirst),
       // A new grant only for a group this build offers, never on an account being disconnected.
       "grant.set": grantSet(offeredGroups(options.google), (id) => accounts?.stopping(id) === true),
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
@@ -741,6 +767,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         payload: {},
         at: clock.now(),
       });
+    record.markLoggedReads();
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
     const elsewhereRules = (machine: string) =>
@@ -794,6 +821,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     });
     asked = askedUpdates({
       ...{ record, updates, version, computer: names.own, clock },
+      ...(options.program !== undefined && { program: options.program }),
       runs: () => options.programRoot !== undefined && updateRuns(options.programRoot),
       // Every engine but the desktop app's own is started with the program.
       inApp: options.update === undefined,
@@ -920,13 +948,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     if (fixedPort !== undefined && port !== undefined && !(await fixedPort.free(port))) {
       throw new PortTakenError(port);
     }
+    /** Whether the start has done all it does: until then, the port kept before it stays. */
+    let started = false;
     /**
      * The port is kept while something points at it (a device session, an entry or a leftover of
      * the tunnel on record) and forgotten once nothing does.
      */
     const settlePort = (): void => {
       try {
-        if (server === undefined || record === undefined) return;
+        if (!started || server === undefined || record === undefined) return;
         const needed =
           fixedPort !== undefined || record.deviceRows().all().length > 0 || tunnelHolds(folder);
         if (needed) record.rememberPort(server.port);
@@ -1028,6 +1058,16 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           }
           return { refused: "That machine isn't connected." };
         },
+        // What a machine's programs list, for an app to choose a bot's model from; `look` asks them.
+        "machine.models": async ({ machineId, look }: Payload) => {
+          if (!machines) return { refused: REMOTE_TURNS_OFF };
+          const id = String(machineId);
+          if (look === true && !(await machines.look(id, true))) {
+            if (machines.linked(id)) return { refused: NO_ANSWER_THERE };
+            return { refused: `${names.machine(id) ?? "That machine"} isn't connected.` };
+          }
+          return { value: machines.allModels(id) ?? { mark: null, agents: [] } };
+        },
         "bots.move": async () => ({ refused: moveWords(names.own())(MOVE_NOT_JOINED) }),
         // A move drops bots from the record: only on the engine an update ends on.
         ...(ownWork && heldUntilWorking(ownWork.callers)),
@@ -1070,7 +1110,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       }),
       sessionsChanged: settlePort,
       skills: ownSkills,
-      ...(machines && { machines, tellsCaseApart: () => tellsCaseApart(botsRoot) }),
+      ...(machines && { machines, diskNames: () => diskNames(botsRoot) }),
       computers,
       appSettings,
       ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
@@ -1090,7 +1130,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       throw fixed !== undefined && taken ? new PortTakenError(fixed) : error;
     });
     tunnel?.listening(server.port);
-    settlePort();
     // On the local network again when it was on, with the key and certificate kept: a taken port or
     // a missing certificate is said, and the engine serves on as it does without it.
     await lan?.start();
@@ -1122,6 +1161,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       removeHalfMade(botsRoot);
       if (!checked) checkBots({ record, botsRoot, at: clock.now() });
       retireGatewayGuides(record, botsRoot, clock.now());
+      // Nothing it meets stops a start: what it left, the next one tries again.
+      try {
+        if (record.keepWriters() > 0) log?.(WRITERS_LEFT_LINE);
+      } catch {
+        log?.(WRITERS_LEFT_LINE);
+      }
       // A copy of the record an update kept, and a record it set aside, go at the date in its name:
       // looked for now, which catches one whose date came while the engine was off, and once a day.
       const lookForExpired = (): void => {
@@ -1158,6 +1203,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       runner = createTurnRunner({
         record,
         limitReads,
+        hasOnlyFree: (agent) => programs?.foundOnlyFree(agent) === true,
         agents,
         resolveBot,
         live,
@@ -1222,6 +1268,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         record,
         clock,
         recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
+        // A bot asks before a step on this Mac's screen: a later answer would find another screen.
+        mayEnd: (turnId) => turns.onlyAsks(turnId) && tools?.usedMac(turnId) !== true,
         ...(machines && {
           away: (botId) => {
             const machine = record.view((state) => state.bot(botId)?.worksOn ?? null);
@@ -1290,6 +1338,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);
     }
     running = true;
+    started = true;
+    settlePort();
     // Open to apps now. A failure here changes nothing for this start, so it never ends it.
     try {
       endAbandoned(folder, version, options.programRoot);

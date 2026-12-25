@@ -1,6 +1,6 @@
 - status
 - region "Usage":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Usage" [level=3]
   - button "All providers"
   - radiogroup "Usage range":
@@ -10,7 +10,7 @@
     - radio "90d"
   - group "Choose a metric to chart":
     - button "Total tokens 33.45M" [pressed]
-    - button "API equivalent $48.94 Prices cover 93% of tokens"
+    - button "API equivalent $48.94 Not a bill · Prices cover 93% of tokens"
     - button "Cached input 20.74M"
     - button "About how usage is calculated"
   - button "Filter to Codex": Codex

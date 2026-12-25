@@ -1197,9 +1197,10 @@ describe("the engine's port, before the add", () => {
     const state = stand();
     state.answer = (args) => (args[1] === "--bg" ? new Promise<TunnelRun>(() => {}) : undefined);
     const first = await engineWith(state);
-    void ask(first.me, "tunnel.on");
+    const add = expect(ask(first.me, "tunnel.on")).rejects.toThrow("The connection closed");
     await vi.waitFor(() => expect(state.changes()).toHaveLength(1));
     await first.engine.close();
+    await add;
     // The add finished after all.
     const later = stand(other(443, `http://127.0.0.1:${first.engine.port}`));
     later.foreign.clear();

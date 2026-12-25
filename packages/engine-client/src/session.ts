@@ -162,6 +162,8 @@ export function createEngineSession(
   let disposed = false;
   /** The window is put away: what it holds open is followed unseen (#4760). */
   let away = false;
+  /** It said somebody is at a chat (`present`), and hasn't said since that nobody is. */
+  let present = false;
   const gone = new AbortController();
 
   const checkRoom = () => {
@@ -245,7 +247,6 @@ export function createEngineSession(
         });
     },
     openTasks: () => new Set(opened),
-    computerViewer: () => null,
     away(on) {
       if (disposed || on === away) return;
       away = on;
@@ -256,9 +257,17 @@ export function createEngineSession(
         client.unfollow(key, !on);
       }
     },
+    present(key) {
+      if (disposed) return;
+      const at = key !== null && opened.has(key) && !previews.has(key) && !away ? key : null;
+      if (at === null && !present) return;
+      present = at !== null;
+      client.present(at);
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
+      if (present) client.present(null);
       viewer.call?.leave();
       viewer.mac?.leave();
       for (const key of opened) client.unfollow(key, previews.has(key) || away);

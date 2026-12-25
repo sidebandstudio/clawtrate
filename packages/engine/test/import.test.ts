@@ -1,12 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
+  existsSync,
   linkSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -24,7 +27,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type * as Import from "@clawtrate/import";
 import { readOpenClawHome, summarize } from "@clawtrate/import";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { GUIDES_SECTION, withSection } from "../../core/src/guides.ts";
 import { PUBLISHED_SECTIONS } from "../../core/test/guides-published.ts";
@@ -76,6 +79,19 @@ import { CHAT_CHANGED, CHAT_WRITTEN_IN } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { openTestRecord } from "./helpers.ts";
 import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+
+// One import waits for more than a hundred flushes to the disk, one after another, and a CI runner's
+// disk can stall for seconds. On Linux the homes here are kept in memory, where a flush returns at
+// once. A test that leaves something behind fails the removal of their folder.
+beforeAll(() => {
+  if (!existsSync("/dev/shm")) return;
+  const folder = mkdtempSync("/dev/shm/ctu-import-");
+  vi.stubEnv("TMPDIR", folder);
+  return () => {
+    vi.unstubAllEnvs();
+    rmdirSync(folder);
+  };
+});
 
 // A caller without the scopes in `drop`, for the tests that need one.
 const scopes = vi.hoisted(() => ({ drop: [] as string[] }));
@@ -210,7 +226,15 @@ async function engine(
     callers: uploads.callers,
   });
   const peer = await owner(server.port);
-  return { home, profile, record, botsRoot, worker, opened, agent, peer };
+  /** A phone of the person's, paired and connected. */
+  const phone = async (): Promise<Peer> => {
+    const { code } = (await ask(peer, "call", "device.code.create", {})) as { code: string };
+    const paired = await connect(server.port);
+    paired.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Phone" } });
+    expect(await paired.next()).toMatchObject({ t: "welcome" });
+    return paired;
+  };
+  return { home, profile, record, botsRoot, worker, opened, agent, peer, phone };
 }
 
 type Engine = Awaited<ReturnType<typeof engine>>;
@@ -616,7 +640,11 @@ describe("bringing bots over", () => {
     expect(tasksOf(e)).toEqual(first.tasks);
     expect(filesUnder(e.botsRoot)).toEqual(first.files);
     const kinds = e.record.eventsAfter(sequence).map((event) => event.kind);
-    expect(kinds).toEqual(["import.started", "import.ended"]);
+    // One that takes over a second also counts how far it is.
+    expect(kinds.filter((kind) => kind !== "import.counted")).toEqual([
+      "import.started",
+      "import.ended",
+    ]);
 
     // The source gains a chat, a message in an old chat and a skill; a file changes on each side.
     const db = new DatabaseSync(join(made.dir, "state.db"));
@@ -2474,9 +2502,31 @@ describe("a bot's main chat", () => {
     const sequence = e.record.shell().sequence;
     await importAll(e);
     const kinds = e.record.eventsAfter(sequence).map((each) => each.kind);
-    expect(kinds).toEqual(["import.started", "import.ended"]);
+    expect(kinds.filter((kind) => kind !== "import.counted")).toEqual([
+      "import.started",
+      "import.ended",
+    ]);
     expect(e.agent.started).toHaveLength(1);
     expect(treeHash(made.root)).toEqual(before);
+  });
+
+  it("#5492: new messages of a chat brought over reach a paired phone that has it open", async () => {
+    const made = makeHome();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const { id: taskId } = mainTask(e, (await importAll(e)).bots[0]?.botId as string);
+    const phone = await e.phone();
+    phone.send({ t: "follow", stream: "task", taskId });
+    await until(phone, ({ t }) => t === "task.snapshot");
+    appendToMain(made, "m5", MORE);
+    expect((await importAll(e)).status).toBe("done");
+    const { events } = await until(phone, ({ t }) => t === "task.events");
+    const [{ kind, payload }] = events as [Frame];
+    expect(kind).toBe("import.messages");
+    const said = (payload as { messages: Frame[] }).messages.map(({ role, text }) => [role, text]);
+    expect(said).toEqual([
+      ["person", "And tomorrow?"],
+      ["bot", "Nothing yet."],
+    ]);
   });
 
   it("comes over as a chat of its own when the person already talked in the main task", async () => {

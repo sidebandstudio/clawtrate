@@ -9,7 +9,7 @@
 import { test, type Locator, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
 import { onEngine } from "./bots-helpers.ts";
-import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, repeatsAlone, settle, SIZES } from "./fixture.ts";
 
 const FIRST = "scene=first-bot&access=admin&accounts=none";
 const JOB = "Keeps my reading list and tells me what to read next.";
@@ -39,6 +39,34 @@ async function setup(page: Page, query = "") {
   await dialog.getByRole("radio", { name: /^Codex/ }).click();
   return dialog;
 }
+
+test.describe("first bot, with a key held", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  test("#5578: a held Enter in the job field makes no bot, held Space ticks no starter bot, and new presses do", async ({
+    page,
+  }) => {
+    const dialog = await setup(page);
+    const sol = dialog.getByRole("checkbox", { name: /^Sol/ });
+    await sol.focus();
+    await repeatsAlone(page, " ");
+    await settle(page);
+    await expect(sol).not.toBeChecked();
+    await page.keyboard.press("Space");
+    await expect(sol).toBeChecked();
+    const job = dialog.getByRole("textbox", { name: "What is it for?" });
+    await job.fill(JOB);
+    await repeatsAlone(page, "Enter");
+    await settle(page);
+    // Creating turns the field off, so one still on has started nothing that ends later.
+    await expect(job).toBeEnabled();
+    expect(await madeAndAsked(page)).toEqual([]);
+    await job.press("Enter");
+    await expect
+      .poll(async () => (await madeAndAsked(page))[0])
+      .toMatchObject({ made: "Juniper", job: JOB });
+  });
+});
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`first bot at ${size.name}`, () => {

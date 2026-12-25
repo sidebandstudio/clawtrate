@@ -52,6 +52,30 @@
   margin-left: auto;
 }
 
+/* Its buttons are all as tall as each other, on every page. */
+.sp-title-action > .button {
+  height: 36px;
+  padding: 0 15px;
+}
+
+@media (max-width: 687px) {
+  .sp-title-action > .button {
+    height: 33px;
+    padding: 0 12px;
+    font-size: var(--text-sm);
+  }
+}
+
+[data-input="touch"] .sp-title-action > .button {
+  position: relative;
+}
+
+[data-input="touch"] .sp-title-action > .button::after {
+  content: "";
+  position: absolute;
+  inset: calc(50% - 22px) 0;
+}
+
 .sp-title-action:empty {
   display: none;
 }
@@ -72,35 +96,63 @@
   vertical-align: middle;
 }
 
-/* A page inside a section: its way back, named by the section, above the title. */
-.b-section-head.sp-title-row[data-backline] {
-  row-gap: 0;
+/* The way back, named by the page it leads to, on a line of its own above the title. */
+.b-section-head.sp-title-row > .b-back {
+  display: inline-flex;
+  order: -2;
+  flex: 0 1 auto;
+  justify-content: flex-start;
+  gap: 5px;
+  width: auto;
+  min-width: 0;
+  height: auto;
+  min-height: 29px;
+  margin: -15px 0 -7px -3px;
+  padding: 0 6px 0 3px;
+  border-radius: 8px;
+  font-size: var(--text-sm);
+  font-weight: 550;
+  color: var(--text-muted);
 }
 
-/* Ends the way back's line, which stays only as wide as its words. */
-.sp-title-row[data-backline]::before {
+.b-section-head.sp-title-row > .b-back:hover {
+  color: var(--text);
+}
+
+.sp-title-row > .b-back > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Ends its line, which stays only as wide as its words: a whole line with a gap on both sides. */
+.sp-title-row:has(> .b-back)::before {
   content: "";
   flex: 0 0 100%;
   order: -1;
 }
 
-.sp-title-row[data-backline] > .b-back {
-  display: inline-flex;
-  order: -2;
-  justify-content: flex-start;
-  gap: 5px;
-  width: auto;
-  height: auto;
-  min-height: 29px;
-  margin: 0 0 18px -3px;
-  padding: 0 6px 0 3px;
-  border-radius: 8px;
-  font-size: var(--text-md);
-  color: var(--text-muted);
+/* Back to the list of sections: only where the list is not beside the page. */
+@media (min-width: 688px) {
+  .b-section-head.sp-title-row > .b-back[data-b="to-nav"],
+  .sp-title-row:has(> .b-back[data-b="to-nav"])::before {
+    display: none;
+  }
 }
 
-.sp-title-row[data-backline] > .b-back:hover {
-  color: var(--text);
+@media (max-width: 687px) {
+  .b-section-head.sp-title-row > .b-back {
+    min-height: 34px;
+    margin-block: -4px -1px;
+    font-size: var(--text-base);
+  }
+}
+
+/* Touch: the same place with a taller target. */
+[data-input="touch"] .b-section-head.sp-title-row > .b-back {
+  width: auto;
+  height: 44px;
+  margin-block: -9px -6px;
 }
 
 /* A group: a small heading, its card, at most one grey sentence under it. */
@@ -206,9 +258,49 @@ button.sp-row:focus-visible {
   color: var(--text-muted);
 }
 
+/* The half in use of a choice between two is lighter than the bar it stands in. */
+:is(.sp-page, .cx-by) .ap-segments button[aria-checked="true"] {
+  background: var(--button-fill);
+}
+
+/* What a row only sets has a smaller mark than what opens a page, and a tile the largest. A drawing on
+   the 24-unit grid fills more of its box than one on the 16, so it takes a smaller box to match. */
 .sp-icon .icon {
   width: 18px;
   height: 18px;
+}
+
+.sp-icon .icon[viewBox="0 0 24 24"] {
+  width: 17px;
+  height: 17px;
+}
+
+.sp-row[data-open] > .sp-icon .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.sp-row[data-open] > .sp-icon .icon[viewBox="0 0 24 24"] {
+  width: 19px;
+  height: 19px;
+}
+
+.sp-icon[data-tile] .icon {
+  width: 22px;
+  height: 22px;
+}
+
+/* Settings draws its icons, its list's too, with a lighter line than the rest of the app, the same on
+   both grids. Appearance keeps the app's own, also on its title row. An icon that sets its line in a
+   rule of two classes keeps it. */
+svg.icon:where(.b-settings *, .b-nav *):not(:where(.ap-page *, .ap-modes *)) {
+  stroke-width: 1.19;
+}
+
+svg.icon:where(.b-settings *, .b-nav *):not(:where(.ap-page *, .ap-modes *)):where(
+    [viewBox="0 0 24 24"]
+  ) {
+  stroke-width: 1.78;
 }
 
 .sp-icon[data-tile] {

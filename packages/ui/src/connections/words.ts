@@ -100,6 +100,8 @@ export const T3_WORDS = {
   line: "Lets every bot read your T3 Code threads, write in them and start new ones.",
   on: "On",
   off: "Off",
+  /** After the engine's reason, on a device that can be marked as the owner's. `here`: this one. */
+  markFirst: (why: string, here: string) => `${why} If that's you, mark ${here} as yours first.`,
   turned: (on: boolean) => `T3 Code turned ${on ? "on" : "off"} for your bots`,
   install: (computer: string) =>
     `Install T3 Code on ${computer} and turn on its t3 command in its Settings, under About.`,
@@ -119,17 +121,21 @@ export const sendOf = (account: GoogleAccount, botId: string): "ask" | "stale" |
 export const mayAsk = (account: GoogleAccount, canAsk: boolean): boolean =>
   canAsk && account.offered.includes("draft");
 
-/** Send email's line: what is recorded, or else why it can't be set, or how. */
+/**
+ * Send email's line: what is recorded, or else why it can't be set, or how. Not `onModel`: the bot's
+ * model may not use an account, which the page says once, and no line here says to choose Ask.
+ */
 export function sendWords(
   account: GoogleAccount,
   bot: Pick<Bot, "id" | "name">,
   canAsk: boolean,
+  onModel = true,
 ): { text: string; renew: boolean } {
   const send = sendOf(account, bot.id);
   if (send === "ask") return { text: ACCESS_WORDS.sendApproval, renew: false };
   if (!account.offered.includes("draft")) return { text: ACCESS_WORDS.notHeld, renew: false };
   if (!canAsk) return { text: ACCESS_WORDS.sendNotHere, renew: false };
-  if (send === "stale") return { text: ACCESS_WORDS.sendRenew(bot.name), renew: true };
+  if (send === "stale" && onModel) return { text: ACCESS_WORDS.sendRenew(bot.name), renew: true };
   return { text: ACCESS_WORDS.sendApproval, renew: false };
 }
 
@@ -249,14 +255,22 @@ export const hasAccess = (account: GoogleAccount, botId: string): boolean =>
 export const holds = (account: GoogleAccount, botId: string): boolean =>
   accessOf(account, botId)?.stored === true;
 
+/** What the desktop app puts before an error's words: Electron's own, then the error's name and code. */
+const OVER_IPC = /^Error invoking remote method '[^']*': (?:(\w+)(?: \[\w+\])?: )?/;
+
 /**
  * What a change that failed says: the refusal's own words, or that no answer came. The desktop app
- * passes only an error's words, after Electron's own, so the words decide too.
+ * passes only an error's words, after Electron's own, so the words decide too. A fault of the
+ * program's own says nothing a person can use, and the engine calls one of its own only `failed`:
+ * both are told as no answer.
  */
 export function changeFailed(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
-  const lost = error instanceof Error && error.name === "OutcomeUnknownError";
-  return lost || /didn't confirm|Lost the preview host/.test(text) ? ACCESS_WORDS.unknown : text;
+  const name = OVER_IPC.exec(text)?.[1] ?? (error instanceof Error ? error.name : "");
+  const words = text.replace(OVER_IPC, "");
+  const lost =
+    words === "failed" || /^(?:OutcomeUnknown|Type|Range|Reference|Syntax)Error$/.test(name);
+  return lost || /didn't confirm|Lost the preview host/.test(text) ? ACCESS_WORDS.unknown : words;
 }
 
 /** What an attempt was, as its row names it. */

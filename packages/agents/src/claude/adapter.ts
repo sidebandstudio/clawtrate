@@ -50,6 +50,7 @@ import {
   modelsQueryOptions,
   NO_SESSION_PERSISTENCE_REFUSED,
   refusedOption,
+  refusesCommands,
   SIGN_IN_BROWSER,
   type QueryLike,
   type RunQuery,
@@ -57,8 +58,26 @@ import {
 import { notAsked, notHeldLine, RulesNotHeldError } from "../rules.ts";
 import { readClaudeLimits } from "./limits.ts";
 import { readClaudeModels } from "./models.ts";
-import { ClaudeSession } from "./session.ts";
-import { answersOnlyOn, askingOn, asksEveryTimeOn, stampOf, VERSION_READ_MS } from "./version.ts";
+import { folderLook, FolderSettingsError, type FolderSetup, heldFolder } from "./plain.ts";
+import {
+  asksBeforeChanges,
+  asksForAll,
+  ClaudeSession,
+  LOOK_MS,
+  type SessionDeps,
+} from "./session.ts";
+import {
+  answersOnlyOn,
+  askingOn,
+  asksEveryTimeOn,
+  asksFirstOn,
+  skillCommandsOn,
+  stampOf,
+  VERSION_READ_MS,
+} from "./version.ts";
+
+/** What a person reads when Claude Code didn't say its version in time, and never had before. */
+const VERSION_NOT_SAID = "Couldn't check Claude Code's version. Try again.";
 
 export interface ClaudeAdapterOptions {
   /** Claude Code's program, when not the `claude` on the session's PATH. */
@@ -185,8 +204,44 @@ export class ClaudeAdapter implements AgentAdapter {
   }
 
   /**
+   * Whether `executable` is late enough for a bot that asks before changes, in a folder that is
+   * plain or not (`setUp`): by what it says now, or in a plain one, when it says nothing, by what
+   * the same file said last. Undefined when no version is known.
+   */
+  async #readAsksFirst(
+    executable: string,
+    input: ProgramInput,
+    setUp: boolean,
+  ): Promise<boolean | undefined> {
+    const said = await this.#readVersion(executable, input);
+    if (setUp) return said === undefined ? undefined : asksEveryTimeOn(said);
+    const seen = this.#seen;
+    const same = seen?.path === executable && seen.stamp === stampOf(executable);
+    const version = said ?? (same ? seen.version : undefined);
+    return version === undefined ? undefined : asksFirstOn(version);
+  }
+
+  /** Whether the bot's folder is set up (`plain.ts`); yes when the look takes too long. */
+  async #isSetUp(input: OpenSessionInput): Promise<boolean> {
+    const late = (this.#options.clock ?? SYSTEM_CLOCK).sleep(LOOK_MS).then(() => "set-up");
+    return (await Promise.race([folderLook(input.cwd, input.env), late])) === "set-up";
+  }
+
+  /**
+   * How Claude Code is started in the bot's folder so the person's answers count. Fails with
+   * `FolderSettingsError` when that can't be told, or the look takes too long.
+   */
+  async #heldFolder(input: OpenSessionInput): Promise<FolderSetup> {
+    const late = (this.#options.clock ?? SYSTEM_CLOCK).sleep(LOOK_MS).then(() => undefined);
+    const looked = heldFolder(input.cwd, input.env, input.ownFolderOnly === true);
+    const setup = await Promise.race([looked, late]);
+    if (setup === undefined) throw new FolderSettingsError("unchecked");
+    return setup;
+  }
+
+  /**
    * Fails when there is no `claude` to start, or none that can be held to `answersOnly`,
-   * `asksEveryTime`, `ownFolderOnly` or a connected tool of `askFirst`.
+   * `asksEveryTime`, `ownFolderOnly`, a connected tool of `askFirst`, or to ask before changes.
    */
   async openSession(input: OpenSessionInput): Promise<AgentSession> {
     const executable = await findClaude(input.env, this.#options.claudePath);
@@ -215,17 +270,37 @@ export class ClaudeAdapter implements AgentAdapter {
       if (!(await this.#readAsks(executable, input)))
         throw new RulesNotHeldError(notHeldLine("this version of Claude Code", notAsked(asked)));
     }
+    let strict: FolderSetup | undefined;
+    if (asksBeforeChanges(input)) {
+      const setUp = await this.#isSetUp(input);
+      input.beforeActing?.();
+      const can = await this.#readAsksFirst(executable, input, setUp);
+      if (can === undefined) throw new Error(VERSION_NOT_SAID);
+      if (!can) throw new CantAskEveryTimeError();
+      if (setUp) strict = await this.#heldFolder(input);
+    } else if (asksForAll(input)) strict = await this.#heldFolder(input);
     const run = this.#options.run ?? (await loadQuery());
     const log = this.#options.log ?? ((line: string) => console.warn(line));
     const newUuid = this.#options.newUuid ?? randomUUID;
     const clock = this.#options.clock ?? SYSTEM_CLOCK;
     const engineTickets = this.#options.engineTickets;
+    // Of the program itself before each start, and never as last known: it updates itself.
+    const again = async () => skillCommandsOn(await this.#readVersion(executable, input));
+    let skillCommands: SessionDeps["skillCommands"];
+    if (refusesCommands(input) && input.answersOnly !== true) {
+      input.beforeActing?.();
+      skillCommands = { now: await again(), again };
+    }
     return new ClaudeSession(input, {
       executable,
       run,
       log,
       newUuid,
       clock,
+      ...(strict && { strict }),
+      holds: () => this.#readAsks(executable, input),
+      heldFolder: () => this.#heldFolder(input),
+      ...(skillCommands && { skillCommands }),
       ...(engineTickets === undefined ? {} : { engineTickets }),
     });
   }

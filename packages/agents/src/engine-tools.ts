@@ -322,7 +322,9 @@ const readable = (tool: string) => {
  * the bot whose effort `set_effort` changes; without it the bot is named as typed, or as "it".
  * `known.routineName`: the current name of the routine a change is for, which the input gives only
  * by id. `known.subscriptionName`: what Settings calls the subscription a bot moves to, which the
- * input gives only by id. `known.taskTitle`: the current title of the task `message_task` sends
+ * input gives only by id. `known.moves`: the bot isn't on that one yet; without it only the bot's
+ * model changes. `known.program`: the program that picks where the call leaves the
+ * model to it. `known.taskTitle`: the current title of the task `message_task` sends
  * to, as the engine has it.
  * `known.timeZone`: the engine's own time zone, for a card the engine itself makes (`when`).
  * `known.from`: the other computer a file `send_file` sends is on.
@@ -335,6 +337,8 @@ export function engineToolPrompt(
     readonly botName?: string;
     readonly routineName?: string;
     readonly subscriptionName?: string;
+    readonly moves?: boolean;
+    readonly program?: string;
     readonly taskTitle?: string;
     readonly timeZone?: string;
     readonly asks?: boolean;
@@ -368,10 +372,16 @@ export function engineToolPrompt(
       return joined(`${bot}${asks}`, firstWords(input.job));
     }
     case "set_bot_model": {
-      const who = quoted(input.bot) ?? "it";
-      const model = named(input.model) ?? "a model";
+      // The program's own choice, which the call gives as "default" (`OWN_CHOICE` in the engine).
+      const picked = input.model === "default";
+      const model = picked
+        ? `the model ${known.program ?? "its program"} picks`
+        : (named(input.model) ?? "a model");
       const on = known.subscriptionName ?? named(input.subscription);
-      return `Change what ${who} runs on: ${model}${on === undefined ? "" : ` on ${on}`}`;
+      const who = quoted(known.botName ?? input.bot) ?? "it";
+      if (known.moves === true && on !== undefined) return `Move ${who} to ${on}, with ${model}`;
+      const where = picked || on === undefined ? "" : ` on ${on}`;
+      return `Change what ${who} runs on: ${model}${where}`;
     }
     case "sign_in_agent":
       // The engine says whose (`EngineServer.card`): the input's word for it is shown to no one.
@@ -406,6 +416,7 @@ export function engineToolPrompt(
       // As connect_computer_again: the engine says which.
       return "Remove one of your computers";
     case "list_t3_threads":
+      if (input.project === undefined) return "Check whether T3 Code is on";
       return `List the T3 Code threads in ${quoted(input.project) ?? "a project"}`;
     case "read_t3_thread":
       return `Read the T3 Code thread ${quoted(input.thread) ?? "it names"}`;

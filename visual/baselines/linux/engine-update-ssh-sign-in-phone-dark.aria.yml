@@ -1,0 +1,5 @@
+- dialog "Engine update":
+  - group "Engine update":
+    - status: Couldn't update Clawtrate on Devbox. Clawtrate couldn't sign in to Devbox over SSH. Otto is working, so updating now stops it.
+    - button "Try again"
+    - group: Other ways

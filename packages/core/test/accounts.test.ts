@@ -154,6 +154,18 @@ describe("the bounds", () => {
   });
 });
 
+describe("an agent's install", () => {
+  it("#5467: is asked for each agent the engine installs, and for no other", () => {
+    for (const agent of ["claude", "codex", "opencode", "kiro", "copilot"])
+      expect(parseBridgeCommand({ type: "installAgent", agent })).toEqual({
+        type: "installAgent",
+        agent,
+      });
+    for (const agent of ["openclaw", "", 4])
+      expect(() => parseBridgeCommand({ type: "installAgent", agent })).toThrow("invalid agent");
+  });
+});
+
 describe("a named subscription's sign-in", () => {
   it("#4119: a sign-in, its Stop and its code name a subscription of that agent only", () => {
     expect(
@@ -185,6 +197,18 @@ describe("a named subscription's sign-in", () => {
       type: "signInAgent",
       agent: "claude",
     });
+    expect(() => parseBridgeCommand({ type: "signInAgent", agent: "opencode" })).toThrow(
+      "invalid agent",
+    );
+    // The kind of account a sign-in by a code is for: one of the three, and no other.
+    const kiro = { type: "signInAgent", agent: "kiro", away: true } as const;
+    expect(parseBridgeCommand({ ...kiro, account: "google" })).toEqual({
+      ...kiro,
+      account: "google",
+    });
+    expect(() => parseBridgeCommand({ ...kiro, account: "someone" })).toThrow(
+      "invalid sign-in account",
+    );
     // Another agent's, or not an account at all, is refused.
     for (const profileId of ["claude:w", "codex", "", 4, "codex:has space"])
       expect(() => parseBridgeCommand({ type: "signInAgent", agent: "codex", profileId })).toThrow(

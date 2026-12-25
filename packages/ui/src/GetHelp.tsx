@@ -30,7 +30,7 @@ import {
   systemName,
   type HelpPromptFacts,
 } from "./help-prompt.ts";
-import { helpAsk, HELP_ASK_WORDS } from "./help-ask.ts";
+import { helpAsk, HELP_ASK_WORDS, limitNote } from "./help-ask.ts";
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { requestRunModel } from "./task-model-request.ts";
@@ -64,12 +64,15 @@ function statusWords(help: HelpState | null): string {
 
 function CheckRow({
   check,
+  note = null,
   onFix,
   restart = false,
   busy = false,
   primary = false,
 }: {
   check: HelpCheck;
+  /** More of what was found, under the line. */
+  note?: string | null;
   /** Opens the check's repair; absent where the panel offers none. */
   onFix?: ((check: HelpCheck, fix: HelpFix) => void) | undefined;
   /** This computer's own engine stopped answering: its Reconnect is Restart engine. */
@@ -89,6 +92,11 @@ function CheckRow({
         {check.line}
         <InfoTip id={`${id}-why`} about={check.line} describes={false} />
       </span>
+      {note !== null && (
+        <span className="help-fix help-instead" data-testid={`${id}-note`}>
+          {note}
+        </span>
+      )}
       {fix && onFix && (
         <span className="help-fix">
           <button
@@ -110,7 +118,11 @@ function CheckRow({
         </span>
       )}
       <InfoCard id={`${id}-why`} block>
-        <p>{check.reason}</p>
+        <p>
+          {check.reason}
+          {/* The engine names that computer only to a device that may remove it. */}
+          {check.id === "computer" && check.outcome === "problem" && ` ${HELP_WORDS.goneForGood}`}
+        </p>
         {check.causes && (
           <p className="help-causes">Possible causes, not confirmed: {check.causes}</p>
         )}
@@ -363,6 +375,11 @@ export function HelpSheet({
                 // An engine checks each of its programs under one id.
                 key={`${check.id}:${index}`}
                 check={check}
+                note={
+                  onEngine && check.id === "subscription" && check.outcome === "problem"
+                    ? limitNote(state)
+                    : null
+                }
                 restart={restart}
                 busy={confirming || asking}
                 primary={index === main}

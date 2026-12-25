@@ -1,7 +1,8 @@
 // The words of a line the engine wrote in a task (`engineLine`), for any screen: plain text, no
 // React and no DOM, so the phone takes them too. A path is given apart, for the code face.
-import type { EngineLine, LimitLowered, RunsOnSide } from "@clawtrate/core";
+import { nameInWords, type EngineLine, type LimitLowered, type RunsOnSide } from "@clawtrate/core";
 import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";
+import { botMovedLine } from "@clawtrate/engine/ask-words";
 import { subscriptionNameOf, type NamePlace } from "@clawtrate/engine/subscription-name";
 import { botChangedWords } from "./bots/changed-words.ts";
 import { blockedWords } from "./bots/rule-words.ts";
@@ -24,6 +25,14 @@ const SHADOWING_PROGRAMS: Readonly<Record<string, string>> = {
   codex: "Codex",
 };
 
+/** What a `folder-settings-off` line names, as a person knows it; a newer engine's others are left out. */
+const FOLDER_PARTS: Readonly<Record<string, string>> = {
+  helpers: "helpers",
+  commands: "commands",
+  tools: "connected tools",
+  plugins: "plugins",
+};
+
 /** "7 Dec" in the reader's own order. */
 export const dayOf = (at: number): string =>
   new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -43,11 +52,11 @@ export function skillLineWords(
   working = false,
 ): string {
   const made = line.change === "made";
-  if (line.undone) {
-    return made ? `Archived the skill ${line.name}` : `Put back the earlier skill ${line.name}`;
-  }
-  if (working) return `Undoing the skill ${line.name}…`;
-  return made ? `Learned a skill: ${line.name}` : `Updated the skill ${line.name}`;
+  const name = nameInWords(line.name);
+  if (line.undone)
+    return made ? `Archived the skill ${name}` : `Put back the earlier skill ${name}`;
+  if (working) return `Undoing the skill ${name}…`;
+  return made ? `Learned a skill: ${name}` : `Updated the skill ${name}`;
 }
 
 /**
@@ -358,6 +367,26 @@ export function engineLineWords(
           `Rename or remove that server in ${program}'s settings.`,
       );
     }
+    case "folder-tools-off":
+      return plain(
+        `${bot}'s folder brings connected tools of its own. They stay off while ${bot} asks first.`,
+      );
+    case "folder-asks-each":
+      return plain(
+        `${bot} asks about every command, because its folder has Claude Code settings of its own.`,
+      );
+    case "folder-settings-off": {
+      const parts = line.missing.flatMap((part) => FOLDER_PARTS[part] ?? []);
+      const { skills } = line;
+      const some = skills === "some" && parts.length === 0 ? "some of " : "";
+      if (skills === "some" && !some) parts.push("some of its skills");
+      else if (skills === "some" || skills === "all") parts.push("skills");
+      const missing = parts.join(", ").replace(/, (?=[^,]*$)/u, " and ");
+      return plain(
+        `${bot}'s folder has Claude Code settings that don't go with Ask before changes. ${bot} works ` +
+          `without them${missing && `, and without ${some}the folder's ${missing}`}.`,
+      );
+    }
     case "blocked":
       return plain(blockedWords(line.what, line.rule));
     case "bot-made":
@@ -396,6 +425,8 @@ export function engineLineWords(
       return plain(macViewOnlyLineWords(line, bot, working));
     case "asking-turned-off":
       return plain(askingTurnedOffWords(line, bot, false));
+    case "bot-moved":
+      return plain(botMovedLine(bot, line));
     case "run-setting-changed":
       return plain(runSettingLineWords(line, bot, working));
     case "routine-changed":

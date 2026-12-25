@@ -10,6 +10,7 @@ import {
   initialState,
   MAX_LIMIT_TEXT_CHARS,
   parseLimits,
+  QUIET_HOURS_DEFAULT,
   type BridgeCommand,
   type ClawtrateState,
   type ConnectionState,
@@ -923,6 +924,105 @@ it("F-020: after Disconnect, the Settings top level says Disconnected in the gat
   act(() => renderer.unmount());
 });
 
+/**
+ * Each state a computer's or a gateway's row can be in: its words, its dot, and whether Reconnect
+ * is offered. Between tries the app is still trying by itself, so it is grey (rule 13).
+ */
+const LINK_STATES = [
+  [{ status: "reconnecting", retryAt: 6_000 }, "Offline, trying again", DARK["text-faint"], true],
+  [{ status: "connecting", retryAt: null }, "Connecting", DARK["text-faint"], false],
+  [
+    {
+      status: "error",
+      retryAt: null,
+      error: { code: "UNREACHABLE", message: "Connection refused.", hint: null },
+    },
+    "Offline",
+    DARK.danger,
+    true,
+  ],
+  [{ status: "pairing", retryAt: null }, "Pairing pending", DARK.warn, false],
+  [{ status: "disconnected", retryAt: null }, "Disconnected", DARK["text-faint"], true],
+] as const;
+
+/** The words in front with this test ID, and the colour of the dot drawn beside them. */
+function stateShown(renderer: ReactTestRenderer, id: string) {
+  const words = renderer.root.find(
+    (node) => typeof node.type === "string" && node.props.testID === id && !hidden(node),
+  );
+  let row = words.parent;
+  while (row && String(row.type) !== "HStack") row = row.parent;
+  const dot = row!.find(
+    (node) => String(node.type) === "Image" && node.props.systemName === "circle.fill",
+  );
+  return { words: textOf(words), color: dot.props.color as string };
+}
+
+it("#1435: on a gateway, Settings' gateway row and its State say what the app does while it tries again by itself, grey, with Reconnect while it is offline", () => {
+  for (const [change, words, color, reconnect] of LINK_STATES) {
+    const { renderer } = settings(vi.fn(), {
+      ...initialState.connection,
+      gatewayUrl: "wss://gateway.example:9443/route",
+      ...change,
+    });
+    expect(stateShown(renderer, "settings-gateway-state"), change.status).toEqual({ words, color });
+    expect(byRole(renderer, "button", `gateway.example, ${words}`), change.status).toHaveLength(1);
+    press(renderer, "gateway-details-open");
+    expect(stateShown(renderer, "gateway-state-text"), change.status).toEqual({ words, color });
+    expect(byRole(renderer, "button", "Reconnect"), change.status).toHaveLength(reconnect ? 1 : 0);
+    act(() => renderer.unmount());
+  }
+});
+
+it("#1435: on the engine, the computer's page says what the app does while it tries again by itself, grey, with Reconnect while it is offline", () => {
+  for (const [change, words, color, reconnect] of LINK_STATES) {
+    const { renderer } = settings(
+      vi.fn(async () => {}),
+      {
+        ...initialState.connection,
+        gatewayId: "first",
+        computer: "Garden Mac",
+        gatewayUrl: "wss://garden.example:4410/ws",
+        ...change,
+      },
+      null,
+      () => {},
+      undefined,
+      true,
+    );
+    press(renderer, "gateway-details-open");
+    press(renderer, "machine-open");
+    expect(titles(renderer)).toEqual(["Garden Mac"]);
+    expect(stateShown(renderer, "gateway-state-text"), change.status).toEqual({ words, color });
+    expect(byRole(renderer, "button", "Reconnect"), change.status).toHaveLength(reconnect ? 1 : 0);
+    act(() => renderer.unmount());
+  }
+});
+
+it("#1435: with two computers, each one's row in Settings says what the app does while it tries again by itself, grey, and so does its page, with Reconnect while it is offline", () => {
+  for (const [change, words, color, reconnect] of LINK_STATES) {
+    const { renderer, second } = pairedSettings(true);
+    act(() =>
+      second.update((state) => ({ ...state, connection: { ...state.connection, ...change } })),
+    );
+    press(renderer, "gateway-details-open");
+    const [row] = byRole(
+      renderer,
+      "button",
+      `Garden Mac 2, Clawtrate 1.2.0 · On your Wi-Fi, ${words}`,
+    );
+    expect(row, change.status).toBeDefined();
+    const dot = row!.find(
+      (node) => String(node.type) === "Image" && node.props.systemName === "circle.fill",
+    );
+    expect(dot.props.color, change.status).toBe(color);
+    press(renderer, "machine-open-2");
+    expect(stateShown(renderer, "gateway-state-text"), change.status).toEqual({ words, color });
+    expect(byRole(renderer, "button", "Reconnect"), change.status).toHaveLength(reconnect ? 1 : 0);
+    act(() => renderer.unmount());
+  }
+});
+
 it("F-664: iPhone clears the two former conversation preferences without touching other settings", () => {
   native.settings.get.mockImplementation((key) =>
     key === "clawtrate.thinking" ? "hide" : key === "clawtrate.commands" ? "show" : "kept",
@@ -1409,7 +1509,7 @@ it("#4743: on the open iPhone Duo, the row whose page is open beside Settings' l
 it("#4743: on the open iPhone Duo, a page with nothing for the computer chosen in Settings for closes its pane instead of leaving it blank", () => {
   const push = {
     permission: createStore<Permission | null>("granted"),
-    choices: createStore<PushChoices>({ offKinds: [], off: [] }),
+    choices: createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT }),
     showWords: null,
   } as unknown as Push;
   const { renderer } = pairedSettings(true, openDuo("horizontal").layout, { push });
@@ -2785,6 +2885,36 @@ describe("Providers in iPhone Settings on the engine", () => {
     );
   });
 
+  it("#3617: names an added subscription only for a person who runs the engine's computer, and lists it for everyone", () => {
+    const renames = (renderer: ReactTestRenderer) =>
+      renderer.root.findAll(
+        (node) =>
+          typeof node.type === "string" && node.props.testID === "provider-rename-claude:work",
+      );
+    for (const [kept, rows] of [
+      [{ cantRunComputer: true }, 0],
+      [{ onlyReads: true }, 0],
+      [{}, 1],
+    ] as const) {
+      const { renderer } = settings(
+        vi.fn(async () => undefined),
+        { ...connected, ...kept },
+        null,
+        () => {},
+        undefined,
+        true,
+        {},
+        extra,
+      );
+      press(renderer, "providers-open");
+      expect(line(renderer, "claude:work")).toBe(
+        "Your Claude plan\u00a0·\u00a0Work, Claude Code · 1 bot, Signed in",
+      );
+      expect(renames(renderer)).toHaveLength(rows);
+      act(() => renderer.unmount());
+    }
+  });
+
   it("F-678: on the folded Duo, renaming a subscription puts Cancel and Done on the top row's edges and the title, whole, on its own row under them", () => {
     const shape: WindowShape = {
       width: 466,
@@ -2885,22 +3015,26 @@ describe("F-206: Notifications in iPhone Settings", () => {
   ) {
     const permission = createStore<Permission | null>(said);
     const ask = vi.fn();
-    const choices = createStore<PushChoices>({ offKinds, off: [] });
+    const choices = createStore<PushChoices>({ offKinds, off: [], quiet: QUIET_HOURS_DEFAULT });
     const setKind = vi.fn((kind: PushKind, on: boolean) =>
       choices.set({
         ...choices.get(),
         offKinds: on ? choices.get().offKinds.filter((each) => each !== kind) : [kind],
       }),
     );
+    const setQuiet = vi.fn((quiet: PushChoices["quiet"]) =>
+      choices.set({ ...choices.get(), quiet }),
+    );
     const push = {
       permission,
       ask,
       choices,
       setKind,
+      setQuiet,
       showWords: showWords ?? null,
     } as unknown as Push;
     const { renderer } = settings(vi.fn(), connection, null, () => {}, undefined, true, { push });
-    return { renderer, permission, ask, setKind };
+    return { renderer, permission, ask, setKind, setQuiet };
   }
   const texts = (renderer: ReactTestRenderer) =>
     renderer.root
@@ -2952,6 +3086,36 @@ describe("F-206: Notifications in iPhone Settings", () => {
     act(() => older.renderer.unmount());
   });
 
+  it("#113: search finds Quiet hours by its name or Until, and turns it on in place with From and Until", async () => {
+    const { renderer, setQuiet } = open("granted");
+    for (const query of ["quiet", "Quiet hours", "until"]) {
+      searchSettings(renderer, query);
+      expect(host(renderer, "quiet-hours"), query).toHaveLength(1);
+    }
+    searchSettings(renderer, "quiet hours");
+    expect(host(renderer, "notifications-approval")).toEqual([]);
+    await flip(renderer, "Quiet hours", true);
+    expect(setQuiet).toHaveBeenLastCalledWith({ ...QUIET_HOURS_DEFAULT, on: true });
+    expect(
+      ["from", "to"].map((which) => host(renderer, `quiet-hours-${which}`)[0]!.props.title),
+    ).toEqual(["From", "Until"]);
+    act(() => renderer.unmount());
+  });
+
+  it("#113: a search for another setting shows no Quiet hours, and before iOS allows notifications a search for it offers Turn on notifications", () => {
+    const { renderer } = open("granted");
+    searchSettings(renderer, "approvals");
+    expect(host(renderer, "notifications-approval")).toHaveLength(1);
+    expect(host(renderer, "quiet-hours")).toEqual([]);
+    act(() => renderer.unmount());
+
+    const asking = open("undetermined").renderer;
+    searchSettings(asking, "quiet hours");
+    expect(byRole(asking, "button", "Turn on notifications")).toHaveLength(1);
+    expect(host(asking, "quiet-hours")).toEqual([]);
+    act(() => asking.unmount());
+  });
+
   it("F-789: their page has a switch for each kind, all on, in the engine's order, and a switch sends the change", () => {
     const { renderer, setKind } = open("granted");
     press(renderer, "notifications");
@@ -2991,6 +3155,51 @@ describe("F-206: Notifications in iPhone Settings", () => {
     expect(switchState(host(newer, "notifications-failed")[0]!).disabled).toBe(false);
     expect(host(newer, "notifications-kinds-not-yet")).toEqual([]);
     act(() => newer.unmount());
+  });
+
+  it("F-203 F-368: their page has the phone's own quiet hours, off with one line, and From and Until in the system's time picker once on", () => {
+    const { renderer, setQuiet } = open("granted");
+    press(renderer, "notifications");
+    const quiet = () => host(renderer, "quiet-hours")[0]!;
+    const time = (which: string) => host(renderer, `quiet-hours-${which}`)[0];
+    expect(nameOf(quiet())).toBe("Quiet hours");
+    expect(quiet().props.isOn).toBe(false);
+    expect(textOf(host(renderer, "quiet-hours-line")[0]!)).toBe(
+      "Pauses notifications during these hours. What needs you waits in Clawtrate.",
+    );
+    expect([time("from"), time("to")]).toEqual([undefined, undefined]);
+
+    act(() => quiet().props.onIsOnChange(true));
+    const night = { hour: 22, minute: 0 };
+    expect(setQuiet).toHaveBeenLastCalledWith({
+      on: true,
+      from: night,
+      to: { hour: 8, minute: 0 },
+    });
+    expect([time("from")!.props.title, time("to")!.props.title]).toEqual(["From", "Until"]);
+    expect(time("from")!.props.displayedComponents).toEqual(["hourAndMinute"]);
+    const shown = (which: string) => {
+      const at = time(which)!.props.selection as Date;
+      return [at.getHours(), at.getMinutes()];
+    };
+    expect([shown("from"), shown("to")]).toEqual([
+      [22, 0],
+      [8, 0],
+    ]);
+    act(() => time("to")!.props.onDateChange(new Date(2026, 11, 24, 6, 45)));
+    expect(setQuiet).toHaveBeenLastCalledWith({
+      on: true,
+      from: night,
+      to: { hour: 6, minute: 45 },
+    });
+    expect(shown("to")).toEqual([6, 45]);
+    act(() => renderer.unmount());
+
+    // An engine that can't take the phone's choices shows them but can't change them.
+    const older = open("granted", undefined, { ...connected, pushKinds: false }).renderer;
+    press(older, "notifications");
+    expect(switchState(host(older, "quiet-hours")[0]!).disabled).toBe(true);
+    act(() => older.unmount());
   });
 
   it("off in iOS: says so first, then Open iPhone Settings opens Clawtrate's notification page", () => {
@@ -3222,6 +3431,58 @@ describe("F-791: Update engine in iPhone Settings", () => {
     ]);
     expect(visible(view.renderer, "engine-check")).toEqual([]);
     expect(view.sent()).toEqual([]);
+    act(() => view.renderer.unmount());
+  });
+
+  const kept = [
+    { ...managing, cantRunComputer: true as const },
+    { ...managing, onlyReads: true as const },
+  ];
+
+  it("#3617: asks the engine as Settings opens only for a person who runs its computer", () => {
+    for (const connection of kept) {
+      const view = open(undefined, connection);
+      view.show(false);
+      view.show(true);
+      expect(view.checks()).toBe(0);
+      act(() => view.renderer.unmount());
+    }
+    const view = open();
+    expect(view.checks()).toBe(1);
+    act(() => view.renderer.unmount());
+  });
+
+  it("#3617: offers Check for updates only to a person who runs the engine's computer", () => {
+    for (const connection of kept) {
+      const view = open(undefined, connection);
+      press(view.renderer, "gateway-details-open");
+      press(view.renderer, "machine-open");
+      expect(visible(view.renderer, "engine-check")).toEqual([]);
+      act(() => view.renderer.unmount());
+    }
+    const view = open();
+    press(view.renderer, "gateway-details-open");
+    press(view.renderer, "machine-open");
+    press(view.renderer, "engine-check");
+    expect(view.checks()).toBe(2);
+    act(() => view.renderer.unmount());
+  });
+
+  it("#3617: says only the owner installs updates to a Manager, and that this iPhone may not to one nobody marked", () => {
+    for (const [connection, words] of [
+      [kept[0]!, "Only the owner can install updates."],
+      [kept[1]!, "This iPhone doesn't have permission to install updates."],
+    ] as const) {
+      const view = open(undefined, connection);
+      press(view.renderer, "gateway-details-open");
+      press(view.renderer, "machine-open");
+      expect(said(view.renderer, "engine-update-access")).toEqual([words]);
+      act(() => view.renderer.unmount());
+    }
+    const view = open();
+    press(view.renderer, "gateway-details-open");
+    press(view.renderer, "machine-open");
+    expect(visible(view.renderer, "engine-update-access")).toEqual([]);
     act(() => view.renderer.unmount());
   });
 
@@ -3543,7 +3804,7 @@ describe("#3453: Settings as a system grouped list", () => {
       .filter((group) => group.rows.length > 0);
   const granted = (showWords = false) => {
     const on = createStore(false);
-    const choices = createStore<PushChoices>({ offKinds: [], off: [] });
+    const choices = createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT });
     return {
       permission: createStore<Permission | null>("granted"),
       ask: vi.fn(),

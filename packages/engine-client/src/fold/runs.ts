@@ -13,6 +13,7 @@ import {
 } from "@clawtrate/core";
 import {
   recoveryOf,
+  FREE_MODELS_CHOICE,
   RULES_CHOICE,
   type AgentRequest,
   type T3Call,
@@ -341,6 +342,16 @@ export type ReplyInfo = {
   first: boolean;
 } & Pick<Run, "textCall">;
 
+/** Its message to go again at its plan's reset; nothing once something else ended that wait. */
+function atResetOf({ retry }: Turn): Pick<Run, "atReset"> {
+  if (retry === undefined) return {};
+  const { at, state, why } = retry;
+  if (state !== "cancelled")
+    return { atReset: { at, state: state === "queued" ? "sent" : "waiting" } };
+  if (why === "missed") return { atReset: { at, state: "missed" } };
+  return why === "not-runnable" || why === "folder" ? { atReset: { at, state: "not-sent" } } : {};
+}
+
 /**
  * One turn as a run: `text` is its reply, "" when none; `whole` once the engine holds it whole.
  * `first`: no message the conversation draws stands between the turn's own message and its reply,
@@ -395,6 +406,7 @@ export function runOf(
     // never its start time: a failed turn whose message never did is drawn as one that never ran.
     reportedStartAt: turn.status === "failed" && !turn.handed ? null : turn.startedAt,
     ...(turn.handed ? { startSaid: true as const } : {}),
+    ...atResetOf(turn),
     endedAt: turn.endedAt,
     error:
       turn.status === "failed"
@@ -404,8 +416,14 @@ export function runOf(
             ...(turn.failureKind === "usage-limit" && turn.resetsAt !== null
               ? { resetsAt: turn.resetsAt }
               : {}),
-            // Where its program was missing or signed out, when that was another computer.
-            ...((turn.failureKind === "not-found" || turn.failureKind === "not-signed-in") &&
+            ...(turn.failureKind === "usage-limit" && turn.failureChoice === FREE_MODELS_CHOICE
+              ? { free: true as const }
+              : {}),
+            // Where its program was missing, signed out or refused the model, when that was another
+            // computer.
+            ...((turn.failureKind === "not-found" ||
+              turn.failureKind === "not-signed-in" ||
+              turn.failureKind === "model-refused") &&
             turn.worksOn !== undefined
               ? { worksOn: turn.worksOn }
               : {}),

@@ -134,7 +134,6 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - text: Telling it now…
     - paragraph: Spare laptop disconnected. We couldn't confirm how this run ended.
     - status
   - status: That computer is no longer in your list. Edit this message to send it where the bot works now, or cancel it.

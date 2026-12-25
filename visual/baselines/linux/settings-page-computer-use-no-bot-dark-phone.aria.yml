@@ -1,6 +1,6 @@
 - status
 - region "Computer use":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Computer use" [level=3]
   - region "Finish setup":
     - heading "Finish setup" [level=4]
@@ -8,14 +8,16 @@
     - button "Continue setup"
     - link "How it works":
       - /url: https://clawtrate.dev/docs/#watch-a-bot-s-computer
-  - group "Bots on this Mac":
-    - heading "Bots on this Mac" [level=4]
-    - paragraph: No bots yet.
   - group "Mac permissions":
     - heading "Mac permissions" [level=4]
+    - link "How Mac permissions work":
+      - /url: https://clawtrate.dev/docs/#watch-a-bot-s-computer
     - button "Screen Recording On": Screen Recording See what’s on the screen. On
     - button "Accessibility Off": Accessibility Move the pointer, click and type. Off
     - paragraph: Only you can approve a macOS permission. Choose one to open it in System Settings.
+  - group "Bots on this Mac":
+    - heading "Bots on this Mac" [level=4]
+    - paragraph: No bots yet.
   - group "During a session":
     - heading "During a session" [level=4]
     - text: Watch, take over or stop Open Computer beside a bot’s chat to watch. Use Take control to pause a bot immediately. Stop computer use, in the menu bar, ends its session.

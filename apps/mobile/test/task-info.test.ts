@@ -8,10 +8,9 @@ import { NotAvailable } from "@clawtrate/engine-client";
 import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initialComputerState, type ComputerPane } from "../../../packages/core/src/computer.ts";
 import { seenWords } from "../../../packages/ui/src/bots/works-on-words.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
-import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
+import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { TaskInfo } from "../src/screens/TaskInfo.tsx";
 import type { Attachment } from "../src/task-files.ts";
@@ -86,7 +85,6 @@ const state: ClawtrateState = {
     tasksRead: { ...stamp, connectedAt: 5 },
   },
 };
-const VIEWER = "viewer-1";
 /** What the engine client answers when a task's file is opened. */
 let taskFileRead: () => Promise<unknown> = () => new Promise(() => {});
 const drawn: ReactTestRenderer[] = [];
@@ -104,6 +102,8 @@ async function draw(
   transcript?: unknown,
   attachment?: Attachment,
   bot: Bot = BOT,
+  /** `bar`: pushed on the stack under the system's bar; none, drawn beside the list on the open Duo. */
+  { model, bar }: { model?: "task" | "bot"; bar?: NavBarScreenValue } = {},
 ) {
   const send = vi.fn(async (command: BridgeCommand) => {
     if (command.type === "listTaskFiles") return listTaskFiles();
@@ -117,7 +117,6 @@ async function draw(
     send,
     previews: { open },
     client: { store: { get: () => shown, subscribe: () => () => {} } },
-    session: { computerViewer: () => VIEWER },
     redact: (text: string) => text,
     readOn: () => null,
     ...(engine && { engine: true }),
@@ -129,18 +128,23 @@ async function draw(
       createElement(
         ThemeContext.Provider,
         { value: themeFor("dark") },
-        createElement(TaskInfo, {
-          attachment,
-          besideChat: !!attachment,
-          state: shown,
-          opened: stamp,
-          task: { ...task, status: "idle", updatedAt: 1, preview: null, unread: false },
-          bot,
-          transcript,
-          onClose: () => {},
-          left: 0,
-          onPreviewChat: undefined,
-        } as Parameters<typeof TaskInfo>[0]),
+        createElement(
+          NavBarScreen.Provider,
+          { value: bar ?? null },
+          createElement(TaskInfo, {
+            attachment,
+            besideChat: !!attachment,
+            state: shown,
+            opened: stamp,
+            task: { ...task, status: "idle", updatedAt: 1, preview: null, unread: false },
+            bot,
+            transcript,
+            onClose: () => {},
+            left: 0,
+            onPreviewChat: undefined,
+            model,
+          } as Parameters<typeof TaskInfo>[0]),
+        ),
       ),
     );
   let renderer!: ReactTestRenderer;
@@ -327,34 +331,6 @@ describe("Task details", () => {
     expect(buttons(renderer)).not.toContain("Preview");
   });
 
-  it("keeps the computer's login fields above the keyboard as the chat's composer is kept (#2060)", async () => {
-    const signIn: ClawtrateState = {
-      ...state,
-      computer: {
-        ...initialComputerState,
-        desktop: true,
-        panes: {
-          [VIEWER]: {
-            key: TASK.key,
-            desktop: {
-              status: "sign-in",
-              n: 0,
-              asks: "account",
-              refused: false,
-              control: false,
-            },
-          } as ComputerPane,
-        },
-      },
-    };
-    const renderer = await draw(TASK, () => Promise.resolve({ files: [] }), false, signIn);
-    const padding = renderer.root.findByType(KeyboardPadding);
-    const inside = (id: string) =>
-      padding.findAll((node) => typeof node.type === "string" && node.props.testID === id);
-    expect(inside("phone-computer-name")).toHaveLength(1);
-    expect(inside("phone-computer-password")).toHaveLength(1);
-  });
-
   it("says in one grey line that the task's files the engine refuses aren't available yet, with no Try again, Modified, Refresh or Checking…", async () => {
     const renderer = await draw(TASK, () => Promise.reject(new NotAvailable()), true);
     const line = byId(renderer, "task-files-not-yet");
@@ -408,6 +384,28 @@ describe("Task details", () => {
       const [error] = byId(renderer, "task-files-error");
       expect(textOf(error!)).toBe(`Couldn't open a.txt. ${message}${offered.join("")}`);
       expect(buttons(renderer).filter((label) => label === "Try again")).toEqual(offered);
+    },
+  );
+
+  it.each([
+    ["report.pdf", "application/pdf", "PDF"],
+    ["notes.txt", "text/plain; charset=utf-8", "Text"],
+    ["dump.bin", "application/octet-stream", "BIN file"],
+    ["blob", "application/x-unheard-of", "File"],
+  ])(
+    "#1525: a workspace file's details name %s's kind as the desktop does, not its media type",
+    async (name, mimeType, words) => {
+      taskFileRead = async () => ({
+        status: "cannot-show",
+        facts: { name, path: name, size: 45, updatedAt: 1, mimeType },
+        limit: { code: "not-text-or-media", mimeType },
+      });
+      const renderer = await draw(TASK, listed([{ name, updatedAt: 1 }]), true);
+      const [row] = byId(renderer, "task-file-row");
+      await act(async () => row!.props.onPress({ nativeEvent: {} }));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(texts(renderer)).toContain(words);
+      expect(texts(renderer).some((text) => text.includes(mimeType))).toBe(false);
     },
   );
 
@@ -471,6 +469,22 @@ describe("Task details", () => {
     expect(buttons(renderer).some((label) => label?.startsWith("Sort"))).toBe(false);
     expect(buttons(renderer)).not.toContain("Refresh");
     expect(texts(renderer).some((text) => /Checked|Checking/.test(text))).toBe(false);
+  });
+
+  it("#1488: with files handed over and none in the workspace, Files doesn't say No files yet", async () => {
+    const handed = {
+      items: [
+        {
+          id: "reply",
+          timestamp: 1,
+          files: [{ artifactId: "map", name: "Map.pdf", mimeType: "application/pdf", size: 3 }],
+        },
+      ],
+      runs: [],
+    };
+    const renderer = await draw(TASK, listed([]), false, state, handed);
+    expect(byId(renderer, "task-handed-over-files")).toHaveLength(1);
+    expect(texts(renderer)).not.toContain("No files yet");
   });
 
   it("F-448: with no files and the connection gone, still says when the list was last checked, with no sort or Refresh (#2432)", async () => {
@@ -584,6 +598,28 @@ describe("Task details", () => {
       expect(texts(main).filter((text) => text === "Ada")).toHaveLength(1);
       const other = await draw(TASK, files, engine);
       expect(texts(other)).toEqual(expect.arrayContaining(["Water the beds", "Ada"]));
+    },
+  );
+
+  it.each(["task", "bot"] as const)(
+    "#1649: a pushed %s Model page has only the bar's Back; beside the list on the open Duo it keeps its own",
+    async (model) => {
+      const setOptions = vi.fn();
+      const bar = { setOptions, holdBack: vi.fn() };
+      const pushed = await draw(TASK, listed([]), true, state, undefined, undefined, BOT, {
+        model,
+        bar,
+      });
+      expect(byId(pushed, `${model}-model-page`)).toHaveLength(1);
+      expect(setOptions).toHaveBeenLastCalledWith(
+        expect.objectContaining({ headerBackTitle: "Water the beds" }),
+      );
+      expect(byId(pushed, "back")).toEqual([]);
+      const beside = await draw(TASK, listed([]), true, state, undefined, undefined, BOT, {
+        model,
+      });
+      expect(byId(beside, `${model}-model-page`)).toHaveLength(1);
+      expect(buttons(beside)).toContain("Back to task info");
     },
   );
 });

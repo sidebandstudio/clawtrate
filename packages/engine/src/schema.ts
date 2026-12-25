@@ -56,6 +56,11 @@ export const DELETED_BOTS_MIGRATION = 119;
 export const KEPT_FOR_MIGRATION = 120;
 /** What is unread for each person but the original owner (`tasks/marks.ts`). */
 export const UNREAD_CHATS_MIGRATION = 121;
+/** Who made the code a person's device joined with (`devices/rows.ts`). Its number is given here alone. */
+export const MADE_BY_MIGRATION = 122;
+
+/** The messages by when they were sent, for a search (`tasks/state.ts`). */
+export const SEARCH_ORDER_MIGRATION = 123;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -828,7 +833,8 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // A failed turn's retry, which only a person asks for: when it is queued, the subscription it
     // runs on and the folder it may run in, whether it waits, was queued (with its own turn) or was
     // cancelled, and why. Beside the turns, the folder each one's named subscription was confirmed on
-    // when it began; a turn from before, or on a default, has none.
+    // when it began; a turn from before, or on a default, has none. A row cancelled with no `why` is
+    // one whose time was missed, as the engine wasn't running then (`whyOf` in `turns/state.ts`).
     sql: `
       CREATE TABLE retries (
         turn_id TEXT PRIMARY KEY,
@@ -1990,7 +1996,8 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // to it (`audience`), its link's own when null, and whether its words or files are someone else's
     // (`others`). `chat_files`: the files a message came with, as the service names them, and whether
     // they wait (0), are being fetched (1) or came (2).
-    // `chat_offers`: each line that offered a new chat, or began one, by the id its button names.
+    // `chat_offers`: each line that offered a new chat, or began one, by the id its button names,
+    // and each press on Post or Don't post that settled an answer, by its own (`line`: which).
     sql: `
       ALTER TABLE chat_events ADD COLUMN audience TEXT
         CHECK (audience IN ('private', 'shared'));
@@ -2361,6 +2368,18 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       UPDATE tasks SET unread = 0, marked_unread_at = NULL
         WHERE id IN (SELECT task_id FROM unread_chats);
     `,
+  },
+  {
+    version: MADE_BY_MIGRATION,
+    // Who made the code a person's device joined with; null for a device of nobody recorded, and for
+    // one that joined before this was kept.
+    sql: "ALTER TABLE devices ADD COLUMN made_by TEXT;",
+  },
+  {
+    version: SEARCH_ORDER_MIGRATION,
+    // A search reads the newest messages first, a page at a time. Without it, each page goes through
+    // every message. The order they were stored in won't do: chats brought over are stored last.
+    sql: "CREATE INDEX messages_by_time ON messages (created_at, id);",
   },
 ];
 

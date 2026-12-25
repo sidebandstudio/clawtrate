@@ -2,22 +2,34 @@
 // what the app already has of each (its subscription, its folder, the computer it works on) and what
 // the panel just found. The bot that failed comes first, when it can answer; else the first in the
 // sidebar that can. The press is the person's own message, in one fixed sentence.
+//
+// On a subscription at its limit, the panel also says until when, and which other one the bot could
+// use (`limitNote`): the card it was opened from names only one of the same program's.
 import {
+  chatsOwnModel,
+  DEFAULT_MODEL,
   listedBots,
   type Bot,
   type BotBinding,
   type ClawtrateState,
   type HelpCheck,
 } from "@clawtrate/core";
-import { canStartOn } from "./bots/runs-on-words.ts";
+import { canStartOn, providerName, untilWords } from "./bots/runs-on-words.ts";
+
+/** A bot's name in the person's own words: on one line, in quotes it can't end itself. */
+const quoted = (name: string): string =>
+  `"${name.replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu, " ").replace(/["“”]/gu, "'")}"`;
 
 export const HELP_ASK_WORDS = {
   ask: (bot: string) => `Ask ${bot} to fix this`,
   message: (bot: string) =>
-    `Get help found a problem with ${bot}. Find out what's wrong, fix what you can and check that it worked.`,
+    `Get help found a problem with ${quoted(bot)}. Find out what's wrong, fix what you can and check that it worked.`,
   /** No bot can take it over: the panel's own repairs come first, where it has one to press. */
   none: (fixable: boolean) =>
     `No bot can answer right now.${fixable ? " Fix this here first." : ""}`,
+  limitUntil: (until: string) => `The limit lasts until ${until}.`,
+  couldUse: (bot: string, others: string) => `${bot} could use ${others}.`,
+  noOther: (bot: string) => `There is no other subscription ${bot} could use now.`,
 } as const;
 
 /** The programs that run a bot with no model chosen (`CHOICE_REQUIRED` in the engine's frames). */
@@ -37,7 +49,7 @@ export type HelpAsk = { bot: Bot; text: string } | "none" | null;
 export function helpAsk(
   state: Pick<
     ClawtrateState,
-    "connection" | "bots" | "tasksByBot" | "accounts" | "help" | "engineAgents"
+    "connection" | "bots" | "tasksByBot" | "transcripts" | "accounts" | "help" | "engineAgents"
   >,
 ): HelpAsk {
   const { connection, bots, accounts, help, engineAgents } = state;
@@ -51,12 +63,23 @@ export function helpAsk(
   const bindingOf = (bot: Bot): BotBinding | undefined =>
     accounts.bindings.find((each) => each.botId === bot.id);
   const its = bindingOf(failed);
+  // A chat's own model that was refused is the person's to change, with Change model on its line: no
+  // bot has a tool for it. In a new chat the bot goes by its own. The run says which it was refused,
+  // whatever the chat has now.
+  const { key, runId } = help.subject?.run ?? {};
+  const run = state.transcripts[key ?? ""]?.runs.find((each) => each.id === runId);
+  const chats = run
+    ? run.error?.kind === "model-refused" && (run.error.choice ?? DEFAULT_MODEL) !== its?.model
+    : chatsOwnModel(state, failed.id, key);
+  if (chats && wrong.every((check) => check.fix === "model")) return null;
   // What the panel looked at just now holds for each bot on the same subscription here, and a
   // missing program for each bot on it, whatever the app was told before.
   const here = failed.worksOn === undefined;
   const missing = here && wrong.some((check) => check.fix === "install");
   const down = here && wrong.some(({ id }) => id === "program" || id === "subscription");
-  const stopped = wrong.some((check) => STOPS_IT.has(check.id) || check.fix === "model");
+  const stopped = wrong.some(
+    (check) => STOPS_IT.has(check.id) || (check.fix === "model" && !chats),
+  );
   const canAnswer = (bot: Bot): boolean => {
     if (bot.id === failed.id && stopped) return false;
     if (
@@ -83,4 +106,30 @@ export function helpAsk(
   const bot = able.find((each) => !asksItself(each));
   if (bot !== undefined) return { bot, text: HELP_ASK_WORDS.message(failed.name) };
   return able.length === 0 ? "none" : null;
+}
+
+/** What the panel adds under a limit it found; null while the bot's subscription is at none. */
+export function limitNote(
+  state: Pick<ClawtrateState, "bots" | "accounts" | "help">,
+): string | null {
+  const { accounts, bots, help } = state;
+  const now = help?.checkedAt ?? 0;
+  const bot = bots.find((each) => each.id === help?.subject?.botId);
+  const on = accounts.bindings.find((each) => each.botId === bot?.id)?.account;
+  const out = accounts.accounts.find((each) => each.id === on)?.out;
+  if (bot === undefined || out === undefined) return null;
+  if (out.until !== null && out.until <= now) return null;
+  const others = accounts.accounts
+    .filter((each) => each.id !== on && each.status !== "not-found" && canStartOn(each, now))
+    .map((each) => providerName(each, accounts.accounts));
+  return [
+    ...(out.until === null ? [] : [HELP_ASK_WORDS.limitUntil(untilWords(out.until, now))]),
+    others.length === 0
+      ? HELP_ASK_WORDS.noOther(bot.name)
+      : HELP_ASK_WORDS.couldUse(
+          bot.name,
+          // Made here, not as the file loads: the iPhone imports `helpAsk`, and Hermes may lack it.
+          new Intl.ListFormat("en-US", { type: "disjunction" }).format(others),
+        ),
+  ].join(" ");
 }

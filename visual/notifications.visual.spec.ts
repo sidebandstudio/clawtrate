@@ -40,6 +40,12 @@ const stand = (page: Page) =>
     return host ? { shownBot: host.shownBot } : null;
   });
 
+/** The chat the page last told the host is on screen. */
+const chatOnScreen = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { clawtrateChatOnScreen(): string | null }).clawtrateChatOnScreen(),
+  );
+
 /** A task's session id, as the fixture's state has it. */
 const sessionOf = (page: Page, botId: string, key: string) =>
   page.evaluate(
@@ -115,6 +121,23 @@ test.describe("a bot's Notifications switch", () => {
   });
 });
 
+/** The person chooses a notification of this chat, which names no card. */
+async function choose(page: Page, botId: string, taskKey: string) {
+  const chosen = [(await gatewayOf(page))!, botId, taskKey] as const;
+  const session = await sessionOf(page, botId, taskKey);
+  await page.evaluate(
+    ([gatewayId, botId, taskKey, sessionId]) =>
+      (window as unknown as { clawtrateNotifications: Stand }).clawtrateNotifications.choose({
+        gatewayId: gatewayId!,
+        botId: botId!,
+        taskKey: taskKey!,
+        sessionId: sessionId!,
+        card: null,
+      }),
+    [...chosen, session],
+  );
+}
+
 test.describe("what the host is told and what a notification opens", () => {
   test.use(contextFor(WIDE, "dark"));
 
@@ -134,6 +157,177 @@ test.describe("what the host is told and what a notification opens", () => {
     await page.keyboard.press("Escape");
     await expect(settingsPage(page)).toHaveCount(0);
     await expect.poll(async () => (await stand(page))?.shownBot).toBe("otto");
+  });
+
+  test("#5276: the host is told which chat is on screen, and none while Settings covers it", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&notify=on`);
+    const chat = () => chatOnScreen(page);
+    await expect.poll(chat).toMatch(/^agent:otto:/);
+    const shown = await chat();
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settingsPage(page).first()).toBeVisible();
+    await expect.poll(chat).toBeNull();
+    await page.keyboard.press("Escape");
+    await expect.poll(chat).toBe(shown);
+  });
+
+  test("#5276: a chat behind a file in the whole window, a dialog, a picture or the Work pane isn't on screen", async ({
+    page,
+  }) => {
+    const chat = () => chatOnScreen(page);
+    const DISK = "agent:otto:disk-space";
+    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&notify=on`);
+    await expect.poll(chat).toBe(DISK);
+    // A file beside the chat leaves it in sight; in the whole window it covers it.
+    const row = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("disk-report.md", { exact: true }) })
+      .locator(".bot-file-open");
+    await row.click();
+    await expect(page.getByTestId("artifact-reader")).toHaveAttribute("data-state", "content");
+    expect(await chat()).toBe(DISK);
+    await page.getByTestId("artifact-wide").click();
+    await expect(page.locator("[data-covers-window]")).toHaveCount(1);
+    await expect.poll(chat).toBeNull();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-covers-window]")).toHaveCount(0);
+    await expect.poll(chat).toBe(DISK);
+
+    await page.keyboard.press("ControlOrMeta+k");
+    await expect(page.locator("dialog[open]")).toHaveCount(1);
+    await expect.poll(chat).toBeNull();
+    await page.keyboard.press("Escape");
+    await expect.poll(chat).toBe(DISK);
+
+    // The pane beside the chat, then over it once the window is too narrow for both.
+    await page.setViewportSize({ width: 900, height: 900 });
+    await expect(page.getByRole("dialog", { name: "Work" })).toBeVisible();
+    await expect.poll(chat).toBeNull();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect.poll(chat).toBe(DISK);
+
+    // A picture opened larger, over the whole window.
+    await openFixture(page, `scene=artifact-diagram&${OTTO_DISK}&panel=closed`);
+    await page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("deploy-report.md", { exact: true }) })
+      .locator(".bot-file-open")
+      .click();
+    await expect.poll(chat).toBe(DISK);
+    await page.getByTestId("artifact-reader").locator(".md-diagram img").first().click();
+    await expect(page.getByTestId("picture-viewer")).toBeVisible();
+    await expect.poll(chat).toBeNull();
+    await page.keyboard.press("Escape");
+    await expect.poll(chat).toBe(DISK);
+  });
+
+  test("#5276: a bot behind a file in the whole window or a dialog isn't on screen, and one behind only a menu is", async ({
+    page,
+  }) => {
+    const shown = async () => [(await stand(page))?.shownBot, await chatOnScreen(page)];
+    const OTTO = ["otto", "agent:otto:disk-space"];
+    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&notify=on`);
+    await expect.poll(shown).toEqual(OTTO);
+
+    // The person still reads the chat: nothing of it notifies them.
+    await page.locator(':is(.bot, .pin)[data-bot="otto"]').first().click({ button: "right" });
+    await expect(page.getByRole("menu")).toBeVisible();
+    await settle(page);
+    expect(await shown()).toEqual(OTTO);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+
+    await page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("disk-report.md", { exact: true }) })
+      .locator(".bot-file-open")
+      .click();
+    await page.getByTestId("artifact-wide").click();
+    await expect(page.locator("[data-covers-window]")).toHaveCount(1);
+    await expect.poll(shown).toEqual([null, null]);
+    await page.keyboard.press("Escape");
+    await expect.poll(shown).toEqual(OTTO);
+
+    await page.keyboard.press("ControlOrMeta+k");
+    await expect(page.locator("dialog[open]")).toHaveCount(1);
+    await expect.poll(shown).toEqual([null, null]);
+    await page.keyboard.press("Escape");
+    await expect.poll(shown).toEqual(OTTO);
+  });
+
+  test("#5276: choosing a notification closes search and a picture opened larger over its chat, and keeps a dialog", async ({
+    page,
+  }) => {
+    const DISK = "agent:otto:disk-space";
+    await openFixture(page, `scene=artifact-diagram&${OTTO_DISK}&panel=closed&notify=on`);
+    await expect.poll(() => chatOnScreen(page)).toBe(DISK);
+    await page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("deploy-report.md", { exact: true }) })
+      .locator(".bot-file-open")
+      .click();
+    await page.getByTestId("artifact-reader").locator(".md-diagram img").first().click();
+    await expect(page.getByTestId("picture-viewer")).toBeVisible();
+    // The chat the picture covers is the one chosen.
+    await choose(page, "otto", DISK);
+    await expect(page.getByTestId("picture-viewer")).toHaveCount(0);
+    await expect.poll(() => chatOnScreen(page)).toBe(DISK);
+
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.getByTestId("search-palette").getByRole("combobox").fill("disk");
+    await choose(page, "clawtrate-main-bot", HEAT_PUMP);
+    await expect(page.getByTestId("search-palette")).toHaveCount(0);
+    await expect.poll(() => chatOnScreen(page)).toBe(HEAT_PUMP);
+    await expect(page.locator(".composer-input")).toBeFocused();
+
+    // What was typed in a dialog stays.
+    await page.keyboard.press("ControlOrMeta+n");
+    const job = page.getByRole("textbox", { name: "What is it for?" });
+    await job.fill("Keeps my notes in order.");
+    await choose(page, "clawtrate-main-bot", HEAT_PUMP);
+    await expect.poll(async () => (await stand(page))?.shownBot).toBeNull();
+    await expect(job).toHaveValue("Keeps my notes in order.");
+  });
+
+  test("#5276: choosing a notification closes a page of the bot or of its reply opened larger", async ({
+    page,
+  }) => {
+    const DISK = "agent:otto:disk-space";
+    await openFixture(page, `scene=page-study&${OTTO_DISK}&access=admin&panel=closed&notify=on`);
+    const sheet = page.getByTestId("interactive-page");
+    await sheet.getByRole("button", { name: "Expand page" }).click();
+    await expect(sheet.locator("dialog:modal")).toBeVisible();
+    await choose(page, "otto", DISK);
+    await expect(sheet.locator("dialog:modal")).toHaveCount(0);
+    await expect(sheet).toBeVisible();
+    await expect(page.locator(".composer-input")).toBeFocused();
+
+    await page.evaluate((task) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      const text = "```html preview\n<!doctype html><title>Route</title><p>The ridge.</p>\n```";
+      clawtrateFixture.setState((state) => {
+        const transcript = state.transcripts[task]!;
+        const like = transcript.items.findLast((item) => item.role === "assistant")!;
+        const { files: _files, ...reply } = like;
+        const blocks = [{ kind: "text" as const, text, messageId: like.messageId ?? "route" }];
+        const items = transcript.items.map((item) => (item === like ? { ...reply, blocks } : item));
+        return {
+          ...state,
+          transcripts: { ...state.transcripts, [task]: { ...transcript, items } },
+        };
+      });
+    }, DISK);
+    await page.getByRole("button", { name: "Expand preview" }).click();
+    const larger = page.locator("dialog.reply-page-dialog:modal");
+    await expect(larger).toBeVisible();
+    await choose(page, "clawtrate-main-bot", HEAT_PUMP);
+    await expect(larger).toHaveCount(0);
+    await expect.poll(() => chatOnScreen(page)).toBe(HEAT_PUMP);
+    await expect(page.locator(".composer-input")).toBeFocused();
   });
 
   test("F-207: choosing a notification opens that very task, only on the gateway it came from", async ({
@@ -351,7 +545,7 @@ for (const size of [WIDE, PHONE])
       const toggle = settings.getByRole("switch", { name: "Quiet hours" });
       await expect(settings.getByTestId("system-notify-off")).toBeVisible();
       await expect(toggle).toHaveAccessibleDescription(
-        "Your system has notifications off for Clawtrate. Turn them on in System Settings › Notifications › Clawtrate. No notifications from the start to the end time, by this device's clock. When they end, you get one for what still waits for you. Kept on this device.",
+        "Your system has notifications off for Clawtrate. Turn them on in System Settings › Notifications › Clawtrate. No notifications from the start to the end time, by this device's clock. When they end, you get one for what still waits for you and what your routines did. Kept on this device.",
       );
       await toggle.click();
       const from = settings.getByLabel("From", { exact: true });
@@ -377,7 +571,7 @@ test.describe("quiet hours", () => {
     const toggle = settings.getByRole("switch", { name: "Quiet hours" });
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await expect(toggle).toHaveAccessibleDescription(
-      "No notifications from the start to the end time, by this device's clock. When they end, you get one for what still waits for you. Kept on this device.",
+      "No notifications from the start to the end time, by this device's clock. When they end, you get one for what still waits for you and what your routines did. Kept on this device.",
     );
     await expect(settings.getByTestId("quiet-hours-from")).toHaveCount(0);
     await toggle.focus();

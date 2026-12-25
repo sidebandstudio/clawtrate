@@ -1923,6 +1923,35 @@ export function liveCommand(
     }
     case "dismissNotRun":
       return Promise.resolve();
+    case "sendAtReset":
+      update((transcript) => ({
+        ...transcript,
+        runs: transcript.runs.map((run) => {
+          if (run.id !== command.runId) return run;
+          const { atReset: _, ...rest } = run;
+          const at = run.error?.resetsAt;
+          return command.cancel || at === undefined
+            ? rest
+            : { ...rest, atReset: { at, state: "waiting" as const } };
+        }),
+      }));
+      // Its row as the client folds it: at rest while the message waits, else as its run ended.
+      set({
+        ...get(),
+        tasksByBot: Object.fromEntries(
+          Object.entries(get().tasksByBot).map(([botId, tasks]) => [
+            botId,
+            tasks.map((task) => {
+              if (task.key !== OPEN_TASK) return task;
+              const { waitsForReset: _, ...rest } = task;
+              return command.cancel
+                ? { ...rest, status: "failed" as const }
+                : { ...rest, status: "idle" as const, waitsForReset: true as const };
+            }),
+          ]),
+        ),
+      });
+      return Promise.resolve();
     case "retryNotRun": {
       const transcript = get().transcripts[OPEN_TASK];
       const run = transcript?.runs.find((each) => each.id === command.runId);

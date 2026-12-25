@@ -862,6 +862,18 @@ button.status-line[data-tool]:hover > .status-meter {
   line-height: 1.5;
 }
 
+/* "Trying again at 7:20 PM" and Cancel, as far apart as the buttons of the card they are on. */
+.reset-wait {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.turn-error-reason.reset-wait {
+  column-gap: 14px;
+}
+
 .turn-error-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1021,6 +1033,12 @@ button.status-line[data-tool]:hover > .status-meter {
   font-family: inherit;
   font-size: var(--text-sm);
   color: var(--text-muted);
+}
+
+/* The shortcut alone takes the row's free space, so in every row it ends beside the tick's column.
+   Touch shows no shortcut, and the tick keeps to the right by itself. */
+:root:not([data-input="touch"]) .menu-hint + .glyph {
+  margin-left: 0;
 }
 
 .composer-status {
@@ -2632,6 +2650,15 @@ button.reaction {
 /* How that went, under the line. */
 .engine-line-note {
   text-align: center;
+}
+
+/* On a run's card or page, at its start as its other words. */
+.engine-line-note[data-look="card"] {
+  text-align: start;
+}
+
+.turn-error > .engine-line-note {
+  grid-column: 2;
 }
 
 .engine-line code {

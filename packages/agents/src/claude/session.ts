@@ -19,6 +19,7 @@ import type {
   AgentLimits,
   AgentSession,
   LimitWindow,
+  NoticeEvent,
   OpenSessionInput,
   RequestAnswer,
   SessionEvent,
@@ -57,6 +58,15 @@ import {
   type RunQuery,
 } from "./launch.ts";
 import { readClaudeLimits } from "./limits.ts";
+import {
+  folderLook,
+  FolderSettingsError,
+  type FolderSetup,
+  folderSkillName,
+  isFolderSkill,
+  NOTHING_SET,
+  startsAlike,
+} from "./plain.ts";
 import { AsyncQueue } from "./queue.ts";
 import { conversationUsed, loopUsed } from "./usage.ts";
 import type { Clock } from "../clock.ts";
@@ -70,6 +80,12 @@ export const CHANGE_DEADLINE_MS = 30_000;
  * because the program ended is its end, not a refusal.
  */
 export const REFUSAL_SETTLE_MS = 200;
+/** How long a look at the bot's folder may take, and then a change that holds the program. */
+export const LOOK_MS = 5000;
+/** What a turn ends with when its program can't go on as the bot's folder is now. */
+const FOLDER_CHANGED = "This bot's folder changed. Send your message once more.";
+/** The same when it can't be held to what the turn starts with. */
+const UPDATE_TO_ASK = "Update Claude Code to use Ask before changes.";
 /** The model Claude Code names on a message it made itself, such as its own error's. */
 const OWN_MESSAGE_MODEL = "<synthetic>";
 /** What a limited session's answer says in place of the account's address. */
@@ -158,6 +174,22 @@ export interface SessionDeps {
   readonly log: (line: string) => void;
   readonly newUuid: () => string;
   readonly clock: Clock;
+  /**
+   * How the program is started where the bot asks and its folder isn't plain (`plain.ts`), or
+   * where it asks every time.
+   */
+  readonly strict?: FolderSetup;
+  /** Whether the program is late enough to be held to the person's answers alone. */
+  readonly holds?: () => Promise<boolean>;
+  /**
+   * How it would be started now. Fails with `FolderSettingsError` when that can't be told.
+   */
+  readonly heldFolder?: () => Promise<FolderSetup>;
+  /**
+   * For a bot whose rules refuse commands: whether the hook answers for a skill's commands in the
+   * program about to start, and the same asked again before each later start.
+   */
+  readonly skillCommands?: { readonly now: boolean; readonly again: () => Promise<boolean> };
   /** Gives each call of the engine's tool its ticket; `CLAUDE_ENGINE_TICKETS` when not given. */
   readonly engineTickets?: boolean;
 }
@@ -191,6 +223,12 @@ export class ClaudeSession implements AgentSession {
   /** Opened on a stored conversation that Claude Code has not yet confirmed. */
   #resuming: boolean;
   #missing = false;
+  /** What the bot's folder sets up, as last looked at, and as it was when the program started. */
+  #setup: FolderSetup;
+  #started: FolderSetup = NOTHING_SET;
+  #skillCommands: boolean;
+  /** What was last said of the folder's settings, as JSON. */
+  #setupSaid: string | undefined;
   /** Opened on a stored conversation that has not turned out gone: it holds what was said. */
   #resumed: boolean;
   /** The model, effort and speed Claude Code was last told; a new start is given them. */
@@ -226,6 +264,8 @@ export class ClaudeSession implements AgentSession {
   constructor(input: OpenSessionInput, deps: SessionDeps) {
     this.#input = input;
     this.#deps = deps;
+    this.#setup = deps.strict ?? NOTHING_SET;
+    this.#skillCommands = deps.skillCommands?.now === true;
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
     this.#translator = new Translator(this.#secrets, engineServer(input)?.name, (id) =>
       this.#asks.blocked(id),
@@ -241,6 +281,16 @@ export class ClaudeSession implements AgentSession {
       input.asksEveryTime,
       input.ownFolderOnly,
       connectedAsks(input),
+      asksBeforeChanges(input) || asksForAll(input)
+        ? {
+            look: (cwd) => this.#inTime(folderLook(input.cwd, input.env, cwd), "late"),
+            skillName: (name) => folderSkillName(name, this.#started.skills),
+            isOwnSkill: (name) => this.#inTime(isFolderSkill(input.cwd, input.env, name), false),
+            hold: () => this.#hold(),
+            holds: () => this.#fitsFolder(),
+          }
+        : undefined,
+      deps.strict !== undefined,
     );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
@@ -288,6 +338,14 @@ export class ClaudeSession implements AgentSession {
     this.#limit = undefined;
     this.#translator.lastError = undefined;
     this.#emit({ type: "turn_started", turnId: turn.id });
+    if (asksBeforeChanges(this.#input) || asksForAll(this.#input)) {
+      turn.choosing = true;
+      const refused = await this.#fitFolder(turn, input);
+      turn.choosing = false;
+      if (this.#turn !== turn) return;
+      if (turn.stopping) return turn.ended;
+      if (refused !== undefined) return this.#folderChanged(turn, refused);
+    }
     if (input.choice !== undefined) {
       turn.choosing = true;
       const changed = await this.#change(input.choice, turn);
@@ -314,6 +372,146 @@ export class ClaudeSession implements AgentSession {
     const message = this.#message(forConversation(input, this.#resumed));
     if (this.#resumed && input.history !== undefined) turn.given = { uuid: message.uuid!, input };
     this.#push(turn, message);
+  }
+
+  /** Whether Claude Code says `/name` runs one of its own commands (see `#offered`). */
+  async #isProgramsOwn(name: string, turn: Turn): Promise<boolean> {
+    if (!KEPT_OWN_COMMANDS.claude!.includes(name)) return false;
+    const late = this.#deps.clock.sleep(CHANGE_DEADLINE_MS);
+    await Promise.race([this.#initialized, this.#queryEnded, turn.ended, late]);
+    const { rows, names, skills } = this.#offers;
+    const named = (rows ?? []).filter((row) => row?.name === name);
+    const own =
+      named.length > 0 ? named : (rows ?? []).filter((row) => row?.aliases?.includes(name));
+    // Of two rows with one name, Claude Code runs the one it marks.
+    if (rows?.some((row) => row?.builtin === true)) return own.some((row) => row.builtin === true);
+    return (own.length === 1 || names?.includes(name) === true) && !skills.includes(name);
+  }
+
+  /** What `looked` says, or `late` when it takes too long. */
+  #inTime<T>(looked: Promise<T>, late: T): Promise<T> {
+    return Promise.race([looked, this.#deps.clock.sleep(LOOK_MS).then(() => late)]);
+  }
+
+  /**
+   * Looks at the bot's folder for a turn that begins, and starts the program again in the same
+   * conversation when it is to be started otherwise now. Gives why the bot can't work, if it can't.
+   */
+  async #fitFolder(turn: Turn, input: TurnInput): Promise<string | undefined> {
+    let starts = true;
+    let held = true;
+    if (asksBeforeChanges(this.#input)) {
+      const name = input.command === true ? /^\s*\/(\S+)/u.exec(input.text)?.[1] : undefined;
+      starts =
+        name === undefined ||
+        (await this.#isProgramsOwn(name, turn)) ||
+        (await this.#asks.startsWith(name));
+      held = await this.#asks.held(this.#input.cwd);
+    }
+    const again = await this.#lookAgain();
+    if (typeof again === "string") return again;
+    if (again) await this.#readSkillCommands();
+    if (this.#turn !== turn || turn.stopping) return undefined;
+    if (again) this.#startAgain(turn);
+    else if (!starts) return UPDATE_TO_ASK;
+    else if (!held) return FOLDER_CHANGED;
+    if (this.#turn === turn) this.#saySetup();
+    return undefined;
+  }
+
+  /** Whether the program is to be started again for what the folder sets up now, or why it can't. */
+  async #lookAgain(): Promise<boolean | string> {
+    if (!this.#holdsFolder()) return false;
+    try {
+      this.#setup = (await this.#deps.heldFolder?.()) ?? NOTHING_SET;
+    } catch (error) {
+      return error instanceof FolderSettingsError ? error.message : FOLDER_CHANGED;
+    }
+    if (startsAlike(this.#setup, this.#started)) return false;
+    return (await this.#deps.holds?.()) === true || FOLDER_CHANGED;
+  }
+
+  /** Asks the program's version again where the bot's rules refuse commands, right before a start. */
+  async #readSkillCommands() {
+    this.#skillCommands = (await this.#deps.skillCommands?.again()) === true;
+  }
+
+  /** Whether what the bot's folder sets up is looked at, and only the person's answers count. */
+  #holdsFolder(): boolean {
+    return this.#asks.strict || asksForAll(this.#input);
+  }
+
+  /** Whether the running program has nothing of the bot's folder that can't be held to an answer. */
+  async #fitsFolder(): Promise<boolean | "late"> {
+    try {
+      const { without } = (await this.#deps.heldFolder?.()) ?? NOTHING_SET;
+      return without.every((source) => this.#started.without.includes(source));
+    } catch (error) {
+      return error instanceof FolderSettingsError && error.refusal === "unchecked" && "late";
+    }
+  }
+
+  /** Says once what the folder's settings mean for the bot: the one thing that matters most. */
+  #saySetup() {
+    if (asksForAll(this.#input)) return;
+    const { missing, skillsOut: skills, servers } = this.#setup;
+    const mark = [...(missing ?? []), ...(skills ? [`${skills}-skills`] : [])].join() || "none";
+    const notice: NoticeEvent["notice"] | undefined =
+      missing !== undefined
+        ? { kind: "folder_settings_off", helpers: false, mark, missing, ...(skills && { skills }) }
+        : this.#asks.strict && servers.length > 0
+          ? { kind: "folder_tools_off" }
+          : this.#asks.folderAsks
+            ? { kind: "folder_asks_each" }
+            : undefined;
+    const said = JSON.stringify(notice);
+    if (notice === undefined || said === this.#setupSaid) return;
+    this.#setupSaid = said;
+    this.#emit({ type: "notice", notice });
+  }
+
+  /** Starts the program again for the folder as last looked at, in the same conversation. */
+  #startAgain(turn: Turn) {
+    const query = this.#query;
+    const conversation = this.#state.agentSessionId;
+    this.#query = null;
+    this.#prompts.end();
+    query?.close();
+    this.#resuming = conversation !== undefined;
+    this.#resumed = conversation !== undefined;
+    this.#fits = false;
+    if (asksBeforeChanges(this.#input)) this.#asks.startedStrict();
+    try {
+      this.#start(conversation);
+    } catch {
+      return this.#finish();
+    }
+    // What was steered in meanwhile.
+    turn.outstanding = [];
+    for (const message of turn.messages.splice(0)) this.#push(turn, message);
+  }
+
+  /** Has only the person's answers count in the program, running or not yet; whether that holds. */
+  async #hold(): Promise<boolean | "late"> {
+    if ((await this.#deps.holds?.()) !== true) return false;
+    const taken = this.#query?.applyFlagSettings({ disableAllHooks: true }).then(
+      () => true,
+      () => false,
+    );
+    // First that, whatever the look says. Without a program yet, it is started so (`queryOptions`).
+    const held = taken === undefined || (await this.#inTime(taken, false));
+    const fits = await this.#fitsFolder();
+    return fits === true ? held : fits;
+  }
+
+  /** Ends the turn and the program: the next turn opens one for the bot's folder as it is then. */
+  #folderChanged(turn: Turn | null, message = FOLDER_CHANGED) {
+    if (turn)
+      this.#endTurn(turn, {
+        outcome: "failed",
+        failure: { kind: "other", message },
+      });
+    void this.close();
   }
 
   /**
@@ -454,6 +652,13 @@ export class ClaudeSession implements AgentSession {
             : (this.#turn?.id ?? null),
           hookInput,
         ),
+      // The bot's folder is looked at before the next call, as a call can have changed it.
+      ...(asksBeforeChanges(input) && {
+        afterTool: async ({ cwd }: HookInput) => {
+          await this.#asks.held(cwd).catch(() => {});
+          return {};
+        },
+      }),
       ...((this.#deps.engineTickets ?? CLAUDE_ENGINE_TICKETS) && input.toolServer?.ticket
         ? {
             ticketTool: async (hookInput: HookInput) =>
@@ -468,10 +673,12 @@ export class ClaudeSession implements AgentSession {
       stderr,
     };
     const { executable } = this.#deps;
+    const strict = this.#holdsFolder() ? this.#setup : undefined;
+    this.#started = strict ?? NOTHING_SET;
     const options =
       input.answersOnly === true
         ? limitedQueryOptions(input, executable, stderr)
-        : queryOptions(input, executable, callbacks);
+        : queryOptions(input, executable, callbacks, strict, this.#skillCommands);
     this.#prompts = new AsyncQueue<SDKUserMessage>();
     this.#translator = new Translator(this.#secrets, engineServer(input)?.name, (id) =>
       this.#asks.blocked(id),
@@ -573,6 +780,7 @@ export class ClaudeSession implements AgentSession {
     if (message.type === "system" && message.subtype === "init") {
       this.#resuming = false;
       const servers = toolServersOf(message.mcp_servers);
+      if (this.#holdsFolder() && this.#folderServerOn(servers)) return this.#folderChanged(turn);
       const server = servers.find((entry) => entry.name === TOOL_SERVER_NAME);
       if (server?.status === "failed") {
         this.#deps.log(`Claude Code could not reach tool server "${TOOL_SERVER_NAME}"`);
@@ -695,7 +903,8 @@ export class ClaudeSession implements AgentSession {
         ? []
         : [
             {
-              name: row.name,
+              // Of a skill of the folder's the name it has there, however it was given.
+              name: this.#nameThere(row.name),
               kind: skills.has(row.name) ? "skill" : "command",
               description: row.description,
               hint: row.argumentHint,
@@ -710,6 +919,21 @@ export class ClaudeSession implements AgentSession {
     if (shown === this.#reported) return;
     this.#reported = shown;
     this.#emit({ type: "commands", commands });
+  }
+
+  /** `name`, without the plugin's before it for a skill of the folder's that was given as one. */
+  #nameThere(name: string): string {
+    const plugin = folderSkillName(name, this.#started.skills);
+    return plugin === name ? name : name.slice(name.indexOf(":") + 1);
+  }
+
+  /** Whether a tool server the bot's folder brings started, where they stay off. */
+  #folderServerOn(servers: readonly ToolServer[]): boolean {
+    return servers.some(
+      ({ name, status, source }) =>
+        status !== "disabled" &&
+        (source === undefined ? this.#setup.servers.includes(name) : source === "project"),
+    );
   }
 
   /** Reports the tools the first frame lists and its tool servers, when they differ from the last report. */
@@ -881,30 +1105,51 @@ export class ClaudeSession implements AgentSession {
       this.#emit({ type: "session", status: "ready", conversationGone: true });
       this.#prompts.end();
       if (this.#state.status === "closed") return;
-      try {
-        this.#start(undefined);
-      } catch {
-        return this.#finish();
-      }
-      if (turn) {
-        turn.begun = false;
-        turn.outstanding = [];
-        // The turn's own message, now with the conversation so far, which the new one holds none
-        // of; still under its uuid, as it was never answered.
-        const { given } = turn;
-        turn.given = undefined;
-        const messages = turn.messages
-          .splice(0)
-          .map((each) =>
-            given !== undefined && each.uuid === given.uuid
-              ? { ...this.#message(given.input), uuid: each.uuid }
-              : each,
-          );
-        for (const message of messages) this.#push(turn, message);
-      }
+      const looks = asksBeforeChanges(this.#input) || asksForAll(this.#input);
+      if (looks || this.#deps.skillCommands !== undefined) void this.#lookThenStart(turn);
+      else this.#startAnew(turn);
       return;
     }
     this.#finish();
+  }
+
+  /** Starts the program again, once what its start goes by is looked at: its folder, its version. */
+  async #lookThenStart(turn: Turn | null) {
+    if (turn) turn.choosing = true;
+    const held = !asksBeforeChanges(this.#input) || (await this.#asks.held(this.#input.cwd));
+    const again = await this.#lookAgain();
+    await this.#readSkillCommands();
+    if (turn) turn.choosing = false;
+    if (this.#state.status === "closed") return;
+    if (typeof again === "string") return this.#folderChanged(this.#turn, again);
+    if (!again && !held) return this.#folderChanged(this.#turn);
+    if (again && asksBeforeChanges(this.#input)) this.#asks.startedStrict();
+    this.#startAnew(this.#turn);
+  }
+
+  /** Starts the program on a conversation that begins, with the messages `turn` had sent. */
+  #startAnew(turn: Turn | null) {
+    try {
+      this.#start(undefined);
+    } catch {
+      return this.#finish();
+    }
+    if (turn) {
+      turn.begun = false;
+      turn.outstanding = [];
+      // The turn's own message, now with the conversation so far, which the new one holds none
+      // of; still under its uuid, as it was never answered.
+      const { given } = turn;
+      turn.given = undefined;
+      const messages = turn.messages
+        .splice(0)
+        .map((each) =>
+          given !== undefined && each.uuid === given.uuid
+            ? { ...this.#message(given.input), uuid: each.uuid }
+            : each,
+        );
+      for (const message of messages) this.#push(turn, message);
+    }
   }
 
   #finish() {
@@ -1111,6 +1356,8 @@ export class ClaudeSession implements AgentSession {
     for (const event of this.#open.settle(turn.id)) this.#emit(event);
     this.#emit({ type: "turn_ended", turnId: turn.id, ...ending } as TurnEndedEvent);
     turn.end();
+    // Its calls were refused for the folder as it is now: the next turn opens the program anew.
+    if (this.#asks.unheld) void this.close();
   }
 
   /** Every string a person reads has the secrets taken out. Nothing follows the closed event. */
@@ -1130,7 +1377,16 @@ export class ClaudeSession implements AgentSession {
 interface ToolServer {
   readonly name: string;
   readonly status?: unknown;
+  readonly source?: unknown;
 }
+
+/** Whether the bot asks before changes of its own setting, and isn't held to more than that. */
+export const asksBeforeChanges = (input: OpenSessionInput): boolean =>
+  input.permissionMode === "ask" && input.asksEveryTime !== true && input.answersOnly !== true;
+
+/** Whether it asks before each thing it does, for work that came from elsewhere. */
+export const asksForAll = (input: OpenSessionInput): boolean =>
+  input.permissionMode === "ask" && input.asksEveryTime === true && input.answersOnly !== true;
 
 /** The first frame's tool servers, each an object with a name; anything else is left out. */
 function toolServersOf(given: unknown): ToolServer[] {

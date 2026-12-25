@@ -508,17 +508,23 @@ describe("a turn's end", () => {
   function turns(
     e: ReturnType<typeof setUp>,
     record: EngineRecord,
-    ends: ("say" | "limits" | "signed-out")[],
+    ends: ("say" | "limits" | "signed-out" | "used-up")[],
   ) {
     const readLimits = vi.fn(async (): Promise<AgentLimits | undefined> => used(61));
     const scripted = new ScriptedAgent({
       turns: ends.map((end) =>
-        end !== "signed-out"
+        end === "say" || end === "limits"
           ? [
               ...(end === "limits" ? [{ type: "limits" as const, limits: used(95) }] : []),
               { type: "say" as const, pieces: ["Hi."] },
             ]
-          : [{ type: "end", outcome: "failed", failure: { kind: "not_signed_in" } }],
+          : [
+              {
+                type: "end",
+                outcome: "failed",
+                failure: { kind: end === "used-up" ? "usage_limit" : "not_signed_in" },
+              },
+            ],
       ),
     });
     const adapter: AgentAdapter = {
@@ -584,6 +590,21 @@ describe("a turn's end", () => {
     // One opened since does.
     await turn(await task("Otto"));
     await vi.waitFor(() => expect(e.limits()?.windows[0]?.usedPercent).toBe(61));
+  });
+
+  it("#5276: a usage limit of the account before doesn't mark the one signed in since", async () => {
+    const e = setUp();
+    const { task, turn } = turns(e, e.record, ["used-up", "used-up", "used-up"]);
+    const marked = () => e.record.view((state) => state.subscriptionState("claude")?.outAt != null);
+    const taskId = await task();
+    await turn(taskId);
+    expect(marked()).toBe(true);
+    e.reads.forget("claude");
+    expect(marked()).toBe(false);
+    await turn(taskId);
+    expect(marked()).toBe(false);
+    await turn(await task("Otto"));
+    expect(marked()).toBe(true);
   });
 
   it("#4655: a turn that failed signed out asks nothing", async () => {

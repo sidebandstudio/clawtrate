@@ -14,12 +14,13 @@
 // once, and a drop a stop cut short is finished, after a restart too. One whose bot a person at
 // home removed meanwhile ends there.
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { checkAskFirst, checkRules } from "@clawtrate/agents";
+import { ANOTHER_COMPUTER, botMovedLine } from "./bots/ask-words.ts";
 import { BOT_FOLDER } from "./bots/bot.ts";
-import { BotError, hashText, isDeviceName, PLAIN_NAME } from "./bots/files.ts";
+import { BotError, hashText, isDeviceName, isOwnName, PLAIN_NAME } from "./bots/files.ts";
 import {
   BOT_ENGINE_FILES,
   BOT_FILE_MAX_BYTES,
@@ -29,16 +30,19 @@ import {
   readBotFileBytes,
   readBotPicture,
   writeBotFile,
+  type DiskNames,
 } from "./bots/index.ts";
 import { line, MACHINE_SOURCE, WORKING, type BotRow } from "./bots/record.ts";
+import { RECEIVED_FOLDER } from "./bots/received.ts";
 import {
   addReferenceFile,
-  foldedName,
   readReferenceFile,
   referenceFiles,
+  REFERENCES_FOLDER,
 } from "./bots/references.ts";
 import { recheckFolder } from "./bots/work.ts";
 import type { CheckIn } from "./checkins/state.ts";
+import { isGoogleReads, type GoogleRead } from "./connections/google-models.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
 import { staysAside } from "./library/rows.ts";
 import { writersLeaving } from "./moved-writer.ts";
@@ -47,7 +51,7 @@ import type { Decider, NewEvent, Payload, Projector } from "./types.ts";
 import { compareVersions, VERSION_PATTERN } from "./version.ts";
 import { isRunsADay } from "./turns/run-limit.ts";
 import { isWeekLimitAsked, weekLimitKept, type KeptWeekLimit } from "./turns/week-limit.ts";
-import { isOffered, PERMISSIONS } from "./wire/frames.ts";
+import { AGENT_NAMES, isOffered, PERMISSIONS } from "./wire/frames.ts";
 import { REPORT_ID_PREFIX } from "./worker.ts";
 
 // These words stay as they are: the home's go on the wire, where a machine of any version matches
@@ -110,13 +114,47 @@ export const skillAside = (name: string): string =>
 export const skillWaits = (name: string): string =>
   `That bot's own skill named ${name} is still in its archive. If the bot has a newer skill named ${name}, rename or remove that one. Then send the bot a message, and move it.`;
 export const UNREADABLE = "Some of that bot couldn't be read, so it can't move.";
+/** A sentence is at most this long, so the app shows it whole (`MAX_MOVE_REASON_CHARS` in the core). */
+const SENTENCE_CHARS = 500;
+/** A file's name in a sentence is at most this long, and shorter beside a bot's long name. */
+const NAME_IN_WORDS_CHARS = 100;
+/** What a sentence of two files has besides their names and the bot's, its computer's among it. */
+const WORDS_CHARS = 200;
+/**
+ * A file's name in a sentence about `bot`, with no character that breaks its line or turns it round.
+ * A long one is cut in its middle, so the app shows the sentence to its end.
+ */
+const inWords = (name: string, bot = ""): string => {
+  const shown = name.replace(/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu, "?");
+  const room = Math.floor((SENTENCE_CHARS - WORDS_CHARS - 3 * bot.length) / 2);
+  const most = Math.min(NAME_IN_WORDS_CHARS, room);
+  if (shown.length <= most) return shown;
+  return `${shown.slice(0, most - 13)}\u2026${shown.slice(-12)}`.replace(/\p{Cs}/gu, "");
+};
 export const fileTooLarge = (name: string): string =>
-  `That bot's file ${name} is larger than 1 MB, so it can't move.`;
-/** The home's disk can't hold all its files: `names` are those that differ only in capitals. */
-export const sameNames = (bot: string, names: readonly string[]): string =>
-  names.length === 2
-    ? `${bot} has two files whose names differ only in capitals: ${names[0]} and ${names[1]}. Ask ${bot} to rename one, then move ${bot} again.`
-    : `${bot} has files whose names differ only in capitals, such as ${names[0]} and ${names[1]}. Ask ${bot} to rename them, then move ${bot} again.`;
+  `That bot's file ${inWords(name)} is larger than 1 MB, so it can't move.`;
+/** The home, where a sentence names it part way through: `moveWords` puts its computer there. */
+export const HOME = "the engine this computer joined";
+/** The home's disk can't hold all its files: `names` are those it takes as another's, side by side. */
+export const sameNames = (bot: string, names: readonly string[]): string => {
+  const [one, other] = names.slice(0, 2).map((name) => inWords(name, bot));
+  const byCapitals = Map.groupBy(names, (name) => name.toLowerCase());
+  const which = [...byCapitals.values()].every((alike) => alike.length > 1)
+    ? "whose names differ only in capitals"
+    : `with names that ${HOME} can't tell apart`;
+  return names.length === 2
+    ? `${bot} has two files ${which}: ${one} and ${other}. Ask ${bot} to rename one, then move ${bot} again.`
+    : `${bot} has files ${which}, such as ${one} and ${other}. Ask ${bot} to rename them, then move ${bot} again.`;
+};
+/** The home can't hold a file by the name it has: `names` are all such files. */
+export const cantHold = (bot: string, names: readonly string[]): string => {
+  const [one, other] = names.slice(0, 2).map((name) => inWords(name, bot));
+  if (names.length === 1) {
+    return `${bot} has a file whose name ${HOME} can't hold: ${one}. Ask ${bot} to rename it, then move ${bot} again.`;
+  }
+  const more = names.length === 2 ? ` and ${other}` : `, ${other} and ${names.length - 2} more`;
+  return `${bot} has files whose names ${HOME} can't hold: ${one}${more}. Ask ${bot} to rename them, then move ${bot} again.`;
+};
 export const MESSAGE_FILES =
   "That bot's chats have files sent with messages, which can't move yet.";
 export const MESSAGE_TOO_LONG = "That bot's chats have a message too long to move.";
@@ -225,6 +263,13 @@ export interface MovingBot {
   weekLimit?: { tokens: number; pause: boolean; until?: number };
   /** It may only look at a Mac it is given (`bots/mac-level.ts`). */
   macViewOnly?: true;
+  /**
+   * What it has read of a Google account, when anything (`connections/google-models.ts`): it is held
+   * to that there too.
+   */
+  googleRead?: GoogleRead[];
+  /** It has files that others may have given it, as they used this engine too (`chat/tables.ts`). */
+  othersFiles?: true;
 }
 
 /**
@@ -240,6 +285,8 @@ export const MOVED_LIMITS = [
   "runsADay",
   "weekLimit",
   "macViewOnly",
+  "googleRead",
+  "othersFiles",
 ] as const;
 
 /** Whether the bot is limited so: what a new bot has not. A one-week limit that has ended is none. */
@@ -308,10 +355,10 @@ export interface OwnBots {
    */
   bringBack(botId: string, parent: string): void;
   /**
-   * The bot as it goes, or why it can't. `apart`: the home it goes to holds two files whose names
-   * differ only in capitals.
+   * The bot as it goes, or why it can't. `names`: which names of files the home it goes to holds;
+   * without it only plain ones, and none that differ only in capitals.
    */
-  read(botId: string, apart?: boolean): Leaving | string;
+  read(botId: string, names?: DiskNames): Leaving | string;
   /**
    * Ends the bot here once its home holds it, unless it changed since `read` gave `digest`: its
    * folder goes to `to`, where `work` runs it, and it is removed with no folder to put back, kept
@@ -483,31 +530,87 @@ function settingsOf(row: BotRow, botsRoot: string, here: boolean): MovingBot | s
 
 /**
  * The plain files of a bot's folder that the home has once it has moved: its own files at the top,
- * and its memory.
+ * its memory, and what each of its skills says. A hidden one, or one in a hidden folder, is none.
  */
 function ownNames(folder: string): string[] {
   const own: readonly string[] = BOT_OWN_FILES;
   const names: string[] = [];
   const walk = (parts: string[]): void => {
     for (const entry of readdirSync(join(folder, ...parts), { withFileTypes: true })) {
-      if (!PLAIN_NAME.test(entry.name) || isDeviceName(entry.name)) continue;
+      if (entry.name.startsWith(".")) continue;
       const path = [...parts, entry.name];
-      if (parts.length === 0 && entry.name === "memory" && entry.isDirectory()) walk(path);
-      else if (parts.length > 0 && entry.isDirectory()) walk(path);
-      else if (!entry.isFile()) continue;
-      else if (parts.length === 0 ? own.includes(entry.name) : entry.name.endsWith(".md")) {
-        names.push(path.join("/"));
-      }
+      const [top] = path;
+      const depth = parts.length;
+      if (entry.isDirectory()) {
+        if (top === "memory" || (top === "skills" && depth < 2)) walk(path);
+      } else if (!entry.isFile()) continue;
+      else if (depth === 0 ? own.includes(entry.name) : isNote(path)) names.push(path.join("/"));
     }
   };
   walk([]);
   return names;
 }
 
-/** Those of `names` that differ from another of them only in capitals, side by side. */
-function namedAlike(names: readonly string[]): string[] {
-  const alike = Map.groupBy(names, foldedName);
-  return [...alike.values()].filter((group) => group.length > 1).flat();
+/** Whether this file, by its parts below the bot's folder, is one of its memory or tells a skill. */
+const isNote = (path: readonly string[]): boolean =>
+  path[0] === "memory"
+    ? path.at(-1)!.endsWith(".md")
+    : path[0] === "skills" && path.length === 3 && path[2] === "SKILL.md";
+
+/**
+ * Whether the bot's folder has a file that a person or another bot gave it. A folder for them that
+ * can't be looked into counts as having one.
+ */
+const hasGivenFiles = (folder: string): boolean =>
+  [REFERENCES_FOLDER, RECEIVED_FOLDER].some((each) => {
+    const at = join(folder, each);
+    try {
+      return lstatSync(at, { throwIfNoEntry: false }) !== undefined && readdirSync(at).length > 0;
+    } catch {
+      return true;
+    }
+  });
+
+/** The longest name of a file or a folder: it is first made under one 42 bytes longer. */
+const NAME_BYTES_MAX = 255 - 42;
+
+/** Whether the home can hold the file `name` of a bot's folder. */
+const isHeld = (name: string, { takesNames }: DiskNames): boolean =>
+  name
+    .split("/")
+    .every(
+      (part) =>
+        isOwnName(part) &&
+        (takesNames || PLAIN_NAME.test(part)) &&
+        Buffer.byteLength(part) <= NAME_BYTES_MAX,
+    );
+
+/** What a path is found by on the home's disk: two with one key are one there. */
+function keyOn({ tellsCaseApart, tellsAccentsApart }: DiskNames, path: string): string {
+  const spelled = (text: string) => (tellsAccentsApart ? text : text.normalize("NFD"));
+  if (tellsCaseApart) return spelled(path);
+  // As a disk folds letters: a sharp s is ss there, and an i without its dot stays apart from i.
+  const folded = spelled(path)
+    .split("\u0131")
+    .map((part) => part.toLowerCase().toUpperCase());
+  return spelled(folded.join("\u0131"));
+}
+
+/** Those of `names` the home's disk takes as another of them, or as a folder of one, side by side. */
+export function namedAlike(names: readonly string[], home: DiskNames): string[] {
+  /** For each folder on the way to a file, the first file in it. */
+  const folders = new Map<string, string>();
+  for (const name of names) {
+    for (let at = name.indexOf("/"); at !== -1; at = name.indexOf("/", at + 1)) {
+      const key = keyOn(home, name.slice(0, at));
+      if (!folders.has(key)) folders.set(key, name);
+    }
+  }
+  return [...Map.groupBy(names, (name) => keyOn(home, name))].flatMap(([key, alike]) => {
+    const within = folders.get(key);
+    const group = within === undefined ? alike : [...alike, within];
+    return group.length > 1 ? group : [];
+  });
 }
 
 /**
@@ -520,6 +623,13 @@ const movedBefore = (row: BotRow, joinKey: string): boolean =>
   row.arrivalJoin !== joinKey &&
   row.arrivalJoin.split("/")[0] === joinKey.split("/")[0];
 
+/** What a home that doesn't say which names it holds can hold for certain. */
+const PLAIN_NAMES: DiskNames = {
+  takesNames: false,
+  tellsCaseApart: false,
+  tellsAccentsApart: false,
+};
+
 /** This engine's side: what a move reads of a bot, and its drop once the home holds it. */
 export function ownBots(options: {
   record: EngineRecord;
@@ -530,7 +640,8 @@ export function ownBots(options: {
 }): OwnBots {
   const { record, botsRoot, closeBot, now = Date.now } = options;
 
-  const look = (botId: string, apart = false): Leaving | string => {
+  /** With null for `home`, the names of its files aren't checked again. */
+  const look = (botId: string, home: DiskNames | null = PLAIN_NAMES): Leaving | string => {
     const row = record.view((state) => state.bot(botId));
     const dropped = row?.status === "removed" && row.arrivalUnconfirmed;
     if (row?.status === "failed" && row.failure === "missing") return FOLDER_GONE;
@@ -547,8 +658,18 @@ export function ownBots(options: {
       const stays = staysAside(own, aside, shared.copy(skillId, botId));
       return (stays ? skillAside : skillWaits)(basename(aside.at));
     }
-    const bot = settingsOf(row, botsRoot, here);
-    if (typeof bot === "string") return bot;
+    const settings = settingsOf(row, botsRoot, here);
+    if (typeof settings === "string") return settings;
+    const folder = join(botsRoot, botId);
+    const { googleRead, others } = record.view((state) => ({
+      googleRead: state.googleReads(botId),
+      others: state.othersFiles(),
+    }));
+    const bot: MovingBot = {
+      ...settings,
+      ...(googleRead.length > 0 && { googleRead }),
+      ...(others && hasGivenFiles(folder) && { othersFiles: true }),
+    };
     const tasks = dropped ? [] : tasksOf(record, botId, now());
     const listed = allOf<{ id: string }>(record, "checkins.list", { botId }, "checkIns");
     if (tasks === undefined || listed === undefined) return UNREADABLE;
@@ -556,6 +677,15 @@ export function ownBots(options: {
       const each = record.view((state) => state.checkIn(id));
       return each === undefined ? [] : [routineOf(each)];
     });
+    /**
+     * What is read of the bot after its own part went: refused once it has read more of a Google
+     * account than that part says, as the home would hold it with too little of its mark.
+     */
+    const asMarked = <T>(read: T): T => {
+      const since = record.view((state) => state.googleReads(botId));
+      if (since.length > googleRead.length) throw new MoveRefused(MOVE_CHANGED);
+      return read;
+    };
     const digest = createHash("sha256");
     /** What goes, without the little each part has around it. */
     let bytes = 0;
@@ -574,7 +704,6 @@ export function ownBots(options: {
       // Where one chat ends and the next begins.
       digest.update("\n");
     }
-    const folder = join(botsRoot, botId);
     const given = here ? record.referencesGiven(botId) : [];
     // A file given that is gone or changed since is one the bot no longer has, here as there.
     const has = new Set(
@@ -586,15 +715,19 @@ export function ownBots(options: {
       try {
         // Its own files, never one its agent's program keeps in a folder of its own.
         files = listBotFiles(botsRoot, botId).filter((file) => !file.name.startsWith("."));
+        const named = ownNames(folder);
+        const stuck = home === null ? [] : named.filter((name) => !isHeld(name, home));
+        if (stuck.length > 0) return cantHold(row.name, stuck);
         // What the drop takes out of its folder is only ever what went.
         const listedNames = new Set(files.map((file) => file.name));
-        if (!ownNames(folder).every((name) => listedNames.has(name))) return UNREADABLE;
+        if (!named.every((name) => listedNames.has(name))) return UNREADABLE;
       } catch {
         return UNREADABLE;
       }
       const large = files.find((file) => file.hash === null);
       if (large !== undefined) return fileTooLarge(large.name);
-      const alike = apart ? [] : namedAlike(files.map((file) => file.name));
+      const names = files.map((file) => file.name);
+      const alike = home === null ? [] : namedAlike(names, home);
       if (alike.length > 0) return sameNames(row.name, alike);
     }
     // A file goes as base64, and one a person gave as its text.
@@ -616,27 +749,31 @@ export function ownBots(options: {
       ...(here && { folder }),
       digest: digest.digest("hex"),
       files: () =>
-        files.map(({ name }) => {
-          try {
-            const { bytes } = readBotFileBytes(botsRoot, botId, name);
-            if (bytes !== null) return { name, bytes };
-          } catch (error) {
-            if (!(error instanceof BotError)) throw error;
-          }
-          throw new MoveRefused(UNREADABLE);
-        }),
+        asMarked(
+          files.map(({ name }) => {
+            try {
+              const { bytes } = readBotFileBytes(botsRoot, botId, name);
+              if (bytes !== null) return { name, bytes };
+            } catch (error) {
+              if (!(error instanceof BotError)) throw error;
+            }
+            throw new MoveRefused(UNREADABLE);
+          }),
+        ),
       references: () =>
-        references.map(({ name, addedAt, imported }) => {
-          try {
-            const text = readReferenceFile(folder, name, given);
-            return { name, text, addedAt, ...(imported && { imported }) };
-          } catch (error) {
-            if (error instanceof BotError) throw new MoveRefused(MOVE_CHANGED);
-            throw error;
-          }
-        }),
+        asMarked(
+          references.map(({ name, addedAt, imported }) => {
+            try {
+              const text = readReferenceFile(folder, name, given);
+              return { name, text, addedAt, ...(imported && { imported }) };
+            } catch (error) {
+              if (error instanceof BotError) throw new MoveRefused(MOVE_CHANGED);
+              throw error;
+            }
+          }),
+        ),
       pages: (taskId) => {
-        const entries = entriesOf(record, taskId);
+        const entries = asMarked(entriesOf(record, taskId));
         if (typeof entries === "string") throw new MoveRefused(entries);
         return pagesOf(entries);
       },
@@ -693,7 +830,7 @@ export function ownBots(options: {
       await closeBot(botId);
       // Nothing waits from this look to the drop's commit: what the home has is all there is.
       // Its names were checked as it was read, and are part of the digest.
-      const found = look(botId, true);
+      const found = look(botId, null);
       if (typeof found === "string") return found;
       if (found.digest !== digest) return MOVE_CHANGED;
       try {
@@ -763,14 +900,48 @@ export function ownBots(options: {
 
 export type Ask = (body: Payload) => Promise<unknown>;
 
+/** One bot as it goes to its home, told as in `moveOut`; refused before anything of it goes. */
+export function leavingFor(
+  own: OwnBots,
+  parent: string,
+  joinKey: string,
+  from: string,
+  weekLimits = false,
+  askFirst = false,
+  limits: readonly unknown[] = [],
+  names?: DiskNames,
+): Leaving {
+  own.bringBack(from, parent);
+  const leaving = own.read(from, names);
+  if (typeof leaving === "string") throw new MoveRefused(leaving);
+  // Only the engine it was dropped for holds what came of it: another would take it as removed.
+  if (leaving.dropped && leaving.joinKey !== null && leaving.joinKey !== joinKey)
+    throw new OtherJoin(leaving.joinKey ? MOVE_OTHER_JOIN : MOVE_UNKNOWN_JOIN);
+  // Refused before anything goes: the person updates that engine. Only one whose weekly limit
+  // alone keeps it here is told that removing the limit helps too.
+  if (!leaving.dropped) {
+    const missing = MOVED_LIMITS.filter(
+      (limit) => isLimited(leaving, limit) && !limits.includes(limit),
+    );
+    if (leaving.bot.askFirst !== undefined && !askFirst) throw new MoveRefused(MOVE_NO_ASK_FIRST);
+    if (missing.some((limit) => limit !== "weekLimit")) throw new MoveRefused(MOVE_NO_LIMITS);
+    if (leaving.weekLimited && !weekLimits) throw new MoveRefused(MOVE_NO_WEEK_LIMIT);
+    if (missing.length > 0) throw new MoveRefused(MOVE_NO_LIMITS);
+  }
+  // A folder renames only within its disk: refused before anything goes.
+  if (leaving.folder !== undefined && statSync(leaving.folder).dev !== statSync(parent).dev) {
+    throw new MoveRefused(OTHER_DISK);
+  }
+  return leaving;
+}
+
 /**
  * The machine's side of a move, for each bot in turn: its parts to the home, each confirmed before
  * the next; its drop here; then its arrival there. `parent` is the folder `work` runs the home's
  * bots in, `joinKey` names this computer's join of that home, and `homeVersion` is that home's
  * version, as its welcome said it, and `weekLimits` whether it said a bot moved there keeps its
  * weekly limit, `askFirst` whether it goes on asking before each use of a tool, and `limits` which of
- * `MOVED_LIMITS` it arrives with, and `apart` whether it holds two files whose names differ only in
- * capitals.
+ * `MOVED_LIMITS` it arrives with, and `names` which names of files it holds.
  */
 export async function moveOut(
   own: OwnBots,
@@ -782,7 +953,7 @@ export async function moveOut(
   weekLimits = false,
   askFirst = false,
   limits: readonly unknown[] = [],
-  apart = false,
+  names?: DiskNames,
 ): Promise<Moved[]> {
   const older =
     homeVersion !== undefined &&
@@ -790,27 +961,7 @@ export async function moveOut(
     compareVersions(homeVersion, "0.2.190") < 0;
   const moved: Moved[] = [];
   for (const from of botIds) {
-    own.bringBack(from, parent);
-    const leaving = own.read(from, apart);
-    if (typeof leaving === "string") throw new MoveRefused(leaving);
-    // Only the engine it was dropped for holds what came of it: another would take it as removed.
-    if (leaving.dropped && leaving.joinKey !== null && leaving.joinKey !== joinKey)
-      throw new OtherJoin(leaving.joinKey ? MOVE_OTHER_JOIN : MOVE_UNKNOWN_JOIN);
-    // Refused before anything goes: the person updates that engine. Only one whose weekly limit
-    // alone keeps it here is told that removing the limit helps too.
-    if (!leaving.dropped) {
-      const missing = MOVED_LIMITS.filter(
-        (limit) => isLimited(leaving, limit) && !limits.includes(limit),
-      );
-      if (leaving.bot.askFirst !== undefined && !askFirst) throw new MoveRefused(MOVE_NO_ASK_FIRST);
-      if (missing.some((limit) => limit !== "weekLimit")) throw new MoveRefused(MOVE_NO_LIMITS);
-      if (leaving.weekLimited && !weekLimits) throw new MoveRefused(MOVE_NO_WEEK_LIMIT);
-      if (missing.length > 0) throw new MoveRefused(MOVE_NO_LIMITS);
-    }
-    // A folder renames only within its disk: refused before anything goes.
-    if (leaving.folder !== undefined && statSync(leaving.folder).dev !== statSync(parent).dev) {
-      throw new MoveRefused(OTHER_DISK);
-    }
+    const leaving = leavingFor(own, parent, joinKey, from, weekLimits, askFirst, limits, names);
     const key = { from, born: leaving.born };
     const { bot, tasks, dropped } = leaving;
     // Earlier builds kept no join. Ask for the landing by source without giving this home the bot's settings.
@@ -925,8 +1076,14 @@ const settled = (record: EngineRecord, botId: string) =>
     if (look()) stop();
   });
 
-/** What limits a moved bot, as its row here keeps it. */
-type Limits = Pick<BotRow, (typeof MOVED_LIMITS)[number]>;
+/** What stays with a moved bot for good: a try after a stopped one takes none of it off. */
+interface Marks {
+  googleRead: GoogleRead[];
+  othersFiles: boolean;
+}
+
+/** What else limits a moved bot, as its row here keeps it. */
+type Limits = Pick<BotRow, Exclude<(typeof MOVED_LIMITS)[number], keyof Marks>>;
 
 /** What a bot brought over has before any of it: `import.bot` makes it so, but for its permissions. */
 const NO_LIMITS: Omit<Limits, "permissions"> = {
@@ -944,8 +1101,9 @@ const NO_LIMITS: Omit<Limits, "permissions"> = {
  * limit comes on any agent, as one stays through a change of agent; none once a one-week limit has
  * ended, and one that still holds ends with this engine's week.
  */
-function landedLimits(sent: Members, at: number): Limits | undefined {
+function landedLimits(sent: Members, at: number): (Limits & Marks) | undefined {
   const { permissions, usesProfile, closedTo = null, runsADay = null, macViewOnly = false } = sent;
+  const { googleRead = [], othersFiles = false } = sent;
   const known = PERMISSIONS.find((each) => each === permissions);
   const rules = checkRules(sent.rules ?? null);
   const askFirst = checkAskFirst(sent.askFirst ?? null);
@@ -956,6 +1114,8 @@ function landedLimits(sent: Members, at: number): Limits | undefined {
     (closedTo !== null && closedTo !== "all") ||
     (runsADay !== null && !isRunsADay(runsADay)) ||
     typeof macViewOnly !== "boolean" ||
+    !isGoogleReads(googleRead) ||
+    typeof othersFiles !== "boolean" ||
     (rules !== null && "refused" in rules) ||
     "refused" in askFirst ||
     weekLimit === undefined
@@ -964,7 +1124,7 @@ function landedLimits(sent: Members, at: number): Limits | undefined {
   }
   return {
     ...{ permissions: known, usesProfile, rules, askFirst },
-    ...{ closedTo, runsADay, weekLimit, macViewOnly },
+    ...{ closedTo, runsADay, weekLimit, macViewOnly, googleRead, othersFiles },
   };
 }
 
@@ -1104,7 +1264,10 @@ export function moveLander(options: {
         if (lands && !mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
         // Dropped there, it has its settings already: those set here since stay.
         const limits = Object.fromEntries(MOVED_LIMITS.map((limit) => [limit, bot[limit]]));
-        const made = { source, name, label, picture, agent, ...(!dropped && { limits }) };
+        const made = {
+          ...{ source, name, label, picture, agent },
+          ...(!dropped && { limits }),
+        };
         const [botId] = taken("move.bot", made).receipt.made;
         const row = await settled(record, botId!);
         if (row?.status !== "ready") break;
@@ -1257,12 +1420,44 @@ export function moveLander(options: {
             commit("checkin.enable", { checkInId: made.id });
           }
         }
+        commit("move.said", { botId: row.id, from: machineName?.(machineId) });
         return said;
       }
     }
     throw new MoveRefused(MOVE_NOT_TAKEN);
   };
 }
+
+/**
+ * `move.said`: said once in the bot's main chat, as the bot stands with its routines turned on
+ * again. On an agent that decides by itself when it asks (`asksFirst`, `canAskFirst` in
+ * `agents/setup.ts`) it says that, whatever the bot is set to. Only the line names the computer:
+ * its text goes to every reader (`movedLineFor`).
+ */
+export const moveSaid =
+  (asksFirst: (agent: unknown) => boolean): Decider =>
+  (state, command, newId) => {
+    const { botId, from } = command.payload;
+    const row = state.bot(String(botId));
+    const main = row && state.mainTask(row.id);
+    if (row === undefined || main === undefined) return { events: [], effects: [] };
+    const shown = {
+      ...(typeof from === "string" && { from }),
+      permissions: row.permissions,
+      ...(!asksFirst(row.agent) && { decides: AGENT_NAMES[row.agent] }),
+      ...((row.rules !== null || row.askFirst.length > 0) && { rules: true as const }),
+      routines: state.checkInsOn(row.id),
+    };
+    const text = botMovedLine(row.name, {
+      ...shown,
+      ...(shown.from && { from: ANOTHER_COMPUTER }),
+    });
+    const kind = "bot-moved";
+    return {
+      events: [line(state, main.id, text, newId, { kind, botId: row.id, ...shown })],
+      effects: [],
+    };
+  };
 
 /** The move's own commits, which no client may send. */
 export const MOVE_DECIDERS: Record<string, Decider> = {
@@ -1280,14 +1475,21 @@ export const MOVE_DECIDERS: Record<string, Decider> = {
     const decided = IMPORT_WORK_DECIDERS["import.bot"]!(state, { ...command, payload }, newId);
     if ("refused" in decided || now === undefined) return decided;
     const botId = decided.made![0]!;
+    const marks: NewEvent[] = [
+      ...(now.googleRead.length > 0
+        ? [{ kind: "bot.google-read", payload: { botId, read: now.googleRead } }]
+        : []),
+      ...(now.othersFiles ? [{ kind: "bot.others-files", payload: { botId } }] : []),
+    ];
     if (decided.events.length === 0) {
       const row = state.bot(botId);
       if (row === undefined || !row.arriving) return decided;
-      return { ...decided, events: limitedTo(botId, row, now) };
+      return { ...decided, events: [...limitedTo(botId, row, now), ...marks] };
     }
     const unchosen = { kind: "bot.set", payload: { botId, set: {}, chosen: false } };
     const was = { ...NO_LIMITS, permissions: now.permissions };
-    return { ...decided, events: [...decided.events, unchosen, ...limitedTo(botId, was, now)] };
+    const events = [...decided.events, unchosen, ...limitedTo(botId, was, now), ...marks];
+    return { ...decided, events };
   },
 
   /** The bot works on the machine it came from, on that machine's own sign-in of its agent. */
@@ -1298,6 +1500,9 @@ export const MOVE_DECIDERS: Record<string, Decider> = {
     }
     return { events: [{ kind: "bot.arrived", payload: { botId, machineId } }], effects: [] };
   },
+
+  // A record with no agents to ask, such as a test's: every bot can be held to ask first.
+  "move.said": moveSaid(() => true),
 
   /**
    * On the machine's own engine: the bot is removed with no folder to put back, once its folder has

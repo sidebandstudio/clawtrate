@@ -4,13 +4,18 @@
 // names a folder, an environment, a program home, a subscription's sign-in or a token: the machine
 // runs its own program with its own sign-in (`work.ts`). The engine's tools reach this engine back
 // through `tool` frames, which this side answers with the session's token, kept here.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { request } from "node:http";
 import {
   blockedBy,
+  CantAskEveryTimeError,
   CARD_TEXT_MAX_CHARS,
   ENGINE_PROOF_MAX_CHARS,
   ENGINE_TICKET,
+  FOLDER_PARTS,
+  FolderSettingsError,
+  isAboutOffers,
+  settingsRefusalOf,
   ENGINE_TICKET_ARGUMENT,
   TOOLS_MAX,
   tokensUsed,
@@ -30,7 +35,7 @@ import type {
   ToolServer,
   TurnFile,
 } from "@clawtrate/agents";
-import { shellModels, type KeptModel } from "./agents/models.ts";
+import { shellModels, shownModels, withKnownPrices, type KeptModel } from "./agents/models.ts";
 import { FOLLOW_LOOK_MS, LOOK_DEADLINE_MS } from "./agents/setup.ts";
 import {
   type FileToCarry,
@@ -64,7 +69,7 @@ import {
   NAME_CHARS,
 } from "./tools/server.ts";
 import type { Payload } from "./types.ts";
-import { isOffered, type AgentState } from "./wire/frames.ts";
+import { isOffered, type AgentState, type BotAgent, type MachineModels } from "./wire/frames.ts";
 
 /** A machine's socket, as the server holds it: what it says, and its end. */
 export interface MachineLink {
@@ -120,11 +125,19 @@ export interface MachineHub {
    */
   models(machineId: string, agent: string): readonly KeptModel[] | undefined;
   /**
+   * All it said of them, as an app shows them, with a mark that is another whenever they are.
+   * Undefined while there is none.
+   */
+  allModels(machineId: string): MachineModels | undefined;
+  /**
    * Asks a linked machine that says its sign-ins to look at them again, and settles once it has
    * said them, or after `LOOK_DEADLINE_MS`, or once its link is gone: what it said is then
    * `signIns`. At once for a machine not linked or that says none. True only when it said them.
+   * With `first`, one linked that has said none yet is waited for too, as just after it linked.
    */
-  look(machineId: string): Promise<boolean>;
+  look(machineId: string, first?: boolean): Promise<boolean>;
+  /** Drops what a machine said, once it no longer works for this engine. */
+  forget(machineId: string): void;
   /**
    * Whether the machine's program for `agent` can be held to ask before every change, as a turn
    * with a Member's words needs, by what it last said; one that doesn't say it tells its program
@@ -437,6 +450,7 @@ function fitsEvent(event: Members): boolean {
         maybe(failure.tooLong, (flag) => flag === true) &&
         maybe(failure.acted, (flag) => flag === true) &&
         maybe(failure.rulesNotHeld, (flag) => flag === true) &&
+        maybe(failure.free, (flag) => flag === true) &&
         (failure.kind !== "no_answer" || isText(failure.step))
       );
     }
@@ -469,6 +483,19 @@ function fitsEvent(event: Members): boolean {
         isObject(notice) &&
         ((notice.kind === "warning" && isLine(notice.text)) ||
           (notice.kind === "tool_server_failed" && isName(notice.name)) ||
+          notice.kind === "folder_tools_off" ||
+          notice.kind === "folder_asks_each" ||
+          (notice.kind === "folder_settings_off" &&
+            typeof notice.helpers === "boolean" &&
+            isName(notice.mark) &&
+            maybe(
+              notice.missing,
+              (missing) =>
+                Array.isArray(missing) &&
+                missing.length <= FOLDER_PARTS.length &&
+                missing.every((part) => FOLDER_PARTS.includes(part)),
+            ) &&
+            maybe(notice.skills, (skills) => skills === "some" || skills === "all")) ||
           notice.kind === "engine_tools_ready")
       );
     }
@@ -512,7 +539,8 @@ function actionOf(value: unknown): RequestAction | undefined {
     ...(paths !== undefined && { paths: [...(paths as string[])] }),
     ...(tool !== undefined && { tool: tool as string }),
     ...(reason !== undefined && { reason: shortened(reason as string) }),
-    ...(exact === true && { exact: true }),
+    // Reading what a tool server offers is never exact: its tool's name says nothing of the server.
+    ...(exact === true && !(isText(tool) && isAboutOffers(tool)) && { exact: true }),
   };
 }
 
@@ -569,8 +597,12 @@ function namedFields(event: Members, rules: BotRules | undefined): Members {
       return { ...named, commands: each(event.commands, "name", "kind", "description", "hint") };
     case "notice": {
       const { kind } = event.notice as Members;
-      const said = { warning: "text", tool_server_failed: "name" }[kind as string] ?? "kind";
-      return { ...named, notice: only(event.notice, ["kind", said]) };
+      const said = {
+        warning: ["text"],
+        tool_server_failed: ["name"],
+        folder_settings_off: ["helpers", "mark", "missing", "skills"],
+      }[kind as string];
+      return { ...named, notice: only(event.notice, ["kind", ...(said ?? [])]) };
     }
     default:
       return named;
@@ -843,6 +875,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
   const sending = new Map<string, boolean>();
   /** What each machine last said of `MachineHub.models`, by agent. */
   const listed = new Map<string, Map<string, readonly KeptModel[]>>();
+  /** The same, as `MachineHub.allModels` gives it: made once for each time a machine says it. */
+  const shownLists = new Map<string, MachineModels>();
   /** The file each call now at this engine's endpoint names, by a word made here for that call. */
   const offers = new Map<string, OfferedFile>();
   /** When each machine was heard on outside a turn within the past minute, whatever its socket. */
@@ -1416,13 +1450,23 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                 for (const agent of Object.keys(link.agents).filter(isOffered)) {
                   const list = Object.hasOwn(given, agent) ? given[agent] : undefined;
                   const models = shellModels(list as readonly AgentModel[] | undefined);
-                  if (models !== null) lists.set(agent, models);
+                  // Prices that didn't come with it are as they last were, as here.
+                  if (models !== null) lists.set(agent, withKnownPrices(models, lists.get(agent)));
                   // A look that finished without a list clears the last one, as here. The first
                   // word of a link has no sign-ins yet, and clears nothing.
                   else if (Object.hasOwn(looked, agent) && looked[agent] !== "unchecked")
                     lists.delete(agent);
                 }
                 listed.set(machineId, lists);
+                const agents = [...lists]
+                  .sort(([a], [b]) => (a < b ? -1 : 1))
+                  .map(([agent, models]) => ({
+                    agent: agent as BotAgent,
+                    models: shownModels(models, agent),
+                  }));
+                const mark = createHash("sha256").update(JSON.stringify(agents)).digest("hex");
+                if (agents.length === 0) shownLists.delete(machineId);
+                else shownLists.set(machineId, { mark: mark.slice(0, 16), agents });
               }
               if (isObject(body.signIns)) {
                 link.signIns = Object.fromEntries(
@@ -1447,13 +1491,18 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               link.calls.delete(body.id as string);
               if (body.ok === true) return waiting.resolve(body.value);
               const reason = isText(body.reason) ? body.reason : "The machine refused.";
+              const refusal = settingsRefusalOf(body.folderSettings);
               waiting.reject(
                 body.rulesNotHeld === true
                   ? new RulesNotHeldThereError(
                       reason,
                       Array.isArray(body.unheld) ? body.unheld.filter(isText) : [],
                     )
-                  : (notCarriedOf(body.notCarried) ?? new Error(reason)),
+                  : body.cantAsk === true
+                    ? new CantAskEveryTimeError()
+                    : refusal !== undefined
+                      ? new FolderSettingsError(refusal)
+                      : (notCarriedOf(body.notCarried) ?? new Error(reason)),
               );
               return;
             }
@@ -1523,10 +1572,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       return link?.ready === true ? link.signIns : undefined;
     },
     models: (machineId, agent) => listed.get(machineId)?.get(agent),
-    look(machineId) {
+    allModels: (machineId) => shownLists.get(machineId),
+    look(machineId, first = false) {
       const link = links.get(machineId);
-      if (link?.ready !== true || link.signIns === undefined) return Promise.resolve(false);
+      if (link?.ready !== true || (link.signIns === undefined && !first))
+        return Promise.resolve(false);
       return looked(link);
+    },
+    forget(machineId) {
+      for (const said of [sending, listed, shownLists]) said.delete(machineId);
     },
     canAskEveryTime,
     async canAskEveryTimeNow(machineId, agent) {

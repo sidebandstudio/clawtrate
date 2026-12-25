@@ -2,7 +2,7 @@
 // runner and tool endpoint over a scripted agent, a stand-in for Google, and the post kept here.
 // No service, agent program or account.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -15,7 +15,7 @@ import {
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -29,6 +29,7 @@ import {
   type ChatReply,
   type ChatWorks,
 } from "../src/chat/chat.ts";
+import { addReferenceFile } from "../src/bots/references.ts";
 import { limitedInput } from "../src/chat/limited.ts";
 import { ENGINE_INSIDE } from "../src/chat/tables.ts";
 import { ACCOUNT_CARD, CANT_WORK, CLOSED, ONLY_THEIRS, WORK_OFF } from "../src/chat/work.ts";
@@ -50,6 +51,7 @@ import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { googleServer } from "./google-server.ts";
 import { addPerson, recordPath } from "./helpers.ts";
+import { moveTo, otherComputer } from "./moved.ts";
 import { manualClock, owner, serve, type Frame } from "./socket.ts";
 
 const T0 = Date.UTC(2026, 11, 22, 9, 0);
@@ -964,7 +966,8 @@ it("#4187: no press in Slack or Discord sends an answer held to be read first", 
   await f.press(turnId, "answer_first");
   await f.over(turnId);
   const { digest } = f.chat.waiting(APP)[0]!.reply!;
-  for (const post of [true, false]) expect(f.chat.press(DM, linked.id, digest, post)).toBe(false);
+  for (const post of [true, false])
+    expect(f.chat.press(DM, linked.id, digest, post, "Ev-press")).toBe(false);
   expect(f.posts).toEqual([]);
   expect(f.chat.waiting(APP)).toHaveLength(1);
   // One that couldn't go is sent again by its own person alone.
@@ -1413,8 +1416,8 @@ it("#4187: what a mail tells the bot to do is done only with the person's yes, a
   expect(f.fake.sent).toEqual([]);
   expect(f.fake.api).toEqual([
     "GET /gmail/v1/users/me/messages/m1",
-    "GET /calendar/v3/calendars/primary/events",
-    "GET /calendar/v3/calendars/primary/events",
+    "POST /mcp/v1 list_events",
+    "POST /mcp/v1 list_events",
   ]);
   expect(f.record.view((state) => state.outside(taskId))).toBeUndefined();
 });
@@ -1730,6 +1733,99 @@ it("#4187: files read in the bot's own folder close nothing", async () => {
   await f.press(turnId, "allow_request");
   await f.over(turnId);
   expect(f.calls(turnId)[0]!.status).toBe("completed");
+});
+
+describe("a file the bot looks at", () => {
+  const ALONE = {};
+  const TEAM = { team: true };
+  const IMPORTED = { imported: true };
+  const REFUSED = { team: true, refused: true };
+  const SHARED = { movedFrom: "shared" } as const;
+  const OWN = { movedFrom: "own" } as const;
+  const EMPTY = { movedFrom: "shared, with no files" } as const;
+  const LINKED = { movedFrom: "shared, with a folder that can't be looked into" } as const;
+  it.each([
+    ["Read", "references/rota.md", ALONE, "nothing"],
+    ["Read", "received/tides.md", ALONE, "nothing"],
+    ["Grep", "Monday", ALONE, "nothing"],
+    // Anyone else on the engine may have given it.
+    ["Read", "references/rota.md", TEAM, "the accounts"],
+    ["Read", "received/tides.md", TEAM, "the accounts"],
+    ["Read", "/bots/Otto/References/rota.md", TEAM, "the accounts"],
+    ["Read", " references/rota.md", TEAM, "the accounts"],
+    // It was shown nothing.
+    ["Read", "references/rota.md", REFUSED, "nothing"],
+    // A search says none of the files it read.
+    ["Grep", "Monday", TEAM, "the accounts"],
+    // Its own notes stay its own, and a list of names shows no words.
+    ["Read", "notes/references.md", TEAM, "nothing"],
+    ["Glob", "references/*", TEAM, "nothing"],
+    // Nobody knows who wrote what came with an imported bot.
+    ["Read", "references/rota.md", IMPORTED, "the accounts"],
+    ["Read", "/bots/Otto/References/rota.md", IMPORTED, "the accounts"],
+    ["Grep", "Monday", IMPORTED, "the accounts"],
+    ["Read", "notes.md", IMPORTED, "nothing"],
+    // A bot came from an engine that others used, with files they may have given it.
+    ["Read", "references/rota.md", SHARED, "the accounts"],
+    ["Read", "received/tides.md", SHARED, "the accounts"],
+    ["Grep", "Monday", SHARED, "the accounts"],
+    ["Read", "notes.md", SHARED, "nothing"],
+    ["Read", "references/rota.md", OWN, "nothing"],
+    ["Read", "references/rota.md", EMPTY, "nothing"],
+    ["Read", "references/rota.md", LINKED, "the accounts"],
+  ] as [
+    string,
+    string,
+    {
+      team?: true;
+      imported?: true;
+      refused?: true;
+      movedFrom?:
+        | "shared"
+        | "own"
+        | "shared, with no files"
+        | "shared, with a folder that can't be looked into";
+    },
+    string,
+  ][])(
+    "#4187: %s of %s closes, with %j, %s",
+    async (
+      title,
+      detail,
+      { imported = false, refused = false, movedFrom, team = false },
+      closes,
+    ) => {
+      const { f, linked } = await atWork({ team });
+      if (movedFrom !== undefined) {
+        const from = await otherComputer();
+        if (movedFrom !== "own") addPerson(from.db);
+        const received = join(from.botsRoot, from.botId, "received");
+        if (movedFrom === LINKED.movedFrom) symlinkSync("elsewhere", received);
+        else mkdirSync(received);
+        if (movedFrom === "shared" || movedFrom === "own")
+          writeFileSync(join(received, "tides.md"), "High at nine.");
+        const { botsRoot } = f.before();
+        await moveTo({ record: f.record, botsRoot, working: true, now: f.clock.now }, from);
+      }
+      const folder = join(f.before().botsRoot, linked.botId);
+      const { hash, size } = addReferenceFile(folder, "rota.md", "Noor rows on Monday.", []);
+      f.record.giveReference(linked.botId, "rota.md", T0, hash, size, [], imported);
+      const call = { type: "work", id: "file", kind: "tool_call", title, detail } as const;
+      const reads = title === "Read" ? { reads: [detail] } : {};
+      const status = refused ? "failed" : "completed";
+      const { turnId } = f.ask(linked, [{ ...call, ...reads, status }, calendar()]);
+      const asked = await vi.waitFor(() => {
+        if (f.requests(turnId).length > 0) return true;
+        // Refused, with no card.
+        if (f.calls(turnId)[0]?.status === "failed") return false;
+        throw new Error("Neither yet.");
+      }, WAIT);
+      expect(asked).toBe(closes === "nothing");
+      if (asked) await f.press(turnId, "allow_request");
+      await f.over(turnId);
+      expect(f.calls(turnId)[0]!.status).toBe(asked ? "completed" : "failed");
+    },
+  );
 });
 
 it("#4187: someone else who wrote in the chat closes the accounts there", async () => {

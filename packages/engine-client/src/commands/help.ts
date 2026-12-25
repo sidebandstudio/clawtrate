@@ -4,7 +4,9 @@
 import {
   type Bot,
   chatsOwnModel,
+  type ClawtrateState,
   type ConnectionState,
+  DEFAULT_MODEL,
   folderWords,
   type HelpCheck,
   type HelpCheckId,
@@ -12,7 +14,9 @@ import {
   type HelpOutcome,
   type HelpState,
   type HelpSubject,
+  parseModelRef,
 } from "@clawtrate/core";
+import { shownComputer } from "@clawtrate/engine/computer-name";
 import { programNameOf } from "@clawtrate/engine/subscription-name";
 import type { FailureKind, HelpAnswer, HelpProgram } from "@clawtrate/engine/wire";
 import { NotAvailable } from "../errors.ts";
@@ -374,6 +378,7 @@ function thereProgram(
 function elsewhereChecks(
   bot: NonNullable<HelpAnswer["bot"]>,
   program: HelpProgram | undefined,
+  twoConnected: boolean,
 ): HelpCheck[] {
   const { computer } = bot;
   // Told only that it works elsewhere, not where: nothing of that computer can be said.
@@ -391,15 +396,23 @@ function elsewhereChecks(
       : [];
   const { name, connected } = computer;
   return [
-    connected
-      ? check("computer", "ok", `${name} is connected.`, "Its runs start there.", COMPUTER_SOURCE)
-      : check(
+    twoConnected
+      ? check(
           "computer",
           "problem",
-          `This bot works on ${name}, which isn't connected.`,
-          "Its runs wait until it connects again.",
+          `Two computers have connected as ${name}, where this bot works.`,
+          "Its runs wait until you choose one in Settings › Computers.",
           COMPUTER_SOURCE,
-        ),
+        )
+      : connected
+        ? check("computer", "ok", `${name} is connected.`, "Its runs start there.", COMPUTER_SOURCE)
+        : check(
+            "computer",
+            "problem",
+            `This bot works on ${name}, which isn't connected.`,
+            "Its runs wait until it connects again.",
+            COMPUTER_SOURCE,
+          ),
     ...(program ? [thereProgram(computer, program)] : []),
   ];
 }
@@ -423,16 +436,35 @@ const spaceCheck = (low: boolean, computer: string): HelpCheck =>
       );
 
 /**
+ * Whether two computers have connected as the one `botId` works on, as the shell says: only where that
+ * is the one the engine's answer names, as it is shown, since a bot can be moved between the two.
+ */
+export function worksOnTwo(
+  { bots, workMachines }: Pick<ClawtrateState, "bots" | "workMachines">,
+  botId: string | undefined,
+  named: string | undefined,
+): boolean {
+  const on = bots.find((bot) => bot.id === botId)?.worksOn;
+  const machine = workMachines?.find((each) => each.id === on);
+  if (machine?.twoConnected !== true || named === undefined) return false;
+  // As it is shown, or whole where another computer would read the same.
+  return named === machine.name || named === shownComputer(machine.name);
+}
+
+/**
  * The checks for an engine's answer, in the order the panel shows them, each repair as `viewer`
- * may make it: the engine, the bot's computer, its program, its subscription, its folder, the
- * engine's computer's space, and the run. `shown` is the bot as this person's app has it: only from
- * there comes the path of a missing folder, as its chat says it.
+ * may make it: the engine, the bot's computer (`twoConnected`: `worksOnTwo`), its program, its
+ * subscription, its folder, the engine's computer's space, and the run. `shown` is the bot as this
+ * person's app has it: only from there comes the path of a missing folder, as its chat says it.
  */
 export function engineHelpChecks(
   answer: HelpAnswer,
   viewer: HelpViewer,
   shown?: Pick<Bot, "name" | "missingFolder">,
-  chatsModel = false,
+  {
+    chatsModel = false,
+    twoConnected = false,
+  }: { chatsModel?: boolean; twoConnected?: boolean } = {},
 ): HelpCheck[] {
   const { bot, turn } = answer;
   const [program] = answer.agents;
@@ -444,7 +476,7 @@ export function engineHelpChecks(
   return [
     engineCheck("answered"),
     ...(bot && elsewhere
-      ? elsewhereChecks(bot, program)
+      ? elsewhereChecks(bot, program, twoConnected)
       : answer.agents.map((each) => programCheck(each, viewer, accountOf(each.agent)))),
     ...(bot && !elsewhere ? [subscriptionCheck(bot.subscription, viewer, program?.agent)] : []),
     ...(bot
@@ -480,6 +512,23 @@ export function engineHelpChecks(
   ];
 }
 
+/**
+ * Whether the run was refused the model its bot is on now, which isn't its chat's own: a chat may
+ * have been given one of its own since.
+ */
+function refusedBotsModel(state: ClawtrateState, subject: HelpSubject | null) {
+  const { key = "", runId } = subject?.run ?? {};
+  const error = state.transcripts[key]?.runs.find((each) => each.id === runId)?.error;
+  const its = state.accounts.bindings.find((each) => each.botId === subject?.botId);
+  const chat = state.tasksByBot[subject?.botId ?? ""]?.find((each) => each.key === key);
+  const refused = error?.choice ?? DEFAULT_MODEL;
+  return (
+    error?.kind === "model-refused" &&
+    refused === its?.model &&
+    refused !== parseModelRef(chat?.modelOverride ?? "")?.model
+  );
+}
+
 export const HELP_COMMANDS = {
   async helpCheck(command, { client, clock }) {
     const held = client.state.help;
@@ -511,7 +560,16 @@ export const HELP_COMMANDS = {
                 answer as HelpAnswer,
                 helpViewer(client.state.connection),
                 client.state.bots.find((each) => each.id === subject?.botId),
-                chatsOwnModel(client.state, subject?.botId, subject?.run?.key),
+                {
+                  chatsModel:
+                    chatsOwnModel(client.state, subject?.botId, subject?.run?.key) &&
+                    !refusedBotsModel(client.state, subject),
+                  twoConnected: worksOnTwo(
+                    client.state,
+                    subject?.botId,
+                    (answer as HelpAnswer).bot?.computer?.name,
+                  ),
+                },
               ),
             (error: unknown) => [
               olderEngine(error)

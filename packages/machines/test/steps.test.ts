@@ -1,12 +1,14 @@
 // install, keepRunning, connect, update and remove against a made-up transport: each state by its
 // own cause, the order of calls, and that nothing follows a failure.
 import { describe, expect, it } from "vitest";
-import { connect } from "../src/connect.ts";
+import { connect, saysStopped } from "../src/connect.ts";
 import { install } from "../src/install.ts";
 import { keepRunning } from "../src/keep.ts";
 import { remove } from "../src/remove.ts";
-import type { Answer, Looked } from "../src/transport.ts";
-import { update } from "../src/update.ts";
+import { UPDATE_WAITS } from "../../engine/src/update.ts";
+import { UPDATE_BEGUN } from "../src/scripts.ts";
+import type { Answer, Looked, UpdateResult } from "../src/transport.ts";
+import { update, UPDATE_TIMEOUT_MS, UPDATE_WAITING_TIMEOUT_MS } from "../src/update.ts";
 import { answer, fakeTransport, lines, LOCAL_SOCKET, stopped, type Table } from "./fake.ts";
 import {
   CODE,
@@ -27,6 +29,8 @@ import {
   TUNNEL_OFF,
   TUNNEL_ON,
   UNINSTALL,
+  UPDATE,
+  UPDATE_NOW,
 } from "./fixtures.ts";
 
 const json = (value: unknown, more: Partial<Answer> = {}): Partial<Answer> => ({
@@ -344,6 +348,27 @@ describe("connect", () => {
     ]) {
       const transport = fakeTransport(connectTable(status));
       expect(await connect(transport, "box")).toEqual({ state: "not-running" });
+      expect(runs(transport)).toEqual([STATUS]);
+    }
+  });
+
+  it("#5484: says that no engine runs only where status itself does, by the same line, and dials nothing", async () => {
+    const no = { running: false, home: "/srv/sam/.clawtrate-engine" };
+    for (const [status, says] of [
+      [json(no, { code: 1 }), true],
+      [json({ ...no, service: "stopped" }, { code: 1 }), true],
+      [json({ ...no, starting: true }, { code: 1 }), false],
+      [json({ refused: "failed" }, { code: 1 }), false],
+      [json({ running: true, port: 4790, engineId: ENGINE_ID }), false],
+      [{ stdout: "Welcome\n", code: 1 }, false],
+      [{ code: 127 }, false],
+      // SSH doesn't get in, or is cut.
+      [json(no, { code: 255 }), false],
+      [json(no, { code: null }), false],
+      [json(no, { code: 1, timedOut: true }), false],
+    ] as const) {
+      const transport = fakeTransport(connectTable(status));
+      expect(await saysStopped(transport, "box"), JSON.stringify(status)).toBe(says);
       expect(runs(transport)).toEqual([STATUS]);
     }
   });
@@ -698,65 +723,87 @@ describe("connect", () => {
 });
 
 describe("update", () => {
-  const updateTable: Table = {
-    run: {
-      [INSTALL_LINUX]: { stdout: lines({ result: "installed" }) },
-      [SERVICE]: json({ installed: true, running: true, unit: "/x" }),
-    },
-  };
-  const at = (version: string | null): Looked => ({
-    ...LINUX,
-    state: "installed",
-    engine: { version, running: true },
+  /** What the engine's own update prints there, once this connection got there. */
+  const said = (value: unknown, more: Partial<Answer> = {}): Partial<Answer> => ({
+    stdout: `Welcome to box\n${UPDATE_BEGUN}\n${JSON.stringify(value)}\n`,
+    ...more,
+  });
+  const updated = said({ updated: true, from: "0.2.60", to: "1.4.0" });
+  const asked = (run: Table["run"]) => fakeTransport({ run: run! });
+
+  it("#5412: runs the engine's own update there, which waits for nobody, and says from what to what", async () => {
+    const transport = asked({ [UPDATE_NOW]: updated });
+    expect(await update(transport, "box", { now: true })).toEqual({
+      state: "updated",
+      from: "0.2.60",
+      to: "1.4.0",
+    });
+    expect(runs(transport)).toEqual([UPDATE_NOW]);
+    // Longer than its own waits together, the way back included.
+    const { feed, download, unpack, codesign, version, up, settle } = UPDATE_WAITS;
+    const own = 2 * feed + download + unpack + codesign + version + 2 * (up + settle);
+    expect(UPDATE_TIMEOUT_MS).toBeGreaterThan(own);
+    expect(transport.calls[0]?.args[2]).toMatchObject({ timeoutMs: UPDATE_TIMEOUT_MS });
   });
 
-  it("installs and installs the service again when the box's engine is older", async () => {
-    for (const version of ["1.3.9", "1.4.0-beta.2", null]) {
-      const transport = fakeTransport(updateTable);
-      expect(await update(transport, "box", at(version), PKG)).toEqual({
-        state: "updated",
-        version: "1.4.0",
-        changed: true,
-      });
-      expect(runs(transport)).toEqual([INSTALL_LINUX, SERVICE]);
-    }
+  it("#5412: without --now runs the update as it is, and gives it time to wait for the turns at work", async () => {
+    const transport = asked({ [UPDATE]: updated });
+    expect(await update(transport, "box", { now: false })).toMatchObject({ state: "updated" });
+    expect(runs(transport)).toEqual([UPDATE]);
+    expect(UPDATE_WAITING_TIMEOUT_MS).toBeGreaterThan(UPDATE_TIMEOUT_MS + UPDATE_WAITS.turns);
+    expect(transport.calls[0]?.args[2]).toMatchObject({ timeoutMs: UPDATE_WAITING_TIMEOUT_MS });
   });
 
-  it("does nothing when it is the same or newer", async () => {
-    for (const version of ["1.4.0", "1.4.1", "2.0.0"]) {
-      const transport = fakeTransport({});
-      expect(await update(transport, "box", at(version), PKG)).toEqual({
-        state: "updated",
-        version,
-        changed: false,
-      });
-      expect(transport.calls).toEqual([]);
-    }
+  it("#5412: asks an engine from before --now again without it, and only that one", async () => {
+    const older = asked({
+      [UPDATE_NOW]: said({ refused: "usage" }, { code: 2 }),
+      [UPDATE]: updated,
+    });
+    expect(await update(older, "box", { now: true })).toMatchObject({
+      state: "updated",
+      to: "1.4.0",
+    });
+    expect(runs(older)).toEqual([UPDATE_NOW, UPDATE]);
+    const busy = asked({ [UPDATE_NOW]: said({ refused: "busy" }, { code: 1 }) });
+    expect(await update(busy, "box", { now: true })).toEqual({ state: "refused", reason: "busy" });
+    expect(runs(busy)).toEqual([UPDATE_NOW]);
   });
 
-  it("stops at install's or the service's own state", async () => {
-    const failing = fakeTransport({
-      run: { [INSTALL_LINUX]: { stdout: lines({ result: "checksum-mismatch" }) } },
+  it("#5412: tells how it ended: nothing newer, refused, ended early, cut off, or never begun", async () => {
+    const cases: [Partial<Answer>, UpdateResult][] = [
+      [said({ updated: false, current: "1.4.0" }), { state: "current", version: "1.4.0" }],
+      [
+        said({ refused: "no-room", missing: 1_600_000_000 }, { code: 1 }),
+        { state: "refused", reason: "no-room", missing: 1_600_000_000 },
+      ],
+      [
+        said({ refused: "no-room", missing: "2 GB" }, { code: 1 }),
+        { state: "refused", reason: "no-room" },
+      ],
+      [{ stdout: `${UPDATE_BEGUN}\n`, code: 1 }, { state: "cut-off" }],
+      [said({ refused: "Run this: rm" }, { code: 1 }), { state: "cut-off" }],
+      [said({ updated: true, from: "0.2.60", to: "$(reboot)" }), { state: "cut-off" }],
+      // It began there, and the connection went: it may still be under way.
+      [{ stdout: `${UPDATE_BEGUN}\n`, code: 255 }, { state: "no-answer" }],
+      [{ stdout: `${UPDATE_BEGUN}\n`, code: null, timedOut: true }, { state: "no-answer" }],
+      // SSH never got there, whatever else it says.
+      [{ code: 255, stderr: "Permission denied" }, { state: "not-reached" }],
+      [{ code: null, timedOut: true }, { state: "not-reached" }],
+      [{ ...updated, code: 127 }, { state: "not-installed" }],
+    ];
+    for (const [answer, result] of cases)
+      expect(
+        await update(asked({ [UPDATE_NOW]: answer }), "box", { now: true }),
+        JSON.stringify(answer),
+      ).toEqual(result);
+  });
+
+  it("#5412: runs nothing for a name that isn't one", async () => {
+    const transport = fakeTransport({});
+    expect(await update(transport, "-oProxyCommand=x", { now: true })).toEqual({
+      state: "bad-name",
     });
-    expect(await update(failing, "box", at("1.0.0"), PKG)).toEqual({ state: "checksum-mismatch" });
-    expect(runs(failing)).toEqual([INSTALL_LINUX]);
-    const noSession = fakeTransport({
-      run: { ...updateTable.run, [SERVICE]: json({ refused: "no-session" }, { code: 1 }) },
-    });
-    expect(await update(noSession, "box", at("1.0.0"), PKG)).toEqual({ state: "no-session" });
-    const taken = fakeTransport({
-      run: {
-        ...updateTable.run,
-        [SERVICE]: json({ installed: true, unit: "/x", refused: "port-in-use", port: 4790 }),
-      },
-    });
-    expect(await update(taken, "box", at("1.0.0"), PKG)).toEqual({
-      state: "port-in-use",
-      port: 4790,
-    });
-    expect(await update(fakeTransport({}), "box", at("1.0.0"), { version: "x" })).toEqual({
-      state: "no-package",
-    });
+    expect(transport.calls).toEqual([]);
   });
 });
 

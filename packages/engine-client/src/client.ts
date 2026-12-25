@@ -17,6 +17,7 @@ import {
   type OutgoingMessage,
   type SendLimits,
   type Store,
+  type Run,
   type Transcript,
 } from "@clawtrate/core";
 import { shownComputer as nameBeside } from "@clawtrate/engine/computer-name";
@@ -33,6 +34,7 @@ import {
   type ClientFrame,
   type ComputersRequest,
   type DevicePaired,
+  type MachineModels,
   type Payload,
   type ShellBot,
   type ShellSubscription,
@@ -72,10 +74,12 @@ import {
 } from "./fold/record.ts";
 import { accountsOn, foldAccounts } from "./fold/accounts.ts";
 import { foldShell } from "./fold/shell.ts";
+import { listAfter, type Listed } from "./fold/shell-changes.ts";
 import { foldUsage, toldLimits } from "./fold/usage.ts";
 import { askedBotOf, isGoing, loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
 import { CameBack, NotAvailable, OutcomeUnknownError, Withdrawn } from "./errors.ts";
+import { createModelsThere } from "./machine-models.ts";
 import { createBotPictures, type PictureRead } from "./pictures.ts";
 import { createEngineUpdates, type EngineUpdates } from "./engine-update.ts";
 import { PIN_PATTERN } from "./link.ts";
@@ -144,8 +148,24 @@ export interface PairedDevice {
  */
 export type DeviceMarked = { deviceId: string; name: string; app: boolean; missed: boolean };
 
-/** The most marks kept while nothing listens yet. */
+/**
+ * Another device that joined as the person this one is of: its id and name, who made its code (no
+ * name: the engine's owner, who gave none), and whether it joined while this device was away, which
+ * the engine can tell more than once.
+ */
+export type DeviceJoined = {
+  deviceId: string;
+  name: string;
+  by: { name?: string; you?: true };
+  missed: boolean;
+};
+
+/** The most marks, and the most devices joined, kept while nothing listens yet. */
 const MAX_MARKED_UNHEARD = 16;
+/** Do not cache tasks that loaded extra history pages (`loadEarlier`) past a single follow page. */
+const MAX_CACHED_MESSAGES = 100;
+/** How many runs keep why a Stop of theirs didn't go through; past it, the oldest is let go. */
+export const MAX_STOP_ERRORS = 16;
 
 export type EngineClientOptions = {
   /** A socket with the browser's shape, open on `url`. */
@@ -238,6 +258,11 @@ export type EngineClientOptions = {
    * that has to be updated.
    */
   waits?: true;
+  /**
+   * Keep up to this many recently closed tasks in memory so reopening one renders immediately and
+   * catches up with an incremental `after` follow instead of a full snapshot. Off (`0`) by default.
+   */
+  cacheClosedTasks?: number;
 } & (
   | { credential: string }
   /**
@@ -272,6 +297,12 @@ export interface EngineClient extends HostClient {
   disconnect(): void;
   /** `outgoing`, for a `message.send`: the row it sends, which the engine's message replaces. */
   command(kind: string, payload: Payload, outgoing?: Outgoing): Promise<Committed>;
+  /**
+   * A person's Stop of a turn. One that didn't go through is told on its run (`Run.stopError`), in
+   * the refusal's own words, until the next Stop of it is pressed, a Stop takes, or the run ends;
+   * one no answer came to is marked so (`Run.stopUnconfirmed`).
+   */
+  stopTurn(taskId: string, turnId: string): Promise<void>;
   /**
    * Shows a person's message in its task's outbox at once, while `send` sends it with `command`.
    * The engine's own message replaces it; a send that is refused, or never went, takes it away; one
@@ -351,6 +382,12 @@ export interface EngineClient extends HostClient {
    * transcript.
    */
   unfollow(taskId: string, unseen?: boolean): void;
+  /**
+   * Tells the engine that somebody is at the chat of a followed task, or, with null, no more: the
+   * same person's phones aren't told of its answer meanwhile. It holds for less than a minute, so
+   * the host says it again. An engine that doesn't know it changes nothing.
+   */
+  present(taskId: string | null): void;
   /** Reads a followed task again, whole. */
   reload(taskId: string): void;
   /** Joins the page before a followed task's oldest message to what it holds, when there is one. */
@@ -370,6 +407,8 @@ export interface EngineClient extends HostClient {
   subscriptions(): readonly ShellSubscription[] | null;
   /** The engine's own key, as its welcome on this connection named it; null when it named none. */
   readonly engineKey: string | null;
+  /** The local network as the welcome on this connection said it; undefined when it said none. */
+  readonly lan: Welcome["lan"];
   /** Whether that shell tells this person how much of each subscription is used (`toldLimits`). */
   toldLimits(): boolean;
   /**
@@ -403,6 +442,14 @@ export interface EngineClient extends HostClient {
    * that.
    */
   onDeviceMarked(listener: (marked: DeviceMarked) => void): () => void;
+  /**
+   * The same for each other device that joined as the person this one is of. `others` is given the
+   * ids of all their others that are still there, each time the engine tells them.
+   */
+  onDeviceJoined(
+    listener: (joined: DeviceJoined) => void,
+    others?: (deviceIds: ReadonlySet<string>) => void,
+  ): () => void;
   /**
    * Tells the engine, on this connection and each later one, that this app carries out a change to
    * the person's computers (#3873), and hands `listener` each request it sends, with what answers
@@ -438,6 +485,8 @@ const APP_CARRY_CALL_ID = "app-settings-carry";
 const APP_ANSWER_CALL_ID = "app-settings-answer";
 /** The id of each `task.unseen` call; its answer is not waited for. */
 const UNSEEN_CALL_ID = "task-unseen";
+/** The id of each `task.present` call; its answer is not waited for. */
+const PRESENT_CALL_ID = "task-present";
 /** The id of each `device.here` call; its answer is not waited for. */
 const HERE_CALL_ID = "device-here";
 
@@ -473,6 +522,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     liveness = false,
     here,
     waits,
+    cacheClosedTasks = 0,
   } = options;
   let credential =
     "credential" in options
@@ -513,6 +563,26 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** The followed tasks this connection told the engine no one reads. */
   const toldUnseen = new Set<string>();
   const records = new Map<string, TaskRecord>();
+  const cachedRecords = new Map<string, TaskRecord>();
+  const cacheRecord = (taskId: string, record: TaskRecord) => {
+    if (cacheClosedTasks <= 0 || record.task === null) return;
+    // Empty chats already render without a loading view (#3220); tasks with extra loaded pages or
+    // thread links (whose archived/deleted state is only refreshed on snapshot) reload fresh.
+    if (
+      record.messages.length === 0 ||
+      record.messages.length > MAX_CACHED_MESSAGES ||
+      record.messages.some((message) => message.links.length > 0)
+    )
+      return;
+    // Live pieces are ephemeral to an active follow; drop them before caching.
+    const kept = Object.keys(record.live).length > 0 ? { ...record, live: {} } : record;
+    cachedRecords.delete(taskId);
+    cachedRecords.set(taskId, kept);
+    if (cachedRecords.size > cacheClosedTasks) {
+      const oldest = cachedRecords.keys().next().value;
+      if (oldest !== undefined) cachedRecords.delete(oldest);
+    }
+  };
   let bots: readonly ShellBot[] = [];
   let subscriptions: readonly ShellSubscription[] | null = null;
   let offered: (value: unknown) => value is BotAgent = isOffered;
@@ -525,6 +595,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const markedListeners = new Set<(marked: DeviceMarked) => void>();
   /** The marks told while nothing listened, the latest few. */
   let markedUnheard: DeviceMarked[] = [];
+  const joinedListeners = new Set<(joined: DeviceJoined) => void>();
+  let joinedUnheard: DeviceJoined[] = [];
+  const othersListeners = new Set<(deviceIds: ReadonlySet<string>) => void>();
   /** Who carries a change to the person's computers, while one does (`carryComputers`). */
   let carrier: {
     listener: (request: ComputersRequest, answer: (value: unknown) => void) => void;
@@ -556,7 +629,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** The engine this client last spoke to: what it holds is that engine's. */
   let engineId: string | null = null;
   /** What that engine last said of its computer, and how its name is shown (`computersBeside`). */
-  let said: Pick<Welcome, "scopes" | "computer" | "key"> | null = null;
+  let said: Pick<Welcome, "scopes" | "computer" | "key" | "lan"> | null = null;
   let shown = shownComputer;
   let socket: EngineSocket | null = null;
   let ready = false;
@@ -577,6 +650,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let live = false;
   /** The shell the engine sends for the follow after a welcome: what it holds, not news. */
   let shellRead = false;
+  /**
+   * The engine's list as this connection has it, which each shell with only the changes is put
+   * into; undefined before a whole one came, also while one is asked for again.
+   */
+  let listed: Listed | undefined;
+  let shellFollow: ClientFrame = { t: "follow", stream: "shell" };
   /** Each task's follows still to be answered: an answer holds what was, not news. */
   const unanswered = new Map<string, number>();
   /**
@@ -587,10 +666,16 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const sendings = new Map<string, Going>();
   /** `sendingNew`'s commands while their answers are out, kept as `sendings` are. */
   const sendingsNew = new Set<Went>();
+  /** Why the last Stop of a turn didn't go through, by the turn, while it runs on (`stopTurn`). */
+  let stopErrors = new Map<
+    string,
+    { taskId: string } & Pick<Run, "stopError" | "stopErrorAt" | "stopUnconfirmed">
+  >();
   /** Nothing on its way is kept: its engine was left, changed or forgotten. */
   const forgetSendings = () => {
     sendings.clear();
     sendingsNew.clear();
+    stopErrors = new Map();
   };
   /** Set once another session took this one's place (`replacedBy`). */
   let took: Took | null = null;
@@ -651,6 +736,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }),
   );
 
+  /** Folds the engine's latest shell again, with what was read since. */
+  let foldAgain = () => {};
+  const modelsOn = createModelsThere(
+    (machineId) => client.call("machine.models", { machineId }) as Promise<MachineModels>,
+    () => foldAgain(),
+  );
+
   const updates = createEngineUpdates({
     store,
     call: (kind, payload) => client.call(kind, payload),
@@ -664,6 +756,18 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       else transcripts[taskId] = transcript;
       return { ...state, transcripts };
     });
+  /** The task's runs with why a Stop didn't go through; of one that ended or stops, it is over. */
+  const withStopErrors = (taskId: string, runs: Run[]): Run[] => {
+    let told = runs;
+    for (const [turnId, { taskId: of, ...error }] of stopErrors) {
+      if (of !== taskId) continue;
+      const run = runs.find((each) => each.id === turnId);
+      if (run === undefined || run.endedAt !== null || run.stopRequestedAt !== null)
+        stopErrors.delete(turnId);
+      else told = told.map((each) => (each === run ? { ...run, ...error } : each));
+    }
+    return told;
+  };
   /**
    * The task's transcript from its record, with the messages on their way after its outbox; before
    * its record comes, a followed task's loading one with them.
@@ -688,8 +792,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       transcripts[taskId],
     );
     const outbox = [...transcript.outbox, ...going.map((each) => each.row)];
+    const runs = withStopErrors(taskId, transcript.runs);
     setTranscript(taskId, {
       ...transcript,
+      runs,
       ...(going.length > 0 && { outbox }),
       // A command an agent's program ran names no host: it ran on the engine's computer.
       ...(connection.computer && { runsOn: connection.computer }),
@@ -817,7 +923,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         anothers = device ? undefined : false;
         sayCarries();
         sayCarriesApp();
-        send({ t: "follow", stream: "shell", ...(frame.botTeams && { botTeams: true as const }) });
+        shellFollow = {
+          ...{ t: "follow", stream: "shell" },
+          ...(frame.botTeams && { botTeams: true as const }),
+          ...(frame.shellChanges && { changes: true as const }),
+        };
+        send(shellFollow);
         toldUnseen.clear();
         for (const taskId of follows.keys()) {
           send(followFrame(taskId));
@@ -873,6 +984,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // A refusal can quote what it was sent, this device's own credential too.
         return requests.settle(frame.ok ? frame : { ...frame, reason: hideOwn(frame.reason) });
       case "shell": {
+        const next = listAfter(listed, frame);
+        // Never shown half: asked for whole again, once, and what changed until then is in it.
+        if (next === undefined) {
+          if (listed !== undefined) send(shellFollow);
+          listed = undefined;
+          return;
+        }
+        listed = next;
         bots = frame.bots;
         const previousSubscriptions = subscriptions;
         subscriptions = frame.subscriptions;
@@ -886,6 +1005,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const before = store.get();
         const { gatewayId, target, connectedAt } = before.connection;
         const read = { gatewayId, target, connectedAt };
+        // Before the fold, which shows no list whose machine carries no mark now.
+        modelsOn.follow(frame.machines);
         const fold = () =>
           update((state) =>
             foldUsage(
@@ -895,12 +1016,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                   {
                     ...frame,
                     bots: frame.bots.map(shownAllowed),
-                    tasks: frame.tasks.map(shownPreview),
+                    tasks: next.tasks.map(shownPreview),
                   },
                   read,
                   pictures.urlOf,
                   showsServiceWaits,
                   people,
+                  modelsOn.of,
                 ),
                 frame,
                 read,
@@ -912,6 +1034,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
               toldLimits(frame.bots),
             ),
           );
+        foldAgain = fold;
         if (shellRead) {
           shellRead = false;
           fold();
@@ -1035,8 +1158,33 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         for (const listener of [...markedListeners]) listener(marked);
         return;
       }
+      case "device.joined": {
+        if (!people) return;
+        const { deviceId, name, by } = frame;
+        const joined = {
+          ...{ deviceId, name, missed: shellRead },
+          by: {
+            ...(by.name !== undefined && { name: by.name }),
+            ...(by.you === true && { you: true as const }),
+          },
+        };
+        if (joinedListeners.size === 0)
+          joinedUnheard = [...joinedUnheard, joined].slice(-MAX_MARKED_UNHEARD);
+        for (const listener of [...joinedListeners]) listener(joined);
+        return;
+      }
+      case "device.others": {
+        if (!people) return;
+        const here = new Set(frame.deviceIds);
+        joinedUnheard = joinedUnheard.filter(({ deviceId }) => here.has(deviceId));
+        for (const listener of [...othersListeners]) listener(here);
+        return;
+      }
       case "bot.purged": {
         const { botId, folder, copy } = frame;
+        for (const [taskId, cached] of cachedRecords) {
+          if (cached.task?.botId === botId) cachedRecords.delete(taskId);
+        }
         const purged = {
           botId,
           ...(folder !== undefined && { folder }),
@@ -1270,9 +1418,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     for (const wait of reaching) wait.fail(new OutcomeUnknownError());
     reaching.clear();
     records.clear();
+    cachedRecords.clear();
     forgetSendings();
     bots = [];
     pictures.forget();
+    modelsOn.forget();
     subscriptions = null;
     shellSequence = 0;
     update((state) => ({
@@ -1329,6 +1479,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const key: unknown = ready ? said?.key : undefined;
       return typeof key === "string" && PIN_PATTERN.test(key) ? key : null;
     },
+    get lan() {
+      return ready ? said?.lan : undefined;
+    },
     async start() {},
     async savedSettings(): Promise<ConnectionSettings | null> {
       return address === null ? null : { url: address, token: null };
@@ -1347,10 +1500,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const fresh = url !== store.get().connection.gatewayUrl && !same;
       if (fresh) {
         records.clear();
+        cachedRecords.clear();
         // What waits for its answer keeps its row while it may still go to the same engine.
         if (reconnect) forgetSendings();
         bots = [];
         pictures.forget();
+        modelsOn.forget();
         subscriptions = null;
         shellSequence = 0;
         // What waits is sent only to the engine it was meant for: another one forgets it.
@@ -1404,9 +1559,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       verified = false;
       address = null;
       records.clear();
+      cachedRecords.clear();
       forgetSendings();
       bots = [];
       pictures.forget();
+      modelsOn.forget();
       subscriptions = null;
       shellSequence = 0;
       engineId = null;
@@ -1446,6 +1603,27 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         );
       }
       return tracked(asked.then(reached));
+    },
+    async stopTurn(taskId, turnId) {
+      // Asked again: what the last one was refused with is over.
+      if (stopErrors.delete(turnId)) show(taskId);
+      const kept = stopErrors;
+      try {
+        await client.command("turn.stop", { turnId });
+      } catch (error) {
+        const unknown = error instanceof OutcomeUnknownError;
+        // Once taken it went through, though the shell never caught up to it. And nothing is kept
+        // of one whose engine was left meanwhile.
+        if (!(unknown && error.made !== undefined) && kept === stopErrors) {
+          stopErrors.set(turnId, {
+            ...{ taskId, stopError: (error as Error).message, stopErrorAt: clock.now() },
+            ...(unknown && { stopUnconfirmed: true as const }),
+          });
+          if (stopErrors.size > MAX_STOP_ERRORS) stopErrors.delete(stopErrors.keys().next().value!);
+          show(taskId);
+        }
+        throw error;
+      }
     },
     // The recorded message that replaces the outgoing row keeps this id, for what follows the row.
     sending(taskId, shown, send, id = randomId()) {
@@ -1608,6 +1786,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     async holds(taskId, id, after) {
       const open = follows.has(taskId);
+      // Never satisfy a send confirmation from a stale cached record.
+      cachedRecords.delete(taskId);
       client.follow(taskId, true);
       // One already open may have been read before: it is read again.
       if (open) client.reload(taskId);
@@ -1664,10 +1844,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       follows.set(taskId, openers + 1);
       if (unseen) unseenFollows.set(taskId, (unseenFollows.get(taskId) ?? 0) + 1);
       if (openers > 0) return tellUnseen(taskId);
-      // Loading, with what is still on its way to it shown.
+      const cached = cachedRecords.get(taskId);
+      if (cached !== undefined) {
+        cachedRecords.delete(taskId);
+        records.set(taskId, cached);
+      }
+      if (!ready) {
+        show(taskId);
+        return;
+      }
+      // Increment `unanswered` before `show` so a restored cached record publishes `behind: true`
+      // until the incremental follow answers.
+      const frame = followFrame(taskId);
       show(taskId);
-      if (!ready) return;
-      send(followFrame(taskId));
+      send(frame);
       tellUnseen(taskId);
     },
     unfollow(taskId, unseen = false) {
@@ -1683,14 +1873,21 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       follows.delete(taskId);
       unseenFollows.delete(taskId);
       toldUnseen.delete(taskId);
+      const kept = records.get(taskId);
+      if (kept !== undefined) cacheRecord(taskId, kept);
       records.delete(taskId);
       // What is on its way stays on its way: a send whose answer is lost after its task is closed
       // is still never given back, or its Try again freed, to be sent twice.
       if (ready) send({ t: "unfollow", stream: "task", taskId });
       setTranscript(taskId, undefined);
     },
+    present(taskId) {
+      if (!ready) return;
+      send({ t: "call", id: PRESENT_CALL_ID, kind: "task.present", payload: { taskId } });
+    },
     reload(taskId) {
       if (!follows.has(taskId)) return;
+      cachedRecords.delete(taskId);
       records.delete(taskId);
       // Loading again, with what is on its way still shown.
       show(taskId);
@@ -1743,6 +1940,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       markedUnheard = [];
       for (const marked of unheard) listener(marked);
       return () => markedListeners.delete(listener);
+    },
+    onDeviceJoined(listener, others) {
+      joinedListeners.add(listener);
+      if (others) othersListeners.add(others);
+      const unheard = joinedUnheard;
+      joinedUnheard = [];
+      for (const joined of unheard) listener(joined);
+      return () => {
+        joinedListeners.delete(listener);
+        if (others) othersListeners.delete(others);
+      };
     },
     carryComputers(listener, actions) {
       const own = { listener, actions };

@@ -7,6 +7,11 @@ import { atStart } from "../format.ts";
 
 /** This device's own row on its computer's page: its test id, and what Settings opens at. */
 export const OWN_MARK_ROW = "own-mark";
+/** The same row, opened from T3 Code's in Connections: Back leads there again. */
+export const OWN_MARK_FROM_CONNECTIONS = "own-mark-from-connections";
+
+/** The devices of the computer in use, on its page: what Settings opens at for the marked ones. */
+export const MARKED_DEVICES = "paired-devices";
 
 /** A computer's own page in the iPhone's Settings. */
 const pageOf = (there: string) => `Settings › Computers${there && ` › ${there}`}`;
@@ -95,6 +100,14 @@ export const OWN_MARK_WORDS = {
       : `${atStart(here)} can add bots on ${there} once it's marked as yours.`,
   /** With neither Terminal nor the owner's app there to take a code now. */
   nowhere: (there: string) => `Open Clawtrate on ${there}, then get a code here.`,
+  /** On a computer just added: how many devices are marked there already, and the way to them. */
+  already: (count: number, there: string) => {
+    const where = there === "" ? "" : ` on ${there}`;
+    return count === 1
+      ? `1 device is already marked as yours${where}. Check that you know it.`
+      : `${count} devices are already marked as yours${where}. Check that you know them.`;
+  },
+  seeAlready: (count: number) => (count === 1 ? "See it" : "See them"),
   /**
    * Another device marked as theirs, said once wherever the app is, and what to do about it. Only
    * the owner's app on that computer (`app`) has Not mine; where there is none, Remove does it.

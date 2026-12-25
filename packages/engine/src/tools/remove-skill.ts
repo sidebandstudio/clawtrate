@@ -3,6 +3,7 @@
 // it. Nothing is deleted: the folder goes to the bot's archive, and the task's line has an Undo. A
 // skill a bot writes or changes is a file of its folder, which the engine finds by itself
 // (`bots/learned.ts`), so no tool is for that.
+import { nameInWords } from "@clawtrate/core";
 import { z } from "zod";
 import { ownSkillKey } from "../bots/skill-changes.ts";
 import { NO_REMOVED_SKILL } from "../bots/skill-edits.ts";
@@ -14,13 +15,14 @@ import { defineTool, refuse, type ToolContext } from "./tool.ts";
 const NOTHING = "Nothing was changed.";
 export const REMOVE_SKILL_WORDS = {
   notReady: `Your skills can't be reached now. ${NOTHING}`,
-  none: (name: string) => `There is no skill ${name} in your skills folder. ${NOTHING}`,
+  none: (name: string) =>
+    `There is no skill ${nameInWords(name)} in your skills folder. ${NOTHING}`,
   shared: (name: string) =>
-    `${name} is a shared skill. The person turns it off for you in your settings, under ` +
+    `${nameInWords(name)} is a shared skill. The person turns it off for you in your settings, under ` +
     `Knowledge. ${NOTHING}`,
   removeCard: (bot: string, name: string) =>
-    `Remove ${bot}'s skill ${name}? It's kept in ${bot}'s archive.`,
-  backCard: (bot: string, name: string) => `Put ${bot}'s skill ${name} back?`,
+    `Remove ${bot}'s skill ${nameInWords(name)}? It's kept in ${bot}'s archive.`,
+  backCard: (bot: string, name: string) => `Put ${bot}'s skill ${nameInWords(name)} back?`,
   done: (said: string) => `${said} The task shows a line saying so, and the person can undo it.`,
 } as const;
 const W = REMOVE_SKILL_WORDS;
@@ -51,7 +53,11 @@ export const removeOwnSkill = defineTool({
   async run({ skill, restore = false }, context) {
     const skills = held(context);
     const { botId, taskId, turnId, record } = context;
-    const name = skill.trim();
+    const there = (name: string) =>
+      skills.isShared(botId, name) ||
+      (restore ? skills.lastRemoved(botId, name) !== undefined : skills.has(botId, name));
+    // As it was given, since a name may begin or end with a space.
+    const name = there(skill) ? skill : skill.trim();
     if (skills.isShared(botId, name)) return refuse(W.shared(name));
     const asked = restore ? skills.lastRemoved(botId, name) : undefined;
     if (restore && asked === undefined) return refuse(NO_REMOVED_SKILL);

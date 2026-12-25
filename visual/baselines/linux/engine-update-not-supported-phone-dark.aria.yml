@@ -1,0 +1,4 @@
+- dialog "Engine update":
+  - group "Engine update":
+    - status: Couldn't update Clawtrate on Devbox. Devbox can't update its engine from the app.
+    - group: Other ways

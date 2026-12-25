@@ -422,14 +422,59 @@ function blocks(nodes: RootContent[], source: string): Block[] {
   });
 }
 
+const GFM_EXTENSIONS = [gfm()];
+const GFM_MDAST_EXTENSIONS = [gfmFromMarkdown()];
+const MARKDOWN_CACHE_MAX = 300;
+const MARKDOWN_CACHE_MAX_CHARS = 8_192;
+const markdownCache = new Map<string, Block[]>();
+// Plain single-line text without markdown syntax, HTML entities, or URLs/emails.
+const PLAIN_TEXT = /^[^\r\n*_~`\\[\]<>&#!|:@]+$/;
+const PLAIN_TEXT_BLOCK_START = /^[-+*>=#\d\s]/;
+const PLAIN_TEXT_WWW = /\bwww\./i;
+
+function isPlainParagraph(text: string): boolean {
+  if (text.length === 0) return false;
+  if (text.charCodeAt(text.length - 1) <= 32) return false;
+  if (PLAIN_TEXT_BLOCK_START.test(text)) return false;
+  if (!PLAIN_TEXT.test(text)) return false;
+  return !PLAIN_TEXT_WWW.test(text);
+}
+
 /** `mark`: where in `text` a sent quote's passage is (`passageRange`), to highlight it. */
 export function parseMarkdown(
   text: string,
   mark: { start: number; end: number } | null = null,
 ): Block[] {
+  if (mark === null) {
+    const cached = markdownCache.get(text);
+    if (cached !== undefined) {
+      markdownCache.delete(text);
+      markdownCache.set(text, cached);
+      return cached;
+    }
+    if (isPlainParagraph(text)) {
+      const result: Block[] = [{ t: "p", children: [{ t: "text", text }] }];
+      if (text.length <= MARKDOWN_CACHE_MAX_CHARS) {
+        markdownCache.set(text, result);
+        if (markdownCache.size > MARKDOWN_CACHE_MAX) {
+          const oldest = markdownCache.keys().next().value;
+          if (oldest !== undefined) markdownCache.delete(oldest);
+        }
+      }
+      return result;
+    }
+  }
   marking = mark;
   try {
-    return blocks(markdownTree(text).children, text);
+    const result = blocks(markdownTree(text).children, text);
+    if (mark === null && text.length <= MARKDOWN_CACHE_MAX_CHARS) {
+      markdownCache.set(text, result);
+      if (markdownCache.size > MARKDOWN_CACHE_MAX) {
+        const oldest = markdownCache.keys().next().value;
+        if (oldest !== undefined) markdownCache.delete(oldest);
+      }
+    }
+    return result;
   } finally {
     marking = null;
   }
@@ -451,7 +496,7 @@ export function questionInlines(text: string): Inline[] | null {
 }
 
 function markdownTree(text: string) {
-  return fromMarkdown(text, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  return fromMarkdown(text, { extensions: GFM_EXTENSIONS, mdastExtensions: GFM_MDAST_EXTENSIONS });
 }
 
 /** In sent text, replace thread links alone. All surrounding words keep their original spelling. */
@@ -478,7 +523,10 @@ export function sentThreadLinks(text: string): Inline[] | null {
   return result;
 }
 
-/** A table column's width bounds, in points: a narrow column still reads, a wide one wraps. */
+/**
+ * A table column's width bounds, in points at the default text size: a narrow column still reads,
+ * a wide one wraps.
+ */
 export const COLUMN_WIDTH = { min: 72, max: 240 } as const;
 
 /**
@@ -486,14 +534,24 @@ export const COLUMN_WIDTH = { min: 72, max: 240 } as const;
  * average glyph width of the font size's 0.55, plus the cell's 16 points of
  * padding, within COLUMN_WIDTH. Every cell of a column gets that width, so
  * the columns line up and nothing is measured against an unbounded width.
+ * The text and the bounds grow with the person's text size (`fontScale`): a
+ * column holds the same words at every size, and the table scrolls sideways.
+ * No column is wider than `visible`, the reply's width on screen, so a cell's
+ * line reads without scrolling.
  */
-export function columnWidths(table: Extract<Block, { t: "table" }>, fontSize: number): number[] {
+export function columnWidths(
+  table: Extract<Block, { t: "table" }>,
+  fontSize: number,
+  fontScale: number,
+  visible: number,
+): number[] {
   const rows = [table.header, ...table.rows];
   const columns = Math.max(0, ...rows.map((row) => row.length));
+  const max = Math.min(COLUMN_WIDTH.max * fontScale, visible);
   return Array.from({ length: columns }, (_, k) => {
     const longest = Math.max(0, ...rows.map((row) => inlineText(row[k] ?? []).length));
-    const width = Math.ceil(longest * fontSize * 0.55) + 16;
-    return Math.min(COLUMN_WIDTH.max, Math.max(COLUMN_WIDTH.min, width));
+    const width = Math.ceil(longest * fontSize * fontScale * 0.55) + 16;
+    return Math.min(max, Math.max(COLUMN_WIDTH.min * fontScale, width));
   });
 }
 
@@ -598,7 +656,7 @@ export function carriesCredential(url: string, redact: (text: string) => string)
  */
 export function shownSource(text: string, redact: (text: string) => string): string {
   const source = redact(text);
-  const tree = fromMarkdown(source, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  const tree = markdownTree(source);
   const cuts: Array<{ start: number; end: number; kept: string }> = [];
   const walk = (node: Nodes, kept = false) => {
     const at = node.position;

@@ -1,7 +1,7 @@
 // Settings' frame on the engine, where every page it lists has something in it: the list with its
 // search and four headed groups beside a page, and the page's title row. Wide, dark and light, and
 // at phone width, where the list stands alone.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
   expect,
@@ -12,6 +12,7 @@ import {
   SIZES,
 } from "./fixture.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
+import { pairedMac } from "./paired-mac.ts";
 
 const WIDE = { ...SIZES.find((size) => size.name === "1440")!, height: 1300 };
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -24,8 +25,8 @@ const GROUPS = [
   ["System", ["Computers", "Updates", "Advanced"]],
 ] as const;
 
-async function open(page: Page, theme: "dark" | "light") {
-  await openFixture(page, ENGINE, theme);
+async function open(page: Page, theme: "dark" | "light", more = "") {
+  await openFixture(page, `${ENGINE}${more}`, theme);
   // The bots may be let use the Mac they live on.
   await page.evaluate(() => {
     const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -107,6 +108,190 @@ test.describe("settings frame, from the keyboard", () => {
     await expect(settings.getByTestId("settings-your-phone")).toBeFocused();
   });
 });
+
+for (const size of [WIDE, PHONE])
+  test.describe(`settings frame, the way back ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#5506: the way back stands above the title and names the page it leads to", async ({
+      page,
+    }) => {
+      const settings = await open(page, "dark");
+      const title = settings.locator("#b-section-title");
+      const list = page.getByRole("navigation", { name: "Settings" });
+      /** The way back's words, and that it ends above where the title begins. */
+      const above = async (label: string, name: string) => {
+        const back = settings.getByRole("button", { name: label });
+        await expect(back).toHaveText(name);
+        const [over, under] = [(await back.boundingBox())!, (await title.boundingBox())!];
+        expect(over.y + over.height).toBeLessThanOrEqual(under.y);
+        return back;
+      };
+      for (const [name, row] of [
+        ["Providers", ".providers-row"],
+        ["Computers", ".mh-row"],
+      ] as const) {
+        await list.getByRole("button", { name, exact: true }).click();
+        await expect(title).toHaveText(name);
+        await settings.locator(row).first().click();
+        await (await above(`Back to ${name}`, name)).click();
+        await expect(title).toHaveText(name);
+        // Beside the list a page of its own has no way back to it.
+        if (size.phone) await (await above("Back to settings", "Settings")).click();
+        else
+          await expect(settings.getByRole("button", { name: "Back to settings" })).toHaveCount(0);
+      }
+      await expect(list).toBeVisible();
+    });
+  });
+
+test.describe("settings frame, the way back to a long name", () => {
+  test.use(contextFor(PHONE, "dark"));
+
+  test("#5506: a computer's long name is cut inside the page, and kept whole in the label", async ({
+    page,
+  }) => {
+    const name = "the-computer-under-the-stairs-that-keeps-every-bot-running";
+    const settings = await open(page, "dark");
+    await pairedMac(page, "manager", name);
+    const list = page.getByRole("navigation", { name: "Settings" });
+    await list.getByRole("button", { name: "Computers", exact: true }).click();
+    await settings.locator(".mh-row").first().click();
+    await settings.getByRole("button", { name: /^Details/ }).click();
+    const back = settings.getByRole("button", { name: `Back to ${name}`, exact: true });
+    await expect(back).toHaveAttribute("title", `Back to ${name}`);
+    const [button, line] = [
+      (await back.boundingBox())!,
+      (await settings.locator(".sp-title-row").boundingBox())!,
+    ];
+    expect(button.x + button.width).toBeLessThanOrEqual(line.x + line.width);
+    // Cut with an ellipsis, not clipped by the page.
+    expect(await back.locator("span").evaluate((it) => it.scrollWidth > it.clientWidth)).toBe(true);
+  });
+});
+
+for (const size of [WIDE, PHONE])
+  test.describe(`settings frame, its line and its icons ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#5506: a line divides the list from the page beside it, and one pane has none", async ({
+      page,
+    }) => {
+      const settings = await open(page, "dark");
+      const list = page.getByRole("navigation", { name: "Settings" });
+      await list.getByRole("button", { name: "General", exact: true }).click();
+      await expect(settings.locator("#b-section-title")).toHaveText("General");
+      const line = await page.locator(".rail:has(> .rail-settings)").evaluate((rail) => {
+        const { content, borderRight, right } = getComputedStyle(rail, "::after");
+        return content === "none" ? null : { line: borderRight.split(" ", 2), right };
+      });
+      // A border: a background is gone with forced colours.
+      expect(line).toEqual(size.phone ? null : { line: ["1px", "solid"], right: "0px" });
+    });
+
+    test("#5506: the buttons at a page's title are one height, and its icons draw one light line", async ({
+      page,
+    }) => {
+      const settings = await open(page, "dark", "&teams=one&mac-permissions=");
+      const list = page.getByRole("navigation", { name: "Settings" });
+      /** Each icon's line as a share of the grid it is drawn on, 16 units or 24. */
+      const lines = async (icons: Locator) => {
+        await expect(icons.first()).toBeVisible();
+        const all = await icons.evaluateAll((found) =>
+          found.map((icon) => {
+            const grid = (icon as SVGSVGElement).viewBox.baseVal.width;
+            return (Number.parseFloat(getComputedStyle(icon).strokeWidth) / grid).toFixed(3);
+          }),
+        );
+        return [...new Set(all)];
+      };
+      expect(await lines(list.locator(".b-nav-item > .icon:first-child")), "the list").toEqual([
+        "0.074",
+      ]);
+      for (const name of ["Connections", "Bot teams", "Computers"]) {
+        await list.getByRole("button", { name, exact: true }).click();
+        const buttons = settings.locator(".sp-title-action > .button");
+        await expect(buttons.first()).toBeVisible();
+        for (const button of await buttons.all())
+          await expect(button).toHaveCSS("height", size.phone ? "33px" : "36px");
+        expect(await lines(settings.locator(".sp-row .icon")), name).toEqual(["0.074"]);
+        if (size.phone) await page.getByRole("button", { name: "Back to settings" }).click();
+      }
+      // Appearance's own keep the app's line, and the drawn Mac's pointer its thin one.
+      await list.getByRole("button", { name: "Appearance", exact: true }).click();
+      expect(await lines(settings.locator(".ap-modes .icon")), "Appearance").toEqual(["0.100"]);
+      if (size.phone) await page.getByRole("button", { name: "Back to settings" }).click();
+      await list.getByRole("button", { name: "Computer use", exact: true }).click();
+      await expect(settings.locator(".cu-mac-pointer")).toHaveCSS("stroke-width", "0.9px");
+    });
+  });
+
+/** How light what `of` finds looks on the page, 0 to 1, with everything it stands on under it. */
+const lightness = (of: Locator) =>
+  of.evaluate((element) => {
+    const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 });
+    const paint = context.getContext("2d")!;
+    const under: Element[] = [];
+    for (let at: Element | null = element; at; at = at.parentElement) under.unshift(at);
+    for (const each of under) {
+      paint.fillStyle = getComputedStyle(each).backgroundColor;
+      paint.fillRect(0, 0, 1, 1);
+    }
+    const [red, green, blue] = [...paint.getImageData(0, 0, 1, 1).data].map((part) =>
+      part <= 10 ? part / 255 / 12.92 : ((part / 255 + 0.055) / 1.055) ** 2.4,
+    );
+    return 0.2126 * red! + 0.7152 * green! + 0.0722 * blue!;
+  });
+
+/** The contrast between two such: 1 for the same, 21 for black on white. */
+const contrast = (one: number, other: number) =>
+  (Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05);
+
+for (const theme of ["dark", "light"] as const)
+  test.describe(`settings frame, its controls ${theme}`, () => {
+    test.use(contextFor(WIDE, theme));
+
+    test("#5506: the half in use is lighter than its bar, and a menu and a time stand out from their card", async ({
+      page,
+    }) => {
+      const settings = await open(page, theme, "&languages=several");
+      // Each bot may be let see the Mac or use it, so its row has the choice between the two.
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+        fixture.setState((state) => ({
+          ...state,
+          bots: state.bots.map((bot) => ({ ...bot, macLevel: "control" as const })),
+        }));
+      });
+      const list = page.getByRole("navigation", { name: "Settings" });
+      const go = (name: string) => list.getByRole("button", { name, exact: true }).click();
+      for (const name of ["Connections", "Computer use"]) {
+        await go(name);
+        const bar = settings.locator(".b-section-body").getByRole("radiogroup").first();
+        await expect(bar).toBeVisible();
+        const chosen = bar.getByRole("radio", { checked: true });
+        expect(await lightness(chosen), name).toBeGreaterThan(await lightness(bar));
+      }
+      for (const [name, control] of [
+        ["Voice", ".voice-select"],
+        ["Notifications", ".quiet-hours-time .input"],
+      ] as const) {
+        await go(name);
+        // The times stand there while quiet hours are on.
+        if (name === "Notifications")
+          await settings.getByRole("switch", { name: "Quiet hours" }).click();
+        const field = settings.locator(control).first();
+        await expect(field).toBeVisible();
+        const [its, card] = [
+          await lightness(field),
+          await lightness(settings.locator(".sp-card", { has: page.locator(control) })),
+        ];
+        // On a dark card lighter, on a light one darker, and clearly so on both.
+        expect(its > card, name).toBe(theme === "dark");
+        expect(contrast(its, card), name).toBeGreaterThan(1.15);
+      }
+    });
+  });
 
 // The smallest window the app allows, where the list is longer than the space it has.
 test.describe("settings frame, in the smallest window", () => {

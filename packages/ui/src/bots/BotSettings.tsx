@@ -7,6 +7,8 @@ import {
   accountWord,
   EFFORT_CHANGED_ELSEWHERE,
   listedBots,
+  modelsThere,
+  withModelsOf,
   type AccountsState,
   type Bot,
   type ConnectionState,
@@ -29,8 +31,10 @@ import { RunLimit } from "./RunLimit.tsx";
 import { allowedRemoved, askOffer, rulesOffered, rulesSeen } from "./rule-words.ts";
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
-import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
+import { ModelPair, ModelsUnknown, rowFor, useModelList } from "./ModelPair.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
+import { decidesItself } from "./decides-itself.ts";
+import { DecidesItselfRow } from "./DecidesItself.tsx";
 import { ManageGroup } from "./DeleteBot.tsx";
 import { BotMemory, MemoryRow } from "../memory/BotMemory.tsx";
 import { EngineMemory } from "../memory/EngineMemory.tsx";
@@ -62,6 +66,7 @@ import {
   firstModel,
   kindWord,
   levelWord,
+  noFastLine,
   providerName,
   stateWord,
 } from "./words.ts";
@@ -207,9 +212,17 @@ export function BotSettings({
   // Each pair counts as shown only while its page is on screen: Settings is the tab in view, and
   // Usage isn't standing in for the page.
   const onScreen = visible && usagePage === null;
-  const mainModels = useModelList(mainProvider ?? "", connection, onScreen && view === "main");
+  const machine = workMachines.find((each) => each.id === bot.worksOn);
+  const mainModels = useModelList(
+    mainProvider ?? "",
+    binding?.account ?? null,
+    connection,
+    onScreen && view === "main",
+    machine,
+  );
   const changeModels = useModelList(
     changeProvider ?? "",
+    changeChosen,
     connection,
     onScreen && view === "change",
   );
@@ -217,9 +230,8 @@ export function BotSettings({
     ? (accounts.accounts.find((a) => a.id === binding.account) ?? null)
     : null;
   const word = binding ? accountWord(binding) : null;
-  // An agent the engine can't hold to ask first: its bots show no such setting.
-  const asksFirst =
-    engineAgents?.find((each) => each.agent === binding?.provider)?.canAskFirst !== false;
+  // On an agent that decides by itself when it asks, a row says so in the setting's place.
+  const asksFirst = !decidesItself(engineAgents, binding?.provider);
   const computerSwitch = bot.canUseMac === undefined ? undefined : availableMac(connection);
   const name = bot.name;
   const unsavedHow = useHasUnsaved(connection.gatewayId, bot.id, "AGENTS.md");
@@ -327,6 +339,8 @@ export function BotSettings({
   const [requestShown, setRequestShown] = useState(0);
   // The file the Knowledge page opens once it is drawn, from under an answer that read it (#3867).
   const [knowledgeFile, setKnowledgeFile] = useState<{ name: string } | null>(null);
+  // The Memory page asked for from outside opens afresh, not on a note or preview open in it.
+  const [memoryAsked, setMemoryAsked] = useState(0);
   // Another bot: a request still open for the bot left is applied again when its page is back.
   const [requestBot, setRequestBot] = useState(bot.id);
   if (requestBot !== bot.id) {
@@ -351,6 +365,7 @@ export function BotSettings({
     );
     const file = request.file ?? null;
     if (request.part === "skill") setSkill(file);
+    if (request.part === "memory") setMemoryAsked(request.seq);
     setKnowledgeFile(request.part === "knowledge" && file !== null ? { name: file } : null);
     setError(null);
     setPick(null);
@@ -393,7 +408,7 @@ export function BotSettings({
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         <Memory
-          key={`${bot.id}\n${connection.gatewayUrl ?? ""}\n${connection.deviceId ?? ""}\n${memoryGateway ?? ""}\n${connection.target}`}
+          key={`${bot.id}\n${connection.gatewayUrl ?? ""}\n${connection.deviceId ?? ""}\n${memoryGateway ?? ""}\n${connection.target}\n${memoryAsked}`}
           botId={bot.id}
           missingFolder={folderWords(bot)}
           visible={visible}
@@ -444,7 +459,7 @@ export function BotSettings({
           admin={admin}
           connection={connection}
           announce={announce}
-          onBack={() => go("main", `[data-bs='skill-${skill}']`)}
+          onBack={() => go("main", `[data-bs='skill-${CSS.escape(skill)}']`)}
           onRemoved={(removed) => {
             setRemovedSkill(removed);
             go("main", "[data-testid='bot-skills'] h3");
@@ -791,7 +806,16 @@ export function BotSettings({
         );
       }
     };
-    const row = rowFor(accounts, provider, model);
+    // Its program's models on the machine it works on, once known; else its own subscription's.
+    const there = modelsThere(workMachines, bot.worksOn, provider);
+    const offered = withModelsOf(accounts, binding.account, there);
+    const row = rowFor(offered, provider, model);
+    // Fast mode left on for a model that can't run fast, where its computer's models are known.
+    const known = bot.worksOn === undefined || there !== undefined;
+    const fastLost =
+      connection.engine && provider && model && binding.fast === true && known
+        ? noFastLine(offered, provider, model)
+        : null;
     // Changes with each run of the bot's that starts, waits or ends, and with each connection.
     const ranKey = [
       `${connection.gatewayId} ${connection.connectedAt}`,
@@ -811,82 +835,81 @@ export function BotSettings({
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         {instructions}
         {memory}
-        {(asksFirst || computerSwitch || rulesShown || bot.runsADay !== undefined) && (
-          <section className="b-section" aria-label={PERMISSIONS}>
-            <h3 className="b-tabgroup">{PERMISSIONS}</h3>
-            {asksFirst && (
-              <BotAskFirst
-                key={`ask-first-${bot.id}`}
-                name={name}
-                permissions={bot.permissions}
-                admin={admin}
-                changed={changes.by("asking")}
-                save={async (permissions) => {
-                  await bridge.invoke({
-                    type: "setBotPermissions",
-                    botId: bot.id,
-                    permissions,
-                    stamp: await screenStamp(bridge, shownOn),
-                  });
-                  announce(
-                    permissions === "ask" ? "Ask before changes on" : "Ask before changes off",
-                  );
-                }}
-              />
-            )}
-            {bot.canUseMac !== undefined && computerSwitch && (
-              <ComputerSwitch
-                name={computerSwitch}
-                key={bot.id}
-                bot={bot}
-                announce={announce}
-                save={async (on) => {
-                  await bridge.invoke({
-                    type: "setBotComputer",
-                    botId: bot.id,
-                    on,
-                    stamp: await screenStamp(bridge, shownOn),
-                  });
-                  announce(on ? "Mac access on" : "Mac access off");
-                }}
-              />
-            )}
-            {rulesShown && (
-              <RulesRow
-                bot={bot}
-                held={offer?.held}
-                changed={changes.by(["rules", "allowed"])}
-                onOpen={() => go("rules")}
-              />
-            )}
-            {bot.runsADay !== undefined && (
-              <RunLimit
-                key={`run-limit-${bot.id}`}
-                name={name}
-                runsADay={bot.runsADay}
-                admin={admin}
-                ranKey={ranKey}
-                now={now}
-                read={() =>
-                  bridge.invoke({
-                    type: "readBotRuns",
-                    botId: bot.id,
-                    stamp: shownStamp(connection),
-                  })
-                }
-                save={async (runsADay) => {
-                  await bridge.invoke({
-                    type: "setBotRunLimit",
-                    botId: bot.id,
-                    runsADay,
-                    stamp: await screenStamp(bridge, shownOn),
-                  });
-                  announce(runsADay === null ? "Daily run limit off" : "Daily run limit saved");
-                }}
-              />
-            )}
-          </section>
-        )}
+        <section className="b-section" aria-label={PERMISSIONS}>
+          <h3 className="b-tabgroup">{PERMISSIONS}</h3>
+          {!asksFirst && <DecidesItselfRow agent={provider ?? ""} />}
+          {asksFirst && (
+            <BotAskFirst
+              key={`ask-first-${bot.id}`}
+              name={name}
+              permissions={bot.permissions}
+              admin={admin}
+              changed={changes.by("asking")}
+              save={async (permissions) => {
+                await bridge.invoke({
+                  type: "setBotPermissions",
+                  botId: bot.id,
+                  permissions,
+                  stamp: await screenStamp(bridge, shownOn),
+                });
+                announce(
+                  permissions === "ask" ? "Ask before changes on" : "Ask before changes off",
+                );
+              }}
+            />
+          )}
+          {bot.canUseMac !== undefined && computerSwitch && (
+            <ComputerSwitch
+              name={computerSwitch}
+              key={bot.id}
+              bot={bot}
+              announce={announce}
+              save={async (on) => {
+                await bridge.invoke({
+                  type: "setBotComputer",
+                  botId: bot.id,
+                  on,
+                  stamp: await screenStamp(bridge, shownOn),
+                });
+                announce(on ? "Mac access on" : "Mac access off");
+              }}
+            />
+          )}
+          {rulesShown && (
+            <RulesRow
+              bot={bot}
+              held={offer?.held}
+              changed={changes.by(["rules", "allowed"])}
+              onOpen={() => go("rules")}
+            />
+          )}
+          {bot.runsADay !== undefined && (
+            <RunLimit
+              key={`run-limit-${bot.id}`}
+              name={name}
+              runsADay={bot.runsADay}
+              admin={admin}
+              ranKey={ranKey}
+              now={now}
+              read={() =>
+                bridge.invoke({
+                  type: "readBotRuns",
+                  botId: bot.id,
+                  stamp: shownStamp(connection),
+                })
+              }
+              save={async (runsADay) => {
+                await bridge.invoke({
+                  type: "setBotRunLimit",
+                  botId: bot.id,
+                  runsADay,
+                  stamp: await screenStamp(bridge, shownOn),
+                });
+                announce(runsADay === null ? "Daily run limit off" : "Daily run limit saved");
+              }}
+            />
+          )}
+        </section>
         {places.length > 0 && (
           <WhereItWorks
             bot={bot}
@@ -926,7 +949,7 @@ export function BotSettings({
             <>
               <div style={{ marginTop: 8 }}>
                 <ModelPair
-                  accounts={accounts}
+                  accounts={offered}
                   provider={provider}
                   announce={announce}
                   model={model}
@@ -935,6 +958,7 @@ export function BotSettings({
                   effort={effortFor(row, binding.effort)}
                   disabled={!admin}
                   modelLabelShown={false}
+                  held={bot.google?.choice}
                   onModel={(next, row) => {
                     const levels = row?.levels ?? [];
                     const was = binding.effort;
@@ -950,6 +974,9 @@ export function BotSettings({
                   onEffort={(effort) => model && void saveEffort({ provider, model }, effort)}
                 />
               </div>
+              {machine && !there && (
+                <ModelsUnknown key={machine.id} machine={machine} connection={connection} />
+              )}
               {(error ?? effortNote) && (
                 <p className="b-hint" id="b-model-line">
                   {error ?? effortNote}
@@ -957,14 +984,16 @@ export function BotSettings({
               )}
             </>
           )}
-          {/* Only a model whose list says it can run fast shows the switch. */}
-          {row?.supportsFast === true && (
+          {/* Only a model whose list says it can run fast shows the switch, or one it was left on for,
+              which goes once it is off. */}
+          {(row?.supportsFast === true || fastLost !== null) && (
             <BotFastMode
               key={`fast-mode-${bot.id}`}
               binding={binding}
               gatewayDefault={null}
               admin={admin}
-              model={row.name || model || ""}
+              model={row?.name || model || ""}
+              lost={fastLost}
               save={async (on) => {
                 await bridge.invoke({
                   type: "setBotFastMode",
@@ -973,6 +1002,13 @@ export function BotSettings({
                   stamp: await screenStamp(bridge, shownOn),
                 });
                 announce(on ? "Fast mode on" : "Fast mode off");
+                // The switch goes with this press: the model takes the focus it had, and no other.
+                if (fastLost === null) return;
+                requestAnimationFrame(() => {
+                  const at = document.activeElement;
+                  if (drawnBot.current === bot.id && (at === null || at === document.body))
+                    focusIn("[data-testid='model-select']");
+                });
               }}
             />
           )}
@@ -998,12 +1034,13 @@ export function BotSettings({
     // Another provider's never keeps or infers one: the person chooses one of its models.
     const sameProvider = targetProvider !== null && targetProvider === binding.provider;
     const needModel = changed && targetProvider !== null && !sameProvider;
+    const offered = withModelsOf(accounts, chosen);
     const model = needModel
       ? pickModel
-      : (binding.model ?? (targetProvider ? firstModel(accounts, targetProvider) : null));
+      : (binding.model ?? (targetProvider ? firstModel(offered, targetProvider) : null));
     const effort =
       targetProvider && model
-        ? effortFor(rowFor(accounts, targetProvider, model), pickEffort ?? binding.effort)
+        ? effortFor(rowFor(offered, targetProvider, model), pickEffort ?? binding.effort)
         : null;
     const running = tasks.some((task) =>
       transcripts[task.key]?.runs.some((run) => run.state === "running" || run.state === "waiting"),
@@ -1077,7 +1114,7 @@ export function BotSettings({
           <>
             <h4 className="b-group">Model</h4>
             <ModelPair
-              accounts={accounts}
+              accounts={offered}
               provider={targetProvider}
               announce={announce}
               model={pickModel}

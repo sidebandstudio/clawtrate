@@ -90,6 +90,8 @@ const ALLOWED: Record<string, string> = {
     "static, the fields a request must have",
   "apps/desktop/src/host/computer-requests.ts:CARRIED.ask-remove.may":
     "static, the fields a request may have",
+  "apps/desktop/src/main/machines/transport.ts:readShownKey>args":
+    "the arguments of one call, made for it and gone with it",
   "packages/core/src/ssh-machines.ts:AFTER_SERVICE":
     "static, the steps of a removal once the service there is off",
   "apps/desktop/src/host/computer-requests.ts:carryOn>asks":
@@ -113,10 +115,6 @@ const ALLOWED: Record<string, string> = {
     "static, the pinned protocol's connect codes",
   "packages/core/src/connect-errors.ts:SYSTEM_CONNECT_CODES":
     "static, the recognized system codes and their failure kinds",
-  "packages/core/src/diagnostics.ts:APPROVAL_CODES":
-    "static, the six typed refusals that need approval again",
-  "packages/core/src/diagnostics.ts:CHECKED_OPENCLAW_VERSIONS":
-    "static, the OpenClaw versions this build was checked with",
   "packages/core/src/bot-names.ts:PLACEHOLDERS": "static, the template's two name placeholders",
   "packages/core/src/bot-names.ts:QUIET_TOOLS":
     "static, the tools whose result is no outside content",
@@ -140,6 +138,8 @@ const ALLOWED: Record<string, string> = {
     "one drawing of a team's chat, two for each retained step",
   "packages/core/src/open-chat.ts:openChat>starts":
     "one drawing of a team's chat, one for each retained run",
+  "packages/core/src/action-feed.ts:callSteps>byCall":
+    "one drawing of a task's chat, one for each retained tool step",
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "apps/desktop/src/main/sends-going.ts:SENDS":
     "static, the commands that carry a person's words to a bot",
@@ -147,8 +147,6 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/mac-install.ts:HELPER_STEPS": "static, the helper's eleven step names",
   "apps/desktop/src/main/own-mark-commands.ts:KINDS":
     "static, the five commands about this device's own mark",
-  "packages/core/src/setup.ts:INSTALL_OPENCLAW_VERSIONS":
-    "static, the OpenClaw versions setup installs or has installed",
   "packages/core/src/origins.ts:OTHER_TOOL_VIA":
     "static, the gateway's five createdVia values for other tools",
   "packages/core/src/origins.ts:OTHER_TOOL_CLASS":

@@ -1,11 +1,11 @@
 - status
 - region "This Mac Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "This Mac Your bots" [level=3]
-  - text: Bots work while this Mac is on. Running
+  - text: Bots work while this Mac is awake. Running
   - button "Bring your bots over None found on this Mac yet"
-  - heading "Phones and other apps" [level=4]
-  - text: Connect a phone Makes a setup code for this Mac.
+  - heading "Phones and other computers" [level=4]
+  - text: Connect a phone or computer Makes a setup code for this Mac.
   - button "Make a code"
   - alert: This Mac lost the key your devices check. To add a device, make a new key in Terminal, then make a new code here. Phones and other computers that check the old key must then be connected again.
   - code: ~/.local/bin/clawtrate-engine pair --new-key

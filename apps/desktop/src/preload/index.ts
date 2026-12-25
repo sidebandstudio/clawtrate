@@ -119,6 +119,8 @@ export type DesktopHostApi = {
   notifications: DesktopNotifications;
   /** Trackpad feedback for a moment, by its kind alone. A Mac's only: absent on other systems. */
   haptic?(kind: HapticKind): void;
+  /** Which task's chat is on screen, for whether somebody is at it. A Mac's only, as `haptic`. */
+  chatOnScreen?(key: string | null): void;
 };
 
 /** Take the notification the person chose, once, and hand it to the listeners there are now. */
@@ -386,6 +388,7 @@ const api: DesktopHostApi = {
   ...(process.platform === "darwin"
     ? {
         haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
+        chatOnScreen: (key: string | null) => ipcRenderer.send("clawtrate:chat-on-screen", key),
         setUnsent: (unsent: boolean | number) => ipcRenderer.send("clawtrate:unsent", unsent),
         macPermissions: {
           read: () => ipcRenderer.invoke("clawtrate:mac-permissions:get"),

@@ -975,6 +975,28 @@ describe("#4144: a bot's card asking to turn its Ask before changes off", () => 
   });
 });
 
+it("#2531: the line of a bot that moved here is drawn from its fields, with no computer where none was named", () => {
+  const line = { kind: "bot-moved", botId: "ada", permissions: "ask", routines: 2 };
+  const said = (more: Record<string, unknown>) =>
+    transcriptOf(
+      "t1",
+      applyEvents(empty, [
+        event("message.sent", {
+          messageId: "m1",
+          role: "system",
+          text: "Moved.",
+          ordinal: 1,
+          line: { ...line, ...more },
+        }),
+      ]),
+      5,
+    ).items.map((item) => [item.blocks, item.engineLine]);
+  const from = { from: "MacBook", rules: true };
+  expect(said({ ...from, later: "field" })).toEqual([[[], { ...line, ...from }]]);
+  expect(said({ decides: "Kiro" })).toEqual([[[], { ...line, decides: "Kiro" }]]);
+  expect(said({})).toEqual([[[], line]]);
+});
+
 it("#3348: Allow on a saved Mac grant waits for the verified installation on that request", () => {
   const ids = { turnId: "u1", requestId: "mac" };
   const action = {
@@ -1425,6 +1447,18 @@ describe("the shell and the connection", () => {
     };
     expect(folded(says)).toMatchObject(says);
     for (const key of ["askFirst", "canAsk"]) expect(folded({})).not.toHaveProperty(key);
+  });
+
+  it("#5570: carries why a bot can't have some models, and nothing for one it isn't about", () => {
+    const frame = shell("Garden");
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    const google = {
+      ...{ choice: "Turn off Ada's Google access first.", access: "Ada can't use it." },
+      agents: { kiro: "Not on Kiro." },
+    };
+    expect(folded({ google }).google).toEqual(google);
+    expect(folded({})).not.toHaveProperty("google");
   });
 
   it("keeps every part the shell did not change", () => {
@@ -2145,6 +2179,40 @@ describe("a turn's reply's place", () => {
     const older = read(record.messages.map(({ callsBefore: _, ...message }) => message));
     expect(older.runs[0]!.text).toBe("");
     expect(replyRow(older.runs[0]!, older.items)).toBeNull();
+  });
+
+  it("a message brought over with no reply after it has no line that says the bot finished; one sent here has", () => {
+    const people = [
+      { id: "m1", writerUnknown: true, broughtOver: true },
+      { id: "m2", broughtOver: true },
+      { id: "m3" },
+    ] as const;
+    const at = (index: number) => ({ taskId: "t1", createdAt: index, ordinal: index });
+    const record = fromSnapshot({
+      ...{ t: "task.snapshot", taskId: "t1", sequence: 1, task: null, earlier: false },
+      ...{ items: [], requests: [] },
+      messages: people.map((each, index) => ({
+        ...{ role: "person", text: "Hello?", status: "sent", turnId: null, fromBot: null },
+        ...{ file: null, files: [], links: [], checkInId: null, line: null, reactions: [] },
+        ...{ commandId: null, ...at(index), ...each },
+      })),
+      turns: people.map(({ id }, index) => ({
+        ...{ id: `t-${id}`, messageId: id, status: "finished", canSteer: false, handed: true },
+        ...{ stopRequested: false, startedAt: index, endedAt: index, failureKind: null },
+        ...{ failureMessage: null, resetsAt: null, stopReason: null, ...at(index) },
+      })),
+    });
+    const transcript = transcriptOf("t1", record, 5);
+    expect(transcript.runs.map((run) => unansweredMessage(run, transcript))).toEqual([
+      null,
+      null,
+      "m3",
+    ]);
+    expect(transcript.items.map((each) => [each.writerUnknown, each.broughtOver])).toEqual([
+      [true, true],
+      [undefined, true],
+      [undefined, undefined],
+    ]);
   });
 
   it("keeps where a steer came into its turn, and forgets it once the steer gets a turn of its own", () => {
@@ -3187,6 +3255,29 @@ describe("a routine's message", () => {
     expect(items.map((item) => item.missedRun)).toEqual(
       events.map(() => expect.objectContaining({ name: "A_B", wallAt })),
     );
+  });
+
+  it("#5276: a run its bot's plan was used up for carries that plan, and one without it keeps its words", () => {
+    const text = "“A_B” didn't run: Codex was used up.";
+    const row = { role: "system", checkInId: "c1", status: "whole", text };
+    const fields = { name: "A_B", dueAt: 5, timeZone: "UTC", wallAt: 5 };
+    const plan = { id: "codex", name: "Codex", until: 9 };
+    const kind = "routine-plan-out";
+    const missed = [
+      { ...fields, kind, plan },
+      { ...fields, kind },
+      { ...fields, kind: "routine-later-kind", plan },
+    ];
+    const events = missed.map((missedRun, i) =>
+      event("message.sent", { ...row, messageId: `s${i}`, ordinal: i + 1, missedRun }),
+    );
+    const items = transcriptOf("t1", applyEvents(empty, events), 5).items;
+    expect(items.map((item) => item.missedRun)).toEqual([
+      { ...fields, kind, routineId: "c1", plan },
+      undefined,
+      undefined,
+    ]);
+    expect(items[1]?.blocks).toEqual([{ kind: "text", text }]);
   });
 
   it("#3612: a missed run uses its recorded fields alone and an older row keeps its words", () => {

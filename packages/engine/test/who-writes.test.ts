@@ -408,14 +408,16 @@ const WRITES_NOT = [
   ...["message.react", "request.answer", "request.skip", "botTeam.stop"],
   // A chat's own name, place and model.
   ...["task.rename", "task.name.again", "task.pin", "task.mark", "task.unseen", "task.archive"],
+  ...["tasks.archive", "tasks.restore"],
+  ...["task.present"],
   ...["task.restore", "task.delete", "task.model.set"],
   // A file on from its first piece, by the person who began it.
   ...["file.put.piece", "file.put.end", "file.keep", "file.drop"],
   // A call on from its start.
   ...["call.settle", "call.end", "call.heard", "call.feedback"],
   // A routine's words and Run now go by whose the routine is, and the rest of it by the role.
-  ...["checkin.update", "checkin.line.undo", "checkin.run", "checkin.claim", "checkin.enable"],
-  ...["checkin.disable", "checkin.remove", "checkin.restore"],
+  ...["checkin.update", "checkin.line.undo", "checkin.run", "checkin.keep", "checkin.claim"],
+  ...["checkin.enable", "checkin.disable", "checkin.remove", "checkin.restore"],
   // A chat's notes go by whose the chat is, where they are changed.
   ...["bot.memory.item", "bot.memory.restore", "bot.memory.revert", "bot.memory.add"],
   // Bots, and what they have.
@@ -448,8 +450,10 @@ const WRITES_NOT = [
   ...["owner.name.set", "person.role.set", "person.remove", "person.invite"],
   ...["person.invite.cancel", "person.device.code", "device.code.create", "device.revoke"],
   ...["device.join.answer", "device.here", "device.rename", "device.owner.set"],
-  ...["device.owner.ask", "device.owner.get", "device.owner.drop", "device.push.set"],
+  ...["device.owner.ask", "device.owner.get", "device.owner.drop", "device.owner.unmark"],
+  "device.push.set",
   ...["device.push.clear", "machine.code.create", "machine.remove", "machine.move.allow"],
+  "machine.models",
   ...["settings.set", "setting.undo", "sharing.off", "tunnel.on", "tunnel.off", "tunnel.look"],
   ...["lan.on", "lan.off", "key.renew", "engine.update.check", "engine.update", "computer.set"],
   ...["computer.level", "computer.level.undo", "computer.settings", "computer.view"],
@@ -506,9 +510,11 @@ describe("#3617: a device nobody marked, with a team", () => {
       "device.push.clear",
       "device.push.set",
       "limits.read",
+      "machine.models",
       "queued.send-now",
       "queued.take-back",
       "request.answer",
+      "task.present",
       "task.unseen",
       "tunnel.look",
       "turn.stop",

@@ -420,6 +420,8 @@ vi.mock("../src/host/runtime.ts", async () => {
             onDevicePaired: () => () => {},
             // Another device marked as the person's own, said once (#4146).
             onDeviceMarked: () => () => {},
+            // Another device that joined as this person, said once.
+            onDeviceJoined: () => () => {},
             // What a bot asks of the person's computers, carried out by the app (#3873).
             carryComputers: () => () => {},
             // What a bot asks of the app's own settings, carried out by the app (#3873).
@@ -1630,6 +1632,31 @@ describe("Mac computer use at launch", () => {
     embedded.activity!({ kind: "bot", name: "Pip", stop: next });
     expect(next).not.toHaveBeenCalled();
     embedded.activity!(null);
+    quit();
+  });
+
+  it("#5276: who is at a chat hears it as a bot or a paired device takes the Mac and gives it back", async () => {
+    const atChat = await import("../src/main/at-chat.ts");
+    const looks = vi.fn();
+    const follow = vi.spyOn(atChat, "followAtChat").mockReturnValue({ show: vi.fn(), look: looks });
+    const host = await launch({ hidden: false });
+    host.ready();
+    await vi.waitFor(() => expect(follow).toHaveBeenCalledOnce());
+    const { driven } = follow.mock.calls[0]![0];
+    expect(driven()).toBe(0);
+    // Its own engine's bot, then a device that only watches, then nobody.
+    recorded.computer!.activity!({ kind: "bot", name: "Pip", stop: vi.fn() });
+    expect([driven(), looks.mock.calls.length]).toEqual([Infinity, 1]);
+    recorded.computer!.activity!({ kind: "watching", name: "Phone", stop: vi.fn() });
+    expect(driven()).toBe(Infinity);
+    const before = Date.now();
+    recorded.computer!.activity!(null);
+    const gaveBack = driven();
+    expect(gaveBack).toBeGreaterThanOrEqual(before);
+    expect(gaveBack).toBeLessThanOrEqual(Date.now());
+    // A background engine's bot has it through the installed app.
+    await host.connect();
+    expect(driven()).toBe(Infinity);
     quit();
   });
 

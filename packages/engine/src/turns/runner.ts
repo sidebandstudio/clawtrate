@@ -17,6 +17,8 @@ import {
   RulesNotHeldError,
   CantAnswerOnlyError,
   CantAskEveryTimeError,
+  FolderSettingsError,
+  settingsRefusalText,
   serverForm,
   SignInNeededError,
   TOOL_SERVER_NAME,
@@ -46,7 +48,9 @@ import {
 } from "../subscriptions/record.ts";
 import {
   guardMark,
+  lateAnswerNote,
   ROUTINE_REPLY_NOTE,
+  routineRunNote,
   SPOKEN_NOTE,
   usableTimeZone,
   type Situation,
@@ -84,6 +88,7 @@ import { briefRunText, freezeBrief, handedBrief, type RunIds } from "../briefs/s
 import { worksElsewhere } from "../bots/bot.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
+import { googleRunRefused } from "../connections/google-models.ts";
 import type { lookAt } from "../bots/changes.ts";
 import {
   learnedSkills,
@@ -101,8 +106,8 @@ import {
   LINE_TOOL_SERVER_CHARS,
   LINE_WARNING_CHARS,
   MODEL_TEXT_MAX_CHARS,
+  FREE_MODELS_CHOICE,
   RULES_CHOICE,
-  signInNeededLine,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
   type BotAgent,
@@ -112,10 +117,10 @@ import {
   type MemoryScope,
 } from "../wire/frames.ts";
 import type { LimitReads } from "../subscriptions/limit-reads.ts";
-import { signedInBy } from "../agents/installers.ts";
+import { signInNeededLine } from "../agents/installers.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../agents/setup.ts";
-import { CANT_ASK_REFUSED } from "../devices/roles.ts";
+import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
 import { whyNotRunnable } from "./commands.ts";
 import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
@@ -348,6 +353,8 @@ export interface TurnRunnerOptions {
   record: EngineRecord;
   /** When a turn's end asks its program for its plan's limits; without it none does. */
   limitReads?: LimitReads;
+  /** Whether `agent` was last found with only its own free models to run; none has with it unset. */
+  hasOnlyFree?: (agent: unknown) => boolean;
   agents: ReadonlyMap<string, AgentAdapter>;
   /**
    * Undefined when the bot is gone; for a turn, given its task. With `current`, the engine's own
@@ -520,6 +527,11 @@ export interface TurnRunner {
   /** For the record's worker: what a person sends that puts a turn back to work (`wakes`). */
   readonly wakes: NonNullable<WorkerOptions["wakes"]>;
   /**
+   * Whether the turn only waits on calls of the engine's tools that ask: it does nothing else
+   * (`noteWait`), and its program itself asks nothing.
+   */
+  onlyAsks(turnId: string): boolean;
+  /**
    * Closes every open agent session and opens no more; waits for those still opening up to
    * `SESSION_OPEN_WAIT_MS`.
    */
@@ -625,8 +637,9 @@ function failureLine(agent: string, failure: Failure | undefined): string | unde
   // Only of one opened for an answer alone.
   if (failure?.kind === "other" && failure.notLimited === true) return CANT_ONLY_ANSWER;
   if (failure?.kind === "busy") return `${agentNames[agent] ?? "The agent"} is busy right now`;
-  if (failure?.kind !== "auth_required" || !isKnown(agent) || signedInBy(agent) !== "person")
-    return undefined;
+  if (failure?.kind !== "auth_required" || !isKnown(agent)) return undefined;
+  // Theirs is of the model choice alone: their own words stand.
+  if (agent === "claude" || agent === "codex") return undefined;
   return signInNeededLine(agent);
 }
 
@@ -1079,6 +1092,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     changes,
     machines,
     limitReads,
+    hasOnlyFree = () => false,
   } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
@@ -1381,6 +1395,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     status: "finished" | "stopped" | "failed",
     failure?: Failure,
     line?: string,
+    /** `line` says what to do instead of sending the same again (`Turn.failureDetail`). */
+    saysWhatToDo = false,
   ): void => {
     if (turn.ended) return;
     turn.ended = true;
@@ -1401,9 +1417,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? (failureText(failure?.message) ?? line ?? null)
           : isRulesNotHeld(failure)
             ? (line ?? failureText(failure?.message))
-            : null;
+            : saysWhatToDo
+              ? (line ?? null)
+              : null;
     // The model choice an authentication is asked for, or the one refused, one line; for a rule
-    // its agent can't be held to, the bot's rules.
+    // its agent can't be held to, the bot's rules; for its agent's free models used up, those.
     const choice =
       failure?.kind === "auth_required"
         ? failureText(failure.choice, MODEL_TEXT_MAX_CHARS)
@@ -1411,7 +1429,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? failureText(turn.model, MODEL_TEXT_MAX_CHARS)
           : isRulesNotHeld(failure)
             ? RULES_CHOICE
-            : null;
+            : failure?.kind === "usage_limit" && failure.free
+              ? FREE_MODELS_CHOICE
+              : null;
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
@@ -1445,8 +1465,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     sayLearned(turn);
     keepChanged(turn);
     if (status === "finished") markAnswered(turn);
-    // A usage limit is the subscription's: a bot on another one goes on.
-    if (failure?.kind === "usage_limit" && here) {
+    // A usage limit is the subscription's: a bot on another one goes on. One of the account before
+    // says nothing of the one signed in since. Its agent's free models used up are all of it only
+    // while it has no other: a bot on another provider's model goes on.
+    const sameAccount = session?.account === limitReads?.account(session?.subscription ?? "");
+    const all = failure?.kind === "usage_limit" && (!failure.free || hasOnlyFree(session?.agent));
+    if (all && here && sameAccount) {
       commitAs(turn.taskId, `${turn.prefix}:out`, "subscription.out", {
         subscriptionId: session.subscription,
         until: failed?.resetsAt ?? null,
@@ -2011,7 +2035,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       held.carriedTo = undefined;
     }
     const id = event.agentSessionId;
-    if (id === undefined || held.ownFolder !== undefined) return;
+    if (held.ownFolder !== undefined) {
+      // Of what such a session says of itself, only the model is kept, with what its run used.
+      if (event.model !== undefined) held.ranModel = event.model;
+      return;
+    }
+    if (id === undefined) return;
     // A session of a folder no longer confirmed: what it says of itself is not kept, and so never
     // as the new folder's. Checked here, and kept with the folder in the same write, nothing between.
     if (held.home !== confirmedOn(held.subscription, held.home !== null)) return;
@@ -2108,6 +2137,30 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
       return;
     }
+    if (notice.kind === "folder_tools_off") {
+      // Once in a chat, whatever session of it says so.
+      commitAs(taskId, `folder-tools-off:${taskId}`, "turn.notice", {
+        taskId,
+        folderToolsOff: true,
+      });
+      return;
+    }
+    if (notice.kind === "folder_asks_each") {
+      commitAs(taskId, `folder-asks-each:${taskId}`, "turn.notice", {
+        taskId,
+        folderAsksEach: true,
+      });
+      return;
+    }
+    if (notice.kind === "folder_settings_off") {
+      // Again only once something else is missing, whatever session, program or start says it.
+      const { helpers, mark, missing, skills } = notice;
+      commitAs(taskId, `folder-settings-off:${taskId}:${mark}`, "turn.notice", {
+        taskId,
+        folderSettingsOff: { helpers, ...(missing && { missing }), ...(skills && { skills }) },
+      });
+      return;
+    }
     if (notice.kind === "tool_server_failed") {
       const name = failureText(notice.name, LINE_TOOL_SERVER_CHARS);
       if (name === null) return;
@@ -2183,8 +2236,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Kept as the turn ends, in that commit, whatever ends it.
     if (event.type === "usage") {
       const { type: _type, turnId: _turnId, ...said } = event;
-      // Each session that only answers is one of its own, whose conversation the record has no id of.
-      turn.usage.set(held.ownFolder ?? held.sessionId, { ...said, conversation: held.sessionId });
+      if (held.ownFolder === undefined)
+        turn.usage.set(held.sessionId, { ...said, conversation: held.sessionId });
+      // A session that only answers is opened for this turn: its conversation's total is the turn's.
+      else turn.usage.set(held.ownFolder, { ...said, of: "turn", conversation: null });
       return;
     }
     if (
@@ -2280,6 +2335,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...(event.startedTaskId === undefined ? {} : { startedTaskId: event.startedTaskId }),
           ...engineFields(turn.engine.get(itemId)),
           ...(filesRead.length > 0 && { filesRead }),
+          ...(status === "completed" && event.onlyReads === true && { onlyReads: true }),
         };
         if (kind === "tool_call") turn.reported.set(itemId, shown);
         const write = () => {
@@ -2660,7 +2716,22 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Its program changed since it was asked: nothing of it was started for the turn.
       if (error instanceof CantAnswerOnlyError) throw new LineError(CANT_ONLY_ANSWER);
       if (error instanceof CantAskEveryTimeError)
-        throw new LineError(bot.forWork === undefined ? CANT_ASK_REFUSED : CANT_WORK);
+        throw new LineError(
+          bot.forWork !== undefined
+            ? CANT_WORK
+            : bot.forWords === true
+              ? CANT_ASK_REFUSED
+              : updateToAskLine(
+                  AGENT_NAMES[bot.agent as BotAgent],
+                  machine === undefined
+                    ? undefined
+                    : (options.machineName?.(machine) ?? "the computer it works on"),
+                ),
+        );
+      if (error instanceof FolderSettingsError) {
+        const { name = "this bot" } = record.view((state) => state.bot(task.botId)) ?? {};
+        throw new LineError(settingsRefusalText(name, error.refusal));
+      }
       // Refused for want of a sign-in the person runs: the line says what to run.
       const line =
         error instanceof SignInNeededError
@@ -2844,14 +2915,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     const canSteer = adapter.capabilities().canSteer && message.via === undefined;
     const subscription = bot.subscription ?? bot.agent;
-    const { choice, fastUnavailable } =
-      machine === undefined
-        ? choiceFor(task, bot, modelsOf(bot))
-        : choiceFor(
-            ...([task, bot, machines?.models(machine, bot.agent) ?? null] as const),
-            adapter.capabilities(),
-          );
+    const models =
+      machine === undefined ? modelsOf(bot) : (machines?.models(machine, bot.agent) ?? null);
+    const { choice, fastUnavailable } = choiceFor(
+      ...([task, bot, models] as const),
+      machine === undefined ? undefined : adapter.capabilities(),
+    );
     turn.model = choice.model;
+    // What a bot read of a Google account goes with its every message, whatever started this run.
+    const notGoogles = record.view((state) =>
+      googleRunRefused(state, task.botId, bot.agent, choice.model, models),
+    );
+    if (notGoogles !== undefined)
+      return finish(turn, "failed", { kind: "other" }, notGoogles, true);
     // The subscription is kept on the turn as it begins: what it reports, and how it ends, are
     // that subscription's, whatever the bot runs on later. So are its model and folder, which a
     // restart's attempt must still be on: the folder by a digest of its path, as no path goes in
@@ -3154,8 +3230,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         lateHandoff,
         briefRoutine && briefRunText(briefRoutine),
         note?.context,
+        checkInId === null
+          ? undefined
+          : routineRunNote(briefRoutine ? "brief" : ownCheckIn ? "check-in" : "routine"),
         personRoutine ? ROUTINE_REPLY_NOTE : undefined,
         accountsNote,
+        lateNote(message, turn.id),
         spoken,
         inText?.text,
       ].filter((part) => part);
@@ -3227,6 +3307,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     return undefined;
   };
 
+  /** What a bot is told now ahead of `message` in `turnId`, when it answers a question of another turn. */
+  const lateNote = ({ answers }: Message, turnId: string): string | undefined => {
+    if (!answers || answers.turnId === turnId) return undefined;
+    const question = record.view((state) => state.request(answers.turnId, answers.requestId));
+    return question && lateAnswerNote(question.createdAt, clock.now(), timeZone);
+  };
+
   /** The running turn the effect names, if this process is running it. */
   const runningFor = (payload: Payload): Running | undefined => {
     const turn = active.get(String(payload.taskId));
@@ -3281,8 +3368,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
                 : record.view((state) => withRepliedPage(state, message, quoted)),
             );
             const input = {
-              // A steer said on a call carries the same note its turn would.
-              text: message?.call === undefined ? words : `${SPOKEN_NOTE}\n\n${words}`,
+              // A steer that answers an earlier run, or said on a call, carries its turn's notes.
+              text: [message && lateNote(message, turn.id), message?.call && SPOKEN_NOTE, words]
+                .filter((part) => part)
+                .join("\n\n"),
               ...(steered.length > 0 && { files: steered }),
               ...(links.length > 0 && { links }),
             };
@@ -3400,6 +3489,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       effect.kind === "request.respond" || effect.kind === "turn.steer"
         ? String(effect.payload.taskId)
         : undefined,
+    onlyAsks(turnId) {
+      const turn = [...active.values()].find((each) => each.id === turnId);
+      return turn?.waitingSince !== undefined && turn.asking.size === 0;
+    },
     closeBot,
     reopen(botId) {
       outdatings.set(botId, (outdatings.get(botId) ?? 0) + 1);

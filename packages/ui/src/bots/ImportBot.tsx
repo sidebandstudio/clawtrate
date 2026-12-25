@@ -26,7 +26,7 @@ import {
   shownExactly,
   type BotCopyOutcome,
   type BotFile,
-  type CatalogModel,
+  type AccountsState,
   type ConnectionState,
   type CopyPlan,
   type ReadStamp,
@@ -127,12 +127,15 @@ function FileText({ text, bot }: { text: string; bot: string }) {
 
 export function ImportBot({
   connection,
-  models,
+  accounts: { accounts, models },
   onClose,
 }: {
   connection: ConnectionState;
-  /** The models the app holds: once they change, the review checks the file's again. */
-  models: readonly CatalogModel[];
+  /**
+   * The accounts and models the app holds. Once a model, an account's own list or the account new
+   * bots start on changes, the review checks the file's model again.
+   */
+  accounts: AccountsState;
   /**
    * `open`: the new bot to open, once it is made or the person chose "Open". `said`: what a screen
    * reader says of one that opens by itself, some time after its press.
@@ -224,8 +227,8 @@ export function ImportBot({
     setPhase({ at: "review", chosen, check: null, note: null });
   };
 
-  // The review's model check, asked again whenever the models or the connection change: the line
-  // follows by itself. Shown as reading until its first answer.
+  // The review's model check, asked again whenever the models, the accounts or the connection
+  // change: the line follows by itself. Shown as reading until its first answer.
   const reviewed = phase.at === "review" ? phase.chosen : null;
   useEffect(() => {
     if (reviewed === null) return;
@@ -245,7 +248,7 @@ export function ImportBot({
     return () => {
       current = false;
     };
-  }, [bridge, reviewed, models, connection.status, connection.connectedAt]);
+  }, [bridge, reviewed, models, accounts, connection.status, connection.connectedAt]);
 
   /** The review again, saying why, on the connection there is now. */
   const refusedWith = (chosen: Chosen, note: { lead?: string; text: string }) => {

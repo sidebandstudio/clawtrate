@@ -2029,6 +2029,22 @@ button.thread-link:hover {
   font-weight: var(--weight-medium);
 }
 
+/* A line whose end says what to do shows whole, on as many rows as it needs, with the same space
+   at both ends. */
+.status-strip[data-whole] {
+  width: max-content;
+  height: auto;
+  min-height: 34px;
+  padding: 7px 13px;
+  border-radius: 17px;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.status-strip[data-whole] strong {
+  overflow-wrap: anywhere;
+}
+
 .strip-short {
   display: none;
 }
@@ -2065,10 +2081,6 @@ button.thread-link:hover {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   transform: translateX(-50%);
-}
-
-.status-strip-detail p {
-  margin: 0;
 }
 
 /* Your own bubble keeps its links, code and list numbers readable on the accent. */
@@ -2414,6 +2426,11 @@ button.thread-link:hover {
 .work-details .b-pair {
   grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
   gap: 10px;
+}
+
+/* With no levels to choose, the effort is a card of its own under the model. */
+.work-details .task-model-pair + .facts {
+  margin-top: 10px;
 }
 
 /* new: label and value rows in one soft block. */
@@ -2850,6 +2867,28 @@ button.thread-link:hover {
 
   .strip-short {
     display: inline;
+  }
+
+  /* A whole line has the strip's width, under its state, and two buttons a row of their own. */
+  .status-strip[data-whole] .status-strip-text {
+    flex-wrap: wrap;
+  }
+
+  .status-strip[data-whole] .status-strip-text > span {
+    flex: 1 0 100%;
+  }
+
+  .status-strip[data-whole] .strip-between {
+    display: none;
+  }
+
+  .status-strip[data-settings] {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .status-strip[data-settings] .status-strip-text {
+    flex: 1 0 calc(100% - 18px);
   }
 
   /* The phone's disclosure is its chevron alone. */
@@ -3569,6 +3608,15 @@ button.thread-link:hover {
   margin-top: 8px;
 }
 
+.form-error > p,
+.status-strip-detail p {
+  margin: 0;
+}
+
+.status-strip-detail > .button {
+  margin-top: 8px;
+}
+
 /* Done: a check on a disc. */
 .glyph[data-state="done"] {
   background: var(--ring);
@@ -3780,6 +3828,13 @@ button.thread-link:hover {
   width: calc(100% + 36px);
   margin: -14px -18px;
   padding: 14px 18px;
+}
+
+/* Why something didn't go through is a box of its own in a card, not one of its rows. */
+.facts.settings-card > div.form-error {
+  display: block;
+  padding: 10px 14px;
+  border-top: 0;
 }
 
 .settings-card > div:first-child button.b-open {
@@ -5849,6 +5904,25 @@ button.settings-card-open:hover {
 /* Only the transcript gives up space for a notice. The field stays under the person's thumb. */
 .conversation > .rail-notice {
   flex: none;
+}
+
+/* In a wide window it is as wide as the message box under it. */
+.conversation > .rail-notice[data-tone="info"]:has(.joined-by) {
+  align-self: center;
+  width: calc(100% - 2 * var(--space-3));
+  max-width: calc(var(--transcript-max) - 2 * var(--space-5));
+  margin-inline: 0;
+}
+
+/* The name a device gave itself, then who made its code, on a line of its own. */
+.joined-name {
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.joined-by {
+  display: block;
+  overflow-wrap: anywhere;
 }
 
 /* A phone showing Settings or Routines has no composer. Use the top of that pane. */

@@ -1,5 +1,6 @@
 export {
   createEngineClient,
+  type DeviceJoined,
   type DeviceMarked,
   type EngineClient,
   type EngineClientOptions,
@@ -22,7 +23,7 @@ export {
   STALL_MS,
   type EngineClock,
 } from "./clock.ts";
-export { RESTART_WAIT_MS } from "./engine-update.ts";
+export { botsAtWork, chatsReadNow, RESTART_WAIT_MS, updateFailure } from "./engine-update.ts";
 export {
   EngineRefusal,
   keyMissing,

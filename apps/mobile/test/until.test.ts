@@ -1,5 +1,6 @@
-// What a wait in the Simulator checks says when it runs out (#1218), and how screen reads
-// parse, retry and keep failure artifacts (#2015).
+// What a wait in the Simulator checks says when it runs out (#1218), that a wait for something to
+// show or go looks once more after it runs out (#5286, #5528), how screen reads parse, retry and
+// keep failure artifacts (#2015), and when a flow is run again (#1709).
 
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,11 +11,15 @@ import {
   parseLayout,
   saveScreen,
   screenText,
+  steps,
   until,
+  waitFor,
   waitForLayout,
+  waitGone,
   whereAre,
   type MaestroChild,
   type MaestroRun,
+  type Step,
 } from "../simulator/harness.ts";
 
 const box = (y1: number, y2: number) => [{ x1: 24, y1, x2: 300, y2, text: "" }];
@@ -51,6 +56,62 @@ describe("until", () => {
 
   it("gives what the check gave", async () => {
     await expect(until("the rows", async () => 7, -1)).resolves.toBe(7);
+  });
+});
+
+describe("waitFor and waitGone", () => {
+  const stop = { id: "stop" };
+  const alone: Step = { extendedWaitUntil: { visible: stop, timeout: 60_000 } };
+  /**
+   * Run `step` as Maestro does on a slow runner, where each read of the screen takes 25 s and
+   * shows it as it was when the read began, against Stop, there when `there` says so. A wait reads
+   * until its time is up and stands on its last read, even one that began before Stop showed or
+   * went (#5286, #5528).
+   */
+  function run(step: Step, there: (at: number) => boolean) {
+    let now = 0;
+    let reads = 0;
+    const passes = (command: Step): boolean => {
+      if (typeof command === "string") throw new Error(`Unexpected command ${command}`);
+      const [name, args] = Object.entries(command)[0] as [string, Record<string, unknown>];
+      if (name === "runFlow") return (args.commands as Step[]).every(passes);
+      if (name !== "extendedWaitUntil") throw new Error(`Unexpected command ${name}`);
+      const shows = "visible" in args;
+      expect(shows ? args.visible : args.notVisible).toEqual(stop);
+      const end = now + (args.timeout as number);
+      let met: boolean;
+      do {
+        reads += 1;
+        met = there(now) === shows;
+        now += 25_000;
+      } while (!met && now < end);
+      return met || args.optional === true;
+    };
+    return { passed: passes(step), reads };
+  }
+  const goesAt = (at: number) => (now: number) => now < at;
+  const showsAt = (at: number) => (now: number) => now >= at;
+
+  it("#5286: passes when Stop goes as the wait runs out, by one look after the wait's last read", () => {
+    expect(run(waitGone(stop, 60_000), goesAt(60_000))).toEqual({ passed: true, reads: 4 });
+  });
+
+  it("#5286: still fails when Stop is there at that last look", () => {
+    expect(run(waitGone(stop, 60_000), goesAt(Infinity))).toEqual({ passed: false, reads: 4 });
+  });
+
+  it("#5528: passes when Stop shows as the wait runs out, where one wait alone failed", () => {
+    expect(run(alone, showsAt(55_000))).toEqual({ passed: false, reads: 3 });
+    expect(run(waitFor(stop, 60_000), showsAt(55_000))).toEqual({ passed: true, reads: 4 });
+  });
+
+  it("#5528: still fails when Stop never shows", () => {
+    expect(run(waitFor(stop, 60_000), showsAt(Infinity))).toEqual({ passed: false, reads: 4 });
+  });
+
+  it("#5528: takes one read more than one wait alone when Stop is already there", () => {
+    expect(run(alone, showsAt(0))).toEqual({ passed: true, reads: 1 });
+    expect(run(waitFor(stop, 60_000), showsAt(0))).toEqual({ passed: true, reads: 2 });
   });
 });
 
@@ -275,6 +336,66 @@ describe("saveScreen and waitForLayout", () => {
   });
 });
 
+describe("steps when Maestro doesn't list the device", () => {
+  /** A stand-in for Maestro: its first run says `first` and fails, a later one passes. */
+  function standIn(name: string, first: string) {
+    const bin = tempDir();
+    dirs.push(join(import.meta.dirname, "../build/maestro", name));
+    writeFileSync(join(bin, "first"), first);
+    writeFileSync(
+      join(bin, "maestro"),
+      `#!/bin/sh
+dir=$(dirname "$0")
+echo "$4" >> "$dir/runs"
+if [ ! -e "$dir/ran" ]; then
+  touch "$dir/ran"
+  cat "$dir/first" >&2
+  exit 1
+fi
+echo 'Tap on id: reconnect... COMPLETED'
+`,
+      { mode: 0o700 },
+    );
+    vi.stubEnv("CLAWTRATE_IOS_MAESTRO", join(bin, "maestro"));
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    vi.stubEnv("CLAWTRATE_IOS_BUNDLE", "dev.clawtrate.checks");
+    vi.stubEnv("CLAWTRATE_IOS_MAESTRO_TEMP", tempDir());
+    return () => readFileSync(join(bin, "runs"), "utf8").trim().split("\n");
+  }
+
+  // Maestro 2.12.1's two ways of saying it while it picks the device, each from a CI run.
+  it.each([
+    "Device with id F0F79E19-0C78-4EF3-8518-73B8C0F5FC08 is not connected",
+    "Device 1F81BA29-2D55-4995-95C4-10661667E52A was requested, but it is not connected.",
+  ])(
+    "#1816: a flow whose device Maestro doesn't list runs once more with the driver reinstalled: %s",
+    async (said) => {
+      const runs = standIn("device-not-listed", `${said}\n`);
+      await expect(steps("device-not-listed", [{ tapOn: { id: "reconnect" } }])).resolves.toContain(
+        "reconnect... COMPLETED",
+      );
+      expect(runs()).toEqual(["--no-reinstall-driver", "--reinstall-driver"]);
+    },
+  );
+
+  it("#1816: a step that fails on words saying not connected fails the flow without running it again", async () => {
+    const runs = standIn(
+      "step-not-connected",
+      ` > Flow flow
+Tap on id: reconnect... COMPLETED
+Assert that "Device is not connected" is visible... FAILED
+`,
+    );
+    await expect(
+      steps("step-not-connected", [
+        { tapOn: { id: "reconnect" } },
+        { assertVisible: "Device is not connected" },
+      ]),
+    ).rejects.toThrow(/^Steps "step-not-connected" failed:\n > Flow flow\nTap on id: reconnect/);
+    expect(runs()).toEqual(["--no-reinstall-driver"]);
+  });
+});
+
 describe("screenText hierarchy retry on external SIGKILL", () => {
   const child = (): MaestroChild => ({ exitCode: null, signalCode: null, kill: () => true });
 
@@ -344,5 +465,84 @@ describe("screenText hierarchy retry on external SIGKILL", () => {
       "killed by abort",
     );
     expect(calls).toBe(1);
+  });
+});
+
+describe("steps' second run with the driver reinstalled", () => {
+  // Maestro 2.12.1's words from a CI run, its stack cut to the frames that place the request.
+  const notFound = `Exception in thread "main" BadRequest(errorResponse=Request for http://127.0.0.1:60746/deviceInfo failed with bad request 404, body: Not Found, clientMessage=Not Found)
+\tat xcuitest.XCTestDriverClient.handleExceptions(XCTestDriverClient.kt:324)
+\tat xcuitest.XCTestDriverClient.deviceInfo(XCTestDriverClient.kt:215)
+\tat maestro.drivers.IOSDriver.deviceInfo(IOSDriver.kt:115)`;
+
+  /** A stand-in for Maestro: its first run says `first` and fails, a later one passes. */
+  function fakeMaestro(name: string, first: string) {
+    const bin = tempDir();
+    dirs.push(join(import.meta.dirname, "../build/maestro", name));
+    writeFileSync(join(bin, "first"), first);
+    writeFileSync(
+      join(bin, "maestro"),
+      `#!/bin/sh
+dir=$(dirname "$0")
+echo "$*" >> "$dir/calls"
+if [ ! -e "$dir/ran" ]; then
+  touch "$dir/ran"
+  cat "$dir/first" >&2
+  exit 1
+fi
+echo 'Assert that id: routine-row is visible... COMPLETED'
+`,
+      { mode: 0o700 },
+    );
+    vi.stubEnv("CLAWTRATE_IOS_MAESTRO", join(bin, "maestro"));
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    vi.stubEnv("CLAWTRATE_IOS_BUNDLE", "dev.clawtrate.checks");
+    vi.stubEnv("CLAWTRATE_IOS_MAESTRO_TEMP", tempDir());
+    return () =>
+      readFileSync(join(bin, "calls"), "utf8")
+        .trim()
+        .split("\n")
+        .map((args) => args.split(" ")[3]);
+  }
+
+  it("#1709: a 404 from the driver while Maestro sets up the flow runs it once more with the driver reinstalled", async () => {
+    const reinstalls = fakeMaestro(
+      "driver-404-setup",
+      ` > Flow flow
+${notFound}
+\tat maestro.Maestro.getCachedDeviceInfo(Maestro.kt:56)
+\tat maestro.orchestra.Orchestra._init_$lambda$12(Orchestra.kt:167)
+\tat maestro.orchestra.Orchestra.initJsEngine(Orchestra.kt:419)
+\tat maestro.orchestra.Orchestra.runFlow(Orchestra.kt:234)
+\tat maestro.cli.runner.MaestroCommandRunner.runCommands(MaestroCommandRunner.kt:192)
+`,
+    );
+    await expect(
+      steps("driver-404-setup", [{ assertVisible: { id: "routine-row" } }]),
+    ).resolves.toContain("routine-row is visible... COMPLETED");
+    expect(reinstalls()).toEqual(["--no-reinstall-driver", "--reinstall-driver"]);
+  });
+
+  it("#1709: a 404 from the driver after a step has run fails the flow without running it again", async () => {
+    const reinstalls = fakeMaestro(
+      "driver-404-step",
+      ` > Flow flow
+Tap on id: routine-row... COMPLETED
+${notFound}
+\tat maestro.Maestro.deviceInfo(Maestro.kt:64)
+\tat maestro.orchestra.Orchestra.scrollUntilVisible(Orchestra.kt:859)
+\tat maestro.orchestra.Orchestra.executeCommand(Orchestra.kt:453)
+\tat maestro.orchestra.Orchestra.executeCommands(Orchestra.kt:373)
+\tat maestro.orchestra.Orchestra.runFlow(Orchestra.kt:259)
+\tat maestro.cli.runner.MaestroCommandRunner.runCommands(MaestroCommandRunner.kt:192)
+`,
+    );
+    await expect(
+      steps("driver-404-step", [
+        { tapOn: { id: "routine-row" } },
+        { scrollUntilVisible: { element: { id: "run-history" } } },
+      ]),
+    ).rejects.toThrow(/^Steps "driver-404-step" failed:\n > Flow flow\nTap on id: routine-row/);
+    expect(reinstalls()).toEqual(["--no-reinstall-driver"]);
   });
 });

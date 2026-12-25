@@ -23,6 +23,7 @@ import {
   ASK_LABEL_MAX_CHARS,
   ASK_PROMPT_MAX_CHARS,
   CantAskEveryTimeError,
+  FolderSettingsError,
   CodexAdapter,
   COMMAND_TEXT_MAX_CHARS,
   ENGINE_TICKET,
@@ -1135,6 +1136,60 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     );
   });
 
+  it.each([
+    ["any tool", {}, "everything on Pip's list", ["connected", "shell", "web"]],
+    [
+      "commands and the web",
+      { askFirst: true as const },
+      "running programs and using the web",
+      ["shell", "web"],
+    ],
+  ])(
+    "#2531: a bot isn't moved to a computer whose Clawtrate is too old to ask first about %s on its list, and the refusal names it",
+    async (_, able, what, tooOldToAsk) => {
+      const agent = Object.assign(
+        new ScriptedAgent({ turns: [], capabilities: { permissionModes: [...MODES], ...able } }),
+        { look: async () => ({ found: true, signedIn: true }) as const },
+      );
+      const at = await machineAndHome(
+        agent,
+        "works_on = NULL, subscription_chosen = 1",
+        undefined,
+        {
+          record: listed(["shell", "web", "mcp__mail__send"]),
+          agent: "claude",
+        },
+      );
+      const move = () =>
+        command(at.me, "bot.relocate", {
+          botId: at.botId,
+          worksOn: at.machineId,
+          subscription: "claude",
+        });
+      await settle(async () => {
+        at.me.send({ t: "follow", stream: "shell" });
+        const shell = await until(at.me, (frame) => frame.t === "shell");
+        at.me.send({ t: "unfollow", stream: "shell" });
+        expect(shell.machines).toMatchObject([
+          { agents: [{ agent: "claude", state: "ready", tooOldToAsk }] },
+        ]);
+      });
+      const refused = (doing: string) => ({
+        ok: false,
+        reason: `Clawtrate on Spare laptop is too old to ask first about ${doing}. Update it there, then choose it.`,
+      });
+      expect(await move()).toMatchObject(refused(what));
+      expect(await botNow(at.me, "Pip")).not.toHaveProperty("worksOn");
+      const keep = (askFirst: string[]) =>
+        command(at.me, "bot.update", { botId: at.botId, askFirst });
+      expect(await keep(["web"])).toMatchObject({ ok: true });
+      expect(await move()).toMatchObject(refused("using the web"));
+      // With nothing on its list, it goes.
+      expect(await keep([])).toMatchObject({ ok: true });
+      expect(await move()).toMatchObject({ ok: true });
+    },
+  );
+
   it("#5080: a bot whose computer has a Clawtrate from before commands and the web could be asked about isn't offered them, and with them on its list doesn't run and says to update it there", async () => {
     const claude = "agent = 'claude', subscription = 'claude', subscription_chosen = 1";
     const before = new ScriptedAgent({
@@ -1743,6 +1798,82 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
     expect(agent.started[0]!.choice).toEqual(more);
     expect((await snapshot(at.me, at.taskId)).task).toMatchObject({ fastUnavailable: !more.fast });
+  });
+
+  it("#4240: the shell marks what a machine's programs list, and an app asks for the list, or for a new look", async () => {
+    const X = { id: "gpt-x", name: "X", isDefault: true, efforts: ["low"], fast: true };
+    let models = [{ ...X, fastTier: "swift" }];
+    const look = async () => ({ found: true, signedIn: true, models }) as const;
+    const at = await machineAndHome(Object.assign(new ScriptedAgent({ turns: [] }), { look }));
+    // Of its own, so that no answer waited for passes a shell by.
+    const app = await owner(at.running.port);
+    const marked = async (not?: unknown) => {
+      let mark: unknown;
+      const shell = await until(app, (frame) => {
+        mark = (frame.machines as { modelsMark?: string }[] | undefined)?.[0]?.modelsMark;
+        return frame.t === "shell" && mark !== undefined && mark !== not;
+      });
+      // The list itself never goes out with the shell.
+      expect(JSON.stringify(shell.machines)).not.toContain("gpt-x");
+      return mark;
+    };
+    app.send({ t: "follow", stream: "shell" });
+    const first = await marked();
+    const { machineId } = at;
+    const listed = { ...X, defaultEffort: null };
+    expect(await ask(at.me, "call", "machine.models", { machineId })).toMatchObject({
+      value: { mark: first, agents: [{ agent: "codex", models: [listed] }] },
+    });
+    const { value } = await ask(at.me, "call", "machine.models", { machineId });
+    expect(JSON.stringify(value)).not.toContain("swift");
+
+    models = [...models, { ...X, id: "gpt-y", isDefault: false, fastTier: "swift" }];
+    const looked = await ask(at.me, "call", "machine.models", { machineId, look: true });
+    const found = looked.value as { mark: string; agents: { models: { id: string }[] }[] };
+    expect(found.agents[0]!.models.map((each) => each.id)).toEqual(["gpt-x", "gpt-y"]);
+    expect(found.mark).not.toBe(first);
+    expect(await marked(first)).toBe(found.mark);
+
+    // Away, it keeps what it last said, and can't be asked again.
+    await at.drop();
+    expect(await ask(at.me, "call", "machine.models", { machineId })).toEqual(looked);
+    expect(await ask(at.me, "call", "machine.models", { machineId, look: true })).toMatchObject({
+      refused: "Spare laptop isn't connected.",
+    });
+    const gone = { machineId: "machine-gone" };
+    expect(await ask(at.me, "call", "machine.models", gone)).toMatchObject({
+      value: { mark: null, agents: [] },
+    });
+    expect(await ask(at.me, "call", "machine.models", { ...gone, look: true })).toMatchObject({
+      refused: "That machine isn't connected.",
+    });
+    // Removed, nothing of what it said is kept.
+    expect(await ask(at.me, "call", "machine.remove", { machineId })).toEqual({ value: null });
+    expect(await ask(at.me, "call", "machine.models", { machineId })).toMatchObject({
+      value: { mark: null, agents: [] },
+    });
+  });
+
+  it("#4240: a new look asked for just after a machine linked waits for what it says first", async () => {
+    const X = { id: "gpt-x", name: "X", isDefault: true, efforts: [], fast: true };
+    let found!: () => void;
+    const looking = new Promise<void>((resolve) => (found = resolve));
+    const look = async () => {
+      await looking;
+      return { found: true, signedIn: true, models: [X] } as const;
+    };
+    const at = await machineAndHome(Object.assign(new ScriptedAgent({ turns: [] }), { look }));
+    const { machineId } = at;
+    const app = await owner(at.running.port);
+    const answer = ask(app, "call", "machine.models", { machineId, look: true });
+    // Asked while the machine still looks for the first time: it has said no models yet.
+    expect(await ask(at.me, "call", "machine.models", { machineId })).toMatchObject({
+      value: { mark: null, agents: [] },
+    });
+    found();
+    expect(await answer).toMatchObject({
+      value: { agents: [{ agent: "codex", models: [{ id: "gpt-x" }] }] },
+    });
   });
 
   it("#2531: a steer the machine took and never confirmed is never run again, here or there, once the machine is removed", async () => {
@@ -2722,6 +2853,28 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(changed.opened).toEqual([]);
   });
 
+  it.each([
+    [new CantAskEveryTimeError(), /Update Codex on .+ to use Ask before changes\./],
+    [
+      new FolderSettingsError(".claude/settings.json"),
+      /A settings file in .+'s folder can't be read \(\.claude\/settings\.json\)\. Fix or remove it, then try again\./,
+    ],
+    [
+      new FolderSettingsError("unchecked"),
+      /'s folder can't be checked right now\. Try again, or turn off Ask before changes\./,
+    ],
+  ])(
+    "#5080: a bot that asks before changes says why it doesn't start on another computer, %#",
+    async (error, words) => {
+      const agent = new ScriptedAgent({ turns: [], capabilities: { permissionModes: [...MODES] } });
+      agent.openSession = () => Promise.reject(error);
+      const at = await machineAndHome(agent, "permissions = 'ask'");
+      await at.send("Plan the launch.");
+      await settle(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
+      expect(JSON.stringify(await at.turns())).toMatch(words);
+    },
+  );
+
   it("#2531: the home holds the bot's rules on its own tools, whatever the program there does with them", async () => {
     const program = scripted([
       { type: "tool", id: "t1", tool: "rename_bot", input: { name: "Pip the Second" } },
@@ -3203,6 +3356,31 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
     expect(agent.started).toHaveLength(1);
   });
 
+  const EVERY_HOUR = { kind: "every", ms: 3_600_000, anchor: 0 };
+  const routineOn = async (at: { me: Peer; botId: string }, schedule: object) => {
+    const given = { botId: at.botId, name: "Morning", text: "Plan the day.", schedule };
+    const checkInId = ((await command(at.me, "checkin.create", given)).made as string[])[0]!;
+    return {
+      now: () => command(at.me, "checkin.run", { checkInId }),
+      runs: async () =>
+        ((await ask(at.me, "read", "checkin.runs", { checkInId })).value as { runs: Frame[] }).runs,
+    };
+  };
+
+  it("#2532: a routine's run that waits for its bot's machine names it until it begins there", async () => {
+    const at = await machineAndHome(scripted([{ type: "say", pieces: ["Planned."] }]));
+    const routine = await routineOn(at, EVERY_HOUR);
+    await at.drop();
+    expect(await routine.now()).toMatchObject({ ok: true });
+    const waits = { status: "sent", turn: { state: "running", waitsFor: at.machineId } };
+    expect(await routine.runs()).toMatchObject([waits]);
+    await at.back();
+    await settle(async () =>
+      expect(await routine.runs()).toMatchObject([{ status: "sent", turn: { state: "done" } }]),
+    );
+    expect((await routine.runs())[0]!.turn).not.toHaveProperty("waitsFor");
+  });
+
   it("#2532: a run whose machine goes before it is given its message waits for the machine, and runs there once it is back", async () => {
     const program = scripted(
       [{ type: "say", pieces: ["One done."] }],
@@ -3478,17 +3656,45 @@ describe("the home's remote adapter", () => {
     const says = (more: object) => link.receive({ kind: "agents", agents, ...more });
     const kept = () => ["codex", "claude"].map((agent) => hub.models("machine-1", agent)?.length);
     const ready = { codex: "ready", claude: "ready" };
+    const mark = () => hub.allModels("machine-1")?.mark;
+    expect(mark()).toBeUndefined();
     says({ signIns: ready, models: { codex: list, claude: list } });
     expect(kept()).toEqual([1, 1]);
+    // The same lists have the same mark, in whatever order they come.
+    const both = mark();
+    expect(both).toBeDefined();
+    says({ signIns: ready, models: { claude: list, codex: list } });
+    expect(mark()).toBe(both);
     // A link's first word has no sign-ins yet, and a look that couldn't be made says nothing.
     says({});
     says({ signIns: { codex: "unchecked" }, models: {} });
     expect(kept()).toEqual([1, 1]);
     says({ signIns: ready, models: { claude: list } });
     expect(kept()).toEqual([undefined, 1]);
+    expect(mark()).not.toBe(both);
     // An older build says its sign-ins and no lists at all.
     says({ signIns: ready });
     expect(kept()).toEqual([undefined, undefined]);
+    expect(mark()).toBeUndefined();
+  });
+
+  it("#5570: prices missing from that computer's next list are as it last said them", () => {
+    const { hub, link } = linked();
+    const says = (models: object[]) =>
+      link.receive({
+        ...{ kind: "agents", agents: { opencode: CODEX_THERE }, signIns: { opencode: "ready" } },
+        models: { opencode: models },
+      });
+    const prices = () =>
+      hub.models("machine-1", "opencode")?.map(({ id, free }) => [id, free] as const);
+    says([{ id: "opencode/paid", free: false }]);
+    says([{ id: "opencode/paid" }, { id: "opencode/new" }]);
+    expect(prices()).toEqual([
+      ["opencode/paid", false],
+      ["opencode/new", undefined],
+    ]);
+    says([{ id: "opencode/paid", free: true }]);
+    expect(prices()).toEqual([["opencode/paid", true]]);
   });
 
   /** A session opened there, with each event it heard kept, and its turns and tool requests. */
@@ -3667,6 +3873,32 @@ describe("the home's remote adapter", () => {
         name: `server-${n}`,
       })),
     );
+  });
+
+  it("#5080: takes what a machine says of a bot's folder only as far as it is known", async () => {
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const open = sent[0]!;
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    const seen: AgentEvent[] = [];
+    (await opening).subscribe((event) => seen.push(event));
+    const known = [
+      { kind: "folder_asks_each" },
+      { kind: "folder_settings_off", helpers: true, mark: "a1" },
+      { kind: "folder_settings_off", helpers: false, mark: "a", missing: ["commands", "tools"] },
+      { kind: "folder_settings_off", helpers: false, mark: "s", missing: [], skills: "some" },
+    ];
+    for (const notice of [
+      ...known,
+      { kind: "folder_settings_off", helpers: "yes", mark: "a1" },
+      { kind: "folder_settings_off", helpers: true, mark: "n".repeat(NAME_CHARS + 1) },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: "tools" },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: ["tools", "a word"] },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: Array(5).fill("tools") },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: [], skills: "a word" },
+    ])
+      link.receive({ kind: "event", sid: open.sid, event: { type: "notice", notice } });
+    expect(seen.flatMap((each) => (each.type === "notice" ? [each.notice] : []))).toEqual(known);
   });
 
   it("#2531: a machine that disconnects closes its sessions, and opens none until it is back", async () => {
@@ -3862,6 +4094,30 @@ describe("the home's remote adapter", () => {
     },
     { type: "session", status: "closed" },
   ];
+
+  it("#5080: reading what tool servers offer on another computer can't be allowed for good", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const said = (id: string, action: object) => {
+      const options = [{ id: "allow_once", label: "Allow" }];
+      const about = { kind: "approval", status: "open", prompt: "Read", options, action };
+      at.event({ type: "request", turnId: "t1", id, ...about });
+      return at.seen.find((each) => each.type === "request" && each.id === id);
+    };
+    const tools = [
+      "ListMcpResourcesTool",
+      "McpEvents",
+      "ReadMcpResourceDirTool",
+      "ReadMcpResourceTool",
+    ];
+    for (const tool of tools)
+      expect(said(tool, { kind: "tool", tool, exact: true })).toHaveProperty("action", {
+        kind: "tool",
+        tool,
+      });
+    const search = { kind: "tool", tool: "WebSearch", exact: true };
+    expect(said("search", search)).toHaveProperty("action", search);
+  });
 
   it("#2531: a call a rule stopped there is said in the home's words, and only for a rule of that bot's own", async () => {
     const at = await opened({ rules: { deny: ["shell"], writeOnly: ["habits.md"] } });

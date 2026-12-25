@@ -8,6 +8,7 @@ import {
   backgroundEngineAnswer,
   backgroundEngineOf,
   onBackgroundEngine,
+  readThere,
   withBothSides,
 } from "./background-engine.ts";
 import { onThisMac, phoneWifiAnswer, tailscaleAnswer, withTailscale } from "./phone-wifi.ts";
@@ -57,16 +58,9 @@ import {
   cleanJob,
   NEEDS_A_JOB,
   sameStamp,
-  helpChecks,
-  initialSetupState,
-  notRunCause,
-  type BotFacts,
   type ChatLinkDelivery,
-  type ConnectAttempt,
-  repairOutcome,
-  type HelpRead,
+  type MemoryDocument,
   type MemoryItems,
-  type SetupState,
 } from "@clawtrate/core";
 import {
   CARD_SCENES,
@@ -136,7 +130,7 @@ import { servicesBack, servicesCommand } from "./service-links.ts";
 import { waitsCommand } from "./service-waits.ts";
 import { t3CodeCommand } from "./t3code.ts";
 import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts";
-import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
+import { memoryCommands, memoryItemCommands, noteRead, turnContext } from "./memory.ts";
 import { LIBRARY_COMMANDS, SKILL_COMMANDS, skillCommands, type SkillsParam } from "./skills.ts";
 import { REFERENCE_COMMANDS, referenceCommands } from "./references.ts";
 import {
@@ -194,7 +188,6 @@ export const SCENES = [
   "offline-unreachable",
   "offline-down",
   "help-refused",
-  "help-attempts",
   "bots-16",
   "bots-100",
   ...LIVE_SCENES,
@@ -328,29 +321,6 @@ const UNREACHABLE = {
   message: "Nothing answered at 127.0.0.1:18789.",
   hint: "Check that the gateway is running and that the address is right.",
 };
-
-/**
- * The failed attempts the client keeps, as `help-attempts` (F-688) has them: a
- * forward that stopped today, after a rejected pairing, a timeout and a refused token.
- */
-const helpAttempts = (now: number): ConnectAttempt[] => [
-  { at: now - 60_000, stage: "socket", kind: "not-listening", code: "ECONNREFUSED", close: 1006 },
-  {
-    at: now - 3 * 60_000,
-    stage: "asked",
-    kind: "refused",
-    code: "PAIRING_REJECTED",
-    close: 1000,
-  },
-  { at: now - 26 * 3_600_000, stage: "open", kind: "no-answer", code: null, close: 1008 },
-  {
-    at: now - 74 * 3_600_000,
-    stage: "asked",
-    kind: "credentials",
-    code: "AUTH_DEVICE_TOKEN_MISMATCH",
-    close: 1000,
-  },
-];
 
 const withConnection = (state: ClawtrateState, change: Partial<ConnectionState>) => ({
   ...state,
@@ -591,15 +561,6 @@ function scene(
     case "offline-down":
       return {
         initial: withConnection(reconnecting(base), { error: UNREACHABLE }),
-        steps: [],
-      };
-    case "help-attempts":
-      // Greeted ten minutes ago, before the attempts that failed since (`helpAttempts`).
-      return {
-        initial: withConnection(reconnecting(base), {
-          error: UNREACHABLE,
-          connectedAt: now - 10 * 60_000,
-        }),
         steps: [],
       };
     case "help-refused":
@@ -1029,7 +990,12 @@ export function createFixtureBridge(
   const backgroundEngine = options.background ? backgroundEngineOf(options.background) : null;
   if (backgroundEngine)
     state = withBothSides(
-      onBackgroundEngine(state, backgroundEngine, options.background === "ready"),
+      onBackgroundEngine(
+        state,
+        backgroundEngine,
+        readThere(options.background!),
+        options.background!,
+      ),
       options.background!,
     );
   let snapshot = pageState(state);
@@ -1397,6 +1363,8 @@ export function createFixtureBridge(
     // What there is to bring over: no homes, as an engine with no OpenClaw or Hermes answers. A
     // scene with some answers it itself.
     if (command.type === "importHomes") return [];
+    if (command.type === "readWorkspaceFile" && command.path.startsWith("memory/"))
+      return noteRead((await memory({ ...command, type: "readMemory" })) as MemoryDocument);
     if (FILE_COMMANDS.has(command.type)) return fileAnswer(command);
     if (command.type === "readChatPicture") {
       // At once, as many checks draw a picture and never wait for it, unless a test holds it.
@@ -1463,125 +1431,13 @@ export function createFixtureBridge(
       case "suspend":
         set(withConnection(state, { status: "disconnected", retryAt: null, error: null }));
         return;
-      // Get help (#1649): the checks of core, from this fixture's made-up connection. A connected
-      // fixture's read answers with the gateway's own identity; otherwise nothing is sent.
+      // Get help (#1649): the engine's checks (`engine-help.ts`).
       case "helpReadAgain":
       case "helpCheck":
       case "helpRepair": {
-        // On the engine from its start, its connection screen's Get help is the engine's too.
-        if (state.connection.engine || options.engine) {
-          const subject =
-            command.type === "helpCheck" ? (command.subject ?? state.help?.subject ?? null) : null;
-          set({ ...state, help: engineHelp(state, subject, Date.now()) });
-          return;
-        }
-        if (command.type === "helpReadAgain") {
-          if (!state.help) return;
-          // As core's Read again does: the accounts are read again first, then the checks.
-          await apply({ type: "refreshAccounts" }, view);
-          if (!state.help) return;
-        }
-        const origin = state.help?.origin ?? {
-          gatewayId: state.connection.gatewayId,
-          target: state.connection.target,
-        };
-        const read: HelpRead =
-          state.connection.status === "connected"
-            ? { kind: "answered", gatewayId: state.connection.gatewayId }
-            : { kind: "not-sent" };
-        // This computer as a made-up last look found it: stopped while the gateway is down and
-        // nothing announced a restart, running otherwise.
-        const stopped =
-          state.connection.status !== "connected" && state.connection.restart === null;
-        const setup: SetupState = {
-          ...initialSetupState,
-          look: {
-            outcome: stopped ? "stopped" : "running",
-            reason: null,
-            version: "2026.10.6",
-            profile: "clawtrate",
-            listens: "loopback",
-            service: stopped ? "launchagent-stopped" : "launchagent",
-            port: 18789,
-            authMode: null,
-            access: "paired",
-            others: [],
-          },
-        };
-        // The bot's failure it was opened from, read from this fixture's made-up state as the
-        // client reads its own.
         const subject =
-          state.help?.subject ?? (command.type === "helpCheck" ? (command.subject ?? null) : null);
-        const run = subject?.run
-          ? state.transcripts[subject.run.key]?.runs.find((each) => each.id === subject.run!.runId)
-          : undefined;
-        const routine = subject?.routine
-          ? state.routines.routines.find((each) => each.id === subject.routine)
-          : undefined;
-        const bot: BotFacts | undefined =
-          subject && !subject.desktop
-            ? {
-                botId: subject.botId,
-                accounts: state.accounts,
-                attempt:
-                  subject.run && run
-                    ? {
-                        state:
-                          run.state === "completed" ||
-                          run.state === "failed" ||
-                          run.state === "stopped"
-                            ? run.state
-                            : "running",
-                        beforeReply: run.error?.beforeReply === true,
-                        cause:
-                          run.state === "failed"
-                            ? (notRunCause(run.error?.message)?.kind ?? null)
-                            : null,
-                        reason: run.error?.reason ?? null,
-                        timedOut: Boolean(run.ending?.timeoutPhase),
-                        words: run.state === "failed" ? (run.error?.message ?? null) : null,
-                      }
-                    : null,
-                ...(subject.routine
-                  ? {
-                      routine: routine
-                        ? { status: routine.lastStatus, error: routine.lastError }
-                        : null,
-                    }
-                  : {}),
-              }
-            : undefined;
-        const attempts = name === "help-attempts" ? helpAttempts(now) : [];
-        // Opened from a refused attempt at a screen (#1780): a made-up gateway with no machine
-        // that offers screen control and no desktop of its own.
-        const input = {
-          connection: state.connection,
-          origin,
-          read,
-          setup,
-          lastConnectFailure: attempts[0]?.kind ?? null,
-          ...(bot ? { bot } : {}),
-          ...(subject?.desktop
-            ? {
-                desktop: {
-                  nodes: { connected: 0, away: 0 },
-                  own: { configured: false, available: false, error: null },
-                },
-              }
-            : {}),
-        };
-        set({
-          ...state,
-          help: {
-            status: "ready",
-            origin,
-            checks: helpChecks(input),
-            repair: command.type === "helpRepair" ? repairOutcome(input) : null,
-            checkedAt: Date.now(),
-            subject,
-            attempts,
-          },
-        });
+          command.type === "helpCheck" ? (command.subject ?? state.help?.subject ?? null) : null;
+        set({ ...state, help: engineHelp(state, subject, Date.now()) });
         return;
       }
       case "helpClose":
@@ -1731,6 +1587,16 @@ export function createFixtureBridge(
         releaseHold(command.key, view);
         // Answered as a delayed answer, so a test can hold a close while the page moves on.
         return new Promise<void>((resolve) => deferred(resolve, 0));
+      }
+      case "dismissNewEngine": {
+        const { newEngine: _said, ...rest } = state;
+        set(rest);
+        return;
+      }
+      case "dismissDeviceJoined": {
+        const { deviceJoined: _closed, ...rest } = state;
+        set(rest);
+        return;
       }
       case "resolveApproval": {
         const { key, approvalId, decision } = command;
@@ -2013,7 +1879,8 @@ export function createFixtureBridge(
         return { kind: "failed" } as unknown as BridgeResultFor<C>;
       case "pairedDeviceRename":
       case "pairedDeviceRemove":
-      case "pairedDeviceMark": {
+      case "pairedDeviceMark":
+      case "removeDeviceJoined": {
         sent.push({ ...command });
         return { kind: "done" } as unknown as BridgeResultFor<C>;
       }

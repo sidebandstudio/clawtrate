@@ -1,6 +1,6 @@
 // The words of the engine's first-run page, "What your bots run on". `where` is the computer the
 // bots run on as the app says it: "this Mac", "this PC", or the computer's name.
-import type { AgentInstallEnd, EngineAgentKind } from "@clawtrate/core";
+import type { AgentInstallEnd, EngineAgentKind, SignInAccount } from "@clawtrate/core";
 import { atStart } from "../format.ts";
 
 type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
@@ -42,24 +42,26 @@ export const AGENT_FACTS: Readonly<
 };
 
 /**
- * The agents a person installs and signs in to in a terminal of their own: their row shows the
- * command to run and Check again.
+ * The agents a person installs and signs in to in a terminal of their own where the engine can't:
+ * their row shows the command to run and Check again.
  */
 export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro", "copilot"];
 
-/** How an install that didn't finish ended, first in its sentence. */
+/** Why there is no install yet, under its title. */
 export const INSTALL_ENDS: Partial<Record<Failure, (name: string, where: string) => string>> = {
   "download-failed": () => "The download didn't finish.",
   "installer-failed": () => "Its installer stopped with an error.",
   "still-not-found": (name, where) =>
     `The installer finished, but ${name} still isn't on ${where}.`,
   "cannot-start": () => "The installer couldn't be started.",
+  unfinished: () => "Its last install was cut off.",
+  busy: () => "Try again in a few minutes.",
 };
 
 export const FIRST_RUN_WORDS = {
   welcome: "Welcome to Clawtrate",
-  lead: "Your bots run on an agent you already have, on your own plan.",
-  /** While none of the programs is on the computer. */
+  lead: "Your bots run on an agent on your computer, with your own plan or free models.",
+  /** While none of the programs is on the computer, and until the first one set up is ready. */
   leadNone: "Your bots run on your own Claude or ChatGPT plan. Set up the one you have.",
   part: "What your bots run on",
   /** The row the agents that aren't on the computer fold under. */
@@ -92,13 +94,17 @@ export const FIRST_RUN_WORDS = {
     `With ${maker}'s own installer. It keeps going if you leave this page.`,
   installed: "Installed",
   install: (name: string) => `Install ${name}`,
-  cantInstall: (where: string, maker: string, shell: string) =>
-    `Clawtrate can't install it on ${where} yet. Run ${maker}'s command in ${shell}, then press Check again.`,
-  unfinished: (maker: string, shell: string) =>
-    `Its last install didn't finish. Run ${maker}'s command in ${shell}, then press Check again.`,
+  cantInstall: (where: string, maker: string) =>
+    `Clawtrate can't install it on ${where} yet. Other ways has ${maker}'s command.`,
   didntInstall: (name: string) => `${name} didn't finish installing.`,
-  tryOrRun: (name: string, shell: string) =>
-    `Try again, or run ${name}'s command in ${shell}, then press Check again.`,
+  /** Another copy of the app or another engine started it. */
+  beingInstalled: (name: string) => `${name} is being installed already.`,
+  otherWays: "Other ways",
+  runCommand: (maker: string, shell: string) =>
+    `Run ${maker}'s command in ${shell}, then press Check again.`,
+  /** OpenCode's own sign-in, which takes any provider. */
+  anotherProvider: (shell: string) =>
+    `To use another provider, run this command in ${shell}, then press Check again.`,
   slow: "Installing is taking longer than usual.",
   slowLine: "It may still finish by itself. Press Check again in a minute.",
   signInLater: (account: string) => `With your ${account}, in your browser.`,
@@ -132,6 +138,18 @@ export const FIRST_RUN_WORDS = {
   codeRefused: "That code didn't work. Open the sign-in page again for a new one.",
   deviceStart: "Sign in with a code on OpenAI's page.",
   deviceLine: "Enter this code on OpenAI's page.",
+  /** Before the code, where the agent has to be told: with `SIGN_IN_ACCOUNTS`, a button each. */
+  signInHow: (name: string) => `How do you sign in to ${name}?`,
+  /** The program has no key store on the computer to keep a sign-in in. */
+  noKeyStore: (name: string, where: string) =>
+    `${name} can't save its sign-in on ${where} by itself. Other ways has its command.`,
+  // OpenCode with no sign-in: its own free models, once the person says so.
+  useFreeModels: "Use free models",
+  freeModelsLine:
+    "The companies behind these models may use your chats to improve them. " +
+    "Don't send anything private.",
+  noFreeModels: "Couldn't load the free models.",
+  usesFreeModels: "Uses OpenCode's free models",
   openThePage: "Open the page",
   waitingForEntry: "Waiting for you to enter the code",
   expired: "This code has expired.",
@@ -148,4 +166,25 @@ export const FIRST_RUN_WORDS = {
   skip: "Skip for now",
   set: "You're set. Start makes your first bot.",
   start: "Start",
+};
+
+/** Before the code of a sign-in that has one: whose page it goes in. */
+export const DEVICE_START: Partial<Record<EngineAgentKind, string>> = {
+  codex: FIRST_RUN_WORDS.deviceStart,
+  kiro: "Sign in with a code on Amazon's page, which Kiro uses.",
+  copilot: "Sign in with a code on GitHub's page.",
+};
+
+/** The kinds of account a sign-in can be told, by their own names. */
+export const SIGN_IN_ACCOUNTS: Readonly<Record<SignInAccount, string>> = {
+  google: "Google",
+  github: "GitHub",
+  "builder-id": "AWS Builder ID",
+};
+
+/** Beside the code. */
+export const DEVICE_LINE: Partial<Record<EngineAgentKind, string>> = {
+  codex: FIRST_RUN_WORDS.deviceLine,
+  kiro: "Enter this code on Amazon's page.",
+  copilot: "Enter this code on GitHub's page.",
 };

@@ -16,7 +16,6 @@ export const MESSAGE_MAX = 2_000;
 /** Every call the service may make. `answer` is the path of one command's own answers. */
 const CALLS = {
   token: ["POST", "/oauth2/token"],
-  revoke: ["POST", "/oauth2/token/revoke"],
   me: ["GET", "/users/@me"],
   edit: ["PATCH", "/messages/@original"],
   remove: ["DELETE", "/messages/@original"],

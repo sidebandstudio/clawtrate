@@ -8,6 +8,7 @@ import {
   expect,
   openFixture,
   OTTO_DISK,
+  repeatsAlone,
   settingsPage,
   settle,
   showList,
@@ -171,7 +172,7 @@ const row = (page: Page, bot: string, machine: string) =>
   page
     .getByTestId("bot")
     .and(page.getByRole("button", { name: new RegExp(`^${bot}, .*${machine}`) }));
-const WAITS = "A link is waiting for its machine.";
+const WAITS = "A link is waiting for its computer.";
 const READY = "Open your link's chat on Studio?";
 
 test("#103: a link that waited while nobody touched the window opens by itself, its words unsent", async ({
@@ -227,35 +228,6 @@ const repeats = async (page: Page, key: string) => {
   for (let count = 0; count < 3; count++) await page.keyboard.down(key);
   await settle(page);
 };
-/** The page sees a key's repeats and its release, and no first press, as if that went to another app. */
-async function repeatsAlone(page: Page, key: "Enter" | " ", command = false) {
-  const enter = key === "Enter";
-  const at = { key, code: enter ? key : "Space", windowsVirtualKeyCode: enter ? 13 : 32 };
-  const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
-  const modifiers = !command ? 0 : mac ? 4 : 2;
-  const seen = page.evaluate(
-    () =>
-      new Promise<boolean>((resolve) =>
-        window.addEventListener("keydown", (event) => resolve(event.repeat), {
-          capture: true,
-          once: true,
-        }),
-      ),
-  );
-  await settle(page);
-  const cdp = await page.context().newCDPSession(page);
-  const text = enter ? "\r" : " ";
-  for (let count = 0; count < 3; count++)
-    await cdp.send("Input.dispatchKeyEvent", {
-      ...at,
-      type: "keyDown",
-      text,
-      autoRepeat: true,
-      modifiers,
-    });
-  await cdp.send("Input.dispatchKeyEvent", { ...at, type: "keyUp", modifiers });
-  expect(await seen, "the first key the page sees is a repeat").toBe(true);
-}
 /** Nothing but `before` was sent, the link's words are still there, and a new Enter sends them. */
 async function waitsForANewPress(page: Page, before: string[] = []) {
   await settle(page);

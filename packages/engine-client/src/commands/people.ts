@@ -27,7 +27,7 @@ const listOf = <T>(value: unknown, as: (each: Fields) => T | null): T[] =>
     : [];
 
 /** Someone as the list gives them; null for one whose role this app doesn't know. */
-function personOf({ id, name, owner, role, you, devices }: Fields): Person | null {
+function personOf({ id, name, owner, role, you, devices, addsDevice }: Fields): Person | null {
   const known = roleOf(role);
   if (known === undefined || (owner !== true && !(isText(id) && isText(name)))) return null;
   return {
@@ -35,6 +35,7 @@ function personOf({ id, name, owner, role, you, devices }: Fields): Person | nul
     ...(isText(name) && { name }),
     role: known,
     ...(you === true && { you }),
+    ...(addsDevice === true && { addsDevice }),
     devices: listOf(devices, (device) =>
       isText(device.id) && isText(device.name) ? { id: device.id, name: device.name } : null,
     ),

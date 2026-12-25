@@ -368,6 +368,8 @@ export interface ToolEndpoint extends ToolGrants {
   listening(url: string | undefined): void;
   /** Answers one request to `/mcp` that passed the server's own checks. */
   handle(request: IncomingMessage, response: ServerResponse): void;
+  /** Whether the running turn called the Mac's `computer` tool, whatever that then answered. */
+  usedMac(turnId: string): boolean;
   /** The reads of handed-over files, for the engine server: `task.file`. */
   readers(): Record<string, DirectRequest>;
   /** Ends every token and every call. */
@@ -568,6 +570,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const waiters = new Map<string, Waiter>();
   /** Runs under way as a card turned their bot's asking off: each asks until it ends (#4144). */
   const stillAsking = new Set<string>();
+  /** Runs under way that called the Mac's `computer` tool. */
+  const onMac = new Set<string>();
+  /** Runs under way whose question calls ended for their routine's next run (#5349). */
+  const gaveWay = new Set<string>();
   /** Calls waiting on another task's turn, across the engine. */
   let waitingOnTasks = 0;
   let url: string | undefined;
@@ -616,6 +622,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           if (state.turn(id)?.status === "running") stillAsking.add(id);
       });
     }
+    if (event.kind === "checkin.ran" && typeof event.payload.ends === "string") {
+      gaveWay.add(event.payload.ends);
+      for (const waiter of [...waiters.values()])
+        if (waiter.turnId === event.payload.ends) waiter.resolve(undefined);
+    }
     // The card closed under the call that waits on it.
     const asksControl = (event.payload.action as RequestAction | undefined)?.macControl;
     if (
@@ -627,8 +638,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       waiters.get(`${turnId}\n${requestId}`)?.resolve(undefined);
     if (!["turn.stopping", "turn.ended", "task.deleted"].includes(event.kind)) return;
     if (event.kind !== "turn.stopping")
-      for (const id of stillAsking)
-        if (record.view((state) => state.turn(id))?.status !== "running") stillAsking.delete(id);
+      for (const ids of [stillAsking, onMac, gaveWay])
+        for (const id of ids)
+          if (record.view((state) => state.turn(id))?.status !== "running") ids.delete(id);
     for (const waiter of [...waiters.values()]) {
       const ended =
         event.kind === "task.deleted"
@@ -769,6 +781,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ...(options.canAsk && { canAsk: options.canAsk }),
     ...(options.t3Code && { t3Code: options.t3Code }),
     stillAsks,
+    gaveWay: (turnId) => gaveWay.has(turnId),
     ...(computer && { endMacUse: () => computer.endOnce(grant.botId) }),
     turnReads,
   });
@@ -971,6 +984,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           heldToRules(grant, tool.name, input);
           // This call's own turn, so a tool can hold what it does to the turn that asked for it.
           const turnId = claim?.turnId ?? madeIn ?? runningTurnOf(grant.taskId);
+          if (tool === computer?.tool && turnId !== undefined) onMac.add(turnId);
           const heldToWork = () =>
             record.view((state) =>
               heldToItsWork(state, grant.work, [turnId, state.runningTurn(grant.taskId)?.id]),
@@ -1043,7 +1057,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
               (grant.work ? asksInWork(tool) : asksFirst(tool, count));
             if (!done && (asking || ruleAsked || must)) {
               unasked = !ruleAsked && !must && tool.allowed?.(input, call) === true;
-              if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked, must);
+              if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked);
             }
           }
           const before = WRITES_OWN_FILES.has(tool)
@@ -1269,6 +1283,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       waiter?.resolve(answer);
       return waiter !== undefined;
     },
+    usedMac: (turnId) => onMac.has(turnId),
     ...(computer &&
       options.computerHost && {
         computer: computer.callers(commit, record),

@@ -34,11 +34,9 @@
       - list:
         - listitem:
           - paragraph: Codex didn't finish installing.
-          - paragraph: The download didn't finish. Try again, or run Codex's command in Terminal, then press Check again.
-          - code: curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh
-          - button "Copy"
+          - paragraph: The download didn't finish.
           - button "Try again"
-          - button "Check again"
+          - group: Other ways
         - listitem:
           - paragraph: Sign in
   - button "Skip for now"

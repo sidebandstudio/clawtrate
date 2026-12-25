@@ -289,9 +289,9 @@ describe("a turn the agent refused for one model choice", () => {
     });
   });
 
-  it("#5230: names the computer a missing or signed-out agent was on, when it was another one", () => {
+  it("#5230: names the computer a missing or signed-out agent, or a refused model, was on, when it was another one", () => {
     const there = { worksOn: "m1" };
-    for (const failureKind of ["not-found", "not-signed-in"]) {
+    for (const failureKind of ["not-found", "not-signed-in", "model-refused"]) {
       const failed = { failureKind, failureMessage: "No." };
       expect(ended(failed, there)).toMatchObject({ kind: failureKind, worksOn: "m1" });
       expect(ended(failed)).not.toHaveProperty("worksOn");
@@ -327,6 +327,22 @@ describe("a turn the agent refused for one model choice", () => {
     expect(
       ended({ failureKind: "other", ...stopped, failureChoice: "bravo/small" }),
     ).not.toHaveProperty("rules");
+  });
+
+  it("#5467: marks a run its agent's own free models stopped, with the time they go on, and no other", () => {
+    const line = "OpenCode's free models are used up for now.";
+    const limit = { failureMessage: line, failureChoice: "free-models", resetsAt: 1_000 };
+    expect(ended({ failureKind: "usage-limit", ...limit })).toEqual({
+      message: line,
+      kind: "usage-limit",
+      resetsAt: 1_000,
+      free: true,
+      subscription: "codex",
+    });
+    expect(ended({ failureKind: "other", ...limit })).not.toHaveProperty("free");
+    expect(
+      ended({ failureKind: "usage-limit", ...limit, failureChoice: "bravo/small" }),
+    ).not.toHaveProperty("free");
   });
 
   it("keeps an untyped refusal's words, for that turn and subscription, with no choice", () => {

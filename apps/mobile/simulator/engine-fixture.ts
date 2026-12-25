@@ -342,6 +342,12 @@ export const ENGINE_RULER_TOOLS = [
   "mcp__mail__send",
 ];
 
+/**
+ * The job of a bot whose agent stops each turn at its subscription's usage limit, which it says
+ * resets three hours after the engine started.
+ */
+export const ENGINE_LIMITED = "Plans the beds, as far as its plan allows.";
+
 /** Each job's turns, for a bot whose own job it is. */
 const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map([
   [
@@ -355,6 +361,21 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
     ],
   ],
   [ENGINE_LOOKER, [[ran("read", "cat AGENTS.md", ENGINE_INSTRUCTIONS), say(ENGINE_LOOKED)]]],
+  [
+    ENGINE_LIMITED,
+    [
+      [
+        {
+          type: "end",
+          outcome: "failed",
+          failure: {
+            kind: "usage_limit",
+            resetsAt: new Date(Date.now() + 3 * 3_600_000).toISOString(),
+          },
+        },
+      ],
+    ],
+  ],
   [
     ENGINE_NARRATOR,
     [
@@ -1963,6 +1984,22 @@ export function engineNewTask(url: string, credential: string, botId: string, la
   return asOwner(url, credential, async (_client, session) => {
     const { key } = await session.apply({ type: "newTask", botId, label });
     return key;
+  });
+}
+
+/** `count` tasks of the bot's, each settled after the one before: resolves with their keys, newest first. */
+export function engineSettled(url: string, credential: string, botId: string, count: number) {
+  return asOwner(url, credential, async (client) => {
+    const keys: string[] = [];
+    for (let n = 1; n <= count; n += 1) {
+      const { made } = await client.command("task.create", { botId, title: `Old check ${n}` });
+      const taskId = (made as string[])[0]!;
+      // The engine lists settled tasks by when they were settled: one a millisecond keeps them in order.
+      await new Promise((done) => setTimeout(done, 2));
+      await client.command("task.archive", { taskId, stop: false });
+      keys.unshift(taskId);
+    }
+    return keys;
   });
 }
 

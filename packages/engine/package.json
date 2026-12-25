@@ -20,6 +20,7 @@
     "./wire": "./src/wire/frames.ts",
     "./subscription-name": "./src/wire/subscription-name.ts",
     "./key-check": "./src/key-check.ts",
+    "./lan-addresses": "./src/lan/addresses.ts",
     "./key-words": "./src/key-words.ts",
     "./schedule-words": "./src/checkins/schedule-words.ts",
     "./version": "./src/version.ts",
@@ -32,7 +33,9 @@
     "./safe-file-name": "./src/safe-file-name.ts",
     "./delete-words": "./src/bots/delete-words.ts",
     "./ask-words": "./src/bots/ask-words.ts",
-    "./update-words": "./src/update-words.ts"
+    "./update-words": "./src/update-words.ts",
+    "./update-lock": "./src/update-lock.ts",
+    "./mac-unit": "./src/mac-unit.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
@@ -52,7 +55,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "sucrase": "3.35.1",
-    "ws": "8.23.0",
+    "ws": "8.23.4",
     "zod": "4.6.7"
   },
   "devDependencies": {

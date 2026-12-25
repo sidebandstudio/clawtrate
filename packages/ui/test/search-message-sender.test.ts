@@ -293,6 +293,23 @@ it("#3617: with a team, a message found names who sent it, and says You only of 
     expect(said(own)).toEqual(["You to Ada", row("you"), at("the user")]);
 });
 
+it("a message found whose writer isn't known is a message to its bot, and never the person's own", () => {
+  const label = { name: "OpenClaw didn't keep the name" };
+  for (const from of [undefined, label]) {
+    const hit = { role: "user", botId: "ada", writerUnknown: true, ...(from && { from }) } as const;
+    const sender = hitSender(hit);
+    expect([
+      messageSender(sender, "Ada"),
+      messageRowName(TITLE, sender, "Ada", null, SENT),
+      openedSaid(TITLE, sender, "Ada", null),
+    ]).toEqual([
+      "Message to Ada",
+      `Message in ${TITLE}, to Ada: ${SENT}`,
+      `Opened ${TITLE}, at the message`,
+    ]);
+  }
+});
+
 it("#4187: a message found from Slack or Discord names the account it came from", () => {
   const said = (via: "slack" | "discord", from?: PersonShown) => {
     const sender = hitSender({ role: "user", botId: "ada", via, ...(from && { from }) });

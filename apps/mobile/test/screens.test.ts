@@ -50,7 +50,7 @@ describe("iPhone gateway settings", () => {
 
   it("offers reconnect while offline between attempts", () => {
     const trying = { ...initialState.connection, status: "reconnecting" as const, retryAt: NOW };
-    expect(gatewayState(trying)).toBe("offline");
+    expect(gatewayState(trying)).toBe("trying");
     expect(gatewayActions(trying).reconnect).toBe(true);
     expect(gatewayActions({ ...trying, retryAt: null }).reconnect).toBe(false);
   });
@@ -755,6 +755,23 @@ describe("the iPhone chat's rows", () => {
         callId: null,
       },
     ]);
+  });
+
+  it("#1703: a run still going whose reply's text is complete shows no streaming marker", () => {
+    const run = {
+      ...newRun("run-1", { state: "running", origin: "local", bound: true }, 1),
+      text: "The whole reply",
+      textComplete: true,
+    };
+    const rows = chatRows(
+      task("agent:otto:disk", at, { status: "running" }),
+      { ...transcript([]), runs: [run] },
+      "Otto",
+      NOW,
+      LIVE,
+    );
+    expect(rows.map((row) => row.kind)).toEqual(["bot", "running"]);
+    expect(rows[0]).toEqual({ kind: "bot", id: "live:run-1", text: "The whole reply" });
   });
 
   it("keeps cut live text and its cut mark when history is unavailable offline", () => {

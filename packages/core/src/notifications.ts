@@ -6,7 +6,7 @@
 // gateway: the bot's name, the task's name and one of four fixed sentences. During quiet hours,
 // by the wall clock, none is shown. A task's own setting takes precedence over its bot's switch.
 
-import { openServiceWaits, serviceWaitId } from "./service-waits.ts";
+import { lastRunFailed, openServiceWaits, serviceWaitId } from "./service-waits.ts";
 import type { ClockStyle, OffFor, OffForAWhile, OffWhat } from "./off-for-a-while.ts";
 import type { ClawtrateState, ReadStamp, Task } from "./types.ts";
 
@@ -191,7 +191,10 @@ export const NOTICE_WORDS = {
  */
 export const CUT_OFF_NOTICE = "Disconnected. We couldn't confirm how this run ended.";
 
-export type NoticeState = Pick<ClawtrateState, "connection" | "discovery" | "bots" | "tasksByBot">;
+export type NoticeState = Pick<
+  ClawtrateState,
+  "connection" | "discovery" | "bots" | "tasksByBot" | "taskNews"
+>;
 
 /** The minute of the day a time is. */
 const minuteOf = (time: ClockTime) => time.hour * 60 + time.minute;
@@ -247,8 +250,17 @@ export function noticeName(text: string, max = MAX_NOTICE_LINE_CHARS): string | 
 /**
  * The event a task's move from `before` to `after` is, or null: one per move, none while it stays.
  * In another person's chat only what waits for this one is (`waitingFor`), never how a run ended.
+ * A run that ends while an earlier one's request still waits is told by its id (`lastRun`), and not
+ * again as that request closes: a question that closes after its own run was over ends no run.
  */
 export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
+  const ended = after.lastRun;
+  const atWork = ["waiting", "running", "queued"].includes(before.status);
+  if (after.status === "waiting" && !after.asking?.live && !after.cantWrite)
+    if (ended && atWork && ended.id !== before.lastRun?.id) {
+      if (ended.status === "failed") return "failed";
+      if (!ended.asks) return "finished";
+    }
   if (after.status === "waiting") {
     if (!after.waitingFor) return null;
     if (before.status !== "waiting") return after.waitingFor;
@@ -260,7 +272,13 @@ export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
     return same ? null : after.waitingFor;
   }
   if (after.cantWrite) return null;
-  if (after.status === "failed") return before.status === "failed" ? null : "failed";
+  // The run it waited on was over before: only its request closed.
+  const over = before.status === "waiting" && !before.asking?.live;
+  // Told as it failed: neither the wait for a plan's reset nor its end is news of the run.
+  if (lastRunFailed(after))
+    return lastRunFailed(before) || (over && before.lastRun?.status === "failed") ? null : "failed";
+  const told = before.lastRun && !before.lastRun.asks;
+  if (over && (told || before.asking?.kind === "question")) return null;
   if (after.status === "done")
     return before.status === "running" || before.status === "waiting" ? "finished" : null;
   return null;
@@ -400,20 +418,60 @@ export function waitingNotices(state: NoticeState): WaitingNotice[] | null {
     .sort((a, b) => a.at - b.at);
 }
 
+/** A time this device was quiet, from then until then. */
+export type QuietSpan = { from: number; to: number };
+
+/** How a routine's last run ended, with its own notification, and whether it wrote a brief. */
+export type RoutineEnd = { notice: TaskNotice; at: number; brief: boolean };
+
 /**
- * The one notification for several things that wait (#5081), on so many computers. It carries a
- * number alone, as it can be on a locked screen.
+ * The routines whose last run ended while this device was quiet, in a chat still unread. It goes by
+ * what the engine says of that run alone (`Task.routineRun`), so one from before it says none.
  */
-export const waitingWords = (things: number, computers: number): string =>
-  computers === 1
-    ? `${things} things need you.`
-    : `${things} things need you on ${computers} computers.`;
+export function routinesEnded(state: NoticeState, quiet: readonly QuietSpan[]): RoutineEnd[] {
+  const gatewayId = rowsReadOn(state);
+  if (gatewayId === null) return [];
+  return Object.entries(state.tasksByBot).flatMap(([botId, tasks]) =>
+    tasks.flatMap((task) => {
+      const { sessionId, routineRun: run, unread, cantWrite } = task;
+      if (sessionId === null || run === undefined || !unread || cantWrite) return [];
+      const { endedAt: at, failed, brief = false } = run;
+      if (!quiet.some(({ from, to }) => at >= from && at < to)) return [];
+      const event = failed ? "failed" : "finished";
+      const notice = taskNotice(state, gatewayId, botId, { ...task, sessionId }, event, undefined);
+      return [{ notice, at, brief }];
+    }),
+  );
+}
+
+/**
+ * The one notification for several things that wait (#5081), on so many computers, and for the
+ * routines that couldn't finish or finished meanwhile. It carries numbers alone, as it can be on a
+ * locked screen.
+ */
+export function waitingWords(
+  things: number,
+  computers: number,
+  { failed = 0, finished = 0 } = {},
+): string {
+  const routines = (count: number) => `${count} ${count === 1 ? "routine" : "routines"}`;
+  const on = computers === 1 ? "" : ` on ${computers} computers`;
+  const parts = [
+    things > 0 && `${things} ${things === 1 ? "thing needs" : "things need"} you${on}`,
+    failed > 0 && `${routines(failed)} couldn't finish`,
+    finished > 0 && `${failed > 0 ? finished : routines(finished)} finished`,
+  ].filter((part) => part !== false);
+  const last = parts.pop();
+  if (parts.length === 0) return `${last}.`;
+  return `${parts.join(", ")}, and ${last}.`;
+}
 
 /**
  * The notifications the move from `before` to `after` makes (F-204): one per task whose status
- * moved to an event, while both show task rows read on the same connection of the same gateway;
- * none for a task first seen (but one that a late message from Slack or Discord made, which waits
- * for the person), a task without a session, a task switched off (its own setting, else
+ * moved to an event, or in which the engine says a run ended or a request opened meanwhile
+ * (`taskNews`), while both show task rows read on the same connection of the same gateway;
+ * none for any other task first seen (but one that a late message from Slack or Discord made, which
+ * waits for the person), a task without a session, a task switched off (its own setting, else
  * its bot's switch, `taskNotifies`), or the bot on screen while the window is focused.
  */
 export function noticesBetween(
@@ -433,17 +491,21 @@ export function noticesBetween(
   )
     return [];
   const notices: TaskNotice[] = [];
+  const news = new Set(after.taskNews === before.taskNews ? [] : after.taskNews);
   for (const [botId, tasks] of Object.entries(after.tasksByBot)) {
     if (view.focused && view.onScreenBot === botId) continue;
-    const earlier = before.tasksByBot[botId];
-    if (!earlier) continue;
+    const earlier = before.tasksByBot[botId] ?? [];
     for (const task of tasks) {
       // Without its session's id, choosing it couldn't prove it opens this very task.
       if (task.sessionId === null) continue;
       if (!taskNotifies(view, gatewayId, botId, task)) continue;
       const was = earlier.find((each) => each.key === task.key);
       if (was && was.sessionId !== task.sessionId) continue;
-      const event = was ? noticeEvent(was, task) : null;
+      // A whole run can fit between two lists, or a task's first one: then it ran before this. A
+      // request says itself whether it is another one.
+      const ran = news.has(task.key) && !(was && task.status === "waiting");
+      const from = ran ? { ...task, status: "running" as const } : was;
+      const event = from ? noticeEvent(from, task) : null;
       const wait = newWaits(was, task)[0];
       const sessionId = task.sessionId;
       const notice = (event: NoticeEvent, requestId: string | undefined) =>
@@ -566,7 +628,9 @@ export function createNotifier(options: NotifierOptions) {
       const readNow = state.discovery.tasksRead;
       for (const [key, { notice, timer, read }] of [...held]) {
         const now = state.tasksByBot[notice.botId]?.find((each) => each.key === key);
-        if (now?.status !== "done" || now.sessionId !== notice.sessionId) release(key);
+        // Beside an earlier run's request that still waits, its last run is the one that finished.
+        const done = now?.status === "waiting" && !now.asking?.live ? now.lastRun : now;
+        if (done?.status !== "done" || now?.sessionId !== notice.sessionId) release(key);
         else if (timer === null) {
           const sameRead =
             readNow?.gatewayId === read?.gatewayId &&

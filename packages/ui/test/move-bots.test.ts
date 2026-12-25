@@ -3,6 +3,7 @@
 // each refusal. Every name is made up.
 import {
   initialState,
+  type Bot,
   type ClawtrateBridge,
   type ConnectionState,
   type EngineMove,
@@ -24,7 +25,7 @@ import {
 } from "../../engine/src/move.ts";
 import { WORK_HELD } from "../../engine/src/work.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { MoveBotsRow, MoveSheet } from "../src/setup/MoveBots.tsx";
+import { MoveBotsRow, MoveSheet, tickedAtFirst } from "../src/setup/MoveBots.tsx";
 
 vi.mock("react", async (importOriginal) => {
   const react = await importOriginal<typeof React>();
@@ -48,13 +49,19 @@ const connection: ConnectionState = {
   engine: true,
 };
 
-function drawn(element: React.ReactElement, engineWork?: EngineWork, canManage = true) {
+function drawn(
+  element: React.ReactElement,
+  engineWork?: EngineWork,
+  canManage = true,
+  bots = initialState.bots,
+) {
   const bridge = {
     info: { kind: "desktop", version: "1.0.0" } as HostInfo,
     getState: () => ({
       ...initialState,
       connection: { ...connection, canManage },
       botsElsewhere: true as const,
+      bots,
       ...(engineWork && { engineWork }),
     }),
     subscribe: () => () => {},
@@ -114,6 +121,33 @@ describe("Move bots on this computer", () => {
       );
       expect(sheet).toMatch(/Pip<\/p><\/div><span class="fr-state">.*Didn't move/);
     }
+  });
+
+  it("#2531: a move one of its bots can't join shows the choice again, its bots ticked, with why and what to take out", () => {
+    const bot = (id: string, name: string): Bot => ({
+      ...{ id, name, emoji: null, avatarUrl: null, theme: null, model: null, isDefault: false },
+    });
+    const reason = `${words(OTHER_DISK)} None of the bots moved. Take Pip out to move the others.`;
+    const sheet = drawn(
+      createElement(MoveSheet, { here, onClose() {} }),
+      { ...joined, move: move({ state: "stopped", reason, cantGo: "pip" }) },
+      true,
+      [bot("wren", "Wren"), bot("finn", "Finn"), bot("pip", "Pip")],
+    );
+    expect(sheet).toContain(`role="alert">${reason}</p>`);
+    expect(sheet.match(/checked=""/g)).toHaveLength(2);
+    expect(sheet).toMatch(/data-off=""[^>]*>(?:(?!<\/li>).)*Finn/);
+    expect(sheet).toContain("Move 2 bots");
+    expect(sheet).not.toContain("Move again");
+  });
+
+  it("#2531: a sheet opened over a move ticks that move's bots and no other, before one of them can't go too", () => {
+    const here = [{ id: "wren" }, { id: "finn" }, { id: "pip" }];
+    const all = new Set(["wren", "finn", "pip"]);
+    expect(tickedAtFirst(undefined, here)).toEqual(all);
+    expect(tickedAtFirst(move({ state: "moved", moved: 2 }), here)).toEqual(all);
+    for (const change of [{}, { state: "stopped" }, { state: "stopped", cantGo: "pip" }] as const)
+      expect(tickedAtFirst(move(change), here)).toEqual(new Set(["wren", "pip"]));
   });
 
   it("F-713 #4464: a bot removed on the computer this one joined after it left here says so, and is not shown as moved", () => {

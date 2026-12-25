@@ -1,6 +1,7 @@
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { proposalReceipt } from "../briefs/propose.ts";
 import { runsIn } from "../devices/writes.ts";
+import { planOutUntil, subscriptionName } from "../subscriptions/record.ts";
 import { cutAtWord, graphemes } from "../tasks/commands.ts";
 import {
   needsSubscription,
@@ -10,7 +11,7 @@ import {
 } from "../turns/commands.ts";
 import { routinePastLimit } from "../turns/run-limit.ts";
 import { personPastWeek, routinePastWeek } from "../turns/week-limit.ts";
-import { isOffered, NOT_OFFERED_LINE, type ChatService } from "../wire/frames.ts";
+import { isOffered, NOT_OFFERED_LINE, PLAN_SKIPPED, type ChatService } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { reworded } from "./words.ts";
 import { carriedRoutine, chatOfRoutine, SENDER, SERVICE_NAMES } from "../turns/speaker.ts";
@@ -165,12 +166,31 @@ function missedFields(checkIn: CheckIn, dueAt: number) {
   } satisfies Message["missedRun"];
 }
 
+type PlanOut = NonNullable<NonNullable<Message["missedRun"]>["plan"]>;
+
+/** The plan of the check-in's bot while it is used up: a run would only fail (`planOutUntil`). */
+function planOut(state: StateView, checkIn: CheckIn, at: number): PlanOut | undefined {
+  const bot = state.bot(checkIn.botId);
+  // The plan of a bot that works on another computer is that computer's.
+  if (bot === undefined || bot.worksOn !== null) return undefined;
+  const subscription = state.subscription(bot.subscription ?? bot.agent);
+  const until = subscription && planOutUntil(state.subscriptionState(subscription.id), at);
+  return until === undefined
+    ? undefined
+    : { id: subscription!.id, name: subscriptionName(subscription!), until };
+}
+
+/** The line the first run skipped while a plan is used up leaves, as an older app shows it. */
+const planOutLine = (checkIn: CheckIn, plan: PlanOut): string =>
+  `“${checkIn.name}” didn't run: ${plan.name}${PLAN_SKIPPED}`;
+
 /**
  * One run of a check-in: its record, and what it sends. With `next`, the schedule moves to it
  * (null: no run is left, so it turns off); without, it stays where it was. `away`: why the
  * machine its bot works on couldn't run it when it came due. `pastLimit`: why its bot's limit skips
  * it, when nothing else does, with the lines that says in the bot's chat; `week`, for its weekly
- * limit.
+ * limit. `out`: its bot's plan, used up at `at`, when the run came due. `ends`: the turn that only
+ * waits for an answer, which gives way to this run where it is the last run's and waits for no approval.
  */
 function run(
   state: StateView,
@@ -182,6 +202,8 @@ function run(
   tooSoon = false,
   away?: string,
   pastLimit?: { reason: string; lines: NewEvent[]; week: boolean },
+  out?: { plan: PlanOut; at: number },
+  ends?: string,
 ): Decision {
   const events: NewEvent[] = [];
   let effects: NewEffect[] = [];
@@ -215,12 +237,42 @@ function run(
     }
     return (taskId = made);
   };
+  /** A line about a run that didn't happen, in the chat its runs go to. */
+  const say = (words: string, missedRun: NonNullable<Message["missedRun"]>): void => {
+    const at = task();
+    const ordinal = (state.messages(at).at(-1)?.ordinal ?? 0) + 1;
+    const payload = {
+      messageId: newId(),
+      role: "system",
+      status: "whole",
+      ordinal,
+      checkInId: checkIn.id,
+      text: words,
+      missedRun,
+    };
+    events.push({ kind: "message.sent", taskId: at, payload });
+  };
   const unrunnable = whyNotRun(state, checkIn);
   let status: RunStatus = "sent";
   let reason: string | null = null;
   let turnId: string | null = null;
   const last = state.lastSentRun(checkIn.id);
   const lastTurn = last?.turnId == null ? undefined : state.turn(last.turnId);
+  // In one chat it can be queued behind the run that gave way to it, which may ask for an approval.
+  const ahead = lastTurn?.status === "queued" ? state.runningTurn(lastTurn.taskId) : lastTurn;
+  const open =
+    ahead?.status === "running" && !ahead.stopRequested
+      ? state.openRequests(ahead.taskId).filter((request) => request.turnId === ahead.id)
+      : [];
+  // Only for a run that is sent: where this one is skipped for another reason, that one waits on.
+  const givesWay =
+    lastTurn?.id === ends &&
+    open.length > 0 &&
+    open.every((request) => request.kind === "question") &&
+    ready(state, checkIn.botId) &&
+    unrunnable === undefined &&
+    pastLimit === undefined &&
+    out === undefined;
   if (unrunnable !== undefined && needsSubscription(state.bot(checkIn.botId)!)) {
     // Nothing is made for it, as for a failure, but nothing failed: no subscription is chosen yet.
     // It comes first, so nothing of it counts as missed either.
@@ -230,20 +282,8 @@ function run(
     status = "skipped-missed";
     reason = "The engine was not running when it was due.";
     // One line for a run of misses.
-    if (checkIn.lastStatus !== "skipped-missed") {
-      const at = task();
-      const ordinal = (state.messages(at).at(-1)?.ordinal ?? 0) + 1;
-      const payload = {
-        messageId: newId(),
-        role: "system",
-        status: "whole",
-        ordinal,
-        checkInId: checkIn.id,
-        text: missedLine(checkIn, due),
-        missedRun: missedFields(checkIn, due),
-      };
-      events.push({ kind: "message.sent", taskId: at, payload });
-    }
+    if (checkIn.lastStatus !== "skipped-missed")
+      say(missedLine(checkIn, due), missedFields(checkIn, due));
   } else if (tooSoon) {
     status = "skipped-too-soon";
     reason = `It ran less than ${BOT_MIN_EVERY_MS / 60_000} minutes before.`;
@@ -251,13 +291,10 @@ function run(
     // Nothing is made for it: it would only wait for the machine, and never runs elsewhere.
     status = "skipped-away";
     reason = away;
-  } else if (lastTurn?.status === "queued" || lastTurn?.status === "running") {
+  } else if (!givesWay && (lastTurn?.status === "queued" || lastTurn?.status === "running")) {
     status = "skipped-busy";
-    const waiting =
-      lastTurn.status === "running" &&
-      !lastTurn.stopRequested &&
-      state.openRequests(lastTurn.taskId).some((request) => request.turnId === lastTurn.id);
-    reason = waiting ? "the last run is waiting for you." : "Its last run has not finished.";
+    reason =
+      open.length > 0 ? "the last run is waiting for you." : "Its last run has not finished.";
   } else if (
     next !== undefined &&
     checkIn.purpose === "brief" &&
@@ -279,6 +316,25 @@ function run(
     status = "skipped-run-limit";
     reason = pastLimit.reason;
     events.push(...pastLimit.lines);
+  } else if (out !== undefined) {
+    // A run would only fail, in a chat of its own and with a notification each time.
+    const { plan, at } = out;
+    const latest = state.lastRunWithTask(checkIn.id)?.taskId ?? null;
+    taskId ??= openTask(state, checkIn, latest)?.id ?? null;
+    status = "skipped-run-limit";
+    reason = `${plan.name}${PLAN_SKIPPED}`;
+    // One line for each time the plan runs out: none while the last one's reset is still ahead, and
+    // none without a chat its runs go to, as no chat is made for it. The routine's row says it.
+    const told = (taskId === null ? [] : state.messages(taskId)).some(
+      ({ checkInId, missedRun: { plan: before } = {} }) =>
+        checkInId === checkIn.id && before?.id === plan.id && before.until > at,
+    );
+    if (taskId !== null && !told)
+      say(planOutLine(checkIn, plan), {
+        ...missedFields(checkIn, due),
+        kind: "routine-plan-out",
+        plan,
+      });
   } else {
     // A bot's own check-in is its words, never the person's.
     const from = checkIn.madeBy === "bot" ? { fromBot: checkIn.botId } : {};
@@ -313,7 +369,10 @@ function run(
     status,
     reason,
   };
-  events.push({ kind: "checkin.ran", payload: { checkInId: checkIn.id, run: ran, fields } });
+  // The tools end that turn's question calls on it (`tools/server.ts`).
+  const gaveWay = givesWay && status === "sent" ? { ends } : {};
+  const payload = { checkInId: checkIn.id, run: ran, fields, ...gaveWay };
+  events.push({ kind: "checkin.ran", payload });
   return { events, effects };
 }
 
@@ -674,6 +733,13 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     return { events: [changed(checkIn, fields)], effects: [] };
   },
 
+  /** Its person wants it on as it is: its unread runs are counted anew (`unread.ts`). */
+  "checkin.keep"(state, command) {
+    const checkIn = checkInOf(state, command);
+    if (checkIn === undefined) return GONE;
+    return { events: [{ kind: "checkin.kept", payload: { checkInId: checkIn.id } }], effects: [] };
+  },
+
   /** Kept for an hour to be put back. The id this delete makes is the receipt's `made`. */
   "checkin.remove"(state, command, newId) {
     const checkIn = checkInOf(state, command);
@@ -762,7 +828,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
 
   /**
    * The scheduler's: a run that is due, with `away`, the name of its bot's machine when that isn't
-   * connected, or when `two` computers have connected on its join. Its command id is made from the
+   * connected, or when `two` computers have connected on its join, and `ends`, the last run's turn
+   * when that only waits for an answer. Its command id is made from the
    * check-in and the slot, so the same run is decided once; a slot the schedule has moved past does
    * nothing.
    */
@@ -791,7 +858,10 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const week = routinePastWeek(state, checkIn, command.at, newId);
     const daily = week ? undefined : routinePastLimit(state, checkIn, command.at, newId);
     const pastLimit = week ? { ...week, week: true } : daily && { ...daily, week: false };
-    return run(state, checkIn, slot, due, newId, next, tooSoon, away, pastLimit);
+    const plan = planOut(state, checkIn, command.at);
+    const out = plan && { plan, at: command.at };
+    const ends = text(command.payload, "ends");
+    return run(state, checkIn, slot, due, newId, next, tooSoon, away, pastLimit, out, ends);
   },
 
   /**

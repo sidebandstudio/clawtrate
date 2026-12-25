@@ -30,6 +30,7 @@ import {
   hereOffOf,
   phonesLineOf,
   refusalOf,
+  removedSsh,
   RemoveSheet,
   stateOf,
   type Machine,
@@ -125,7 +126,7 @@ function page(
 describe("a machine's state row", () => {
   it("this Mac: where its bots work, and no Remove", () => {
     const html = page(base);
-    expect(html).toContain("Bots work while this Mac is on.");
+    expect(html).toContain("Bots work while Clawtrate is open and this Mac is awake.");
     expect(html).not.toContain("Remove");
   });
 
@@ -222,6 +223,57 @@ describe("a machine's state row", () => {
   });
 });
 
+describe("a removal that leaves an address on Tailscale", () => {
+  const off = (port: number) => `tailscale serve --https=${port} --set-path=/ off`;
+  const removed = (more: Record<string, unknown>) =>
+    removedSsh("homelab", {
+      state: "removed",
+      lingering: "off",
+      lingerOffCommand: null,
+      ...more,
+    } as MachineResult);
+
+  it("#5139: says plainly that the address may stay, with the command that removes it behind its i", () => {
+    expect(removed({ tailscaleOffCommands: [off(443)] })).toEqual({
+      line: "Removed Clawtrate from homelab. Your bots and their files stay there, and its address on Tailscale may too.",
+      lingerOffCommand: null,
+      tailscaleOff: {
+        line: "If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run this on homelab: ",
+        commands: [off(443)],
+      },
+    });
+    expect(removed({ tailscaleOffCommands: [off(8443), off(443)] }).tailscaleOff?.line).toBe(
+      "If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run these on homelab: ",
+    );
+  });
+
+  it("#5139: names the address, not lingering, when both stay on", () => {
+    const linger = "loginctl disable-linger sam";
+    const both = removed({
+      lingering: "on",
+      lingerOffCommand: linger,
+      tailscaleOffCommands: [off(443)],
+    });
+    expect(both.lingerOffCommand).toBe(linger);
+    expect(both.tailscaleOff?.line).toMatch(/^If the address is still there, /);
+    expect(both.tailscaleOff?.commands).toEqual([off(443)]);
+  });
+
+  it("#5139: says nothing of Tailscale when the removal named no command, or none of the package's", () => {
+    const plain = {
+      line: "Removed Clawtrate from homelab. Your bots and their files stay there.",
+      lingerOffCommand: null,
+    };
+    for (const more of [
+      {},
+      { tailscaleOffCommands: [] },
+      { tailscaleOffCommands: "x" },
+      { tailscaleOffCommands: [1] },
+    ])
+      expect(removed(more), JSON.stringify(more)).toEqual(plain);
+  });
+});
+
 describe("a failed removal", () => {
   const failed = (at: string) =>
     removeFailed({ state: "remove-failed", at } as MachineResult, "homelab");
@@ -295,7 +347,7 @@ describe("an SSH machine's phone", () => {
   it.each<[Refused | "failed", string, string]>([
     [
       "no-phone",
-      "Your phone can't reach homelab yet. Check that Tailscale is on and signed in on homelab, then press Try again.",
+      "Your other devices can't reach homelab yet. Check that Tailscale is on and signed in on homelab, then press Try again.",
       "Try again",
     ],
     ["not-installed", "Clawtrate isn't installed on homelab any more.", "Install again"],
@@ -304,8 +356,8 @@ describe("an SSH machine's phone", () => {
       "Clawtrate isn't running on homelab. Press Try again to start it there.",
       "Try again",
     ],
-    ["phone-code-failed", "Couldn't make a code for your phone. Press Try again.", "Try again"],
-    ["failed", "Couldn't make a code for your phone. Press Try again.", "Try again"],
+    ["phone-code-failed", "Couldn't make a code. Press Try again.", "Try again"],
+    ["failed", "Couldn't make a code. Press Try again.", "Try again"],
   ])(
     "%s: the row's grey line in its words, with its one button where it is",
     (state, line, button) => {
@@ -755,6 +807,8 @@ describe("#3973: several computers over SSH", () => {
       [undefined, null],
       [undefined, null],
     ]);
+    // Their bots don't stop with this app, as this computer's do.
+    expect(hereOffOf(ssh[0]!, state.connection)).toBe("Bots here work while box-01 is awake");
     expect(ssh.slice(2).every((row) => row.target !== undefined && row.how === "ssh")).toBe(true);
     // The second's session there ended: it reads Offline.
     expect(ssh.map((row) => row.state)).toEqual(
@@ -965,9 +1019,9 @@ describe("#4178: a name of the person's own for another computer", () => {
 
   it.each<[string, object, string]>([
     [
-      "SSH settings, for an unknown host key",
-      { state: "host-unknown", runOnce: "ssh homelab" },
-      "homelab isn't one of your known SSH hosts yet.",
+      "own choice, for one whose key couldn't be read",
+      { state: "host-unknown", why: "unread" },
+      "Clawtrate couldn't check Den.",
     ],
     [
       "own choice, for one not reached",
@@ -1100,18 +1154,31 @@ describe("#4124: both sides of this Mac", () => {
     expect(hereIn(base, "darwin")).toBe("this Mac");
   });
 
-  it("#4124: beside the background engine the app's own page says its bots work while Clawtrate is open, and alone while this Mac is on", () => {
+  it("#4124: beside the background engine the app's own page says its bots work while Clawtrate is open and this Mac is awake, as it does alone", () => {
     const homes = both();
     const own = listed(homes).find(({ kind }) => kind === "here")!;
     const html = page(base, own, homes);
-    expect(html).toContain(">Bots here work while Clawtrate is open.<");
+    expect(html).toContain(">Bots here work while Clawtrate is open and this Mac is awake.<");
     expect(html).not.toContain("Bots work while");
-    expect(page(base)).toContain("Bots work while this Mac is on.");
+    expect(page(base)).toContain("Bots work while Clawtrate is open and this Mac is awake.");
     // Its row, while the bots shown are the background engine's, says the same.
     const away = listed(both(true)).find(({ kind }) => kind === "here")!;
-    expect(hereOffOf(away)).toBe("Bots here work while Clawtrate is open");
-    expect(hereOffOf({ ...machine(base), current: false })).toBe(
-      "Bots here work while this Mac is on",
+    expect(hereOffOf(away, base)).toBe(
+      "Bots here work while Clawtrate is open and this Mac is awake",
+    );
+    expect(hereOffOf({ ...machine(base), current: false }, base)).toBe(
+      "Bots here work while Clawtrate is open and this Mac is awake",
+    );
+  });
+
+  it("#5255: bots in the background work while this Mac is awake, with Clawtrate open or not", () => {
+    const background: ConnectionState = {
+      ...base,
+      backgroundEngine: { state: "open", app: "on" },
+    };
+    expect(page(background)).toContain(">Bots work while this Mac is awake.<");
+    expect(hereOffOf({ ...machine(background), current: false }, background)).toBe(
+      "Bots here work while this Mac is awake",
     );
   });
 
@@ -1125,19 +1192,21 @@ describe("#4124: both sides of this Mac", () => {
     }
   });
 
-  it("#4124: the phones row says until when on the app's own side beside the background engine, and as before otherwise", () => {
+  it("#4124: the phones row says until when on either side of this Mac, and as before on one alone", () => {
     const own = listed(both()).find(({ current }) => current)!;
     expect(phonesLineOf(own, "this Mac")).toBe(
-      "Connect a phone to this Mac. Works while Clawtrate is open.",
+      "Connect a phone to this Mac. Works while Clawtrate is open and this Mac is awake.",
     );
     expect(phonesLineOf(machine(base), "this Mac")).toBe("Connect a phone to this Mac");
     const background = listed(both(true)).find(({ current }) => current)!;
-    expect(phonesLineOf(background, "this Mac")).toBe("Connect a phone to this Mac");
+    expect(phonesLineOf(background, "this Mac")).toBe(
+      "Connect a phone to this Mac. Works while this Mac is awake.",
+    );
   });
 });
 
 describe("phones on this Mac's background bots", () => {
-  const LETS_IN = "Phones can't reach this Mac yet. To let them in, run this in Terminal:";
+  const LETS_IN = "Let devices in";
   const TURNS_OFF =
     "To remove every phone and app at once, including this one, run this in Terminal:";
   const AND_BACK =
@@ -1155,10 +1224,10 @@ describe("phones on this Mac's background bots", () => {
     backgroundEngine,
   };
 
-  it("#4124: with no way in, the command that opens one stands in place of the code; then the code", () => {
+  it("#4124: with no way in, the button that opens one stands in place of the code; then the code", () => {
     const html = page({ ...base, ...shut });
     expect(html).toContain(LETS_IN);
-    expect(commands(html)).toEqual([`${program} tunnel on`, `${program} sharing off`]);
+    expect(commands(html)).toEqual([`${program} sharing off`]);
     expect(html).not.toContain("Make a code");
     expect(html).toContain(TURNS_OFF);
     // Under the command, once: only sharing off takes this app's own connection.
@@ -1197,12 +1266,14 @@ describe("phones on this Mac's background bots", () => {
     expect(page(alone)).not.toContain("run this in Terminal");
   });
 
-  it("#4124: without the program's link, or on an engine from before it could make a phone's code, today's page stands", () => {
+  it("#4124: without the program's link phones are let in all the same, and an engine from before it could make a phone's code says it isn't available yet", () => {
     const bare = { ...base, ...shut, backgroundEngine: { state: "open", app: "on" } as const };
     const older = { ...base, ...shut, phoneCodes: false };
     expect(page(bare)).not.toContain("run this in Terminal");
-    for (const each of [bare, older])
-      expect(page(each)).toContain("Connecting a phone isn't available yet.");
+    expect(page(bare)).toContain(LETS_IN);
+    expect(page({ ...bare, tunnel: { on: true, available: true } })).toContain("Make a code");
+    expect(page(older)).toContain("Connecting a phone isn't available yet.");
+    expect(page(older)).not.toContain(LETS_IN);
     // Turning sharing off needs nothing of the engine.
     expect(commands(page(older))).toEqual([`${program} sharing off`]);
   });

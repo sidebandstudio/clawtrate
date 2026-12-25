@@ -1,7 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../../test/temp-dir.ts";
 import { CantAskEveryTimeError, type AgentEvent, type Recording } from "../../src/index.ts";
 import type { OpenSessionInput } from "../../src/adapter.ts";
 import { ClaudeAdapter } from "../../src/claude/adapter.ts";
@@ -351,7 +352,7 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(e.replay.opened).toEqual([]);
     // The engine asks about its own, whatever the version.
     await (await open(["mcp__clawtrate__send_file"])).close();
-    expect(e.at.asked).toBe(1);
+    expect(e.at.asked).toBe(2);
   });
 
   it("#3617: a Claude Code changed since it was looked at can't be held to ask every time until its version is read again", async () => {
@@ -427,7 +428,61 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(e.replay.opened).toEqual([]);
     expect(e.can()).toBe("needs-update");
     await e.adapter.openSession(input);
-    expect(e.at.asked).toBe(2);
+    expect(e.at.asked).toBe(3);
+  });
+
+  it.each([
+    ["2.1.299", true],
+    ["2.2.0", true],
+    ["2.1.298", false],
+    ["2.0.400", false],
+    ["unknown", false],
+  ])(
+    "#5080: a bot that asks before changes opens on Claude Code %s: %s",
+    async (version, opens) => {
+      const e = versioned(version);
+      const input = { ...e.input, instructions: "", model: "claude-sonnet-4-6" };
+      const opening = e.adapter.openSession({ ...input, permissionMode: "ask" });
+      if (opens) await (await opening).close();
+      else await expect(opening).rejects.toThrow(CantAskEveryTimeError);
+      expect(e.replay.opened).toHaveLength(opens ? 1 : 0);
+    },
+  );
+
+  it("#5080: when Claude Code doesn't say its version, what the same file said last counts, and no other's", async () => {
+    const program = fakeClaudeFolder();
+    onTestFinished(() => program.remove());
+    const { replay } = play("tool_call_denied_write/claude_transcript.ndjson");
+    let silent = false;
+    const adapter = new ClaudeAdapter({
+      run: replay.run,
+      startProgram: (call) =>
+        silent
+          ? { ended: Promise.resolve({ code: 1, stdout: "" }), stop() {} }
+          : saysVersion(() => "2.1.355")(call),
+    });
+    const input = { env: { PATH: program.dir }, cwd: "/tmp" };
+    const open = (cwd = input.cwd) =>
+      adapter.openSession({
+        ...input,
+        cwd,
+        instructions: "",
+        model: "claude-sonnet-4-6",
+        permissionMode: "ask",
+      });
+    await adapter.look({ ...input, signal: new AbortController().signal });
+    silent = true;
+    await (await open()).close();
+    expect(replay.opened).toHaveLength(1);
+    rmSync(program.path);
+    writeFileSync(program.path, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    // Nothing says it is too old, so nobody is told to update it.
+    await expect(open()).rejects.toThrow("Couldn't check Claude Code's version. Try again.");
+    const own = tempDir("claude-own-settings-");
+    mkdirSync(join(own, ".claude"));
+    writeFileSync(join(own, ".claude", "settings.json"), '{"env":{"A":"1"}}');
+    await expect(open(own)).rejects.toThrow("Couldn't check Claude Code's version. Try again.");
+    expect(replay.opened).toHaveLength(1);
   });
 
   it("#4187: a session is kept to the bot's folder only with every change asked, and never beside an administrator's tool servers", async () => {
@@ -508,10 +563,13 @@ describe("the Claude Code adapter, against recordings", () => {
         { id: "decline", label: "Decline" },
       ],
     });
-    // The hook before each tool is used is installed, for tools and skills' shell commands.
+    // The hook before each tool is used is installed, for tools and skills' shell commands, and the
+    // one after it.
     expect(Object.keys(played.replay.opened[0]!.hooks ?? {})).toEqual([
       "PreToolUse",
       "PreSkillShellCommand",
+      "PostToolUse",
+      "PostToolUseFailure",
     ]);
     await watched.session.respond({
       requestId: (asked as { id: string }).id,
@@ -884,6 +942,29 @@ describe("the Claude Code adapter, against recordings", () => {
     }
   });
 
+  it.each(["allowed", "allowed_warning"])(
+    "#5276: a refusal while the limit was last %s gives no time it ends",
+    async (status) => {
+      const recording = rejectedBeforeFirstResult(1790310000, status);
+      const entries = recording.entries.map((entry) => {
+        const frame = "frame" in entry ? (entry.frame as Record<string, unknown>) : {};
+        return frame.type === "result" && frame.is_error === true
+          ? { ...entry, frame: { ...frame, api_error_status: 429 } }
+          : entry;
+      });
+      const played = play({ ...recording, entries } as Recording);
+      const [first, second] = prompts(played.recording);
+      const watched = await open(played);
+      await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
+      const ended = await watched.ended("t1");
+      expect(ended).toMatchObject({ failure: { kind: "usage_limit" } });
+      expect(ended).not.toHaveProperty("failure.resetsAt");
+      await watched.session.startTurn({ turnId: "t2", text: second!, files: [] });
+      expect(await watched.ended("t2")).toMatchObject({ outcome: "finished" });
+      played.player.finish();
+    },
+  );
+
   it("gives a usage limit's ordinary reset time as a date", async () => {
     const played = play(rejectedBeforeFirstResult(1790310000));
     const [first, second] = prompts(played.recording);
@@ -910,10 +991,10 @@ function edited(name: string, edit: (frame: Record<string, unknown>) => unknown)
 }
 
 /**
- * The turn that fails, then recovers, with a refused rate limit resetting at `resetsAt` (seconds)
- * just before the failing turn's result.
+ * The turn that fails, then recovers, with a rate limit of `status`, resetting at `resetsAt`
+ * (seconds), told of just before the failing turn's result.
  */
-function rejectedBeforeFirstResult(resetsAt: number): Recording {
+function rejectedBeforeFirstResult(resetsAt: number, status = "rejected"): Recording {
   const recording = loadRecording("claude_result_is_error/claude_transcript.ndjson");
   const at = recording.entries.findIndex(
     (entry) =>
@@ -924,7 +1005,7 @@ function rejectedBeforeFirstResult(resetsAt: number): Recording {
     label: "rate_limit_event",
     frame: {
       type: "rate_limit_event",
-      rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt },
+      rate_limit_info: { status, rateLimitType: "five_hour", resetsAt },
     },
   };
   const entries = [...recording.entries];
@@ -1400,6 +1481,20 @@ describe("a person's files, sent to Claude Code", () => {
     ]);
     const played = play(recording);
     const watched = await open(played);
+    const [text] = prompts(loadRecording("simple/claude_transcript.ndjson"));
+    await watched.session.startTurn({ turnId: "t1", text: text!, files: [picture, notes] });
+    await watched.closed();
+    played.player.finish();
+    expect(of(watched.events, "message").at(-1)?.text).toBe("fixture simple ok");
+  });
+
+  it("#5080: comes to a bot with rules as to any other", async () => {
+    const recording = expecting("simple/claude_transcript.ndjson", "prompt.offer:1", (text) => [
+      image,
+      { type: "text", text: `${line(notes)}\n\n${text}` },
+    ]);
+    const played = play(recording);
+    const watched = await open(played, { rules: { deny: ["shell", "Read"] } });
     const [text] = prompts(loadRecording("simple/claude_transcript.ndjson"));
     await watched.session.startTurn({ turnId: "t1", text: text!, files: [picture, notes] });
     await watched.closed();

@@ -10,7 +10,7 @@ import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
 import type { BotSetup, TurnRunner } from "../turns/runner.ts";
 import { memoryPart } from "../turns/made-on.ts";
-import { chatMayUseProfile } from "../turns/speaker.ts";
+import { turnGetsProfile } from "../turns/speaker.ts";
 import { typeOf } from "../tools/send-file.ts";
 import type { Payload, StateView } from "../types.ts";
 import { TASK_FILES_PAGE } from "../turns/changes.ts";
@@ -94,6 +94,7 @@ import {
   changeItem,
   changeProfileItem,
   type ChangeRef,
+  listGiven,
   listMemory,
   listProfile,
   memoryChange,
@@ -216,7 +217,11 @@ export function botEffectHandlers(
         at: payload.createdAt as number,
         closedTo: (payload.closedTo ?? null) as NonNullable<Bot["closedTo"]> | null,
       };
-      if (copyOf === undefined) return { bot: before ?? createBot(botsRoot, input) };
+      if (copyOf === undefined) {
+        const filesFrom = payload.instructionsFrom;
+        const bot = before ?? createBot(botsRoot, input);
+        return { bot, ...(typeof filesFrom === "string" && { filesFrom }) };
+      }
       // A copy gets the files the person gave the source, as the record has them, that the source
       // still has. They are given from when the copy was made: what its own folder holds, so its
       // list and its files always match, also for one made before the engine stopped, or whose
@@ -244,7 +249,7 @@ export function botEffectHandlers(
             })
           : await whole(before);
       const given = references.map((file) => ({ ...file, addedAt: bot.createdAt }));
-      return { bot, ...(given.length > 0 && { references: given }) };
+      return { bot, filesFrom: copyOf, ...(given.length > 0 && { references: given }) };
     }),
     "bot.move": report("create", (payload) => ({
       bot: moveBot(botsRoot, text(payload, "from"), text(payload, "botId")),
@@ -398,7 +403,7 @@ export function botSettingsOf(state: StateView, botId: string): BotSettings | un
  * The agents whose program reads the bot's `AGENTS.md` from its folder itself: Claude Code through
  * the engine's `CLAUDE.md`, which imports it, and Codex, Kiro and GitHub Copilot in the folder
  * they work in. OpenCode reads no setup from its folder, so the engine hands it the file with the
- * bot's instructions, and hands it to Codex for a bot with rules (`loadsOf`).
+ * bot's instructions, and hands it to Codex for a bot with rules or that asks first (`loadsOf`).
  */
 const READS_OWN_INSTRUCTIONS: readonly string[] = ["claude", "codex", "kiro", "copilot"];
 
@@ -411,8 +416,12 @@ const PROGRAM_LOADS: Readonly<Record<string, readonly string[]>> = Object.fromEn
 );
 
 /** Those its program loads for this bot: none when it runs with the person's own settings alone. */
-const loadsOf = ({ agent, botRules }: Pick<BotSettings, "agent" | "botRules">) =>
-  ownSettingsOnly(agent, botRules) ? [] : (PROGRAM_LOADS[agent] ?? []);
+const loadsOf = ({
+  agent,
+  botRules,
+  permissions,
+}: Pick<BotSettings, "agent" | "botRules" | "permissions">) =>
+  ownSettingsOnly(agent, botRules, permissions === "ask") ? [] : (PROGRAM_LOADS[agent] ?? []);
 
 /**
  * A bot resolver, for a turn of the task `taskId` when given; with `current`, the record's settings
@@ -430,7 +439,7 @@ export interface BotResolver {
 /**
  * Answers how a ready bot runs, or undefined when the bot is not ready. Its instructions are the
  * text of its own files, with its memory: the person's profile in the folder `profile` too, when
- * this engine keeps one, the bot uses it and the task's words may (`chatMayUseProfile`), and the
+ * this engine keeps one and the turn is given it (`turnGetsProfile`), and the
  * notes of the task it runs for. `rules`, the engine's own, go with them; for a bot on another
  * machine, what `elsewhereRules` answers for it when given, which name only the tools it has there. Its settings are
  * `botSettingsOf`'s, which `current` answers again for the runner to hold a setup to.
@@ -481,7 +490,7 @@ export function createBotResolver(options: {
                 : "job",
           ),
         ...(taskId !== undefined && { taskId }),
-        ...(row.usesProfile && record.view((state) => chatMayUseProfile(state, taskId)) && shared),
+        ...(record.view((state) => turnGetsProfile(state, botId, taskId)) && shared),
       });
       // Its program loads the file itself. Read as `bot.file` reads it: from the very folder whose
       // `bot.json` is this bot's, or not at all.
@@ -779,7 +788,7 @@ export function botReaders(options: {
       }
     },
     "bot.memory": aboutReadyBot(record, (botId, _payload, caller) =>
-      listMemory(placeFor(options, caller), botId),
+      listGiven(placeFor(options, caller), botId),
     ),
     // The person's profile alone, for the page about them in Settings (#4658).
     "profile.memory": aboutProfile(options, profileHidden, listProfile),

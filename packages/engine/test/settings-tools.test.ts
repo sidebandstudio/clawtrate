@@ -9,6 +9,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createAgentWork } from "../src/agents/setup.ts";
 import { botEffectHandlers, COMMAND_SCOPES } from "../src/index.ts";
+import { installAgent } from "../src/tools/install-agent.ts";
 import { TOOLS_RULES } from "../src/tools/index.ts";
 import { TOOLS } from "../src/tools/server.ts";
 import { createTurnSignIns, signInAgent } from "../src/tools/sign-in.ts";
@@ -47,7 +48,8 @@ const model = (id: string, name: string, more: Partial<AgentModel> = {}): AgentM
 /**
  * A record with Ada and Bo on Claude Code and a named Codex subscription, Work; the agents'
  * programs over stand-ins (Kiro's too with `kiro`); and a call of a tool as Ada in a task of hers.
- * The engine can start the sign-in of the agents in `canSign` only.
+ * The engine can start the sign-in of the agents in `canSign` only, and for an app on another
+ * computer, of those not in `cantAway` too.
  */
 async function settings(
   signedIn: Partial<Record<Agent, boolean>> = { claude: true, codex: true },
@@ -130,9 +132,14 @@ async function settings(
   const signIns = createTurnSignIns(record);
   onTestFinished(() => signIns.close());
   const canSign = new Set<string>();
+  const cantAway = new Set<string>();
   const signing = {
     ...programs,
-    list: () => programs.list().map((row) => ({ ...row, canSignIn: canSign.has(row.agent) })),
+    list: (away = false) =>
+      programs.list().map((row) => ({
+        ...row,
+        canSignIn: canSign.has(row.agent) && !(away && cantAway.has(row.agent)),
+      })),
   };
   let n = 0;
   // What the clock says: each turn `asked` begins later than the one before.
@@ -215,7 +222,7 @@ async function settings(
     sql,
     ...{ restarted },
     ...{ record, programs, signed, models, plans, named, failing, unlisted, during },
-    ...{ commit, committed, context, run, canSign, cwd, asked, ended },
+    ...{ commit, committed, context, run, canSign, cantAway, cwd, asked, ended },
     ...{ lines, texts, bot, work, taskId },
   };
 }
@@ -506,6 +513,18 @@ describe("a bot's tools for Settings › Providers", () => {
     );
   });
 
+  it("#5402: list_subscriptions says what to know of a free model before it is chosen", async () => {
+    const s = await settings({ claude: true, codex: true, kiro: true }, { kiro: true });
+    s.models.kiro = [
+      { id: "own/new", name: "own/new", isDefault: false, efforts: [], fast: false, free: true },
+      { id: "k-2", name: "K Two", isDefault: false, efforts: [], fast: false, free: true },
+    ];
+    expect(await s.run(listSubscriptions, {})).toContain(
+      "Models: own/new (Free. Its maker may use your chats.), " +
+        "k-2 (K Two; Free. Its maker may use your chats.).",
+    );
+  });
+
   it("#4093: set_bot_model takes default only where a turn runs with no model chosen", async () => {
     const s = await settings({ claude: true, codex: true, kiro: true }, { kiro: true });
     const listed = await s.run(listSubscriptions, {});
@@ -756,6 +775,26 @@ describe("a bot adds a named subscription", () => {
     const text = String(await s.run(addSubscription, { agent: "codex", name: "Side" }, theirs));
     expect(text).toContain("It isn't signed in yet: the person signs it in from Settings.");
     expect(text).not.toContain("sign_in_agent");
+  });
+
+  it("#2108: on a Windows engine, a bot asked from another device says the sign-in is in Settings on the bot's computer", async () => {
+    const s = await settings({ claude: true, codex: false });
+    // The engine starts Codex's sign-in, but only for its own computer's app.
+    s.canSign.add("codex");
+    s.cantAway.add("codex");
+    s.asked();
+    const theirs = { ...s.context(), ownerOnly: () => false };
+    const text = String(await s.run(addSubscription, { agent: "codex", name: "Side" }, theirs));
+    expect(text).toContain(
+      "It isn't signed in yet: the person signs it in from Settings on the bot's computer.",
+    );
+    await s.run(listSubscriptions, {});
+    expect(await s.run(setBotModel, { subscription: "codex", model: "default" }, theirs)).toMatch(
+      /so Ada can't answer until the person signs it in from Settings on the bot's computer\.$/,
+    );
+    expect(await s.run(installAgent, { agent: "codex" }, theirs)).toBe(
+      "Codex is on the bot's computer already. The person signs it in from Settings on the bot's computer.",
+    );
   });
 
   it("#3873: set_bot_model onto one not signed in says to open its sign-in only where this turn can", async () => {

@@ -490,7 +490,7 @@ test("F-248: a chat link opens its task on its own machine and adds its words to
   await open(
     `clawtrate://chat?bot=otto&gateway=${"c".repeat(8)}-0000-4000-8000-000000000000&text=Hi`,
   );
-  await expect(notice).toHaveText(/That chat is on a machine this Mac isn't paired with\./);
+  await expect(notice).toHaveText(/That chat is on a computer you haven't added to this app\./);
   await open(link("text=Hi&send=1"));
   await expect(notice).toHaveText(/That link can't be opened\./);
   await expect(input).toHaveValue("Check the backups\n\nAnd the logs");

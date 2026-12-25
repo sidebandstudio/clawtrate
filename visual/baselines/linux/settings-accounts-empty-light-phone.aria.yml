@@ -1,6 +1,6 @@
 - status
 - region "Accounts":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Accounts" [level=3]
   - heading "No accounts yet" [level=4]
   - paragraph: Connect a subscription you already have, and choose it when you create a bot.

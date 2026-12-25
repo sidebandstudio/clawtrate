@@ -2,7 +2,13 @@
 // it. Pressing it opens a sheet with every subscription and what is left on each; one press moves
 // the bot, from its next task.
 
-import type { AccountsState, BotBinding, ConnectionState, GatewayAccount } from "@clawtrate/core";
+import {
+  withModelsOf,
+  type AccountsState,
+  type BotBinding,
+  type ConnectionState,
+  type GatewayAccount,
+} from "@clawtrate/core";
 import { useState } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
@@ -10,6 +16,8 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CheckIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "../usage/parts.tsx";
+import { needsYes } from "./decides-itself.ts";
+import { DecidesItselfConfirm } from "./DecidesItself.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { moveLine } from "./rule-words.ts";
 import {
@@ -126,37 +134,60 @@ export function RunsOnSheet({
 }) {
   const bridge = useBridge();
   const lineOf = useSubscriptionLine();
-  const bot = useClawtrateState().bots.find((each) => each.id === botId);
+  const state = useClawtrateState();
+  const bot = state.bots.find((each) => each.id === botId);
   // Said before the press that puts it there: the bot doesn't run where it can't ask first.
   const cantAsk = (agent: string) =>
     bot && connection.askFirst && !(chosen && agent === binding.provider)
       ? moveLine(bot, agent, connection.askFirst.on, botName)
       : null;
+  // Why the bot can't have the subscription: only bots on some models can use a Google account.
+  const held = (account: GatewayAccount, of = bot) =>
+    account.noGoogle && !(chosen && account.id === binding.account)
+      ? (of?.google?.agents?.[account.provider] ?? of?.google?.choice)
+      : undefined;
   const [moving, setMoving] = useState<string | null>(null);
+  // The subscription pressed that needs a yes first (`DecidesItselfConfirm`).
+  const [asking, setAsking] = useState<GatewayAccount | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Where the list shown was read: a move goes with its stamp.
   const shownOn = accounts.readOn ?? shownStamp(connection);
-  const move = async (account: GatewayAccount) => {
+  const move = async (account: GatewayAccount, yes = false) => {
     if (moving !== null || (chosen && account.id === binding.account)) return;
+    // Held since the question opened: the question goes, and the row says why.
+    if (held(account) !== undefined) return setAsking(null);
+    if (!yes && needsYes(state, bot, account.provider)) return setAsking(account);
     setMoving(account.id);
     setError(null);
     // The same agent keeps the bot's model; another starts on that agent's own default.
-    const same = account.provider === binding.provider;
+    const offered = withModelsOf(accounts, account.id);
+    const only = bot?.google?.choice !== undefined;
+    const same =
+      account.provider === binding.provider &&
+      !(only && offered.models.some((each) => each.id === binding.model && each.noGoogle));
     try {
       await bridge.invoke({
         type: "changeBotAccount",
         botId,
         account: account.id,
         provider: account.provider,
-        model: (same ? binding.model : null) ?? firstModel(accounts, account.provider) ?? "",
+        model:
+          (same ? binding.model : null) ?? firstModel(offered, account.provider, false, only) ?? "",
         effort: same ? binding.effort : null,
+        ...(yes && { withoutAsking: account.provider }),
         stamp: await screenStamp(bridge, shownOn),
       });
       announce(`${botName} now runs on ${providerName(account, accounts.accounts)}`);
       onClose();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
       setMoving(null);
+      const now = bridge.getState();
+      const moved = now.bots.find((each) => each.id === botId);
+      // Set to ask first since this was drawn: it asks now.
+      if (!yes && held(account, moved) === undefined && needsYes(now, moved, account.provider))
+        return setAsking(account);
+      setAsking(null);
+      setError(failure instanceof Error ? failure.message : String(failure));
     }
   };
   return (
@@ -201,6 +232,7 @@ export function RunsOnSheet({
                     const shown = parts.filter(Boolean).join(" · ");
                     const logo = engineAgentLogo(account.provider);
                     const current = chosen && account.id === binding.account;
+                    const why = held(account);
                     return (
                       <li key={account.id}>
                         <button
@@ -209,7 +241,8 @@ export function RunsOnSheet({
                           role="radio"
                           aria-checked={current}
                           aria-describedby={stops ? stopsId : undefined}
-                          aria-disabled={!admin || undefined}
+                          aria-disabled={!admin || why !== undefined || undefined}
+                          data-held={why === undefined ? undefined : ""}
                           data-account={account.id}
                           data-b-focus={current ? "" : undefined}
                           onClick={() => {
@@ -235,6 +268,7 @@ export function RunsOnSheet({
                                 )}
                               </span>
                             )}
+                            {why && <span className="b-choice-sub b-wrap">{why}</span>}
                           </span>
                           <CheckIcon className="b-tick" />
                         </button>
@@ -254,6 +288,16 @@ export function RunsOnSheet({
           {!bot?.arriving && <p className="b-hint">{W.moves(botName)}</p>}
         </div>
       </div>
+      {asking && (
+        <DecidesItselfConfirm
+          bot={botName}
+          agent={asking.provider}
+          subscription={providerName(asking, accounts.accounts)}
+          busy={moving !== null}
+          onChange={() => void move(asking, true)}
+          onCancel={() => setAsking(null)}
+        />
+      )}
     </Dialog>
   );
 }

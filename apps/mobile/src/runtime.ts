@@ -3,7 +3,6 @@
 
 import {
   AttachmentStore,
-  batchSnapshots,
   createStore,
   type BridgeCommand,
   type BridgeResultFor,
@@ -29,9 +28,10 @@ import {
 } from "@clawtrate/engine-client";
 import { shownComputer } from "../../../packages/engine/src/computer-name.ts";
 import { ENGINE_CODE } from "./host/secrets.ts";
-import { engineUrl, machineOf, savedEngineUrl } from "./engine-link.ts";
-import { sessionScope, type EngineSession } from "./host/engine-session.ts";
+import { computerOf, engineUrl, machineOf, savedEngineUrl } from "./engine-link.ts";
+import { LAN_NAME, sessionScope, type EngineSession } from "./host/engine-session.ts";
 import { createInlinePictures } from "./inline-pictures.ts";
+import { documentThumbnails } from "./presentation/document-previews.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
 import { createPush, type Push } from "./push.ts";
@@ -144,6 +144,12 @@ export type Runtime = {
  * background: the five seconds Apple's `applicationDidEnterBackground(_:)` has, at most.
  */
 export const AWAY_MS = 5_000;
+/**
+ * How long a Wi-Fi session's first dial after a start or a drop may go unanswered while there is
+ * another way to its computer (#5351): then the other way is tried, not only after the system
+ * gives the dial up.
+ */
+export const OTHER_WAY_MS = 5_000;
 
 let runtime: Runtime | null = null;
 let generation = 0;
@@ -214,9 +220,48 @@ function createRuntime(
   // Files a message is about to take, read into core's store as it is sent (`attached.ts`), to the
   // engine's limits and in its words.
   const attachments = new AttachmentStore({ newId: ios.randomId, ...ENGINE_ATTACHMENTS });
+  // A Wi-Fi session dials the way that last answered and, after a dial there went unanswered, the
+  // other: its computer's own name on the local network with the same port, or the address kept
+  // beside that name (#5351). Either goes through the pinned socket, which checks the key before
+  // the hello: neither lets in another key.
+  const wifi =
+    joined?.pin === undefined ? null : { kept: joined, dialled: joined.host, unanswered: 0 };
+  const dial = (url: string) => {
+    if (!wifi) return ios.createWebSocket(url);
+    const { host, address, lanName, pin } = wifi.kept;
+    const other = address ?? (lanName && lanName + host.slice(computerOf(host).length));
+    const ways = other && other !== host ? [host, other] : [host];
+    const tried = wifi.unanswered++;
+    wifi.dialled = ways[tried % ways.length]!;
+    const socket = ios.createWebSocket(engineUrl(wifi.dialled), pin);
+    // Only the first is cut short: a computer slower than that by either way still answers later.
+    if (tried === 0 && ways.length > 1)
+      setTimeout(() => {
+        if (socket.readyState === 0) socket.close();
+      }, OTHER_WAY_MS);
+    return socket;
+  };
+  /**
+   * A welcome keeps the way it came by, and the name as its `lan` says it: a welcome without
+   * `lan` says nothing of it, and one from an engine before the name says there is none. The
+   * address stays beside a name that answered, the way back once the name changes.
+   */
+  const keepWay = (lan: EngineClient["lan"]) => {
+    if (!wifi) return;
+    wifi.unanswered = 0;
+    const { lanName: was, address = wifi.kept.host, ...rest } = wifi.kept;
+    const lanName = lan ? lan.name : was;
+    const named = lanName !== undefined && LAN_NAME.test(lanName) && { lanName };
+    const beside = address !== wifi.dialled && { address };
+    const next = { ...rest, host: wifi.dialled, ...named, ...beside };
+    if (next.host === wifi.kept.host && next.lanName === was && next.address === wifi.kept.address)
+      return;
+    void ios.engineSessions.save(next, wifi.kept).catch(() => {});
+    wifi.kept = next;
+  };
   const { client, session, engine, dials } = engineAt
     ? engineClient(
-        (url) => ios.createWebSocket(url, joined?.pin),
+        dial,
         engineAt,
         devEngine
           ? { credential: devEngine.credential }
@@ -275,12 +320,19 @@ function createRuntime(
       forgetReads(client.state.connection.gatewayId ?? joined.engineId ?? null);
       if (machines.get().length > 1) removeMachine(ios, shown);
     });
-  // The name the machine gives in each hello is kept for the next launch (`kept-machine.ts`).
+  // The name the machine gives in each hello is kept for the next launch (`kept-machine.ts`), and
+  // a Wi-Fi session's way there with each welcome (`keepWay`).
   let keptName = joined && keptMachine(READS_STORE, scope!);
+  let welcomes = client.state.connection.hello;
   if (engine && joined)
     client.store.subscribe(() => {
-      const { status, gatewayName } = client.state.connection;
-      if (ended || status !== "connected" || !gatewayName || gatewayName === keptName) return;
+      const { status, gatewayName, hello } = client.state.connection;
+      if (ended || status !== "connected") return;
+      if (hello !== welcomes) {
+        welcomes = hello;
+        keepWay(engine.lan);
+      }
+      if (!gatewayName || gatewayName === keptName) return;
       keptName = gatewayName;
       keepMachine(READS_STORE, scope!, gatewayName);
     });
@@ -417,12 +469,14 @@ function createRuntime(
         engineSession: {
           ...(joined.engineId && { engineId: joined.engineId }),
           get computer() {
-            return keptName ? shownComputer(keptName) : machineOf(joined.host);
+            return keptName ? shownComputer(keptName) : machineOf(this.host);
           },
           get named() {
             return keptName !== null;
           },
-          host: joined.host,
+          get host() {
+            return wifi?.kept.host ?? joined.host;
+          },
           name: joined.name,
           // The next runtime is shown once let go of, so a throw in showing it can't undo that.
           forget: async (replacement) => {
@@ -435,6 +489,7 @@ function createRuntime(
             keepMachine(READS_STORE, scope!, null);
             if (replacement) return addMachine(ios, replacement, shown);
             forgetReads(engineId);
+            documentThumbnails.clear();
             removeMachine(ios, shown);
           },
         },
@@ -549,11 +604,48 @@ export function useRuntime(): Runtime {
   return value;
 }
 
-/** The client's state, one snapshot per 16 ms at most. */
+/**
+ * Leading+trailing coalescing of store updates: an idle transition delivers at once (0 ms) so
+ * chat opens and snapshots never wait a frame, while high-frequency bursts stay capped at 16 ms.
+ */
+export function throttleSnapshots(
+  subscribe: (listener: () => void) => () => void,
+  onChange: () => void,
+  intervalMs = 16,
+): () => void {
+  let last = -Infinity;
+  let pending = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const flush = () => {
+    timer = null;
+    if (!pending) return;
+    pending = false;
+    last = Date.now();
+    onChange();
+  };
+  const stop = subscribe(() => {
+    const now = Date.now();
+    if (timer === null && now - last >= intervalMs) {
+      last = now;
+      onChange();
+      return;
+    }
+    pending = true;
+    if (timer === null) timer = setTimeout(flush, Math.max(0, intervalMs - (now - last)));
+  });
+  return () => {
+    stop();
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    pending = false;
+  };
+}
+
+/** The client's state, immediate when idle and one snapshot per 16 ms at most during bursts. */
 export function useClawtrateState(): ClawtrateState {
   const { client } = useRuntime();
   const subscribe = useCallback(
-    (changed: () => void) => batchSnapshots(client.store.subscribe, changed),
+    (changed: () => void) => throttleSnapshots(client.store.subscribe, changed),
     [client],
   );
   return useSyncExternalStore(subscribe, client.store.get);

@@ -1,5 +1,5 @@
 - dialog "Engine update":
   - group "Engine update":
-    - status: The engine updates once Otto finishes.
+    - status: Clawtrate on Devbox updates once Otto finishes.
     - button "Update now"
     - button "Cancel"

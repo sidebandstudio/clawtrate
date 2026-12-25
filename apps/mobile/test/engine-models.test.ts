@@ -4,6 +4,7 @@
 import {
   createStore,
   initialState,
+  type BotBinding,
   type BridgeCommand,
   type CatalogModel,
   type Bot,
@@ -13,8 +14,9 @@ import { createElement, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import * as Haptics from "expo-haptics";
 import { afterEach, expect, it, vi } from "vitest";
+import { BOT_MODEL_NOTE } from "../../../packages/ui/src/bots/words.ts";
 import { modelChanges, taskModelSummary } from "../src/presentation/task-model.ts";
-import { TaskModel } from "../src/screens/TaskModel.tsx";
+import { BotModel, TaskModel } from "../src/screens/TaskModel.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 
@@ -90,7 +92,12 @@ afterEach(async () => {
   view = undefined;
 });
 
-async function picker(task: Task, engine = true, models = MODELS) {
+async function picker(
+  task: Task,
+  engine = true,
+  models = MODELS,
+  modelChoice?: BotBinding["modelChoice"],
+) {
   const store = createStore({
     ...initialState,
     connection: {
@@ -101,7 +108,13 @@ async function picker(task: Task, engine = true, models = MODELS) {
       ...(engine && { engine: true as const }),
     },
     discovery: { ...initialState.discovery, botsRead: read, tasksRead: read },
-    accounts: { ...initialState.accounts, models },
+    accounts: {
+      ...initialState.accounts,
+      models,
+      ...(modelChoice && {
+        bindings: [{ botId: bot.id, provider: "codex", modelChoice } as BotBinding],
+      }),
+    },
     bots: [bot],
     tasksByBot: { [bot.id]: [task] },
   });
@@ -149,6 +162,10 @@ const checked = (node: ReactTestInstance) =>
     "isSelected",
   );
 const choices = () => byId("task-model-choice").map(label);
+const choicesIn = (node: ReactTestInstance) =>
+  node.findAll(
+    (each) => typeof each.type === "string" && each.props.testID === "task-model-choice",
+  );
 
 it("#3775: lists the agent's models by name, Codex picks first with what it runs today, and How hard it thinks", async () => {
   await picker(own);
@@ -255,4 +272,245 @@ it("#3451: a task's models and efforts are rows of the system's grouped list, th
 it("#3451: the bot's own model and effort leave Use Ada's own held", async () => {
   await picker(own);
   expect(modifierOf(byId("task-model-inherit")[0]!.props, "disabled")).toBe(true);
+});
+
+it("#5230: a bot's model that doesn't count is not chosen in a chat's menu, unless the chat has one of its own, and choosing it again saves it", async () => {
+  const old: Task = { ...own, inheritedModel: "codex/garden-large" };
+  const { send } = await picker(old, true, MODELS, "needed");
+  expect(choices()).toEqual(["Garden Large", "Garden Small"]);
+  expect(byId("task-model-choice").map(checked)).toEqual([false, false]);
+  expect(byId("task-model-current")).toHaveLength(0);
+  await act(async () => byId("task-model-choice")[0]!.props.onPress({ nativeEvent: {} }));
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "setTaskModel", patch: { model: "codex/garden-large" } }),
+  );
+  await act(async () => view?.unmount());
+  await picker({ ...old, modelOverride: "codex/garden-small" }, true, MODELS, "needed");
+  expect(byId("task-model-choice").map(checked)).toEqual([false, true]);
+});
+
+it("#5230: what the agent picks itself is no choice where the bot's model has to be chosen, and stays where the agent picks one", async () => {
+  const large: Task = { ...own, inheritedModel: "codex/garden-large" };
+  await picker(large, true, MODELS, "made");
+  expect(choices()).toEqual(["Garden Large", "Garden Small"]);
+  expect(byId("task-model-choice").map(checked)).toEqual([true, false]);
+  await act(async () => view?.unmount());
+  await picker(large);
+  expect(choices()).toEqual(["Codex picks, Garden Large today", "Garden Large", "Garden Small"]);
+  expect(byId("task-model-choice").map(checked)).toEqual([false, true, false]);
+});
+
+it("#5230: Use Ada's own is gone while the bot needs a model chosen, but for an effort of the chat's own alone, and stays otherwise", async () => {
+  const shown = async (task: Task, choice?: "made" | "needed") => {
+    await picker(task, true, MODELS, choice);
+    const found = byId("task-model-inherit").length === 1;
+    await act(async () => view?.unmount());
+    return found;
+  };
+  expect(await shown(small, "needed")).toBe(false);
+  expect(await shown(own, "needed")).toBe(false);
+  expect(await shown({ ...own, effort: "low" }, "needed")).toBe(true);
+  expect(await shown(small, "made")).toBe(true);
+  expect(await shown(small)).toBe(true);
+});
+
+/** A bot's own Model page, on Garden Large with `binding`; `manage` false: who may not change bots. */
+async function botPage(binding: Partial<BotBinding>, manage = true, models = MODELS) {
+  const store = createStore({
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      ...read,
+      status: "connected" as const,
+      canManage: manage,
+      engine: true as const,
+    },
+    discovery: { ...initialState.discovery, botsRead: read },
+    accounts: {
+      ...initialState.accounts,
+      models,
+      bindings: [
+        {
+          botId: bot.id,
+          provider: "codex",
+          model: "garden-large",
+          account: "codex:default",
+          effort: null,
+          ...binding,
+        } as BotBinding,
+      ],
+    },
+    bots: [bot],
+  });
+  const send = vi.fn(async (_command: BridgeCommand) => {});
+  const onSaved = vi.fn();
+  useRuntime.mockReturnValue({ client: { store }, send, redact: (text: string) => text });
+  function Screen() {
+    const state = useSyncExternalStore(store.subscribe, store.get);
+    return createElement(BotModel, { bot, state, shown: manage ? read : null, onSaved });
+  }
+  await act(async () => {
+    view = create(
+      createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Screen)),
+    );
+  });
+  const choose = (name: string) =>
+    act(async () =>
+      byId("task-model-choice")
+        .find((row) => label(row) === name)!
+        .props.onPress({ nativeEvent: {} }),
+    );
+  return { send, onSaved, choose };
+}
+
+it("#5230: a bot's Model page ticks no model while the bot's doesn't count where it runs, offers no \"… picks\" where one has to be chosen, and choosing it again saves it", async () => {
+  const needed = await botPage({ modelChoice: "needed" });
+  expect(choices()).toEqual(["Garden Large", "Garden Small"]);
+  expect(byId("task-model-choice").map(checked)).toEqual([false, false]);
+  expect(byId("task-model-current")).toHaveLength(0);
+  await needed.choose("Garden Large");
+  expect(needed.send).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "setBotModel", model: "garden-large" }),
+  );
+  await act(async () => view?.unmount());
+  const made = await botPage({ modelChoice: "made" });
+  expect(byId("task-model-choice").map(checked)).toEqual([true, false]);
+  // The one ticked is the bot's already: nothing to send.
+  await made.choose("Garden Large");
+  expect(made.send).not.toHaveBeenCalled();
+  expect(made.onSaved).toHaveBeenCalledOnce();
+  await act(async () => view?.unmount());
+  await botPage({});
+  expect(choices()).toEqual(["Codex picks, Garden Large today", "Garden Large", "Garden Small"]);
+  expect(byId("task-model-choice").map(checked)).toEqual([false, true, false]);
+});
+
+it("#5230: a model chosen on a bot's Model page is sent as the Mac's menu sends it, with the bot's effort where the model offers it, else the model's own", async () => {
+  const { send, onSaved, choose } = await botPage({ model: "garden-small", effort: "high" });
+  await choose("Garden Large");
+  expect(send).toHaveBeenLastCalledWith({
+    type: "setBotModel",
+    botId: bot.id,
+    model: "garden-large",
+    effort: "high",
+    shownEffort: "high",
+    stamp,
+  });
+  expect(onSaved).toHaveBeenCalledOnce();
+  await act(async () => view?.unmount());
+  const other = await botPage({ effort: "max" });
+  await other.choose("Codex picks, Garden Large today");
+  expect(other.send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ model: "default", effort: "medium", shownEffort: "max" }),
+  );
+  await other.choose("Garden Small");
+  expect(other.send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ model: "garden-small", effort: null }),
+  );
+});
+
+it("#5230: a bot's Model page holds every model for someone who may not change bots", async () => {
+  const { send, choose } = await botPage({}, false);
+  expect(byId("task-model-choice").map((row) => modifierOf(row.props, "disabled"))).toEqual([
+    true,
+    true,
+    true,
+  ]);
+  await choose("Garden Small");
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("#5230: under a bot's models, one grey note says which chats run on its model; a chat's Model page has none", async () => {
+  await botPage({});
+  const [note, ...more] = byId("model-choices-note");
+  expect(more).toHaveLength(0);
+  expect(textOf(note!)).toBe("For new chats, and for chats without a model of their own.");
+  expect(textOf(note!)).toBe(BOT_MODEL_NOTE);
+  expect(modifierOf(note!.findByType("Text" as never).props, "foregroundStyle")).toBe(
+    themeFor("dark").c["text-muted"],
+  );
+  // The footer of the models' section: under them, not one of them.
+  const sections = view!.root
+    .findAllByType("Section" as never)
+    .filter((each) => each.findAll((inner) => inner === note).length > 0);
+  expect(sections).toHaveLength(1);
+  expect(choicesIn(sections[0]!)).toHaveLength(3);
+  await act(async () => view?.unmount());
+  await picker(own);
+  expect(byId("model-choices-note")).toHaveLength(0);
+  expect(words()).not.toContain(BOT_MODEL_NOTE);
+});
+
+it("#1649: every group of rows on a chat's and a bot's Model page sits on the app's card colour, as the profile's", async () => {
+  const card = themeFor("dark").c["bg-bubble"];
+  const cards = () =>
+    view!.root
+      .findAllByType("Section" as never)
+      .map((each) => modifierOf(each.props, "listRowBackground"));
+  // The models, How hard it thinks, the fast switch and Use Ada's own.
+  await picker({ ...own, effort: "low" });
+  expect(cards()).toEqual(Array(4).fill(card));
+  await act(async () => view?.unmount());
+  await botPage({});
+  expect(cards()).toEqual([card]);
+});
+
+/** The agent's models where its default runs a free model today, and one more of them is listed. */
+const NOTED: CatalogModel[] = [
+  { ...MODELS[0]!, note: "Free. The model's maker may use your chats." },
+  MODELS[1]!,
+  MODELS[2]!,
+  {
+    ...MODELS[2]!,
+    id: "big-pickle",
+    name: "Big Pickle",
+    note: "Free. Its maker may use your chats.",
+  },
+];
+/** Each model row's lines: its name, then the grey one under it, if any. */
+const rowLines = () =>
+  byId("task-model-choice").map((row) =>
+    row.findAllByType("Text" as never).map((each) => textOf(each)),
+  );
+
+it("#5406: a model with a note shows it under its name, in grey, in a chat's Model list and a bot's", async () => {
+  const shown = [
+    ["Codex picks", "Garden Large today · Free. The model's maker may use your chats."],
+    ["Garden Large"],
+    ["Garden Small"],
+    ["Big Pickle", "Free. Its maker may use your chats."],
+  ];
+  await picker(own, true, NOTED);
+  expect(rowLines()).toEqual(shown);
+  const line = byId("task-model-choice")[3]!.findAllByType("Text" as never)[1]!;
+  expect(modifierOf(line.props, "foregroundStyle")).toBe(themeFor("dark").c["text-muted"]);
+  await act(async () => view?.unmount());
+  await botPage({}, true, NOTED);
+  expect(rowLines()).toEqual(shown);
+});
+
+it("#5406: a model without a note has no line under its name beside one that has", async () => {
+  await picker(small, true, NOTED);
+  expect(rowLines().map((lines) => lines.length)).toEqual([2, 1, 1, 2]);
+  await act(async () => view?.unmount());
+  await botPage({ modelChoice: "made" }, true, NOTED);
+  expect(rowLines()).toEqual([
+    ["Garden Large"],
+    ["Garden Small"],
+    ["Big Pickle", "Free. Its maker may use your chats."],
+  ]);
+});
+
+it("#5406: VoiceOver reads a model's note after its name, in a chat's Model list and a bot's", async () => {
+  const spoken = [
+    "Codex picks, Garden Large today · Free. The model's maker may use your chats.",
+    "Garden Large",
+    "Garden Small",
+    "Big Pickle, Free. Its maker may use your chats.",
+  ];
+  await picker(own, true, NOTED);
+  expect(choices()).toEqual(spoken);
+  await act(async () => view?.unmount());
+  await botPage({}, true, NOTED);
+  expect(choices()).toEqual(spoken);
 });

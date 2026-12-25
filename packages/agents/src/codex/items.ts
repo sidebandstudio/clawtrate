@@ -92,6 +92,16 @@ function commandReads(item: Extract<ThreadItem, { type: "commandExecution" }>): 
   });
 }
 
+/** Whether Codex calls everything a command that ended well did a read, a listing or a search. */
+function onlyReads(item: Extract<ThreadItem, { type: "commandExecution" }>): boolean {
+  const actions = item.commandActions ?? [];
+  return (
+    item.exitCode === 0 &&
+    actions.length > 0 &&
+    actions.every(({ type }) => type === "read" || type === "listFiles" || type === "search")
+  );
+}
+
 /**
  * A work item as shown, or null for what is not one (messages, the person's own input, the rest).
  * `hide` hides secrets before a command's output is cut, so a cut never leaves part of one.
@@ -122,6 +132,7 @@ export function workItem(
         title: item.command,
         input: { command: item.command, cwd: item.cwd },
         ...(reads.length > 0 && { reads }),
+        ...(ended === "completed" && onlyReads(item) && { onlyReads: true }),
       } as const;
       return completed && tail ? { ...shown, detail: tail } : shown;
     }

@@ -21,6 +21,7 @@ import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { ControlAnswer } from "../src/control.ts";
 import { NoAnswerError, NoEngineError } from "../src/control.ts";
+import { macUnitEnv } from "../src/mac-unit.ts";
 import { Refusal, refusalOf } from "../src/refusal.ts";
 import { PortTakenError } from "../src/start.ts";
 import {
@@ -195,6 +196,9 @@ function stand(platform: "darwin" | "linux", home?: string): Stand {
   return s;
 }
 
+const APP_LINES = `  <key>AssociatedBundleIdentifiers</key>
+  <string>dev.clawtrate.desktop</string>
+`;
 const plist = (home: string, node = NODE) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- ${MARKER} -->
@@ -231,9 +235,11 @@ const plist = (home: string, node = NODE) => `<?xml version="1.0" encoding="UTF-
   <string>${home}/service.log</string>
   <key>StandardErrorPath</key>
   <string>${home}/service.log</string>
-</dict>
+${APP_LINES}</dict>
 </plist>
 `;
+/** As a version from before #5313 wrote it. */
+const earlierPlist = (home: string, node = NODE) => plist(home, node).replace(APP_LINES, "");
 
 const unit = (home: string, node = NODE) => `# ${MARKER}
 [Unit]
@@ -250,6 +256,7 @@ Environment="CLAWTRATE_ENGINE_SERVICE=1"
 ExecStart="${node}" "${ENTRY}" "serve" "--home" "${home}"
 Restart=always
 RestartSec=5
+OOMPolicy=continue
 StandardOutput=append:${home}/service.log
 StandardError=append:${home}/service.log
 
@@ -574,6 +581,30 @@ describe("service install", () => {
         ...(platform === "linux" ? [LINGER_OFF] : []),
         "",
       ]);
+    }
+  });
+
+  it("#5313: a new launch file names the app; one that is there is left as it is, and never comes to name it", async () => {
+    const fresh = stand("darwin");
+    await runService(fresh.options(["install", "--home", fresh.home]));
+    expect(readFileSync(fresh.file, "utf8")).toContain(APP_LINES);
+    // As the app runs it on another computer over SSH, whatever version wrote the file.
+    for (const there of [plist, earlierPlist]) {
+      const s = stand("darwin");
+      mkdirSync(s.unitFolder, { recursive: true });
+      writeFileSync(s.file, there(s.home));
+      const before = lstatSync(s.file);
+      s.state = "running";
+      s.answer = { ok: true, port: 4790, engineId: "e-1", sharing: false, devices: 0 };
+      await runService(s.options(["install", "--json", "--home", s.home]));
+      expect(s.commands).toEqual([MAC_STATE]);
+      expect(lstatSync(s.file).ino).toBe(before.ino);
+      expect(lstatSync(s.file).mtimeMs).toBe(before.mtimeMs);
+
+      // Its program moved: written again, and naming the app only where it did.
+      const node = "/made/up/moved/node";
+      await runService(s.options(["install", "--home", s.home], { node }));
+      expect(readFileSync(s.file, "utf8")).toBe(there(s.home, node));
     }
   });
 
@@ -1612,5 +1643,44 @@ describe("the service's log", () => {
     }
     expect(statSync(log).size).toBe(101);
     expect(existsSync(`${log}.1`)).toBe(false);
+  });
+});
+
+describe("what a launch file carries, read again", () => {
+  const installed = async (path: string, env: Record<string, string>) => {
+    const s = stand("darwin");
+    await runService(s.options(["install", "--home", s.home], { path, env }));
+    return { s, text: readFileSync(s.file, "utf8") };
+  };
+
+  it("#4124: an install run with what the launch file carries leaves it as it is", async () => {
+    for (const env of [
+      {},
+      { HERMES_HOME: "/made/up/a & b" },
+      {
+        OPENCLAW_STATE_DIR: "/made/up/<claws>",
+        OPENCLAW_WORKSPACE_DIR: "/made/up/&amp;",
+        HERMES_HOME: "/made/up/hermes",
+      },
+    ]) {
+      const path = "/made/up/a & b/bin:/opt/made-up/bin:/usr/bin";
+      const { s, text } = await installed(path, env);
+      const carried = macUnitEnv(text);
+      expect(carried).toEqual({ PATH: path, ...env });
+      const { PATH: again, ...rest } = carried!;
+      await runService(
+        s.options(["install", "--home", s.home], { path: again!, env: { ...rest, SECRET: "x" } }),
+      );
+      expect(readFileSync(s.file, "utf8")).toBe(text);
+    }
+  });
+
+  it("#4124: a launch file whose PATH can't be read carries nothing", async () => {
+    const { text } = await installed("/usr/bin", {});
+    expect(macUnitEnv(text.replace("<key>PATH</key>", "<key>PATHS</key>"))).toBeUndefined();
+    expect(
+      macUnitEnv(text.replace("    <string>/usr/bin</string>", "    <true/>")),
+    ).toBeUndefined();
+    expect(macUnitEnv("")).toBeUndefined();
   });
 });

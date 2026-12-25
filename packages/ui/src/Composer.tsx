@@ -110,6 +110,7 @@ import {
   couldNotStart,
   folderExplains,
   folderWords,
+  openQuestion,
   sendName,
   shelfMessages,
   unconfirmedNewTask,
@@ -1309,6 +1310,8 @@ export function Composer({
       quotes.length === 0 &&
       linked.length === 0 &&
       reading === null,
+    // A path, such as "/tmp/notes", is no command.
+    command: /^\s*\/[^\s/]+(\s|$)/.test(text),
     chosen: decided ?? (chosen && chosen.run === runId ? chosen.mode : null),
     queueFor,
     queueSends,
@@ -1419,6 +1422,7 @@ export function Composer({
       return;
     }
     if (stoppable === null) return;
+    // One the engine refused or never answered is told on the run (`Run.stopError`), as a notice.
     void bridge.send({ type: "stopRun", key: taskKey, runId: stoppable }).catch(() => {});
     onAnnounce("Stopping");
   }, [bridge, taskKey, onAnnounce, onNotice, teamName, stoppable]);
@@ -1558,9 +1562,10 @@ export function Composer({
         return;
       }
       // Words alone, while a question that takes typed text is open, answer it as its own
-      // "Type your own answer" does: no message waits behind the question to run after it.
+      // "Type your own answer" does: no message waits behind the question to run after it. A quote
+      // sent from its own box is a message, whatever `view` said before it was added.
       const question = view.answers;
-      if (how === "hold" && question !== null && handTo === null) {
+      if (how === "hold" && !quoteOnly && question !== null && handTo === null) {
         takeDraft();
         const words = text;
         setText("");
@@ -1746,7 +1751,8 @@ export function Composer({
           setText(before);
           setHandTo(goingTo);
         } else restoreMeant({ text: words, handTo: goingTo }, "failed send");
-        if (view.mode === "queue" && view.queueQuestion) setQueueFor(view.queueQuestion);
+        // Meant as a message, they don't come back as an answer.
+        if (how !== "hold" && view.queueQuestion) setQueueFor(view.queueQuestion);
         changeFiles((current) => [...back, ...current.filter((file) => !taken.includes(file))]);
         if (missingFiles.length) setMissingFiles(missingFiles);
         setTokens((current) => [...chips, ...current]);
@@ -2480,16 +2486,8 @@ export function Composer({
     if (event.repeat) return;
     if (event.shiftKey && command(event)) void sendAs("new-task");
     // Where the engine steers, Option-Enter can't queue: it sends as Enter does.
-    else if (event.altKey && decided !== "steer") void sendAs("queue");
+    else if (event.altKey && decided !== "steer") void sendAs(view.asMessage ? "send" : "queue");
     else void sendAs(view.mode);
-  };
-
-  // Nor does a key held since before the window came forward press what sends the draft: its first
-  // repeat here would, at once for Enter and as it is let go for Space.
-  const onHeldKey = (event: KeyboardEvent<HTMLElement>) => {
-    if (!event.repeat || (event.key !== "Enter" && event.key !== " ")) return;
-    if ((event.target as Element).closest(".send-button, .menu, .week-refusal"))
-      event.preventDefault();
   };
 
   const addFiles = useCallback((list: FileList | File[]) => {
@@ -2667,6 +2665,8 @@ export function Composer({
             engine ? "engine edit" : "gateway edit",
           );
           if (engine) {
+            // It was a message, and stays one: the question isn't answered by it.
+            setQueueFor(openQuestion(transcript, true)?.id ?? null);
             const links = back.links ?? [];
             setTaskKeys((current) => [
               ...current,
@@ -2698,7 +2698,7 @@ export function Composer({
       );
       if (view.mode === "hold" && view.answers && text.trim() && !waiting)
         notice = `${bot.name} asked a question. What you type here answers it.`;
-      else if (engine && (hasContent || waiting))
+      else if (engine && !view.asMessage && (hasContent || waiting))
         notice = `${bot.name} asked a question. Queued messages still run if you stop.`;
       else if (!engine && text.trim())
         notice = `${bot.name} asked a question. A message sent now is held until you answer.`;
@@ -2875,6 +2875,7 @@ export function Composer({
     );
   }
 
+  const queues = view.mode === (view.asMessage ? "send" : "queue");
   // To another bot the message is only sent: this task's run is neither steered nor waited for.
   const menuEntries: MenuEntry[] =
     menu === "send" || view.menu === "idle" || handTo !== null
@@ -2918,9 +2919,9 @@ export function Composer({
             : [
                 {
                   kind: "radio" as const,
-                  label: sendName("queue"),
-                  hint: view.mode === "queue" && (asking || decided === "queue") ? "↵" : "⌥↵",
-                  checked: view.mode === "queue",
+                  label: view.asMessage ? "Send as message" : sendName("queue"),
+                  hint: queues && (asking || decided === "queue") ? "↵" : "⌥↵",
+                  checked: queues,
                   onSelect: () => pick("queue"),
                 },
               ]),
@@ -2972,7 +2973,7 @@ export function Composer({
     typeof document !== "undefined" && document.documentElement.dataset.input === "touch";
 
   return (
-    <footer className="composer" data-testid="composer" data-keeps-words="" onKeyDown={onHeldKey}>
+    <footer className="composer" data-testid="composer" data-keeps-words="">
       {connected && quoteWrap && gatewayId && !reading && (
         <QuoteAction
           wrap={quoteWrap}
@@ -3588,12 +3589,14 @@ export function ShelfRow({
   const recovery = useRef<HTMLButtonElement>(null);
   const canEdit = takesBack && (engine ? !message.replyToId : message.status === "held");
   const wait = waitingComputer(machines, message.waitsFor, canEdit);
+  // Nothing can be told on a computer that isn't connected.
+  const waits = wait !== undefined;
   useLayoutEffect(() => {
-    if (wait?.removed && steering.current) {
+    if (waits && steering.current) {
       steering.current = false;
       recovery.current?.focus();
     }
-  }, [wait?.removed]);
+  }, [waits]);
   const writes = (type: string) => type !== "deleteMessage";
   const send = (type: "retryMessage" | "deleteMessage" | "cancelQueued" | "sendQueuedNow") => {
     if (offline && writes(type)) return;
@@ -3734,29 +3737,23 @@ export function ShelfRow({
         </span>
       </span>
       {!going && canEdit && !message.cantChange && edit}
-      {!held &&
-        !message.cantChange &&
-        !stopping &&
-        !asking &&
-        steers &&
-        !closed &&
-        !wait?.removed && (
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            {...writing}
-            onFocus={() => {
-              steering.current = true;
-            }}
-            onBlur={() => {
-              steering.current = false;
-            }}
-            onClick={() => send("sendQueuedNow")}
-          >
-            Tell it now
-          </button>
-        )}
+      {!held && !message.cantChange && !stopping && !asking && steers && !closed && !waits && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          {...writing}
+          onFocus={() => {
+            steering.current = true;
+          }}
+          onBlur={() => {
+            steering.current = false;
+          }}
+          onClick={() => send("sendQueuedNow")}
+        >
+          Tell it now
+        </button>
+      )}
       {!going && !message.cantChange && (
         <button
           type="button"

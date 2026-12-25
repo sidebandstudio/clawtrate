@@ -1,6 +1,6 @@
 - status
 - region "Credits and licenses":
-  - button "Back to Advanced"
+  - button "Back to Advanced": Advanced
   - heading "Credits and licenses" [level=3]
   - paragraph: Clawtrate is MIT licensed and built on open-source software, specifications, typefaces, and icon sets.
   - region "Core upstream projects":
@@ -10,7 +10,7 @@
         - link "OpenClaw":
           - /url: https://github.com/openclaw/openclaw
         - text: MIT
-        - paragraph: The OpenClaw Foundation builds OpenClaw. Clawtrate brings bots over from it, and includes its gateway client and protocol packages and the macOS computer-use and view-only RFB code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw.
+        - paragraph: The OpenClaw Foundation builds OpenClaw. Clawtrate brings bots over from it, and includes its gateway client and protocol packages and the macOS computer-use code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw.
       - listitem:
         - link "T3 Code":
           - /url: https://github.com/pingdotgg/t3code
@@ -19,11 +19,6 @@
   - region "Viewers, parsers, and cryptography":
     - heading "Viewers, parsers, and cryptography" [level=4]
     - list:
-      - listitem:
-        - link "noVNC":
-          - /url: https://github.com/novnc/noVNC
-        - text: MPL-2.0
-        - paragraph: The noVNC authors build the VNC viewer used to watch and control a computer from the iPhone app, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT).
       - listitem:
         - link "pdf.js":
           - /url: https://github.com/mozilla/pdf.js
@@ -254,7 +249,7 @@
     - group: uhyphen 0.2.0 ISC
     - group: unified and 1 other MIT package MIT
     - group: unist-util-is 6.0.1 MIT
-    - group: ws 8.23.0 MIT
+    - group: ws 8.23.4 MIT
     - group: zod 4.6.7 MIT
     - group: zod-to-json-schema 3.25.2 ISC
   - status

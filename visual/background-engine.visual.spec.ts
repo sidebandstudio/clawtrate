@@ -28,6 +28,10 @@ import {
 const ON = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 const FIRST = "scene=first-bot&access=admin&accounts=none";
 const PROGRAM = "~/.local/bin/clawtrate-engine";
+const NO_FEED =
+  "Couldn't reach the update server. Check your internet connection, then press Try again.";
+const PORT_TAKEN =
+  "Another program on this Mac is in the way (port 4790). Quit it, or restart this Mac, then press Try again.";
 
 type Fixture = {
   sent: BridgeCommand[];
@@ -189,13 +193,17 @@ async function computers(page: Page, background: string, theme?: Theme, answer?:
   return settings;
 }
 
-/** Each state the cover shows, its words, command and buttons, and what the rail's foot says. */
+/**
+ * Each state the cover shows, its words, command and buttons, and what the rail's foot says.
+ * `alert`: why the update didn't go through.
+ */
 const STATES: {
   name: string;
   foot: string;
   title: string;
   line: string | null;
   command?: string;
+  alert?: string;
   buttons: string[];
 }[] = [
   {
@@ -223,17 +231,15 @@ const STATES: {
     name: "stopped-both",
     foot: "Not running",
     title: "Your bots on this Mac aren't running",
-    line: "To start them, restart this Mac. Or run this in Terminal:",
-    command: `${PROGRAM} service install`,
-    buttons: ["Try again", "Open without them"],
+    line: null,
+    buttons: ["Start", "Open without them"],
   },
   {
     name: "stopped-launcher",
     foot: "Not running",
     title: "Your bots on this Mac aren't running",
-    line: "To start them, run this in Terminal:",
-    command: `${PROGRAM} service install`,
-    buttons: ["Try again", "Open without them"],
+    line: null,
+    buttons: ["Start", "Open without them"],
   },
   {
     name: "stopped-service",
@@ -246,7 +252,7 @@ const STATES: {
     name: "stopped-neither",
     foot: "Not running",
     title: "Your bots on this Mac aren't running",
-    line: null,
+    line: "Clawtrate can't start them from here. Start them the way they were set up, then press Try again.",
     buttons: ["Try again", "Open without them"],
   },
   {
@@ -261,8 +267,36 @@ const STATES: {
     name: "too-old",
     foot: "Not connected",
     title: "Your bots on this Mac need an update",
-    line: "They run version 1.4.0. To update, run this in Terminal:",
-    command: `${PROGRAM} update`,
+    line: "They run version 1.4.0, which is too old for this Clawtrate.",
+    buttons: ["Update", "Open without them"],
+  },
+  {
+    name: "too-old-by-hand",
+    foot: "Not connected",
+    title: "Your bots on this Mac need an update",
+    line: "They run version 1.4.0, which is too old for this Clawtrate. Update them the way they were set up, then press Try again.",
+    buttons: ["Try again", "Open without them"],
+  },
+  {
+    name: "updating",
+    foot: "Updating…",
+    title: "Your bots on this Mac need an update",
+    line: "This can take a few minutes.",
+    buttons: ["Updating…", "Open without them"],
+  },
+  {
+    name: "update-waits",
+    foot: "Updating…",
+    title: "Your bots on this Mac need an update",
+    line: "Bots are still working, so the update waits until they finish.",
+    buttons: ["Updating…", "Open without them"],
+  },
+  {
+    name: "update-failed",
+    foot: "Not connected",
+    title: "Your bots on this Mac need an update",
+    line: "They run version 1.4.0, which is too old for this Clawtrate.",
+    alert: NO_FEED,
     buttons: ["Try again", "Open without them"],
   },
   {
@@ -373,6 +407,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         else await expect(status).toContainText(state.line);
         if (state.command) await expect(screen.locator("code")).toHaveText(state.command);
         else await expect(screen.locator("code")).toHaveCount(0);
+        if (state.alert) await expect(screen.getByRole("alert")).toHaveText(state.alert);
         const names = (await buttonNames(screen)).filter((name) => name !== "Copy command");
         expect(names).toEqual(state.buttons);
         await expect(foot(page)).toContainText(state.foot);
@@ -381,6 +416,44 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(screen.locator(":focus")).toHaveCount(0);
         await picture(page, `background-${state.name}-dark-${size.name}.png`);
       });
+
+    test("#4124: the cover says that Start runs", async ({ page }) => {
+      const screen = await cover(page, "stopped-both");
+      await hold(page);
+      await screen.getByRole("button", { name: "Start", exact: true }).click();
+      await expect(screen.getByRole("button", { name: "Starting…" })).toBeVisible();
+      await picture(page, `background-start-running-dark-${size.name}.png`);
+    });
+
+    test("#4124: the cover says why they didn't start", async ({ page }) => {
+      const screen = await cover(page, "stopped-both", undefined, "port-in-use");
+      await screen.getByRole("button", { name: "Start", exact: true }).click();
+      await expect(screen.getByRole("alert")).toHaveText(PORT_TAKEN);
+      expect(await buttonNames(screen)).toEqual(["Try again", "Open without them"]);
+      await picture(page, `background-start-failed-dark-${size.name}.png`);
+    });
+
+    test("#4124: where Login Items may have them off, the cover opens it beside why", async ({
+      page,
+    }) => {
+      const screen = await cover(page, "stopped-both", undefined, "login-items");
+      await screen.getByRole("button", { name: "Start", exact: true }).click();
+      await expect(screen.getByRole("alert")).toHaveText(
+        "They didn't start. Check that Clawtrate is on in Login Items, then press Try again.",
+      );
+      expect(await buttonNames(screen)).toEqual([
+        "Try again",
+        "Open without them",
+        "Open Login Items",
+      ]);
+      await picture(page, `background-start-login-items-dark-${size.name}.png`);
+      await screen.getByRole("button", { name: "Open Login Items" }).click();
+      await expect
+        .poll(async () => (await presses(page)).map((sent) => sent.type))
+        .toEqual(["backgroundEngineStart", "backgroundEngineLoginItems"]);
+      // It says why until the next press.
+      await expect(screen.getByRole("alert")).toBeVisible();
+    });
 
     test("#4124: the cover says it isn't running, light", async ({ page }) => {
       await cover(page, "stopped-both", "light");
@@ -400,6 +473,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         if (offer.line === null) await expect(card.locator("small")).toHaveCount(0);
         else await expect(card.locator("small")).toHaveText(offer.line);
         expect(await buttonNames(card)).toEqual([offer.button]);
+        // The card asks for its one thing: this Mac in the list under it isn't picked too.
+        await expect(shown.locator("[data-variant='primary']")).toHaveText([offer.button]);
         await picture(page, `background-offer-${offer.name}-dark-${size.name}.png`);
       });
 
@@ -438,11 +513,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.locator(".settings-card-title")).toHaveText(
         "Your bots on this Mac aren't running",
       );
-      await expect(card.locator("code")).toHaveText(`${PROGRAM} service install`);
+      await expect(card.locator("code")).toHaveCount(0);
       // Beside the app's own engine, Open without them is already so.
-      expect((await buttonNames(card)).filter((name) => name !== "Copy command")).toEqual([
-        "Try again",
-      ]);
+      expect(await buttonNames(card)).toEqual(["Start"]);
       await picture(page, `background-first-run-stopped-both-dark-${size.name}.png`);
     });
 
@@ -551,6 +624,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await drop(page, engine);
         // At phone width the foot is in the list, behind the chat.
         await expect(foot(page)).toContainText(words);
+        // Grey while the app looks for it, red once nothing does (#5515).
+        await expect(foot(page).locator(".status-dot")).toHaveAttribute(
+          "data-status",
+          engine.state === "starting" || engine.state === "no-answer" ? "busy" : "error",
+        );
         await expect(page.getByTestId("background-screen")).toHaveCount(0);
         await expect(field).toBeVisible();
         await expect(field).toHaveValue("Half a question");
@@ -630,6 +708,32 @@ async function notYet(page: Page, name: string, theme?: Theme, unpaired = false)
     .click();
   return settings;
 }
+
+/** This Mac's page while no phone can reach its background bots (`background`), and the card that lets them in. */
+async function phonesOut(page: Page, background: string, answer?: string) {
+  await openFixture(page, `${ON}&${query(background, answer)}`);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = settingsPage(page);
+  await settings
+    .getByRole("button", { name: /^Computers/ })
+    .first()
+    .click();
+  await settings.getByTestId("settings-your-phone").click();
+  const card = settings.getByTestId("let-phones-in");
+  await expect(card).toBeVisible();
+  return { settings, card };
+}
+
+/** What the engine says now of its ways in for phones, on the same connection. */
+const waysNow = (page: Page, ways: Pick<ClawtrateState["connection"], "tunnel" | "lan">) =>
+  page.evaluate((ways) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, ...ways },
+    }));
+  }, ways);
 
 /**
  * What `page` says of a key that is gone: the sentence, then the command that makes a new one in the
@@ -719,7 +823,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         // Your iPhone asks for a code itself, which the port stops.
         const phone = settings.getByTestId("other-phone");
         await expect(phone.getByRole("alert")).toHaveText(
-          "Another program on this Mac is using port 4791. Close it, then press Try again.",
+          "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.",
         );
         await expect(phone.getByRole("button")).toHaveText(["Try again"]);
         await picture(page, `background-port-taken-${theme}-${size.name}.png`);
@@ -799,7 +903,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.getByRole("button", { name: "Add to Slack" })).toBeVisible();
     });
 
-    test("#4124: this Mac's page says how to let phones in, then how to remove every phone and app", async ({
+    test("#4124: this Mac's page has a button that lets phones in, then says how to remove every phone and app", async ({
       page,
     }) => {
       const settings = await notYet(page, "Computers", undefined, true);
@@ -807,32 +911,35 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.getByTestId("settings-your-phone")).toContainText("Your iPhone");
       await page.evaluate(() => (window as unknown as { listed: () => void }).listed());
       await settings.getByTestId("settings-your-phone").click();
-      const cards = settings.getByTestId("in-terminal");
-      await expect(cards).toHaveCount(2);
-      await expect(cards.first()).toContainText(
-        "Phones can't reach this Mac yet. To let them in, run this in Terminal:",
+      const card = settings.getByTestId("let-phones-in");
+      await expect(card.locator("small")).toHaveText(
+        "Once you let devices in, they can connect from anywhere with Tailscale.",
       );
-      await expect(cards.first().locator("code")).toHaveText(`${PROGRAM} tunnel on`);
-      await expect(cards.last()).toContainText(
+      await expect(card.getByRole("button", { name: "Let devices in" })).toBeVisible();
+      const off = settings.getByTestId("in-terminal");
+      await expect(off).toHaveCount(1);
+      await expect(off).toContainText(
         "To remove every phone and app at once, including this one, run this in Terminal:",
       );
-      await expect(cards.last().locator("code")).toHaveText(`${PROGRAM} sharing off`);
-      await expect(cards.last()).toContainText(
+      await expect(off.locator("code")).toHaveText(`${PROGRAM} sharing off`);
+      await expect(off).toContainText(
         "This also disconnects this app. To connect it again, you then need the administrator's command on this Mac.",
       );
       // Right under the command, not beside it.
-      const ran = (await cards.last().locator(".command").boundingBox())!;
-      const under = (await cards.last().locator(".other-code-under").boundingBox())!;
+      const ran = (await off.locator(".command").boundingBox())!;
+      const under = (await off.locator(".other-code-under").boundingBox())!;
       expect(under.y).toBeGreaterThanOrEqual(ran.y + ran.height);
       expect(under.y - ran.y - ran.height).toBeLessThan(20);
       await picture(page, `background-phones-no-way-in-dark-${size.name}.png`);
-      // Without Tailscale, the Wi-Fi's command.
+      // Without Tailscale, the Wi-Fi.
       await drop(page, WITH_PROGRAM, { ...NOT_YET, tunnel: { on: false, available: false } });
-      await expect(cards.first().locator("code")).toHaveText(`${PROGRAM} lan on`);
+      await expect(card.locator("small")).toHaveText(
+        "Once you let devices in, they can connect on the same Wi-Fi as this Mac.",
+      );
       await picture(page, `background-phones-wifi-dark-${size.name}.png`);
-      // Let in: the engine says so, and the code's row takes the command's place.
+      // Let in: the engine says so, and the code's row takes the button's place.
       await drop(page, WITH_PROGRAM, { ...NOT_YET, tunnel: { on: true, available: true } });
-      await expect(cards).toHaveCount(1);
+      await expect(card).toHaveCount(0);
       await expect(settings.getByRole("button", { name: "Make a code" })).toBeVisible();
       // The press from before there was a way in makes no code now.
       const asked = await page.evaluate(() =>
@@ -842,6 +949,129 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       expect(asked).toEqual([]);
       await picture(page, `background-phones-dark-${size.name}.png`);
+    });
+
+    test("#4124: Let devices in says that it runs, is one press, and gives its place to the code's row once phones can get in", async ({
+      page,
+    }) => {
+      const { settings, card } = await phonesOut(page, "phones-out");
+      await hold(page);
+      await card.getByRole("button", { name: "Let devices in" }).click();
+      const under = card.getByRole("button", { name: "Letting devices in…" });
+      await expect(under).toHaveAttribute("aria-disabled", "true");
+      await under.click({ force: true });
+      await expect
+        .poll(() => presses(page))
+        .toEqual([
+          {
+            type: "backgroundEngineLetIn",
+            drawn: { state: "open", app: "on" },
+            way: "tailscale",
+          },
+        ]);
+      await picture(page, `background-phones-letting-in-dark-${size.name}.png`);
+      await release(page);
+      // Answered, and the engine's own word of it still to come.
+      await expect(under).toHaveAttribute("aria-disabled", "true");
+      await waysNow(page, { tunnel: { on: true, available: true } });
+      await expect(card).toHaveCount(0);
+      await expect(settings.getByRole("button", { name: "Make a code" })).toBeVisible();
+      await expect(settings.locator("#b-section-title")).toBeFocused();
+      await expect(
+        settings.getByRole("status").filter({ hasText: "Devices can connect now." }),
+      ).toHaveCount(1);
+    });
+
+    test("#4124: with Tailscale closed the page says so and stays on it, Try again asks for it again, and Use Wi-Fi instead lets phones in", async ({
+      page,
+    }) => {
+      const { settings, card } = await phonesOut(page, "phones-out", "tailscale-not-running");
+      await card.getByRole("button", { name: "Let devices in" }).click();
+      await expect(card.getByRole("alert")).toHaveText(
+        "Tailscale isn't running on this Mac. Open it, then press Try again.",
+      );
+      // The engine found it closed, and says so of itself too.
+      await waysNow(page, { tunnel: { on: false, available: false } });
+      await expect(card.getByRole("alert")).toBeVisible();
+      await expect(card.locator("small")).toContainText("with Tailscale");
+      await picture(page, `background-phones-tailscale-closed-dark-${size.name}.png`);
+      await card.getByRole("button", { name: "Try again" }).click();
+      await expect
+        .poll(async () => (await presses(page)).map((each) => "way" in each && each.way))
+        .toEqual(["tailscale", "tailscale"]);
+      await expect(card.getByRole("alert")).toBeVisible();
+      await hold(page);
+      await card.getByRole("button", { name: "Use Wi-Fi instead" }).click();
+      const under = card.getByRole("button", { name: "Letting devices in…" });
+      await expect(under).toBeFocused();
+      await expect(card.getByRole("alert")).toHaveCount(0);
+      await expect(card.locator("small")).toContainText("on the same Wi-Fi");
+      expect((await presses(page)).at(-1)).toMatchObject({ way: "wifi" });
+      await release(page);
+      await waysNow(page, { lan: { on: true, listening: true } });
+      await expect(card).toHaveCount(0);
+      await expect(settings.getByRole("button", { name: "Make a code" })).toBeVisible();
+    });
+
+    for (const [answer, name, words] of [
+      [
+        "wifi-port-taken",
+        "port-taken",
+        "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.",
+      ],
+      [
+        "wifi-key-gone",
+        "key-gone",
+        "This Mac lost the key your devices check. To let devices in, make a new key.",
+      ],
+    ] as const)
+      test(`#4124: on the Wi-Fi, the page says why phones weren't let in and what to do next, until it is opened again (${name})`, async ({
+        page,
+      }) => {
+        const { settings, card } = await phonesOut(page, "phones-out-wifi", answer);
+        await card.getByRole("button", { name: "Let devices in" }).click();
+        await expect(card.getByRole("alert")).toHaveText(words);
+        await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
+        await expect(card.locator("code")).toHaveCount(0);
+        await picture(page, `background-phones-${name}-dark-${size.name}.png`);
+        await settings.getByRole("button", { name: "Back to Computers" }).click();
+        await settings.getByTestId("settings-your-phone").click();
+        await expect(card.getByRole("button", { name: "Let devices in" })).toBeVisible();
+        await expect(card.getByRole("alert")).toHaveCount(0);
+      });
+
+    test("#4124: with its key lost the page asks before it makes a new one, and then lets phones in", async ({
+      page,
+    }) => {
+      const { settings, card } = await phonesOut(page, "phones-out-wifi", "wifi-key-gone");
+      await card.getByRole("button", { name: "Let devices in" }).click();
+      await card.getByRole("button", { name: "Make a new key" }).click();
+      const ask = page.getByTestId("new-key");
+      await expect(ask.getByRole("heading")).toHaveText("Make a new key?");
+      await picture(page, `background-phones-new-key-dark-${size.name}.png`);
+      await hold(page);
+      await ask.getByRole("button", { name: "Make a new key" }).click();
+      await expect(ask.getByRole("button", { name: "Making a new key…" })).toBeVisible();
+      await release(page);
+      await expect(ask).toHaveCount(0);
+      await expect
+        .poll(async () => (await presses(page)).map(({ type }) => type))
+        .toEqual(["backgroundEngineLetIn", "backgroundEngineNewKey", "backgroundEngineLetIn"]);
+      await waysNow(page, { lan: { on: true, listening: true } });
+      await expect(card).toHaveCount(0);
+      await expect(settings.getByRole("button", { name: "Make a code" })).toBeVisible();
+    });
+
+    test("#4124: with Tailscale not there and the Wi-Fi already on, no button offers to let devices in", async ({
+      page,
+    }) => {
+      const { settings, card } = await phonesOut(page, "phones-out");
+      await waysNow(page, {
+        tunnel: { on: false, available: false },
+        lan: { on: true, listening: false },
+      });
+      await expect(settings.getByRole("button", { name: "Make a code" })).toBeVisible();
+      await expect(card).toHaveCount(0);
     });
   });
 }
@@ -1007,7 +1237,7 @@ test.describe("What this Mac's background engine's buttons do", () => {
   test("#4124: a screen looks once as it opens, and a press never sends that look", async ({
     page,
   }) => {
-    const screen = await cover(page, "stopped-both");
+    const screen = await cover(page, "stopped-service");
     await expect.poll(() => sent(page)).toEqual([{ type: "backgroundEngineCheck" }]);
     await screen.getByRole("button", { name: "Try again" }).click();
     await expect
@@ -1031,6 +1261,67 @@ test.describe("What this Mac's background engine's buttons do", () => {
     screen = await cover(page, "held", undefined, "changed");
     await screen.getByRole("button", { name: "Try again" }).click();
     await expect.poll(() => presses(page)).toEqual([{ type: "backgroundEngineLook" }]);
+  });
+
+  for (const [background, button, running, type, state] of [
+    ["stopped-both", "Start", "Starting…", "backgroundEngineStart", "stopped"],
+    ["too-old", "Update", "Updating…", "backgroundEngineUpdate", "too-old"],
+  ] as const) {
+    test(`#4124: ${button} sends one command with what was drawn, says that it runs, and is one press`, async ({
+      page,
+    }) => {
+      const screen = await cover(page, background, undefined, "changed");
+      await hold(page);
+      await screen.getByRole("button", { name: button, exact: true }).click();
+      const under = screen.getByRole("button", { name: running });
+      await expect(under).toHaveAttribute("aria-disabled", "true");
+      await under.click({ force: true });
+      await expect.poll(() => presses(page)).toEqual([{ type, drawn: { state, app: "on" } }]);
+      await release(page);
+      await expect(screen.getByRole("button", { name: button, exact: true })).toBeVisible();
+      await expect(page.getByRole("alert")).toHaveCount(0);
+    });
+
+    test(`#4124: ${button} that failed says why in a sentence, and Try again sends it again`, async ({
+      page,
+    }) => {
+      const screen = await cover(page, background, undefined, "failed");
+      await screen.getByRole("button", { name: button, exact: true }).click();
+      await expect(screen.getByRole("alert")).toHaveText(
+        button === "Start"
+          ? "They didn't start. If this goes on, restart this Mac."
+          : "The update didn't go through. Try again in a minute.",
+      );
+      await screen.getByRole("button", { name: "Try again" }).click();
+      await expect
+        .poll(async () => (await presses(page)).map((sent) => sent.type))
+        .toEqual([type, type]);
+    });
+  }
+
+  test("#4124: an update that goes on can't be pressed again, and its page turns with it", async ({
+    page,
+  }) => {
+    const screen = await cover(page, "updating");
+    await screen.getByRole("button", { name: "Updating…" }).click({ force: true });
+    const old = { state: "too-old", version: "1.4.0", launcher: true, app: "on" } as const;
+    await tell(page, { ...old, update: { state: "waiting" } });
+    await expect(screen).toContainText(
+      "Bots are still working, so the update waits until they finish.",
+    );
+    // Its restart stops the engine for a moment.
+    await tell(page, { ...old, state: "stopped", update: { state: "running" } });
+    await expect(screen).toContainText("This can take a few minutes.");
+    await expect(screen.getByRole("heading")).toHaveText("Your bots on this Mac need an update");
+    await tell(page, { ...old, update: { state: "failed", why: "rolled-back" } });
+    await expect(screen.getByRole("alert")).toHaveText(
+      "The new version didn't start, so they went back to the one before. Try again later.",
+    );
+    expect(await presses(page)).toEqual([]);
+    await screen.getByRole("button", { name: "Try again" }).click();
+    await expect
+      .poll(() => presses(page))
+      .toEqual([{ type: "backgroundEngineUpdate", drawn: { state: "too-old", app: "on" } }]);
   });
 
   test("#4124: Check for updates opens Settings › Updates and sends nothing", async ({ page }) => {
@@ -1336,7 +1627,7 @@ test.describe("What this Mac's background engine's buttons do", () => {
   test("#4124: a state's cover leaves the keyboard where it was, and Escape leaves it as it is", async ({
     page,
   }) => {
-    const screen = await cover(page, "stopped-both");
+    const screen = await cover(page, "held");
     await expect(screen.locator(":focus")).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(screen).toBeVisible();
@@ -1670,17 +1961,48 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `this-mac-remove-way-back-dark-${size.name}.png`);
     });
 
-    test("#4124: the strip over the chat says the bots stopped, with Try again, never Restart engine", async ({
+    test("#4124: the strip over the chat says the bots stopped, and Start starts them", async ({
+      page,
+    }) => {
+      await ready(page, "port-in-use");
+      await drop(page, { state: "stopped", service: true, launcher: true, app: "on" });
+      const strip = page.getByTestId("status-strip");
+      await expect(strip).toContainText("Your bots on this Mac aren't running");
+      await expect(strip.getByRole("button")).toHaveText("Start");
+      await expect(page.getByRole("button", { name: "Restart engine" })).toHaveCount(0);
+      await picture(page, `this-mac-strip-stopped-dark-${size.name}.png`);
+      await hold(page);
+      await strip.getByRole("button", { name: "Start" }).click();
+      const running = strip.getByRole("button", { name: "Starting…" });
+      await expect(running).toHaveAttribute("aria-disabled", "true");
+      await running.click({ force: true });
+      await expect
+        .poll(() => presses(page))
+        .toEqual([{ type: "backgroundEngineStart", drawn: { state: "stopped", app: "on" } }]);
+      await release(page);
+      await expect(strip.getByRole("button")).toHaveText("Try again");
+      const why = page.getByTestId("status-strip-failed");
+      await expect(why).toHaveText(PORT_TAKEN);
+      // Whole at every width.
+      expect(await why.locator("p").evaluate((line) => line.scrollWidth <= line.clientWidth)).toBe(
+        true,
+      );
+      await picture(page, `this-mac-strip-start-failed-dark-${size.name}.png`);
+      // They run after all: it goes, and says nothing of it the next time they stop.
+      await drop(page, OPEN, { status: "connected" });
+      await expect(strip).toHaveCount(0);
+      await drop(page, { state: "stopped", service: true, launcher: true, app: "on" });
+      await expect(strip.getByRole("button")).toHaveText("Start");
+      await expect(why).toHaveCount(0);
+    });
+
+    test("#4124: where the app can't start the bots, the strip has Try again, which looks at once", async ({
       page,
     }) => {
       await ready(page);
-      const stopped = { state: "stopped", service: true, launcher: true, app: "on" } as const;
-      await drop(page, stopped);
+      await drop(page, { state: "stopped", service: true, launcher: false, app: "on" });
       const strip = page.getByTestId("status-strip");
-      await expect(strip).toContainText("Your bots on this Mac aren't running");
       await expect(strip.getByRole("button")).toHaveText("Try again");
-      await expect(page.getByRole("button", { name: "Restart engine" })).toHaveCount(0);
-      await picture(page, `this-mac-strip-stopped-dark-${size.name}.png`);
       // Each press looks at once, also while the last look is still out.
       await page.evaluate(() =>
         (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.hold(),

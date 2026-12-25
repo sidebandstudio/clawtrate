@@ -408,13 +408,19 @@ describe("the ping", () => {
 
 describe("pushKindOf", () => {
   /** A routine's turn that started at 100 and finished, in a task holding `messages`. */
-  const routineEnd = (messages: Frame[], routine: Frame = {}, status = "finished") => {
+  const routineEnd = (
+    messages: Frame[],
+    routine: Frame = {},
+    status = "finished",
+    requests: Frame[] = [],
+  ) => {
     const turn = { id: "turn", taskId: "task", messageId: "start", startedAt: 100 };
     const start = { id: "start", role: "person", checkInId: "routine", turnId: null, file: null };
     const state = {
       turn: (id: string) => (id === turn.id ? turn : undefined),
       message: (id: string) => (id === start.id ? start : undefined),
       messages: () => [start, ...messages],
+      requestsOf: () => requests,
       checkIn: (id: string) => (id === "routine" ? { id, ...routine } : undefined),
       briefHandoff: () =>
         routine.purpose === "brief" ? { turnId: turn.id, checkInId: start.checkInId } : undefined,
@@ -445,6 +451,22 @@ describe("pushKindOf", () => {
     // A failed run is its own kind and still says so; a plain routine is as before.
     expect(routineEnd(reply, brief(false), "failed")).toBe("failed");
     expect(routineEnd(reply, { deliver: { chat: true, phone: false } })).toBe("routine");
+  });
+
+  it("#5349: a routine's run that ended with its question unanswered sends nothing more than the question did", () => {
+    const reply = [bot({ turnId: "turn", text: "I need to know the day." })];
+    const asked = (kind: string, status: string) =>
+      routineEnd(reply, {}, "finished", [{ kind, status }]);
+    expect(asked("question", "open")).toBeUndefined();
+    // The next run asked anew, which closed it.
+    expect(asked("question", "closed")).toBeUndefined();
+    expect(asked("question", "answered")).toBe("routine");
+    expect(asked("question", "skipped")).toBe("routine");
+    expect(asked("approval", "closed")).toBe("routine");
+    // A brief is there to read, whatever it asked beside it.
+    const brief = { purpose: "brief", deliver: { chat: true, phone: true } };
+    const open = [{ kind: "question", status: "open" }];
+    expect(routineEnd(reply, brief, "finished", open)).toBe("routine");
   });
 
   it("#2532: a run its machine cut off notifies as disconnected, never as failed, and goes off with failures", () => {
@@ -1423,6 +1445,101 @@ describe("notifications to a closed device", () => {
     expect(sender.bodies).toHaveLength(1);
   });
 
+  it("#5276: an answer in the chat somebody is at isn't sent to their phone, until they leave or the app says nothing more; a failure, a question and another chat's answer are", async () => {
+    const sender = await standInSender();
+    const { engine, me, clock } = await engineWith(
+      [[say("One"), FAIL, say("Two"), say("Three"), say("Four"), QUESTION], [say("Five")]],
+      { pushUrl: sender.url },
+    );
+    const { botId, taskId } = await botAndTask(me);
+    await closedDevice(engine.port, me);
+    const other = await newTask(me, botId);
+    const present = (payload: Frame) => ask(me, "call", "task.present", payload);
+    /** Each notification so far, by whether it is of the chat they are at. */
+    const told = async (count: number) => {
+      await sender.received(count);
+      return parsed(sender).map((body) => [body.kind, body.taskId === taskId]);
+    };
+
+    // Not for a task it doesn't follow.
+    expect(await present({ taskId: "none" })).toEqual({ refused: "not followed" });
+    expect(await present({})).toEqual({ refused: "Bad call." });
+    expect(await present({ taskId })).toEqual({ value: null });
+    await message(me, taskId);
+    await message(me, other);
+    const sent: [string, boolean][] = [["finished", false]];
+    expect(await told(1)).toEqual(sent);
+    await message(me, taskId);
+    expect(await told(2)).toEqual([...sent, ["failed", true]]);
+    clock.jump(45_000);
+    await message(me, taskId);
+    expect(await told(3)).toEqual([...sent, ["failed", true], ["finished", true]]);
+    await present({ taskId });
+    await present({ taskId: null });
+    await message(me, taskId);
+    expect((await told(4)).at(-1)).toEqual(["finished", true]);
+    // The chat closed, and opened again without a word of anybody there.
+    await present({ taskId });
+    me.send({ t: "unfollow", stream: "task", taskId });
+    me.send({ t: "follow", stream: "task", taskId });
+    await until(me, (frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+    await message(me, taskId);
+    expect((await told(5)).at(-1)).toEqual(["finished", true]);
+    await present({ taskId });
+    await message(me, taskId, "request.changed");
+    expect((await told(6)).at(-1)).toEqual(["question", true]);
+  });
+
+  it("#5276: on a team, somebody at a chat keeps only their own phones quiet", async () => {
+    const sender = await standInSender();
+    const home = join(tempDir("engine-push-"), "home");
+    const first = await engineWith([], { pushUrl: sender.url, home });
+    const { botId } = await botAndTask(first.me);
+    const phone = await closedDevice(first.engine.port, first.me, "member-phone");
+    const mac = await pairDevice(first.engine.port, first.me);
+    const manager = await pairDevice(first.engine.port, first.me);
+    await first.engine.close();
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    for (const [person, role, ids] of [
+      ["member", "member", [phone.id, mac.id]],
+      ["manager", "manager", [manager.id]],
+    ] as const) {
+      addPerson(db, person, role);
+      for (const id of ids)
+        db.prepare("UPDATE devices SET person_id = ? WHERE id = ?").run(person, id);
+    }
+    db.close();
+    const second = await engineWith([[say("One"), say("Two")], [say("Three")]], {
+      pushUrl: sender.url,
+      home,
+    });
+    const back = async (token: string) => {
+      const peer = await connect(second.engine.port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+      await until(peer, (frame) => frame.t === "welcome");
+      return peer;
+    };
+    const theirs = await back(mac.token);
+    const others = [second.me, await back(manager.token)];
+    const taskId = await newTask(theirs, botId);
+    const elsewhere = await newTask(theirs, botId);
+    for (const peer of others) {
+      peer.send({ t: "follow", stream: "task", taskId });
+      await until(peer, (frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+      expect(await ask(peer, "call", "task.present", { taskId })).toEqual({
+        value: null,
+      });
+    }
+    await message(theirs, taskId);
+    await sender.received(1);
+    expect(parsed(sender).map((body) => body.taskId)).toEqual([taskId]);
+    await ask(theirs, "call", "task.present", { taskId });
+    await message(theirs, taskId);
+    await message(theirs, elsewhere);
+    await sender.received(2);
+    expect(parsed(sender).map((body) => body.taskId)).toEqual([taskId, elsewhere]);
+  });
+
   it("sends nothing to a device after its address is cleared, it is revoked, or sharing is off", async () => {
     const sender = await standInSender();
     const { engine, me } = await engineWith([[say("One"), say("Two")]], { pushUrl: sender.url });
@@ -1447,6 +1564,41 @@ describe("notifications to a closed device", () => {
     await sender.received(2);
     await settle();
     expect(parsed(sender).map((body) => body.address)).toEqual(["kept-address", "paired-again"]);
+  });
+
+  it("#5276: sends nothing for a routine's runs skipped while its bot's plan is used up", async () => {
+    const sender = await standInSender();
+    const HALF = 1_800_000;
+    const failure = {
+      kind: "usage_limit" as const,
+      message: "Used up.",
+      resetsAt: new Date(4 * HALF - 1).toISOString(),
+    };
+    const out: ScriptStep[] = [{ type: "end", outcome: "failed", failure }];
+    const sessions = [[out], [say("Checked")]];
+    const { engine, me, clock } = await engineWith(sessions, { pushUrl: sender.url });
+    const { botId } = await botAndTask(me);
+    await closedDevice(engine.port, me);
+    const { made } = await command(me, "checkin.create", {
+      botId,
+      name: "Inbox",
+      text: "Check the inbox.",
+      schedule: { kind: "every", ms: HALF, anchor: 0 },
+    });
+    clock.advance(HALF);
+    await sender.received(1);
+    for (let n = 0; n < 3; n++) clock.advance(HALF);
+    await sender.received(2);
+    const runs = await ask(me, "read", "checkin.runs", { checkInId: (made as string[])[0] });
+    const listed = (runs as { value: { runs: { status: string }[] } }).value.runs;
+    expect(listed.map((run) => run.status)).toEqual([
+      "sent",
+      "skipped-run-limit",
+      "skipped-run-limit",
+      "sent",
+    ]);
+    // The run that found the plan used up, and the first after its reset.
+    expect(parsed(sender).map(({ kind }) => kind)).toEqual(["failed", "routine"]);
   });
 
   it("sends a routine's reply once, and its question, approval and failure; a routine with no reply and a stopped turn send nothing", async () => {

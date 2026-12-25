@@ -47,6 +47,7 @@ export type RunState =
   | "done-with-failures"
   | "working"
   | "stopped"
+  | "disconnected"
   | "queued";
 
 export type BotSummary = {
@@ -70,7 +71,13 @@ function unseen(task: Task, seen: SeenMap): boolean {
 
 /** A task's own state, as its row's mark says it. Opening a task clears done with failures. */
 export function taskState(task: Task, seen: SeenMap, onScreenKey: string | null): RunState | null {
+  // A run that failed after the one that asks: the question still counts for its bot and Needs you.
+  if (task.status === "waiting" && !task.asking?.live && task.lastRun?.status === "failed")
+    if (!task.cutOff) return "failed";
   if (waitsForPerson(task)) return "waiting";
+  // Its computer disconnected first: how the run went isn't known, so it isn't marked as failed.
+  if (task.status === "failed" && task.cutOff)
+    return task.key !== onScreenKey && unseen(task, seen) ? "disconnected" : null;
   switch (task.status) {
     case "running":
       return "working";
@@ -96,6 +103,7 @@ const URGENCY: RunState[] = [
   "blocked",
   "done-with-failures",
   "working",
+  "disconnected",
   "stopped",
 ];
 
@@ -105,6 +113,7 @@ export function urgentState(
   seen: SeenMap,
   onScreenKey: string | null,
 ): RunState | null {
+  if (tasks.some(waitsForPerson)) return "waiting";
   const past = pastFailures(tasks);
   const states = new Set(
     tasks.filter((task) => !past.has(task.key)).map((task) => taskState(task, seen, onScreenKey)),
@@ -143,6 +152,7 @@ export const STATE_WORDS: Record<RunState, string> = {
   "done-with-failures": "done with failures",
   working: "working",
   stopped: "stopped",
+  disconnected: "disconnected",
   queued: "queued",
 };
 

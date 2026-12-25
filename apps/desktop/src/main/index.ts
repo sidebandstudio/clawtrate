@@ -73,6 +73,7 @@ import {
 import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { followAtChat } from "./at-chat.ts";
 import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { watchLowPower } from "./low-power.ts";
 import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
@@ -149,6 +150,7 @@ import type { googleHost } from "../host/google.ts";
 import {
   answerBackgroundEngineCommand,
   isBackgroundEngineCommand,
+  LOGIN_ITEMS,
 } from "./background-engine-commands.ts";
 import type { ThisMac } from "../host/this-mac.ts";
 import { answerPairedDeviceCommand, isPairedDeviceCommand } from "./paired-device-commands.ts";
@@ -281,7 +283,9 @@ const google = googleCommands({
 let backgroundEngine: ThisMac | null = null;
 /** Paired devices, on the engine in use while there is one. */
 const devicesInUse = () => (engine?.closed === false ? engine.devicesOn() : null);
-const pairedDevices = pairedDevicesHost(devicesInUse);
+const pairedDevices = pairedDevicesHost(devicesInUse, (id) =>
+  engine?.closed === false ? engine.joinedDevice(id) : null,
+);
 /** This device's own mark there; the start gives it this Mac's Terminal. */
 let ownMark = ownMarkHost(devicesInUse);
 
@@ -1081,6 +1085,8 @@ async function startOnEngine(): Promise<boolean> {
       ).openThisMac({
         home: background,
         personHome: app.getPath("home"),
+        loginShell: async () =>
+          (await import("../host/engine-program.ts")).askLoginShell(app.getPath("home")),
         own: home,
         notes: join(app.getPath("userData"), "this-mac"),
         store: computers,
@@ -1427,18 +1433,24 @@ async function startInterface(): Promise<void> {
   updater.resolve(updates);
   // At launch and every hour, by itself: nothing downloads unless background downloads are on.
   updates.checkHourly();
+  let saver = false;
   if (process.platform === "darwin") {
     let locked = false;
-    let saver = false;
     powerMonitor.on("lock-screen", () => (locked = true));
     powerMonitor.on("unlock-screen", () => (locked = false));
     const saverOn = systemPreferences.subscribeNotification(
       "com.apple.screensaver.didstart",
-      () => (saver = true),
+      () => {
+        saver = true;
+        atChat?.look();
+      },
     );
     const saverOff = systemPreferences.subscribeNotification(
       "com.apple.screensaver.didstop",
-      () => (saver = false),
+      () => {
+        saver = false;
+        atChat?.look();
+      },
     );
     app.on("will-quit", () => {
       systemPreferences.unsubscribeNotification(saverOn);
@@ -1513,12 +1525,23 @@ async function startInterface(): Promise<void> {
     // This Mac's background engine: the same guard, and none once the app quits.
     if (isBackgroundEngineCommand(command)) {
       const still = stillAppPage(event);
-      return answerBackgroundEngineCommand(command, backgroundEngine, still, () => quitting);
+      return answerBackgroundEngineCommand(
+        command,
+        backgroundEngine,
+        still,
+        () => quitting,
+        () => shell.openExternal(LOGIN_ITEMS),
+      );
     }
     // Another computer's setup link is a credential: only the app's own page uses one, only while
     // that page is still there, and only values come back.
     if (isOtherComputerCommand(command))
-      return answerOtherComputerCommand(command, engine, stillAppPage(event));
+      return answerOtherComputerCommand(
+        command,
+        engine,
+        stillAppPage(event),
+        process.platform === "darwin" ? (url) => shell.openExternal(url) : undefined,
+      );
     // A machine reached over SSH: what runs there runs only for the app's own page.
     if (isMachineCommand(command))
       return answerMachineCommand(command, engine, stillAppPage(event), (link) =>
@@ -1820,6 +1843,8 @@ async function startInterface(): Promise<void> {
     const at = owner && menuAt(raw, event.sender.getZoomFactor(), owner.getContentBounds());
     if (owner && at) Menu.getApplicationMenu()?.popup({ window: owner, ...at });
   });
+  // A window put away is no one reading, also while it leaves full screen.
+  const inFront = () => !!window && !window.isDestroyed() && !putAway && window.isFocused();
   // System notifications (docs/design/notifications.md): made here from the engine's state, so
   // they come with the window closed too. Choosing one brings the window, which takes its task.
   // Only a person's own packaged app reaches the system: never a development build or a test.
@@ -1829,8 +1854,7 @@ async function startInterface(): Promise<void> {
     ),
     file: notificationFileAt(join(userDir, "notifications.json")),
     platform: process.platform,
-    // A window put away is no one reading, also while it leaves full screen.
-    focused: () => !!window && !window.isDestroyed() && !putAway && window.isFocused(),
+    focused: inFront,
     current: () => client.state,
     homes: engine!,
     ownEngine: engine!.local.state.connection.gatewayId,
@@ -1895,6 +1919,23 @@ async function startInterface(): Promise<void> {
     handle: (channel, answer) => ipcMain.handle(channel, answer),
     on: (channel, listen) => void ipcMain.on(channel, listen),
   });
+  // The chat somebody is at here: its answers don't also go to their phones (#5276). Never from a
+  // build that isn't told when a bot has the Mac.
+  if (process.platform === "darwin" && macMode !== "local") {
+    const following = followAtChat({
+      app,
+      power: powerMonitor,
+      inFront: () => !saver && inFront(),
+      driven: () => macDriven,
+      tell: (chat) => {
+        if (window && !window.isDestroyed()) sessions.get(window.webContents.id)?.present?.(chat);
+      },
+    });
+    atChat = following;
+    ipcMain.on("clawtrate:chat-on-screen", (event, chat: unknown) => {
+      if (fromAppPage(event)) following.show(chat);
+    });
+  }
   const sendState = (state: ClawtrateState) => {
     // A snapshot can fire after the window closed, during quit for one.
     if (!window || window.isDestroyed()) return;
@@ -2006,6 +2047,17 @@ const menuItem = createMenuBarItem(
   },
 );
 
+/** When a bot or a paired device last had this Mac: `Infinity` while one has it, 0 for never. */
+let macDriven = 0;
+let atChat: ReturnType<typeof followAtChat> | undefined;
+/** Who uses this Mac now, in the menu bar, and for who is at a chat. */
+const macActivity: typeof menuItem.activity = (actor) => {
+  if (actor) macDriven = Infinity;
+  else if (macDriven === Infinity) macDriven = Date.now();
+  atChat?.look();
+  menuItem.activity(actor);
+};
+
 const computer =
   macMode === "installed"
     ? computerLaunch(
@@ -2015,10 +2067,10 @@ const computer =
             socket,
             (stop, waits) =>
               botComputer(installedComputer(APP_ID, helpers(), stop, keyboard, waits)),
-            menuItem.activity,
+            macActivity,
             ended,
           ),
-        menuItem.activity,
+        macActivity,
         () => app.quit(),
       )
     : undefined;

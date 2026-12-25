@@ -7,6 +7,7 @@ import type {
   ChatFailed,
   ChatFinished,
   ChatGot,
+  ChatLinked,
   ChatPlaceSeen,
   ChatRead,
   ChatReadOf,
@@ -117,7 +118,7 @@ interface Attempt {
   later: boolean;
   workspace: string | null;
   person: string | null;
-  /** The app's own id at Slack, for the card once it is linked. In memory, as that card is. */
+  /** The app's own id at the service, for the card once it is linked. In memory, as that card is. */
   appId?: string;
   /** What ends it when nobody goes on with it. */
   stop: () => void;
@@ -134,6 +135,8 @@ interface Sign {
   alone?: true;
   /** What stands there says that its run waits in Clawtrate. */
   paused?: true;
+  /** What stands there says that it won't run, and its person started it in Clawtrate. */
+  late?: true;
 }
 
 export interface ChatServicesOptions {
@@ -204,7 +207,7 @@ const NOTE_MAX = 500;
 const named = (value: unknown): string | null =>
   (typeof value === "string" &&
     value
-      .replace(/[\p{Cc}\p{Cf}]+/gu, " ")
+      .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
       .trim()
       .slice(0, 200)) ||
   null;
@@ -266,6 +269,8 @@ export class ChatServices {
   /** The addresses each card was shown at after "See it". Never written down either. */
   readonly #copies = new Map<number, ReplyToken[]>();
   #copyOver = (): void => {};
+  /** What forgets the next address whose time is over. */
+  #addressOver = (): void => {};
   /** What waits for anyone, as last told, and what looks again when a yes would come too late. */
   #waits = "[]";
   #waitOver = (): void => {};
@@ -282,6 +287,10 @@ export class ChatServices {
   /** Each event whose thread says that its bot works, or that it waits, as `chat_signs` has them. */
   readonly #signs = new Map<number, Sign>();
   #key: ChatKey | undefined;
+  /** How far the service's clock is ahead of this one, as the last connection began. */
+  #ahead = 0;
+  /** While it reads what ended there: nothing is said before it knows all of that. */
+  #hushed = false;
   #closed = false;
 
   constructor(options: ChatServicesOptions) {
@@ -375,6 +384,7 @@ export class ChatServices {
     for (const { stop } of this.#attempts.values()) stop();
     this.#attempts.clear();
     this.#copyOver();
+    this.#addressOver();
     this.#waitOver();
     this.#listened();
     this.chat.close();
@@ -392,12 +402,23 @@ export class ChatServices {
       .map((row) => String(row.id));
   }
 
-  #ready({ ended, links, reading = [], reads, stopped }: ChatReadyHeard): void {
+  #ready({ at, ended, late = [], links, reading = [], reads, stopped }: ChatReadyHeard): void {
+    this.#ahead = at - this.#options.clock.now();
     this.#canRead = reads === true;
-    // Before anything else, as anything else may send.
-    for (const each of stopped as unknown[]) {
-      const { linkId, threadId } = (each ?? {}) as Payload;
-      if (stable(linkId) && typeof threadId === "string") this.#stopped(linkId, threadId);
+    // Before anything else, as anything else may send. Nothing goes until all of it is read.
+    this.#hushed = true;
+    try {
+      // First, as an answer that waits again with its card isn't stopped, and one on its way is.
+      for (const each of late as unknown[]) {
+        const { eventId, linkId } = (each ?? {}) as Payload;
+        if (stable(linkId) && stable(eventId)) this.#late(linkId, eventId);
+      }
+      for (const each of stopped as unknown[]) {
+        const { linkId, threadId } = (each ?? {}) as Payload;
+        if (stable(linkId) && typeof threadId === "string") this.#stopped(linkId, threadId);
+      }
+    } finally {
+      this.#hushed = false;
     }
     // First, as once nothing is left here the engine leaves when each of these is answered.
     const known = new Set(this.#held());
@@ -437,6 +458,16 @@ export class ChatServices {
     for (const [seq, sign] of theirs)
       if (this.chat.outcome(seq) === undefined) this.#signs.set(seq, sign);
       else this.#signOver(seq);
+  }
+
+  /**
+   * Its person read there that it won't run. Of one that goes on no more is said there. The answer a
+   * press was about waits again, and so does its card there.
+   */
+  #late(linkId: string, eventId: string): void {
+    const seq = this.chat.late(linkId, eventId);
+    const sign = seq !== undefined && this.#signs.get(seq);
+    if (sign) this.#signs.set(seq, { ...sign, late: true });
   }
 
   /** The service no longer has the link, or it can't be used there. */
@@ -533,7 +564,7 @@ export class ChatServices {
 
   /** Brings the service in line with the record: links that ended here, faces, cards. */
   #settle(): void {
-    if (this.#closed) return;
+    if (this.#closed || this.#hushed) return;
     const linked = new Set(this.chat.links().map(({ id }) => id));
     for (const [personId, attempt] of this.#attempts)
       if (attempt.through && !linked.has(attempt.through.id))
@@ -605,7 +636,10 @@ export class ChatServices {
     }
     const { eventId, linkId } = frame;
     if (!stable(linkId) || !stable(eventId)) return;
-    if (frame.t === "late") return this.chat.late(linkId, eventId);
+    if (frame.t === "late") {
+      this.#late(linkId, eventId);
+      return this.#settle();
+    }
     const given = deliveredOf(frame);
     const checked =
       given?.place.service === "discord"
@@ -613,6 +647,12 @@ export class ChatServices {
           ? undefined
           : discordChecked(this.#options.config.discordKey, frame, given)
         : given;
+    // Its person reads that it won't run, or has. This goes by the service's clock, whatever this one
+    // says. One set ahead since the connection began drops good presses until the next connection,
+    // and what that took to arrive isn't counted. Only the service's own refusal of what a press
+    // posts is exact.
+    const { until = Infinity } = checked?.what.kind === "press" ? checked.what : {};
+    if (this.#options.clock.now() + this.#ahead >= until) return;
     const result = checked === undefined ? "refused" : this.#take(checked);
     this.#socket.got({ t: "got", linkId, eventId, result });
     // After that word of it, as with its last link over the engine leaves.
@@ -630,7 +670,7 @@ export class ChatServices {
         if (what.press === "new-chat")
           return this.#pressed(eventId, linkId, place, sentAt, what.card, reply);
         if (what.press === "see") return this.#see(linkId, place, what.card, reply);
-        const taken = this.chat.press(place, linkId, what.card, what.press === "post");
+        const taken = this.chat.press(place, linkId, what.card, what.press === "post", eventId);
         this.#settle();
         return taken ? "running" : "duplicate";
       }
@@ -680,7 +720,10 @@ export class ChatServices {
       ...(reply && { replyUntil: reply.until, alone: true }),
     });
     if ("seq" in received) {
-      if (reply) this.#tokens.set(received.seq, reply);
+      if (reply) {
+        this.#tokens.set(received.seq, reply);
+        this.#addresses();
+      }
       const { threadId } = place;
       const sign = { linkId, threadId, eventId, ...(reply && { reply: reply.token }) };
       this.#signs.set(received.seq, sign);
@@ -714,14 +757,16 @@ export class ChatServices {
   ): ChatGot["result"] {
     const link = this.chat.hears(place, linkId);
     if (link === undefined) return this.#held().includes(linkId) ? "refused" : "gone";
-    const to = { linkId, threadId: place.threadId, ...(reply && { reply: reply.token }) };
+    const to = { linkId, threadId: place.threadId, eventId, ...(reply && { reply: reply.token }) };
     const line = `New chat. What should ${this.#nameOf(link.botId)} do?`;
     const had = this.#db.prepare("SELECT 1 FROM chat_offers WHERE card = ?").get(eventId);
     if (had === undefined && this.chat.hourFull(linkId)) return "full";
     // Kept by the event, so one handed over twice counts once.
     if (this.#offer(eventId, to, line, null)) {
       this.chat.newChat(linkId, place.threadId);
-      this.#tell(to, link.audience === "private" || reply !== undefined, eventId, line);
+      const alone = link.audience === "private" || reply !== undefined;
+      // After this engine's word of it: before that it would count as one that runs.
+      queueMicrotask(() => this.#tell(to, alone, eventId, line));
     }
     // Nothing runs, so its place shows no sign of work.
     return "duplicate";
@@ -733,7 +778,7 @@ export class ChatServices {
    */
   offerNewChat(turnId: string, line: string): void {
     const row = this.#db
-      .prepare("SELECT seq, link_id, thread_id FROM chat_events WHERE turn_id = ?")
+      .prepare("SELECT seq, link_id, thread_id, event_id FROM chat_events WHERE turn_id = ?")
       .get(turnId);
     if (row === undefined || row.thread_id === null) return;
     const seq = Number(row.seq);
@@ -741,6 +786,7 @@ export class ChatServices {
     const to = {
       linkId: String(row.link_id),
       threadId: String(row.thread_id),
+      eventId: String(row.event_id),
       ...(reply !== undefined && { reply }),
     };
     const card = `new-chat-${seq}`;
@@ -801,14 +847,40 @@ export class ChatServices {
 
   /** Shows each reply that waits for a yes once, and takes back those that are settled. */
   #cards(): void {
-    const now = this.#options.clock.now();
-    for (const [seq, reply] of this.#tokens) if (now >= reply.until) this.#tokens.delete(seq);
+    this.#addresses();
     if (this.#socket.reachable) {
       this.#showCards();
       this.#takeCards();
     }
-    for (const tokens of [this.#tokens, this.#copies])
-      for (const seq of tokens.keys()) if (this.chat.outcome(seq) !== undefined) tokens.delete(seq);
+    for (const seq of [...this.#tokens.keys(), ...this.#copies.keys()]) {
+      const outcome = this.chat.outcome(seq);
+      if (outcome === undefined) continue;
+      // The press it was settled by may still have come too late, and then it waits again.
+      if (outcome === "posted" || this.chat.pressed(seq) === undefined) this.#forget(seq);
+    }
+  }
+
+  /** Forgets each address whose time is over, by itself too: nothing else may happen by then. */
+  #addresses(): void {
+    const { clock } = this.#options;
+    const now = clock.now();
+    for (const [seq, { until }] of this.#tokens) if (until <= now) this.#tokens.delete(seq);
+    for (const [seq, all] of this.#copies) {
+      const left = all.filter(({ until }) => until > now);
+      if (left.length > 0) this.#copies.set(seq, left);
+      else this.#copies.delete(seq);
+    }
+    const kept = [...this.#tokens.values(), ...[...this.#copies.values()].flat()];
+    const next = Math.min(...kept.map(({ until }) => until));
+    this.#addressOver();
+    this.#addressOver =
+      kept.length === 0 ? () => {} : clock.after(next - now, () => this.#addresses());
+  }
+
+  /** Nothing more goes to an answer's addresses. */
+  #forget(seq: number): void {
+    this.#tokens.delete(seq);
+    this.#copies.delete(seq);
   }
 
   #showCards(): void {
@@ -880,9 +952,17 @@ export class ChatServices {
       db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
       const no = row.state === "asking" || row.outcome === "ended" || row.outcome === "expired";
       const gone = { as: "card-gone", card: String(row.answer_digest), posted: !no } as const;
-      const to = { linkId: String(row.link_id), threadId: String(row.thread_id ?? "") };
+      const eventId = this.chat.pressed(seq);
+      const to = {
+        linkId: String(row.link_id),
+        threadId: String(row.thread_id ?? ""),
+        ...(eventId !== undefined && { eventId }),
+      };
       const reply = this.#tokens.get(seq)?.token;
-      void this.#send({ ...to, ...(reply !== undefined && { reply }) }, gone);
+      void this.#send({ ...to, ...(reply !== undefined && { reply }) }, gone).then((sent) => {
+        if (this.#closed || sent === "unsent" || sent.outcome !== "posted") return;
+        if (this.chat.outcome(seq) !== undefined) this.#forget(seq);
+      });
       for (const { token, until } of this.#copies.get(seq) ?? [])
         if (now < until) void this.#send({ ...to, reply: token }, gone);
     }
@@ -949,6 +1029,7 @@ export class ChatServices {
   #pauses(): void {
     if (!this.#socket.reachable) return;
     for (const [seq, { paused = false, ...sign }] of this.#signs) {
+      if (sign.late) continue;
       const now = this.chat.paused(seq);
       if (now === undefined || now === paused) continue;
       this.#signs.set(seq, { ...sign, ...(now && { paused: true }) });
@@ -1219,8 +1300,9 @@ export class ChatServices {
   }
 
   /**
-   * A channel in a workspace where the person's direct messages are linked: they only mention the
-   * app there. Where the service can't do it, they sign in once more, as for a first link.
+   * A channel at a service where the person's direct messages are linked: they only mention the app
+   * there, or use its command. Where the channel service can't do it, they sign in once more, as for
+   * a first link.
    */
   #channel: DirectCall = async ({ linkId }, signal, caller) => {
     const who = this.#who(caller);
@@ -1246,7 +1328,7 @@ export class ChatServices {
       this.#socket.call({ kind: "channel", linkId: link.id }, (answered) => {
         const { request, until } = valueOf<ChatBegun>(answered) ?? {};
         const live = this.#attempts.get(personId) === attempt && !signal.aborted;
-        // In the same step as the answer: the mention can be the very next frame.
+        // In the same step as the answer: the place can be the very next frame.
         if (live && lasting(request, until)) {
           attempt.request = request;
           this.#lasts(personId, attempt, until!);
@@ -1463,6 +1545,11 @@ export class ChatServices {
         (result) => {
           if (typeof result === "string" || !result.ok || this.#attempts.get(personId) !== attempt)
             return resolve(result);
+          const server = named(valueOf<ChatLinked>(result)?.server);
+          if (server !== null)
+            this.#db
+              .prepare("UPDATE chat_service_links SET workspace = ? WHERE id = ?")
+              .run(server, linkId);
           const to: ChatPlace = { ...place, threadId: null };
           // The service may have said by now that the one before is over.
           const before = this.chat.links().find(({ id }) => id === there?.id)?.id;
@@ -1692,6 +1779,8 @@ export class ChatServices {
             ...place,
             // Of a private conversation it is that person's own id.
             ...(mine && { placeId }),
+            // Discord names a channel to whoever links it, also one that others there can't see.
+            ...(!mine && at.service === "discord" && { place: null, workspace: null }),
             botId: link?.botId ?? String(row.bot_id),
             by: mine ? null : this.#personName(String(row.person_id)),
             linkedAt: link?.linkedAt ?? Number(row.linked_at),
@@ -1762,12 +1851,17 @@ const same = (
   link.placeId === place.placeId &&
   link.audience === place.audience;
 
-/** The same person, by the same installation of the app. */
+/**
+ * The same person, by the same installation of the app: in Slack in the same workspace, in Discord
+ * in any server, as their own conversation there is in none.
+ */
 const samePerson = (link: ChatPlace, place: ChatServicePlace): boolean =>
   link.service === place.service &&
   link.installationId === place.installationId &&
-  link.workspaceId === place.workspaceId &&
-  link.senderId === place.senderId;
+  link.senderId === place.senderId &&
+  (link.service === "discord"
+    ? place.workspaceId !== "@me"
+    : link.workspaceId === place.workspaceId);
 
 /** The id of a linking at the service, with the time it lasts until. */
 const lasting = (request: unknown, until: unknown): request is string =>

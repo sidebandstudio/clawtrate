@@ -198,12 +198,25 @@ export function ComputersList({
         {removed && (
           <p className="settings-note mh-removed" role="status" data-testid="machine-removed">
             {removed.line}
-            {removed.lingerOffCommand && (
+            {(removed.lingerOffCommand || removed.tailscaleOff) && (
               <>
                 <InfoTip id={infoId} about={removed.line} />
                 <InfoCard id={infoId} block>
-                  {W.lingering}
-                  <Code line={removed.lingerOffCommand} />
+                  {/* What the line speaks of comes first. */}
+                  {removed.tailscaleOff && (
+                    <>
+                      {removed.tailscaleOff.line}
+                      {removed.tailscaleOff.commands.map((command) => (
+                        <Code key={command} line={command} />
+                      ))}
+                    </>
+                  )}
+                  {removed.lingerOffCommand && (
+                    <>
+                      {W.lingering}
+                      <Code line={removed.lingerOffCommand} />
+                    </>
+                  )}
                 </InfoCard>
               </>
             )}
@@ -235,7 +248,7 @@ export function ComputersList({
                       computersWords.thisDevice
                     ) : (
                       <>
-                        {hereOffOf(machine)}
+                        {hereOffOf(machine, connection)}
                         {/* No full stop where bots or its state follow on the same line. */}
                         {named === null &&
                           (stateOf(machine, null) ? <span className="mh-stop">.</span> : ".")}
@@ -320,7 +333,6 @@ export function ComputersList({
               <SettingsCard>
                 <SettingsOpenRow
                   icon={<PhoneIcon />}
-                  tile
                   title={OTHER_WORDS.phones}
                   line={paired.map((device) => device.name).join(", ")}
                   value={computersWords.paired}
@@ -334,7 +346,6 @@ export function ComputersList({
               <SettingsCard>
                 <SettingsOpenRow
                   icon={<PhoneIcon />}
-                  tile
                   title={W.yourPhone}
                   line={phonesLineOf(living, here)}
                   onOpen={onPhone}
