@@ -252,8 +252,9 @@ export function HelpSheet({
           setDoing(null);
           return checkAgain();
         }
+        const title = end.reason === "busy" ? W.beingInstalled(name) : W.didntInstall(name);
         const why = INSTALL_ENDS[end.reason]?.(name, machineName(state.connection));
-        said(key, why ? `${W.didntInstall(name)} ${why}` : W.didntInstall(name));
+        said(key, why ? `${title} ${why}` : title);
       }, refused);
       return;
     }
