@@ -161,14 +161,9 @@ let saved: Saved | null = null;
 let seq = 0;
 const listeners = new Set<() => void>();
 
-// The number of the last save of each bot's job here, by gateway and bot.
-const savesOf = new Map<string, number>();
-const saveKey = (scope: string | null, botId: string) => JSON.stringify([scope, botId]);
-
 export function noteJobSaved(scope: string | null, botId: string, job: string): void {
   seq += 1;
   saved = { scope, botId, job, seq };
-  savesOf.set(saveKey(scope, botId), seq);
   for (const listener of listeners) listener();
 }
 
@@ -192,19 +187,6 @@ export function useSavedJob(botId: string, scope: string | null, since: number):
     () => saved,
   );
   return savedJobFor(botId, scope, since);
-}
-
-/** The number of the last save here of `botId`'s job on `scope`: 0 before any. */
-export function useJobSave(botId: string, scope: string | null): number {
-  useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => saved,
-    () => saved,
-  );
-  return savesOf.get(saveKey(scope, botId)) ?? 0;
 }
 
 /** How many more times a bot's job is read after a failed read while the view stays open. */

@@ -1,9 +1,8 @@
 // Settings › Providers on the engine, dark and light at 1440 and dark at phone width: each
 // subscription with its agent's logo, its plan, Default where its agent's new bots start and the
-// faces of its bots, then each bot with its job and what it runs on. A bot's row opens the sheet its
-// own settings open, and one press there moves it; Add account opens the page that adds a
-// subscription; View all usage opens Usage. Each bot's job is read once as the list opens. The
-// subscriptions and bots are made up.
+// faces of its bots, then each bot with its label and what it runs on. A bot's row opens the
+// sheet its own settings open, and one press there moves it; Add account opens the page that adds a
+// subscription; View all usage opens Usage. The subscriptions and bots are made up.
 import { test, type Page } from "@playwright/test";
 import type { BotBinding, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
 import {
@@ -120,7 +119,6 @@ async function providers(page: Page, signedOut = false) {
 async function openProviders(page: Page, theme: Theme = "dark", signedOut = false) {
   await openFixture(page, ADMIN, theme);
   await providers(page, signedOut);
-  await countJobReads(page);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings
@@ -131,28 +129,7 @@ async function openProviders(page: Page, theme: Theme = "dark", signedOut = fals
   return settings;
 }
 
-/** Each bot's job reads from here on, counted on the page by bot id, and answered as always. */
-async function countJobReads(page: Page) {
-  await page.evaluate(() => {
-    const fixture = (
-      window as unknown as {
-        clawtrateFixture: { invoke(command: { type: string; botId?: string }): Promise<unknown> };
-      }
-    ).clawtrateFixture;
-    const counted = window as unknown as { jobReads: Record<string, number> };
-    counted.jobReads = {};
-    const invoke = fixture.invoke.bind(fixture);
-    fixture.invoke = (command) => {
-      if (command.type === "readBotJob")
-        counted.jobReads[command.botId!] = (counted.jobReads[command.botId!] ?? 0) + 1;
-      return invoke(command);
-    };
-  });
-}
-const jobReads = (page: Page) =>
-  page.evaluate(() => (window as unknown as { jobReads: Record<string, number> }).jobReads);
-
-/** Every bridge command from here on, kept on the page and answered as done; job reads answered as always. */
+/** Every bridge command from here on, kept on the page and answered as done. */
 async function keepCommands(page: Page) {
   await page.evaluate(() => {
     const fixture = (
@@ -162,9 +139,7 @@ async function keepCommands(page: Page) {
     ).clawtrateFixture;
     const kept = window as unknown as { commands: { type: string }[] };
     kept.commands = [];
-    const invoke = fixture.invoke.bind(fixture);
     fixture.invoke = (command) => {
-      if (command.type === "readBotJob") return invoke(command);
       kept.commands.push(command);
       return Promise.resolve();
     };
@@ -182,7 +157,7 @@ for (const size of [WIDE, PHONE]) {
     test.describe(`Settings › Providers ${theme} ${size.name}`, () => {
       test.use(contextFor(size, theme));
 
-      test("#4656: each subscription with its plan, its Default and its bots' faces, then each bot with its job and what it runs on", async ({
+      test("#4656: each subscription with its plan, its Default and its bots' faces, then each bot with its label and what it runs on", async ({
         page,
       }) => {
         const settings = await openProviders(page, theme);
@@ -217,7 +192,7 @@ for (const size of [WIDE, PHONE]) {
         ).toBeVisible();
         const bots = settings.getByTestId("providers-bots");
         await expect(bots.getByTestId("providers-bot-otto")).toContainText(
-          "Looks after the home server",
+          "home server operations",
         );
         // Named as its subscription's row names it.
         await expect(bots.getByTestId("providers-bot-otto").locator(".sp-value")).toHaveText(
@@ -226,14 +201,6 @@ for (const size of [WIDE, PHONE]) {
         await expect(bots.getByTestId("providers-bot-marlow").locator(".sp-value")).toHaveText(
           "Claude Code · Work",
         );
-        // Each bot's job, read once as the list opened.
-        const listed = await bots
-          .locator('[data-testid^="providers-bot-"]')
-          .evaluateAll((rows) =>
-            rows.map((row) => row.getAttribute("data-testid")!.slice("providers-bot-".length)),
-          );
-        expect(listed.length).toBeGreaterThan(0);
-        expect(await jobReads(page)).toEqual(Object.fromEntries(listed.map((id) => [id, 1])));
         await expect(settings.locator('[data-page="add-subscription"]')).toHaveText("Add account");
         await expect(settings.getByRole("button", { name: "View all usage" })).toBeVisible();
         await picture(page, `settings-page-providers-${theme}-${size.name}.png`);
