@@ -32,9 +32,10 @@
           - paragraph: Installed
         - listitem:
           - paragraph: Sign-in didn't finish.
-          - paragraph: Try again, or sign in inside Claude Code itself, then press Check again.
+          - paragraph: Try again. Your browser opens a page where you sign in with your Claude account.
           - button "Sign in"
           - button "Check again"
+          - group: Other ways
     - listitem:
       - paragraph: Codex
       - paragraph: Works with any ChatGPT plan, even the free one. Not on this Mac.
