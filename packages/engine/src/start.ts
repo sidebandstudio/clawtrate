@@ -941,13 +941,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     if (fixedPort !== undefined && port !== undefined && !(await fixedPort.free(port))) {
       throw new PortTakenError(port);
     }
+    /** Whether the start has done all it does: until then, the port kept before it stays. */
+    let started = false;
     /**
      * The port is kept while something points at it (a device session, an entry or a leftover of
      * the tunnel on record) and forgotten once nothing does.
      */
     const settlePort = (): void => {
       try {
-        if (server === undefined || record === undefined) return;
+        if (!started || server === undefined || record === undefined) return;
         const needed =
           fixedPort !== undefined || record.deviceRows().all().length > 0 || tunnelHolds(folder);
         if (needed) record.rememberPort(server.port);
@@ -1121,7 +1123,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       throw fixed !== undefined && taken ? new PortTakenError(fixed) : error;
     });
     tunnel?.listening(server.port);
-    settlePort();
     // On the local network again when it was on, with the key and certificate kept: a taken port or
     // a missing certificate is said, and the engine serves on as it does without it.
     await lan?.start();
@@ -1329,6 +1330,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);
     }
     running = true;
+    started = true;
+    settlePort();
     // Open to apps now. A failure here changes nothing for this start, so it never ends it.
     try {
       endAbandoned(folder, version, options.programRoot);
