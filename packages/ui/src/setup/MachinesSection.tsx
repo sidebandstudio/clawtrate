@@ -1284,11 +1284,11 @@ const tailscaleOf = (result: MachineResult) => {
 /** The line once a computer added over SSH is removed, with what Tailscale may still serve. */
 export const removedSsh = (name: string, result: MachineResult): Removed => {
   const commands = tailscaleOf(result);
-  const removed = { line: W.removedSsh(name), lingerOffCommand: lingerOf(result) };
-  if (commands.length === 0) return removed;
+  const lingerOffCommand = lingerOf(result);
+  if (commands.length === 0) return { line: W.removedSsh(name), lingerOffCommand };
   return {
-    line: `${removed.line} ${W.tailscaleMayStay}`,
-    lingerOffCommand: removed.lingerOffCommand,
+    line: W.removedSshTailscale(name),
+    lingerOffCommand,
     tailscaleOff: { line: W.tailscaleOff(name, commands.length > 1), commands },
   };
 };

@@ -4,10 +4,10 @@
   - heading "Computers" [level=3]
   - button "Add computer"
   - status:
-    - text: Removed Clawtrate from homelab. Your bots and their files stay there. Clawtrate's address on Tailscale may stay.
-    - button "About Removed Clawtrate from homelab. Your bots and their files stay there. Clawtrate's address on Tailscale may stay." [expanded]
+    - text: Removed Clawtrate from homelab. Your bots and their files stay there, and its address on Tailscale may too.
+    - button "About Removed Clawtrate from homelab. Your bots and their files stay there, and its address on Tailscale may too." [expanded]
     - note:
-      - text: "If it's still there, it leads nowhere. To remove it, run this on homelab:"
+      - text: "If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run this on homelab:"
       - code: tailscale serve --https=443 --set-path=/ off
       - button "Copy"
   - group "Where your bots live":

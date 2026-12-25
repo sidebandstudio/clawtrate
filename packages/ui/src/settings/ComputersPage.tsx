@@ -202,18 +202,19 @@ export function ComputersList({
               <>
                 <InfoTip id={infoId} about={removed.line} />
                 <InfoCard id={infoId} block>
-                  {removed.lingerOffCommand && (
-                    <>
-                      {W.lingering}
-                      <Code line={removed.lingerOffCommand} />
-                    </>
-                  )}
+                  {/* What the line speaks of comes first. */}
                   {removed.tailscaleOff && (
                     <>
                       {removed.tailscaleOff.line}
                       {removed.tailscaleOff.commands.map((command) => (
                         <Code key={command} line={command} />
                       ))}
+                    </>
+                  )}
+                  {removed.lingerOffCommand && (
+                    <>
+                      {W.lingering}
+                      <Code line={removed.lingerOffCommand} />
                     </>
                   )}
                 </InfoCard>

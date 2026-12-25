@@ -429,11 +429,12 @@ export const MACHINES_WORDS = {
   removedSsh: (name: string) =>
     `Removed Clawtrate from ${name}. Your bots and their files stay there.`,
   lingering: "Lingering stays on. Other programs may use it. To turn it off: ",
-  /** After the removed line, when the engine's record still held an entry on Tailscale. */
-  tailscaleMayStay: "Clawtrate's address on Tailscale may stay.",
-  /** Behind its "i": what such an address does, and where to run the commands that remove it. */
+  /** The removed line when the engine's record still held an entry on Tailscale. */
+  removedSshTailscale: (name: string) =>
+    `Removed Clawtrate from ${name}. Your bots and their files stay there, and its address on Tailscale may too.`,
+  /** Behind its "i": where such an address points, and where to run the commands that remove it. */
   tailscaleOff: (name: string, several: boolean) =>
-    `If it's still there, it leads nowhere. To remove it, run ${several ? "these" : "this"} on ${name}: `,
+    `If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run ${several ? "these" : "this"} on ${name}: `,
   cantReach: (name: string) => `Couldn't reach ${name} to remove Clawtrate.`,
   cantRemove: (name: string) =>
     `Couldn't remove Clawtrate from ${name}. It's still installed there, and your bots keep running.`,

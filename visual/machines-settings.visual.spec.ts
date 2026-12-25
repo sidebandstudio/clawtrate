@@ -459,12 +459,12 @@ for (const theme of ["dark", "light"] as const) {
         await expect(sheet).toHaveCount(0);
         const line = settings.getByTestId("machine-removed");
         await expect(line).toContainText(
-          "Removed Clawtrate from homelab. Your bots and their files stay there. Clawtrate's address on Tailscale may stay.",
+          "Removed Clawtrate from homelab. Your bots and their files stay there, and its address on Tailscale may too.",
         );
         await line.getByRole("button", { name: /^About/ }).click();
         await expect(
           settings.getByText(
-            "If it's still there, it leads nowhere. To remove it, run this on homelab:",
+            "If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run this on homelab:",
           ),
         ).toBeVisible();
         await expect(
@@ -472,6 +472,27 @@ for (const theme of ["dark", "light"] as const) {
         ).toBeVisible();
         await expect(settings.getByText(/Lingering/)).toHaveCount(0);
         await picture(page, name("removed-tailscale"));
+      });
+
+      test("#5139: removed with lingering on too: the address comes first, then lingering", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, onBox(), {
+          state: "removed",
+          lingering: "on",
+          lingerOffCommand: "loginctl disable-linger sam",
+          tailscaleOffCommands: ["tailscale serve --https=443 --set-path=/ off"],
+        });
+        await machinePage(page, settings, "ssh");
+        const sheet = await removeSheet(page, settings, /^Remove Clawtrate from homelab/);
+        await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+        await expect(sheet).toHaveCount(0);
+        const line = settings.getByTestId("machine-removed");
+        await line.getByRole("button", { name: /^About/ }).click();
+        await expect(line).toContainText(
+          /If the address is still there.*tailscale serve.*Lingering stays on.*loginctl disable-linger sam/s,
+        );
+        await picture(page, name("removed-tailscale-lingering"));
       });
 
       test("a computer added with a setup code: its page", async ({ page }) => {

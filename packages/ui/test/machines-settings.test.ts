@@ -235,16 +235,28 @@ describe("a removal that leaves an address on Tailscale", () => {
 
   it("#5139: says plainly that the address may stay, with the command that removes it behind its i", () => {
     expect(removed({ tailscaleOffCommands: [off(443)] })).toEqual({
-      line: "Removed Clawtrate from homelab. Your bots and their files stay there. Clawtrate's address on Tailscale may stay.",
+      line: "Removed Clawtrate from homelab. Your bots and their files stay there, and its address on Tailscale may too.",
       lingerOffCommand: null,
       tailscaleOff: {
-        line: "If it's still there, it leads nowhere. To remove it, run this on homelab: ",
+        line: "If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run this on homelab: ",
         commands: [off(443)],
       },
     });
     expect(removed({ tailscaleOffCommands: [off(8443), off(443)] }).tailscaleOff?.line).toBe(
-      "If it's still there, it leads nowhere. To remove it, run these on homelab: ",
+      "If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run these on homelab: ",
     );
+  });
+
+  it("#5139: names the address, not lingering, when both stay on", () => {
+    const linger = "loginctl disable-linger sam";
+    const both = removed({
+      lingering: "on",
+      lingerOffCommand: linger,
+      tailscaleOffCommands: [off(443)],
+    });
+    expect(both.lingerOffCommand).toBe(linger);
+    expect(both.tailscaleOff?.line).toMatch(/^If the address is still there, /);
+    expect(both.tailscaleOff?.commands).toEqual([off(443)]);
   });
 
   it("#5139: says nothing of Tailscale when the removal named no command, or none of the package's", () => {
