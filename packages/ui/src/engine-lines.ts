@@ -179,6 +179,12 @@ export const settingJobWords = (line: SettingChanged): string | null =>
     ? `“${line.job}${line.jobCut ? "…" : ""}”`
     : null;
 
+/** A bot one suggested, in words alone: that nothing is made yet, or what was. */
+export const suggestedBotWords = (line: Extract<EngineLine, { kind: "bot-proposed" }>): string =>
+  line.receipt === null
+    ? `Suggested a new bot: ${line.name}. It isn't made yet. You can make it in New bot.`
+    : `Created ${line.receipt.name}.`;
+
 type RunSettingChanged = Extract<EngineLine, { kind: "run-setting-changed" }>;
 
 /**
@@ -357,6 +363,8 @@ export function engineLineWords(
         after: " is in the way. It was left as it is.",
       };
     }
+    case "bot-proposed":
+      return plain(suggestedBotWords(line));
     case "skills-left":
       return plain(`${line.count} more couldn't be set up.`);
     case "tools-shadowed": {

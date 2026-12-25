@@ -1208,6 +1208,17 @@ const engineLine = union<EngineLine, "kind">("kind")({
       name: text(BOT_TEAM_NAME_MAX_CHARS * 2 + 2),
     }),
   }),
+  "bot-proposed": object<Extract<EngineLine, { kind: "bot-proposed" }>>()({
+    kind: ENUM,
+    botId: BRIEF_ID,
+    proposalId: BRIEF_ID,
+    name: LINE_NAME,
+    job: text(MAX_NEW_BOT_JOB_CHARS),
+    receipt: object<NonNullable<Extract<EngineLine, { kind: "bot-proposed" }>["receipt"]>>()({
+      botId: BRIEF_ID,
+      name: LINE_NAME,
+    }),
+  }),
   "runs-on-changed": object<Extract<EngineLine, { kind: "runs-on-changed" }>>()({
     kind: ENUM,
     botId: ID,

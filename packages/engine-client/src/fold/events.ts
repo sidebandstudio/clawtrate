@@ -337,6 +337,26 @@ function lineUndone(
   };
 }
 
+/** The proposal of the kind on the event's message, with the receipt the engine gives it now. */
+function answered(
+  record: TaskRecord,
+  { payload }: StoredEvent,
+  kind: "bot-team-proposed" | "bot-proposed",
+): TaskRecord {
+  const messageId = text(payload, "messageId");
+  return {
+    ...record,
+    messages: change(
+      record.messages,
+      ({ id, line }) => id === messageId && line?.kind === kind,
+      (message) => ({
+        ...message,
+        line: { ...message.line!, receipt: payload.receipt } as Message["line"],
+      }),
+    ),
+  };
+}
+
 /**
  * A bot message begins now, or a steer is sent into its turn now, after every item its turn holds
  * (`TaskRecord.begun`), unless the record already knows the message: then where it began is known
@@ -600,24 +620,10 @@ export const PROJECT: Record<string, Projector> = {
       ),
     };
   },
-  // The same for a proposed bot team's card, once the team was saved from it.
-  "botTeam.proposal.receipt": (record, event) => {
-    const messageId = text(event.payload, "messageId");
-    return {
-      ...record,
-      messages: change(
-        record.messages,
-        (message) =>
-          message.id === messageId &&
-          message.line?.kind === "bot-team-proposed" &&
-          message.line.receipt === null,
-        (message) => ({
-          ...message,
-          line: { ...message.line!, receipt: event.payload.receipt } as Message["line"],
-        }),
-      ),
-    };
-  },
+  // The same for a proposed bot team's card, once the team was saved from it, and for a suggested
+  // bot's, once it was made from it.
+  "botTeam.proposal.receipt": (record, event) => answered(record, event, "bot-team-proposed"),
+  "bot.proposal.receipt": (record, event) => answered(record, event, "bot-proposed"),
   // A newer write of the setting a bot's line changed: the line's Undo is gone.
   "setting.replaced": (record, event) => {
     const messageId = text(event.payload, "messageId");

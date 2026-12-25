@@ -17,6 +17,7 @@ import {
   withModelsOf,
   type AccountsState,
   type Bot,
+  type BotTeamPress,
   type BotHome,
   type ConnectionState,
   type CreatedBot,
@@ -129,6 +130,8 @@ export type CreateChoices = {
   avatar?: string | null;
   /** First setup's starter bots, made once the bot is. */
   starters?: readonly StarterBotId[];
+  /** The card New bot was opened from, on the engine this goes to: a bot's suggestion. */
+  proposal?: BotTeamPress;
 };
 
 /** The Create as it goes: `id`, its own on the engine, is the same for every try. */
@@ -142,6 +145,7 @@ export const createCommand = (choices: CreateChoices, stamp: GatewayStamp, id?: 
   effort: choices.effort,
   ...(choices.job === undefined ? {} : { job: choices.job }),
   permissions: choices.permissions,
+  ...(choices.proposal === undefined ? {} : { proposal: choices.proposal }),
   // The host refuses it unless this is still the connection, and the target, it names.
   stamp,
   ...(id === undefined ? {} : { commandId: id }),
@@ -200,8 +204,24 @@ function takeUp(typed: unknown): void {
   if (other === typed) return;
   const at = putBy.indexOf(typed);
   if (at >= 0) putBy.splice(at, 1);
-  if (other !== null) putBy.push(other);
+  if (other !== null && !isSuggested(other)) putBy.push(other);
   remember(DRAFT, typed);
+}
+
+/** A new bot as a bot suggested it: its card, and the engine `on` that has the card. */
+export type SuggestedBot = {
+  name: string;
+  job: string;
+  proposal: BotTeamPress;
+  on: string | null;
+};
+/** Whether New bot's draft came from a card, which keeps its words: the draft goes with the dialog. */
+export const isSuggested = (kept: unknown): boolean =>
+  (kept as { draft?: { suggested?: unknown } } | null)?.draft?.suggested !== undefined;
+
+/** New bot is opened from a bot's suggestion, filled in; a draft of the person's own is put by. */
+export function openSuggested({ name, job, proposal, on }: SuggestedBot): void {
+  takeUp({ draft: { name, job, suggested: { proposal, on } }, step: "look" });
 }
 
 /** New bot's draft as it opens on the engine `on`, the computer `homeId`, with those `bots`. */
@@ -575,7 +595,8 @@ function failAway(attempt: CreateAttempt, first: boolean, why: string): boolean 
   const { on, typed } = attempt;
   if (!createFailed.give({ why, on, first, typed })) return false;
   attemptDone(attempt, first);
-  if (typed === undefined) return true;
+  // A card keeps its own words.
+  if (typed === undefined || isSuggested(typed)) return true;
   keepTyped((typed as { draft?: unknown }).draft ?? typed, on);
   if (first) remember(firstDraft(on), typed);
   else putBy.push(typed);

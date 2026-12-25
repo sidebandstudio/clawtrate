@@ -572,7 +572,7 @@ export type ToolResult =
       readonly startedTaskId?: string;
       readonly png?: string;
       readonly title?: string;
-      /** It found what it was to make already there, and made nothing. */
+      /** It made nothing: what it was to make was there already, or was only suggested. */
       readonly existed?: true;
       /** Told the work item of this call once the engine knows it, for a call that did its work. */
       readonly placed?: (itemId: string) => void;
@@ -612,7 +612,8 @@ export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
   ): Promise<readonly OutgoingFile[] | undefined>;
   /**
    * Whether a call would find what an earlier attempt of its turn did already, and so do nothing
-   * (`madeAlready`): nobody is asked about it, and it isn't counted for a card. It only reads.
+   * (`madeAlready`), or only show the person a card to make it from: nobody is asked about it, and it
+   * isn't counted for a card. It only reads.
    */
   doneBefore?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): boolean;
   /**
