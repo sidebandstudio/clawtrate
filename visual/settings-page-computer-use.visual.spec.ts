@@ -200,10 +200,6 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(section.getByTestId("computer-use-session")).toContainText(
           "Watch, take over or stop",
         );
-        await expect(section.getByRole("link", { name: "How it works" })).toHaveAttribute(
-          "href",
-          "https://clawtrate.dev/docs/#watch-a-bot-s-computer",
-        );
         await picture(page, name("bots"));
       });
 
@@ -235,12 +231,6 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           "Bots on this Mac",
           "During a session",
         ]);
-        const guide = section.getByRole("link", { name: "How it works" });
-        await expect(
-          section
-            .getByRole("group", { name: "Mac permissions" })
-            .getByRole("link", { name: "How Mac permissions work" }),
-        ).toHaveAttribute("href", (await guide.getAttribute("href"))!);
         await expect(section.getByTestId("computer-use-set-up")).toHaveCSS("height", "36px");
       });
 
@@ -295,6 +285,31 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
             `${name} Clawtrate can’t tell right now whether ${name} is on.`,
           );
         expect((await bots.boundingBox())!.y).toBeCloseTo(before, 0);
+      });
+
+      test("#5506: How it works says the three steps in a sheet, with the guide at its end, from the card and beside Mac permissions", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "&mac-permissions=");
+        const sheet = page.getByRole("dialog", { name: "Computer use" });
+        for (const name of ["How Mac permissions work", "How it works"]) {
+          const opener = section.getByRole("button", { name, exact: true });
+          await opener.click();
+          await expect(sheet.locator(".sp-title")).toHaveText([
+            "1. Choose what a bot may do",
+            "2. Set up the Mac",
+            "3. Approve a task",
+          ]);
+          await expect(sheet.getByRole("link", { name: "Read the guide" })).toHaveAttribute(
+            "href",
+            "https://clawtrate.dev/docs/#watch-a-bot-s-computer",
+          );
+          if (name === "How it works")
+            await picture(page, `settings-computer-use-how-${theme}-${size.name}.png`);
+          await sheet.getByRole("button", { name: "Done" }).click();
+          await expect(sheet).toHaveCount(0);
+          await expect(opener).toBeFocused();
+        }
       });
 
       test("#4657: a bot's switch here turns its Mac access on, as its own settings do", async ({
@@ -596,7 +611,7 @@ test.describe("#4657: the setup card and the keyboard", () => {
     await expect(card).toHaveCount(0);
     const section = page.getByTestId("computer-use");
     await expect(section.getByRole("heading", { name: "Let bots use this Mac" })).toBeVisible();
-    await expect(section.getByRole("link", { name: "How it works" })).toBeFocused();
+    await expect(section.getByRole("button", { name: "How it works" })).toBeFocused();
   });
 });
 

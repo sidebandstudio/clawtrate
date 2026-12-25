@@ -3319,6 +3319,11 @@ export interface ShellAgent {
    */
   programNeeds?: "runs" | "asks";
   /**
+   * The first number of the program's version, when it is a later one than any tried: no bot runs
+   * on it yet, and nothing else of the program was looked at. Not there for any other.
+   */
+  programUntried?: number;
+  /**
    * The models the program gave at the last look that listed them, kept in the record; empty
    * when it gave none, which `modelsListed` false says.
    */

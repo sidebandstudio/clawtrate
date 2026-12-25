@@ -306,4 +306,33 @@ describe("#312: a start of the app's engine that migrates an older record", () =
     expect(kept(record)).toEqual(before);
     expect(readFileSync(decoy)).toEqual(decoyBytes);
   }, 60_000);
+
+  it(`#5640: killed while closed ${MAX_FAILED_STARTS} times in a row with its copy gone since, is held with why, its record as it is, and a restart opens`, async () => {
+    const { home, record, before } = await olderHome();
+    for (let killed = 1; killed <= MAX_FAILED_STARTS; killed += 1) await killedWhileClosed(home);
+    const { copy, copyLink } = readAttempt(home)!;
+    for (const name of [copy, copyLink!]) rmSync(join(home, name));
+    const held = await start(home).catch((error: unknown) => error);
+    expect(held).toBeInstanceOf(EngineHeldError);
+    expect(held).toMatchObject({ why: "failing", failures: MAX_FAILED_STARTS, copyGone: true });
+    // Migrated, never opened to apps, and nothing of it gone.
+    expect(schemaOf(record)).toEqual({ schema: SCHEMA_VERSION, opened: BEFORE });
+    expect(kept(record)).toEqual(before);
+    // The app's Try again opens it, and the launch after it too.
+    const shown = { bots: ["Ada", "Bo"], tasks: before.tasks.length, turnLimit: TURN_LIMIT };
+    expect(await launch(home)).toEqual(shown);
+    expect(schemaOf(record)).toEqual({ schema: SCHEMA_VERSION, opened: SCHEMA_VERSION });
+    expect(await launch(home)).toEqual(shown);
+    expect(kept(record)).toEqual(before);
+  }, 60_000);
+
+  it("#5640: whose copy only lost its own name, puts the record back as it was", async () => {
+    const { home, record, before } = await olderHome();
+    for (let killed = 1; killed <= MAX_FAILED_STARTS; killed += 1) await killedWhileClosed(home);
+    rmSync(join(home, readAttempt(home)!.copy));
+    const held = await start(home).catch((error: unknown) => error);
+    expect(held).toMatchObject({ code: "ENGINE_HELD", why: "failing", copyGone: false });
+    expect(schemaOf(record)).toEqual({ schema: BEFORE, opened: BEFORE });
+    expect(kept(record)).toEqual(before);
+  }, 60_000);
 });

@@ -12,6 +12,7 @@ import type { LaunchHost } from "../codex/launch.ts";
 import { OWN_TOOLS, TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { pathOf } from "../find.ts";
 import { cleanText, NOT_ONE_LINE } from "../text.ts";
+import { TRIED } from "../tried.ts";
 import { ASK_LABEL_MAX_CHARS, type FormQuestion, type QuestionForm } from "./asks.ts";
 import { setsForNpm, type AcpAgent, type FreeLimit } from "./launch.ts";
 import { LOCAL_HOST, LOCAL_USER } from "./local-access.ts";
@@ -448,7 +449,7 @@ export const OPENCODE: AcpAgent = {
   npmSettings: { [NPM_AUDIT]: "false" },
   canResumeAfterRestart: true,
   // The binding and everything else here were proven on OpenCode 1.x; 2.x shares its name.
-  majors: [1],
+  majors: [TRIED.opencode],
   bind: openCodeBinding,
   permissionModes: ["ask", "full-access"],
   // Its "Always allow" answers later asks until OpenCode ends, and nobody could see or end that

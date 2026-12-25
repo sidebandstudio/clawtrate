@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import type { OpenSessionInput, ProgramLaunch, TurnEndedEvent } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { UnsupportedVersionError } from "../../src/acp/protocol.ts";
+import { UntriedVersionError } from "../../src/tried.ts";
 import {
   OPENCODE,
   OPENCODE_AGENTS,
@@ -428,7 +429,12 @@ describe("the model and folder a process is started with", () => {
     const first = realpathSync(tempDir("acp-capture-"));
     const second = realpathSync(tempDir("acp-capture-"));
     const adapter = new AcpAdapter({
-      agent: { ...OPENCODE, args: [fake, "acp"] },
+      // The version read before the start is Node's own here.
+      agent: {
+        ...OPENCODE,
+        args: [fake, "acp"],
+        majors: [1, Number.parseInt(process.versions.node)],
+      },
       version: "1",
       programPath: process.execPath,
       host: NO_FILES,
@@ -482,8 +488,7 @@ describe("the program's reported version", () => {
   });
 
   it.each([
-    ["2.0.1", "OpenCode reports version 2.0.1; only OpenCode 1.x is supported here"],
-    ["v2.1.0", "OpenCode reports version v2.1.0; only OpenCode 1.x is supported here"],
+    ["0.15.31", "OpenCode reports version 0.15.31; only OpenCode 1.x is supported here"],
     ["dev", "OpenCode reports version dev; only OpenCode 1.x is supported here"],
     [undefined, "OpenCode reports no version it can be read by; only OpenCode 1.x is supported"],
   ])("keeps out one reporting %s, before any conversation, tool or word", async (version, said) => {
@@ -498,8 +503,23 @@ describe("the program's reported version", () => {
     expect(acp.stops).toBe(1);
   });
 
+  it.each(["2.0.1", "v2.1.0", "opencode v2.5.1"])(
+    "#5467: keeps out one reporting %s, not tried yet, before any conversation, tool or word",
+    async (version) => {
+      const acp = reporting(version);
+      const refused = await open(
+        { toolServer: { url: "http://127.0.0.1:1/mcp", bearerToken: "tok" }, instructions: "Hi" },
+        acp,
+      ).catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(UntriedVersionError);
+      expect(refused).toMatchObject({ untried: { major: 2, asks: false } });
+      expect(acp.sent.map((frame) => frame.method)).toEqual(["initialize"]);
+      expect(acp.stops).toBe(1);
+    },
+  );
+
   it("keeps a secret out of both the words and the version of a refused one", async () => {
-    const acp = reporting("2.0.0-sk-hidden");
+    const acp = reporting("0.2.0-sk-hidden");
     const refused = (await open({ secrets: ["sk-hidden"] }, acp).catch(
       (error: unknown) => error,
     )) as UnsupportedVersionError;

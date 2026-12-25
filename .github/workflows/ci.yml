@@ -619,6 +619,26 @@ jobs:
       # It takes about a minute. A stuck app should cost minutes, not the job's whole limit.
       - run: pnpm test:desktop-updates
         timeout-minutes: 5
+
+  # The one check of the windows job's that takes about two minutes, on a runner of its own.
+  windows-probe:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      # The repository's line endings, as on macOS and Linux.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - *pnpm
+      - *node
+      - *install
+      - uses: actions/cache@v6
+        with:
+          path: ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
+      - run: node -e "require('electron')"
+        working-directory: apps/desktop
       # Skipped elsewhere: the upgrade trial's first-window probe in Windows PowerShell 5.1, against
       # Electron windows of the test's own, each on a data folder in a temporary folder. The variable
       # makes another machine or a missing binary fail the check instead of skipping it. A run that
@@ -823,6 +843,7 @@ jobs:
         visual-linux,
         engine-package,
         windows,
+        windows-probe,
         windows-package,
         keychain,
       ]
