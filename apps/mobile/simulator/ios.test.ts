@@ -11079,7 +11079,8 @@ describe("the iOS app", () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Ada"]));
-      const [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
+      // Made once the first join has shown Make your first bot.
+      let ada: string | undefined;
       const host = new URL(engine.url).host;
       const computer = ENGINE_COMPUTER;
       // The link goes in from the pasteboard. At the largest text size the keyboard covers the
@@ -11153,8 +11154,17 @@ describe("the iOS app", () => {
             tap({ id: "connect-setup-code" }),
             // Keep the driver through the first Home check, then relaunch to check persistence.
             waitFor({ id: "home" }, 120_000),
-            homeRow({ id: `bot-${ada}` }),
+            ada === undefined
+              ? waitFor({ id: "first-bot-name" }, 120_000)
+              : homeRow({ id: `bot-${ada}` }),
           ]);
+          // The first join meets no bot: Home's loading list gives way to Make your first bot
+          // while Home stays open, which stopped the app once (#5746). The bot made then shows
+          // in the same app, still running.
+          if (ada === undefined) {
+            [ada] = await engineBots(engine.url, engine.credential, ["Ada"]);
+            await steps(`engine-join-first-bot-${tag}`, [homeRow({ id: `bot-${ada}` })]);
+          }
           launch({ engine: "joined" });
           // At the largest text size the row's midpoint can be under the toolbar even when
           // the computer name below it is visible. Scroll to and tap the same part of the link.
