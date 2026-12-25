@@ -356,8 +356,7 @@ export class Mentions {
     }
     const link = linkOf((one) => one.linkId === card.linkId);
     if (!link) return "ended";
-    // Its line already says that there was no answer. The answer itself is still in Clawtrate.
-    if (card.over && press !== "dont") return "over";
+    // One whose line says that there was no answer too: only the engine knows whether it still waits.
     const message = record(action.message)?.id;
     const heeded = () => {
       if (press === "see") {
