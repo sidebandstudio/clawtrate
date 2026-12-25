@@ -622,6 +622,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await drop(page, engine);
         // At phone width the foot is in the list, behind the chat.
         await expect(foot(page)).toContainText(words);
+        // Grey while the app looks for it, red once nothing does (#5515).
+        await expect(foot(page).locator(".status-dot")).toHaveAttribute(
+          "data-status",
+          engine.state === "starting" || engine.state === "no-answer" ? "busy" : "error",
+        );
         await expect(page.getByTestId("background-screen")).toHaveCount(0);
         await expect(field).toBeVisible();
         await expect(field).toHaveValue("Half a question");

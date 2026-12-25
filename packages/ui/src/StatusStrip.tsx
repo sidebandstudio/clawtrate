@@ -74,8 +74,11 @@ export function useSyncPhase(state: ClawtrateState, taskKey: string | null): Syn
   return phase;
 }
 
+/** The strip's explanation while what is on screen loads again after a reconnect. */
+export const CATCHING_UP = "catching up";
+
 export type Strip = {
-  /** `busy`: OpenClaw updating or restarting as it should, grey with its pulse. */
+  /** `busy`: what goes on by itself and needs nothing from the person, grey with its pulse. */
   tone: "warn" | "danger" | "ok" | "off" | "busy";
   /** The state. It keeps its place beside the action and shortens only after the explanation. */
   text: string;
@@ -202,7 +205,7 @@ export function stripFor(
         };
       }
       return {
-        tone: "warn",
+        tone: "busy",
         text: "Reconnecting",
         more: "showing saved messages",
         action: "retry",
@@ -269,7 +272,7 @@ export function stripFor(
       };
     }
     // Back, but bots, tasks or the open task have not loaded again yet.
-    return { tone: "warn", text: "Connected", more: "catching up", action: null, countdown: false };
+    return { tone: "busy", text: "Connected", more: CATCHING_UP, action: null, countdown: false };
   }
   if (phase === "synced") {
     return { tone: "ok", text: "Synced", more: null, action: null, countdown: false };
