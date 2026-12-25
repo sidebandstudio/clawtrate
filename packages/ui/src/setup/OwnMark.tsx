@@ -1,24 +1,30 @@
 // Settings › Computers › the computer in use: this device marked as the owner's own there. A row
-// says whether it is, makes a code to be marked with, or takes the mark back; the sheet shows the
-// code, where it is typed and how it ended, as the engine says it. The host asks the engine and
-// builds the line for Terminal (`host/owner-mark.ts`): this screen only shows it, or asks by the
-// computer's id for it to be opened. The code is held here while its sheet is open, and nowhere
-// else. Closing the sheet lets the code run out.
-import type { OwnMark as Mark, OwnMarkCode, OwnMarkEnd } from "@clawtrate/core";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+// says whether it is, asks for the mark, or takes it back. The sheet, opened by a press here alone,
+// asks for that computer's password once the host found it to be the one known (`MarkPassword.tsx`),
+// or shows the code, where it is typed and how it ended, as the engine says it. The host asks the
+// engine and builds the line for Terminal (`host/owner-mark.ts`): this screen only shows it, or asks
+// by the computer's id for it to be opened. The code is held here while its sheet is open, and
+// nowhere else. Closing the sheet lets the code run out.
+import type { OwnMark as Mark, OwnMarkAsk, OwnMarkCode, OwnMarkEnd } from "@clawtrate/core";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge } from "../bridge.tsx";
 import { CommandLine } from "../ConnectScreen.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { CheckIcon } from "../icons.tsx";
 import { clock, PhoneSheetHead } from "../PhoneCodeSheet.tsx";
+import { MarkPassword, type Asks, type Tried } from "./MarkPassword.tsx";
 import { OWN_MARK_ROW, OWN_MARK_WORDS as W } from "./own-mark-words.ts";
 import { outcomeNote, type Note } from "./PairedDevices.tsx";
 import { PAIRED_WORDS } from "./paired-device-words.ts";
 
 type Made = Extract<OwnMarkCode, { kind: "made" }>;
-/** The sheet: the code, until its request ended, and then only how. */
-type Sheet = { code: Made } | { end: OwnMarkEnd };
+/**
+ * The sheet: the password asked for, of the computer it was pressed for, or the code, until its
+ * request ended, and then only how.
+ */
+export type Sheet = { asks: Asks; homeId: string } | Ended;
+type Ended = { code: Made } | { end: OwnMarkEnd } | { tried: Tried };
 
 /** "ABCD EFGH": a code in two halves, as it is easiest to type. */
 const halves = (code: string) => `${code.slice(0, 4)} ${code.slice(4)}`;
@@ -54,7 +60,7 @@ export function OwnMark({
   const [mark, setMark] = useState<Mark>({ kind: "none" });
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [note, setNote] = useState<Note | null>(null);
-  const [pending, setPending] = useState<"code" | "drop" | null>(null);
+  const [pending, setPending] = useState<"ask" | "code" | "drop" | null>(null);
   const row = useRef<HTMLDivElement>(null);
   // Another connection: what was read, said or pressed on the last one is over. A sheet stays, to
   // say that its code went with it.
@@ -81,8 +87,10 @@ export function OwnMark({
       const read = await bridge.invoke({ type: "ownMark" }).catch((): Mark => ({ kind: "none" }));
       if (lived !== life.current || mine !== asked.current) return read;
       if (!keep || read.kind !== "none") setMark(read);
-      // Marked while nothing could be heard of it: an open sheet says so all the same.
-      if (read.kind === "mine") setSheet((open) => (open === null ? null : { end: "marked" }));
+      // Marked while nothing could be heard of it: an open sheet says so all the same. One that asks
+      // for the password says itself how that ended.
+      if (read.kind === "mine")
+        setSheet((open) => (open === null || "asks" in open ? open : { end: "marked" }));
       return read;
     },
     [bridge],
@@ -109,6 +117,43 @@ export function OwnMark({
       announce?.(W.marked(here, there));
       void load();
     } else if (end === "gone") void load();
+  };
+
+  const marked = () => {
+    setSheet((open) => (open === null ? null : { end: "marked" }));
+    announce?.(W.marked(here, there));
+    void load();
+  };
+  /** The mark, asked for the way this computer takes it. */
+  const markIt = () => {
+    if (pending !== null || mark.kind !== "offered") return;
+    void (mark.by === "password" ? askPassword() : makeCode());
+  };
+  /** Whether that computer is the one known, and whose password it takes. */
+  const look = (homeId: string): Promise<OwnMarkAsk> =>
+    bridge.invoke({ type: "ownMarkAsk", homeId }).catch((): OwnMarkAsk => ({ kind: "failed" }));
+  const askPassword = async () => {
+    if (homeId === undefined) return;
+    const lived = life.current;
+    setNote(null);
+    setPending("ask");
+    const answer = await look(homeId);
+    if (lived !== life.current) return;
+    setPending(null);
+    if (answer.kind === "asks") return setSheet({ asks: answer, homeId });
+    // Said in the sheet, as it has the other ways under it.
+    if (answer.kind === "other-program") return setSheet({ tried: answer.kind });
+    const read = await load();
+    // What keeps it from being marked at all the row says itself.
+    if (lived === life.current && read.kind === "offered")
+      setNote({ text: W.tried(answer.kind, here, there), alert: true });
+  };
+  /** After a try that failed: what the open sheet says is looked at again. */
+  const askAgain = async (homeId: string) => {
+    const answer = await look(homeId);
+    if (answer.kind === "failed") return;
+    const next = answer.kind === "asks" ? { asks: answer, homeId } : { tried: answer.kind };
+    setSheet((open) => (open !== null && "asks" in open ? next : open));
   };
 
   const makeCode = async () => {
@@ -183,9 +228,9 @@ export function OwnMark({
               <button
                 type="button"
                 className="button"
-                aria-label={mine || pending === "code" ? undefined : W.title(here)}
+                aria-label={mine || pending !== null ? undefined : W.title(here)}
                 aria-disabled={pending !== null || undefined}
-                onClick={() => void (mine ? drop() : makeCode())}
+                onClick={() => void (mine ? drop() : markIt())}
               >
                 {mine
                   ? pending === "drop"
@@ -193,37 +238,115 @@ export function OwnMark({
                     : W.unmark
                   : pending === "code"
                     ? W.making
-                    : W.makeCode}
+                    : pending === "ask"
+                      ? W.checking
+                      : W.makeCode}
               </button>
             )}
           </div>
         </div>
       )}
       {sheet !== null && (
-        <Dialog
-          kind="confirm"
-          labelledBy="own-mark-title"
+        <MarkSheet
+          sheet={sheet}
+          here={here}
+          there={there}
+          network={network}
+          homeId={homeId}
           fallbackFocus={row}
+          live={connectedOn !== null}
+          making={pending === "code"}
+          failed={note?.text ?? null}
+          onMarked={marked}
+          onTried={(tried) => {
+            setSheet((open) => (open === null ? null : { tried }));
+            // The connection may be back by now, and know.
+            if (tried === "unknown") void load();
+          }}
+          onFailed={(id) => void askAgain(id)}
+          onNewCode={() => void makeCode()}
           onClose={() => setSheet(null)}
-          testId="own-mark-sheet"
-        >
-          <SheetBody
-            sheet={sheet}
-            here={network ?? here}
-            there={network ?? there}
-            homeId={homeId}
-            live={connectedOn !== null}
-            making={pending === "code"}
-            failed={note?.text ?? null}
-            onNewCode={() => void makeCode()}
-            onClose={() => setSheet(null)}
-          />
-        </Dialog>
+        />
       )}
     </>
   );
 }
 
+/**
+ * The sheet a press opened, over Settings or over the page of a device that waits for the mark. The
+ * password's part stays until the host answered, whatever becomes of the connection meanwhile: the
+ * engine closes it once it marked the device.
+ */
+export function MarkSheet({
+  sheet,
+  here,
+  there,
+  network,
+  homeId,
+  fallbackFocus,
+  live,
+  making,
+  failed,
+  onMarked,
+  onTried,
+  onFailed,
+  onNewCode,
+  onClose,
+}: {
+  sheet: Sheet;
+  here: string;
+  there: string;
+  network: string | undefined;
+  homeId: string | undefined;
+  fallbackFocus: RefObject<HTMLElement | null>;
+  live: boolean;
+  making: boolean;
+  failed: string | null;
+  onMarked: () => void;
+  onTried: (how: Tried) => void;
+  /** Nothing changed on that computer, and it can be tried again. */
+  onFailed: (homeId: string) => void;
+  onNewCode: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog
+      kind="confirm"
+      labelledBy="own-mark-title"
+      fallbackFocus={fallbackFocus}
+      onClose={onClose}
+      testId="own-mark-sheet"
+    >
+      {"asks" in sheet ? (
+        <MarkPassword
+          here={here}
+          there={there}
+          homeId={sheet.homeId}
+          asks={sheet.asks}
+          onMarked={onMarked}
+          onTried={onTried}
+          onFailed={() => onFailed(sheet.homeId)}
+          onOver={onClose}
+          onClose={onClose}
+        />
+      ) : (
+        <SheetBody
+          sheet={sheet}
+          here={network ?? here}
+          there={network ?? there}
+          homeId={homeId}
+          live={live}
+          making={making}
+          failed={failed}
+          onNewCode={onNewCode}
+          onClose={onClose}
+        />
+      )}
+    </Dialog>
+  );
+}
+
+/** What the sheet has once no password is asked for: a code, or how it ended. */
 function SheetBody({
   sheet,
   here,
@@ -235,7 +358,7 @@ function SheetBody({
   onNewCode,
   onClose,
 }: {
-  sheet: Sheet;
+  sheet: Ended;
   here: string;
   there: string;
   homeId: string | undefined;
@@ -246,7 +369,7 @@ function SheetBody({
   onClose: () => void;
 }) {
   const body = useRef<HTMLDivElement>(null);
-  const screen = "code" in sheet ? sheet.code.id : sheet.end;
+  const screen = "code" in sheet ? sheet.code.id : "tried" in sheet ? sheet.tried : sheet.end;
   // A sheet that changes its content moves focus to its title.
   useEffect(() => {
     body.current?.querySelector<HTMLElement>("h2")?.focus();
@@ -254,7 +377,7 @@ function SheetBody({
   return (
     <div
       className="b-confirm other-sheet phone-sheet"
-      data-screen={"code" in sheet ? "code" : sheet.end}
+      data-screen={"code" in sheet ? "code" : screen}
       ref={body}
     >
       <PhoneSheetHead title={W.title(here)} id="own-mark-title" onClose={onClose} />
@@ -265,6 +388,15 @@ function SheetBody({
           here={here}
           there={there}
           homeId={homeId}
+        />
+      ) : "tried" in sheet ? (
+        <TriedPanel
+          tried={sheet.tried}
+          here={here}
+          there={there}
+          making={making}
+          failed={failed}
+          onOtherWays={onNewCode}
         />
       ) : sheet.end === "marked" ? (
         <>
@@ -307,6 +439,48 @@ function SheetBody({
         </>
       )}
     </div>
+  );
+}
+
+/** Why the password marked nothing, and where that computer wants more, the other ways. */
+function TriedPanel({
+  tried,
+  here,
+  there,
+  making,
+  failed,
+  onOtherWays,
+}: {
+  tried: Tried;
+  here: string;
+  there: string;
+  making: boolean;
+  failed: string | null;
+  onOtherWays: () => void;
+}) {
+  return (
+    <>
+      <p className="phone-sheet-line" role="status">
+        {W.tried(tried, here, there)}
+      </p>
+      {failed !== null && (
+        <p className="phone-stop" role="alert">
+          {failed}
+        </p>
+      )}
+      {(tried === "asks-more" || tried === "other-program") && (
+        <div className="b-actions phone-sheet-foot">
+          <button
+            type="button"
+            className="button"
+            aria-disabled={making || undefined}
+            onClick={onOtherWays}
+          >
+            {making ? W.making : W.otherWays}
+          </button>
+        </div>
+      )}
+    </>
   );
 }
 

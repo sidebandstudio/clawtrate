@@ -11,6 +11,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -20,8 +21,10 @@ import { promisify } from "node:util";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { readLines } from "../src/look.ts";
+import { servedProgram } from "../../engine/src/serve.ts";
+import { ENGINE_PROGRAM, readLines } from "../src/look.ts";
 import {
+  ADMINISTRATOR_SCRIPT,
   INSTALL_LOCK_STALE_MINUTES,
   INSTALL_SCRIPT,
   REMOVE_SCRIPT,
@@ -30,6 +33,7 @@ import {
   TUNNEL_RECORD,
   TUNNEL_RECORD_LIMIT,
   VERSION_ANSWER_LIMIT,
+  WHO_SCRIPT,
 } from "../src/scripts.ts";
 
 const TOOLS = [
@@ -497,6 +501,108 @@ describe("the remove script", () => {
     expect(readlinkSync(join(s.home, ".local", "bin", "clawtrate-engine"))).toBe(
       "/elsewhere/clawtrate-engine",
     );
+  });
+});
+
+describe("#4146: who is there, and the step that takes a password", () => {
+  /** A home with the engine where the app installs it, a launcher to it, and another program. */
+  function withEngine() {
+    const s = scratch();
+    const program = join(s.home, ENGINE_PROGRAM);
+    const version = join(s.home, ".clawtrate-engine", "program", "1.0.0");
+    mkdirSync(join(version, "bin"), { recursive: true });
+    symlinkSync("1.0.0", join(s.home, ".clawtrate-engine", "program", "current"));
+    standIn(join(version, "bin"), "clawtrate-engine", `echo '{"running":true}'`);
+    const launcher = join(s.home, "launcher");
+    symlinkSync(program, launcher);
+    standIn(s.home, "other", "echo other");
+    return { ...s, program, launcher, other: join(s.home, "other") };
+  }
+  const says = (s: Scratch, script: string, args: readonly string[]) =>
+    execFileSync("/bin/sh", ["-c", scriptCommand(script, args)], {
+      env: { HOME: s.home, PATH: s.bin },
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+
+  it("#4146: a program is the app's own by its file, however its path is spelled", () => {
+    const s = withEngine();
+    for (const [program, is] of [
+      [s.program, "ours"],
+      [s.launcher, "ours"],
+      [s.other, "other"],
+      [join(s.home, "gone"), "other"],
+    ] as const)
+      expect(says(s, WHO_SCRIPT, [program])).toMatch(
+        new RegExp(`^account=.+\\nprogram=${is}\\nengine=\\{"running":true\\}\\n$`),
+      );
+  });
+
+  /** The program the engine in that home names, and what the home says of it over SSH. */
+  const named = (s: Scratch, home = s.home) => {
+    const program = servedProgram(
+      join(home, ".clawtrate-engine", "program"),
+      join(home, ".clawtrate-engine"),
+      home,
+    )!;
+    return { program, said: says({ ...s, home }, WHO_SCRIPT, [program]) };
+  };
+
+  it("#4146: an engine set up over SSH passes, also once the app has put a newer one there", () => {
+    const s = scratch();
+    for (const version of ["1.2.3", "1.3.0"]) {
+      const pkg = makePackage(s.root, version);
+      downloader(s, pkg.file);
+      expect(installFrom(s, version, pkg)?.get("result")).toBe("installed");
+      const { program, said } = named(s);
+      expect(program).toBe(join(s.home, ".local", "bin", "clawtrate-engine"));
+      expect(said).toContain("\nprogram=ours\n");
+    }
+    // The launcher is another program's, or gone: the engine names the installed one itself.
+    const launcher = join(s.home, ".local", "bin", "clawtrate-engine");
+    rmSync(launcher);
+    standIn(join(s.home, ".local", "bin"), "clawtrate-engine", "echo other");
+    expect(says(s, WHO_SCRIPT, [launcher])).toContain("\nprogram=other\n");
+    expect(named(s).program).toBe(join(s.home, ENGINE_PROGRAM));
+    expect(named(s).said).toContain("\nprogram=ours\n");
+  });
+
+  it("#4146: so does one in a home folder that is a link, or whose engine folder is one", () => {
+    const s = scratch();
+    const pkg = makePackage(s.root, "1.2.3");
+    downloader(s, pkg.file);
+    expect(installFrom(s, "1.2.3", pkg)?.get("result")).toBe("installed");
+    const linked = join(s.root, "linked home");
+    symlinkSync(s.home, linked);
+    // Either side may say the home by its link, or by the folder it leads to.
+    for (const [engine, ssh] of [
+      [linked, linked],
+      [s.home, linked],
+      [linked, s.home],
+    ] as const)
+      expect(says({ ...s, home: ssh }, WHO_SCRIPT, [named(s, engine).program])).toContain(
+        "\nprogram=ours\n",
+      );
+    const moved = join(s.root, "moved");
+    renameSync(join(s.home, ".clawtrate-engine"), moved);
+    symlinkSync(moved, join(s.home, ".clawtrate-engine"));
+    expect(named(s).said).toContain("\nprogram=ours\n");
+  });
+
+  it("#4146: sudo gets its question in the environment, and only the step's own words", () => {
+    const s = withEngine();
+    // A stand-in takes the place of `sudo`: without it nothing here runs.
+    const [before, after, ...more] = ADMINISTRATOR_SCRIPT.split("/usr/bin/sudo ");
+    expect([more, /sudo /.test(`${before}${after}`)]).toEqual([[], false]);
+    if (after === undefined) return;
+    standIn(s.bin, "stand-in", `printf "%s|" "$SUDO_PROMPT" "$LC_ALL" "$@"`);
+    const script = `${before}${join(s.bin, "stand-in")} ${after}`;
+    const said = says(s, script, ["clawtrate-0123", s.launcher, "pair", "--mine"]);
+    expect(said.split("\n").slice(1)).toEqual([
+      "program=ours",
+      'engine={"running":true}',
+      `clawtrate-0123|C|-k|-S|${s.launcher}|pair|--mine|`,
+    ]);
   });
 });
 

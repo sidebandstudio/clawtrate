@@ -2,7 +2,7 @@
 // as a sentence names it ("this Mac"), `there` the computer it is marked on. What the
 // administrator's Terminal says is the engine's own. For this Mac's own background engine the row says
 // this Mac, and the sheet the network name, which Terminal asks about too.
-import type { MarkMissing, OwnMarkEnd } from "@clawtrate/core";
+import type { MarkMissing, OwnMarkEnd, OwnMarkTry } from "@clawtrate/core";
 import { atStart } from "../format.ts";
 
 /** This device's own row on its computer's page: its test id, and what Settings opens at. */
@@ -27,6 +27,23 @@ const ENDED: Record<Exclude<OwnMarkEnd, "marked">, (here: string, there: string)
   lost: (_here, there) => `The connection to ${there} was lost. Once it's back, get a new code.`,
 };
 
+/** A try with the password that marked nothing, and isn't simply tried again in the same field. */
+type NotTried = Exclude<OwnMarkTry["kind"], "marked" | "wrong" | "stopped">;
+const TRIED: Record<NotTried, (here: string, there: string) => string> = {
+  "not-administrator": (_here, there) => OWN_MARK_WORDS.notAdministrator(there),
+  unconfirmable: (_here, there) => OWN_MARK_WORDS.unconfirmable(there),
+  "asks-more": (_here, there) => `${there} asks for a second step that Clawtrate can't show here.`,
+  locked: (_here, there) =>
+    `${atStart(there)} isn't taking any more passwords right now. Try again later.`,
+  "key-changed": (_here, there) => `This isn't the ${there} Clawtrate knows. Nothing was sent.`,
+  "other-program": (here, there) =>
+    `Clawtrate on ${there} doesn't look the way ${here} expects, so nothing was sent. Set it up again there, then mark ${here}.`,
+  lost: (_here, there) => `The connection to ${there} was lost. Nothing changed.`,
+  unknown: (here, there) =>
+    `The connection broke before ${there} answered. Open this page again to see whether ${here} is marked.`,
+  failed: ENDED.failed,
+};
+
 /** Why no device can be marked as the owner's on `there`. */
 export const cannotMark = (why: MarkMissing["why"], there: string): string =>
   why === "unconfirmable"
@@ -48,10 +65,22 @@ export const OWN_MARK_WORDS = {
   unmark: "Not mine",
   unmarking: "Saving…",
   makeCode: "Mark as yours",
+  /** Whether that computer is the one known, before its password is asked for. */
+  checking: "Checking…",
   making: "Getting a code…",
   newCode: "Get a new code",
   codeFailed: (there: string) => `Clawtrate couldn't get a code from ${there}. Try again.`,
-  // The sheet.
+  // The sheet with the password of the computer it is marked on.
+  password: "Password",
+  enterPassword: (there: string, account: string) =>
+    `Enter the password you use to log in to ${there} as ${account}.`,
+  usedOnce: "Clawtrate uses it once and doesn't save it.",
+  cancel: "Cancel",
+  marking: "Marking…",
+  wrongPassword: "That password didn't work. Try again.",
+  tried: (kind: NotTried, here: string, there: string) => TRIED[kind](here, there),
+  otherWays: "Other ways",
+  // The sheet with a code.
   inTerminal: (there: string) =>
     `In Terminal, enter the password of ${there}'s administrator, then this code.`,
   /** `name`: what this device is called there, once that engine has said it. */

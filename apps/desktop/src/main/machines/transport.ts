@@ -27,6 +27,7 @@ import {
   type SettingsFile,
   type ShownText,
   type StopSignal,
+  type Talks,
   type Transport,
 } from "@clawtrate/machines";
 import { tailscaleCheck } from "./tailscale-check.ts";
@@ -60,6 +61,22 @@ export const SETTINGS_CUT_MARK = "# (cut: longer than 64 KiB)\n";
 export const KNOWN_FILES_LIMIT = 16;
 /** How long an ended process has after TERM before it is killed. */
 const END_GRACE_MS = 2000;
+
+/**
+ * One command on a computer that is answered as it goes (`Talks`), run as `run` runs one: the same
+ * options, so `ssh` itself asks for nothing and a changed key ends it.
+ */
+export function machineTalks({ env }: Pick<MachineTransportOptions, "env">): Talks {
+  return {
+    async talk(name, command, call) {
+      throwIfAborted(call.signal);
+      if (badName(name)) return notStarted();
+      const options = [...SSH_SAFE_OPTIONS, ...SSH_QUIET_OPTIONS, ...SSH_RUN_OPTIONS];
+      const args = [...options, "--", name, command];
+      return answerOf(await callProgram("ssh", args, env, call, call.hears));
+    },
+  };
+}
 
 export function machineTransport(options: MachineTransportOptions): Transport {
   const { env, home } = options;
@@ -193,6 +210,8 @@ interface Outcome extends Answer {
   readonly aborted: boolean;
 }
 
+type Talk = Parameters<Talks["talk"]>[2];
+
 interface Started {
   /** Resolves once, with the process's end or with its failure to start. */
   readonly ended: Promise<Outcome>;
@@ -237,13 +256,14 @@ function throwIfAborted(signal: StopSignal | undefined): void {
 
 /**
  * Starts `file` with `args` as they are, no shell; keeps `limit` bytes of each stream. `onCheck`
- * hears each new link Tailscale SSH's check banner gives on its `stderr`.
+ * hears each new link Tailscale SSH's check banner gives on its `stderr`. `input`: all of its
+ * standard input, or what answers its outputs as they come (`Talks`).
  */
 function start(
   file: string,
   args: readonly string[],
   env: NodeJS.ProcessEnv,
-  input: string | undefined,
+  input: string | undefined | Talk["hears"],
   limit: number,
   onCheck?: (link: string) => void,
 ): Started {
@@ -305,16 +325,32 @@ function start(
     return () => Buffer.concat(chunks).toString("utf8");
   };
   let asked: string | null = null;
-  const stdout = kept(child.stdout);
-  const stderr = kept(
+  let waits: NodeJS.Timeout | undefined;
+  const answers: ((quiet?: true) => void) | undefined =
+    typeof input === "function"
+      ? (quiet?: true) => {
+          clearTimeout(waits);
+          if (closed || child.stdin?.writableEnded) return;
+          const heard = { stdout: stdout(), stderr: stderr(), ...(quiet && { quiet }) };
+          const { send, end: ends, quietMs } = input(heard);
+          if (quietMs !== undefined) waits = setTimeout(() => answers?.(true), quietMs).unref();
+          if (send) child.stdin?.write(send, () => typeof send === "string" || send.fill(0));
+          if (!ends) return;
+          child.stdin?.end();
+          setTimeout(() => void end(), END_GRACE_MS).unref();
+        }
+      : undefined;
+  const stdout: () => string = kept(child.stdout, answers);
+  const stderr: () => string = kept(
     child.stderr,
-    onCheck &&
-      (() => {
-        const link = tailscaleCheck(stderr());
-        if (link === null || link === asked) return;
-        asked = link;
-        onCheck(link);
-      }),
+    answers ??
+      (onCheck &&
+        (() => {
+          const link = tailscaleCheck(stderr());
+          if (link === null || link === asked) return;
+          asked = link;
+          onCheck(link);
+        })),
   );
   const ended = new Promise<Outcome>((resolve) => {
     child.once("error", (error: NodeJS.ErrnoException) => {
@@ -338,7 +374,7 @@ function start(
     });
   });
   child.stdin?.on("error", () => {});
-  child.stdin?.end(input ?? "");
+  if (typeof input !== "function") child.stdin?.end(input ?? "");
   return { ended, done: () => closed, end, drain: () => void (draining = true) };
 }
 
@@ -348,7 +384,7 @@ async function callProgram(
   args: readonly string[],
   env: NodeJS.ProcessEnv,
   call: CallOptions,
-  input?: string,
+  input?: string | Talk["hears"],
   limit = ANSWER_LIMIT_BYTES,
   checkWaitMs = CHECK_WAIT_MS,
 ): Promise<Outcome> {

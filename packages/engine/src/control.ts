@@ -212,6 +212,7 @@ export async function answerControl(
   if (status) {
     const sharing = owner.sharing();
     const { port, engineId } = engine;
+    const key = owner.key();
     // What the shell shows of the tunnel, without whether a look or a change is under way.
     const shown = owner.tunnel();
     const tunnel =
@@ -220,6 +221,7 @@ export async function answerControl(
       ok: true,
       port,
       engineId,
+      ...(key !== undefined && { key }),
       version: engine.version ?? ENGINE_VERSION,
       sharing: sharing.on,
       devices: sharing.devices,

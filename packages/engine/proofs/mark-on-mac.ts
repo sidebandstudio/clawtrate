@@ -7,14 +7,27 @@
 // The runner's own account stands for the person's other computer. The engine is in a new
 // administrator's home, and a device made with the engine's own client is paired with it. The line
 // is the one the app shows (`markLine`), run by a shell in a terminal, with the password, the codes
-// and the answers typed into it.
+// and the answers typed into it. Then the app's own steps for its sheet (`administratorSteps`) mark it
+// with the password, also where that account's `sudo` asks for a code besides.
 //
 // Each step prints one line saying what it proved; the first that does not hold ends the run with
 // one line saying why, and a failing exit. The password and the codes are made up here, masked
 // before they are used, and never printed.
-import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
+import {
+  execFileSync,
+  spawn,
+  type ChildProcess,
+  type ChildProcessWithoutNullStreams,
+} from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { createConnection } from "node:net";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -24,7 +37,13 @@ import {
   type EngineClient,
   type EngineSocket,
 } from "../../engine-client/src/index.ts";
-import { markLine } from "../../machines/src/mark.ts";
+import { administratorSteps } from "../../../apps/desktop/src/host/administrator-steps.ts";
+import {
+  machineTalks,
+  machineTransport,
+} from "../../../apps/desktop/src/main/machines/transport.ts";
+import type { Talks } from "../../machines/src/administrator.ts";
+import { markLine, markStep } from "../../machines/src/mark.ts";
 import { MARK_WORDS } from "../src/devices/mark-words.ts";
 
 /** The administrator the engine runs as, made for this run. */
@@ -239,13 +258,14 @@ ln -s "$program/current/bin/clawtrate-engine" "$HOME/.local/bin/clawtrate-engine
 }
 
 /** A device made with the engine's own client, paired with a code from the engine's `pair`. */
-async function pairDevice(port: number): Promise<EngineClient> {
+async function pairDevice(port: number): Promise<{ device: EngineClient; id: string }> {
   const printed = await must("pair", asPerson([LAUNCHER, "pair", "--host", PAIR_HOST]));
   const code = /^Code: (\S+)$/m.exec(printed)?.[1];
   hold(code !== undefined, "pair printed no code");
+  let id: string | undefined;
   const client = createEngineClient({
     pair: { code: masked(code), name: DEVICE },
-    onPaired: () => {},
+    onPaired: (paired) => (id = paired.id),
     open: (url) => new WebSocket(url, { headers: { host: PAIR_HOST } }) as unknown as EngineSocket,
   });
   void client.connect({ url: `ws://127.0.0.1:${port}/ws` });
@@ -254,8 +274,9 @@ async function pairDevice(port: number): Promise<EngineClient> {
     hold(status !== "error", `the device was refused: ${error?.code}`);
     return status === "connected" ? true : undefined;
   });
+  hold(id !== undefined, "the engine gave the device no id");
   proved("a second device is paired with it");
-  return client;
+  return { device: client, id };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -405,6 +426,178 @@ async function marking(device: EngineClient, password: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The mark with the password, as the app's sheet gives it.
+
+const QUESTION_FOLDER = "/Library/markproof";
+const QUESTION_MODULE = `${QUESTION_FOLDER}/pam_markproof.so`;
+/** A sign-in module that asks for a code, and takes none. */
+const QUESTION_SOURCE = `
+#include <security/pam_appl.h>
+#include <security/pam_modules.h>
+#include <stdlib.h>
+PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pam, int flags, int argc, const char **argv) {
+  const struct pam_message question = { PAM_PROMPT_ECHO_OFF, "Verification code: " };
+  const struct pam_message *questions = &question;
+  const struct pam_conv *talk = NULL;
+  struct pam_response *answer = NULL;
+  if (pam_get_item(pam, PAM_CONV, (const void **)&talk) != PAM_SUCCESS || talk == NULL)
+    return PAM_SYSTEM_ERR;
+  if (talk->conv(1, &questions, &answer, talk->appdata_ptr) == PAM_SUCCESS && answer != NULL) {
+    free(answer->resp);
+    free(answer);
+  }
+  return PAM_AUTH_ERR;
+}
+PAM_EXTERN int pam_sm_setcred(pam_handle_t *pam, int flags, int argc, const char **argv) {
+  return PAM_SUCCESS;
+}
+`;
+
+const rootWrites = (what: string, file: string, text: string) =>
+  must(what, asRoot(["/bin/sh", "-c", 'umask 022 && cat > "$0"', file], text));
+
+async function makeQuestion(): Promise<void> {
+  const at = mkdtempSync(join(process.env.RUNNER_TEMP ?? tmpdir(), "question-"));
+  const [source, built] = [join(at, "question.c"), join(at, "question.so")];
+  writeFileSync(source, QUESTION_SOURCE);
+  // `sudo` is an arm64e program, which loads no plain arm64 module.
+  const args = ["-bundle", "-arch", "arm64e", "-arch", "arm64", "-o", built, source, "-lpam"];
+  await must("building the module that asks for a code", run("/usr/bin/clang", args));
+  const owned = ["-o", "root", "-g", "wheel"];
+  await must(
+    "making the module's folder",
+    asRoot(["/usr/bin/install", "-d", ...owned, "-m", "755", QUESTION_FOLDER]),
+  );
+  await must(
+    "installing the module",
+    asRoot(["/usr/bin/install", ...owned, "-m", "444", built, QUESTION_MODULE]),
+  );
+}
+
+/**
+ * What `sudo` asks that one account from now on: this Mac's own sign-in modules, with the code before
+ * or after them. In a list of its own, so the runner's own `sudo` stays as it is.
+ */
+async function sudoAsks(code: "first" | "after", override = false): Promise<void> {
+  const lines = readFileSync("/etc/pam.d/sudo", "utf8").trimEnd().split("\n");
+  const auth = (line: string) => line.startsWith("auth");
+  const at = code === "first" ? lines.findIndex(auth) : lines.findLastIndex(auth) + 1;
+  hold(lines.some(auth), "this Mac's sudo has no sign-in modules of its own");
+  lines.splice(at, 0, `auth required ${QUESTION_MODULE}`);
+  await rootWrites("listing the module", `/etc/pam.d/${ACCOUNT}`, `${lines.join("\n")}\n`);
+  const rules = [`pam_service=${ACCOUNT}`, ...(override ? ["passprompt_override"] : [])];
+  const file = `/etc/sudoers.d/zz-${ACCOUNT}-asks`;
+  await rootWrites("having sudo ask for a code", file, `Defaults:${ACCOUNT} ${rules.join(", ")}\n`);
+  await must("checking sudo's rules", asRoot(["/usr/sbin/visudo", "-cf", file]));
+}
+
+async function markingInTheApp(
+  device: EngineClient,
+  deviceId: string,
+  password: string,
+): Promise<void> {
+  const env = { HOME: homedir(), PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
+  const talks = machineTalks({ env });
+  let [passwords, shown, processes] = [0, "", ""];
+  const ssh: Talks = {
+    talk: (name, command, call) =>
+      talks.talk(name, command, {
+        ...call,
+        hears(heard) {
+          shown = heard.stderr;
+          if (passwords > 0)
+            processes += execFileSync("/bin/ps", ["-axww", "-o", "args="], { encoding: "utf8" });
+          const say = call.hears(heard);
+          if (say.send instanceof Uint8Array) passwords += 1;
+          return say;
+        },
+      }),
+  };
+  const transport = machineTransport({ env, home: homedir() });
+  /** As an app just started: no try before counts. */
+  const newSteps = () => administratorSteps({ ssh, transport });
+  const steps = newSteps();
+
+  const engineId = device.state.connection.gatewayId;
+  const status = await must("status", asPerson([LAUNCHER, "status", "--json"]));
+  const { key } = JSON.parse(status) as { key?: unknown };
+  hold(typeof engineId === "string" && typeof key === "string", "the engine says no id or no key");
+  const engine = { engineId, key };
+  const isMine = async () =>
+    ((await device.call("device.owner.get", {})) as { mine: boolean }).mine;
+
+  const elsewhere = `${PERSON_HOME}/clawtrate-engine`;
+  const other = await steps.look("localhost", engine, elsewhere);
+  hold(other.kind === "other-program", `another program is taken for the engine: ${other.kind}`);
+  const found = await steps.look("localhost", engine, LAUNCHER);
+  hold(found.kind === "there", `the engine isn't found over ssh: ${found.kind}`);
+  hold(found.account === ACCOUNT, "ssh signs in as another account");
+  proved("over ssh it is the engine that is known, and its program is the installed one");
+
+  const codes: string[] = [];
+  /** One press with `typed`: how it ended, and how often a password was sent. */
+  const press = async (typed: string, steps: ReturnType<typeof newSteps>) => {
+    [passwords, shown] = [0, ""];
+    const known = { ...engine, account: found.account };
+    const make = async () => {
+      const { code, program, name } = (await device.call("device.owner.ask", {})) as Record<
+        string,
+        string
+      >;
+      codes.push(masked(code!));
+      return markStep({
+        program: program!,
+        code: code!,
+        deviceId,
+        deviceName: name!,
+        toldSends: false,
+      });
+    };
+    const ended = await steps.there("localhost", known, typed, make, () => true);
+    return { ended: ended.kind === "answered" ? String(ended.answer) : ended.kind, passwords };
+  };
+  const ends = async (
+    typed: string,
+    how: string,
+    sent: number,
+    what: string,
+    steps = newSteps(),
+  ) => {
+    const { ended, passwords: went } = await press(typed, steps);
+    hold(
+      ended === how && went === sent,
+      `${what}: it ended as "${ended}" with ${went} sent, and not "${how}" with ${sent}; sudo showed:\n${withoutSecrets(shown)}`,
+    );
+    hold((await isMine()) === (how === "marked"), `${what}: the engine says otherwise of the mark`);
+    proved(what);
+  };
+
+  await ends(masked(`${password}x`), "wrong", 1, "a wrong password is said to be wrong, once");
+  await ends(password, "marked", 1, "the right one marks the device");
+  await device.call("device.owner.drop", {});
+
+  await makeQuestion();
+  await sudoAsks("first");
+  await ends(password, "asks-more", 0, "a sudo that asks for a code first is sent nothing");
+  await sudoAsks("after");
+  const held = newSteps();
+  const after = "one that asks for a code after the password isn't told it";
+  await ends(password, "asks-more", 1, after, held);
+  await ends(password, "locked", 0, "and the next press sends it nothing", held);
+  await sudoAsks("after", true);
+  await ends(password, "asks-more", 1, "nor one that asks for it in the words of the first");
+
+  hold(processes.includes("pair --mine"), "the list of processes was not read while sudo ran");
+  const log = await must(
+    "reading the system's log",
+    asRoot(["/usr/bin/log", "show", "--last", "5m", "--predicate", 'process == "sudo"']),
+  );
+  for (const secret of [password, ...codes])
+    hold(!`${processes}${log}`.includes(secret), "a password or a code is in a list or a log");
+  proved("neither the password nor a code is in a process's arguments or in sudo's log");
+}
+
+// ---------------------------------------------------------------------------------------------
 
 /** Why this computer is not one the proof may run on; undefined on a GitHub-hosted Mac. */
 function notARunner(): string | undefined {
@@ -430,8 +623,10 @@ async function main(): Promise<void> {
     const password = masked(`p${randomBytes(18).toString("hex")}`);
     await makeAdministrator(password);
     await remoteLogin();
-    const device = await pairDevice(await startEngine(tarball));
+    const { device, id } = await pairDevice(await startEngine(tarball));
     await marking(device, password);
+    await device.call("device.owner.drop", {});
+    await markingInTheApp(device, id, password);
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
     console.log(`not proven: ${withoutSecrets(why)}`);

@@ -33,6 +33,7 @@ import {
   SETTINGS_CUT_MARK,
   SETTINGS_DEPTH_LIMIT,
   SETTINGS_FILE_LIMIT_BYTES,
+  machineTalks,
   machineTransport,
 } from "../../src/main/machines/transport.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
@@ -854,3 +855,67 @@ function connects(path: string): Promise<boolean> {
     socket.once("error", () => resolve(false));
   });
 }
+
+describe("#4146: a command that is answered as it goes", () => {
+  it("#4146: what it is told goes to its standard input alone, the bytes cleared once written", async () => {
+    const fake = fakes();
+    const talks = machineTalks({ env: fake.env({ ssh: { asks: "Password? " } }) });
+    const secret = Buffer.from("open sesame\n");
+    const heard: { stdout: string; stderr: string }[] = [];
+    const ended = await talks.talk("studio", "the line there", {
+      ...call,
+      hears(said) {
+        heard.push(said);
+        if (said.stdout === "") return { send: secret };
+        return said.stdout.endsWith("then\n") ? { end: true } : { send: "then\n" };
+      },
+    });
+    expect(ended).toMatchObject({ code: 0, stderr: "Password? ", stdout: "open sesame\nthen\n" });
+    expect(heard.map(({ stdout }) => stdout)).toEqual(["", "open sesame\n", "open sesame\nthen\n"]);
+    expect([...secret]).toEqual(Array(secret.length).fill(0));
+    const [{ args, input }, ...more] = fake.calls() as [ReturnType<typeof fake.calls>[number]];
+    expect(more).toEqual([]);
+    expect(input).toBe("open sesame\nthen\n");
+    // As every command there runs: `ssh` asks for nothing itself, and a changed key ends it.
+    expect(args).toEqual([
+      ...SSH_SAFE_OPTIONS,
+      ...SSH_QUIET_OPTIONS,
+      ...SSH_RUN_OPTIONS,
+      ...["--", "studio", "the line there"],
+    ]);
+  });
+
+  it("#4146: it is asked again once nothing more came for as long as it said", async () => {
+    const fake = fakes();
+    const talks = machineTalks({ env: fake.env({ ssh: { asks: "Password? " } }) });
+    const heard: object[] = [];
+    await talks.talk("studio", "the line there", {
+      ...call,
+      hears(said) {
+        heard.push(said);
+        if (said.quiet) return { end: true };
+        // The answer comes long before this, so nothing is asked again for the first.
+        return said.stdout === "" ? { send: "one\n", quietMs: 60_000 } : { quietMs: 1 };
+      },
+    });
+    const all = { stdout: "one\n", stderr: "Password? " };
+    expect(heard).toEqual([{ ...all, stdout: "" }, all, { ...all, quiet: true }]);
+  });
+
+  it("#4146: it ends when it is called off, and never starts for a name that is no name", async () => {
+    const fake = fakes();
+    const talks = machineTalks({ env: fake.env({ ssh: { asks: "Password? " } }) });
+    const off = new AbortController();
+    const hears = () => {
+      off.abort(new Error("called off"));
+      return {};
+    };
+    await expect(
+      talks.talk("studio", "the line there", { ...call, signal: off.signal, hears }),
+    ).rejects.toThrow("called off");
+    expect(fake.ended()).toEqual(["ssh"]);
+    const none = await talks.talk("-oProxyCommand=x", "the line there", { ...call, hears });
+    expect(none.code).not.toBe(0);
+    expect(fake.ended()).toEqual(["ssh"]);
+  });
+});

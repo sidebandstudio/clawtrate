@@ -25,11 +25,14 @@ type Fixture = {
   markEnd: (end: string) => void;
 };
 
-/** This Mac on studio, which shows it nothing yet; its codes are made with `more`, or `failed`. */
-async function open(page: Page, theme: Theme, more: object = {}) {
+/**
+ * This Mac on studio, which shows it nothing yet; its codes are made with `more`, or `failed`. With
+ * `password`, studio takes the password of its account maria instead.
+ */
+async function open(page: Page, theme: Theme, more: object = {}, password = false) {
   await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&access=admin`, theme);
   await page.evaluate(
-    ({ expiresAt, more }) => {
+    ({ expiresAt, more, password }) => {
       const host = window as unknown as Fixture;
       const fixture = host.clawtrateFixture;
       host.markCalls = [];
@@ -37,6 +40,11 @@ async function open(page: Page, theme: Theme, more: object = {}) {
       fixture.invoke = (command) => {
         if (!/^(ownMark|otherComputerForget)/.test(command.type)) return invoke(command);
         host.markCalls.push(command.type);
+        if (password && command.type === "ownMark")
+          return Promise.resolve({ kind: "offered", by: "password" });
+        if (command.type === "ownMarkAsk")
+          return Promise.resolve({ kind: "asks", id: "ask-1", account: "maria" });
+        if (command.type === "ownMarkPassword") return new Promise(() => {});
         if (command.type === "ownMarkCode")
           return Promise.resolve({
             kind: "made",
@@ -93,10 +101,10 @@ async function open(page: Page, theme: Theme, more: object = {}) {
         };
       });
     },
-    { expiresAt: NOW.getTime() + 5 * 60_000, more },
+    { expiresAt: NOW.getTime() + 5 * 60_000, more, password },
   );
   const screen = page.getByTestId("unclaimed-screen");
-  if (!("kind" in more))
+  if (!("kind" in more) && !password)
     await expect(screen.getByTestId("own-mark-code")).toContainText("KRWX 27QM");
   return screen;
 }
@@ -153,6 +161,44 @@ for (const theme of ["dark", "light"] as const)
         expect(await calls(page)).not.toContain("otherComputerForget");
         await question.getByRole("button", { name: "Remove" }).click();
         await expect.poll(() => calls(page)).toContain("otherComputerForget");
+      });
+
+      test("#4146: a press on the page opens the sheet that asks for studio's password, and Cancel leaves the page as it was", async ({
+        page,
+      }) => {
+        const screen = await open(page, theme, {}, true);
+        const mark = screen.getByRole("button", { name: "Mark as yours" });
+        await expect(mark).toBeVisible();
+        await expect(page.locator("input[type=password]")).toHaveCount(0);
+        await picture(page, name("offered"));
+        await mark.click();
+        const sheet = page.getByTestId("own-mark-sheet");
+        await expect(sheet).toContainText(
+          "Enter the password you use to log in to studio as maria.",
+        );
+        const field = sheet.getByLabel("Password");
+        await expect(field).toBeFocused();
+        await picture(page, name("password"));
+        await field.fill("made up");
+        await sheet.getByRole("button", { name: "Cancel" }).click();
+        await expect(sheet).toHaveCount(0);
+        await expect(page.locator("input[type=password]")).toHaveCount(0);
+        await expect(mark).toBeFocused();
+        await mark.click();
+        await expect(field).toHaveValue("");
+        await field.fill("made up");
+        await field.press("Enter");
+        await expect(sheet.getByRole("button", { name: "Marking…" })).toBeFocused();
+        // The connection goes, as when studio marked this Mac: the sheet waits for its answer.
+        await page.evaluate(() =>
+          (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, status: "reconnecting" },
+          })),
+        );
+        await expect(sheet.getByRole("button", { name: "Marking…" })).toBeVisible();
+        await expect(screen).not.toContainText("was lost");
+        expect(await calls(page)).not.toContain("ownMarkCode");
       });
 
       test("#3617: with nowhere to type a code there the page says what to do, and tries again when it is pressed", async ({

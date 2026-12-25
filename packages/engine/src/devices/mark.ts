@@ -184,15 +184,17 @@ export interface MarkTalk {
 /** How long the engine waits for each line of `pair --mine`: the administrator reads and types. */
 export const MARK_HEAR_MS = 5 * 60_000;
 
-/** The `key` of a line `pair --mine` sent, when the line is exactly `{ key: … }`. */
-function field(line: string | undefined, key: "code" | "yes"): unknown {
+/** A line `pair --mine` sent, when it is an object of exactly `keys`. */
+export function fieldsIn(
+  line: string | undefined,
+  ...keys: string[]
+): Record<string, unknown> | undefined {
   if (line === undefined) return undefined;
   try {
     const read: unknown = JSON.parse(line);
     if (typeof read !== "object" || read === null || Array.isArray(read)) return undefined;
-    const keys = Object.keys(read);
-    return keys.length === 1 && keys[0] === key
-      ? (read as Record<string, unknown>)[key]
+    return Object.keys(read).sort().join() === [...keys].sort().join()
+      ? (read as Record<string, unknown>)
       : undefined;
   } catch {
     return undefined;
@@ -202,7 +204,8 @@ function field(line: string | undefined, key: "code" | "yes"): unknown {
 /**
  * The engine's side of `pair --mine`, connected to the administrator's own socket: it takes a code,
  * names the device it is for and when it joined, and marks it only at a yes, once everything is
- * checked again and while `pair` is still there. The code is never said back, written down or
+ * checked again and while `pair` is still there. A code given with a device's id is good for that
+ * device alone, and the answer has its id too. The code is never said back, written down or
  * logged. It throws what kept a mark from being written, once that is said.
  */
 export async function markFromTerminal(
@@ -216,9 +219,12 @@ export async function markFromTerminal(
 ): Promise<void> {
   try {
     for (;;) {
-      const code = field(await talk.hear(MARK_HEAR_MS), "code");
-      if (typeof code !== "string") return;
-      const taken = ways.requests.take(code);
+      const line = await talk.hear(MARK_HEAR_MS);
+      const { code, device: only } =
+        fieldsIn(line, "code") ?? fieldsIn(line, "code", "device") ?? {};
+      if (typeof code !== "string" || (only !== undefined && typeof only !== "string")) return;
+      const taken =
+        only === undefined ? ways.requests.take(code) : ways.requests.takeFor(only, code);
       if ("left" in taken) {
         talk.say({ wrong: taken.left });
         if (taken.left === 0) return;
@@ -231,9 +237,14 @@ export async function markFromTerminal(
         return talk.say({ end: "gone" });
       }
       talk.say({
-        device: { name: device.name, joinedAt: device.createdAt, sends: ways.sends() },
+        device: {
+          ...(only !== undefined && { id: deviceId }),
+          name: device.name,
+          joinedAt: device.createdAt,
+          sends: ways.sends(),
+        },
       });
-      if (field(await talk.hear(MARK_HEAR_MS), "yes") !== true) return told("declined");
+      if (fieldsIn(await talk.hear(MARK_HEAR_MS), "yes")?.yes !== true) return told("declined");
       /** Whether it is the owner's now, marked here or in the app meanwhile. */
       const isTheirs = (): boolean => devices.ownerApproval(deviceId)();
       try {

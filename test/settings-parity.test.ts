@@ -510,9 +510,12 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
     );
     expect(marks).toEqual([
       "ownMark",
+      "ownMarkAsk",
       "ownMarkCode",
       "ownMarkDrop",
       "ownMarkEnd",
+      "ownMarkPassword",
+      "ownMarkStop",
       "ownMarkTerminal",
       "pairedDeviceMark",
     ]);

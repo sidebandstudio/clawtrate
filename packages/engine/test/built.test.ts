@@ -196,6 +196,8 @@ async function servesAndEnds(home: string, serving: Awaited<ReturnType<typeof se
     home,
     port,
     engineId: expect.any(String),
+    // What a device checks it by: 43 characters.
+    key: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
     version: VERSION,
     sharing: false,
     devices: 0,

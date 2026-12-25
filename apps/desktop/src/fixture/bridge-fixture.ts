@@ -1877,6 +1877,7 @@ export function createFixtureBridge(
       case "ownMark":
         return { kind: "none" } as unknown as BridgeResultFor<C>;
       case "ownMarkCode":
+      case "ownMarkAsk":
         return { kind: "failed" } as unknown as BridgeResultFor<C>;
       case "pairedDeviceRename":
       case "pairedDeviceRemove":

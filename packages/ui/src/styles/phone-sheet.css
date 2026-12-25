@@ -36,6 +36,11 @@
   color: var(--text-faint);
 }
 
+/* Whose password it is: a long name wraps, and is never cut. */
+.other-sheet p.own-mark-asks {
+  overflow-wrap: anywhere;
+}
+
 /* A code to type: large, in two halves. */
 .other-sheet p.own-mark-code {
   margin: 14px 0;

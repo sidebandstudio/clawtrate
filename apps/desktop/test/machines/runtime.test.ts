@@ -30,6 +30,7 @@ import { startHostRuntime } from "../../src/host/runtime.ts";
 import { runsBeside, type RunsHere } from "../../src/host/same-computer.ts";
 import { answerMachineCommand } from "../../src/main/machine-commands.ts";
 import { LOOK_AGAIN_MS, STAYS_MS } from "../../src/host/update-over-ssh.ts";
+import { ownMarkHost } from "../../src/host/owner-mark.ts";
 import { pairedDevicesHost } from "../../src/host/paired-devices.ts";
 import { answerOtherComputerCommand } from "../../src/main/other-computer-commands.ts";
 import {
@@ -2465,6 +2466,42 @@ describe("a computer this one never signed in to", () => {
     expect(fake.kept).toEqual([hostKey("one").line]);
     await onMachine(runtime);
     expect(fake.calls.filter((call) => call === "key")).toHaveLength(1);
+  });
+
+  it("#4146: the yes to its key opens nothing that takes its password: that needs a press and a look of its own", async () => {
+    const { runtime } = await added({ shows: "one" }, undefined, {
+      markTerminal: async () => "yes",
+      markProgram: "/opt/clawtrate/bin/clawtrate-engine",
+    });
+    const reached: string[] = [];
+    // As the app has it, with the engine's key it read.
+    const devices = () => {
+      const at = runtime.devicesOn();
+      return at?.ssh ? { ...at, ssh: { ...at.ssh, key: `${"k".repeat(42)}A` } } : at;
+    };
+    const mark = ownMarkHost(devices, {
+      steps: {
+        look: async (name) => (reached.push(`look ${name}`), { kind: "there", account: "maria" }),
+        there: async (name) => (reached.push(`there ${name}`), { kind: "failed" }),
+        stop: () => {},
+      },
+    });
+    const page = () => true;
+    runtime.add("box", "w1");
+    const run = await ended(runtime);
+    expect(shownKeyOf(run)).toEqual(hostKey("one").key);
+    runtime.add("box", "w1", print("one"));
+    expect((await next(runtime, run)).status).toBe("done");
+    await onMachine(runtime);
+    const { homeId } = devices()!.ssh!;
+    // In the same go nobody looked there for it, and a password given is taken by nothing.
+    expect(await mark.read(page)).toEqual({ kind: "offered", by: "password" });
+    expect(await mark.password(homeId, "open sesame", page)).toEqual({ kind: "failed" });
+    expect(reached).toEqual([]);
+    expect(await mark.ask(homeId, page)).toMatchObject({ kind: "asks", account: "maria" });
+    expect(reached).toEqual(["look box"]);
+    await mark.password(homeId, "open sesame", page);
+    expect(reached).toEqual(["look box", "there box"]);
   });
 
   it("#5442: goes no further when another key answers right after the one shown", async () => {

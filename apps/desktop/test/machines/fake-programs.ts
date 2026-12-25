@@ -36,6 +36,8 @@ export interface Behaviour {
   holder?: boolean;
   /** Writes each text to its standard error that many milliseconds after it starts. */
   drip?: [number, string][];
+  /** Asks this on its standard error, then prints each line it is told, and exits at the end of input. */
+  asks?: string;
 }
 
 const SCRIPT = String.raw`
@@ -53,6 +55,10 @@ process.on("SIGTERM", () => {
   process.exit(said.termCode ?? 143);
 });
 let input = "";
+if (said.asks) {
+  process.stderr.write(said.asks);
+  process.stdin.on("data", (chunk) => process.stdout.write(chunk));
+}
 process.stdin.on("data", (chunk) => (input += chunk));
 process.stdin.on("end", () => {
   appendFileSync(join(dir, "calls.jsonl"), JSON.stringify({ program, args, input }) + "\n");

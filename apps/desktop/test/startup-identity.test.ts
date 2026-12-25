@@ -1822,6 +1822,21 @@ function close(window: FakeWindow): void {
   window.listeners.get("closed")!();
 }
 
+it.each(["lock-screen", "suspend", "before-quit"])(
+  "#4146: %s ends the asking for another computer's password",
+  async (event) => {
+    const made = vi.spyOn(await import("../src/host/owner-mark.ts"), "ownMarkHost");
+    await startWith("darwin", []);
+    // The window's host, made once the app is ready.
+    const stop = vi.spyOn(made.mock.results.at(-1)!.value, "stop");
+    made.mockRestore();
+    expect(stop).not.toHaveBeenCalled();
+    if (event === "before-quit") quit();
+    else emit(event);
+    expect(stop).toHaveBeenCalled();
+  },
+);
+
 describe("a Mac session in the menu bar", () => {
   // Attach the staged host to the very item the main process owns. No driver or desktop.
   async function session() {
