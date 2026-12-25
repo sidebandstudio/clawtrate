@@ -4,16 +4,17 @@
 // across the accounts. An account whose identity isn't confirmed offers nothing. A switch acts as it
 // is pressed.
 
-import type {
-  Bot,
-  BotChanger,
-  ChatServiceName,
-  GoogleAbility,
-  GoogleAccount,
-  GoogleOffer,
-  GoogleRemoval,
-  GoogleRemovalQuestion,
-  HelloStamp,
+import {
+  botMainConversationKey,
+  type Bot,
+  type BotChanger,
+  type ChatServiceName,
+  type GoogleAbility,
+  type GoogleAccount,
+  type GoogleOffer,
+  type GoogleRemoval,
+  type GoogleRemovalQuestion,
+  type HelloStamp,
 } from "@clawtrate/core";
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -24,6 +25,7 @@ import { HistoryIcon, PlusIcon } from "../icons.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { changersLine } from "../bots/changed-words.ts";
 import { DeletedBots } from "../bots/DeletedBots.tsx";
+import { addLinkWords } from "../link-words.ts";
 import { chatBotId } from "../selection.ts";
 import { BackTo, SettingsPage } from "../settings/parts.tsx";
 import {
@@ -139,6 +141,7 @@ export function useConnectionsSection({
   onServiceShown,
   notYet,
   t3Code,
+  openBot,
 }: {
   bots: readonly Bot[];
   back: ReactNode;
@@ -150,6 +153,8 @@ export function useConnectionsSection({
   /** This Mac's background bots can't use accounts yet: that line is all it has. */
   notYet: boolean;
   t3Code: T3CodeSetting;
+  /** Opens a bot's chat, in place of Settings; null where there is none to open. */
+  openBot: ((botId: string) => void) | null;
 }): SectionView {
   const bridge = useBridge();
   const land = useLanding();
@@ -902,8 +907,23 @@ export function useConnectionsSection({
     offersServices && accounts.length === 0 && !connects
       ? (state.connection.computer ?? "this computer")
       : undefined;
-  const starts = bots.length > 0 && jobsFor(accounts, offer).length > 0 && (
-    <GetStarted onOpen={() => setOver("task")} />
+  // Its chat opens with the question begun, in a message box that holds nothing; nothing is sent.
+  const askedBot = bots.find((each) => each.id === cameFrom) ?? bots[0];
+  const askBot =
+    openBot !== null && gatewayId !== null && state.connection.canOperate && askedBot !== undefined
+      ? () => {
+          const taskKey = botMainConversationKey(askedBot.id, state.tasksByBot[askedBot.id]);
+          addLinkWords({ gatewayId, taskKey, text: TASK_WORDS.otherAsk, onlyEmpty: true });
+          openBot(askedBot.id);
+        }
+      : null;
+  const hasJobs = bots.length > 0 && jobsFor(accounts, offer).length > 0;
+  const starts = (hasJobs || askBot !== null) && (
+    <GetStarted
+      onTask={hasJobs ? () => setOver("task") : null}
+      onAsk={askBot}
+      foot={t3Alone ? undefined : ACCESS_WORDS.listNote}
+    />
   );
   return {
     title: ACCESS_WORDS.section,

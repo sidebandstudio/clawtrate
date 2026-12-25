@@ -35,6 +35,10 @@ export const TASK_WORDS = {
   start: "Get started",
   title: "Set up a task",
   titleLine: "Choose a job and review the access it needs.",
+  other: "Looking for another app?",
+  otherLine: "Find a way to work with an app you haven't connected.",
+  // Left open, for the person to finish: nothing is sent.
+  otherAsk: "I want you to work with an app that isn't connected here. The app is ",
   pick: "Pick a starting point. You'll see each change before it takes effect.",
   account: "Account",
   adds: "This only adds missing permissions. You can review and adjust them individually.",

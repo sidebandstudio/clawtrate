@@ -605,6 +605,7 @@ export function Settings({
     onServiceShown,
     notYet: accessNotYet,
     t3Code,
+    openBot: onOpenBot,
   });
   const skillsSection = useSkillsSection({
     bots,
