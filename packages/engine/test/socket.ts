@@ -1,4 +1,6 @@
 import { connect as connectTcp } from "node:net";
+import { join } from "node:path";
+import type { ScriptedAgent } from "@clawtrate/agents";
 import { expect, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import {
@@ -216,3 +218,100 @@ export function manualClock(): ServerClock & { advance(ms: number): void; jump(m
 
 export const sequences = (frame: Frame) =>
   (frame.events as { sequence: number }[]).map((event) => event.sequence);
+
+/** What the run needs of an engine: this one's or a release's `startEngine`. */
+type Start = (options: {
+  home: string;
+  port: number;
+  ownerSecret: string;
+  agents: Map<string, never>;
+  env: Record<string, string>;
+  clock: ReturnType<typeof manualClock>;
+}) => Promise<{ port: number; close(): Promise<void> }>;
+/** A scripted agent that plays `turns` in order, as `@clawtrate/agents` makes one. */
+type Scripted = typeof ScriptedAgent;
+
+/**
+ * At `home`: Ada and Bo made, Ada's task asked "Hello", and Ada's turn calling `message_bot` to
+ * ask Bo "Help" and wait, Bo answering, and both turns finished, as the engine runs them with
+ * scripted agents. Every time is the manual clock's; the engine's own ids are random, so
+ * `recordData` names them by where they first appear. Returns the record's path.
+ */
+export async function waitedHandoff(startEngine: Start, ScriptedAgent: Scripted, home: string) {
+  const ada = new ScriptedAgent({
+    turns: [
+      [
+        {
+          type: "tool",
+          id: "call-1",
+          tool: "message_bot",
+          input: { bot: "Bo", message: "Help", wait: true },
+        },
+      ],
+    ],
+  });
+  const bo = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Here you go."] }]] });
+  const engine = await startEngine({
+    home,
+    port: 0,
+    ownerSecret: SECRET,
+    agents: new Map([
+      ["codex", ada as never],
+      ["claude", bo as never],
+    ]),
+    env: {},
+    clock: manualClock(),
+  });
+  try {
+    const peer = await owner(engine.port);
+    const until = async (match: (frame: Frame) => boolean) => {
+      for (;;) {
+        const frame = await peer.next();
+        if (match(frame)) return frame;
+      }
+    };
+    let ids = 0;
+    const command = async (kind: string, payload: Frame) => {
+      const id = `c-${++ids}`;
+      peer.send({ t: "command", id, kind, payload });
+      const result = await until((frame) => frame.t === "result" && frame.id === id);
+      if (result.ok !== true) throw new Error(`${kind}: ${JSON.stringify(result.error)}`);
+      return (result.made as string[] | undefined)?.[0];
+    };
+    peer.send({ t: "follow", stream: "shell" });
+    const adaId = await command("bot.create", {
+      name: "Ada",
+      job: "Ask",
+      agent: "codex",
+      permissions: "full",
+    });
+    const boId = await command("bot.create", {
+      name: "Bo",
+      job: "Answer",
+      agent: "claude",
+      permissions: "full",
+    });
+    await until(
+      (frame) =>
+        frame.t === "shell" &&
+        [adaId, boId].every((id) =>
+          (frame.bots as Frame[]).some((bot) => bot.id === id && bot.status === "ready"),
+        ),
+    );
+    const taskId = await command("task.create", { botId: adaId });
+    await command("message.send", { taskId, text: "Hello" });
+    // Done once Ada's call completed and her turn finished: the call returned Bo's finished reply.
+    for (;;) {
+      peer.send({ t: "follow", stream: "task", taskId });
+      const frame = await until((each) => each.t === "task.snapshot" && each.taskId === taskId);
+      peer.send({ t: "unfollow", stream: "task", taskId });
+      const call = (frame.items as Frame[]).find((item) => item.engineTool === "message_bot");
+      const turns = frame.turns as Frame[];
+      if (call?.status === "completed" && turns.every((turn) => turn.status === "finished")) break;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  } finally {
+    await engine.close();
+  }
+  return join(home, "record.sqlite");
+}
