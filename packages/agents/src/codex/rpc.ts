@@ -183,11 +183,14 @@ export class Rpc {
 export const SAYS_TOOLS_SINCE = "0.159.0";
 
 /** Whether the Codex that calls itself `userAgent` in its answer to `initialize` is one of those. */
-export function saysTools(userAgent: unknown): boolean {
+export const saysTools = (userAgent: unknown): boolean => isFrom(SAYS_TOOLS_SINCE, userAgent);
+
+/** Whether the Codex that calls itself `userAgent` is `oldest` or later; false for one not known. */
+export function isFrom(oldest: string, userAgent: unknown): boolean {
   const [, version, early] =
     /^[^/]*\/(\d+\.\d+\.\d+)(-\S+)?(?:\s|$)/u.exec(String(userAgent)) ?? [];
   if (version === undefined) return false;
-  const order = version.localeCompare(SAYS_TOOLS_SINCE, "en", { numeric: true });
+  const order = version.localeCompare(oldest, "en", { numeric: true });
   return order > 0 || (order === 0 && early === undefined);
 }
 

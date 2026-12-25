@@ -37,6 +37,7 @@ import {
   OwnSettings,
   ProgramNeedsError,
   RulesNotHeldError,
+  RulesNotTakenError,
   TOOL_SERVER_NAME,
   TOOLS_MAX,
   UntriedVersionError,
@@ -1308,6 +1309,7 @@ export function startWork(options: WorkOptions): Work {
             reason:
               error instanceof Said ||
               error instanceof RulesNotHeldError ||
+              error instanceof RulesNotTakenError ||
               error instanceof ProgramNeedsError ||
               error instanceof UntriedVersionError
                 ? error.message
@@ -1322,6 +1324,7 @@ export function startWork(options: WorkOptions): Work {
               rulesNotHeld: true,
               unheld: error.unheld,
             }),
+            ...(error instanceof RulesNotTakenError && { [error.why]: true }),
             ...(error instanceof ProgramNeedsError && { programNeeds: error.needs }),
             ...(error instanceof UntriedVersionError && { programUntried: error.untried }),
           }),

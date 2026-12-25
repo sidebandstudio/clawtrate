@@ -9,6 +9,8 @@ import { request } from "node:http";
 import {
   blockedBy,
   CantAskEveryTimeError,
+  RULES_NOT_TAKEN,
+  RulesNotTakenError,
   CARD_TEXT_MAX_CHARS,
   ENGINE_PROOF_MAX_CHARS,
   ENGINE_TICKET,
@@ -458,6 +460,8 @@ function fitsEvent(event: Members): boolean {
         maybe(failure.folderChanged, (flag) => flag === true) &&
         maybe(failure.rulesNotTaken, (flag) => flag === true) &&
         maybe(failure.rulesLeft, (flag) => flag === true) &&
+        maybe(failure.rulesOverruled, (flag) => flag === true) &&
+        maybe(failure.notChecked, (flag) => flag === true) &&
         maybe(failure.free, (flag) => flag === true) &&
         (failure.kind !== "no_answer" || isText(failure.step))
       );
@@ -579,6 +583,8 @@ const FLAGS: Record<string, readonly string[]> = {
     "folderChanged",
     "rulesNotTaken",
     "rulesLeft",
+    "rulesOverruled",
+    "notChecked",
   ],
 };
 /** Those of `keys` that `from` has and those of `flags` true in it, and nothing else of it. */
@@ -1516,6 +1522,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               const refusal = settingsRefusalOf(body.folderSettings);
               const needs = PROGRAM_NEEDS.find((each) => each === body.programNeeds);
               const untried = untriedOf(body.programUntried);
+              const notTaken = RULES_NOT_TAKEN.find((each) => body[each] === true);
               waiting.reject(
                 body.rulesNotHeld === true
                   ? new RulesNotHeldThereError(
@@ -1524,14 +1531,16 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                     )
                   : body.cantAsk === true
                     ? new CantAskEveryTimeError()
-                    : refusal !== undefined
-                      ? new FolderSettingsError(refusal)
-                      : (notCarriedOf(body.notCarried) ??
-                        (needs !== undefined
-                          ? new ProgramNeedsError(reason, needs)
-                          : untried !== undefined
-                            ? new UntriedVersionError(reason, untried)
-                            : new Error(reason))),
+                    : notTaken !== undefined
+                      ? new RulesNotTakenError(notTaken, reason)
+                      : refusal !== undefined
+                        ? new FolderSettingsError(refusal)
+                        : (notCarriedOf(body.notCarried) ??
+                          (needs !== undefined
+                            ? new ProgramNeedsError(reason, needs)
+                            : untried !== undefined
+                              ? new UntriedVersionError(reason, untried)
+                              : new Error(reason))),
               );
               return;
             }

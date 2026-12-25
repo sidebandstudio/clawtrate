@@ -797,6 +797,8 @@ export type TurnFailure =
    * `message` is the line for the person (`RulesNotHeldError`). A mark for the same reason.
    * `rulesNotTaken`: the program doesn't say it runs by the rules of the bot's permission mode, so
    * nothing was sent. The next turn starts it anew. `rulesLeft`: it left them in the turn.
+   * `rulesOverruled`: an administrator's settings are stronger than those rules. `notChecked`: it did
+   * something for a bot that asks before changes that was never put to the engine.
    * `notKept`: the program didn't say it started with no tool but those an `ownFolderOnly` session has.
    * `notLimited`: it didn't say it started with nothing to act with, as an `answersOnly` one has to.
    * `folderChanged`: the program can't go on as its folder is now, and starts anew with the next turn.
@@ -812,6 +814,8 @@ export type TurnFailure =
       readonly rulesNotHeld?: true;
       readonly rulesNotTaken?: true;
       readonly rulesLeft?: true;
+      readonly rulesOverruled?: true;
+      readonly notChecked?: true;
       readonly notKept?: true;
       readonly notLimited?: true;
       readonly folderChanged?: true;

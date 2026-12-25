@@ -472,6 +472,14 @@ function slowToOpen(turns: number) {
   return { agent, adapter, given, opening, release };
 }
 
+/** The adapter's own hooks before a command and a tool, as Codex lists them. */
+const ASKS_HOOKS = ["hold_command", "check_tool"].map((tool) => ({
+  ...{ key: tool, tool },
+  ...{ eventName: "preToolUse", handlerType: "mcpTool", server: "clawtrate_asks" },
+  ...{ source: "sessionFlags", enabled: true, isManaged: false },
+  ...{ currentHash: "sha256:ours", trustStatus: "trusted" },
+}));
+
 /**
  * The Codex adapter over a stand-in for Codex's program that answers each request as Codex does
  * and refuses the `refused`th `turn/start`. Each turn's text is kept, the note ahead of it included.
@@ -494,7 +502,10 @@ function codexRefusing(refused: number) {
             method: string;
             params: Record<string, unknown>;
           };
-          if (method === "initialize") reply({ id, result: { userAgent: "stand-in/0.171.0" } });
+          if (method === "initialize") reply({ id, result: { userAgent: "Clawtrate/0.180.0" } });
+          // A bot that asks starts once Codex has our hook, trusted.
+          if (method === "config/read") reply({ id, result: { config: {}, layers: [] } });
+          if (method === "hooks/list") reply({ id, result: { data: [{ hooks: ASKS_HOOKS }] } });
           if (method === "thread/start") {
             opened.push(String(params.developerInstructions));
             reply({ id, result: { thread: { id: threadId } } });
