@@ -1205,11 +1205,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (answer === "cut" || cut.signal.aborted) return unfinished("timed-out");
         if ("couldNotLook" in answer) return unfinished("could-not-look");
         const looked = stateOf(answer);
-        // On Windows, whether a sign-in may start the program a session would.
+        // On Windows, whether a sign-in may start the program a session would: found within the
+        // same deadline, since a PATH folder on a share may never answer.
         if (windows !== undefined) {
           const program = answer.found
-            ? await windowsSignInProgram(target.agent, env, windows)
+            ? await Promise.race([windowsSignInProgram(target.agent, env, windows), cutShort])
             : undefined;
+          if (program === "cut" || cut.signal.aborted) return unfinished("timed-out");
           startsHere.set(target.agent, program !== undefined);
         }
         let askLimits = false;
@@ -1688,7 +1690,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       args === undefined ||
       (windows === undefined
         ? launch.command !== program
-        : !sameWindowsProgram(launch.command, program, windows)) ||
+        : !(await sameWindowsProgram(launch.command, program, windows))) ||
       !sameList(launch.args, args) ||
       launch.cwd !== cwd ||
       launch.windowsVerbatimArguments !== undefined ||

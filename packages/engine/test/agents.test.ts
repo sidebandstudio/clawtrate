@@ -2510,7 +2510,7 @@ function windowsComputer(
         ? undefined
         : { path, env: { ...env, ...added[agent as "claude" | "codex"] } };
     },
-    realpath: (path) => {
+    realpath: async (path) => {
       const file = Object.hasOwn(real, path)
         ? path
         : Object.keys(real).find((each) => each.toUpperCase() === path.toUpperCase());
@@ -2670,6 +2670,38 @@ describe("a sign-in on Windows", () => {
       });
       expect(other.stand.launches).toEqual([]);
     }
+  });
+
+  it("#2108: a look whose search for the program doesn't answer ends at the look's deadline, and offers no sign-in", async () => {
+    const answers = windowsComputer({ codex: CODEX_EXE });
+    let asked = 0;
+    let holds = true;
+    const windows: WindowsPrograms = {
+      ...answers,
+      // A PATH folder on a share that never answers.
+      find: (agent, env) => {
+        asked += 1;
+        return holds ? new Promise(() => {}) : answers.find(agent, env);
+      },
+    };
+    const agents = new Map<string, AgentAdapter>([["codex", windowsAgent("codex", windows)]]);
+    const { work, clock, entry, call } = setUpWork({ platform: "win32", windows, agents });
+    const looked = work.lookAll();
+    await until(() => expect(asked).toBe(1));
+    clock.advance(LOOK_DEADLINE_MS);
+    const ends = await Promise.race([
+      looked.then(() => "ended"),
+      new Promise((resolve) => setTimeout(resolve, 1_000, "still waiting")),
+    ]);
+    expect(ends).toBe("ended");
+    expect(entry("codex")).toMatchObject({ checkFailed: "timed-out", canSignIn: false });
+    // The setup is sound: once the search answers, the same look offers it.
+    holds = false;
+    await work.lookAll();
+    expect(entry("codex")).toMatchObject({ state: "not-signed-in", canSignIn: true });
+    expect(await call("agent.sign-in", { agent: "codex" })).toMatchObject({
+      value: { result: "started" },
+    });
   });
 
   it("#2108: is neither offered nor started where a session would start a launcher, or a program from no drive or share", async () => {

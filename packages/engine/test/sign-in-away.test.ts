@@ -440,7 +440,7 @@ describe("on a Windows engine", () => {
       codex: false,
       windows: {
         find: async (agent, env) => (agent === "claude" ? { path: program, env } : undefined),
-        realpath: (path) => path,
+        realpath: async (path) => path,
       },
     });
     claudeScript(engine.folder, []);

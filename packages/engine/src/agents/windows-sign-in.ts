@@ -1,7 +1,7 @@
 // On Windows, the program a sign-in may start: the very one a session of its agent starts, and only
 // a program Windows starts by itself. A `.cmd`, `.bat` or `.ps1` runs only through a shell, so a
 // sign-in never starts one, and an agent whose session would is offered no sign-in here.
-import { realpathSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { win32 } from "node:path";
 import { codexStartEnv, findClaude, findCodexProgram } from "@clawtrate/agents";
 import type { BotAgent } from "../wire/frames.ts";
@@ -23,8 +23,11 @@ export interface WindowsPrograms {
    * starts it with; undefined when there is none, or for another kind.
    */
   find(agent: BotAgent, env: Readonly<Record<string, string>>): Promise<WindowsProgram | undefined>;
-  /** The file's real path, as the file system gives it; it throws when there is none. */
-  realpath(path: string): string;
+  /**
+   * The file's real path, as the file system gives it, read off the engine's own thread; it
+   * rejects when there is none.
+   */
+  realpath(path: string): Promise<string>;
 }
 
 export const THIS_WINDOWS: WindowsPrograms = {
@@ -39,7 +42,7 @@ export const THIS_WINDOWS: WindowsPrograms = {
       ? undefined
       : { path: codex.path, env: codexStartEnv(codex, env, undefined) };
   },
-  realpath: (path) => realpathSync.native(path),
+  realpath: (path) => realpath(path),
 };
 
 /** A drive's folder (`C:\`) or a share's (`\\server\share`): never the current folder or drive. */
@@ -60,7 +63,7 @@ export async function windowsSignInProgram(
   const found = await programs.find(agent, env).catch(() => undefined);
   if (found === undefined || !ROOTED.test(found.path) || !isExe(found.path)) return undefined;
   try {
-    return isExe(programs.realpath(found.path)) ? found : undefined;
+    return isExe(await programs.realpath(found.path)) ? found : undefined;
   } catch {
     return undefined;
   }
@@ -70,14 +73,14 @@ export async function windowsSignInProgram(
  * Whether `command` is `program` as Windows names files: the same path in any letter case, and
  * the same real path, which the file system gives in one spelling for one file.
  */
-export function sameWindowsProgram(
+export async function sameWindowsProgram(
   command: string,
   program: string,
   programs: Pick<WindowsPrograms, "realpath">,
-): boolean {
+): Promise<boolean> {
   if (command.toUpperCase() !== program.toUpperCase()) return false;
   try {
-    return programs.realpath(command) === programs.realpath(program);
+    return (await programs.realpath(command)) === (await programs.realpath(program));
   } catch {
     return false;
   }
