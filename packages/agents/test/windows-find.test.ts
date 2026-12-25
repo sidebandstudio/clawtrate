@@ -1,11 +1,35 @@
-// Finding Claude Code on Windows when npm or pnpm installed it (#2108). The cases pass the
-// platform in and look at made-up files, so they run on any system and nothing is ever run.
-// find.windows.test.ts makes the same installs on Windows' own disk.
+// Finding Claude Code and Codex on Windows when npm or pnpm installed them (#2108). The cases pass
+// the platform in and look at made-up files, so they run on any system and nothing is ever run.
+// The same installs on a Windows disk are checked in find.windows.test.ts.
+import { spawnSync } from "node:child_process";
+import { open } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { writeFileSync } from "node:fs";
 import { join, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
 import { findClaude } from "../src/claude/launch.ts";
-import { LAUNCHER_MAX_BYTES, type WindowsFiles } from "../src/find.ts";
+import {
+  CODEX_NOT_INSTALLED,
+  CODEX_SIGN_IN,
+  codexAskCall,
+  type CodexHost,
+  codexLaunch,
+  codexNameCall,
+  codexProgramLaunch,
+  codexStartEnv,
+  codexToolServerList,
+  codexToolServerSettings,
+  codexToStart,
+  findCodex,
+  findCodexProgram,
+  imageLaunch,
+} from "../src/codex/launch.ts";
+import {
+  LAUNCHER_MAX_BYTES,
+  ProgramNotFoundError,
+  THESE_FILES,
+  type WindowsFiles,
+} from "../src/find.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   PROGRAM,
@@ -17,6 +41,16 @@ import {
   npmGlobal,
   pnpm11Global,
   pnpm10Global,
+  npmScriptLauncher,
+  npm12ScriptLauncher,
+  pnpmScriptLauncher,
+  CODEX_PACKAGE,
+  CODEX_SCRIPT,
+  X64_PROGRAM,
+  ARM64_PROGRAM,
+  npmCodex,
+  pnpm11Codex,
+  pnpm10Codex,
 } from "./windows-installs.ts";
 
 /**
@@ -55,15 +89,15 @@ function madeUp(
   return {
     asked,
     heads,
-    isFile: (path) => {
+    isFile: async (path) => {
       asked.push(path);
       return file(path) !== undefined;
     },
-    real: (path) => {
+    real: async (path) => {
       asked.push(path);
       return real(path);
     },
-    head: (path, length) => {
+    head: async (path, length) => {
       asked.push(path);
       heads.push([path, length]);
       const found = file(path);
@@ -195,6 +229,32 @@ describe("#2108: a launcher that doesn't lead to Claude Code's own program", () 
     });
   });
 
+  it("#2108: is passed over when pnpm's ..\\global lead goes out of its home's global and store folders", async () => {
+    const pnpm = pnpm11Global("C:\\Users\\sam");
+    const home = win32.dirname(pnpm.folder);
+    const launcher = `${pnpm.folder}\\claude.cmd`;
+    // The setup is sound: pnpm's own install is found, in its store.
+    expect(await look(pnpm.folder, madeUp(pnpm.files, pnpm.links))).toBe(pnpm.program);
+    for (const elsewhere of ["cache", "bin", "global-other"]) {
+      const target = `..\\global\\..\\${elsewhere}\\${PROGRAM_IN_PACKAGE}`;
+      const files = {
+        [launcher]: pnpmLauncher(target),
+        [win32.join(pnpm.folder, target)]: PROGRAM,
+      };
+      await expect(look(pnpm.folder, madeUp(files))).rejects.toThrow(
+        "Claude Code is not installed",
+      );
+    }
+    // Nor when its install's package is a junction to a folder of the home beside those two.
+    const install = Object.keys(pnpm.links)[0]!;
+    const cache = `${home}\\cache\\${PACKAGE}`;
+    const files = madeUp(
+      { ...pnpm.files, [`${cache}\\bin\\claude.exe`]: PROGRAM },
+      { [install]: cache },
+    );
+    await expect(look(pnpm.folder, files)).rejects.toThrow("Claude Code is not installed");
+  });
+
   it("#2108: is passed over when its package is a link to a folder outside the install, such as a bot's", async () => {
     const bot = "C:\\Users\\sam\\Clawtrate\\bots\\helper\\node_modules\\@anthropic-ai\\claude-code";
     await refused({ [`${bot}\\bin\\claude.exe`]: PROGRAM }, { [`${npm.folder}\\${PACKAGE}`]: bot });
@@ -283,6 +343,512 @@ describe("#2108: on macOS and Linux", () => {
       );
       writeFileSync(join(dir, "claude"), "#!/bin/sh\n", { mode: 0o755 });
       expect(await findClaude({ PATH: dir }, undefined, platform, files)).toBe(join(dir, "claude"));
+      expect(files.asked).toEqual([]);
+    },
+  );
+});
+
+// Codex on Windows (#2108): npm's or pnpm's `codex.cmd` starts Codex's own Node script, which
+// starts the program in Codex's package for this processor. The look follows the same way and
+// starts that program directly, with what the script would set. Made-up files, as above.
+
+/** A made-up Windows computer for Codex, with an x64 processor unless another is named. */
+const codexHost = (files: WindowsFiles, arch = "x64"): CodexHost => ({
+  platform: "win32",
+  arch,
+  files,
+});
+
+const lookForCodex = (path: string, files: WindowsFiles, arch = "x64") =>
+  findCodexProgram({ Path: path }, undefined, codexHost(files, arch));
+
+const BOT = "C:\\Users\\sam\\Clawtrate\\bots\\helper";
+const codexInput = (env: Record<string, string>) => ({ cwd: BOT, instructions: "", env });
+
+describe("#2108: Codex installed with npm or pnpm on Windows", () => {
+  it.each(PROFILES)(
+    "#2108: Codex is found through npm's global launcher, as the program in its x64 package, for %s",
+    async (_, profile) => {
+      const npm = npmCodex(profile);
+      expect(await lookForCodex(npm.folder, madeUp(npm.files))).toEqual({
+        path: npm.program,
+        managed: { root: npm.root, by: "npm" },
+      });
+    },
+  );
+
+  it.each(PROFILES)(
+    "#2108: Codex is found through npm 12's global launcher, which cmd-shim 9 writes, for %s",
+    async (_, profile) => {
+      const npm = npmCodex(profile);
+      const files = {
+        ...npm.files,
+        [`${npm.folder}\\codex.cmd`]: npm12ScriptLauncher(CODEX_SCRIPT),
+      };
+      expect(await lookForCodex(npm.folder, madeUp(files))).toEqual({
+        path: npm.program,
+        managed: { root: npm.root, by: "npm" },
+      });
+    },
+  );
+
+  it.each(PROFILES)(
+    "#2108: Codex is found through pnpm 11's or 12's global launcher, in pnpm's store, for %s",
+    async (_, profile) => {
+      const pnpm = pnpm11Codex(profile);
+      expect(await lookForCodex(pnpm.folder, madeUp(pnpm.files, pnpm.links))).toEqual({
+        path: pnpm.program,
+        managed: { root: pnpm.root, by: "pnpm" },
+      });
+    },
+  );
+
+  it("#2108: Codex is found through pnpm 10's global launcher, which sets NODE_PATH", async () => {
+    const pnpm = pnpm10Codex("C:\\Users\\sam");
+    expect(await lookForCodex(pnpm.folder, madeUp(pnpm.files, pnpm.links))).toEqual({
+      path: pnpm.program,
+      managed: { root: pnpm.root, by: "pnpm" },
+    });
+  });
+
+  it("#2108: Codex's package for this processor is the one taken, as Codex's own launcher takes it", async () => {
+    const npm = npmCodex("C:\\Users\\sam");
+    const arm = `${npm.root}\\node_modules\\@openai\\codex-win32-arm64`;
+    const both = {
+      ...npm.files,
+      [`${arm}\\package.json`]: "{}",
+      [`${arm}\\${ARM64_PROGRAM}`]: PROGRAM,
+    };
+    expect((await lookForCodex(npm.folder, madeUp(both), "arm64"))?.path).toBe(
+      `${arm}\\${ARM64_PROGRAM}`,
+    );
+    expect((await lookForCodex(npm.folder, madeUp(both), "x64"))?.path).toBe(npm.program);
+    // Only x64's package: an arm64 computer has none of its own, and a processor Codex has no
+    // program for has none at all.
+    expect(await lookForCodex(npm.folder, madeUp(npm.files), "arm64")).toBeUndefined();
+    expect(await lookForCodex(npm.folder, madeUp(npm.files), "ia32")).toBeUndefined();
+  });
+
+  it("#2108: Codex that carries its program in its own package is found there when no package for this processor is", async () => {
+    const npm = npmCodex("C:\\Users\\sam");
+    const own = `${npm.root}\\${X64_PROGRAM}`;
+    const files = Object.fromEntries(
+      Object.entries(npm.files).filter(([path]) => !path.includes("codex-win32-x64")),
+    );
+    expect((await lookForCodex(npm.folder, madeUp({ ...files, [own]: PROGRAM })))?.path).toBe(own);
+    // With a package for this processor there, as Codex's launcher, only that one counts, even
+    // when its program is missing.
+    const { [npm.program]: _, ...missing } = npm.files;
+    expect(await lookForCodex(npm.folder, madeUp({ ...missing, [own]: PROGRAM }))).toBeUndefined();
+  });
+
+  it("#2108: Codex from the publisher's installer is codex.exe, taken as it is, with nothing added", async () => {
+    const folder = "C:\\Users\\sam\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin";
+    const env = { Path: folder, HOME: "C:\\Users\\sam" };
+    const files = madeUp({ [`${folder}\\codex.exe`]: PROGRAM });
+    const found = await findCodexProgram(env, undefined, codexHost(files));
+    expect(found).toEqual({ path: `${folder}\\codex.exe` });
+    expect(
+      codexLaunch(codexInput(env), await codexToStart(env, undefined, codexHost(files))),
+    ).toEqual({
+      command: `${folder}\\codex.exe`,
+      args: ["app-server"],
+      cwd: BOT,
+      env,
+    });
+  });
+
+  it("#2108: Codex goes by the PATH's order, a codex.exe and a launcher alike", async () => {
+    const npm = npmCodex("C:\\Users\\sam");
+    const native = "C:\\Users\\sam\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin";
+    const files = madeUp({ ...npm.files, [`${native}\\codex.exe`]: PROGRAM });
+    expect((await lookForCodex(`${npm.folder};${native}`, files))?.path).toBe(npm.program);
+    expect((await lookForCodex(`${native};${npm.folder}`, files))?.path).toBe(
+      `${native}\\codex.exe`,
+    );
+    // In one folder, codex.exe comes first, as Windows' own order of extensions has it.
+    const both = madeUp({ ...npm.files, [`${npm.folder}\\codex.exe`]: PROGRAM });
+    expect(await lookForCodex(npm.folder, both)).toEqual({ path: `${npm.folder}\\codex.exe` });
+  });
+
+  it("#2108: Codex is started as the program itself, its arguments as they are, with what its own launcher sets", async () => {
+    const npm = npmCodex("C:\\Users\\sam");
+    const env = {
+      Path: npm.folder,
+      CODEX_MANAGED_BY_PNPM: "1",
+      CODEX_MANAGED_BY_NPM: "0",
+      OSC7577_TOKEN: "pane",
+      PROGRAM_RESUME_TOKEN: "resume",
+    };
+    const input = {
+      ...codexInput(env),
+      home: "C:\\Users\\sam\\Clawtrate\\homes\\codex-2",
+      toolServer: { url: "http://127.0.0.1:1/mcp?a=1&b=2", bearerToken: "secret" },
+    };
+    const launch = codexLaunch(
+      input,
+      await codexToStart(env, undefined, codexHost(madeUp(npm.files))),
+    );
+    expect(launch.command).toBe(npm.program);
+    expect(launch).not.toHaveProperty("windowsVerbatimArguments");
+    expect(launch.args).toContain('mcp_servers.clawtrate.url="http://127.0.0.1:1/mcp?a=1&b=2"');
+    expect(launch.cwd).toBe(BOT);
+    expect(launch.env).toEqual({
+      Path: npm.folder,
+      CODEX_HOME: input.home,
+      CODEX_MANAGED_PACKAGE_ROOT: npm.root,
+      CODEX_MANAGED_BY_NPM: "1",
+      CLAWTRATE_TOOL_SERVER_TOKEN: "secret",
+    });
+    const pnpm = pnpm11Codex("C:\\Users\\sam");
+    const viaPnpm = codexLaunch(
+      codexInput({ Path: pnpm.folder }),
+      await codexToStart(
+        { Path: pnpm.folder },
+        undefined,
+        codexHost(madeUp(pnpm.files, pnpm.links)),
+      ),
+    );
+    expect(viaPnpm.command).toBe(pnpm.program);
+    expect(viaPnpm.env).toEqual({
+      Path: pnpm.folder,
+      CODEX_MANAGED_PACKAGE_ROOT: pnpm.root,
+      CODEX_MANAGED_BY_PNPM: "1",
+    });
+  });
+
+  it("#2108: Codex's look, sign-in and one-call programs start the same program, with the same environment", async () => {
+    const npm = npmCodex("C:\\Users\\sam");
+    const host = codexHost(madeUp(npm.files));
+    const env = { Path: npm.folder };
+    const input = { ...codexInput(env), home: "C:\\Users\\sam\\Clawtrate\\homes\\codex-2" };
+    const found = (await findCodexProgram(env, undefined, host))!;
+    const started = await codexToStart(env, undefined, host);
+    expect(started).toEqual(found);
+    const expected = {
+      Path: npm.folder,
+      CODEX_HOME: input.home,
+      CODEX_MANAGED_PACKAGE_ROOT: npm.root,
+      CODEX_MANAGED_BY_NPM: "1",
+    };
+    expect(codexStartEnv(found, env, input.home)).toEqual(expected);
+    const ask = { ...input, prompt: "?", model: "m" };
+    for (const launch of [
+      codexProgramLaunch(found, CODEX_SIGN_IN, input),
+      codexProgramLaunch(found, ["app-server"], input),
+      codexToolServerList(input, started),
+      codexToolServerSettings(input, "notes", started),
+      codexNameCall({ ...input, text: "hi" }, [], started),
+      codexAskCall(ask, [], started),
+      imageLaunch(ask, [], started),
+    ]) {
+      expect(launch.command).toBe(npm.program);
+      expect(launch.env).toEqual(expected);
+      expect(launch).not.toHaveProperty("windowsVerbatimArguments");
+    }
+  });
+});
+
+describe("#2108: a codex.cmd that doesn't lead to Codex's own program", () => {
+  const npm = npmCodex("C:\\Users\\sam");
+  const launcher = `${npm.folder}\\codex.cmd`;
+  const later = pnpm11Codex("C:\\Users\\sam");
+
+  /** The look with `changed` over npm's files, first with pnpm's install after it, then alone. */
+  async function refused(
+    changed: Record<string, string | Uint8Array>,
+    links: Record<string, string> = {},
+  ) {
+    const both = madeUp({ ...npm.files, ...later.files, ...changed }, { ...later.links, ...links });
+    expect((await lookForCodex(`${npm.folder};${later.folder}`, both))?.path).toBe(later.program);
+    const alone = madeUp({ ...npm.files, ...changed }, links);
+    expect(await lookForCodex(npm.folder, alone)).toBeUndefined();
+  }
+
+  it("#2108: the setup is sound: npm's install of Codex alone is found", async () => {
+    expect((await lookForCodex(npm.folder, madeUp(npm.files)))?.path).toBe(npm.program);
+  });
+
+  it("#2108: Codex's launcher is passed over when its package's program is not a Windows program", async () => {
+    await refused({ [npm.program]: "made-up text" });
+    await refused({ [npm.program]: PROGRAM.subarray(0, 70) });
+  });
+
+  it("#2108: Codex's launcher is passed over when its script or program is missing", async () => {
+    const { [`${npm.folder}\\${CODEX_SCRIPT}`]: _, ...noScript } = npm.files;
+    const both = madeUp({ ...noScript, ...later.files }, later.links);
+    expect((await lookForCodex(`${npm.folder};${later.folder}`, both))?.path).toBe(later.program);
+    const { [npm.program]: __, ...noProgram } = npm.files;
+    expect(await lookForCodex(npm.folder, madeUp(noProgram))).toBeUndefined();
+  });
+
+  it.each([
+    ["out of its folder", `..\\..\\Local\\Temp\\${CODEX_SCRIPT}`],
+    ["into another package", "node_modules\\other\\bin\\codex.js"],
+    ["to a script named otherwise", `${CODEX_PACKAGE}\\bin\\codex-other.js`],
+    [
+      "to the program itself",
+      `${CODEX_PACKAGE}\\node_modules\\@openai\\codex-win32-x64\\${X64_PROGRAM}`,
+    ],
+    ["to a path with forward slashes", CODEX_SCRIPT.replaceAll("\\", "/")],
+    ["to a full path", `C:\\Users\\sam\\AppData\\Roaming\\npm\\${CODEX_SCRIPT}`],
+  ])("#2108: Codex's launcher is passed over when it points %s", async (_, target) => {
+    const out = /^[A-Za-z]:/u.test(target) ? target : win32.join(npm.folder, target);
+    // Each target has a file there, and a program where Codex's script would lead, so only the rule refuses it.
+    const near = win32.join(
+      win32.dirname(win32.dirname(out)),
+      "node_modules\\@openai\\codex-win32-x64",
+    );
+    await refused({
+      [launcher]: npmScriptLauncher(target),
+      [out]: "made-up script",
+      [`${near}\\package.json`]: "{}",
+      [`${near}\\${X64_PROGRAM}`]: PROGRAM,
+    });
+  });
+
+  it("#2108: Codex's launcher is passed over when it starts Codex's script itself, not with Node, or the program itself", async () => {
+    // cmd.exe would open the script as its file type says, not with Node.
+    await refused({ [launcher]: npmLauncher(CODEX_SCRIPT) });
+    const direct = `${CODEX_PACKAGE}\\node_modules\\@openai\\codex-win32-x64\\${X64_PROGRAM}`;
+    await refused({ [launcher]: npmLauncher(direct) });
+  });
+
+  it("#2108: Codex's launcher is passed over when pnpm's starts two scripts", async () => {
+    await refused({
+      [launcher]: pnpmScriptLauncher(CODEX_SCRIPT, undefined, "node_modules\\other\\bin\\codex.js"),
+      [`${npm.folder}\\node_modules\\other\\bin\\codex.js`]: "made-up script",
+    });
+  });
+
+  it.each([
+    ["has a command after its own", npmScriptLauncher(CODEX_SCRIPT) + "calc.exe\r\n"],
+    [
+      "starts something before Node",
+      npmScriptLauncher(CODEX_SCRIPT).replace("SETLOCAL", "calc.exe"),
+    ],
+    [
+      "has a line of its own changed",
+      npmScriptLauncher(CODEX_SCRIPT).replace('"_prog=node"', '"_prog=calc"'),
+    ],
+    [
+      "sets a variable of its own",
+      npmScriptLauncher(CODEX_SCRIPT).replace(
+        "CALL :find_dp0",
+        "CALL :find_dp0\r\nSET CODEX_HOME=C:\\x",
+      ),
+    ],
+  ])("#2108: Codex's launcher is passed over when it %s", async (_, text) => {
+    await refused({ [launcher]: text });
+  });
+
+  it("#2108: Codex's package for this processor is passed over when it is a link to a folder outside the install, such as a bot's", async () => {
+    const bot = `${BOT}\\node_modules\\@openai\\codex-win32-x64`;
+    await refused(
+      { [`${bot}\\package.json`]: "{}", [`${bot}\\${X64_PROGRAM}`]: PROGRAM },
+      { [`${npm.root}\\node_modules\\@openai\\codex-win32-x64`]: bot },
+    );
+  });
+
+  it("#2108: Codex's package for this processor is passed over when pnpm's is a link out of its home's global and store folders", async () => {
+    const pnpm = pnpm11Codex("C:\\Users\\sam");
+    const home = win32.dirname(pnpm.folder);
+    const [script, platform] = Object.keys(pnpm.links) as [string, string];
+    const cache = `${home}\\cache\\codex-win32-x64`;
+    const files = madeUp(
+      { ...pnpm.files, [`${cache}\\package.json`]: "{}", [`${cache}\\${X64_PROGRAM}`]: PROGRAM },
+      { [script]: pnpm.links[script]!, [platform]: cache },
+    );
+    expect(await lookForCodex(pnpm.folder, files)).toBeUndefined();
+    // The setup is sound: with the link into its store, it is found.
+    expect((await lookForCodex(pnpm.folder, madeUp(pnpm.files, pnpm.links)))?.path).toBe(
+      pnpm.program,
+    );
+  });
+
+  it("#2108: Codex's program is passed over when it is a link to another file in the install", async () => {
+    const other = `${npm.folder}\\node_modules\\other\\codex.exe`;
+    await refused({ [other]: PROGRAM }, { [npm.program]: other });
+  });
+});
+
+describe("#2108: Codex never from the current folder or a bot's, and never by its bare name", () => {
+  it("#2108: Codex is never looked for in a PATH folder that doesn't name its drive or share, and nothing there is read", async () => {
+    const relative = [".", "", "bin", "\\Users\\sam\\npm", "C:Users\\sam\\npm", "..\\npm"];
+    const files = madeUp({
+      ...npmCodex("C:\\Users\\sam").files,
+      "C:\\Users\\sam\\npm\\codex.exe": PROGRAM,
+      "bin\\codex.exe": PROGRAM,
+    });
+    const env = { Path: relative.join(";") };
+    expect(await findCodex(env, undefined, codexHost(files))).toBeUndefined();
+    await expect(codexToStart(env, undefined, codexHost(files))).rejects.toThrow(
+      ProgramNotFoundError,
+    );
+    expect(files.asked).toEqual([]);
+    // The setup is sound: the same folder, written in full, is found.
+    expect(await findCodex({ Path: "C:\\Users\\sam\\npm" }, undefined, codexHost(files))).toBe(
+      "C:\\Users\\sam\\npm\\codex.exe",
+    );
+  });
+
+  it("#2108: Codex not found is said so, and no start of it is ever the bare name codex", async () => {
+    const env = { Path: "C:\\Windows\\System32" };
+    const host = codexHost(madeUp({}));
+    expect(await findCodex(env, undefined, host)).toBeUndefined();
+    // Every start of Codex takes the program this gives.
+    await expect(codexToStart(env, undefined, host)).rejects.toThrow(
+      new ProgramNotFoundError(CODEX_NOT_INSTALLED),
+    );
+  });
+
+  it("#2108: Codex looks only for codex.exe and codex.cmd, never codex.bat, codex.com, codex.ps1 or codex", async () => {
+    const folder = "C:\\Users\\sam\\AppData\\Roaming\\npm";
+    const npm = npmCodex("C:\\Users\\sam");
+    const files = madeUp({
+      ...Object.fromEntries(
+        Object.entries(npm.files).filter(([path]) => !path.endsWith("codex.cmd")),
+      ),
+      [`${folder}\\codex.bat`]: npmScriptLauncher(CODEX_SCRIPT),
+      [`${folder}\\codex.com`]: PROGRAM,
+    });
+    const env = { Path: folder, PATHEXT: ".COM;.EXE;.BAT;.CMD;.PS1" };
+    expect(await findCodex(env, undefined, codexHost(files))).toBeUndefined();
+    expect(new Set(files.asked)).toEqual(new Set([`${folder}\\codex.exe`, `${folder}\\codex.cmd`]));
+  });
+
+  it("#2108: Codex's own path, when given, is taken only when it names its drive or share", async () => {
+    // Every path is a file here, a relative one too.
+    const host = codexHost({
+      isFile: async () => true,
+      real: async (path) => path,
+      head: async () => PROGRAM,
+    });
+    expect(await findCodex({}, "C:\\Tools\\codex.exe", host)).toBe("C:\\Tools\\codex.exe");
+    expect(await findCodex({}, "Tools\\codex.exe", host)).toBeUndefined();
+    expect(await findCodex({}, "codex", host)).toBeUndefined();
+    await expect(codexToStart({}, "codex", host)).rejects.toThrow(ProgramNotFoundError);
+  });
+
+  it("#2108: Codex's own path, when given, is taken only when it is a program, never a launcher cmd.exe would run", async () => {
+    // Every path is a file here, and a program.
+    const host = codexHost({
+      isFile: async () => true,
+      real: async (path) => path,
+      head: async () => PROGRAM,
+    });
+    expect(await findCodex({}, "C:\\Tools\\Codex.EXE", host)).toBe("C:\\Tools\\Codex.EXE");
+    for (const path of ["C:\\Tools\\codex.cmd", "C:\\Tools\\codex.bat", "C:\\Tools\\codex"]) {
+      expect(await findCodex({}, path, host)).toBeUndefined();
+      await expect(codexToStart({}, path, host)).rejects.toThrow(ProgramNotFoundError);
+    }
+  });
+});
+
+describe("#2108: a PATH folder that doesn't answer", () => {
+  /** `files`, with every read under `share` held until `release`, and none after it. */
+  function held(files: WindowsFiles, share: string) {
+    const waiting: (() => void)[] = [];
+    let answers = false;
+    const hold =
+      <A extends unknown[], R>(read: (...args: A) => Promise<R>) =>
+      async (...args: A) => {
+        if (!answers && String(args[0]).toLowerCase().startsWith(share.toLowerCase()))
+          await new Promise<void>((resolve) => waiting.push(resolve));
+        return read(...args);
+      };
+    return {
+      files: { isFile: hold(files.isFile), real: hold(files.real), head: hold(files.head) },
+      waiting,
+      release: () => {
+        answers = true;
+        for (const resolve of waiting.splice(0)) resolve();
+      },
+    };
+  }
+
+  it("#2108: a look for Claude Code or Codex on a share that doesn't answer holds up only itself, and finds the same, in the same order, once it answers", async () => {
+    const share = "\\\\server\\tools";
+    const claude = npmGlobal("C:\\Users\\sam");
+    const codex = npmCodex("C:\\Users\\sam");
+    const files = madeUp({ ...claude.files, ...codex.files });
+    const slow = held(files, share);
+    const claudeFound = look(`${share};${claude.folder}`, slow.files);
+    const codexFound = lookForCodex(`${share};${codex.folder}`, slow.files);
+    let settled = 0;
+    for (const found of [claudeFound, codexFound]) void found.then(() => (settled += 1));
+    // The engine's other work goes on: a timer fires, and the looks are still waiting.
+    let ticked = false;
+    setTimeout(() => (ticked = true), 10);
+    await sleep(50);
+    expect(ticked).toBe(true);
+    expect(settled).toBe(0);
+    expect(slow.waiting.length).toBe(2);
+    slow.release();
+    // Nothing is on the share, so each is found in the next folder, as with no wait.
+    expect(await claudeFound).toBe(claude.program);
+    expect((await codexFound)?.path).toBe(codex.program);
+    // Each looked in the PATH's order, the share first.
+    for (const [name, folder] of [
+      ["claude", claude.folder],
+      ["codex", codex.folder],
+    ])
+      expect(files.asked.filter((path) => path.includes(`\\${name}.`)).slice(0, 4)).toEqual([
+        `${share}\\${name}.exe`,
+        `${share}\\${name}.cmd`,
+        `${folder}\\${name}.exe`,
+        `${folder}\\${name}.cmd`,
+      ]);
+  });
+
+  it.runIf(process.platform !== "win32")(
+    "#2108: this computer's files are read without holding up the engine, also when a read never ends",
+    async () => {
+      // A named pipe with no writer: opening it waits until one comes, as a dead share would.
+      const pipe = join(tempDir("windows-find-pipe-"), "codex.exe");
+      expect(spawnSync("mkfifo", [pipe]).status).toBe(0);
+      const reading = THESE_FILES.head(pipe, 16);
+      let ticked = false;
+      setTimeout(() => (ticked = true), 10);
+      await sleep(50);
+      expect(ticked).toBe(true);
+      // The setup is sound: the read was waiting, and ends once something writes.
+      const writer = await open(pipe, "w");
+      await writer.write("MZ");
+      await writer.close();
+      expect(Buffer.from((await reading)!).toString("latin1")).toBe("MZ");
+    },
+  );
+});
+
+describe("#2108: Codex on macOS and Linux", () => {
+  it.each(["darwin", "linux"] as const)(
+    "#2108: %s finds and starts Codex as before, and never reads a Windows launcher",
+    async (platform) => {
+      const dir = tempDir("windows-find-posix-");
+      const files = madeUp(npmCodex("C:\\Users\\sam").files);
+      const host: CodexHost = { platform, arch: "x64", files };
+      expect(await findCodex({ PATH: dir }, undefined, host)).toBeUndefined();
+      writeFileSync(join(dir, "codex.cmd"), npmScriptLauncher(CODEX_SCRIPT), { mode: 0o755 });
+      expect(await findCodex({ PATH: dir }, undefined, host)).toBeUndefined();
+      writeFileSync(join(dir, "codex"), "#!/bin/sh\n", { mode: 0o755 });
+      expect(await findCodexProgram({ PATH: dir }, undefined, host)).toEqual({
+        path: join(dir, "codex"),
+      });
+      // A start leaves the name to the system's own search of the PATH, with nothing added.
+      const env = { PATH: dir, CODEX_MANAGED_BY_NPM: "0", OSC7577_TOKEN: "pane" };
+      const codex = await codexToStart(env, undefined, host);
+      expect(codex).toEqual({ path: "codex" });
+      expect(codexLaunch(codexInput(env), codex)).toEqual({
+        command: "codex",
+        args: ["app-server"],
+        cwd: BOT,
+        env,
+      });
+      expect(codexToolServerList(codexInput(env), codex).command).toBe("codex");
+      expect(imageLaunch({ ...codexInput(env), prompt: "?", model: "m" }, [], codex).command).toBe(
+        "codex",
+      );
       expect(files.asked).toEqual([]);
     },
   );
