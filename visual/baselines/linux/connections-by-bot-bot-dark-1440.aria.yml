@@ -42,15 +42,8 @@
     - text: Send email Not available yet. Off
     - button "Remove Pip's access"
   - group "Google club@example.com":
-    - text: Google club@example.com Read Gmail This account doesn't give this permission.
-    - switch "Read Gmail" [disabled]
-    - text: Save drafts
-    - button "About Save drafts"
-    - text: This account doesn't give this permission.
-    - switch "Save drafts" [disabled]
-    - text: Read calendar Reads events without asking each time.
+    - text: Google club@example.com Read calendar Reads events without asking each time.
     - switch "Read calendar" [checked]
-    - text: Send email Not available yet. Off
     - button "Remove Pip's access"
   - button "Remove all of Pip's access": Remove all of Pip's access Keep these accounts connected for other bots.
   - status

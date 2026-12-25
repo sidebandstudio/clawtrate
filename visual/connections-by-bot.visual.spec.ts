@@ -78,9 +78,12 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("bot"));
         // The account's words, each ability's and the line between two start at one left edge,
         // which the record of a screen's words can't say.
-        for (const each of [desk, club]) {
+        for (const [each, abilities] of [
+          [desk, 4],
+          [club, 1],
+        ] as const) {
           const words = await each.locator(".sp-words").all();
-          expect(words).toHaveLength(5);
+          expect(words).toHaveLength(1 + abilities);
           const edge = (await words[0]!.boundingBox())!.x;
           for (const one of words)
             expect(Math.abs((await one.boundingBox())!.x - edge)).toBeLessThan(0.5);
@@ -93,7 +96,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
                   parseFloat(getComputedStyle(one, "::before").left),
               ),
             );
-          expect(lines).toHaveLength(3);
+          expect(lines).toHaveLength(abilities - 1);
           for (const line of lines) expect(Math.abs(line - edge)).toBeLessThan(0.5);
         }
 
