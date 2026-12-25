@@ -9,7 +9,7 @@ import {
   type NameTaskInput,
   type ScriptStep,
 } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { mayUseGoogle, shownModels, type KeptModel } from "../src/agents/models.ts";
@@ -251,10 +251,11 @@ describe("the mark a read leaves", () => {
     const seen: unknown[] = [];
     s.fake.beforeApi = () => {
       seen.push(s.reads());
-      throw new Error("no answer comes");
+      return new Promise(() => {});
     };
     expect(s.reads()).toEqual([]);
-    expect(await s.call("read_calendar")).toMatchObject({ refused: true });
+    void s.call("read_calendar").catch(() => {});
+    await vi.waitFor(() => expect(seen).toHaveLength(1));
     expect(seen[0]).toEqual(["calendar"]);
     expect(s.reads()).toEqual(["calendar"]);
   });
@@ -265,9 +266,10 @@ describe("the mark a read leaves", () => {
     const seen: unknown[] = [];
     s.fake.beforeApi = () => {
       seen.push(s.reads());
-      throw new Error("no answer comes");
+      return new Promise(() => {});
     };
-    expect(await s.call("read_gmail")).toMatchObject({ refused: true });
+    void s.call("read_gmail").catch(() => {});
+    await vi.waitFor(() => expect(seen).toHaveLength(1));
     expect(seen[0]).toEqual(["mail"]);
     expect(s.reads()).toEqual(["mail"]);
   });
@@ -365,7 +367,7 @@ describe("a bot moved from another computer", () => {
         from,
         "Mac",
         (body) => {
-          sent = body.bot as Payload;
+          if (body.part === "bot") sent = body.bot as Payload;
         },
       );
       // An older home sees this one field more, and only of a bot that has read.
@@ -379,7 +381,7 @@ describe("a bot moved from another computer", () => {
     from.record.countCalendarRead("one", from.botId);
     const record = testRecord(undefined, { newId: randomUUID });
     const { botId } = await moveTo({ record, botsRoot: tempDir("home-") }, from, "Mac", (body) => {
-      delete (body.bot as Payload).googleRead;
+      if (body.part === "bot") delete (body.bot as Payload).googleRead;
     });
     expect(record.view((state) => state.googleReads(botId))).toEqual([]);
     expect(record.view((state) => state.bot(botId))).toMatchObject({ name: "Fern" });
@@ -448,7 +450,8 @@ describe("choosing", () => {
     const s = await setup();
     s.stands({ model: FREE });
     const taskId = s.chat();
-    s.ok("bot.update", { botId: "otto", model: PAID, by: "bot", taskId });
+    const change = { botId: "otto", model: PAID, by: "bot", taskId };
+    s.ok("bot.update", change, `${REPORT_ID_PREFIX}tool:1`);
     const line = s.record.snapshot(taskId).messages.find((each) => each.line != null)!.line!;
     const { changeId } = line as unknown as { changeId: string };
     hasRead(s);
@@ -470,6 +473,7 @@ describe("choosing", () => {
       expect(s.refusal("bot.update", { botId: "otto", ...change })).toBeNull();
     }
     expect(s.refusal("task.model.set", { taskId, effort: "high" })).toBeNull();
+    expect(s.refusal("bot.rename", { botId: "otto", name: "Otto Two" })).toBeNull();
     expect(s.row()).toMatchObject({ model: FREE, effort: "high" });
   });
 
@@ -646,13 +650,20 @@ describe("what the app is told", () => {
 
   it("#5570: nothing of a bot this isn't about, and the reason of one it is", async () => {
     const s = await setup();
+    s.db.exec(`INSERT INTO subscriptions (id, agent, name, home, created_at)
+      VALUES ('work', 'opencode', 'Work', '/nowhere/work', 1)`);
+    s.listed("work", LIST);
     const before = await shown(s);
     expect(before.otto).not.toHaveProperty("google");
-    expect(before.of("opencode").models.map((each) => each.noGoogle)).toEqual([
-      ...[undefined, true, true, true],
+    expect(before.of("work").models.map((each) => each.noGoogle)).toEqual([
+      undefined,
+      true,
+      true,
+      true,
     ]);
     expect(before.of("opencode")).not.toHaveProperty("noGoogle");
     expect(before.of("codex")).not.toHaveProperty("noGoogle");
+    expect(before.of("kiro").noGoogle).toBe(true);
     hasRead(s);
     expect((await shown(s)).otto.google).toEqual({ choice: HELD });
     s.stands({ model: FREE });

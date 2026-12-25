@@ -57,9 +57,12 @@ const model = (id: string, name: string, more: object = {}) => ({
   ...{ id, name, isDefault: false, efforts: [], defaultEffort: null, fast: false },
   ...more,
 });
-const plan = (id: string, models: object[], more: object = {}) => ({
-  ...{ id, agent: id, name: "Default", isDefault: true, limits: null, out: null, models },
-  ...{ modelsListed: true, modelsAt: 1, ...more },
+const plan = (id: string, more: object = {}) => ({
+  ...{ id, agent: id, name: "Default", isDefault: true, limits: null, out: null, models: [] },
+  ...{ modelsListed: false, modelsAt: null, ...more },
+});
+const program = (agent: string, models: object[]) => ({
+  ...{ agent, state: "ready", modelsListed: true, models },
 });
 /** Otto on OpenCode, whose first model it can't have; and Kiro, with none it can. */
 const SHELL = {
@@ -67,18 +70,19 @@ const SHELL = {
   bots: [
     {
       ...{ id: "otto", name: "Otto", picture: null, agent: "opencode", model: "opencode/paid" },
-      ...{ subscription: "opencode", effort: null, createdAt: 1, status: "ready", failure: null },
+      ...{ subscription: "opencode", modelSubscription: "opencode", effort: null, createdAt: 1 },
+      ...{ status: "ready", failure: null },
     },
   ],
-  subscriptions: [
-    plan("codex", [model("gpt-a", "GPT A", { isDefault: true })]),
-    plan("opencode", [
+  subscriptions: [plan("codex"), plan("opencode"), plan("kiro", { noGoogle: true })],
+  agents: [
+    program("codex", [model("gpt-a", "GPT A", { isDefault: true })]),
+    program("opencode", [
       model("opencode/free", "Free One", { noGoogle: true, note: "Free." }),
       model("opencode/paid", "Paid"),
     ]),
-    plan("kiro", [model("k-1", "K One", { noGoogle: true })], { noGoogle: true }),
+    program("kiro", [model("k-1", "K One", { noGoogle: true })]),
   ],
-  agents: ["codex", "opencode", "kiro"].map((agent) => ({ agent, state: "ready" })),
 } as unknown as Parameters<typeof foldAccounts>[1];
 const { accounts } = foldAccounts({ ...initialState, connection }, SHELL, read, 9);
 const binding = accounts.bindings.find((each) => each.botId === "otto")!;
@@ -87,6 +91,7 @@ const binding = accounts.bindings.find((each) => each.botId === "otto")!;
 async function mounted(bot: Bot, child: ReactElement, workMachines: WorkMachine[] = []) {
   const state: ClawtrateState = {
     ...{ ...initialState, connection, accounts, bots: [bot], workMachines },
+    discovery: { ...initialState.discovery, tasksRead: read },
   };
   const sent: { type: string }[] = [];
   const bridge = {
@@ -109,7 +114,7 @@ async function mounted(bot: Bot, child: ReactElement, workMachines: WorkMachine[
     tree = create(createElement(BridgeProvider, { bridge, children: child }));
   });
   trees.push(tree);
-  return { root: tree.root, sent };
+  return { root: tree.root, sent, drawn: () => JSON.stringify(tree.toJSON()) };
 }
 
 type Choice = { value: string; label: string; disabled?: boolean; note?: string };
@@ -137,14 +142,14 @@ describe("a bot's own model", () => {
     }));
   };
 
-  it("#5570: one a held bot can't have is greyed out and says why", async () => {
+  it("#5570: in a held bot's settings one it can't have is greyed out and says why", async () => {
     expect(await rows(HELD)).toEqual([
       { value: "opencode/free", disabled: true, note: WHY },
       { value: "opencode/paid", disabled: false, note: undefined },
     ]);
   });
 
-  it("#5570: for every other bot the menu is as it was", async () => {
+  it("#5570: for every other bot its settings' menu is as it was", async () => {
     expect(await rows(OTTO)).toEqual([
       { value: "opencode/free", disabled: false, note: "Free." },
       { value: "opencode/paid", disabled: false, note: undefined },
@@ -165,7 +170,7 @@ describe("a chat's own model", () => {
     return choicesOf((await mounted(bot, details)).root, "task-model-select");
   };
 
-  it("#5570: one a held bot can't have is greyed out and says why, the bot's own among them", async () => {
+  it("#5570: in a held bot's chat one it can't have is greyed out and says why, the bot's own among them", async () => {
     const { choices, rows } = await menu(HELD, "opencode/opencode/free");
     expect(choices.find((each) => each.value === "opencode/free")).toMatchObject({
       ...{ disabled: true, note: WHY },
@@ -175,7 +180,7 @@ describe("a chat's own model", () => {
     expect((await menu(HELD)).rows[0]!.disabled).toBeUndefined();
   });
 
-  it("#5570: for every other bot the menu is as it was", async () => {
+  it("#5570: for every other bot the chat's menu is as it was", async () => {
     const { choices, rows } = await menu(OTTO, "opencode/opencode/free");
     expect(choices.find((each) => each.value === "opencode/free")).toMatchObject({ note: "Free." });
     expect([...choices, ...rows].some((each) => each.disabled)).toBe(false);
@@ -273,8 +278,9 @@ describe("a bot's access", () => {
   const words = (child: ReactElement) =>
     renderToStaticMarkup(child).replaceAll("&#x27;", "'").replaceAll("&#39;", "'");
   const on: Bot = { ...HELD, google: { choice: WHY, access: CANT } };
-  const page = (bot: Bot) =>
-    words(
+  const page = async (bot: Bot) => {
+    const { drawn } = await mounted(
+      bot,
       createElement(BotPage, {
         ...{ bot, accounts: [desk, { ...desk, id: "club", address: "club@example.com" }] },
         ...{ busy: false, answerOn: () => null, notRemoved: [], sendFor: () => null, offer },
@@ -282,6 +288,8 @@ describe("a bot's access", () => {
         ...{ onRemoveAll: () => {}, onPlace: () => {} },
       }),
     );
+    return drawn();
+  };
   /** Each switch: whether it is on, and whether it can be pressed. */
   const switches = (bot: Bot) => {
     const rows = words(
@@ -304,15 +312,17 @@ describe("a bot's access", () => {
     expect(words(createElement(ModelLine, { bot: on }))).toContain(CANT);
   });
 
-  it("#5570: a bot's page says it once, however many accounts there are", () => {
-    expect(page(on).split(CANT)).toHaveLength(2);
+  it("#5570: a bot's page says it once, however many accounts there are", async () => {
+    expect((await page(on)).split(CANT)).toHaveLength(2);
   });
 
-  it("#5570: for a bot on any other model nothing is said and each switch can be pressed", () => {
+  it("#5570: for a bot on any other model nothing is said and each switch can be pressed", async () => {
     for (const bot of [OTTO, HELD]) {
       expect(switches(bot).some((each) => each.stuck || each.told)).toBe(false);
       expect(words(createElement(ModelLine, { bot }))).toBe("");
-      expect(page(bot)).not.toMatch(/on this model/);
+      const shown = await page(bot);
+      expect(shown).toContain("desk@example.com");
+      expect(shown).not.toContain("on this model");
     }
   });
 });

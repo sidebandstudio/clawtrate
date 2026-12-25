@@ -211,6 +211,15 @@ describe("Kiro, offered", () => {
     ]);
   });
 
+  it("#5570: its row marks each model as one a bot with a Google account can't have, and so does its subscription", async () => {
+    const { adapter } = kiro({ found: true, signedIn: true, models: MODELS }, []);
+    const { peer } = await engineWith(adapter);
+    const shell = await shellWith(peer, settled);
+    expect(rowOf(shell)!.models.map((each) => each.noGoogle)).toEqual([true, true]);
+    const plan = (shell.subscriptions as ShellSubscription[]).find((each) => each.id === "kiro");
+    expect(plan?.noGoogle).toBe(true);
+  });
+
   it("runs on one subscription: its default, and no second", async () => {
     const { adapter } = kiro({ found: true, signedIn: true, models: MODELS }, []);
     const { peer } = await engineWith(adapter);

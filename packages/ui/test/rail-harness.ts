@@ -17,7 +17,12 @@ export type Instance = {
   findAll(predicate: (node: Instance) => boolean): Instance[];
   findAllByProps(props: Record<string, unknown>): Instance[];
 };
-export type Renderer = { root: Instance; update(element: unknown): void; unmount(): void };
+export type Renderer = {
+  root: Instance;
+  toJSON(): unknown;
+  update(element: unknown): void;
+  unmount(): void;
+};
 const testRenderer = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
