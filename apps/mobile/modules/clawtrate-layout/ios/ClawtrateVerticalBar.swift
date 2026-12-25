@@ -255,16 +255,17 @@ private final class VerticalNavigationController: UINavigationController {
       } else {
         button = UIBarButtonItem(primaryAction: action)
       }
-      button.accessibilityIdentifier = item.id
-      button.accessibilityLabel = item.label ?? item.title
-      button.accessibilityValue = item.value
-      button.accessibilityHint = item.hint
-      button.isEnabled = item.enabled
+      // Before the accessibility value: setting a badge replaces it with the system's "New items".
       if let color = item.badge {
         var badge = UIBarButtonItem.Badge.indicator()
         badge.backgroundColor = color
         button.badge = badge
       }
+      button.accessibilityIdentifier = item.id
+      button.accessibilityLabel = item.label ?? item.title
+      button.accessibilityValue = item.value
+      button.accessibilityHint = item.hint
+      button.isEnabled = item.enabled
       button.axisBehavior = .verticalPreferred
       switch item.group {
       case "leading": leading.append(button)
