@@ -22,6 +22,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
+import { SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
 import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
 import { CANT_ASK_REFUSED } from "../../../packages/engine/src/devices/roles.ts";
 import { REDACTED } from "../src/host/secrets.ts";
@@ -860,8 +861,8 @@ describe("drafts on the engine (F-073)", () => {
     const second = goDead(chat, (frame) => frame.kind === "message.send");
     await settle(() => sentOn(chat).length === 2);
     second.terminate();
-    await settle(() => outboxOf(chat)[0]?.unanswered === true);
-    // In this launch it stays in the chat, on its way, and isn't given back to be sent twice.
+    await settle(() => outboxOf(chat)[0]?.carried === "waiting");
+    // In this launch it waits to go again by itself: nothing comes back to the box to go twice.
     expect(field(drawn).props.value).toBe("");
     expect(yours(drawn)).toEqual(["outgoing-waiting: Check the disk"]);
     const back = await relaunch(chat, storage, drawn);
@@ -872,30 +873,40 @@ describe("drafts on the engine (F-073)", () => {
     expect(yours(back)).toEqual([]);
   });
 
-  it("#5864: words whose answers were lost though the engine took them don't come back when iOS ends the app once its message is in the chat", async () => {
+  it("#5864: words whose answer was lost though the engine took them don't come back when iOS ends the app once its message is in the chat", async () => {
     const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
     const storage = memoryStorage();
     const drawn = await drawOn(chat, {}, createDrafts(storage, chat.me.client.store));
     chat.held.hold((frame) => frame.t === "result" || frame.t === "task.events");
     await sendText(drawn, "Check the disk");
-    // The engine's answer is lost, and so is its answer to the resend under the same id.
-    const cut = async () => {
-      await settle(() => chat.held.waiting().some((frame) => frame.t === "result"));
-      chat.held.drop();
-      chat.me.sockets.at(-1)!.socket.terminate();
-      await settle(() => chat.me.client.state.connection.status === "reconnecting");
-    };
-    await cut();
-    await act(async () => chat.me.clock.advance(RETRY_FIRST_MS));
-    await cut();
-    await settle(() => outboxOf(chat)[0]?.unanswered === true);
+    await settle(() => chat.held.waiting().some((frame) => frame.t === "result"));
+    chat.held.drop();
+    chat.me.sockets.at(-1)!.socket.terminate();
+    await settle(() => outboxOf(chat)[0]?.carried === "waiting");
     await act(() => chat.held.release());
     await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
     await settle(() => outboxOf(chat).length === 0);
     await settle(() => !(storage.data.get(DRAFTS_KEY) ?? "").includes("Check the disk"));
+    expect(sentOn(chat)).toEqual(["Check the disk"]);
     const back = await relaunch(chat, storage, drawn);
     expect(field(back).props.value).toBe("");
     expect(all(back, "composer-returned")).toHaveLength(0);
+  });
+
+  it("#5864: words that came back to the box after 10 minutes on a dead connection are in the box once after iOS ends the app", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(chat, {}, createDrafts(storage, chat.me.client.store));
+    chat.held.hold(() => true);
+    goDead(chat, () => true);
+    await sendText(drawn, "Check the disk");
+    await settle(() => outboxOf(chat).length === 1);
+    await act(async () => chat.me.clock.advance(SENDS_ITSELF_MS));
+    await settle(() => outboxOf(chat).length === 0);
+    expect(field(drawn).props.value).toBe("Check the disk");
+    const back = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("Check the disk");
+    expect(yours(back)).toEqual([]);
   });
 });
 

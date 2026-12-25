@@ -48,7 +48,6 @@ import {
   atMenuRows,
   isStopNow,
   parseThreadLinkMarkdown,
-  randomId,
   refusedWeekLimit,
   sameStamp,
   THREAD_LINK_WORDS,
@@ -855,8 +854,6 @@ export function Composer({
       token,
       replyTo ? chosen : null,
     );
-    // The id of its row on its way, which a send whose answer never came stays kept by.
-    const sendId = randomId();
     if (replyTo) latest.current.onReply?.(replyTo, null);
     let handed = (_ok: boolean) => {};
     let ended = () => {};
@@ -926,7 +923,6 @@ export function Composer({
             text: body,
             mode: how.mode,
             attachmentIds,
-            ...(attachmentIds.length === 0 && { sendId }),
             ...(replyTo ? { replyToId: replyTo } : {}),
             ...(replies.length > 0 && { quotes: replies }),
             ...linksOf(keys),
@@ -1017,10 +1013,7 @@ export function Composer({
       if (unansweredSend(error) || error instanceof Withdrawn) settleQuotes(true);
       if (unansweredSend(error) && (made !== undefined || !makeThenSend)) {
         settle(true);
-        // Kept until the engine's message takes its row's place: if iOS ends the app first, the
-        // words come back to the field. A row with files has another id, and lets them go.
-        if (taskKey) held.sent(taskKey, sendId);
-        else held.release();
+        held.release();
         if (made !== undefined) {
           madeFor.delete(madeAt);
           for (const chip of taken) attached.remove(where, chip.key);
