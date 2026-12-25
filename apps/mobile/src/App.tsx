@@ -365,7 +365,12 @@ function Screens({
   const openSettings = (atMark: boolean) => {
     setSettingsAtMark(atMark);
     if (settingsOnStack) nav.dispatch(StackActions.push("settings"));
-    else setSettingsOpen(true);
+    else {
+      // Settings covers the screens without leaving them, so the field under it would keep the
+      // keyboard over Settings. A push takes the field off screen, and its keyboard with it.
+      Keyboard.dismiss();
+      setSettingsOpen(true);
+    }
   };
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
   // What this phone has read, by gateway: the gateway's unread marks need write to change.
