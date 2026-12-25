@@ -999,6 +999,7 @@ export class EngineRoom implements EnginePort {
       "refused",
       "changed",
       "duplicate",
+      "let-go",
       "full",
       "gone",
     ] as const;
