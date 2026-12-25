@@ -125,34 +125,38 @@ it("#5450: a channel in Discord goes by its name, on one line, for whoever links
 it("#5485: a channel's Discord server goes by its name, on one line, for whoever linked it alone, and until the link goes", async () => {
   const service = await chatService();
   const config = { origin: service.origin, discordKey: discord().key };
-  const engine = await chatEngine(service, { config });
-  const links = () => engine.links()?.links;
+  const first = await chatEngine(service, { config });
+  const { home } = first;
+  const links = () => first.links()?.links;
   service.placeName = "#general";
-  const unnamed = await engine.link(DISCORD_CHANNEL.placeId);
+  const unnamed = await first.link(DISCORD_CHANNEL.placeId);
   await soon(() => expect(links()).toMatchObject([{ place: "#general", workspace: null }]));
-  await engine.call("unlink", { linkId: unnamed });
+  await first.call("unlink", { linkId: unnamed });
   await soon(() => expect(links()).toEqual([]));
-
   service.serverName = "Band\u2028site";
-  const linkId = await engine.link(DISCORD_CHANNEL.placeId);
+  const linkId = await first.link(DISCORD_CHANNEL.placeId);
   const named = { place: "#general", workspace: "Band site" };
   await soon(() => expect(links()).toMatchObject([{ id: linkId, ...named }]));
-  await engine.call("unlink", { linkId });
+  await first.call("unlink", { linkId });
   await soon(() => expect(links()).toEqual([]));
-  const kept = () => new DatabaseSync(join(engine.home, "record.sqlite"), { readOnly: true });
-  const db = kept();
-  expect(db.prepare("SELECT * FROM chat_service_links").all()).toEqual([]);
-  db.close();
+  await first.close();
+  const record = () => new DatabaseSync(join(home, "record.sqlite"));
+  const gone = record();
+  expect(gone.prepare("SELECT * FROM chat_service_links").all()).toEqual([]);
+  gone.close();
 
-  await engine.link(DISCORD_CHANNEL.placeId);
-  await soon(() => expect(links()).toMatchObject([named]));
-  await engine.close();
-  const record = new DatabaseSync(join(engine.home, "record.sqlite"));
-  addPerson(record, "sam", "owner");
-  record.exec("UPDATE chat_links SET person_id = 'sam'");
-  record.exec("UPDATE chat_service_links SET person_id = 'sam'");
-  record.close();
-  const other = await chatEngine(service, { home: engine.home, config });
+  const again = await chatEngine(service, { home, config });
+  await again.link(DISCORD_CHANNEL.placeId);
+  await again.close();
+  const db = record();
+  addPerson(db, "sam", "owner");
+  db.exec("UPDATE chat_links SET person_id = 'sam'");
+  db.exec("UPDATE chat_service_links SET person_id = 'sam'");
+  expect(db.prepare("SELECT workspace FROM chat_service_links").all()).toEqual([
+    { workspace: "Band site" },
+  ]);
+  db.close();
+  const other = await chatEngine(service, { home, config });
   await soon(() =>
     expect(other.links()?.links).toMatchObject([{ by: "sam", place: null, workspace: null }]),
   );
