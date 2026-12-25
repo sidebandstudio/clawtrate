@@ -74,8 +74,10 @@ import {
   duoTouchTool,
   foldTool,
   hasDuoLabel,
+  holdDuo,
   scrollDuoUntilVisible,
   stopDuoTouch,
+  swipeDuoRight,
   tapDuo,
   waitForDuoGone,
   waitForDuoLabels,
@@ -5673,35 +5675,35 @@ describe("the iOS app", () => {
         await duoPosture("upright");
         const fold = { id: `pane-fold-${otto}` };
         const row = { id: `pane-task-${backup}` };
-        await picturedSteps("engine-duo-list-held", [
-          waitFor({ id: "conversation-list" }),
-          see(fold),
-          see(row),
-          capture("engine-duo-list-unfolded"),
-          tap(fold),
-          waitGone(row),
-          see(fold),
-          capture("engine-duo-list-folded"),
-          tap(fold),
-          waitFor(row),
-          { swipe: { from: row, direction: "RIGHT" } },
-          waitFor({ id: `swipe-settle-${backup}`, text: "Settle" }, 10_000),
-          capture("engine-duo-list-swiped"),
-          // A tap on a row closes the one swiped open, and opens nothing.
-          tap(row),
-          waitGone({ id: `swipe-settle-${backup}` }),
-          { longPressOn: row },
-          waitFor(SETTLE_ROW, 10_000),
-          see("Rename"),
-        ]);
+        const settle = { id: `swipe-settle-${backup}` };
+        // Beside a chat, the list is Home. Its All tasks brings the grouped list beside the chat.
+        const allTasks = { id: "home-all" };
+        await waitForDuoLabels(allTasks);
+        tapDuo(allTasks);
+        await waitForDuoLabels(fold, row);
+        await shoot("engine-duo-list-unfolded");
+        tapDuo(fold);
+        await waitForDuoGone(row);
+        await waitForDuoLabels(fold);
+        await shoot("engine-duo-list-folded");
+        tapDuo(fold);
+        await waitForDuoLabels(row);
+        swipeDuoRight(row);
+        const swiped = await waitForDuoLabels(settle);
+        expect(swiped.entries[0]!.label).toBe("Settle");
+        await shoot("engine-duo-list-swiped");
+        // A tap on a row closes the one swiped open, and opens nothing.
+        tapDuo(row);
+        await waitForDuoGone(settle);
+        holdDuo(row);
+        const { screen } = await waitForDuoLabels(new RegExp(`^${SETTLE_ROW}`), /^Rename$/);
         await shoot("engine-duo-list-held");
-        await steps("engine-duo-list-held-cancel", [
-          closeMenu,
-          waitGone("Rename", 10_000),
-          waitFor(row),
-        ]);
+        // In the chat's pane, away from the row and its menu.
+        tapDuo({ point: { x: Math.round(screen.width * 0.75), y: Math.round(screen.height / 2) } });
+        await waitForDuoGone(/^Rename$/);
+        await waitForDuoLabels(row);
       } finally {
-        await reset(() => duoPosture("folded"));
+        await reset(() => duoPosture("folded"), stopDuoTouch);
       }
     },
   );
