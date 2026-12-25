@@ -11,6 +11,7 @@ import {
   parseLayout,
   saveScreen,
   screenText,
+  steps,
   until,
   waitForLayout,
   waitGone,
@@ -315,6 +316,66 @@ describe("saveScreen and waitForLayout", () => {
     expect(readFileSync(join(output, "screen-reads/screenshots/handles-before.png"), "utf8")).toBe(
       "png-bytes",
     );
+  });
+});
+
+describe("steps when Maestro doesn't list the device", () => {
+  /** A stand-in for Maestro: its first run says `first` and fails, a later one passes. */
+  function standIn(name: string, first: string) {
+    const bin = tempDir();
+    dirs.push(join(import.meta.dirname, "../build/maestro", name));
+    writeFileSync(join(bin, "first"), first);
+    writeFileSync(
+      join(bin, "maestro"),
+      `#!/bin/sh
+dir=$(dirname "$0")
+echo "$4" >> "$dir/runs"
+if [ ! -e "$dir/ran" ]; then
+  touch "$dir/ran"
+  cat "$dir/first" >&2
+  exit 1
+fi
+echo 'Tap on id: reconnect... COMPLETED'
+`,
+      { mode: 0o700 },
+    );
+    vi.stubEnv("CLAWTRATE_IOS_MAESTRO", join(bin, "maestro"));
+    vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
+    vi.stubEnv("CLAWTRATE_IOS_BUNDLE", "dev.clawtrate.checks");
+    vi.stubEnv("CLAWTRATE_IOS_MAESTRO_TEMP", tempDir());
+    return () => readFileSync(join(bin, "runs"), "utf8").trim().split("\n");
+  }
+
+  // Maestro 2.12.1's two ways of saying it while it picks the device, each from a CI run.
+  it.each([
+    "Device with id F0F79E19-0C78-4EF3-8518-73B8C0F5FC08 is not connected",
+    "Device 1F81BA29-2D55-4995-95C4-10661667E52A was requested, but it is not connected.",
+  ])(
+    "#1816: a flow whose device Maestro doesn't list runs once more with the driver reinstalled: %s",
+    async (said) => {
+      const runs = standIn("device-not-listed", `${said}\n`);
+      await expect(steps("device-not-listed", [{ tapOn: { id: "reconnect" } }])).resolves.toContain(
+        "reconnect... COMPLETED",
+      );
+      expect(runs()).toEqual(["--no-reinstall-driver", "--reinstall-driver"]);
+    },
+  );
+
+  it("#1816: a step that fails on words saying not connected fails the flow without running it again", async () => {
+    const runs = standIn(
+      "step-not-connected",
+      ` > Flow flow
+Tap on id: reconnect... COMPLETED
+Assert that "Device is not connected" is visible... FAILED
+`,
+    );
+    await expect(
+      steps("step-not-connected", [
+        { tapOn: { id: "reconnect" } },
+        { assertVisible: "Device is not connected" },
+      ]),
+    ).rejects.toThrow(/^Steps "step-not-connected" failed:\n > Flow flow\nTap on id: reconnect/);
+    expect(runs()).toEqual(["--no-reinstall-driver"]);
   });
 });
 
