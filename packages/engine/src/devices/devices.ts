@@ -1003,6 +1003,8 @@ export interface Caller {
   host: string;
   /** It came in by the owner's own hosts, here or through a forward: no phone can use its host. */
   ownHost?: true;
+  /** An app without the owner's scope, which signs an agent in by code, from another computer. */
+  signsInByCode?: true;
 }
 
 type Answered = ReturnType<DirectRequest>;

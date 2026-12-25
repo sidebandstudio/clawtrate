@@ -2046,7 +2046,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       }
     },
     callers: {
-      async "agents.look"(payload) {
+      async "agents.look"(payload, _signal, caller) {
         if (closed) return CLOSING;
         // A person's press looks afresh; a look the app asks for by itself may be answered with
         // one from a moment ago.
@@ -2059,7 +2059,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
               .map((agent) => look(defaultTarget(agent), true, true)),
           );
           if (closed) return CLOSING;
-          return { value: { agents: list() } };
+          // Each row as the shell shows it to the one who asks.
+          return { value: { agents: list(caller?.signsInByCode === true) } };
         }
         const target = targetOf(payload.subscription);
         if (typeof target === "string") return { refused: target };

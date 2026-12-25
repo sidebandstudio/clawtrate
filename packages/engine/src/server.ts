@@ -3643,6 +3643,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ...(role !== undefined && { role }),
           ...(!connection.deviceHost && { ownHost: true }),
           ...(deviceName && { deviceName }),
+          ...(!seesAccounts(connection) && { signsInByCode: true }),
           removed: () => deviceId !== undefined && devices.name(deviceId) === undefined,
         };
         const answer = direct(scopes, frame, connection, caller, role);
