@@ -2,7 +2,7 @@
 // at that schema wrote, and never one that quietly loses what a newer engine wrote.
 //
 // `fixtures/waited-handoff-74.json` was written once by main's own engine at 5b24d9b8ec (its last
-// migration is 74), from a real run: `waitedHandoff` in `./waited-handoff.ts` started that engine
+// migration is 74), from a real run: `waitedHandoff` in `./socket.ts` started that engine
 // with scripted agents and the manual clock, Ada's turn asked Bo with `message_bot` and waited,
 // Bo answered, and both turns finished. So a shallow checkout can compare with it. To make it
 // again, from a checkout that has that commit:
@@ -19,7 +19,8 @@ import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/start.ts";
 import { recordAt, WITHOUT_FIRST_MESSAGES } from "./helpers.ts";
-import { recordData, waitedHandoff } from "./waited-handoff.ts";
+import { waitedHandoff } from "./socket.ts";
+import { recordData } from "./waited-handoff.ts";
 
 /** What main at 5b24d9b8ec, whose last migration is 74, wrote for the same hand-off. */
 const RELEASE_74 = JSON.parse(

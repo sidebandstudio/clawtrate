@@ -1,8 +1,8 @@
 // The home's record kept whole across an update that migrates it (`update.ts`). Once the service's
 // engine has stopped, nothing holds the record, so the update copies it: by `VACUUM INTO` through a
 // connection of its own, which reads pages still in the write-ahead file too, to a temporary name
-// in the home, flushed, then renamed to `record.before-schema-<N>.until-<date>.sqlite`, N the schema
-// it had. A copy is whole or not there. When the new version does not come up, the record it
+// in the home, flushed, then given the name `record.before-schema-<N>.until-<date>.sqlite`, N the
+// schema it had. A copy is whole or not there. When the new version does not come up, the record it
 // migrated is set aside as `record.after-schema-<M>.until-<date>.sqlite`, and the copy is put back
 // in its place, carrying over what must not come back: devices and machines removed since. Which
 // joins two computers have connected on carries over too.
@@ -15,6 +15,7 @@ import {
   closeSync,
   constants,
   copyFileSync,
+  fstatSync,
   fsyncSync,
   linkSync,
   lstatSync,
@@ -30,6 +31,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { TWO_CONNECTED } from "./devices/rows.ts";
 import { flushToDrive } from "./schema.ts";
+import { birthTimesOwn } from "./subscriptions/home.ts";
 
 /** The record in a home. */
 export const RECORD = "record.sqlite";
@@ -138,14 +140,23 @@ function readWritten(home: string): Written[] | undefined {
   return list;
 }
 
-/** Writes the list whole, or not at all: beside it, flushed, then renamed over it. */
+/**
+ * Writes the list whole, or not at all: beside it, flushed, then renamed over it. Flushed through
+ * the descriptor it was written with: opened again, it could be refused on Windows while another
+ * program, such as a virus scanner, holds the new file.
+ */
 function saveWritten(home: string, list: readonly Written[]): void {
   const fresh = join(home, `.record-copies-${randomBytes(6).toString("hex")}`);
   try {
-    writeFileSync(fresh, `${JSON.stringify({ written: list })}\n`, { flag: "wx", mode: 0o600 });
-    flush(fresh);
+    const fd = openSync(fresh, "wx", 0o600);
+    try {
+      writeFileSync(fd, `${JSON.stringify({ written: list })}\n`);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(fresh, join(home, WRITTEN_FILE));
-    flush(home);
+    flushFolder(home);
   } catch (error) {
     rmSync(fresh, { force: true });
     throw error;
@@ -178,13 +189,22 @@ function idOf(home: string, name: string): string | undefined {
 
 /**
  * A temporary file's identity, whose bytes change as it is written: its device, inode and when it
- * was made, a file of one name. Undefined where the system does not say when a file was made: one
- * whose owner can't be told is left alone.
+ * was made, a file of one name unless `alone` is false. Undefined where the system does not say
+ * when a file was made: one whose owner can't be told is left alone. Linux without `statx` gives
+ * the change time in its place, which moves as the file is written, so there none counts
+ * (`birthTimesOwn`).
  */
-function tempIdOf(home: string, name: string): string | undefined {
+function tempIdOf(home: string, name: string, alone = true): string | undefined {
   try {
     const found = lstatSync(join(home, name), { bigint: true });
-    if (!found.isFile() || found.nlink !== 1n || found.birthtimeNs === 0n) return undefined;
+    if (
+      !found.isFile() ||
+      (alone && found.nlink !== 1n) ||
+      found.birthtimeNs === 0n ||
+      (process.platform === "linux" && !birthTimesOwn())
+    ) {
+      return undefined;
+    }
     return `${found.dev}:${found.ino}:${found.birthtimeNs}`;
   } catch {
     return undefined;
@@ -202,10 +222,16 @@ const stillMade = (home: string, entry: Written): boolean =>
   entry.id !== undefined &&
   (entry.kind === "temp" ? tempIdOf(home, entry.name) : idOf(home, entry.name)) === entry.id;
 
-/** Whether `a` and `b` in `home` are both names of one file. */
+/**
+ * Whether `a` and `b` in `home` are both names of one file. By the ids as bigints: NTFS ids past
+ * 2^53 round as Numbers, and two files can come out as one.
+ */
 function oneFile(home: string, a: string, b: string): boolean {
   try {
-    const [first, second] = [lstatSync(join(home, a)), lstatSync(join(home, b))];
+    const [first, second] = [
+      lstatSync(join(home, a), { bigint: true }),
+      lstatSync(join(home, b), { bigint: true }),
+    ];
     return (
       first.isFile() && second.isFile() && first.dev === second.dev && first.ino === second.ino
     );
@@ -217,42 +243,63 @@ function oneFile(home: string, a: string, b: string): boolean {
 /**
  * Removes the files on the list that `pick` names, each only if it is of the form it was written
  * in and still the file made, by its listed identity (`stillMade`). Takes the ones removed, already
- * gone, or no longer this engine's, off the list; a file put in the place of one, or written over
- * in it, is left as it is. Nothing with no list.
+ * gone, never made, or no longer this engine's, off the list; a file put in the place of one, or
+ * written over in it, is left as it is. Temporary files last, so one whose other names go here is
+ * taken with them. Nothing with no list.
  */
 function removeWritten(home: string, pick: (entry: Written) => boolean): void {
   const list = readWritten(home);
   if (list === undefined) return;
-  const kept: Written[] = [];
-  for (const entry of list) {
-    if (!pick(entry)) {
-      kept.push(entry);
-      continue;
-    }
-    if (!ofForm(entry.name, entry.kind)) continue;
-    // A file in the place of one made is another's: left as it is.
-    if (!stillMade(home, entry)) continue;
-    try {
-      rmSync(join(home, entry.name), { force: true });
-    } catch {
-      // Tried again at the next removal.
-      kept.push(entry);
+  const off = new Set<Written>();
+  for (const temps of [false, true]) {
+    for (const entry of list) {
+      if ((entry.kind === "temp") !== temps || !pick(entry)) continue;
+      if (!ofForm(entry.name, entry.kind)) {
+        off.add(entry);
+        continue;
+      }
+      // A file in the place of one made is another's: left as it is.
+      if (!stillMade(home, entry)) {
+        // A temporary file still the one made, that has other names too: kept on the list, and
+        // taken once this is its one name again.
+        const shared = entry.kind === "temp" && entry.id !== undefined;
+        if (!shared || tempIdOf(home, entry.name, false) !== entry.id) off.add(entry);
+        continue;
+      }
+      try {
+        rmSync(join(home, entry.name), { force: true });
+        off.add(entry);
+      } catch {
+        // Tried again at the next removal.
+      }
     }
   }
-  if (kept.length !== list.length) {
+  if (off.size > 0) {
     try {
-      saveWritten(home, kept);
+      saveWritten(
+        home,
+        list.filter((entry) => !off.has(entry)),
+      );
     } catch {
       // Names already gone stay on the list; removing them again is nothing.
     }
   }
 }
 
-/** The last file of `kind` on the list of files written in `home` that is there, and when it goes. */
+/**
+ * Whether the copy or record set aside on the list as `entry` is there whole: still the file made,
+ * and for a copy, still one file with its private second name (`isCopyOf`). A name listed before it
+ * was given, and never given, or given to another file, is none.
+ */
+const whole = (home: string, entry: Written): boolean =>
+  entry.kind === "copy" && entry.link !== undefined
+    ? isCopyOf(home, entry.name, entry.link)
+    : stillMade(home, entry);
+
+/** The last file of `kind` on the list in `home` that is there whole, and when it goes. */
 function latest(home: string, kind: "copy" | "aside"): { name: string; until: number } | undefined {
   const found = (readWritten(home) ?? []).filter(
-    (entry) =>
-      entry.kind === kind && entry.name.endsWith(".sqlite") && exists(join(home, entry.name)),
+    (entry) => entry.kind === kind && entry.name.endsWith(".sqlite") && whole(home, entry),
   );
   const last = found.sort((a, b) => a.until - b.until).at(-1);
   return last === undefined ? undefined : { name: last.name, until: last.until };
@@ -357,8 +404,21 @@ export function roomFor(
   return { needed: roomNeeded(sizeOf(path) + sizeOf(`${path}-wal`)), free: free(home) };
 }
 
-/** Writes a file's bytes, or a folder's entries, to the disk; where a folder can't be opened, nothing. */
-function flush(path: string): void {
+/**
+ * Writes a file's bytes to the disk, or throws. Opened to write: Windows flushes only a file opened
+ * to write, and refuses one opened to read alone (`EPERM`).
+ */
+function flushFile(path: string): void {
+  const fd = openSync(path, "r+");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Writes a folder's entries to the disk; where a folder can't be opened or flushed, nothing. */
+function flushFolder(path: string): void {
   let fd: number;
   try {
     fd = openSync(path, "r");
@@ -419,8 +479,9 @@ export interface Copy {
 
 /**
  * Copies the record in `home`, which no engine holds, whole, to `copyName(<its schema>, <until>)`,
- * and removes any other copy once the new one is in place. Gives the copy; throws, leaving no copy
- * of its own or temporary file, when it can't.
+ * and removes any other copy once the new one is in place. Gives the copy; throws when it can't,
+ * leaving no name of its own off the list: one it can't remove yet stays on it, and goes at the
+ * next removal.
  */
 export function copyRecord(home: string, now: number): Copy {
   const db = openStopped(join(home, RECORD));
@@ -442,58 +503,167 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
   const temp = join(home, tempName);
   const link = `${LINK_PREFIX}${randomBytes(6).toString("hex")}`;
   const until = now + KEPT_MS;
-  let schema: number;
-  // A name goes on the list only once the file is there and is this run's own: made exclusively,
-  // so nothing that was there before is ever taken for one. A run killed in between leaves a file
-  // of its own off the list, which is never removed: the safe way round.
-  let made = false;
-  let linked = false;
+  const schema = schemaOf(db);
+  const name = copyName(schema, until);
+  // Each name the file gets is on the list before the file has it, and comes off only once it is
+  // gone, so a run stopped anywhere, killed or refused, leaves none of the record's bytes under a
+  // name off the list. Only the temporary file, made empty, is there before it is listed: a run
+  // killed then leaves that empty file, which is never removed, as its owner can't be told. Each
+  // name is made exclusively, failing on a file there already, so nothing that was there before is
+  // ever taken for one.
+  // The temporary file as this run made it, held open to the end of the run (`holdMade`): only
+  // that file is removed by its name.
+  let made: Made | undefined;
+  // The copy whole and flushed: what each of its names, listed before it is given, is.
+  let id: string | undefined;
   try {
-    schema = schemaOf(db);
-    // Made first with the record's own permissions: `VACUUM INTO` writes into an empty file.
-    closeSync(openSync(temp, "wx", 0o600));
-    made = true;
-    noteWritten(home, [tempEntry(home, tempName, until)]);
-    // With its connection's flush (`flushToDrive`): on the drive before any name points to it.
-    db.prepare("VACUUM INTO ?").run(temp);
-    chmodSync(temp, 0o600);
-    flush(temp);
-    // Second names, each failing on a file there already, then the first one goes: never over a
-    // file this run did not make. The private one first, so the copy is listed with it.
+    // Made first with the record's own permissions: `VACUUM INTO` writes into an empty file. Made
+    // to write, flushed through that handle, which is closed before any name is given.
+    const fd = openSync(temp, "wx", 0o600);
+    try {
+      made = holdMade(fd, temp);
+      noteWritten(home, [tempEntry(home, tempName, until)]);
+      // With its connection's flush (`flushToDrive`): on the drive before any name points to it.
+      db.prepare("VACUUM INTO ?").run(temp);
+      chmodSync(temp, 0o600);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    const whole = idOf(home, tempName);
+    if (whole === undefined || !ofMade(home, made, tempName)) throw new Error(NOT_MADE);
+    // A name taken already is refused before the list changes: a copy that has it stays listed.
+    if (exists(join(home, name))) {
+      throw Object.assign(new Error(`${name} is there already.`), { code: "EEXIST" });
+    }
+    id = whole;
+    // Its second names, the private one first so the copy is never there without it.
+    noteWritten(home, [
+      { name: link, until, kind: "link", id },
+      { name, until, kind: "copy", link, id },
+    ]);
     linkSync(temp, join(home, link));
-    linked = true;
-    noteWritten(home, [{ name: link, until, kind: "link", id: idOf(home, link)! }]);
-    const final = copyName(schema, until);
-    linkSync(temp, join(home, final));
-    noteWritten(
-      home,
-      [{ name: final, until, kind: "copy", link, id: idOf(home, final)! }],
-      [tempName],
-    );
-    made = false;
-    linked = false;
-    rmSync(temp, { force: true });
-    flush(home);
+    linkSync(temp, join(home, name));
+    if (!ofMade(home, made, tempName) || !ofMade(home, made, link) || !ofMade(home, made, name)) {
+      throw new Error(NOT_MADE);
+    }
+    flushFolder(home);
   } catch (error) {
-    if (made) {
+    if (made !== undefined) {
       try {
-        rmSync(temp, { force: true });
-        if (linked) rmSync(join(home, link), { force: true });
-        noteWritten(home, [], [tempName, ...(linked ? [link] : [])]);
-      } catch {
-        // On the list: removed by the next copy.
+        unmake(home, tempName, made, id, [name, link]);
+      } finally {
+        closeSync(made.fd);
       }
     }
     throw error;
   }
-  const name = copyName(schema, until);
+  // The copy is whole by both its names. Its temporary name goes, and comes off the list only once
+  // it has: one that can't go yet, as on Windows while another program holds the file open, stays
+  // on it, and goes once it is that file's one name.
+  let gone = true;
+  try {
+    if (ofMade(home, made, tempName) && ofMade(home, made, link)) {
+      try {
+        rmSync(temp, { force: true });
+      } catch {
+        gone = false;
+      }
+    }
+  } finally {
+    closeSync(made.fd);
+  }
+  if (gone) {
+    try {
+      noteWritten(home, [], [tempName]);
+    } catch {
+      // A name gone: off the list at the next removal.
+    }
+  }
+  // Every other copy and its private name, then a temporary name an earlier copy could not remove,
+  // that file's one name again once its copy is gone.
   removeWritten(
     home,
     (entry) =>
       (entry.kind === "copy" && entry.name !== name) ||
-      (entry.kind === "link" && entry.name !== link),
+      (entry.kind === "link" && entry.name !== link) ||
+      (entry.kind === "temp" && entry.name !== tempName),
   );
   return { name, link, schema, until };
+}
+
+const NOT_MADE = "The copy's file is not the one made.";
+
+/** The temporary file a copy made, by its device and inode, and a handle that holds it open. */
+interface Made {
+  dev: bigint;
+  ino: bigint;
+  fd: number;
+}
+
+/**
+ * Holds the file just made at `path` through `made`, its handle, open by a handle of its own to
+ * read, and gives it. While a handle holds it, its inode is never given to another file, so a name
+ * with its device and inode is that file (`ofMade`). By the ids as bigints, as `oneFile` compares.
+ * Not by when it was made: Linux without `statx` gives the change time for that, which writing the
+ * file moves.
+ */
+function holdMade(made: number, path: string): Made {
+  const { dev, ino } = fstatSync(made, { bigint: true });
+  const fd = openSync(path, "r");
+  const held = fstatSync(fd, { bigint: true });
+  if (held.dev !== dev || held.ino !== ino) {
+    closeSync(fd);
+    throw new Error(NOT_MADE);
+  }
+  return { dev, ino, fd };
+}
+
+/** Whether `name` in `home`, not followed if a link, is the file `made` holds. */
+function ofMade(home: string, made: Made, name: string): boolean {
+  try {
+    const found = lstatSync(join(home, name), { bigint: true });
+    return found.isFile() && found.dev === made.dev && found.ino === made.ino;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Takes back what a copy that failed made, each name on its own: each of `names`, the copy's own
+ * and its private one, only while it is still the file made, the one `made` holds, or by its
+ * identity listed (`id`), and its temporary name `tempName` only while it is still that file. Each
+ * comes off the list once gone; one that can't go stays on it, to go at the next removal. A name
+ * not that file, never given or another's, comes off the list and stays. The temporary name last.
+ */
+function unmake(
+  home: string,
+  tempName: string,
+  made: Made,
+  id: string | undefined,
+  names: readonly string[],
+): void {
+  const off: string[] = [];
+  const remove = (each: string) => {
+    try {
+      rmSync(join(home, each), { force: true });
+      off.push(each);
+    } catch {
+      // Left as it is, on the list.
+    }
+  };
+  for (const each of id === undefined ? [] : names) {
+    if (ofMade(home, made, each) || idOf(home, each) === id) remove(each);
+    else off.push(each);
+  }
+  if (ofMade(home, made, tempName)) remove(tempName);
+  else off.push(tempName);
+  try {
+    noteWritten(home, [], off);
+  } catch {
+    // On the list: each name the next removal finds still the file made goes then, and the rest
+    // come off.
+  }
 }
 
 /**
@@ -650,7 +820,7 @@ export function restoreRecord(
       db.close();
     }
     for (const suffix of ["-wal", "-shm", "-journal"]) rmSync(`${work}${suffix}`, { force: true });
-    flush(work);
+    flushFile(work);
   } catch (error) {
     workFiles();
     try {
@@ -717,7 +887,7 @@ export function restoreRecord(
     }
     throw error;
   }
-  flush(home);
+  flushFolder(home);
   restoreSeam.afterReplace?.();
   // The copy is back as the record: its own name and its private one go, each only while it is still
   // the file made; a file put in the place of either meanwhile is another's, and stays.
