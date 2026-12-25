@@ -1218,7 +1218,7 @@ describe("the iOS app", () => {
         see({ id: "status-strip-action", text: "Retry now" }),
         see({ id: `bot-${sorrel}` }),
         see({ id: `bot-${tansy}` }),
-        // Settings' words name the machine it can't reach.
+        // Settings' words follow the strip: connecting while it tries by itself, can't reach after.
         see({ text: "Settings, .*" }),
         notSee({ text: "Settings, Connected to .+" }),
       ]);
