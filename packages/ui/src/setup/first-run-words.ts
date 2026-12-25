@@ -5,20 +5,28 @@ import { atStart } from "../format.ts";
 
 type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
 
-/** What each agent is, as the page names it. */
+/**
+ * What each agent is, as the page names it. `needs`: which plan it takes, as its maker says it,
+ * for a person who hasn't set it up yet.
+ */
 export const AGENT_FACTS: Readonly<
-  Record<EngineAgentKind, { name: string; maker: string; plan: string; account: string }>
+  Record<
+    EngineAgentKind,
+    { name: string; maker: string; plan: string; needs?: string; account: string }
+  >
 > = {
   claude: {
     name: "Claude Code",
     maker: "Anthropic",
     plan: "Your Claude plan",
+    needs: "Needs a paid Claude plan",
     account: "Claude account",
   },
   codex: {
     name: "Codex",
     maker: "OpenAI",
     plan: "Your ChatGPT plan",
+    needs: "Works with any ChatGPT plan, even the free one",
     account: "ChatGPT account",
   },
   opencode: {
@@ -72,7 +80,6 @@ export const FIRST_RUN_WORDS = {
   notYet: (where: string) =>
     `Not on ${where} yet. Install it with this command, then press Check again.`,
   signInByHand: "Not signed in yet. Sign in with this command, then press Check again.",
-  planNotHere: (plan: string, where: string) => `${plan}. Not on ${where}.`,
   notSignedIn: "Not signed in",
   /** `where`: the machine the agent runs on, as `notHere` names it. */
   unreachable: (name: string, where: string) =>
@@ -169,6 +176,15 @@ export const FIRST_RUN_WORDS = {
   set: "You're set. Start makes your first bot.",
   start: "Start",
 };
+
+/**
+ * Under an agent to set up, on the first-run page and in Settings' Providers: the plan it takes
+ * and, once the engine has looked (`where`), that it isn't on the computer.
+ */
+export function toSetUp(agent: EngineAgentKind, where?: string): string {
+  const { needs, plan } = AGENT_FACTS[agent];
+  return `${needs ?? plan}.${where === undefined ? "" : ` ${FIRST_RUN_WORDS.notHere(where)}`}`;
+}
 
 /** Before the code of a sign-in that has one: whose page it goes in. */
 export const DEVICE_START: Partial<Record<EngineAgentKind, string>> = {

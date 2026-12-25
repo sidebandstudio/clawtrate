@@ -142,7 +142,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("one is ready: Start is the one white button", async ({ page }) => {
       const shown = await firstRun(page, [row("claude", "ready"), row("codex", "not-found")]);
       await expect(agentRow(page, "claude")).toContainText("Ready");
-      await expect(agentRow(page, "codex")).toContainText("Not on this Mac.");
+      await expect(agentRow(page, "codex")).toContainText(
+        "Works with any ChatGPT plan, even the free one. Not on this Mac.",
+      );
       await expect(shown.getByRole("button", { name: "Start" })).toBeEnabled();
       await expect(shown.getByRole("button", { name: "Skip for now" })).toHaveCount(0);
       await picture(page, "ready", size.name);
@@ -227,7 +229,9 @@ test.describe("The engine's first run at 1440", () => {
 
   test("nothing here yet: the first Set up is white, beside Set up both", async ({ page }) => {
     const shown = await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
-    await expect(agentRow(page, "claude")).toContainText("Your Claude plan. Not on this Mac.");
+    await expect(agentRow(page, "claude")).toContainText(
+      "Needs a paid Claude plan. Not on this Mac.",
+    );
     await expect(shown.getByRole("button", { name: "Set up both" })).toBeVisible();
     await expect(shown.locator('[data-variant="primary"]:enabled')).toHaveText("Set up");
     await picture(page, "nothing-yet", "1440");

@@ -2901,6 +2901,10 @@ test.describe("Subscriptions beside the other sections, on the engine, at 1440",
     const settings = await openProviders(page, false, true);
     const none = settings.getByTestId("no-subscriptions");
     await expect(none.locator(".sp-title")).toHaveText(["Claude Code", "Codex"]);
+    await expect(none.locator(".sp-line")).toHaveText([
+      /^Needs a paid Claude plan\./,
+      /^Works with any ChatGPT plan, even the free one\./,
+    ]);
     await expect(none.getByRole("button", { name: "Set up Claude Code" })).toBeVisible();
     await expect(settings.getByText("No subscriptions yet.")).toHaveCount(0);
     await expect(settings.getByTestId("providers")).toHaveCount(0);

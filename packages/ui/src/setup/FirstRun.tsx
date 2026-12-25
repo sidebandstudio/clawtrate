@@ -34,6 +34,7 @@ import {
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
   SIGN_IN_ACCOUNTS,
+  toSetUp,
 } from "./first-run-words.ts";
 import { ServerIcon } from "./machine-icons.tsx";
 import { MACHINE_WORDS } from "./machine-words.ts";
@@ -1546,7 +1547,8 @@ export function FirstRun({
         </span>
       );
     } else if (state === "not-found") {
-      line = ready ? W.notHere(computer) : W.planNotHere(AGENT_FACTS[agent].plan, computer);
+      // A second one brings the same question: which plan it takes.
+      line = ready && facts.needs === undefined ? W.notHere(computer) : toSetUp(agent, computer);
       end = (
         <Button primary={lead === agent} onClick={() => install(agent)}>
           {W.setUp}
