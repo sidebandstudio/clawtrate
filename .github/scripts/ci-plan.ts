@@ -548,7 +548,9 @@ const jobInputs = (globs: readonly string[]) => {
 
 const inMacos = jobInputs(MACOS_PATHS);
 const inMacPackage = jobInputs(MACOS_PACKAGE_PATHS);
-const inWindows = jobInputs(WINDOWS_PATHS);
+const windowsInput = jobInputs(WINDOWS_PATHS);
+/** The windows job runs every test file with this name, whole. Adding one changes no list. */
+const inWindows = (path: string) => path.endsWith(".windows.test.ts") || windowsInput(path);
 const inWindowsPackage = jobInputs(WINDOWS_PACKAGE_PATHS);
 const inEngine = jobInputs(ENGINE_PATHS);
 const inOlderClients = jobInputs(OLDER_CLIENT_PATHS);

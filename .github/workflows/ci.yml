@@ -509,6 +509,19 @@ jobs:
           if ($ran.numPassedTests -ne 1 -or $ran.numFailedTests -ne 0) {
             throw "Expected the case for a start that migrates an older record on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
           }
+      # Every test file named <what>.windows.test.ts, each whole. A new one needs no change here: the
+      # plan starts this job for it by its name, and test/ci-windows-gate.test.ts fails when a case
+      # that runs only on Windows is in any other file no step here runs. A skipped case passes, so
+      # the step reads the report: every such file must have run, and every case of each passed.
+      - name: Check every *.windows.test.ts file on Windows
+        run: |
+          $files = @(git ls-files -- ":(glob)**/*.windows.test.*")
+          pnpm exec vitest run .windows.test. --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\windows-files.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\windows-files.json" | ConvertFrom-Json
+          if ($files.Count -eq 0 -or $ran.testResults.Count -ne $files.Count -or -not $ran.success -or $ran.numPassedTests -ne $ran.numTotalTests) {
+            throw "Expected every case of the $($files.Count) *.windows.test files to run and pass on Windows; $($ran.numPassedTests) of $($ran.numTotalTests) cases in $($ran.testResults.Count) files passed."
+          }
+        timeout-minutes: 10
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - uses: actions/cache@v6
         with:

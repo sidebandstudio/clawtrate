@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { WINDOWS_PATHS, WINDOWS_PACKAGE_PATHS } from "../.github/scripts/ci-plan.ts";
+import { plan, WINDOWS_PATHS, WINDOWS_PACKAGE_PATHS } from "../.github/scripts/ci-plan.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
@@ -76,6 +76,11 @@ const STEPS: { step: string; uses: string[] }[] = [
     step: "vitest run ./packages/engine/test/held-start.test.ts",
     uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
   },
+  {
+    // What the files import is held to the job's paths by the #312 check below.
+    step: "vitest run .windows.test.",
+    uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
+  },
   { step: "actions/cache", uses: [] },
   { step: "require('electron')", uses: ["apps/desktop/package.json"] },
   {
@@ -127,6 +132,144 @@ const STEPS: { step: string; uses: string[] }[] = [
   { step: "Uninstall silently and check nothing", uses: [] },
   { step: "packaged-results", uses: [] },
 ];
+
+/** The test files vitest.config.ts runs when no job picks them. */
+const UNIT_GLOBS = [
+  "packages/*/test/**/*.test.ts",
+  "tools/*/test/**/*.test.ts",
+  "apps/*/test/**/*.test.ts",
+  "test/**/*.test.ts",
+];
+
+/** Files the windows job runs whole, by their name alone: no list, count or workflow edit. */
+const WINDOWS_FILE = /\.windows\.test\.ts$/;
+
+/** Each other step of the windows job that runs vitest: its test files and its `-t` filter. */
+const vitestSteps = workflow.jobs.windows!.steps.flatMap((step) => {
+  const command = step.run?.split("\n").find((line) => /vitest run \S+\.test\.ts/.test(line));
+  if (!command) return [];
+  const filter = new RegExp(/-t "([^"]+)"/.exec(command)?.[1] ?? "");
+  const files = command.match(/[\w./-]+\.test\.ts/g)!.map((file) => file.replace(/^\.\//, ""));
+  return [{ files, matches: (name: string) => filter.test(name) }];
+});
+
+/**
+ * The cases a file leaves to Windows alone: under `runIf`, `skipIf`, `skip(condition)`, a `skip`
+ * option, a `?:` that picks `.skip` on one side, or an `if (condition) return;` or `skip()` that
+ * opens a case.
+ * A condition is worked out from `process.platform` and the file's own constants. One that can't be
+ * worked out counts when it, or a constant it names, names Windows.
+ */
+function windowsOnly(file: string, text: string): { line: number; name: string }[] {
+  if (!/win32|windows/i.test(text)) return [];
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const constants = new Map<string, ts.Expression | undefined>();
+  const gates: { line: number; name: string }[] = [];
+  type Value = boolean | string | undefined;
+  const on = (node: ts.Expression, system: string, seen: string[] = []): Value => {
+    if (ts.isParenthesizedExpression(node)) return on(node.expression, system, seen);
+    if (ts.isStringLiteralLike(node)) return node.text;
+    if (node.kind === ts.SyntaxKind.NullKeyword || node.kind === ts.SyntaxKind.FalseKeyword)
+      return false;
+    if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
+    if (node.getText() === "process.platform") return system;
+    if (ts.isIdentifier(node)) {
+      const given = constants.get(node.text);
+      return given && !seen.includes(node.text)
+        ? on(given, system, [...seen, node.text])
+        : undefined;
+    }
+    if (ts.isPrefixUnaryExpression(node)) {
+      const value = on(node.operand, system, seen);
+      return value === undefined ? undefined : !value;
+    }
+    if (ts.isConditionalExpression(node)) {
+      const test = on(node.condition, system, seen);
+      return test === undefined
+        ? undefined
+        : on(test ? node.whenTrue : node.whenFalse, system, seen);
+    }
+    if (!ts.isBinaryExpression(node)) return undefined;
+    const [left, right] = [on(node.left, system, seen), on(node.right, system, seen)];
+    const op = node.operatorToken.getText();
+    if (op === "&&" && (left === false || right === false)) return false;
+    if (op === "||" && (left === true || right === true)) return true;
+    if (left === undefined || right === undefined) return undefined;
+    if (op === "===") return left === right;
+    if (op === "!==") return left !== right;
+    return undefined;
+  };
+  /** The condition's own words and those of each constant it names. */
+  const words = (condition: ts.Expression) => {
+    let all = condition.getText();
+    const add = (node: ts.Node) => {
+      if (ts.isIdentifier(node)) all += ` ${constants.get(node.text)?.getText() ?? ""}`;
+      ts.forEachChild(node, add);
+    };
+    add(condition);
+    return all;
+  };
+  const gate = (condition: ts.Expression, runs: boolean, at: ts.Node) => {
+    const [windows, linux, mac] = ["win32", "linux", "darwin"].map((system) => {
+      const value = on(condition, system);
+      return value === undefined ? undefined : Boolean(value) === runs;
+    });
+    const unclear = windows === undefined && linux === undefined && mac === undefined;
+    if (
+      unclear
+        ? !/win32|windows/i.test(words(condition))
+        : windows === false || linux !== false || mac !== false
+    )
+      return;
+    const names: string[] = [];
+    for (let up: ts.Node = at; up; up = up.parent)
+      if (ts.isCallExpression(up) && up.arguments[0] && ts.isStringLiteralLike(up.arguments[0]))
+        names.unshift(up.arguments[0].text);
+    gates.push({
+      line: source.getLineAndCharacterOfPosition(at.getStart()).line + 1,
+      name: names.join(" > "),
+    });
+  };
+  const isCase = (node: ts.Node) =>
+    ts.isCallExpression(node) && /^(it|test|describe)\b/.test(node.expression.getText());
+  const skipped = /^(it|test|describe)\.skip$/;
+  const visit = (node: ts.Node, act: (node: ts.Node) => void) => {
+    act(node);
+    ts.forEachChild(node, (child) => visit(child, act));
+  };
+  visit(source, (node) => {
+    // A name declared twice can't be worked out.
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name))
+      constants.set(node.name.text, constants.has(node.name.text) ? undefined : node.initializer);
+  });
+  visit(source, (node) => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const [given, called] = [node.arguments[0], node.expression.name.text];
+      // `.skip("title", ...)` names a case; `ctx.skip(condition)` skips one.
+      const title = given && (ts.isStringLiteralLike(given) || ts.isTemplateExpression(given));
+      if (given && called === "runIf") gate(given, true, node);
+      if (given && (called === "skipIf" || (called === "skip" && !title))) gate(given, false, node);
+    }
+    if (ts.isConditionalExpression(node)) {
+      if (skipped.test(node.whenFalse.getText())) gate(node.condition, true, node);
+      if (skipped.test(node.whenTrue.getText())) gate(node.condition, false, node);
+    }
+    if (
+      ts.isPropertyAssignment(node) &&
+      node.name.getText() === "skip" &&
+      isCase(node.parent.parent)
+    )
+      gate(node.initializer, false, node);
+    if (
+      ts.isIfStatement(node) &&
+      /^\{?\s*(return\b|(\w+\.)?skip\()[^;]*;\s*\}?$/.test(node.thenStatement.getText()) &&
+      ts.isBlock(node.parent) &&
+      isCase(node.parent.parent.parent)
+    )
+      gate(node.expression, false, node);
+  });
+  return gates;
+}
 
 describe("the windows job's gate", () => {
   it("runs the job when the changes job says so", () => {
@@ -262,5 +405,63 @@ describe("the windows job's gate", () => {
     expect(count).toBe(
       `if ($ran.numTotalTests -ne ${cases?.length} -or $ran.numPassedTests -ne ${cases?.length}) {`,
     );
+  });
+
+  it("#312: a case that runs only on Windows is in a file the windows job runs", () => {
+    const missing = tracked(...UNIT_GLOBS.map((glob) => `:(glob)${glob}`))
+      .filter((file) => !WINDOWS_FILE.test(file))
+      .flatMap((file) =>
+        windowsOnly(file, readFileSync(join(ROOT, file), "utf8"))
+          .filter(({ name }) => !vitestSteps.some((s) => s.files.includes(file) && s.matches(name)))
+          .map(({ line, name }) => `${file}:${line} ${name}`),
+      );
+    expect(
+      missing,
+      "These cases run only on Windows, and no step of the windows job runs them. Move each to a file named <what>.windows.test.ts beside its own: the windows job runs every such file whole, with no other change",
+    ).toEqual([]);
+  });
+
+  it("#312: every *.windows.test file is one vitest runs, so the windows job's step finds it", () => {
+    const config = readFileSync(join(ROOT, "vitest.config.ts"), "utf8");
+    for (const glob of UNIT_GLOBS) expect(config).toContain(`"${glob}"`);
+    const unit = new Set(tracked(...UNIT_GLOBS.map((glob) => `:(glob)${glob}`)));
+    expect(
+      tracked(":(glob)**/*.windows.test.*").filter((file) => !unit.has(file)),
+      "Vitest doesn't run these, so the windows job's step fails. Rename each to <what>.windows.test.ts in a test folder vitest.config.ts includes",
+    ).toEqual([]);
+  });
+
+  it("#312: the windows job runs every *.windows.test.ts file whole, and starts for it and its test helpers", () => {
+    const steps = workflow.jobs.windows!.steps.filter((each) =>
+      each.run?.includes("vitest run .windows.test."),
+    );
+    expect(steps).toHaveLength(1);
+    const step = steps[0]!;
+    expect(step.run).toBe(
+      [
+        `$files = @(git ls-files -- ":(glob)**/*.windows.test.*")`,
+        `pnpm exec vitest run .windows.test. --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\\windows-files.json"`,
+        `$ran = Get-Content -Raw "$env:RUNNER_TEMP\\windows-files.json" | ConvertFrom-Json`,
+        `if ($files.Count -eq 0 -or $ran.testResults.Count -ne $files.Count -or -not $ran.success -or $ran.numPassedTests -ne $ran.numTotalTests) {`,
+        `  throw "Expected every case of the $($files.Count) *.windows.test files to run and pass on Windows; $($ran.numPassedTests) of $($ran.numTotalTests) cases in $($ran.testResults.Count) files passed."`,
+        `}`,
+        ``,
+      ].join("\n"),
+    );
+    expect(step).not.toHaveProperty("if");
+    expect(step).not.toHaveProperty("continue-on-error");
+    expect(step).not.toHaveProperty("env");
+    const starts = (file: string) =>
+      ["pull_request", "merge_group"].every((event) => plan({ event, files: [file] }).plan.windows);
+    expect(starts("packages/engine/test/any.windows.test.ts")).toBe(true);
+    // Their helpers in a test folder. Like the job's other steps, it leaves shared package code,
+    // such as packages/core, to the lists' own reasons.
+    const files = tracked(":(glob)**/*.windows.test.ts");
+    expect(
+      [...reached(files, { packages: true })]
+        .filter((file) => /(^|\/)test\//.test(file))
+        .filter((file) => !starts(file)),
+      "A change to these doesn't start the windows job. Add them to WINDOWS_PATHS in .github/scripts/ci-plan.ts",
+    ).toEqual([]);
   });
 });

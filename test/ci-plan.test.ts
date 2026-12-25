@@ -1157,7 +1157,7 @@ describe("what the skipped jobs run", () => {
       ],
       macos: [...tests("macos"), ...updates, ...app],
       "macos-package": app,
-      windows: [...tests("windows"), ...updates, ...app],
+      windows: [...tests("windows"), ...tracked(":(glob)**/*.windows.test.ts"), ...updates, ...app],
       "windows-package": ["playwright.packaged.config.ts", ...tracked("e2e-packaged/*.ts"), ...app],
       engine: [...tracked("packages/engine/scripts/*.ts"), "packages/engine/src/bin.ts", ...app],
       "e2e-engine": e2eEngineEntries,
