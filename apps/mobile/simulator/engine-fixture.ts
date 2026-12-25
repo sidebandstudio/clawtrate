@@ -1255,6 +1255,55 @@ export async function serveBehindEngine() {
   }
 }
 
+/**
+ * An engine of a check's own whose computer has Codex signed in and Claude Code signed out.
+ * `signOut` signs Codex out too, and has the engine look at both programs again.
+ */
+export async function serveSignedOutEngine() {
+  const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-signed-out-"));
+  const credential = randomBytes(32).toString("base64url");
+  let codexIn = true;
+  const codex = new LookedAgent({ turns: [] });
+  Object.assign(codex, {
+    look: async (): Promise<AgentLook> =>
+      codexIn
+        ? { found: true, signedIn: true, models: ENGINE_MODELS }
+        : { found: true, signedIn: false },
+  });
+  const claude = new ScriptedAgent({ turns: [] });
+  Object.assign(claude, {
+    look: async (): Promise<AgentLook> => ({ found: true, signedIn: false }),
+  });
+  try {
+    const engine = await startEngine({
+      home: join(home, "engine"),
+      ownerSecret: credential,
+      agents: new Map<string, AgentAdapter>([
+        ["codex", codex],
+        ["claude", claude],
+      ]),
+      env: {},
+      computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
+    });
+    const url = `ws://127.0.0.1:${engine.port}/ws`;
+    return {
+      url,
+      credential,
+      signOut: async () => {
+        codexIn = false;
+        await asOwner(url, credential, (client) => client.call("agents.look", { fresh: true }));
+      },
+      close: async () => {
+        await engine.close();
+        rmSync(home, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    rmSync(home, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 /** The page and code of Kiro's sign-in on `serveKiroEngine`, made up. */
 export const KIRO_SIGN_IN = { url: "https://device.example.test/kiro", code: "KIRO-2468" };
 

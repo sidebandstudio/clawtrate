@@ -17,6 +17,9 @@ import { type BotRules, canTurnOff, isAboutServer, ownSettingsOnly, ruleKind } f
 import { TOOL_CALL_LIMIT_MS, TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { CODEX_STANDARD_TIER } from "./models.ts";
 import type { PlanType } from "./protocol/PlanType.ts";
+import { askSettings } from "./ask-plan.ts";
+import { type Asking, hookTraces } from "./asking.ts";
+import { HOOK_SERVER_TOKEN_VARIABLE } from "./hook-server.ts";
 import { codexOnWindows, type CodexProgram } from "./windows.ts";
 
 export type { CodexProgram } from "./windows.ts";
@@ -31,6 +34,8 @@ export interface CodexLaunch {
   readonly env: Readonly<Record<string, string>>;
   /** The arguments are already quoted for `cmd.exe`. */
   readonly windowsVerbatimArguments?: true;
+  /** Its error output is read too, for the lines `hookTraces` asks for. */
+  readonly traces?: true;
 }
 
 export interface LaunchHost {
@@ -254,16 +259,29 @@ function codexFolderArgs({
 /**
  * `codex app-server`, the `codex` to start (`codexToStart`), in the session's folder, with the
  * session's environment. Codex's home is set only when the session names one; otherwise it runs
- * on the person's own settings. With rules, `listed` is the person's enabled tool servers.
+ * on the person's own settings. With rules, `listed` is the person's enabled tool servers. A bot
+ * that asks before changes has `asking`: Clawtrate's own hook before each command.
  */
 export function codexLaunch(
   input: OpenSessionInput,
   codex: CodexProgram,
   listed: readonly string[] = [],
   toolsOff?: ToolsOff,
+  asking?: Pick<Asking, "plan" | "url" | "token">,
 ): CodexLaunch {
   const args = ["app-server"];
   const env = codexStartEnv(codex, input.env, input.home);
+  if (asking) {
+    args.push(...askSettings(asking.plan, asking.url));
+    env[HOOK_SERVER_TOKEN_VARIABLE] = asking.token;
+    if (asking.plan.traces) {
+      const traces = hookTraces(env.RUST_LOG);
+      // The commands the agent runs keep what the person had.
+      for (const name of Object.keys(traces))
+        args.push("-c", `shell_environment_policy.set.${name}=${JSON.stringify(env[name] ?? "")}`);
+      Object.assign(env, traces);
+    }
+  }
   if (input.toolServer) {
     // `-c` values are TOML; a JSON string is a valid TOML string.
     args.push(
@@ -289,7 +307,13 @@ export function codexLaunch(
   // After the engine's server, so a rule can turn it off too.
   args.push(...codexRuleArgs(input.rules, listed, input.toolServer !== undefined, toolsOff));
   args.push(...codexFolderArgs(input));
-  return { command: codex.path, args, cwd: input.cwd, env };
+  return {
+    command: codex.path,
+    args,
+    cwd: input.cwd,
+    env,
+    ...(asking?.plan.traces && { traces: true }),
+  };
 }
 
 /** The effort a task's name is asked at when no list says the model's lowest. */

@@ -362,7 +362,8 @@ describe("a press its person read won't run", () => {
       engine.clock.advance(hours * 60 * 60_000);
       service.cut();
       await soon(() => expect(service.signedIn).toHaveLength(2));
-      const over = { until: Date.now() - 1 };
+      // A minute, since what the sign-in's answer took to arrive isn't counted.
+      const over = { until: Date.now() - 60_000 };
       const late = [
         press(service, linkId, card, "post", over),
         press(service, linkId, card, "dont", over),

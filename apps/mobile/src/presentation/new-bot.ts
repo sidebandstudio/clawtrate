@@ -17,6 +17,8 @@ import {
 import { useEffect, useRef, useState } from "react";
 import {
   createCommand,
+  createOutcome,
+  createRefusedWords,
   type CreateChoices,
   type SuggestedBot,
 } from "../../../../packages/ui/src/bots/first-request.ts";
@@ -37,6 +39,7 @@ import {
   sharedAccounts,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { atStart, engineMachine } from "../../../../packages/ui/src/format.ts";
+import { refusalWords } from "./composer.ts";
 
 export const STARTER = firstChoice("clawling", "blue");
 
@@ -257,10 +260,22 @@ export async function drawBotPicture(
   return picture;
 }
 
+export const COULD_NOT_CREATE = "Could not create the bot. Please try again.";
+
+/**
+ * Said above Create when a press on the engine made no bot (`bot`, its name): the engine's reason,
+ * in the desktop's words, unless its answer never came.
+ */
+export const createFailedWords = (bot: string, error: unknown, redact: (text: string) => string) =>
+  createOutcome(error) === "unconfirmed"
+    ? COULD_NOT_CREATE
+    : createRefusedWords(redact(bot), refusalWords(error, redact));
+
 export function newBotFoot(
   creation: BotCreationState | null,
   pending: boolean,
-  failed: boolean,
+  /** Why this page's last press made no bot, as said above Create; null when none failed. */
+  failed: string | null,
   ready: boolean,
   /** On the engine, its machine's name. */
   on?: string,
@@ -278,8 +293,6 @@ export function newBotFoot(
         ? on === undefined
           ? `The gateway didn't confirm whether it made your bot. ${CREATE_AND_SET_UP} checks before trying again.`
           : `${atStart(on)} didn't confirm whether it made your bot. Clawtrate checks before trying again.`
-        : failed || creation?.status === "failed"
-          ? "Could not create the bot. Please try again."
-          : null,
+        : (failed ?? (creation?.status === "failed" ? COULD_NOT_CREATE : null)),
   };
 }

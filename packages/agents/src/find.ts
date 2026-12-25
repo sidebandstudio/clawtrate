@@ -32,6 +32,23 @@ export class CantAskEveryTimeError extends Error {
   override readonly name = "CantAskEveryTimeError";
 }
 
+/** How a program doesn't run by the rules of asking first (`TurnFailure`). */
+export const RULES_NOT_TAKEN = ["rulesNotTaken", "rulesOverruled"] as const;
+
+/**
+ * The agent's program was started and doesn't run by the rules of asking first, so it is given no
+ * message. The next turn starts it anew.
+ */
+export class RulesNotTakenError extends Error {
+  override readonly name = "RulesNotTakenError";
+  readonly why: (typeof RULES_NOT_TAKEN)[number];
+
+  constructor(why: RulesNotTakenError["why"], message: string) {
+    super(message);
+    this.why = why;
+  }
+}
+
 /**
  * What a session can't open for want of: a newer version of the agent's program, for any bot
  * (`runs`) or for one that asks before changes (`asks`); or, for that one, its version, which

@@ -643,5 +643,6 @@ function tunnelOf(tunnel: ShellTunnel | undefined): TunnelState | undefined {
   const known = LOOK_REASONS.find((each) => each === tunnel.reason);
   const reason = tunnel.reason === undefined ? {} : { reason: known ?? "failed" };
   const ours = on && tunnel.ours !== undefined ? { ours: tunnel.ours } : {};
-  return { looking, working, available, ...reason, on, ...ours };
+  const pending = tunnel.offPending === true ? { offPending: true } : {};
+  return { looking, working, ...pending, available, ...reason, on, ...ours };
 }

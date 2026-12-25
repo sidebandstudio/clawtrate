@@ -14,6 +14,7 @@ import { FILES_ARE_YOURS } from "../../src/files.ts";
 import { loadRecording, readRecording } from "../recordings.ts";
 import { HEADERS, pictureCases } from "../pictures.ts";
 import { closed, ended, normalize, openAtTurnEnd, playCodex, recordedText } from "./replay.ts";
+import { HOOK_SERVER_TOKEN_VARIABLE } from "../../src/codex/hook-server.ts";
 
 const turn = (text: string) => ({ turnId: "turn-1", text, files: [] });
 type Frame = Record<string, unknown>;
@@ -575,7 +576,11 @@ describe("the Codex adapter", () => {
     expect(JSON.stringify(play.events.list)).not.toContain(token);
 
     const [launch] = play.launches;
-    expect(launch).toEqual({
+    // #5080: what our own hook adds comes first (`asks-first.test.ts`).
+    const { [HOOK_SERVER_TOKEN_VARIABLE]: _token, ...env } = launch!.env;
+    const engines = launch!.args.findIndex((arg) => arg.startsWith("mcp_servers.clawtrate."));
+    const args = ["app-server", ...launch!.args.slice(engines - 1)];
+    expect({ ...launch, args, env }).toEqual({
       command: "codex",
       args: [
         "app-server",

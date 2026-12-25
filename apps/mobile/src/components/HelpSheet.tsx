@@ -234,9 +234,16 @@ export function HelpSheet({
           >
             {held.code}
           </UIText>
-          {bordered("help-sign-in-open", W.openThePage, () => {
-            void Linking.openURL(held.url).catch(() => {});
-          })}
+          <HStack spacing={8}>
+            {bordered("help-sign-in-open", W.openThePage, () => {
+              void Linking.openURL(held.url).catch(() => {});
+            })}
+            {/* As on the Mac, Cancel only where the engine's row has `signsInBy`, as Kiro's:
+                Codex's code has none there either. */}
+            {state.engineAgents?.find((each) => each.agent === agent)?.signsInBy === undefined
+              ? null
+              : bordered("help-sign-in-cancel", W.cancel, () => signIn.cancel(held.key))}
+          </HStack>
           {note(W.waitingForEntry)}
         </>
       );

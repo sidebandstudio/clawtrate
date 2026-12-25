@@ -439,7 +439,13 @@ const code = JSON.parse(paired.stdout) as { code: string; port: number };
 const device = await session(code.port, { pair: { code: code.code, name: "Real update check" } });
 const token = (device.welcome.device as { token: string }).token;
 device.send({ t: "follow", stream: "shell" });
-const made = await device.command("bot.create", { name: "Ada", job: "Helps.", agent: "codex" });
+const made = await device.command("bot.create", {
+  name: "Ada",
+  job: "Helps.",
+  agent: "codex",
+  // The stand-in agent can't ask before changes.
+  permissions: "full",
+});
 const botId = (made.made as string[])[0]!;
 await device.until(
   (frame) =>

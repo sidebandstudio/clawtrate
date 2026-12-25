@@ -33,6 +33,7 @@ import {
   ProgramNeedsError,
   programNeedsLine,
   RulesNotHeldError,
+  RulesNotTakenError,
   ScriptedAgent,
   untriedLine,
   UntriedVersionError,
@@ -2934,6 +2935,14 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
   it.each([
     [new CantAskEveryTimeError(), /Update Codex on .+ to use Ask before changes\./],
     [
+      new RulesNotTakenError("rulesNotTaken", "Not taken."),
+      /"Codex didn't take the rules for Ask before changes, so nothing was sent\. Its hooks may be switched off\. Try again, or let Pip run on something else\."/,
+    ],
+    [
+      new RulesNotTakenError("rulesOverruled", "Not taken."),
+      /"An administrator's settings let Codex use a tool without asking, so Ask before changes doesn't work here\. Let Pip run on something else\."/,
+    ],
+    [
       new FolderSettingsError(".claude/settings.json"),
       /A settings file in .+'s folder can't be read \(\.claude\/settings\.json\)\. Fix or remove it, then try again\./,
     ],
@@ -3517,13 +3526,19 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
       "didn't take the rules of asking first",
       { rulesNotTaken: true },
       "didn't take the rules for Ask before changes, so nothing was sent.",
-      " Try again, or let Pip run on something else.",
+      " Its hooks may be switched off. Try again, or let Pip run on something else.",
     ],
     [
       "stopped following the rules of asking first",
       { rulesLeft: true },
       "stopped following the rules for Ask before changes, so this run ended.",
       " Send your message again, or let Pip run on something else.",
+    ],
+    [
+      "took a step nobody was asked about",
+      { notChecked: true },
+      "took a step without checking with Clawtrate first, so this run was stopped.",
+      " Send your message again. If it happens again, update Codex.",
     ],
   ])(
     "#5080: a program there that %s is told home, and the chat says what to do, a routine's run only what was",
