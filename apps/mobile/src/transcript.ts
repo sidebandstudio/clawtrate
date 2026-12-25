@@ -65,7 +65,11 @@ import { ENDING_WORDS, endPlaces, endingRows, type EndingRow } from "./presentat
 import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-words.ts";
 import { createKept } from "./presentation/kept.ts";
 import { isMessagedStep } from "./presentation/messaged.ts";
-import { shownEngineLine, type BotOwnLine } from "./presentation/engine-lines.ts";
+import {
+  shownEngineLine,
+  type BotOwnLine,
+  type ShownEngineLine,
+} from "./presentation/engine-lines.ts";
 import { proposalSummary, type Proposed } from "../../../packages/ui/src/brief/proposals.ts";
 import { BOT_PROPOSAL_WORDS, isEarlier } from "../../../packages/ui/src/bots/bot-proposal-words.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
@@ -160,8 +164,11 @@ export type ChatRow =
   | { kind: "event"; id: string; text: string }
   /** A message the engine cut or the gateway truncated, or earlier messages not loaded. */
   | { kind: "note"; id: string; text: string }
-  /** A line the engine wrote in the task, its path apart for the code face (`shownEngineLine`). */
-  | { kind: "engine-line"; id: string; before: string; path: string | null; after: string }
+  /**
+   * A line the engine wrote in the task, its path apart for the code face, and its title above it
+   * where it has one (`shownEngineLine`).
+   */
+  | ({ kind: "engine-line"; id: string } & ShownEngineLine)
   | {
       kind: "brief-proposal";
       id: string;
