@@ -21,7 +21,7 @@ export const RETURN_HEADERS = {
 };
 
 export const RETURN_PAGE =
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><script>${SCRIPT}</script>` +
+  `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
   '<meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark">' +
   `<title>Clawtrate</title><link rel="icon" href="${LOGO}"><style>${STYLE}</style></head>` +
   `<body><img src="${LOGO}" alt=""><p>Return to Clawtrate.</p></body></html>`;
