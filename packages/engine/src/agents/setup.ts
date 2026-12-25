@@ -591,6 +591,8 @@ interface Looked {
   onlyFree?: true;
   /** The program's version, cleaned, when the look learned it. */
   version?: string;
+  /** What the program is too old for (`ShellAgent.programNeeds`). */
+  needs?: "runs" | "asks";
   /** Why the look did not finish; never on a finished one. */
   checkFailed?: CheckFailure;
 }
@@ -1167,6 +1169,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           : { signedOutBecause: seen.signedOutBecause }),
         ...(looking || seen.onlyFree === undefined ? {} : { freeModels }),
         ...(looking || seen.version === undefined ? {} : { version: seen.version }),
+        ...(looking || seen.needs === undefined ? {} : { programNeeds: seen.needs }),
         ...storedModels(agent, agent),
         lookedAt: seen?.lookedAt ?? null,
         canAskFirst: canAskFirst(agents, agent),
@@ -1304,6 +1307,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(kept.signedOutBecause === undefined ? {} : { signedOutBecause: kept.signedOutBecause }),
         ...(kept.onlyFree === undefined ? {} : { onlyFree: kept.onlyFree }),
         ...(kept.version === undefined ? {} : { version: kept.version }),
+        ...(kept.needs === undefined ? {} : { needs: kept.needs }),
         checkFailed,
         finished: false,
       };
@@ -1360,10 +1364,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (answer === "cut" || cut.signal.aborted) return unfinished("timed-out");
         if ("couldNotLook" in answer) return unfinished("could-not-look");
         const looked = stateOf(answer);
-        // On Windows, whether a sign-in may start the program a session would.
+        // On Windows, whether a sign-in may start the program a session would: found within the
+        // same deadline, since a PATH folder on a share may never answer.
         if (windows !== undefined) {
-          const program = answer.found && (await windowsSignInProgram(target.agent, env, windows));
-          startsHere.set(target.agent, typeof program === "string");
+          const program = answer.found
+            ? await Promise.race([windowsSignInProgram(target.agent, env, windows), cutShort])
+            : undefined;
+          if (program === "cut" || cut.signal.aborted) return unfinished("timed-out");
+          startsHere.set(target.agent, program !== undefined);
         }
         let askLimits = false;
         if (answer.found && !stale(target)) {
@@ -1390,7 +1398,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         )
           read = false;
         // The version is what the program told the look before its models were read, if it did.
-        const version = facts.version === null ? {} : { version: facts.version };
+        const version = {
+          ...(facts.version === null ? {} : { version: facts.version }),
+          ...(answer.found && answer.needs !== undefined && { needs: answer.needs }),
+        };
         const cutOff =
           records !== undefined &&
           looked.state === "not-found" &&
@@ -1824,7 +1835,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    * The check right before a sign-in's start: the program is the one a session of the agent starts
    * (the first on the agents' PATH), the arguments exactly its sign-in's, the folder the engine's
    * home, and the environment exactly a session's (the agents' own, with a named subscription's
-   * home variable). It throws before anything starts.
+   * home variable, and on Windows what Codex's own launcher would set). It throws before anything
+   * starts.
    */
   const checkSignIn = async (
     target: Target,
@@ -1832,10 +1844,6 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     away = false,
   ): Promise<void> => {
     const sign = SIGN_INS[target.agent];
-    const program =
-      windows === undefined
-        ? await programOnPath(sign.program, env)
-        : await windowsSignInProgram(target.agent, env, windows);
     // A home for a kind with no home of its own is never started.
     if (target.home !== undefined && sign.homeVariable === null)
       throw new Error("refusing a sign-in the engine doesn't start");
@@ -1843,15 +1851,20 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       target.home === undefined || sign.homeVariable === null
         ? { ...env }
         : { ...env, [sign.homeVariable]: target.home };
+    const found =
+      windows === undefined
+        ? undefined
+        : await windowsSignInProgram(target.agent, session, windows);
+    const program = windows === undefined ? await programOnPath(sign.program, env) : found?.path;
     // Away, its arguments are its away sign-in's, and nothing opens a browser here.
-    const expected = away ? { ...session, BROWSER: SIGN_IN_BROWSER } : session;
+    const expected = away ? { ...session, BROWSER: SIGN_IN_BROWSER } : (found?.env ?? session);
     const args = away ? sign.away : sign.args;
     if (
       program === undefined ||
       args === undefined ||
       (windows === undefined
         ? launch.command !== program
-        : !sameWindowsProgram(launch.command, program, windows)) ||
+        : !(await sameWindowsProgram(launch.command, program, windows))) ||
       !sameList(launch.args, args) ||
       launch.cwd !== cwd ||
       launch.windowsVerbatimArguments !== undefined ||
@@ -2108,7 +2121,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   const subscriptionLook = (
     target: Target,
-    { version: _version, onlyFree: _onlyFree, ...looked }: Looked,
+    { version: _version, needs: _needs, onlyFree: _onlyFree, ...looked }: Looked,
   ): SubscriptionLook => ({
     subscription: target.id,
     agent: target.agent,
@@ -2225,7 +2238,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       }
     },
     callers: {
-      async "agents.look"(payload) {
+      async "agents.look"(payload, _signal, caller) {
         if (closed) return CLOSING;
         // A person's press looks afresh; a look the app asks for by itself may be answered with
         // one from a moment ago.
@@ -2238,7 +2251,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
               .map((agent) => look(defaultTarget(agent), true, true)),
           );
           if (closed) return CLOSING;
-          return { value: { agents: list() } };
+          // Each row as the shell shows it to the one who asks.
+          return { value: { agents: list(caller?.signsInByCode === true) } };
         }
         const target = targetOf(payload.subscription);
         if (typeof target === "string") return { refused: target };

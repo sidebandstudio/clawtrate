@@ -47,15 +47,15 @@
       - textbox "Until" [disabled]: 08:00
   - group "Bots":
     - heading "Bots" [level=4]
-    - text: Juniper
+    - text: Juniper research
     - switch "Juniper" [checked] [disabled]
-    - text: Marlow
+    - text: Marlow editing
     - switch "Marlow" [checked] [disabled]
-    - text: Otto
+    - text: Otto home server operations
     - switch "Otto" [checked] [disabled]
-    - text: Pip
+    - text: Pip planning
     - switch "Pip" [checked] [disabled]
-    - text: Quartermaster of the Family Calendar and Errands
+    - text: Quartermaster of the Family Calendar and Errands household logistics
     - switch "Quartermaster of the Family Calendar and Errands" [checked] [disabled]
   - group "Your iPhone":
     - heading "Your iPhone" [level=4]

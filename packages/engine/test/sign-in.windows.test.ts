@@ -233,12 +233,12 @@ describe.runIf(process.platform === "win32")("a sign-in on a Windows disk", () =
     const other = standIn(there, "claude.exe");
     const linked = join(root, "Linked");
     symlinkSync(here, linked, "junction");
-    expect(sameWindowsProgram(program.toUpperCase(), program, THIS_WINDOWS)).toBe(true);
-    expect(sameWindowsProgram(program.toLowerCase(), program, THIS_WINDOWS)).toBe(true);
-    expect(sameWindowsProgram(other, program, THIS_WINDOWS)).toBe(false);
-    expect(sameWindowsProgram(join(linked, "claude.exe"), program, THIS_WINDOWS)).toBe(false);
+    expect(await sameWindowsProgram(program.toUpperCase(), program, THIS_WINDOWS)).toBe(true);
+    expect(await sameWindowsProgram(program.toLowerCase(), program, THIS_WINDOWS)).toBe(true);
+    expect(await sameWindowsProgram(other, program, THIS_WINDOWS)).toBe(false);
+    expect(await sameWindowsProgram(join(linked, "claude.exe"), program, THIS_WINDOWS)).toBe(false);
     expect(
-      sameWindowsProgram(join(here, "missing.exe"), join(here, "missing.exe"), THIS_WINDOWS),
+      await sameWindowsProgram(join(here, "missing.exe"), join(here, "missing.exe"), THIS_WINDOWS),
     ).toBe(false);
   });
 });

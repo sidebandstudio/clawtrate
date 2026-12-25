@@ -26,7 +26,9 @@ const SCENES = {
   installed: { phase: "updated", from: OLD, to: NEW, atNextStart: true },
   current: { phase: "current", current: OLD },
   "rolled-back": { phase: "rolled-back", version: OLD },
-  "no-feed": { phase: "failed", reason: "no-feed" },
+  "no-feed": { phase: "failed", reason: "no-feed", asked: true },
+  // The check failed, with no update asked for.
+  "check-no-feed": { phase: "failed", reason: "no-feed" },
   "cut-off": { phase: "failed", reason: "failed", asked: true, cutOff: true },
   "no-room": {
     ...{ phase: "failed", reason: "failed", asked: true },
@@ -37,8 +39,8 @@ const SCENES = {
   unexpected: { phase: "failed", reason: "failed", asked: true, detail: "unexpected" },
   "not-available": { phase: "failed", reason: "not-available", asked: true },
   "not-supported": { phase: "failed", reason: "not-supported", asked: true },
-  root: { phase: "failed", reason: "root" },
-  "not-packaged": { phase: "failed", reason: "not-packaged" },
+  root: { phase: "failed", reason: "root", asked: true },
+  "not-packaged": { phase: "failed", reason: "not-packaged", asked: true },
   // An engine without the calls (switched off, or from before them): the check is still out.
   older: undefined,
   // The same on a computer added over SSH, with no bot at work and with one, and how its update
@@ -130,7 +132,8 @@ export function engineUpdateCommand(
   const { engineUpdate, ...state } = get();
   const phase = engineUpdate?.phase;
   const unanswered = { phase: "failed", reason: "not-available" } as const;
-  if (command.type === "checkEngineUpdate" && phase === undefined)
+  const checkFailed = engineUpdate?.phase === "failed" && !engineUpdate.asked;
+  if (command.type === "checkEngineUpdate" && (phase === undefined || checkFailed))
     set({ ...state, engineUpdate: calls ? AVAILABLE : unanswered });
   if (command.type === "machineUpdateEngine") {
     set({ ...state, engineUpdate: { phase: "updating", stopsBots: true } });

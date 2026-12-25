@@ -493,6 +493,24 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, "opencode-free-models-ready", size.name);
     });
 
+    test("an OpenCode too old for any bot says to update it, with only Check again, and isn't ready", async ({
+      page,
+    }) => {
+      const shown = await firstRun(page, [
+        row("claude", "not-found"),
+        row("codex", "not-found"),
+        row("opencode", "ready", {
+          ...{ canSignIn: false, signInCommand: "opencode auth login" },
+          programNeeds: "runs",
+        }),
+      ]);
+      const openCode = agentRow(page, "opencode");
+      await expect(openCode).toContainText("Update OpenCode on this Mac to use it.");
+      await expect(openCode.getByRole("button")).toHaveText(["Check again"]);
+      await expect(shown.getByRole("button", { name: "Start" })).toBeDisabled();
+      await picture(page, "opencode-needs-update", size.name);
+    });
+
     test("a choice of the free models that is refused says why, and can be pressed again", async ({
       page,
     }) => {

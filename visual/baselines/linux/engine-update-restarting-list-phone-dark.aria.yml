@@ -60,6 +60,6 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "Devbox, engine restarting."
+  - button "Devbox, restarting Clawtrate on Devbox."
   - button "Settings"
 - status

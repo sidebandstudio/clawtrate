@@ -11,6 +11,8 @@ import {
   ProgramNotFoundError,
   notHeldLine,
   notAsked,
+  ProgramNeedsError,
+  programNeedsLine,
   RULES_ENFORCED,
   isAboutServer,
   ruleKind,
@@ -416,6 +418,8 @@ export interface TurnRunnerOptions {
   >;
   /** A machine's name now, which the line of a turn it was cut off from says. */
   machineName?(machineId: string): string | undefined;
+  /** The name of the engine's own computer, which the line of a program to update on it says. */
+  computerName?(): string | undefined;
 }
 
 /** Why a turn bound to a machine doesn't run: it was queued with no subscription to run on there. */
@@ -2712,6 +2716,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     );
     opening.add(settled);
     void settled.finally(() => opening.delete(settled));
+    /** What a sentence calls the computer the bot works on. */
+    const there = () =>
+      machine === undefined
+        ? (options.computerName?.() ?? "this computer")
+        : (options.machineName?.(machine) ?? "the computer it works on");
     await opened.catch((error: unknown) => {
       // Its program changed since it was asked: nothing of it was started for the turn.
       if (error instanceof CantAnswerOnlyError) throw new LineError(CANT_ONLY_ANSWER);
@@ -2721,16 +2730,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             ? CANT_WORK
             : bot.forWords === true
               ? CANT_ASK_REFUSED
-              : updateToAskLine(
-                  AGENT_NAMES[bot.agent as BotAgent],
-                  machine === undefined
-                    ? undefined
-                    : (options.machineName?.(machine) ?? "the computer it works on"),
-                ),
+              : updateToAskLine(AGENT_NAMES[bot.agent as BotAgent], there()),
         );
       if (error instanceof FolderSettingsError) {
         const { name = "this bot" } = record.view((state) => state.bot(task.botId)) ?? {};
         throw new LineError(settingsRefusalText(name, error.refusal));
+      }
+      if (error instanceof ProgramNeedsError) {
+        const name = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
+        throw new LineError(programNeedsLine(name, error.needs, there()));
       }
       // Refused for want of a sign-in the person runs: the line says what to run.
       const line =

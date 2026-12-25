@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import logoUrl from "./assets/logo-mark.png";
 import { Confirm } from "./bots/Dialog.tsx";
 import { useClawtrateSelector } from "./bridge.tsx";
+import { updatedElsewhere, updateName, type EngineResult } from "./engine-update.ts";
 import { CheckIcon, ClockIcon, DownloadIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
 import { keyKept } from "./undo-shortcut.ts";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
@@ -83,7 +84,7 @@ function UpdatePanel({
   engineOnly: boolean;
   shown: boolean;
   onShown: (shown: boolean) => void;
-  result: string | null;
+  result: EngineResult | null;
   reading: Reading;
   onRestart: (offerId: string) => void;
 }) {
@@ -97,6 +98,7 @@ function UpdatePanel({
   // Read again as runs start and end, while the panel is open too.
   const keepWorkingNow = useClawtrateSelector(keepWorkingLine);
   const stopsNow = useClawtrateSelector(restartStopsLine);
+  const there = useClawtrateSelector(({ connection }) => updatedElsewhere(connection));
   const keepWorking = capability && keepWorkingNow;
   const stops = capability && stopsNow;
   return (
@@ -105,7 +107,7 @@ function UpdatePanel({
       popover="auto"
       className="update-panel"
       role="dialog"
-      aria-label={app ? undefined : "Engine update"}
+      aria-label={app ? undefined : updateName(result ? result.there : there)}
       aria-labelledby={app ? `${id}-title` : undefined}
       tabIndex={app ? undefined : -1}
       data-testid="update-panel"

@@ -1,6 +1,6 @@
 // Settings' Bot teams page on an engine that keeps teams: the page, New team and its roles, Edit
 // team, Remove team with its Undo, and the team's chat. Wide and at phone width, dark and light.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
@@ -155,6 +155,20 @@ for (const [size, theme] of [
       await expect(settings.getByText("2 bots · Otto leads")).toBeVisible();
       await expect(settings.getByText("Example task")).toHaveCount(0);
       await shot(page, "created");
+    });
+
+    test("#5506: Describe a team is a sheet with whom to ask, what they should do and three examples", async ({
+      page,
+    }) => {
+      const settings = await open(page, theme, "one");
+      await settings.getByTestId("describe-team").click();
+      const sheet = page.getByRole("dialog", { name: "Describe a team" });
+      await sheet.getByRole("button", { name: "Real estate" }).click();
+      await expect(sheet.getByRole("textbox")).toHaveValue(/^Find listings/);
+      await shot(page, "describe");
+      await sheet.getByRole("button", { name: "Cancel" }).click();
+      await expect(sheet).toHaveCount(0);
+      await expect(settings.getByTestId("describe-team")).toBeFocused();
     });
 
     test("#4322: Edit team changes the lead, and Remove team can be undone", async ({ page }) => {
@@ -557,11 +571,18 @@ test.describe("bot teams, one size", () => {
     await expect(page.getByRole("menuitemradio")).toHaveText(["Second", "Third"]);
   });
 
+  const describe = async (settings: Locator, goal = "") => {
+    await settings.getByTestId("describe-team").click();
+    const sheet = settings.page().getByRole("dialog", { name: "Describe a team" });
+    if (goal) await sheet.getByLabel("What should they do together?").fill(goal);
+    await sheet.getByRole("button", { name: "Open chat" }).click();
+  };
+
   test("#4322: Describe a team opens the last chat with the start of a sentence, unsent, the cursor at its end", async ({
     page,
   }) => {
     const settings = await open(page, "dark", "one");
-    await settings.getByTestId("describe-team").click();
+    await describe(settings);
     await expect(settings).toHaveCount(0);
     // Otto's chat was open under Settings: the bot the person was with.
     await expect(page.locator(".conversation h1")).toContainText("Otto");
@@ -572,9 +593,61 @@ test.describe("bot teams, one size", () => {
     await expect(box).toHaveValue("Set up a bot team to find a flat");
   });
 
-  test("#4322: Describe a team keeps a draft and sends nothing", async ({ page }) => {
+  test("#5506: Describe a team asks the bot chosen, with an example to change, and opens its chat with the sentence unsent", async ({
+    page,
+  }) => {
     const settings = await open(page, "dark", "one");
     await settings.getByTestId("describe-team").click();
+    const sheet = page.getByRole("dialog", { name: "Describe a team" });
+    const field = sheet.getByLabel("What should they do together?");
+    await expect(field).toBeFocused();
+    await expect(sheet.getByTestId("describe-team-bot")).toContainText("Otto");
+    await sheet.getByRole("button", { name: "Release check" }).click();
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue(/^Check what still needs testing/);
+    await field.fill("Compare flats and bring me three");
+    await sheet.getByTestId("describe-team-bot").click();
+    await page.getByRole("menuitemradio", { name: "Pip" }).click();
+    await sheet.getByRole("button", { name: "Open chat" }).click();
+    await expect(page.locator(".conversation h1")).toContainText("Pip");
+    const box = page.locator(".composer-input");
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue("Set up a bot team: Compare flats and bring me three");
+  });
+
+  test("#5506: a description takes the place of the last one left as it was, nothing else does, and it goes after a draft", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "one");
+    const box = page.locator(".composer-input");
+    const again = async () => {
+      await page.keyboard.press("ControlOrMeta+,");
+      await page
+        .getByRole("navigation", { name: "Settings" })
+        .getByRole("button", { name: "Bot teams", exact: true })
+        .click();
+    };
+    await describe(settings, "Find a flat");
+    await expect(box).toHaveValue("Set up a bot team: Find a flat");
+    await again();
+    await describe(settings, "Find a house");
+    await expect(box).toHaveValue("Set up a bot team: Find a house");
+    // Only a description does: neither an empty one nor a change to a team takes it away.
+    await again();
+    await describe(settings);
+    await expect(box).toHaveValue("Set up a bot team: Find a house");
+    await again();
+    await settings.getByTestId("ask-team-change").click();
+    await expect(box).toHaveValue("Set up a bot team: Find a house");
+    await box.fill("Half a thought");
+    await again();
+    await describe(settings, "Find a boat");
+    await expect(box).toHaveValue(/^Half a thought\s+Set up a bot team: Find a boat$/);
+  });
+
+  test("#4322: Describe a team keeps a draft and sends nothing", async ({ page }) => {
+    const settings = await open(page, "dark", "one");
+    await describe(settings);
     const box = page.locator(".composer-input");
     await box.fill("Half a thought");
     const said = await page.getByTestId("transcript").innerText();
@@ -610,7 +683,7 @@ test.describe("bot teams, one size", () => {
         .getByRole("button", { name: "Bot teams", exact: true })
         .click();
     };
-    await settings.getByTestId("describe-team").click();
+    await describe(settings);
     await expect(box).toHaveValue("Set up a bot team to ");
     await again();
     await settings.getByTestId("ask-team-change").click();
@@ -623,7 +696,7 @@ test.describe("bot teams, one size", () => {
     await expect(box).toHaveValue("Change the bot team Release check so that ");
     await page.keyboard.type("Pip leads");
     await again();
-    await settings.getByTestId("describe-team").click();
+    await describe(settings);
     await expect(box).toHaveValue("Change the bot team Release check so that Pip leads");
   });
 

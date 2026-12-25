@@ -40,6 +40,16 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, ubuntu-latest]
+    # Pull requests hold at most three Macs at a time, as in ci.yml. Linux and runs by hand never
+    # wait.
+    concurrency:
+      group: >-
+        mac-of-three-${{ (github.event_name != 'pull_request' || matrix.os != 'macos-15') &&
+        format('{0}-{1}', github.run_id, matrix.os) ||
+        (endsWith(github.event.number, '0') || endsWith(github.event.number, '3') || endsWith(github.event.number, '6') || endsWith(github.event.number, '9')) && '1' ||
+        (endsWith(github.event.number, '1') || endsWith(github.event.number, '4') || endsWith(github.event.number, '7')) && '2' ||
+        '3' }}
+      queue: max
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:

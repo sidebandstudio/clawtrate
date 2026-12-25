@@ -8,6 +8,7 @@
     - switch "New bots start here"
   - term: Bots on it
   - definition: None yet
+  - button "See usage"
   - button "Remove…"
   - status
 - status

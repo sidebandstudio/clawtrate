@@ -4,9 +4,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
-import type { PermissionMode, ProgramLaunch } from "../../src/index.ts";
+import { ProgramNeedsError, type PermissionMode, type ProgramLaunch } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { COPILOT } from "../../src/acp/copilot.ts";
 import { KIRO } from "../../src/acp/kiro.ts";
@@ -19,11 +19,14 @@ const INPUT = { cwd: "/work", instructions: "", env: { PATH: "/usr/bin" }, model
 const SET = "session/set_config_option";
 const ANSWER_WAIT_MS = 30_000;
 
-/** Sessions of `agent`, with each launch and the scripted program it started. */
+/**
+ * Sessions of `agent`, with each launch and the scripted program it started. `version` is what it
+ * prints of its own: none when it says nothing, null when that run never ends.
+ */
 function starts(
   agent: AcpAgent = OPENCODE,
   make: (acp: ScriptedAcp, index: number) => void = () => {},
-  version?: (call: ProgramCall) => string | undefined,
+  version?: (call: ProgramCall) => string | null | undefined,
 ) {
   const launches: ProgramLaunch[] = [];
   const programs: ScriptedAcp[] = [];
@@ -43,7 +46,10 @@ function starts(
       startProgram: (call: ProgramCall) => {
         const stdout = version(call);
         return {
-          ended: Promise.resolve({ code: stdout ? 0 : 1, stdout: stdout ?? "" }),
+          ended:
+            stdout === null
+              ? new Promise<never>(() => {})
+              : Promise.resolve({ code: stdout ? 0 : 1, stdout: stdout ?? "" }),
           stop() {},
         };
       },
@@ -339,6 +345,29 @@ describe("#5467: OpenCode's version, read before each start", () => {
       expect(asks.launches).toEqual([]);
     },
   );
+
+  it("#5467: one that doesn't come in time runs a bot with full access, and asks to try again for one that asks", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const { adapter, launches } = starts(OPENCODE, undefined, () => null);
+    const opening = async (permissionMode: PermissionMode) => {
+      const opened = adapter.openSession({ ...INPUT, permissionMode }).then(
+        () => "opened",
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(30_000);
+      return opened;
+    };
+    const error = await opening("ask");
+    expect(error).toBeInstanceOf(ProgramNeedsError);
+    expect(error).toMatchObject({
+      needs: "version",
+      message: "Couldn't check OpenCode's version. Try again.",
+    });
+    expect(launches).toEqual([]);
+    expect(await opening("full-access")).toBe("opened");
+    expect(launches[0]!.args).toEqual(["acp"]);
+  });
 
   it("#5467: is read again for the next bot, so an update counts at once", async () => {
     let version = "1.4.11";

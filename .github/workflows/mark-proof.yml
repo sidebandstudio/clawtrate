@@ -31,6 +31,14 @@ concurrency:
 
 jobs:
   mark:
+    # Pull requests hold at most three Macs at a time, as in ci.yml. Any other run never waits.
+    concurrency:
+      group: >-
+        mac-of-three-${{ github.event_name != 'pull_request' && github.run_id ||
+        (endsWith(github.event.number, '0') || endsWith(github.event.number, '3') || endsWith(github.event.number, '6') || endsWith(github.event.number, '9')) && '2' ||
+        (endsWith(github.event.number, '1') || endsWith(github.event.number, '4') || endsWith(github.event.number, '7')) && '3' ||
+        '1' }}
+      queue: max
     runs-on: macos-15
     timeout-minutes: 15
     env:

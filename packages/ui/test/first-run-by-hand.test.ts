@@ -40,13 +40,14 @@ const page = (
   state: EngineAgent["state"],
   first: boolean,
   others: { claude?: EngineAgent["state"]; codex?: EngineAgent["state"] } = {},
+  more: Partial<EngineAgent> = {},
 ) =>
   renderToStaticMarkup(
     createElement(BridgeProvider, {
       bridge,
       children: createElement(FirstRun, {
         agents: [
-          row("opencode", state),
+          { ...row("opencode", state), ...more },
           row("codex", others.codex ?? "ready"),
           row("claude", others.claude ?? "ready"),
         ],
@@ -150,6 +151,44 @@ describe("OpenCode with only its free models", () => {
     expect(openCodeRow(html)).toContain(W.usesFreeModels.replaceAll("'", "&#x27;"));
     expect(html).not.toContain(W.freeModelsLine.replaceAll("'", "&#x27;"));
     expect(start(html)).not.toMatch(/^<button[^>]* disabled/);
+  });
+});
+
+describe("OpenCode too old for any bot", () => {
+  it("#5467: is never ready, whatever else is known of it, says to update it, and has Check again", () => {
+    for (const [state, freeModels] of [
+      ["ready", undefined],
+      ["not-signed-in", undefined],
+      ["unknown", "offered"],
+      ["unknown", "chosen"],
+      ["unknown", undefined],
+    ] as const) {
+      const agent: EngineAgent = {
+        ...{ ...row("opencode", state), programNeeds: "runs" },
+        ...(freeModels && { freeModels }),
+      };
+      const html = renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(FirstRun, {
+            ...{ agents: [agent], accounts: [], computer: "this Mac", first: true },
+            ...{ onStart: () => {}, onClose: () => {} },
+          }),
+        }),
+      );
+      const shown = openCodeRow(html)!;
+      expect(shown).toContain("Update OpenCode on this Mac to use it.");
+      expect(shown).toContain(`>${W.checkAgain}<`);
+      for (const no of [W.ready, W.installed, W.setUp, W.useFreeModels, "<code>"])
+        expect(shown, `${state} ${no}`).not.toContain(no);
+      const start = html.slice(html.lastIndexOf("<button", html.indexOf(`>${W.start}<`)));
+      expect(start).toMatch(/^<button[^>]* disabled/);
+    }
+  });
+
+  it("#5467: too old only for one that asks, it is ready", () => {
+    const html = page("ready", false, {}, { programNeeds: "asks" });
+    expect(openCodeRow(html)).toContain(`>${W.ready}<`);
   });
 });
 

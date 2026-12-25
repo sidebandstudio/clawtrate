@@ -1129,17 +1129,18 @@ export async function runStatus(
 function closedStatus(home: string, said: ControlAnswer & { ok: false }): object {
   const { version, schema } = said;
   if (said.reason === "settling") return { running: false, home, starting: true, version, schema };
-  const { why, failures, reads, detail, service } = said;
+  const { why, failures, reads, detail, service, copyGone } = said;
+  const held = { why, version, failures, schema, reads, detail, service: service === true };
   return {
     running: false,
     home,
-    held: { why, version, failures, schema, reads, detail, service: service === true },
+    held: { ...held, ...(copyGone === true && { copyGone }) },
   };
 }
 
 /** What `status` says of an engine not open to apps. */
 export function closedLine(said: ControlAnswer & { ok: false }, program = PROGRAM_NAME): string {
-  const { version, failures, detail, service } = said as Record<string, unknown>;
+  const { version, failures, detail, service, copyGone } = said as Record<string, unknown>;
   if (said.reason === "settling") {
     return `The engine ${String(version)} is starting. It has changed its record for the new version and opens to apps in a few seconds.\n`;
   }
@@ -1154,6 +1155,11 @@ export function closedLine(said: ControlAnswer & { ok: false }, program = PROGRA
   const back = ` To go back to the version before, run \`${program} update --back\`.`;
   if (said.why === "no-copy") {
     return `The engine ${String(version)} is not open to apps. It could not keep a copy of its record before changing it (${told}), so it is staying closed and has changed nothing.${again}${back}\n`;
+  }
+  if (copyGone === true) {
+    // The version before can't read the record as it is, so `update --back` is refused, and `update`
+    // finishes the switch to this version before it looks for another: neither is a way out.
+    return `The engine ${String(version)} is not open to apps. It failed to start ${String(failures)} times in a row, so it is staying closed. It could not put its record back as it was before the update, because the copy it made first is gone or can't be used. The record is still there, changed for ${String(version)}, and the version before can't read it. The last failure: ${why}${again} If it still can't start, install a newer version once there is one.\n`;
   }
   return `The engine ${String(version)} is not open to apps. It failed to start ${String(failures)} times in a row, so it is staying closed and has left its record as it was before the update. The last failure: ${why}${again}${back}\n`;
 }

@@ -11,6 +11,7 @@ import {
   settingsPage,
   SIZES,
 } from "./fixture.ts";
+import { engineSubscriptions } from "./engine-subscriptions.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 import { pairedMac } from "./paired-mac.ts";
 
@@ -27,6 +28,7 @@ const GROUPS = [
 
 async function open(page: Page, theme: "dark" | "light", more = "") {
   await openFixture(page, `${ENGINE}${more}`, theme);
+  await engineSubscriptions(page);
   // The bots may be let use the Mac they live on.
   await page.evaluate(() => {
     const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };

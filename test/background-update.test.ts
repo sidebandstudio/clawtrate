@@ -219,7 +219,7 @@ describe("what a round passes on", () => {
       expect(questionsIn(screen, false)).toEqual([]);
     }
     const ordinary =
-      "AXWindow\tAXStandardWindow\tClawtrate\nAXButton\t\tThis Mac, running.\nAXButton\t\tEngine update\n";
+      "AXWindow\tAXStandardWindow\tClawtrate\nAXButton\t\tThis Mac, running.\nAXButton\t\tUpdate Clawtrate\nAXButton\t\tUpdate Devbox\n";
     expect(questionsIn(readScreen(ordinary))).toEqual([]);
     expect(
       questionsIn(readScreen("AXGroup\tAXApplicationDialog\tRestart to update?"), false),
@@ -262,7 +262,8 @@ describe("what a round passes on", () => {
     });
     expect(named("Restart to Update: Clawtrate 1.0.1")).toMatchObject({ step: "restart" });
     expect(named("Downloading 40%: Clawtrate 1.0.1. Open Updates")).toBeNull();
-    expect(named("Engine update")).toBeNull();
+    // The same button for the engine's own update, here or on another computer.
+    for (const engine of ["Update Clawtrate", "Update Devbox"]) expect(named(engine)).toBeNull();
     // The words read aloud for the same offer are no button to press.
     expect(offerIn(readScreen("AXStaticText\t\tRestart to Update: Clawtrate 1.0.1"))).toBeNull();
   });
