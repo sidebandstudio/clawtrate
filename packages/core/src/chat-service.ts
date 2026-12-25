@@ -8,7 +8,7 @@
 import { fromBase64, sha256Hex, toBase64 } from "./bytes.ts";
 
 /** Raised with every change that one side alone would misread. An unknown one never signs in. */
-export const CHAT_PROTOCOL = 4;
+export const CHAT_PROTOCOL = 5;
 /** A frame is refused above this, and `text` above its own bound. */
 export const CHAT_FRAME_MAX_BYTES = 256 * 1024;
 export const CHAT_TEXT_MAX_BYTES = 8 * 1024;
@@ -462,8 +462,11 @@ export interface ChatGot {
   t: "got";
   linkId: string;
   eventId: string;
-  /** `running` keeps the working line. Each other one is said in the service's fixed words. */
-  result: "running" | "waiting" | "refused" | "duplicate" | "full" | "gone";
+  /**
+   * `running` keeps the working line. Each other one is said in the service's fixed words.
+   * `changed`: it was asked before its person changed the bot there, or what that may do.
+   */
+  result: "running" | "waiting" | "refused" | "changed" | "duplicate" | "full" | "gone";
 }
 /**
  * The answer to a `got` nobody waits for any more, because it took too long, its person took it back

@@ -606,12 +606,12 @@ it("#4187: an event from before a move or a relink starts nothing on the new lin
   expect(moved.id).not.toBe(first.id);
   expect(f.links()).toEqual([moved.id]);
   expect(f.chat.receive(old)).toEqual({ result: "gone" });
-  expect(f.chat.receive({ ...old, linkId: moved.id })).toEqual({ result: "refused" });
+  expect(f.chat.receive({ ...old, linkId: moved.id })).toEqual({ result: "changed" });
 
   f.chat.unlink(SAM, moved.id);
   f.clock.advance(1000);
   const relinked = f.link();
-  expect(f.chat.receive({ ...old, linkId: relinked.id })).toEqual({ result: "refused" });
+  expect(f.chat.receive({ ...old, linkId: relinked.id })).toEqual({ result: "changed" });
   expect(f.events).toEqual([]);
 
   await f.take(f.message(relinked));
@@ -674,10 +674,10 @@ it("#4187: starting a message that waited ends the retry that waits in its chat,
   await vi.waitFor(() => expect(f.chat.outcome(late)).toBe("posted"));
 });
 
-it("#4187: a time from before the link, or far ahead of this clock, is refused", async () => {
+it("#4187: a time from before the link, or far ahead of this clock, starts nothing", async () => {
   const f = await open();
   const link = f.link();
-  expect(f.chat.receive(f.message(link, { sentAt: f.now - 1 }))).toEqual({ result: "refused" });
+  expect(f.chat.receive(f.message(link, { sentAt: f.now - 1 }))).toEqual({ result: "changed" });
   const ahead = { sentAt: f.now + LATE_MS + 1 };
   expect(f.chat.receive(f.message(link, ahead))).toEqual({ result: "refused" });
   expect(f.count("chat_events")).toBe(0);
