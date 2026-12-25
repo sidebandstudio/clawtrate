@@ -33,6 +33,7 @@ type SkillCommand = Extract<
   {
     type:
       | "listBotSkills"
+      | "listUnusedSkills"
       | "readBotSkill"
       | "addBotSkill"
       | "saveBotSkill"
@@ -59,6 +60,7 @@ type LibraryCommand = Extract<
 
 export const SKILL_COMMANDS: readonly string[] = [
   "listBotSkills",
+  "listUnusedSkills",
   "readBotSkill",
   "addBotSkill",
   "saveBotSkill",
@@ -397,6 +399,8 @@ export function skillCommands(
           ...(missed.length > 0 && { left: missed }),
         };
       }
+      case "listUnusedSkills":
+        return { names: [] };
       case "readBotSkill": {
         const skill = bot.own.get(command.name);
         if (!skill) throw new Error("That bot has no such skill.");

@@ -296,6 +296,30 @@ describe("#4187: Slack and Discord in Connections", () => {
     expect(noBotsLine(state({}), [])).toBe("None of your bots can be linked right now.");
   });
 
+  it("#5851: names each agent that can't answer there, and none for another reason", () => {
+    const [codex, kiro, copilot] = ["codex", "kiro", "copilot"].map((why) => ({ botId: why, why }));
+    const line = (...cannotLink: { botId: string; why: string }[]) =>
+      noBotsLine(
+        state({ cannotLink }),
+        cannotLink.map(({ botId }) => ({ id: botId })),
+      );
+    expect(line(kiro!)).toBe("Your bots run on Kiro. Not available here yet.");
+    expect(line(kiro!, { botId: "otto", why: "kiro" }, codex!)).toBe(
+      "Your bots run on Kiro and Codex. Not available here yet.",
+    );
+    expect(line(codex!, kiro!, copilot!)).toBe(
+      "Your bots run on Codex, Kiro, and GitHub Copilot. Not available here yet.",
+    );
+    // A reason of a newer engine's isn't an agent's name.
+    expect(line(kiro!, { botId: "otto", why: "resting" })).toBe(
+      "None of your bots can be linked right now.",
+    );
+    const other = { botId: "pip", why: "other" };
+    expect(noBotsLine(state({ cannotLink: [other] }), [{ id: "pip" }, { id: "otto" }])).toBeNull();
+    expect(SERVICE_WORDS.cannot("Kiro")).toBe("Runs on Kiro. Not available here yet.");
+    expect(SERVICE_WORDS.cannot(undefined)).toBe("Not available right now.");
+  });
+
   it("#4187: says why a bot can't use its tools there yet, and names Codex only for a bot on it", () => {
     expect(SERVICE_WORDS.useCodex).toBe("Not possible with Codex yet.");
     expect(SERVICE_WORDS.useUpdate).toBe(

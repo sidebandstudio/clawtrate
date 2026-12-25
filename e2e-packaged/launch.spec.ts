@@ -249,7 +249,8 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // nothing else from the clipboard, `chooseFolder` has it show a folder picker and hands back
   // only the chosen path, `gatewayWelcomeSeen` records that the first launch after a gateway was
   // shown, `setBadge` gives it the number of
-  // unread tasks for the dock badge, `onChatLink` hears each Clawtrate link the main process
+  // unread tasks for the dock badge, `storageWritten` says that the page changed what it keeps, and
+  // nothing of what, `onChatLink` hears each Clawtrate link the main process
   // validated, never the raw link, `onMenuShortcut` hears a menu choice, `onStatePatch` hears
   // what changed in the state since the last one sent, `onThermalState` reports the thermal state, `onLowPower` whether Low Power Mode is on,
   // `onDifferentiateColor` whether macOS asks for more than colour,
@@ -295,6 +296,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "setBackground",
     "setBadge",
     ...(process.platform === "darwin" ? ["setUnsent"] : []),
+    "storageWritten",
     "undoInPage",
     "windowMenu",
     "zoomFactor",

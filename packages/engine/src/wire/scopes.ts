@@ -120,6 +120,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   // What the bot's program was told to always allow before the engine kept the list.
   "bot.kept-always": "manage",
   "bot.reference": "read",
+  // The bot's skills that it works without while it asks first, by name.
+  "bot.skills.unused": "read",
   // How the files an answer read stand now, for those named alone (#3867).
   "bot.references.check": "read",
   // What a bot gets when its next turn starts in a task: its memory and instructions among it.

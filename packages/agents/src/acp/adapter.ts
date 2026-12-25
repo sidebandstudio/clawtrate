@@ -345,6 +345,13 @@ export class AcpAdapter implements AgentAdapter {
                 return read(await askProgram(access, path(input.cwd, id)), input.cwd);
               },
             }),
+          ...(agent.gone !== undefined &&
+            takes !== "none" && {
+              gone: async (id: string) => {
+                const { path, read } = agent.gone!;
+                return read(await askProgram(access, path(input.cwd, id), undefined, false, 404));
+              },
+            }),
           ...(agent.openQuestion !== undefined &&
             takes === "all" && {
               openQuestion: async (id: string, callId: string) => {

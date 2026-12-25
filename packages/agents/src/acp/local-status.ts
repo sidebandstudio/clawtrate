@@ -9,7 +9,7 @@ const ANSWER_MAX_BYTES = 1024 * 1024;
 
 /**
  * What the program started with `access` answers to one GET of `path`, or a POST of `body`, read as
- * JSON; undefined for any answer but a whole one with status 200, and for none in time. With
+ * JSON; undefined for any answer but a whole one with `status`, and for none in time. With
  * `untilItEnds` it has as long as the program runs. It never fails.
  */
 export function askLocal(
@@ -17,6 +17,7 @@ export function askLocal(
   path: string,
   body?: object,
   untilItEnds = false,
+  status = 200,
 ): Promise<unknown> {
   if (port === undefined) return Promise.resolve(undefined);
   return new Promise((resolve) => {
@@ -35,7 +36,7 @@ export function askLocal(
         let size = 0;
         answer.on("error", () => resolve(undefined));
         answer.on("close", () => resolve(undefined));
-        if (answer.statusCode !== 200) return void answer.destroy();
+        if (answer.statusCode !== status) return void answer.destroy();
         answer.on("data", (piece: Buffer) => {
           size += piece.length;
           if (size > ANSWER_MAX_BYTES) answer.destroy();
