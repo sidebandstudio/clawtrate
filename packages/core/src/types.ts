@@ -1983,6 +1983,19 @@ export type EngineLine =
       receipt: BotTeamReceipt | null;
     }
   /**
+   * `bot-proposed`: the task's bot suggested a new bot, its `name` and the whole of its `job`. No bot
+   * was made; a person makes it in New bot, opened from its card. `receipt`: the bot that Create
+   * made, kept by the engine in the same write; null until then.
+   */
+  | {
+      kind: "bot-proposed";
+      botId: string;
+      proposalId: string;
+      name: string;
+      job: string;
+      receipt: { botId: string; name: string } | null;
+    }
+  /**
    * `runs-on-changed`: the task's bot moved the bot `botId` (named `bot` then) from `from` to `to`
    * with its Clawtrate tool; `undoRunsOn` naming `changeId` puts `from` back while the bot still
    * runs on `to`. `undone` once the record says so.
