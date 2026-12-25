@@ -511,6 +511,24 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, "opencode-needs-update", size.name);
     });
 
+    test("an OpenCode no bot runs on yet says so with its version, with only Check again, and isn't ready", async ({
+      page,
+    }) => {
+      const shown = await firstRun(page, [
+        row("claude", "not-found"),
+        row("codex", "not-found"),
+        row("opencode", "unknown", {
+          ...{ canSignIn: false, signInCommand: "opencode auth login" },
+          programUntried: 2,
+        }),
+      ]);
+      const openCode = agentRow(page, "opencode");
+      await expect(openCode).toContainText("OpenCode 2 doesn't work with Clawtrate yet.");
+      await expect(openCode.getByRole("button")).toHaveText(["Check again"]);
+      await expect(shown.getByRole("button", { name: "Start" })).toBeDisabled();
+      await picture(page, "opencode-version-2", size.name);
+    });
+
     test("a choice of the free models that is refused says why, and can be pressed again", async ({
       page,
     }) => {

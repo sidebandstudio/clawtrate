@@ -39,6 +39,7 @@ import {
   RulesNotHeldError,
   TOOL_SERVER_NAME,
   TOOLS_MAX,
+  UntriedVersionError,
 } from "@clawtrate/agents";
 import type {
   AgentAdapter,
@@ -1307,7 +1308,8 @@ export function startWork(options: WorkOptions): Work {
             reason:
               error instanceof Said ||
               error instanceof RulesNotHeldError ||
-              error instanceof ProgramNeedsError
+              error instanceof ProgramNeedsError ||
+              error instanceof UntriedVersionError
                 ? error.message
                 : otherwise,
             // Beside the reason, which a home from before reads.
@@ -1321,6 +1323,7 @@ export function startWork(options: WorkOptions): Work {
               unheld: error.unheld,
             }),
             ...(error instanceof ProgramNeedsError && { programNeeds: error.needs }),
+            ...(error instanceof UntriedVersionError && { programUntried: error.untried }),
           }),
       );
     const forward = (sid: string, request: ToolRequest): Promise<ToolAnswer> =>

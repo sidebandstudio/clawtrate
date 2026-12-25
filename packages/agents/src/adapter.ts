@@ -405,11 +405,13 @@ export type AgentLook =
    * `signedIn` is left out when nothing the program gave says whether it is signed in.
    * `onlyFree`, only then: it has no sign-in, and every model it can run is one of its own free ones.
    * `needs` is what a newer version of the program is needed for: any bot (`runs`), or one that
-   * asks before changes (`asks`).
+   * asks before changes (`asks`). `untried` is the first number of a version too new to have been
+   * tried here: no bot runs on it, and nothing else of the program was looked at.
    */
   | {
       readonly found: true;
       readonly needs?: "runs" | "asks";
+      readonly untried?: number;
       readonly signedIn?: boolean;
       readonly signedOutBecause?: "unreachable";
       readonly onlyFree?: true;

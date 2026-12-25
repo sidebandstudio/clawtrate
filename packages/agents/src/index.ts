@@ -73,6 +73,7 @@ export {
   programOnPath,
   SignInNeededError,
 } from "./find.ts";
+export { untriedLine, untriedOf, UntriedVersionError, type Untried } from "./tried.ts";
 export {
   CLAUDE_HOME_VARIABLE,
   CLAUDE_SIGN_IN,
