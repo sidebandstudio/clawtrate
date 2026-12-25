@@ -48,6 +48,8 @@ import {
   deniedWords,
   denyingRule,
   denyRule,
+  isForAllServers,
+  NAME_A_SERVER,
   refusalText,
   SOMETIMES_ONLINE,
 } from "../rules.ts";
@@ -447,7 +449,11 @@ export class Asks {
       } catch {
         blocked = UNCHECKED_BLOCKED;
       }
-      if (blocked !== undefined) return deny(blocked);
+      if (blocked !== undefined) {
+        const all = isForAllServers(input.tool_name, toolInput as Record<string, unknown>);
+        const text = refusalText(blocked.what);
+        return deny(blocked, all ? `${text} ${NAME_A_SERVER}` : text);
+      }
     }
     let found: Found;
     try {
