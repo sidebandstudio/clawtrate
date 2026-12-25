@@ -473,6 +473,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         if (offer.line === null) await expect(card.locator("small")).toHaveCount(0);
         else await expect(card.locator("small")).toHaveText(offer.line);
         expect(await buttonNames(card)).toEqual([offer.button]);
+        // The card asks for its one thing: this Mac in the list under it isn't picked too.
+        await expect(shown.locator("[data-variant='primary']")).toHaveText([offer.button]);
         await picture(page, `background-offer-${offer.name}-dark-${size.name}.png`);
       });
 
