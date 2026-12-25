@@ -39,6 +39,7 @@ import {
   type ServiceOptions,
   type ServiceRun,
 } from "../src/service.ts";
+import { UPDATE_LOCK } from "../src/update-lock.ts";
 
 const MARKER =
   "Written by clawtrate-engine service install; clawtrate-engine service uninstall removes it.";
@@ -1075,6 +1076,46 @@ describe("a packaged engine's service", () => {
         await expect(run("2.0.0")).rejects.toThrow("did not say which version it runs");
         expect(s.commands).toEqual([state]);
       }
+    },
+  );
+
+  it.each(["darwin", "linux"] as const)(
+    "#4124: %s: one held closed is left alone while its program is updated or goes back",
+    async (platform) => {
+      const s = stand(platform);
+      const p = packaged(["1.0.0", "2.0.0"]);
+      const run = (version: string, argv: string[] = []) =>
+        runService(
+          s.options(["install", ...argv], {
+            node: join(p.lib(version), "node"),
+            entry: join(p.lib(version), "engine.mjs"),
+            version,
+          }),
+        );
+      p.point("2.0.0");
+      await run("2.0.0", ["--home", s.home]);
+      s.state = "running";
+      s.answer = HELD;
+      const unit = readFileSync(s.file, "utf8");
+      const lock = join(p.lib("2.0.0"), "..", "..", UPDATE_LOCK);
+      writeFileSync(lock, `${process.pid}\n`);
+      const state = platform === "darwin" ? MAC_STATE : LINUX_STATE;
+      const line =
+        "The engine's program is being updated or going back, which starts the engine itself; nothing is changed. To see how it went: clawtrate-engine status";
+      // From the version in use, and from one that isn't, whose own folder the service would name.
+      for (const version of ["2.0.0", "1.0.0"]) {
+        s.commands.length = 0;
+        const refused = await run(version).catch((error: unknown) => error as Error);
+        expect(refusalOf(refused as Error)).toBe("busy");
+        expect((refused as Error).message).toContain(line);
+        expect(s.commands.every((command) => command.join() === state.join())).toBe(true);
+        expect(readFileSync(s.file, "utf8")).toBe(unit);
+      }
+      // A lock whose run is gone holds nothing up.
+      writeFileSync(lock, "1\n");
+      s.commands.length = 0;
+      await run("2.0.0");
+      expect(s.commands.length).toBeGreaterThan(2);
     },
   );
 });

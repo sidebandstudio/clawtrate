@@ -37,7 +37,7 @@ vi.mock("../src/bots/Dialog.tsx", async () => {
 const { BridgeProvider } = await import("../src/bridge.tsx");
 const { LetPhonesIn } = await import("../src/setup/LetPhonesIn.tsx");
 
-const engine = { state: "open", launcher: true, app: "on" } as const;
+const engine = { state: "open", app: "on" } as const;
 const connection: ConnectionState = {
   ...initialState.connection,
   status: "connected",

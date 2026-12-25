@@ -49,7 +49,13 @@ import {
   type HomeLock,
   type Opened,
 } from "../src/record-switch.ts";
-import { runBounded, runService, type ServiceRun } from "../src/service.ts";
+import {
+  runBounded,
+  runService,
+  SYSTEMD_UNIT,
+  type ServiceOptions,
+  type ServiceRun,
+} from "../src/service.ts";
 import {
   MAX_PACKAGE_BYTES,
   unpackedMatches,
@@ -604,16 +610,15 @@ function commit(s: Stand, db: DatabaseSync, version: string): void {
   retireAtCommit(s.home, version, s.root);
 }
 
-/** Installs the service from the layout's running version, as a person would have. */
-async function installService(s: Stand, platform: "linux" | "darwin" = "linux") {
-  const options = s.options();
-  await runService({
+/** `service install`, as a person runs it from the version that `change` names. */
+const serviceInstall = (
+  s: Stand,
+  change: Pick<ServiceOptions, "node" | "entry" | "version"> & Partial<ServiceOptions>,
+) =>
+  runService({
     argv: ["install", "--home", s.home],
-    platform,
+    platform: "linux",
     personHome: join(s.root, ".."),
-    node: options.node,
-    entry: options.entry,
-    version: options.version,
     path: "/usr/bin:/bin",
     env: {},
     unitFolder: s.unitFolder,
@@ -622,10 +627,23 @@ async function installService(s: Stand, platform: "linux" | "darwin" = "linux") 
     user: "person",
     // Set up as a person would have; the watch after starting it is service.test.ts's to check.
     watchMs: 0,
-    starter: s.starter,
+    starter: (command) =>
+      command[2] === "show"
+        ? Promise.resolve({
+            code: 0,
+            stdout: "LoadState=loaded\nActiveState=active\nUnitFileState=enabled\n",
+            stderr: "",
+          })
+        : s.starter(command),
     ask: () => Promise.reject(new NoEngineError("no socket")),
     stdout: new Writable({ write: (_chunk, _encoding, done) => done() }),
+    ...change,
   });
+
+/** Installs the service from the layout's running version, as a person would have. */
+async function installService(s: Stand, platform: "linux" | "darwin" = "linux") {
+  const { node, entry, version } = s.options();
+  await serviceInstall(s, { platform, node, entry, version, starter: s.starter });
   s.service.length = 0;
 }
 
@@ -1626,6 +1644,60 @@ describe("update", () => {
       expect(s.fetched).toEqual([]);
       expect(restarts(s)).toBe(1);
       expect(s.engine).toBe("1.0.0");
+    });
+
+    it("#4124: while it goes on, service install never starts the version it leaves, nor the other one again", async () => {
+      for (const version of ["1.0.0", "2.0.0"]) {
+        const s = stand();
+        await installService(s);
+        serve(s, systemPackage("2.0.0"));
+        expect(await s.update(["--json"])).toBeUndefined();
+        const file = join(s.unitFolder, SYSTEMD_UNIT);
+        const unit = readFileSync(file, "utf8");
+        // The new version stays closed, which `service install` tries again at any other time.
+        s.engine = undefined;
+        s.heldOn = { version: "2.0.0", schema: 1 };
+        s.service.length = 0;
+        const own = s.options([], { version });
+        const ask = async (home: string) => {
+          const said = await own.ask(home);
+          return said.ok ? said : { ...said, service: true };
+        };
+        const said: string[] = [];
+        const tryAgain = async () => {
+          const run = serviceInstall(s, { node: own.node, entry: own.entry, version, ask });
+          said.push(
+            await run.then(
+              () => "ran",
+              (error: unknown) => refusalOf(error as Error),
+            ),
+          );
+        };
+        const back = s.update(["--back", "--json"], {
+          version: "2.0.0",
+          ask: async (home) => {
+            await tryAgain();
+            return ask(home);
+          },
+          service: {
+            unitFolder: s.unitFolder,
+            uid: 501,
+            starter: async (command) => {
+              await tryAgain();
+              const ran = await s.starter(command);
+              await tryAgain();
+              return ran;
+            },
+          },
+        });
+        expect(await back).toBeUndefined();
+        expect(s.engine).toBe("1.0.0");
+        expect(restarts(s)).toBe(1);
+        expect(readFileSync(file, "utf8")).toBe(unit);
+        // Refused while the version it leaves was still closed; the one it went to may be looked at.
+        expect(said[0]).toBe("busy");
+        expect(new Set(said)).toEqual(new Set(version === "1.0.0" ? ["busy", "ran"] : ["busy"]));
+      }
     });
 
     it("refuses no-previous with no version kept", async () => {

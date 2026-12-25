@@ -1,6 +1,6 @@
 // "Where do I get one?" in the setup code's sheet, unfolded: where the other computer's own Clawtrate
 // makes one, then signing in over SSH, which needs no code, and under Other ways the command.
-import { ENGINE_PROGRAM } from "./background-engine.ts";
+import { ENGINE_PROGRAM } from "./setup/machine-words.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { OTHER_WORDS } from "./OtherComputer.tsx";
 
