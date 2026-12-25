@@ -1370,8 +1370,10 @@ test("#5498: on Windows the icon's menu has Open Clawtrate and Exit, and Exit qu
       const menu = exitFromTray(pid);
       // What Windows answered about the icon, for #5498's question of how to tell it's there.
       console.log(["#5498: the icon and its menu", ...menu.said].join("\n  "));
-      // The menu as Windows shows it, for a person to look at: the lines between the markers.
-      console.log(pictureLines("#5498 tray menu", menu.png).join("\n"));
+      // The menu as Windows shows it, for a person to look at: the lines between the markers. On
+      // GitHub only, as other apps' icons can show behind the menu's clear edge.
+      if (process.env.GITHUB_ACTIONS === "true")
+        console.log(pictureLines("#5498 tray menu", menu.png).join("\n"));
       expect(menu.png.subarray(1, 4).toString(), "a picture of the menu").toBe("PNG");
       expect(menu.items).toEqual(["Open Clawtrate", "Exit"]);
       expect(menu.pressed, "Exit was pressed").toBe(true);
