@@ -1,6 +1,7 @@
 // Settings › General on Windows (#5498): whether closing the window keeps Clawtrate running in the
 // notification area. The fixture's stand-in keeps the choice as the Windows app does; only a host
-// that offers the choice shows the row.
+// that offers the choice shows the row. Under it, whether Clawtrate opens as the person signs in to
+// Windows (#5665), in each of the states the app answers with.
 
 import { test, type Page } from "@playwright/test";
 import {
@@ -28,10 +29,11 @@ type Closing = "keep" | "quit" | null;
  * The chat on the engine, with Windows' choice as `closing` gives it, or none, and with `refused` a
  * host that can't save a change.
  */
-async function chat(page: Page, theme: Theme, closing: Closing, refused = false) {
+async function chat(page: Page, theme: Theme, closing: Closing, refused = false, signIn = "") {
   const choice =
     (closing === null ? "" : `&window-close=${closing}`) +
-    (refused ? "&window-close-save=fails" : "");
+    (refused ? "&window-close-save=fails" : "") +
+    (signIn ? `&sign-in=${signIn}` : "");
   const windows = "&host=windows&platform=win32";
   await openFixture(
     page,
@@ -41,8 +43,8 @@ async function chat(page: Page, theme: Theme, closing: Closing, refused = false)
 }
 
 /** Settings › General there. */
-async function general(page: Page, theme: Theme, closing: Closing, refused = false) {
-  await chat(page, theme, closing, refused);
+async function general(page: Page, theme: Theme, closing: Closing, refused = false, signIn = "") {
+  await chat(page, theme, closing, refused, signIn);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings
@@ -138,5 +140,62 @@ test.describe("Keep running on Windows, pressed", () => {
     await expect(page.getByTestId("search-status")).toBeVisible();
     await (await search("keep")).click();
     await expect(keepRunning(page)).toBeVisible();
+  });
+});
+
+const STOP = "Bots on this PC stop when you sign out or shut it down.";
+const STAYS = "Clawtrate stays in the notification area, and its notifications still arrive.";
+const SIGN_IN = {
+  on: `Clawtrate also opens when you sign in. ${STOP}`,
+  "off-in-windows": `Windows has Clawtrate off at sign-in. Turn it on in Windows Settings › Apps › Startup. ${STOP}`,
+  removed: `Clawtrate doesn't open when you sign in, because it was deleted from Windows' startup apps. ${STOP}`,
+  everyone: `Clawtrate doesn't open when you sign in, because it's installed for everyone on this PC. ${STOP}`,
+};
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`Opening at sign-in on Windows at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    for (const [state, words] of Object.entries(SIGN_IN))
+      test(`#5665: under Keep running, General says how it is at sign-in, with no switch of its own: ${state}`, async ({
+        page,
+      }) => {
+        const settings = await general(page, "dark", "keep", false, state);
+        const group = settings.getByRole("group", { name: "Window" });
+        await expect(group.getByText(words, { exact: true })).toBeVisible();
+        await expect(keepRunning(page)).toHaveAccessibleDescription(`${STAYS} ${words}`);
+        await expect(group.getByRole("switch")).toHaveCount(1);
+        await picture(page, `settings-sign-in-${state}-dark-${size.name}.png`);
+      });
+  });
+
+test.describe("Opening at sign-in on Windows, as it changes", () => {
+  test.use(contextFor(SIZES[0]!, "dark"));
+
+  test("#5665: the line goes with Keep running off and comes back with it on, and follows a change made in Windows", async ({
+    page,
+  }) => {
+    const settings = await general(page, "dark", "keep", false, "on");
+    await expect(settings.getByText(SIGN_IN.on)).toBeVisible();
+    await keepRunning(page).click();
+    await expect(settings.getByText(STOP)).toHaveCount(0);
+    await expect(keepRunning(page)).toHaveAccessibleDescription(STAYS);
+    await keepRunning(page).click();
+    await expect(settings.getByText(SIGN_IN.on)).toBeVisible();
+    // The person turns it off in Windows, and comes back to the window.
+    await page.evaluate(() => {
+      const url = new URL(location.href);
+      url.searchParams.set("sign-in", "off-in-windows");
+      history.replaceState(history.state, "", url);
+      window.dispatchEvent(new Event("focus"));
+    });
+    await expect(settings.getByText(SIGN_IN["off-in-windows"])).toBeVisible();
+    await expect(settings.getByText(SIGN_IN.on)).toHaveCount(0);
+  });
+
+  test("#5665: with nothing known of it, General says nothing of it", async ({ page }) => {
+    const settings = await general(page, "dark", "keep");
+    await expect(keepRunning(page)).toHaveAccessibleDescription(STAYS);
+    await expect(settings.getByText("sign in")).toHaveCount(0);
   });
 });

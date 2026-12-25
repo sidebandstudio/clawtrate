@@ -1,8 +1,8 @@
 // Settings › General: what the bots remember about the person, how long a reply may run before
 // Clawtrate stops it, and on Windows whether closing the window keeps Clawtrate running.
 
-import type { MemoryItems } from "@clawtrate/core";
-import { useEffect, useState } from "react";
+import type { MemoryItems, SignInStart } from "@clawtrate/core";
+import { useEffect, useId, useState } from "react";
 import { useBridge, useClawtrateState, useCommand } from "../bridge.tsx";
 import { ScreenIcon, TimerIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -61,15 +61,46 @@ export function GeneralPage({
 
 export const KEEP_RUNNING = "Keep running when the window closes";
 
+const BOTS_STOP = "Bots on this PC stop when you sign out or shut it down.";
+/** What the setting says of opening at sign-in (#5665), by what Windows' startup list holds. */
+const AT_SIGN_IN: Partial<Record<SignInStart, string>> = {
+  on: `Clawtrate also opens when you sign in. ${BOTS_STOP}`,
+  "off-in-windows": `Windows has Clawtrate off at sign-in. Turn it on in Windows Settings › Apps › Startup. ${BOTS_STOP}`,
+  removed: `Clawtrate doesn't open when you sign in, because it was deleted from Windows' startup apps. ${BOTS_STOP}`,
+  everyone: `Clawtrate doesn't open when you sign in, because it's installed for everyone on this PC. ${BOTS_STOP}`,
+};
+
 /**
  * On Windows, whether closing the window puts it away with Clawtrate still running in the
- * notification area, or quits it (#5498). No group until the host has said which.
+ * notification area, or quits it (#5498), and whether Clawtrate opens as they sign in, which goes
+ * with it (#5665). No group until the host has said which.
  */
 function WindowCloseGroup({ announce }: { announce: (text: string) => void }) {
   const closing = useBridge().windowClose;
   const [on, setOn] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [signIn, setSignIn] = useState<SignInStart>("none");
+  const footId = useId();
+  // Read again with each change, and as the window comes back from Windows' own settings. An answer
+  // that comes after a newer read is dropped, and one that fails says nothing.
+  useEffect(() => {
+    if (!closing || !on) return;
+    let newest = 0;
+    let live = true;
+    const look = () => {
+      const asked = ++newest;
+      const say = (now: SignInStart) => live && asked === newest && setSignIn(now);
+      closing.signIn().then(say, () => say("none"));
+    };
+    look();
+    window.addEventListener("focus", look);
+    return () => {
+      live = false;
+      setSignIn("none");
+      window.removeEventListener("focus", look);
+    };
+  }, [closing, on]);
   useEffect(() => {
     let live = true;
     // A read that fails leaves the group out, as for a host with no choice.
@@ -105,14 +136,16 @@ function WindowCloseGroup({ announce }: { announce: (text: string) => void }) {
       .catch(() => setFailed(true))
       .finally(() => setBusy(false));
   };
+  const foot = AT_SIGN_IN[signIn];
   return (
-    <SettingsGroup heading="Window">
+    <SettingsGroup heading="Window" foot={foot && <span id={footId}>{foot}</span>}>
       <SettingsCard>
         <SettingsSwitchRow
           icon={<ScreenIcon />}
           title={KEEP_RUNNING}
           line="Clawtrate stays in the notification area, and its notifications still arrive."
           testId="keep-running"
+          describedBy={foot && footId}
           on={on}
           busy={busy}
           onToggle={toggle}
