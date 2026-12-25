@@ -493,22 +493,22 @@ svg.icon:where(.b-settings *, .b-nav *):not(:where(.ap-page *, .ap-modes *)):whe
   }
 }
 
-/* Its title and its × are Review team's (bot-teams.css). */
-.sp-info-sheet {
+/* Its title and its × are Review team's (bot-teams.css), as Describe a team's are. */
+:is(.sp-info-sheet, .sp-describe-sheet) {
   --edge: 22px;
 }
 
 @media (max-width: 687px) {
-  .sp-info-sheet {
+  :is(.sp-info-sheet, .sp-describe-sheet) {
     --edge: 17px;
   }
 }
 
-.sp-info-sheet > .b-body {
+:is(.sp-info-sheet, .sp-describe-sheet) > .b-body {
   padding: 0 var(--edge) var(--space-5);
 }
 
-.sp-info-sheet > .b-foot {
+:is(.sp-info-sheet, .sp-describe-sheet) > .b-foot {
   padding: 14px var(--edge) var(--edge);
 }
 
