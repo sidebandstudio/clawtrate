@@ -52,6 +52,7 @@ import { Brand, TitleBar, UpdateAnnouncer, UpdateButton, type WindowMenu } from 
 import { Restarting } from "./Restarting.tsx";
 import { TrustComputer } from "./TrustComputer.tsx";
 import { UnclaimedCover, useMarkCode, useUnclaimed } from "./setup/Unclaimed.tsx";
+import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
 import { watchTypedWords } from "./typed-words.ts";
 import { useUndoShortcut } from "./undo-shortcut.ts";
@@ -376,6 +377,17 @@ export function App({
   };
   // Get help (#1649) opens over either screen, from a failure's own button or the gateway menu.
   const [helpOpen, setHelpOpen] = useState(false);
+  // Add a computer over SSH, from a setup code's sheet: the one open under it, or one of its own.
+  const [addingOverSsh, setAddingOverSsh] = useState(false);
+  const addOverSsh = useCallback(() => {
+    // Open under the code's sheet: the first run's own waits closed while Settings is shown.
+    const under = document.querySelector(
+      '[data-testid="add-machine"][open], [data-testid="machine-run"][open]',
+    );
+    if (!under) return setAddingOverSsh(true);
+    // After the closed sheet has given the keyboard back to what opened it (`Dialog`).
+    requestAnimationFrame(() => under.querySelector<HTMLElement>("[data-b-focus]")?.focus());
+  }, []);
   // The bot's failure it was opened from, when it was; the panel checks that bot too.
   const [helpSubject, setHelpSubject] = useState<HelpSubject | undefined>(undefined);
   const openHelp = useCallback((subject?: HelpSubject) => {
@@ -405,10 +417,9 @@ export function App({
       onWatch={screen === "shell" ? watch : null}
     />
   );
+  const here = state.connection.otherComputer?.here ?? state.connection.computer ?? "this computer";
   return (
-    <OtherComputerSheetProvider
-      here={state.connection.otherComputer?.here ?? state.connection.computer ?? "this computer"}
-    >
+    <OtherComputerSheetProvider here={here} onSsh={addOverSsh}>
       <WaitPressProvider>
         <TrustComputer connection={state.connection} />
         <TailscaleCheckProvider connection={state.connection}>
@@ -445,6 +456,14 @@ export function App({
                       build={updated.snapshot?.build}
                       onClose={() => setHelpOpen(false)}
                       onOpenTask={drawn === "shell" ? openTask : undefined}
+                    />
+                  )}
+                  {addingOverSsh && (
+                    <WhereBotsLive
+                      here={here}
+                      run={state.connection.machine?.run ?? null}
+                      adding
+                      onClose={() => setAddingOverSsh(false)}
                     />
                   )}
                   {drawn !== "shell" && settings}
