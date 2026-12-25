@@ -2788,12 +2788,15 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(context).toMatch(/\[The bot Ada, [^\]]+\]\n> At home/u);
   });
 
-  it("#4332: a turn there whose conversation is too long goes on in a new one there, handed what was said", async () => {
+  it.each([
+    ["#4332: a turn there whose conversation is too long", { tooLong: true }],
+    ["#5829: a turn there whose agent no longer has its conversation", { conversationGone: true }],
+  ] as const)("%s goes on in a new one there, handed what was said", async (_, mark) => {
     const capabilities = { permissionModes: [...MODES] };
     const full = new ScriptedAgent({
       turns: [
         [{ type: "say", pieces: ["Noted."] }],
-        [{ type: "end", outcome: "failed", failure: { kind: "other", tooLong: true } }],
+        [{ type: "end", outcome: "failed", failure: { kind: "other", ...mark } }],
       ],
       sessionId: "conversation-full",
       capabilities,

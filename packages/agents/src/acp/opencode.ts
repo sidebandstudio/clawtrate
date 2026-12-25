@@ -350,6 +350,10 @@ export function openCodeOtherFolder(answer: unknown, cwd: string): boolean | und
   return folder === undefined ? undefined : realFolder(folder) !== realFolder(cwd);
 }
 
+/** Whether `answer` is OpenCode's own for a conversation it doesn't have. */
+export const openCodeGone = (answer: unknown): boolean =>
+  isRecord(answer) && answer.name === "NotFoundError";
+
 /**
  * `/agent`, the conversation, `/config` and the tools it lists, read: whether the agent a bot that
  * asks first runs as has the binding's rules, all of them, in their order and with none after them
@@ -765,6 +769,7 @@ export const OPENCODE: AcpAgent = {
     read: openCodeRulesInForce,
   },
   otherFolder: { path: conversationPath, read: openCodeOtherFolder },
+  gone: { path: conversationPath, read: openCodeGone },
   // Its "Always allow" answers later asks until OpenCode ends, and nobody could see or end that
   // here: only the one-time choices are offered.
   permissionKinds: ["allow_once", "reject_once"],
