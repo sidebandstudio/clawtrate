@@ -240,6 +240,7 @@ export const WINDOWS_PATHS = [
   "test/windows.test.ts",
   "test/packaged-overlay-diagnostics.test.ts",
   "packages/agents/test/windows-attachments.test.ts",
+  "packages/agents/test/windows-installs.ts",
   "packages/engine/test/windows-attachments.test.ts",
   "packages/engine/test/tunnel-windows.test.ts",
   "packages/engine/test/tailscale-stand-in.ts",
