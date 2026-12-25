@@ -463,7 +463,13 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
         }
       })}
       {caret && (!blocks.length || blocks.at(-1)?.t === "rule") && (
-        <View accessible accessibilityLabel="Reply is streaming" {...streamingText}>
+        // Its label says the reply streams, so no hint says it again.
+        <View
+          accessible
+          testID={streamingText.testID}
+          accessibilityState={streamingText.accessibilityState}
+          accessibilityLabel={streamingText.accessibilityHint}
+        >
           {caret}
         </View>
       )}

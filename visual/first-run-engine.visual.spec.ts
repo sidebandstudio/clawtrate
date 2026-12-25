@@ -21,8 +21,8 @@ const COMMANDS = {
   claude: "curl -fsSL https://claude.ai/install.sh | bash",
   codex: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
   opencode: "npm install -g opencode-ai@1",
-  kiro: "curl -fsSL https://cli.kiro.dev/install | bash",
-  copilot: "npm install -g @github/copilot@1",
+  kiro: "curl -fsSL https://cli.kiro.dev/install | bash -s -- --version 3.14.0",
+  copilot: "curl -fsSL https://gh.io/copilot-install | VERSION=v1.0.129 bash",
 };
 
 const row = (
@@ -405,6 +405,181 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, "install-busy", size.name);
     });
 
+    test("under More agents, Kiro and GitHub Copilot install with Set up, and then show their sign-in command where the engine can't start it", async ({
+      page,
+    }) => {
+      const byHand = { canSignIn: false } as const;
+      const rows = (kiro: EngineAgent) => [
+        row("claude", "ready"),
+        row("codex", "not-found"),
+        row("opencode", "not-found", { ...byHand, canInstall: false }),
+        kiro,
+        row("copilot", "not-found", byHand),
+      ];
+      const shown = await firstRun(page, rows(row("kiro", "not-found", byHand)));
+      await shown.getByRole("button", { name: "More agents" }).click();
+      const [openCode, kiro, copilot] = ["opencode", "kiro", "copilot"].map((agent) =>
+        agentRow(page, agent),
+      );
+      await expect(openCode!.locator("code")).toHaveText(COMMANDS.opencode);
+      await expect(copilot!.getByRole("button")).toHaveText(["Set up"]);
+      await kiro!.getByRole("button", { name: "Set up" }).click();
+      await agents(page, rows(row("kiro", "not-found", { ...byHand, installing: true })));
+      await expect(kiro!).toContainText("Installing Kiro…");
+      await picture(page, "more-agents-installing", size.name);
+      const signIn = { ...byHand, signInCommand: "kiro-cli login" };
+      await agents(page, rows(row("kiro", "not-signed-in", signIn)));
+      await expect(kiro!).toContainText("Not signed in yet.");
+      await expect(kiro!.locator("code")).toHaveText("kiro-cli login");
+      expect(await calls(page)).toEqual([{ type: "installAgent", agent: "kiro" }]);
+    });
+
+    test("signed out, Kiro asks which account and signs in with a code on this Mac too, and GitHub Copilot on its page", async ({
+      page,
+    }) => {
+      const signIns = (more: Partial<EngineAgent> = {}) => [
+        row("claude", "ready"),
+        row("kiro", "not-signed-in", {
+          canSignIn: false,
+          signsInBy: "code",
+          signInAccounts: ["google", "github", "builder-id"],
+          signInCommand: "kiro-cli login",
+        }),
+        row("copilot", "not-signed-in", {
+          canSignIn: false,
+          signsInBy: "page",
+          signInCommand: "copilot login",
+          ...more,
+        }),
+      ];
+      await firstRun(page, signIns());
+      await answers(page, {
+        signInAgent: {
+          result: "started",
+          way: "device",
+          url: DEVICE_PAGE,
+          code: "WXRT-4KQ9",
+          expiresAt: LATER,
+        },
+        stopAgentSignIn: undefined,
+      });
+      const [kiro, copilot] = [agentRow(page, "kiro"), agentRow(page, "copilot")];
+      await expect(kiro.getByRole("button")).toHaveText(["Sign in"]);
+      await expect(copilot.getByRole("button")).toHaveText(["Sign in"]);
+      await kiro.getByRole("button", { name: "Sign in" }).click();
+      await expect(kiro).toContainText("How do you sign in to Kiro?");
+      await expect(kiro).toContainText("Sign in with a code on Amazon's page, which Kiro uses.");
+      await expect(kiro.getByRole("button")).toHaveText(["Google", "GitHub", "AWS Builder ID"]);
+      await picture(page, "kiro-account", size.name);
+      expect(await calls(page)).toEqual([]);
+      await kiro.getByRole("button", { name: "Google" }).click();
+      await expect(kiro.locator("code")).toHaveText("WXRT-4KQ9");
+      await expect(kiro).toContainText("Enter this code on Amazon's page.");
+      expect(await calls(page)).toEqual([
+        { type: "signInAgent", agent: "kiro", away: true, account: "google" },
+      ]);
+      await expect(kiro.getByRole("link", { name: "Open the page" })).toHaveAttribute(
+        "href",
+        DEVICE_PAGE,
+      );
+      await picture(page, "kiro-code", size.name);
+      // Cancel: that sign-in is stopped, and the question is back for another.
+      await kiro.getByRole("button", { name: "Cancel" }).click();
+      await expect(kiro).toContainText("How do you sign in to Kiro?");
+      await expect(kiro.locator("code")).toHaveCount(0);
+      expect((await calls(page)).slice(1)).toEqual([
+        { type: "stopAgentSignIn", agent: "kiro", away: true },
+      ]);
+      await kiro.getByRole("button", { name: "GitHub" }).click();
+      await expect(kiro.locator("code")).toHaveText("WXRT-4KQ9");
+      expect((await calls(page)).slice(2)).toEqual([
+        { type: "signInAgent", agent: "kiro", away: true, account: "github" },
+      ]);
+
+      await answers(page, { signInAgent: "hold" });
+      await copilot.getByRole("button", { name: "Sign in" }).click();
+      await expect(copilot).toContainText("GitHub Copilot is signing you in");
+      // One row is open at a time: Kiro's sign-in, left, is stopped.
+      await expect
+        .poll(() => calls(page))
+        .toEqual([
+          { type: "signInAgent", agent: "copilot" },
+          { type: "stopAgentSignIn", agent: "kiro", away: true },
+        ]);
+      // Stopped or failed, by the engine's record: Try again, and its command under Other ways.
+      await release(page, "signInAgent", { result: "started", id: "one" });
+      await agents(page, signIns({ lastSignIn: "not-finished", lastSignInId: "one" }));
+      await expect(copilot).toContainText("Sign-in didn't finish.");
+      await expect(copilot.getByRole("button", { name: "Try again" })).toBeVisible();
+      await expect(copilot.locator("code")).toBeHidden();
+      await otherWays(page, "copilot").locator("summary").click();
+      await expect(copilot.locator("code")).toHaveText("copilot login");
+      await expect(copilot).toContainText(
+        "Run GitHub's command in Terminal, then press Check again.",
+      );
+      await picture(page, "copilot-sign-in-failed", size.name);
+    });
+
+    test("a Kiro sign-in with no answer in time didn't finish, and Try again asks for the account again", async ({
+      page,
+    }) => {
+      test.skip(
+        size.name !== "1440",
+        "Drawn at 1440; its phone picture is in the test that takes one.",
+      );
+      const signIn = {
+        canSignIn: false,
+        signsInBy: "code",
+        signInAccounts: ["google", "github", "builder-id"],
+        signInCommand: "kiro-cli login",
+      } as const;
+      await firstRun(page, [
+        row("kiro", "not-signed-in", { ...signIn, signInAccounts: [...signIn.signInAccounts] }),
+      ]);
+      await answers(page, {
+        signInAgent: {
+          result: "started",
+          way: "device",
+          url: DEVICE_PAGE,
+          code: "WXRT-4KQ9",
+          expiresAt: NOW.getTime() - 1,
+        },
+        stopAgentSignIn: undefined,
+      });
+      const kiro = agentRow(page, "kiro");
+      await kiro.getByRole("button", { name: "Sign in" }).click();
+      await kiro.getByRole("button", { name: "AWS Builder ID" }).click();
+      await expect(kiro).toContainText("Sign-in didn't finish.");
+      await expect(kiro).not.toContainText("expired");
+      await expect(otherWays(page, "kiro").locator("summary")).toBeVisible();
+      await kiro.getByRole("button", { name: "Try again" }).click();
+      await expect(kiro).toContainText("How do you sign in to Kiro?");
+    });
+
+    test("where GitHub Copilot can't save its sign-in, the row says so, with its command", async ({
+      page,
+    }) => {
+      const signIn = {
+        canSignIn: false,
+        signsInBy: "page",
+        signInCommand: "copilot login",
+      } as const;
+      await firstRun(page, [row("copilot", "not-signed-in", signIn)], "Studio");
+      await answers(page, { signInAgent: { result: "failed", reason: "no-key-store" } });
+      const copilot = agentRow(page, "copilot");
+      await copilot.getByRole("button", { name: "Sign in" }).click();
+      await expect(copilot).toContainText(
+        "GitHub Copilot can't save its sign-in on Studio by itself. Other ways has its command.",
+      );
+      // None was started, so none didn't finish; its command is there without a press.
+      await expect(copilot).toContainText("Sign in on Studio");
+      await expect(copilot).not.toContainText("didn't finish");
+      await expect(copilot.getByRole("button")).toHaveText(["Check again", "Copy"]);
+      await expect(copilot.locator("code")).toHaveText("copilot login");
+      await expect(copilot.locator("code")).toBeVisible();
+      await picture(page, "copilot-no-key-store", size.name);
+    });
+
     test("where the engine can't install, Other ways has the maker's command", async ({ page }) => {
       const line = "irm https://claude.ai/install.ps1 | iex";
       await firstRun(
@@ -763,12 +938,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`The engine's first run from a chat and from Settings at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("a turn its agent couldn't run says why, and Sign in opens that row", async ({ page }) => {
+    /** Otto's turn ended `kind`, on the first of `rows`. */
+    const notRun = async (
+      page: Page,
+      rows: EngineAgent[],
+      kind: "not-signed-in" | "auth-required",
+    ) => {
       await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
       await expect(page.getByTestId("turn-error")).toBeVisible();
       await answers(page, { signInAgent: "hold" });
       await page.evaluate(
-        (rows) => {
+        ({ rows, provider, kind }) => {
           const { clawtrateFixture } = window as unknown as {
             clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
           };
@@ -784,7 +964,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             accounts: {
               ...state.accounts,
               bindings: state.accounts.bindings.map((each) =>
-                each.botId === "otto" ? { ...each, provider: "claude" } : each,
+                each.botId === "otto" ? { ...each, provider } : each,
               ),
             },
             transcripts: Object.fromEntries(
@@ -793,22 +973,46 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
                 {
                   ...transcript,
                   runs: transcript.runs.map((run) =>
-                    run.error ? { ...run, error: { message: "", kind: "not-signed-in" } } : run,
+                    run.error ? { ...run, error: { message: "", kind } } : run,
                   ),
                 },
               ]),
             ),
           }));
         },
-        [row("claude", "not-signed-in"), row("codex", "ready")],
+        { rows, provider: rows[0]!.agent, kind },
       );
-      const card = page.getByTestId("agent-missing");
+      return page.getByTestId("agent-missing");
+    };
+
+    test("a turn its agent couldn't run says why, and Sign in opens that row", async ({ page }) => {
+      const rows = [row("claude", "not-signed-in"), row("codex", "ready")];
+      const card = await notRun(page, rows, "not-signed-in");
       await expect(card).toContainText("Otto can't answer yet");
       await expect(card).toContainText("Claude Code isn't signed in on this Mac.");
       await picture(page, "from-a-chat", size.name);
       await card.getByRole("button", { name: "Sign in" }).click();
       await expect(agentRow(page, "claude")).toContainText("Step 2 of 2");
       expect(await calls(page)).toEqual([]);
+    });
+
+    test("a turn Kiro refused for want of a sign-in has Sign in, which opens its row", async ({
+      page,
+    }) => {
+      test.skip(
+        size.name !== "1440",
+        "The same card as the test above, which takes both pictures.",
+      );
+      const signIn = {
+        canSignIn: false,
+        signsInBy: "code",
+        signInCommand: "kiro-cli login",
+      } as const;
+      const rows = [row("kiro", "not-signed-in", signIn), row("codex", "ready")];
+      const card = await notRun(page, rows, "auth-required");
+      await expect(card).toContainText("Kiro isn't signed in on this Mac.");
+      await card.getByRole("button", { name: "Sign in" }).click();
+      await expect(agentRow(page, "kiro")).toContainText("Step 2 of 2");
     });
 
     test("Settings' row opens the page again, which ends with Done", async ({ page }) => {

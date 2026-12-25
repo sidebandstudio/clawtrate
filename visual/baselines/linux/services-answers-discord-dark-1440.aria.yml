@@ -31,12 +31,12 @@
   - button "Back to Connections": Connections
   - heading "Discord" [level=3]
   - button "Manage Discord"
-  - text: Direct messages in Discord
   - group "Links":
     - heading "Links" [level=4]
-    - text: A direct message Goes to Pip.
-    - button "Change bot, A direct message": Change bot
-    - button "Unlink, A direct message": Unlink
+    - button "Link a channel"
+    - text: Your direct messages with Clawtrate Goes to Pip.
+    - button "Change bot, Your direct messages with Clawtrate": Change bot
+    - button "Unlink, Your direct messages with Clawtrate": Unlink
   - group "What a linked bot can do":
     - heading "What a linked bot can do" [level=4]
     - text: Answer from its own files Ask my bot On a message in Discord, open its menu, then Apps. You alone see the answer. Send files It reads the pictures and text files you attach yourself. Who sees the answers Only you

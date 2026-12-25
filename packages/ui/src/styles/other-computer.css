@@ -95,6 +95,30 @@
   margin: 0 0 14px;
 }
 
+/* Behind a stop's own words, closed: the line for Terminal, and the command it speaks of. */
+.b-disclosure.other-ways {
+  margin: 10px 0 0 -6px;
+}
+
+.facts > .b-disclosure.other-ways {
+  margin: -6px 0 10px -6px;
+  border-top: 0;
+}
+
+.b-disclosure.other-ways > .b-disclosure-body {
+  padding-left: 25px;
+}
+
+.other-ways p {
+  margin: 0 0 10px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.other-ways .command {
+  margin: 0;
+}
+
 /* The sheet: its title centred between an empty corner and Close, as the design draws it. */
 .other-sheet-head {
   display: grid;

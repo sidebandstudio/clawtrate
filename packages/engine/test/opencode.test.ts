@@ -13,7 +13,7 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { OPENCODE_LINE } from "../src/agents/installers.ts";
+import { OPENCODE_LINE, signInNeededLine } from "../src/agents/installers.ts";
 import { startEngine, type ShellAgent } from "../src/index.ts";
 import { ASKS_FIRST_TEXT } from "../src/situation.ts";
 import {
@@ -23,7 +23,6 @@ import {
   KNOWN_AGENTS,
   offeredBy,
   offerUnreleased,
-  signInNeededLine,
   type ShellSubscription,
 } from "../src/wire/frames.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -362,7 +361,7 @@ describe("OpenCode, offered", () => {
       failureMessage: signInNeededLine("opencode"),
     });
     expect(signInNeededLine("opencode")).toBe(
-      "OpenCode isn't signed in for this model. Run opencode auth login in Terminal, then try again.",
+      "OpenCode isn't signed in. Run opencode auth login in Terminal, then try again.",
     );
   });
 

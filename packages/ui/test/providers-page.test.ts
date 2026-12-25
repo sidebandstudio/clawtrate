@@ -382,18 +382,16 @@ describe("a link to a subscription", () => {
         onAskedBack: () => {},
         onClose: () => {},
       });
-      return createElement("section", { "data-back-to": view.backTo }, view.back, view.body);
+      return createElement("section", null, view.back, view.body);
     };
     const asked = draw(state, createElement(Page, { asked: { account: "codex:side" } }));
     expect(asked).toContain('data-testid="subscription" data-account="codex:side"');
-    expect(asked).toContain('data-back-to="Usage"');
-    expect(asked).toContain('aria-label="Back to Usage"');
+    expect(asked).toMatch(/aria-label="Back to Usage".*?<span>Usage<\/span>/);
     expect(asked).toMatch(/data-testid="limits-read"><dt>Limits read<\/dt><dd>\d+:\d\d\s[AP]M</);
     // Opened any other way, it leads back to the list, and says nothing of limits never read.
     const own = draw(state, createElement(Page, { asked: null }));
     expect(own).toContain('data-testid="subscription" data-account="claude:work"');
-    expect(own).not.toContain("Back to Usage");
-    expect(own).not.toContain("data-back-to");
+    expect(own).toMatch(/aria-label="Back to Providers".*?<span>Providers<\/span>/);
     expect(own).not.toContain("limits-read");
   });
 });

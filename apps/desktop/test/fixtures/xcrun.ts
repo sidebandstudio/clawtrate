@@ -20,7 +20,8 @@ export interface Call {
  * clang it reads the settings from its input and writes a slice that holds them as a C string, and
  * in place of lipo a universal module of the slices. As clang does, it also writes a piece to its
  * TMPDIR. Then it ends, fails quoting what it read, or never ends and writes more pieces, as a
- * child of its own does.
+ * child of its own does. Those two end by themselves only once the test's process is gone: a test
+ * run that was cut off can't end them.
  */
 export function xcrun(kept: string, then: Compiler): string {
   const file = join(kept, `xcrun-${then}.cjs`);
@@ -61,10 +62,13 @@ process.stdin.setEncoding("utf8").on("data", (text) => (input += text)).on("end"
     process.exit(1);
   }
   if (${JSON.stringify(then)} === "hangs") {
-    const more = 'let n = 0; setInterval(() => require("node:fs").writeFileSync(process.argv[1] + n++, process.argv[2]), 1)';
+    const whileTested = () => setInterval(() => {
+      try { process.kill(${process.pid}, 0); } catch { process.exit(); }
+    }, 1000);
+    const more = 'let n = 0; setInterval(() => require("node:fs").writeFileSync(process.argv[1] + n++, process.argv[2]), 1); (' + whileTested + ')()';
     const child = require("node:child_process").spawn(process.execPath, ["-e", more, join(temp, "more"), input]);
     fs.writeFileSync(${JSON.stringify(join(kept, "pids"))}, process.pid + " " + child.pid);
-    setInterval(() => {}, 1000);
+    whileTested();
   }
 });
 `;

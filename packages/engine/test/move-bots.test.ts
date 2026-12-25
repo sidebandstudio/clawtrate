@@ -407,7 +407,7 @@ async function stillHere(at: At) {
 /** What Wren's main chat at home says last, once it has moved there. */
 const MOVED = {
   role: "system",
-  text: "Wren moved here from This Mac, and keeps working there. It asks before changes, and one of its routines is on.",
+  text: "Wren moved here from another computer, and keeps working there. It asks before changes, and one of its routines is on.",
 };
 
 const wrenAtHome = async (at: At) =>
@@ -3668,7 +3668,8 @@ describe("moving this computer's bots from the app, on a link held only while th
       "x".repeat(1024 * 1024 + 1),
     );
     const { move, shown } = kept(at);
-    await move(at.wren, at.otto);
+    // In whatever order they were chosen.
+    await move(at.otto, at.wren);
     await at.allowed(2);
     await settle(() =>
       expect(shown()).toMatchObject({

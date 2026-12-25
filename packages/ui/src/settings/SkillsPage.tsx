@@ -28,11 +28,12 @@ import {
 } from "../bots/page-drafts.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { BackIcon, ChevronIcon, FileIcon, SearchIcon } from "../icons.tsx";
+import { ChevronIcon, FileIcon, SearchIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { SKILLS_TITLE } from "../settings-meta.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import {
+  BackTo,
   PageAction,
   SettingsCard,
   SettingsGroup,
@@ -1092,20 +1093,9 @@ export function useSkillsSection({
       </div>
     </Dialog>
   );
-  const upButton = (to: string, onClick: () => void) => (
-    <button
-      type="button"
-      className="icon-button b-back"
-      data-variant="quiet"
-      aria-label={`Back to ${to}`}
-      onClick={onClick}
-    >
-      <BackIcon />
-    </button>
-  );
+  const upButton = (to: string, onClick: () => void) => <BackTo name={to} onClick={onClick} />;
   const upTo: Omit<SectionView, "title" | "body"> = {
     back: upButton(SKILLS_TITLE, back),
-    backTo: SKILLS_TITLE,
     foot: null,
   };
 
@@ -1267,7 +1257,6 @@ export function useSkillsSection({
           its ? `[data-diff="${CSS.escape(beside.id)}"]` : switchFor(beside),
         ),
       ),
-      backTo: row.skill.name,
       foot,
       body: frame(
         <>

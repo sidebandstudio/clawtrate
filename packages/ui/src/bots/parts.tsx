@@ -100,11 +100,11 @@ export function Result({
   );
 }
 
-/** The pairing screen's waiting line, flush left: a live region with the pulsing dot. */
+/** What goes on by itself, on a line flush left: a live region with the pulsing dot, in grey. */
 export function Wait({ children }: { children: ReactNode }) {
   return (
     <p className="b-wait" role="status">
-      <span className="status-dot" data-status="connecting" />
+      <span className="status-dot" data-status="busy" />
       {children}
     </p>
   );

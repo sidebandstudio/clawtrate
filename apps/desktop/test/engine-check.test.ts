@@ -9,7 +9,7 @@ import {
 } from "@clawtrate/engine-client";
 import type { SecretBox } from "@clawtrate/core/node";
 import type { BotHome, ClawtrateState } from "@clawtrate/core";
-import { renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
@@ -23,6 +23,7 @@ import {
   withOtherComputer,
   type KeptComputer,
 } from "../src/host/other-computer.ts";
+import { ownMarkHost } from "../src/host/owner-mark.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { dialSameComputer } from "../src/host/same-computer.ts";
 import { throughSocket } from "../src/host/machine-socket.ts";
@@ -64,9 +65,14 @@ async function thisMac() {
 }
 
 /** The engine on the other computer, its key, one bot, and links for it at `HOST`. */
-async function studio() {
-  const box = await engineBox({ computer: { host: "studio", os: "macOS 26.1", arch: "arm64" } });
-  await seedBox(box.owner);
+async function studio(home?: string) {
+  const box = await engineBox({
+    computer: { host: "studio", os: "macOS 26.1", arch: "arm64" },
+    markTerminal: async () => "yes",
+    // A copy of another's folder: not on that one's port.
+    ...(home !== undefined && { home, port: 0 }),
+  });
+  if (home === undefined) await seedBox(box.owner);
   const code = async () =>
     ((await box.owner.call("device.code.create", { host: HOST })) as { code: string }).code;
   return {
@@ -432,6 +438,7 @@ describe("a machine reached over SSH", () => {
     box: Awaited<ReturnType<typeof engineBox>>,
     say: Say,
     path = join(tempDir("kept-"), "machine"),
+    open = throughSocket,
   ) {
     const fake = boxTransport(box, say);
     const dialled: string[] = [];
@@ -451,7 +458,7 @@ describe("a machine reached over SSH", () => {
       quietRetryMs: QUIET_MS,
       open: (socketPath, url) => {
         dialled.push(new URL(url).pathname);
-        return throughSocket(socketPath, url);
+        return open(socketPath, url);
       },
     });
     onTestFinished(() => runtime.close());
@@ -599,8 +606,8 @@ describe("a machine reached over SSH", () => {
     expect(fake.forwards).toHaveLength(forwards);
   });
 
-  it("#4551: Connect again takes the new key said over SSH, and the machine keeps its session", async () => {
-    const { box, fake, runtime, ended, kept } = await added();
+  /** The engine there makes a new key: `say` says it from then on. */
+  async function newKey({ box, fake, runtime }: Awaited<ReturnType<typeof added>>) {
     await box.restart(
       (async () => rmSync(join(box.home, "lan"), { recursive: true, force: true }))(),
     );
@@ -609,11 +616,166 @@ describe("a machine reached over SSH", () => {
     const { key } = (await box.owner.call("key.renew", {})) as { key: string };
     const { id } = await home(runtime, (each) => each.keyFound === "other");
     fake.say.key = key;
+    return { id, key };
+  }
+  /** Each connection to it goes on to `box`'s engine; `heard`, all that was said on them. */
+  const inFrontOf = (box: Awaited<ReturnType<typeof studio>>) => {
+    const ways = new WeakMap<WebSocket, { far: WebSocket; early: string[] }>();
+    return engineWithKey((near, said) => {
+      let way = ways.get(near);
+      if (way === undefined) {
+        const far = new WebSocket(`ws://127.0.0.1:${box.port}/ws`);
+        const early: string[] = [];
+        ways.set(near, (way = { far, early }));
+        far.on("open", () => early.splice(0).forEach((each) => far.send(each)));
+        far.on("message", (data) => near.send(String(data)));
+        far.on("error", () => {}).on("close", () => near.close());
+        near.on("close", () => far.terminate());
+      }
+      if (way.far.readyState === WebSocket.OPEN) way.far.send(said);
+      else way.early.push(said);
+    });
+  };
+
+  it("#5462: Connect again signs in anew on a computer whose Clawtrate has a new key, in the same place in the list, and its earlier device is removed there", async () => {
+    const made = await added();
+    const { box, runtime, ended, kept } = made;
+    const before = (await kept())!.device.id;
+    const { id, key } = await newKey(made);
+    expect(runtime.connectAgain(id)).toEqual({ state: "started" });
+    expect((await home(runtime, (each) => each.connected && withAda(each))).id).toBe(id);
+    expect((await ended()).status).toBe("done");
+    await vi.waitFor(async () => expect(await box.devices()).toHaveLength(1));
+    expect((await box.devices())[0]!.id).not.toBe(before);
+    await vi.waitFor(async () => {
+      const now = (await kept())!;
+      expect(now).toMatchObject({ name: "box", key, id, current: true });
+      expect(now.toEnd).toBeUndefined();
+      expect([now.device.id]).toEqual((await box.devices()).map((each) => each.id));
+    });
+  });
+
+  it("#5462: Connect again with another engine signs in anew with the new code, and leaves the first engine as it was", async () => {
+    const { box, fake, runtime, kept } = await added();
+    const { device } = (await kept())!;
+    const copy = join(tempDir("copy-"), "home");
+    await box.restart((async () => cpSync(box.home, copy, { recursive: true }))());
+    await connected(runtime);
+    const other = await studio(copy);
+    expect(other.engine.engineId).toBe(box.engine.engineId);
+    await other.owner.call("device.revoke", { deviceId: device.id });
+    const there = await inFrontOf(other);
+    fake.say.leadsTo = there.port;
+    fake.say.key = there.key;
+    await fake.drop();
+    const { id } = await stopped(runtime);
+    expect(there.heard).toEqual([]);
+
+    fake.say.owner = other.owner;
     expect(runtime.connectAgain(id)).toEqual({ state: "started" });
     await connected(runtime);
-    expect((await ended()).status).toBe("done");
-    await vi.waitFor(async () => expect(await kept()).toMatchObject({ key }));
+    await vi.waitFor(async () => {
+      expect(await kept()).toMatchObject({ id, key: there.key });
+      expect((await kept())!.toEnd).toBeUndefined();
+    });
+    const heard = there.heard.join("\n");
+    expect(heard).toContain(fake.codes.at(-1));
+    expect(heard).not.toContain(device.token);
+    expect(heard).not.toContain(device.id);
+    expect(await box.devices()).toEqual([expect.objectContaining({ id: device.id })]);
+    expect(await other.devices()).toHaveLength(1);
+  });
+
+  it("#5462: a start of the app and a removal use the sign-in only with the engine whose key is kept", async () => {
+    const { box, fake, runtime, path } = await added();
+    await runtime.close();
+    const there = await engineWithKey();
+    const next = await overSsh(box, { ...fake.say, key: there.key, leadsTo: there.port }, path);
+    const { id } = await stopped(next.runtime);
+    await next.runtime.remove(id);
+    expect(there.heard).toEqual([]);
     expect(await box.devices()).toHaveLength(1);
+  });
+
+  it("#5462: an earlier device that wasn't removed yet when the app quit is removed at its next start", async () => {
+    const { box, fake, runtime, path, kept } = await added();
+    await runtime.close();
+    const saved = (await kept())!;
+    const earlier = await sessionOn(box, null);
+    const toEnd = [earlier.id, "device-elsewhere"];
+    await sealedMachineStore(path, fakeBox()).save({ ...saved, toEnd });
+    const next = await overSsh(box, fake.say, path);
+    await connected(next.runtime);
+    await vi.waitFor(async () => expect((await next.kept())!.toEnd).toBeUndefined());
+    expect(await box.devices()).toEqual([expect.objectContaining({ id: saved.device.id })]);
+  });
+
+  it("#5462: Connect again to another engine is said once, and the mark as the owner's own is offered again", async () => {
+    const made = await added();
+    const { box, runtime, kept } = made;
+    const marks = ownMarkHost(() => runtime.devicesOn());
+    const code = await marks.code(() => true);
+    if (code.kind !== "made") throw new Error("no code");
+    const { device } = (await kept())!;
+    await box.owner.call("device.owner.set", {
+      ...{ deviceId: device.id, ownerDevice: true, code: code.code },
+    });
+    expect(await marks.read(() => true)).toEqual({ kind: "mine" });
+    const { id } = await newKey(made);
+    expect(runtime.client.state.newEngine).toBeUndefined();
+    runtime.connectAgain(id);
+    const said = await until(runtime.client.store, (state) => state.newEngine);
+    expect(said).toEqual({ id: expect.any(String), name: "box" });
+    await connected(runtime);
+    expect(await marks.read(() => true)).toEqual({ kind: "offered", by: "terminal" });
+    const session = runtime.session({});
+    await session.apply({ type: "dismissNewEngine", id: said.id });
+    session.dispose();
+    expect(runtime.client.state.newEngine).toBeUndefined();
+  });
+
+  it("#5412: Connect again to another engine puts away how the earlier engine's update over SSH ended", async () => {
+    const made = await added();
+    const { box, fake, runtime } = made;
+    fake.say.update = Promise.resolve({ refused: "not-running" });
+    runtime.updateEngine((await connected(runtime)).id, false);
+    const card = { phase: "failed", reason: "not-running", ssh: "ran" };
+    await until(runtime.client.store, ({ engineUpdate }) => engineUpdate?.phase === "failed");
+    const { id } = await newKey(made);
+    expect(runtime.client.state.engineUpdate).toMatchObject(card);
+    runtime.connectAgain(id);
+    await connected(runtime);
+    // On the version the earlier one ran.
+    const { connection, engineUpdate } = runtime.client.state;
+    expect(connection.serverVersion).toBe(box.owner.state.connection.serverVersion);
+    expect(engineUpdate).toBeUndefined();
+  });
+
+  it("#5462: a machine kept without a key has one once it is connected, though its engine says nothing more", async () => {
+    const box = await studio();
+    const entry = {
+      name: "box",
+      device: await sessionOn(box, null),
+      current: true,
+      engineId: box.engine.engineId,
+    };
+    /** After its welcome, nothing it says comes through. */
+    const quiet = (socketPath: string, url: string) => {
+      const socket = throughSocket(socketPath, url);
+      if (!url.endsWith("/ws")) return socket;
+      let welcomed = false;
+      const ws = socket as unknown as WebSocket;
+      const emit = ws.emit.bind(ws);
+      ws.emit = (event: string | symbol, ...given: unknown[]) => {
+        if (event === "message" && welcomed) return true;
+        welcomed ||= event === "message";
+        return emit(event, ...given);
+      };
+      return socket;
+    };
+    const { runtime, kept } = await overSsh(box, {}, await savedBefore(entry), quiet);
+    await until(runtime.client.store, ({ connection }) => connection.status === "connected");
+    await vi.waitFor(async () => expect(await kept()).toMatchObject({ key: box.key }));
   });
 
   it("#4551: a machine a released version saved connects as before, with nothing said, and its key is kept once it was let in and showed it", async () => {

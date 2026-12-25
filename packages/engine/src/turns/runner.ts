@@ -17,6 +17,8 @@ import {
   RulesNotHeldError,
   CantAnswerOnlyError,
   CantAskEveryTimeError,
+  FolderSettingsError,
+  settingsRefusalText,
   serverForm,
   SignInNeededError,
   TOOL_SERVER_NAME,
@@ -104,7 +106,6 @@ import {
   LINE_WARNING_CHARS,
   MODEL_TEXT_MAX_CHARS,
   RULES_CHOICE,
-  signInNeededLine,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
   type BotAgent,
@@ -114,10 +115,10 @@ import {
   type MemoryScope,
 } from "../wire/frames.ts";
 import type { LimitReads } from "../subscriptions/limit-reads.ts";
-import { signedInBy } from "../agents/installers.ts";
+import { signInNeededLine } from "../agents/installers.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../agents/setup.ts";
-import { CANT_ASK_REFUSED } from "../devices/roles.ts";
+import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
 import { whyNotRunnable } from "./commands.ts";
 import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
@@ -632,8 +633,9 @@ function failureLine(agent: string, failure: Failure | undefined): string | unde
   // Only of one opened for an answer alone.
   if (failure?.kind === "other" && failure.notLimited === true) return CANT_ONLY_ANSWER;
   if (failure?.kind === "busy") return `${agentNames[agent] ?? "The agent"} is busy right now`;
-  if (failure?.kind !== "auth_required" || !isKnown(agent) || signedInBy(agent) !== "person")
-    return undefined;
+  if (failure?.kind !== "auth_required" || !isKnown(agent)) return undefined;
+  // Theirs is of the model choice alone: their own words stand.
+  if (agent === "claude" || agent === "codex") return undefined;
   return signInNeededLine(agent);
 }
 
@@ -2020,7 +2022,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       held.carriedTo = undefined;
     }
     const id = event.agentSessionId;
-    if (id === undefined || held.ownFolder !== undefined) return;
+    if (held.ownFolder !== undefined) {
+      // Of what such a session says of itself, only the model is kept, with what its run used.
+      if (event.model !== undefined) held.ranModel = event.model;
+      return;
+    }
+    if (id === undefined) return;
     // A session of a folder no longer confirmed: what it says of itself is not kept, and so never
     // as the new folder's. Checked here, and kept with the folder in the same write, nothing between.
     if (held.home !== confirmedOn(held.subscription, held.home !== null)) return;
@@ -2117,6 +2124,30 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
       return;
     }
+    if (notice.kind === "folder_tools_off") {
+      // Once in a chat, whatever session of it says so.
+      commitAs(taskId, `folder-tools-off:${taskId}`, "turn.notice", {
+        taskId,
+        folderToolsOff: true,
+      });
+      return;
+    }
+    if (notice.kind === "folder_asks_each") {
+      commitAs(taskId, `folder-asks-each:${taskId}`, "turn.notice", {
+        taskId,
+        folderAsksEach: true,
+      });
+      return;
+    }
+    if (notice.kind === "folder_settings_off") {
+      // Again only once something else is missing, whatever session, program or start says it.
+      const { helpers, mark } = notice;
+      commitAs(taskId, `folder-settings-off:${taskId}:${mark}`, "turn.notice", {
+        taskId,
+        folderSettingsOff: { helpers },
+      });
+      return;
+    }
     if (notice.kind === "tool_server_failed") {
       const name = failureText(notice.name, LINE_TOOL_SERVER_CHARS);
       if (name === null) return;
@@ -2192,8 +2223,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Kept as the turn ends, in that commit, whatever ends it.
     if (event.type === "usage") {
       const { type: _type, turnId: _turnId, ...said } = event;
-      // Each session that only answers is one of its own, whose conversation the record has no id of.
-      turn.usage.set(held.ownFolder ?? held.sessionId, { ...said, conversation: held.sessionId });
+      if (held.ownFolder === undefined)
+        turn.usage.set(held.sessionId, { ...said, conversation: held.sessionId });
+      // A session that only answers is opened for this turn: its conversation's total is the turn's.
+      else turn.usage.set(held.ownFolder, { ...said, of: "turn", conversation: null });
       return;
     }
     if (
@@ -2669,7 +2702,22 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Its program changed since it was asked: nothing of it was started for the turn.
       if (error instanceof CantAnswerOnlyError) throw new LineError(CANT_ONLY_ANSWER);
       if (error instanceof CantAskEveryTimeError)
-        throw new LineError(bot.forWork === undefined ? CANT_ASK_REFUSED : CANT_WORK);
+        throw new LineError(
+          bot.forWork !== undefined
+            ? CANT_WORK
+            : bot.forWords === true
+              ? CANT_ASK_REFUSED
+              : updateToAskLine(
+                  AGENT_NAMES[bot.agent as BotAgent],
+                  machine === undefined
+                    ? undefined
+                    : (options.machineName?.(machine) ?? "the computer it works on"),
+                ),
+        );
+      if (error instanceof FolderSettingsError) {
+        const { name = "this bot" } = record.view((state) => state.bot(task.botId)) ?? {};
+        throw new LineError(settingsRefusalText(name, error.refusal));
+      }
       // Refused for want of a sign-in the person runs: the line says what to run.
       const line =
         error instanceof SignInNeededError

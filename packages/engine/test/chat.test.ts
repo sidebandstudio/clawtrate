@@ -130,6 +130,8 @@ async function open({
     placing: async (_botId: string, _turnId: string): Promise<void> => {},
     /** What a session's turns do; one answer when not given. */
     steps: undefined as readonly ScriptStep[] | undefined,
+    /** The model its sessions say they run on. */
+    model: undefined as string | undefined,
     posts: [] as ChatReply[],
     posting: async (): Promise<boolean> => true,
     notices: [] as ChatNotice[],
@@ -160,6 +162,7 @@ async function open({
         turns,
         sessionId: id,
         capabilities: { canSteer: true },
+        ...(f.model !== undefined && { ran: { model: f.model } }),
       }).openSession(input);
       const [start, close] = [session.startTurn.bind(session), session.close.bind(session)];
       return Object.assign(session, {
@@ -1434,6 +1437,50 @@ it("#4187: it goes on in no session, no later run goes on in its, and each is to
   // Nothing in the chat says so: to its person it is one conversation.
   expect(f.record.snapshot(taskId).messages.filter((each) => each.role === "system")).toEqual([]);
   expect(f.posts.length).toBe(2);
+});
+
+it("#5494: each run counts all its program says it used, as nothing went before it in its conversation", async () => {
+  const f = await open();
+  f.model = "stand-in-1";
+  const link = f.link();
+  const used = (written: number): ScriptStep => ({
+    type: "usage",
+    of: "conversation",
+    count: {
+      tokens: { read: 900, reread: 100, written },
+      cost: { amount: written / 100, unit: "USD" },
+    },
+    atLeast: { read: 900, reread: 100, written },
+    covers: "whole",
+  });
+  for (const written of [40, 7]) {
+    // The last thing said of the same conversation is what counts.
+    f.steps = [used(1), { type: "say", pieces: [f.answer] }, used(written)];
+    await f.take(f.message(link));
+  }
+  f.steps = [used(20), HOLD];
+  f.chat.receive(f.message(link));
+  await vi.waitFor(() => expect(f.given.length).toBe(3));
+  await tick();
+  const turnId = f.db.prepare("SELECT id FROM turns WHERE status = 'running'").get()!.id;
+  f.commit("turn.stop", { turnId }, SAM);
+  await f.idle();
+  const ends = f.db.prepare("SELECT status FROM turns ORDER BY rowid").all();
+  expect(ends.map(({ status }) => status)).toEqual(["finished", "finished", "stopped"]);
+  // What each run keeps, and what Usage and the bot's weekly limit read.
+  for (const table of ["turn_usage", "run_use"]) {
+    const kept = f.db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all();
+    expect(kept, table).toMatchObject(
+      [40, 7, 20].map((written) => ({
+        part: 0,
+        tokens_read: 900,
+        tokens_reread: 100,
+        tokens_written: written,
+        cost: written / 100,
+        ...(table === "run_use" && { bot_id: "maple", model: "stand-in-1" }),
+      })),
+    );
+  }
 });
 
 it("#4187: a message that waits for Start is told to no other run in its chat until it is started", async () => {

@@ -31,10 +31,13 @@
   - button "Back to Connections": Connections
   - heading "Discord" [level=3]
   - button "Manage Discord"
-  - text: Riverside Rowing Discord server
   - group "Links":
     - heading "Links" [level=4]
-    - text: "#rota Goes to Pip."
+    - text: "#rota"
+    - 'link "Open in Discord, #rota"':
+      - /url: https://discord.com/channels/880000000000000001/880000000000000002
+      - text: Open in Discord
+    - text: Goes to Pip.
     - 'button "Change bot, #rota"': Change bot
     - 'button "Unlink, #rota"': Unlink
   - group "What a linked bot can do":

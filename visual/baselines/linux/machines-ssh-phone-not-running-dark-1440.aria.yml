@@ -27,13 +27,13 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "homelab Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "homelab Your bots" [level=3]
   - text: Connected · over SSH
   - button "What your bots run on"
   - button "Bring your bots over None found on homelab yet"
-  - heading "Phones and other apps" [level=4]
-  - text: Connect a phone
+  - heading "Phones and other computers" [level=4]
+  - text: Connect a phone or computer
   - alert: Clawtrate isn't running on homelab. Press Try again to start it there.
   - button "Try again"
   - region "Paired devices":

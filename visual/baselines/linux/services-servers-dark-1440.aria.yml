@@ -1,0 +1,63 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Discord":
+  - button "Back to Connections": Connections
+  - heading "Discord" [level=3]
+  - button "Manage Discord"
+  - group "Links":
+    - heading "Links" [level=4]
+    - button "Link a channel"
+    - text: Your direct messages with Clawtrate Goes to Pip.
+    - button "Change bot, Your direct messages with Clawtrate": Change bot
+    - button "Unlink, Your direct messages with Clawtrate": Unlink
+    - text: Let Pip use its tools and accounts
+    - button "About Let Pip use its tools and accounts"
+    - text: It asks on your own device before a change, a command, a web address or an email.
+    - switch "Let Pip use its tools and accounts"
+    - text: "#rota in Harbour Press"
+    - 'link "Open in Discord, #rota in Harbour Press"':
+      - /url: https://discord.com/channels/880000000000000001/880000000000000002
+      - text: Open in Discord
+    - text: Goes to Pip.
+    - 'button "Change bot, #rota in Harbour Press"': Change bot
+    - 'button "Unlink, #rota in Harbour Press"': Unlink
+    - text: "#rota in Night crew"
+    - 'link "Open in Discord, #rota in Night crew"':
+      - /url: https://discord.com/channels/880000000000000011/880000000000000012
+      - text: Open in Discord
+    - text: Goes to Otto.
+    - 'button "Change bot, #rota in Night crew"': Change bot
+    - 'button "Unlink, #rota in Night crew"': Unlink
+  - group "What a linked bot can do":
+    - heading "What a linked bot can do" [level=4]
+    - text: Answer from its own files Ask my bot On a message in Discord, open its menu, then Apps. You alone see the answer. Send files It reads the pictures and text files you attach yourself. Answer in a channel Use /ask in a channel. You alone see each answer first.
+    - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
+  - status
+- status

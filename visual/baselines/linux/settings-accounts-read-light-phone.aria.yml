@@ -1,6 +1,6 @@
 - status
 - region "Accounts":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Accounts" [level=3]
   - heading "Subscriptions About Accounts" [level=4]:
     - text: Subscriptions

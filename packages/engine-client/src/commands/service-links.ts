@@ -91,14 +91,15 @@ export const SERVICE_LINK_COMMANDS = {
     await begin(session, "start", service, { service }, linkingOf(service));
   },
   async linkServiceChannel({ linkId, stamp }, session) {
-    offered(session.client, stamp);
-    // Only Slack has a channel to link this way.
+    const { links } = offered(session.client, stamp);
+    const service = links.find(({ by, id }) => id === linkId && by === null)?.service;
+    if (service === undefined) throw new Error(LINK_CHANGED);
     try {
-      await begin(session, "channel", "slack", { linkId }, linkingOf("slack"));
+      await begin(session, "channel", service, { linkId }, linkingOf(service));
     } catch (error) {
       if (!(error instanceof NotAvailable)) throw error;
-      // An engine from before that call: over Slack's page once more, and the mention after it.
-      await begin(session, "start", "slack", { service: "slack" }, linkingOf("slack"));
+      // An engine from before that call: over the service's page once more, then the channel.
+      await begin(session, "start", service, { service }, linkingOf(service));
     }
   },
   async cancelServiceLink({ stamp }, { client }) {

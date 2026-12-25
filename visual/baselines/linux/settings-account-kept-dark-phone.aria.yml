@@ -1,6 +1,6 @@
 - status
 - region "Anthropic · Pip's key":
-  - button "Back to accounts"
+  - button "Back to accounts": Accounts
   - heading "Anthropic · Pip's key" [level=3]
   - term: Provider
   - definition: Anthropic

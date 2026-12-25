@@ -1967,7 +1967,6 @@ button.b-open > .icon {
 }
 
 .b-nav-head > .b-nav-back .icon,
-.b-section-head > .b-back > .icon-24,
 .b-nav-item > .icon:first-child {
   width: 18px;
   height: 18px;
@@ -2068,11 +2067,6 @@ button.b-open > .icon {
   margin-left: -6px;
 }
 
-/* Back to the section list exists only where the list is not beside the section. */
-.b-section-head [data-b="to-nav"] {
-  display: none;
-}
-
 .b-choice-title .mono {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
@@ -2141,6 +2135,24 @@ button.b-open > .icon {
   font-size: var(--text-md);
   line-height: 1.5;
   color: var(--text-muted);
+}
+
+/* A name as `ssh` knows it can be one long word, and a key always is. */
+#trust-computer-title,
+.trust-key p {
+  overflow-wrap: anywhere;
+}
+
+/* Quiet, under the line it belongs to: hardly anyone needs it. */
+.trust-key {
+  margin: calc(-1 * var(--space-2)) 0 var(--space-5) -6px;
+}
+
+.b-confirm .trust-key p {
+  margin: 0;
+  padding-left: 25px;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
 }
 
 /* The name a device gives itself stands apart from the question's own words, whatever it says. */
@@ -2859,10 +2871,6 @@ button.b-open > .icon {
   .b-section-foot {
     padding-left: var(--space-4);
     padding-right: var(--space-4);
-  }
-
-  .b-section-head [data-b="to-nav"] {
-    display: grid;
   }
 
   .b-pair {

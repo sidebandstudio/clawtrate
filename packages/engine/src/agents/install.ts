@@ -5,16 +5,20 @@
 // built command through. When each happens is `setup.ts`.
 //
 // - The fetch is exactly the agent's `url`. Redirects are followed by hand, only to the agent's
-//   own hosts, over HTTPS on the default port, with no credentials; one deadline runs across every
-//   redirect and every byte, and the body is capped at `INSTALLER_MAX_BYTES`. Only a complete 200
-//   is written, to a file created by this attempt alone in a new 0700 folder.
-// - The start is `/usr/bin/lockf -k -s -t 0 <lock file> /bin/bash <this attempt's script>`, with
-//   only `HOME`, `LANG`, a fixed `PATH` (the system's folders, then the person's `~/.local/bin`)
-//   and the agent's own variables: `lockf` takes the lock itself, without waiting, and holds it
-//   while bash runs the script; when it can't take the lock it starts nothing and exits 75. The
-//   lock file is one fixed path under the person's home for each agent, Claude Code's the very one
-//   the desktop app takes, so the app and an engine, or two engines, never install the same agent
-//   at once.
+//   own addresses, over HTTPS on the default port, with no credentials; one deadline runs across
+//   every redirect and every byte, and the body is capped at `INSTALLER_MAX_BYTES`. Only a complete
+//   200 is written, to a file created by this attempt alone in a new 0700 folder.
+// - The start is the system's own lock tool (`INSTALL_LOCKS`), which runs `/bin/bash <this
+//   attempt's script>`: `/usr/bin/lockf -k -s -t 0 <lock file>` on macOS, `/usr/bin/flock -n -E 75
+//   <lock file>` on Linux. It gets only `HOME`, `LANG`, a fixed `PATH` (the system's folders, then
+//   the person's `~/.local/bin`) and the agent's own variables. The tool takes the lock itself,
+//   without waiting, and holds it while bash runs the script; when another holds it, it starts
+//   nothing and exits 75. On Linux `systemd-run --user --scope` comes before it where the person's
+//   service manager answers: it becomes the lock tool, in a scope of its own beside the engine's
+//   service, so an engine that is stopped or started again leaves the installer running. The lock
+//   file is one fixed path under the person's home for each agent, on macOS Claude Code's the very
+//   one the desktop app takes, so the app and an engine, or two engines, never install the same
+//   agent at once.
 import { randomBytes } from "node:crypto";
 import {
   accessSync,
@@ -27,7 +31,9 @@ import {
   readdirSync,
   readSync,
   renameSync,
+  rmdirSync,
   rmSync,
+  unlinkSync,
   writeSync,
   type Stats,
 } from "node:fs";
@@ -36,13 +42,19 @@ import { request as httpsRequest } from "node:https";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { ProgramLaunch } from "@clawtrate/agents";
 import type { BotAgent } from "../wire/frames.ts";
+import { COPILOT_VERSION, KIRO_VERSION } from "./installers.ts";
 
-/** Where an agent's installer is fetched from, the only hosts a redirect may lead to, and the
- *  variables its script needs besides the fixed ones. */
+/** Where an agent's installer is fetched from, and the variables and arguments its script needs
+ *  besides the fixed ones. */
 export interface InstallerSpec {
   readonly url: string;
+  /**
+   * The only addresses it is taken from, `url`'s own and each a redirect may lead to: a host, or a
+   * host and the path everything taken from it begins with, a `/` at its end.
+   */
   readonly hosts: readonly string[];
   readonly env: Readonly<Record<string, string>>;
+  readonly args?: readonly string[];
   /** The lock file's and the start records' names, in the folder every copy of the app shares. */
   readonly lock: string;
   readonly starts: string;
@@ -67,6 +79,23 @@ export const INSTALLERS: Readonly<Partial<Record<BotAgent, InstallerSpec>>> = {
     lock: "codex-install.lock",
     starts: "codex-install-starts",
   },
+  kiro: {
+    url: "https://cli.kiro.dev/install",
+    hosts: ["cli.kiro.dev"],
+    env: {},
+    args: ["--version", KIRO_VERSION, "--no-modify-path"],
+    lock: "kiro-install.lock",
+    starts: "kiro-install-starts",
+  },
+  copilot: {
+    url: "https://gh.io/copilot-install",
+    // The short address's own host, and the branches of GitHub's own repository for Copilot, one
+    // of which serves the script.
+    hosts: ["gh.io", "raw.githubusercontent.com/github/copilot-cli/refs/heads/"],
+    env: { VERSION: COPILOT_VERSION },
+    lock: "copilot-install.lock",
+    starts: "copilot-install-starts",
+  },
 };
 
 /**
@@ -78,10 +107,68 @@ export const INSTALLER_MAX_BYTES = 256 * 1024;
 export const INSTALLER_FETCH_MS = 60_000;
 const MAX_REDIRECTS = 5;
 
-/** The lock, the shell, and the start's fixed arguments. */
-export const LOCKF = "/usr/bin/lockf";
+/** The shell an installer runs in. */
 export const BASH = "/bin/bash";
-const LOCKF_FLAGS: readonly string[] = ["-k", "-s", "-t", "0"];
+
+/** A lock tool's answer when another holds the lock: the script was never run. */
+export const LOCK_BUSY = 75;
+
+/** The tool that holds an install's lock on one system, and what its ends say. */
+export interface InstallLock {
+  readonly tool: string;
+  /** Its fixed arguments, before the lock file. */
+  readonly flags: readonly string[];
+  /** The folder of the lock files and the start records, under the person's home. */
+  readonly folder: readonly string[];
+  /** Ends after which an installer may still run, or one of another's does: its record stays. */
+  readonly unsure: readonly number[];
+  /** Ends that say the tool started nothing. */
+  readonly neverStarted: readonly number[];
+  /** Whether the lock stays held for as long as the installer runs: a free one says that none does. */
+  readonly tellsRunning: boolean;
+  /** What, before the lock tool, starts it apart from the engine's own service. */
+  readonly scope?: { readonly tool: string; readonly flags: readonly string[] };
+}
+
+/**
+ * The systems the engine installs on, each with its own lock tool.
+ *
+ * - macOS: `lockf`. Its own ends: 70, its command did not exit normally (a signal, say); 71, a
+ *   system call failed, before the start (`fork`) or after it (`waitpid`); 73, it couldn't create
+ *   the lock file.
+ * - Linux: util-linux's `flock`, with `-E` for `lockf`'s answer when the lock is held. The
+ *   installer itself keeps the lock open, so it is held until that has ended, even when `flock`
+ *   was ended first, and any other end needs no record. Its own ends: 65, the
+ *   folder's file system has no locks; 66 and 73, it couldn't open the lock file; 69, it couldn't
+ *   start bash; 71, a system call failed before the start. A script ended by a signal is 128 and
+ *   the signal's number. The folder is where a program keeps its state for one person, always
+ *   under the home: `XDG_STATE_HOME` can differ between two engines, which would then take two
+ *   locks. In a scope, `systemd-run` is replaced by `flock`, so each end is still `flock`'s; one
+ *   that can't make the scope ends with 1, which is why the same start tries the lock first.
+ */
+export const INSTALL_LOCKS: Readonly<Partial<Record<NodeJS.Platform, InstallLock>>> = {
+  darwin: {
+    tool: "/usr/bin/lockf",
+    flags: ["-k", "-s", "-t", "0"],
+    folder: ["Library", "Application Support", "Clawtrate"],
+    unsure: [70, 71, LOCK_BUSY],
+    neverStarted: [73],
+    tellsRunning: false,
+  },
+  linux: {
+    tool: "/usr/bin/flock",
+    flags: ["-n", "-E", String(LOCK_BUSY)],
+    folder: [".local", "state", "clawtrate"],
+    unsure: [LOCK_BUSY],
+    neverStarted: [65, 66, 69, 71, 73],
+    tellsRunning: true,
+    scope: {
+      tool: "/usr/bin/systemd-run",
+      flags: ["--user", "--scope", "--collect", "--quiet", "--"],
+    },
+  },
+};
+
 /** The system's folders, first on an installer's `PATH`. */
 export const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 
@@ -101,24 +188,16 @@ export const installHomeRefused = (home: string): string | undefined =>
   isAbsolute(home) && !home.includes(":")
     ? undefined
     : `The home folder ${JSON.stringify(home)} can't be put on an installer's PATH: it must be absolute and hold no ":".`;
-/** `lockf`'s answer when another holds the lock: the script was never run. */
-export const LOCK_BUSY = 75;
-/** `lockf`'s answer when its command did not exit normally (a signal, say). */
-export const NOT_NORMAL = 70;
-/** `lockf`'s answer when a system call failed: before the start (`fork`) or after it (`waitpid`). */
-export const LOCK_SYSTEM = 71;
-/** `lockf`'s answer when it couldn't create the lock file: it started nothing. */
-export const LOCK_CANT_CREATE = 73;
 
 /**
  * An agent's lock file, under the person's home: not in an engine's or an app's own folder, which
  * differ, so every copy that would write the same install destination takes the same lock.
  */
-export const installLockFile = (home: string, spec: InstallerSpec): string =>
-  join(home, "Library", "Application Support", "Clawtrate", spec.lock);
+export const installLockFile = (lock: InstallLock, home: string, spec: InstallerSpec): string =>
+  join(home, ...lock.folder, spec.lock);
 
-/** An attempt's folder in the engine's own `root`, and its script. */
-const ATTEMPT = /^attempt-[A-Za-z0-9]{6}$/;
+/** An attempt's folder in the engine's own `root`, with its agent in its name, and its script. */
+const ATTEMPT = /^attempt-([a-z]+)-[A-Za-z0-9]{6}$/;
 const SCRIPT = "install.sh";
 
 /** The installer as the network answered, before it is trusted with anything. */
@@ -136,14 +215,23 @@ export class InstallerFetchError extends Error {
   override readonly name = "InstallerFetchError";
 }
 
-/** Only HTTPS, on the default port, to one of the installer's hosts, with no credentials. */
+/**
+ * Whether the parsed `url` is at `host`, an entry of `hosts`. One with a path takes only paths
+ * that begin with it, letter for letter, and hold no `%` or `\`.
+ */
+const isAt = (url: URL, host: string): boolean =>
+  host.includes("/")
+    ? `${url.hostname}${url.pathname}`.startsWith(host) && !/[%\\]/u.test(url.pathname)
+    : url.hostname === host;
+
+/** Only HTTPS, on the default port, to one of the installer's addresses, with no credentials. */
 function allowed(url: URL, spec: InstallerSpec): void {
   if (
     url.protocol !== "https:" ||
     url.port !== "" ||
     url.username !== "" ||
     url.password !== "" ||
-    !spec.hosts.includes(url.hostname)
+    !spec.hosts.some((host) => isAt(url, host))
   )
     throw new InstallerFetchError(`refusing to fetch the installer from ${url.origin}`);
 }
@@ -260,16 +348,18 @@ function writeAll(fd: number, bytes: Uint8Array, write: WriteSome): void {
 }
 
 /**
- * A new 0700 folder of the engine's own in `root`, holding the installer, created by this attempt
- * and written whole; on any failure the folder goes and nothing is returned.
+ * A new 0700 folder of the engine's own in `root`, named for `agent`, holding the installer,
+ * created by this attempt and written whole; on any failure the folder goes and nothing is
+ * returned.
  */
 export async function prepareAttempt(
   root: string,
+  agent: BotAgent,
   script: Uint8Array,
   write: WriteSome = writeSync,
 ): Promise<string> {
   await mkdir(root, { recursive: true, mode: 0o700 });
-  const folder = await mkdtemp(join(root, "attempt-"));
+  const folder = await mkdtemp(join(root, `attempt-${agent}-`));
   const path = join(folder, SCRIPT);
   try {
     // `wx`: created here, never one that was there.
@@ -289,6 +379,23 @@ export async function prepareAttempt(
 /** An attempt's folder, removed by the run that saw that attempt end. */
 export const removeAttempt = (script: string): void =>
   rmSync(dirname(script), { recursive: true, force: true });
+
+/** The folders in `root` named as an attempt's of `agent`; a link by such a name is none. */
+export const attemptsOf = (root: string, agent: BotAgent): string[] =>
+  readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && ATTEMPT.exec(entry.name)?.[1] === agent)
+    .map((entry) => join(root, entry.name));
+
+/**
+ * An attempt's folder whose installer has ended, removed only as `prepareAttempt` makes it: with
+ * the script in it, a plain file, or nothing yet. With anything else in it, it stays as it is.
+ */
+export function removeEnded(folder: string): void {
+  const inside = readdirSync(folder, { withFileTypes: true });
+  if (inside.some((entry) => entry.name !== SCRIPT || !entry.isFile())) return;
+  if (inside.length > 0) unlinkSync(join(folder, SCRIPT));
+  rmdirSync(folder);
+}
 
 /** A reservation of the start record: the name of the one file this attempt published. */
 export type Reservation = { readonly name: string };
@@ -461,6 +568,18 @@ function ownedPrivately(path: string, kind: "directory" | "file"): boolean {
   );
 }
 
+/** Where `systemd-run` reaches this person's service manager: by their own number, and nowhere else. */
+const runtimeFolder = (): string => `/run/user/${process.getuid?.()}`;
+
+/** Whether that folder is there and this person's own; tests give one of theirs. */
+export const ownRuntime = (folder = runtimeFolder()): boolean => {
+  try {
+    return ownedPrivately(folder, "directory");
+  } catch {
+    return false;
+  }
+};
+
 /** Whether a program is there and may be run. */
 export const canRun = (path: string): boolean => {
   try {
@@ -471,17 +590,24 @@ export const canRun = (path: string): boolean => {
   }
 };
 
+/** Whether the lock tool and bash are there and may be run. */
+export const lockRunnable = (
+  lock: InstallLock,
+  runnable: (path: string) => boolean = canRun,
+): boolean => runnable(lock.tool) && runnable(BASH);
+
 /**
- * Whether an install may start at all: `/usr/bin/lockf` and `/bin/bash` there and runnable, and
- * the shared lock's folder and file this person's own, not links, and writable by no one else.
+ * Whether an install may start at all: the lock tool and `/bin/bash` there and runnable, and the
+ * shared lock's folder and file this person's own, not links, and writable by no one else.
  * The folder is made 0700 and the file 0600 when they are absent. Anything else: no usable lock,
  * which never starts an install. It never waits, so it can be asked again right before the start.
  */
 export function lockUsable(
+  lock: InstallLock,
   lockFile: string,
   runnable: (path: string) => boolean = canRun,
 ): boolean {
-  if (!runnable(LOCKF) || !runnable(BASH)) return false;
+  if (!lockRunnable(lock, runnable)) return false;
   try {
     const folder = dirname(lockFile);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -504,38 +630,100 @@ const control = (text: string) =>
 const same = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((value, index) => value === b[index]);
 
+/** `launch` in a scope of its own when `scoped`, with the one variable `systemd-run` needs. */
+const inScope = (
+  { scope }: InstallLock,
+  scoped: boolean,
+  { command, args, env, ...rest }: ProgramLaunch,
+): ProgramLaunch =>
+  !scoped || scope === undefined
+    ? { command, args, env, ...rest }
+    : {
+        command: scope.tool,
+        args: [...scope.flags, command, ...args],
+        env: { ...env, XDG_RUNTIME_DIR: runtimeFolder() },
+        ...rest,
+      };
+
 /**
  * The start of an attempt's script under `lockFile`, as it must be: the person's home, the
- * language, the fixed `PATH` and the agent's own variables, and nothing of the engine's.
+ * language, the fixed `PATH` and the agent's own variables, and nothing of the engine's. `scoped`,
+ * it runs in a scope of its own.
  */
 export const installLaunch = (
+  lock: InstallLock,
   spec: InstallerSpec,
   lockFile: string,
   script: string,
   home: string,
   lang: string,
+  scoped = false,
+): ProgramLaunch =>
+  inScope(lock, scoped, {
+    command: lock.tool,
+    args: [...lock.flags, lockFile, BASH, script, ...(spec.args ?? [])],
+    env: { HOME: home, LANG: lang, PATH: installPath(home), ...spec.env },
+    cwd: dirname(script),
+  });
+
+/**
+ * A try of the lock alone: it takes a free one for as long as bash needs to end with 0, and runs
+ * nothing of an installer's. A held one ends it with `LOCK_BUSY`. `scoped`, it is made as such an
+ * install starts, so any other end says that none can start that way here.
+ */
+export const lockTry = (
+  lock: InstallLock,
+  lockFile: string,
+  home: string,
+  lang: string,
+  scoped = false,
+): ProgramLaunch =>
+  inScope(lock, scoped, {
+    command: lock.tool,
+    args: [...lock.flags, lockFile, BASH, "-c", "exit 0"],
+    env: { HOME: home, LANG: lang, PATH: SYSTEM_PATH },
+    cwd: dirname(lockFile),
+  });
+
+/** Linux's lock tried and waited for: it ends with 0 once it is free, `LOCK_BUSY` after `seconds`. */
+export const lockWait = (
+  lock: InstallLock,
+  lockFile: string,
+  home: string,
+  lang: string,
+  seconds: number,
 ): ProgramLaunch => ({
-  command: LOCKF,
-  args: [...LOCKF_FLAGS, lockFile, BASH, script],
-  env: { HOME: home, LANG: lang, PATH: installPath(home), ...spec.env },
-  cwd: dirname(script),
+  ...lockTry(lock, lockFile, home, lang),
+  args: ["-w", String(seconds), "-E", String(LOCK_BUSY), lockFile, BASH, "-c", "exit 0"],
 });
 
 /**
- * The check of an install's start: exactly `lockf -k -s -t 0 <lockFile> /bin/bash <script>`, the
- * script an attempt's own in `root`, run in its folder, with only its variables, `HOME` the
- * person's `home` and `PATH` the one `installPath` makes of it. It throws before anything starts.
+ * The check of an install's start: exactly `<lock tool> <its flags> <lockFile> /bin/bash <script>`
+ * and the installer's own arguments, the script an attempt's own in `root`, run in its folder,
+ * with only its variables, `HOME` the person's `home` and `PATH` the one `installPath` makes of it.
+ * `scoped`, exactly the scope's own command before all that, and `XDG_RUNTIME_DIR` this person's.
+ * It throws before anything starts.
  */
 export const installCheck =
-  (spec: InstallerSpec, lockFile: string, root: string, home: string) =>
+  (
+    lock: InstallLock,
+    spec: InstallerSpec,
+    lockFile: string,
+    root: string,
+    home: string,
+    scoped = false,
+  ) =>
   (launch: ProgramLaunch): void => {
-    const script = launch.args[6];
+    const scope = scoped ? lock.scope : undefined;
+    const [command, ...fixed] = [
+      ...(scope === undefined ? [] : [scope.tool, ...scope.flags]),
+      ...[lock.tool, ...lock.flags, lockFile, BASH],
+    ];
+    const script = launch.args[fixed.length];
     const fine =
-      launch.command === LOCKF &&
-      launch.args.length === 7 &&
-      same(launch.args.slice(0, 4), LOCKF_FLAGS) &&
-      launch.args[4] === lockFile &&
-      launch.args[5] === BASH &&
+      launch.command === command &&
+      same(launch.args.slice(fixed.length + 1), spec.args ?? []) &&
+      same(launch.args.slice(0, fixed.length), fixed) &&
       script !== undefined &&
       isAbsolute(script) &&
       !script.split("/").includes("..") &&
@@ -544,13 +732,14 @@ export const installCheck =
       dirname(dirname(script)) === root &&
       launch.windowsVerbatimArguments === undefined;
     if (!fine) throw new Error("refusing a command the install doesn't start");
-    const keys = [...FIXED_KEYS, ...Object.keys(spec.env)];
+    const own = { ...spec.env, ...(scope && { XDG_RUNTIME_DIR: runtimeFolder() }) };
+    const keys = [...FIXED_KEYS, ...Object.keys(own)];
     for (const [key, value] of Object.entries(launch.env))
       if (!keys.includes(key) || value.length > 4096 || control(value))
         throw new Error("refusing an environment variable the install doesn't pass");
     if (launch.env.HOME !== home || launch.env.PATH !== installPath(home))
       throw new Error("refusing an environment variable the install doesn't pass");
-    for (const [key, value] of Object.entries(spec.env))
+    for (const [key, value] of Object.entries(own))
       if (launch.env[key] !== value)
         throw new Error("refusing an environment variable the install doesn't pass");
     if (launch.cwd !== dirname(script))

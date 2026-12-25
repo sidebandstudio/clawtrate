@@ -1,6 +1,6 @@
 - status
 - region "People":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "People" [level=3]
   - text: You Owner Studio Mac, Ana's iPhone Sam Member Sam's iPhone
   - button "Add a device for Sam" [disabled]: Add a device

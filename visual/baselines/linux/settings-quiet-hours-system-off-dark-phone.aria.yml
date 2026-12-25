@@ -1,6 +1,6 @@
 - status
 - region "Notifications":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Notifications" [level=3]
   - group "This Mac":
     - heading "This Mac" [level=4]
