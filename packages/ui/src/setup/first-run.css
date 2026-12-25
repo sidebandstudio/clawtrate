@@ -169,6 +169,7 @@
   margin-top: 2px;
   font-size: var(--text-sm);
   line-height: 1.4;
+  overflow-wrap: break-word;
   color: var(--text-muted);
   text-wrap: pretty;
 }
