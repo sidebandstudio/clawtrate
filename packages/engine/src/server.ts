@@ -1649,7 +1649,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ? all.messages
       : all.messages.filter(({ line }) => !isOwnersLine(line));
     const sees = seesMachines(to);
-    const held = { ...all, messages: lines.map((message) => movedLineFor(message, sees)) };
+    // With a team, each person's message says whose it is below.
+    const labels = sees
+      ? undefined
+      : record.view((state) => {
+          const said = lines.filter(({ role }) => role === "person").map(({ id }) => id);
+          return whoseMessages(state, said, viewer);
+        });
+    const held = {
+      ...all,
+      messages: lines.map((message) => ({
+        ...movedLineFor(message, sees),
+        ...labels?.get(message.id),
+      })),
+    };
     if (!record.view((state) => state.team())) {
       if (!given.requests?.some(opensTheirs)) return held;
       const requests = record.view((state) =>
