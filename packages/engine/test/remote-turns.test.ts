@@ -2498,6 +2498,16 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     },
   );
 
+  it("#5648: a program there that ended at once as it is too old is told home, and the chat names the computer", async () => {
+    const failure = { kind: "process_ended", tooOld: true } as const;
+    const at = await machineAndHome(scripted([{ type: "end", outcome: "failed", failure }]));
+    await at.send("Plan the launch.");
+    const line = "Update Codex on Spare laptop to use this bot.";
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([{ status: "failed", failureMessage: line }]),
+    );
+  });
+
   it("#5467: a program there that wasn't tried yet is told home, and the chat says which and for what bot", async () => {
     const untried = { major: 1, asks: true };
     const agent: AgentAdapter = {

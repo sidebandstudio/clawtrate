@@ -786,9 +786,14 @@ export type TurnFailure =
     }
   /** `not_found`: the agent's program is not on this computer. */
   | {
-      readonly kind: "not_found" | "not_signed_in" | "process_ended" | "busy";
+      readonly kind: "not_found" | "not_signed_in" | "busy";
       readonly message?: string;
     }
+  /**
+   * `tooOld`: the program ended before it said anything, and its version is older than any its bots
+   * run on. A mark, so an engine from before it takes a machine's failure as it always did.
+   */
+  | { readonly kind: "process_ended"; readonly message?: string; readonly tooOld?: true }
   /**
    * `tooLong`: the program said its conversation no longer fits its model. A mark on `other`, not a
    * kind of its own, so an engine from before it takes a machine's failure as it always did.

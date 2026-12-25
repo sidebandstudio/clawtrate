@@ -21,7 +21,12 @@ import { COULD_NOT_LOOK } from "../adapter.ts";
 import { ASK_DEADLINE_MS, fieldsOf, questionLines } from "../ask.ts";
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
-import { CantAnswerOnlyError, CantAskEveryTimeError } from "../find.ts";
+import {
+  CantAnswerOnlyError,
+  CantAskEveryTimeError,
+  ProgramNeedsError,
+  programNeedsLine,
+} from "../find.ts";
 import { MODELS_READ_MS } from "../models.ts";
 import {
   nameOf,
@@ -50,7 +55,7 @@ import {
   modelsQueryOptions,
   NO_SESSION_PERSISTENCE_REFUSED,
   refusedOption,
-  refusesCommands,
+  startsByVersion,
   SIGN_IN_BROWSER,
   type QueryLike,
   type RunQuery,
@@ -59,25 +64,27 @@ import { notAsked, notHeldLine, RulesNotHeldError } from "../rules.ts";
 import { readClaudeLimits } from "./limits.ts";
 import { readClaudeModels } from "./models.ts";
 import { folderLook, FolderSettingsError, type FolderSetup, heldFolder } from "./plain.ts";
-import {
-  asksBeforeChanges,
-  asksForAll,
-  ClaudeSession,
-  LOOK_MS,
-  type SessionDeps,
-} from "./session.ts";
+import { asksBeforeChanges, asksForAll, ClaudeSession, LOOK_MS } from "./session.ts";
 import {
   answersOnlyOn,
   askingOn,
   asksEveryTimeOn,
-  asksFirstOn,
-  skillCommandsOn,
+  goodFor,
   stampOf,
   VERSION_READ_MS,
 } from "./version.ts";
 
 /** What a person reads when Claude Code didn't say its version in time, and never had before. */
 const VERSION_NOT_SAID = "Couldn't check Claude Code's version. Try again.";
+
+/** What a newer version is needed for, by what the one there is good for. */
+const NEEDS = { nothing: "runs", "full access": "asks", asking: undefined } as const;
+
+/** Fails on a version known to be too old for any bot; gives any other back. */
+function notTooOld(version: string | undefined): string | undefined {
+  if (goodFor(version) !== "nothing") return version;
+  throw new ProgramNeedsError(programNeedsLine("Claude Code", "runs"), "runs");
+}
 
 export interface ClaudeAdapterOptions {
   /** Claude Code's program, when not the `claude` on the session's PATH. */
@@ -204,21 +211,16 @@ export class ClaudeAdapter implements AgentAdapter {
   }
 
   /**
-   * Whether `executable` is late enough for a bot that asks before changes, in a folder that is
-   * plain or not (`setUp`): by what it says now, or in a plain one, when it says nothing, by what
-   * the same file said last. Undefined when no version is known.
+   * Whether `executable`, which `said` its version now, is late enough for a bot that asks before
+   * changes, in a folder that is plain or not (`setUp`): in a plain one, when it said nothing, by
+   * what the same file said last. Undefined when no version is known.
    */
-  async #readAsksFirst(
-    executable: string,
-    input: ProgramInput,
-    setUp: boolean,
-  ): Promise<boolean | undefined> {
-    const said = await this.#readVersion(executable, input);
+  #asksFirst(executable: string, said: string | undefined, setUp: boolean): boolean | undefined {
     if (setUp) return said === undefined ? undefined : asksEveryTimeOn(said);
     const seen = this.#seen;
     const same = seen?.path === executable && seen.stamp === stampOf(executable);
-    const version = said ?? (same ? seen.version : undefined);
-    return version === undefined ? undefined : asksFirstOn(version);
+    const version = notTooOld(said ?? (same ? seen.version : undefined));
+    return version === undefined ? undefined : goodFor(version) === "asking";
   }
 
   /** Whether the bot's folder is set up (`plain.ts`); yes when the look takes too long. */
@@ -242,15 +244,22 @@ export class ClaudeAdapter implements AgentAdapter {
   /**
    * Fails when there is no `claude` to start, or none that can be held to `answersOnly`,
    * `asksEveryTime`, `ownFolderOnly`, a connected tool of `askFirst`, or to ask before changes.
+   * So it does on one known to be too old for any bot. A bot held to nothing of the kind starts
+   * without its version being asked (`ClaudeSession` asks it when the program ends at once).
    */
   async openSession(input: OpenSessionInput): Promise<AgentSession> {
     const executable = await findClaude(input.env, this.#options.claudePath);
+    const readVersion = () => this.#readVersion(executable, input);
+    // Of the program itself for each start, and never as last known: it updates itself. Asked once,
+    // whatever of it a start goes by.
+    let asked: Promise<string | undefined> | undefined;
+    const version = () => (asked ??= readVersion());
+    const goodVersion = async () => notTooOld(await version());
     if (input.answersOnly === true) {
       input.beforeActing?.();
       // An administrator's tool servers start in every session, whatever it is started with.
       const managed = await hasManagedToolServers(this.#options.managedToolServersPath);
-      if (managed || !answersOnlyOn(await this.#readVersion(executable, input)))
-        throw new CantAnswerOnlyError();
+      if (managed || !answersOnlyOn(await version())) throw new CantAnswerOnlyError();
     }
     if (input.ownFolderOnly === true) {
       const held = input.asksEveryTime === true && input.permissionMode === "ask";
@@ -262,19 +271,21 @@ export class ClaudeAdapter implements AgentAdapter {
       // Asked of the program each time: one started through another file may be another version
       // while that file stays the same.
       input.beforeActing?.();
-      if (!(await this.#readAsks(executable, input))) throw new CantAskEveryTimeError();
+      if (!asksEveryTimeOn(await version())) throw new CantAskEveryTimeError();
     }
-    const asked = connectedAsks(input);
-    if (asked.length > 0) {
+    const connected = connectedAsks(input);
+    if (connected.length > 0) {
       input.beforeActing?.();
-      if (!(await this.#readAsks(executable, input)))
-        throw new RulesNotHeldError(notHeldLine("this version of Claude Code", notAsked(asked)));
+      if (!asksEveryTimeOn(await goodVersion()))
+        throw new RulesNotHeldError(
+          notHeldLine("this version of Claude Code", notAsked(connected)),
+        );
     }
     let strict: FolderSetup | undefined;
     if (asksBeforeChanges(input)) {
       const setUp = await this.#isSetUp(input);
       input.beforeActing?.();
-      const can = await this.#readAsksFirst(executable, input, setUp);
+      const can = this.#asksFirst(executable, await goodVersion(), setUp);
       if (can === undefined) throw new Error(VERSION_NOT_SAID);
       if (!can) throw new CantAskEveryTimeError();
       if (setUp) strict = await this.#heldFolder(input);
@@ -284,13 +295,11 @@ export class ClaudeAdapter implements AgentAdapter {
     const newUuid = this.#options.newUuid ?? randomUUID;
     const clock = this.#options.clock ?? SYSTEM_CLOCK;
     const engineTickets = this.#options.engineTickets;
-    // Of the program itself before each start, and never as last known: it updates itself.
-    const again = async () => skillCommandsOn(await this.#readVersion(executable, input));
-    let skillCommands: SessionDeps["skillCommands"];
-    if ((refusesCommands(input) || input.permissionMode === "ask") && input.answersOnly !== true) {
+    if (startsByVersion(input)) {
       input.beforeActing?.();
-      skillCommands = { now: await again(), again };
+      await goodVersion();
     }
+    const said = asked && { said: await asked };
     return new ClaudeSession(input, {
       executable,
       run,
@@ -298,9 +307,9 @@ export class ClaudeAdapter implements AgentAdapter {
       newUuid,
       clock,
       ...(strict && { strict }),
-      holds: () => this.#readAsks(executable, input),
+      readVersion,
+      ...(said && { version: said }),
       heldFolder: () => this.#heldFolder(input),
-      ...(skillCommands && { skillCommands }),
       ...(engineTickets === undefined ? {} : { engineTickets }),
     });
   }
@@ -349,8 +358,10 @@ export class ClaudeAdapter implements AgentAdapter {
       wanted && status.signedIn && !input.signal.aborted
         ? await this.#models(input, executable)
         : undefined;
+    const needs = NEEDS[goodFor(status.version) ?? "asking"];
     return {
       found: true,
+      ...(needs && { needs }),
       signedIn: status.signedIn,
       ...(status.signedOutBecause === undefined
         ? {}
