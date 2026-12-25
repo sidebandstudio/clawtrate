@@ -8,6 +8,7 @@ import {
   isTerminal,
   newTaskMade,
   unansweredSend,
+  unsureSend,
   validateAttachmentMeta,
   withThreadLinks,
   type ClawtrateState,
@@ -23,7 +24,7 @@ import {
   OutcomeUnknownError,
   RETRY_FIRST_MS,
 } from "../src/index.ts";
-import { arrivedSend } from "../src/client.ts";
+import { arrivedSend, BACK } from "../src/client.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const PNG = Buffer.from(
@@ -63,8 +64,8 @@ async function sentOnce(me: Peer, key: string, text: string) {
   return { sending };
 }
 
-/** Given back to the composer: a definite failure, never a lost answer. */
-async function givenBack(sending: Promise<unknown>) {
+/** Given back to the composer, with why: `message` says it. */
+async function givenBack(sending: Promise<unknown>, message: string = BACK.lost) {
   const error = await sending.then(
     () => null,
     (failed: unknown) => failed,
@@ -72,7 +73,8 @@ async function givenBack(sending: Promise<unknown>) {
   expect(error).toBeInstanceOf(Error);
   expect(error).not.toBeInstanceOf(OutcomeUnknownError);
   expect(unansweredSend(error)).toBe(false);
-  expect((error as Error).message).toBe(NOT_CONNECTED);
+  expect((error as Error).message).toBe(message);
+  expect(unsureSend(error)).toBe(message === BACK.unsure);
 }
 
 /** The rows on their way in the task's outbox. */
@@ -226,7 +228,6 @@ describe("a message on its way", () => {
     const sending = sendText(me, key, "Next");
     await until(me.client, (state) => going(state.transcripts[key]).length === 1);
     await answerHeld(me);
-    const sentId = me.sockets.at(-1)!.sent.findLast((frame) => frame.kind === "message.send")!.id;
 
     // The connection drops before the event or the answer reaches the client.
     me.hold.frames = [];
@@ -235,13 +236,9 @@ describe("a message on its way", () => {
     me.sockets.at(-1)!.socket.terminate();
     await until(me.client, (state) => state.connection.status === "reconnecting");
     me.clock.advance(RETRY_FIRST_MS);
-    // The snapshot's message names the command that sent it: one copy, its answer still due.
+    // The snapshot's message names the command that sent it: one copy, and that is its answer.
     await until(me.client, (state) => said(state.transcripts[key], "Next").length === 1);
-    await answerHeld(me);
     expect(copies(me, key, "Next")).toBe(1);
-
-    me.hold.when = null;
-    deliver(me, "result");
     const { messageId } = await sending;
     const rows = await settled(me, key, "Next");
     expect(rows.map((item) => item.id)).toEqual([messageId]);
@@ -250,57 +247,7 @@ describe("a message on its way", () => {
     expect(
       again.find((frame) => frame.t === "follow" && frame.stream === "task"),
     ).not.toHaveProperty("after");
-    // Sent again once, under its own id.
-    expect(again.filter((frame) => frame.kind === "message.send").map((frame) => frame.id)).toEqual(
-      [sentId],
-    );
-  });
-
-  it("F-081: read whole after its retry's answer is lost too, is one copy on every connection, sent no third time", async () => {
-    let whole = false;
-    const { me, key } = await idle({
-      rewrite: (frame) => {
-        if (whole && frame.t === "follow" && frame.stream === "task") delete frame.after;
-      },
-    });
-    holdAnswers(me);
-    const sending = sendText(me, key, "Next");
-    const lost = sending.then(
-      () => null,
-      (error: unknown) => error,
-    );
-    await until(me.client, (state) => going(state.transcripts[key]).length === 1);
-    await answerHeld(me);
-    expect(copies(me, key, "Next")).toBe(1);
-
-    // Second connection: the task read whole, and the same id's answer lost again.
-    me.hold.frames = [];
-    me.hold.when = (frame) => frame.t === "result";
-    whole = true;
-    me.sockets.at(-1)!.socket.terminate();
-    await until(me.client, (state) => state.connection.status === "reconnecting");
-    me.clock.advance(RETRY_FIRST_MS);
-    await until(me.client, (state) => said(state.transcripts[key], "Next").length === 1);
-    await answerHeld(me);
-    expect(copies(me, key, "Next")).toBe(1);
-    me.hold.frames = [];
-    me.sockets.at(-1)!.socket.terminate();
-    const error = await lost;
-    expect(error).toBeInstanceOf(OutcomeUnknownError);
-    expect(unansweredSend(error)).toBe(true);
-    expect(copies(me, key, "Next")).toBe(1);
-
-    // Third connection: read whole again, held, then let through.
-    me.hold.when = (frame) => frame.t === "task.snapshot" && frame.taskId === key;
-    me.clock.advance(2 * RETRY_FIRST_MS);
-    await heldUntil(me, () => me.hold.frames.some((each) => each.frame.t === "task.snapshot"));
-    me.hold.when = null;
-    deliver(me, "task.snapshot");
-    await until(me.client, (state) => state.transcripts[key]?.status === "ready");
-    expect(copies(me, key, "Next")).toBe(1);
-    expect(going(me.client.state.transcripts[key])).toEqual([]);
-    expect(me.sockets).toHaveLength(3);
-    expect(me.sockets[2]!.sent.some((frame) => frame.kind === "message.send")).toBe(false);
+    expect(again.some((frame) => frame.kind === "message.send")).toBe(false);
   });
 
   it("F-081: the same words sent twice are two rows, each replaced by its own command's message", async () => {
@@ -381,35 +328,22 @@ describe("a message on its way", () => {
     expect(said(me.client.state.transcripts[key], "Too late")).toEqual([]);
   });
 
-  it("F-081: whose answer is lost stays, is never sent again, and the engine's message replaces it", async () => {
+  it("F-081: whose answer is lost stays on its way, and the engine's message replaces it, sent no second time", async () => {
     const { me, key } = await idle();
-    holdAnswers(me);
-    const sending = sendText(me, key, "Next");
-    await until(me.client, (state) => going(state.transcripts[key]).length === 1);
-    await answerHeld(me);
-
-    // Dropped before the answer, sent again under its id, and dropped again before that answer.
-    me.hold.frames = [];
+    const { sending } = await sentOnce(me, key, "Next");
     me.sockets.at(-1)!.socket.terminate();
-    await until(me.client, (state) => state.connection.status === "reconnecting");
-    me.clock.advance(RETRY_FIRST_MS);
-    await answerHeld(me);
-    me.hold.frames = [];
-    me.sockets.at(-1)!.socket.terminate();
-    await keptBy(sending);
-    const [row] = going(me.client.state.transcripts[key]);
-    expect(row).toMatchObject({ text: "Next", unanswered: true });
-    expect(sendingLineFor(me.client.state.transcripts[key]!, true)).toBeNull();
+    await until(me.client, (state) => going(state.transcripts[key])[0]?.carried === "waiting");
+    expect(going(me.client.state.transcripts[key])).toMatchObject([{ text: "Next" }]);
 
     me.hold.when = null;
-    me.clock.advance(2 * RETRY_FIRST_MS);
+    me.clock.advance(RETRY_FIRST_MS);
     const rows = await settled(me, key, "Next");
-    expect(rows).toHaveLength(1);
-    expect(me.sockets).toHaveLength(3);
-    expect(me.sockets[2]!.sent.some((frame) => frame.kind === "message.send")).toBe(false);
+    expect(rows.map((item) => item.id)).toEqual([(await sending).messageId]);
+    expect(me.sockets).toHaveLength(2);
+    expect(me.sockets[1]!.sent.some((frame) => frame.kind === "message.send")).toBe(false);
   });
 
-  it("F-081: whose answer is lost lets the host's copies of its files go; refused, keeps them for the draft", async () => {
+  it("F-081: whose answer is lost lets the host's copies of its files go once the engine has it; refused, keeps them for the draft", async () => {
     const { me, key } = await idle();
     const store = new HostStore();
     const session = createEngineSession(me.client, { attachments: store });
@@ -430,15 +364,12 @@ describe("a message on its way", () => {
     me.hold.frames = [];
     me.sockets.at(-1)!.socket.terminate();
     await until(me.client, (state) => state.connection.status === "reconnecting");
-    me.clock.advance(RETRY_FIRST_MS);
-    await answerHeld(me);
-    me.hold.frames = [];
-    me.sockets.at(-1)!.socket.terminate();
-    await keptBy(sending);
-    expect(store.available()).toBe(room);
+    expect(store.available()).toBe(room - PNG.byteLength);
 
     me.hold.when = null;
-    me.clock.advance(2 * RETRY_FIRST_MS);
+    me.clock.advance(RETRY_FIRST_MS);
+    await sending;
+    expect(store.available()).toBe(room);
     await settled(me, key, "Next");
     await until(me.client, (state) => state.connection.status === "connected");
     await me.apply({ type: "archiveTask", key, stop: false, stamp: stamp(me.client) });
@@ -446,39 +377,30 @@ describe("a message on its way", () => {
     expect(store.available()).toBe(room - PNG.byteLength);
   });
 
-  it("F-081: whose task is closed before its answer is lost stays on its way, never given back, and is one copy when the task opens again", async () => {
+  it("F-081: whose task is closed before its answer is lost ends as sent, and is one copy when the task opens again", async () => {
     const { me, key } = await idle();
-    holdAnswers(me);
-    const sending = sendText(me, key, "Next");
-    await until(me.client, (state) => going(state.transcripts[key]).length === 1);
-    await answerHeld(me);
-
-    // The task closed while the answer is out, then that answer and its retry's are both lost.
+    const { sending } = await sentOnce(me, key, "Next");
+    // The task closed while the answer is out, then that answer is lost.
     me.client.unfollow(key);
     expect(me.client.state.transcripts[key]).toBeUndefined();
-    me.hold.frames = [];
     me.sockets.at(-1)!.socket.terminate();
     await until(me.client, (state) => state.connection.status === "reconnecting");
-    me.clock.advance(RETRY_FIRST_MS);
-    await answerHeld(me);
-    me.hold.frames = [];
-    me.sockets.at(-1)!.socket.terminate();
-    await keptBy(sending);
-
     me.hold.when = null;
-    me.clock.advance(2 * RETRY_FIRST_MS);
+    me.clock.advance(RETRY_FIRST_MS);
+    await sending;
+    expect(me.client.state.transcripts[key]).toBeUndefined();
+
     me.client.follow(key);
-    const rows = await settled(me, key, "Next");
-    expect(rows).toHaveLength(1);
-    expect(me.sockets).toHaveLength(3);
-    expect(me.sockets[2]!.sent.some((frame) => frame.kind === "message.send")).toBe(false);
+    expect(await settled(me, key, "Next")).toHaveLength(1);
+    expect(me.sockets).toHaveLength(2);
+    expect(me.sockets[1]!.sent.some((frame) => frame.kind === "message.send")).toBe(false);
   });
 
   it("F-081: sent and unanswered, given back when this client leaves its engine", async () => {
     const { me, key } = await idle();
     const { sending } = await sentOnce(me, key, "Next");
     me.client.disconnect();
-    await givenBack(sending);
+    await givenBack(sending, BACK.unsure);
   });
 
   /**
@@ -520,22 +442,22 @@ describe("a message on its way", () => {
     expect(arrivedSend(await keptBy(sending))).toBe(true);
   });
 
-  it("#4401: replaced by another session, never given back when an older engine names no commands", async () => {
+  it("#4401: replaced by another session, given back as one that may have arrived when an older engine names no commands", async () => {
     const { sending } = await replacedWhileSending(false, (frame) => {
       for (const message of (frame.messages ?? []) as Record<string, unknown>[])
         delete message.commandId;
     });
-    expect(arrivedSend(await keptBy(sending))).toBe(false);
+    await givenBack(sending, BACK.unsure);
   });
 
-  it("#4401: replaced by another session, never given back when the newest messages don't reach back to it", async () => {
+  it("#4401: replaced by another session, given back as one that may have arrived when the newest messages don't reach back to it", async () => {
     const { sending } = await replacedWhileSending(false, (frame) => {
       if (frame.t === "task.snapshot") Object.assign(frame, { messages: [], earlier: true });
     });
-    expect(arrivedSend(await keptBy(sending))).toBe(false);
+    await givenBack(sending, BACK.unsure);
   });
 
-  it("#4401: replaced by another session that stops before it could look, never given back", async () => {
+  it("#4401: replaced by another session that stops before it could look, given back as one that may have arrived", async () => {
     const { me, key, server } = await idle();
     const { sending } = await sentOnce(me, key, "Next");
     const next = await peer(server.address);
@@ -545,7 +467,7 @@ describe("a message on its way", () => {
     me.client.stop();
     await heldUntil(next, () => next.hold.frames.length > 0);
     next.client.stop();
-    expect(arrivedSend(await keptBy(sending))).toBe(false);
+    await givenBack(sending, BACK.unsure);
   });
 
   it("F-081: sent and unanswered, given back when this client goes to another engine", async () => {
@@ -553,7 +475,7 @@ describe("a message on its way", () => {
     const other = await engine([]);
     const { sending } = await sentOnce(me, key, "Next");
     void me.client.connect({ url: other.address });
-    await givenBack(sending);
+    await givenBack(sending, BACK.unsure);
   });
 
   it("F-081: sent and unanswered, given back when another engine answers at its address", async () => {
@@ -564,12 +486,12 @@ describe("a message on its way", () => {
     me.routeTo(await engine([]));
     me.hold.when = null;
     me.clock.advance(RETRY_FIRST_MS);
-    await givenBack(sending);
+    await givenBack(sending, BACK.unsure);
     expect(me.sockets.at(-1)!.requested).toBe(server.address);
     expect(going(me.client.state.transcripts[key])).toEqual([]);
   });
 
-  it("F-081 F-282: a new task's first message whose answer is lost stays, as any send does, and says its task was made", async () => {
+  it("F-081 F-282: a new task's first message whose answer is lost is in its task once, sent no second time", async () => {
     const { address } = await engine([[], []]);
     const me = await peer(address);
     const botId = await bot(me);
@@ -584,29 +506,20 @@ describe("a message on its way", () => {
     me.hold.when = (frame) =>
       frame.t === "task.events" || (frame.t === "result" && sends().has(frame.id));
     const creating = me.apply({ type: "createTask", botId, text: "First", label: null });
-    creating.catch(() => {});
     const key = await until(me.client, (state) =>
       Object.keys(state.transcripts).find((each) => going(state.transcripts[each]).length === 1),
     );
     await answerHeld(me);
     me.hold.frames = [];
     me.sockets.at(-1)!.socket.terminate();
-    await until(me.client, (state) => state.connection.status === "reconnecting");
-    me.clock.advance(RETRY_FIRST_MS);
-    await answerHeld(me);
-    me.hold.frames = [];
-    me.sockets.at(-1)!.socket.terminate();
-    // The engine's answer to the task's own command made it: only the message's answer was lost.
-    expect(newTaskMade(await keptBy(creating))).toBe(true);
-    expect(going(me.client.state.transcripts[key])).toMatchObject([
-      { text: "First", unanswered: true },
-    ]);
+    await until(me.client, (state) => going(state.transcripts[key])[0]?.carried === "waiting");
 
     me.hold.when = null;
-    me.clock.advance(2 * RETRY_FIRST_MS);
+    me.clock.advance(RETRY_FIRST_MS);
+    expect((await creating).key).toBe(key);
     await settled(me, key, "First");
     expect(copies(me, key, "First")).toBe(1);
-    expect(me.sockets[2]!.sent.some((frame) => frame.kind === "message.send")).toBe(false);
+    expect(me.sockets[1]!.sent.some((frame) => frame.kind === "message.send")).toBe(false);
   });
 
   it("F-081 F-282: a new task made before its message, whose own answer is lost, sent nothing of it, so it is given back", async () => {
@@ -624,7 +537,7 @@ describe("a message on its way", () => {
     await answerHeld(me);
     me.hold.frames = [];
     me.sockets.at(-1)!.socket.terminate();
-    await givenBack(creating);
+    await givenBack(creating, NOT_CONNECTED);
     // Its task.create carried no message, and its message was never sent.
     const sent = me.sockets.flatMap(({ sent }) => sent);
     const creates = sent.filter((frame) => frame.kind === "task.create");
@@ -743,7 +656,7 @@ describe("a message on its way", () => {
     await until(me.client, (state) => going(state.transcripts[key]).length === 0);
     release();
   });
-  it("F-282: losing both answers to a new task with a linked task must not hand back a delivered message", async () => {
+  it("F-282: a new task with a linked task whose answers are lost goes again under its id, and is one task", async () => {
     const { me, key, botId } = await idle();
     const threads = await me.apply({ type: "linkTasks", keys: [key] });
     expect(threads).toHaveLength(1);
@@ -769,11 +682,10 @@ describe("a message on its way", () => {
     expect(me.hold.frames[0]!.frame.made).toEqual(first.made);
     me.hold.frames = [];
     me.sockets.at(-1)!.socket.terminate();
-    const error = await creation;
-    const wouldRestore = !unansweredSend(error);
+    await until(me.client, (state) => state.connection.status === "reconnecting");
     me.hold.when = null;
     me.clock.advance(2 * RETRY_FIRST_MS);
-    await until(me.client, (state) => state.connection.status === "connected");
+    expect(await creation).toMatchObject({ key: firstKey });
     await me.apply({ type: "openSession", key: firstKey });
     const matching = (task: string) =>
       me.client
@@ -785,25 +697,12 @@ describe("a message on its way", () => {
             message.links[0]?.taskId === key,
         ) ?? [];
     await until(me.client, () => matching(firstKey).length === 1);
-    const keys = [firstKey];
-    if (wouldRestore) {
-      const again = await me.apply(command);
-      expect(again.key).not.toBe(firstKey);
-      await until(me.client, () => matching(again.key).length === 1);
-      keys.push(again.key);
-    }
-    const copies = keys.reduce((sum, each) => sum + matching(each).length, 0);
-    expect(copies).toEqual(1);
-    expect(wouldRestore).toBe(false);
-    // Whether its task was made is not known: the composer says to look at the bot's tasks.
-    expect(error).toBeInstanceOf(OutcomeUnknownError);
-    expect(newTaskMade(error)).toBe(false);
     // Sent again only under its own id, never as a second command.
-    const creates = me.sockets
-      .flatMap(({ sent }) => sent)
-      .filter((frame) => frame.kind === "task.create" && frame.id === first.id);
-    expect(creates).toHaveLength(2);
-    expect(me.sockets[2]!.sent.some((frame) => frame.kind === "task.create")).toBe(false);
+    const creates = me.sockets.map(
+      ({ sent }) =>
+        sent.filter((frame) => frame.kind === "task.create" && frame.id === first.id).length,
+    );
+    expect(creates).toEqual([1, 1, 1]);
   });
 
   it("F-282: a new task with a linked task, sent and unanswered, is given back when this client leaves its engine", async () => {
@@ -815,7 +714,7 @@ describe("a message on its way", () => {
     creating.catch(() => {});
     await answerHeld(me);
     me.client.disconnect();
-    await givenBack(creating);
+    await givenBack(creating, BACK.unsure);
   });
 
   // A task made with no message in it is no send: what it ends with is as it was.
@@ -838,14 +737,14 @@ describe("a message on its way", () => {
       await answerHeld(me);
       me.hold.frames = [];
       me.sockets.at(-1)!.socket.terminate();
-      if (how === "createTask") return givenBack(creating);
+      if (how === "createTask") return givenBack(creating, NOT_CONNECTED);
       const error = await creating.catch((failed: unknown) => failed);
       expect(error).toBeInstanceOf(OutcomeUnknownError);
       expect(unansweredSend(error)).toBe(false);
     });
   }
   it.each(["event", "snapshot"])(
-    "F-282: the first message confirmed by its command ID in a %s is success even if both command replies are lost",
+    "F-282: the first message confirmed by its command ID in a %s is success even if the command's reply is lost",
     async (source) => {
       const { address } = await engine([[], []]);
       let snapshot = false;
@@ -881,13 +780,10 @@ describe("a message on its way", () => {
       me.sockets.at(-1)!.socket.terminate();
       await until(me.client, (state) => state.connection.status === "reconnecting");
       me.clock.advance(RETRY_FIRST_MS);
-      await answerHeld(me);
-      await until(me.client, () => confirmed().length === 1);
-      expect(sends().map((frame) => frame.id)).toEqual([commandId, commandId]);
-      expect(going(me.client.state.transcripts[key])).toHaveLength(0);
-      me.hold.frames = [];
-      me.sockets.at(-1)!.socket.terminate();
       const { task, error } = await creation;
+      expect(confirmed()).toHaveLength(1);
+      expect(sends().map((frame) => frame.id)).toEqual([commandId]);
+      expect(going(me.client.state.transcripts[key])).toHaveLength(0);
       expect(unansweredSend(error)).toBe(false);
       expect(newTaskMade(error)).toBe(false);
       expect(task?.key).toBe(key);

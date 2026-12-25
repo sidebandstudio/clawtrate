@@ -2822,6 +2822,19 @@ export function refusedOwnSkill(error: unknown): boolean {
 }
 
 /**
+ * A message given back to the composer whose answer never came, so the task may hold it. Said by
+ * the error's own field, never by its words.
+ */
+export function unsureSend(error: unknown): boolean {
+  return (error as { kind?: unknown } | null | undefined)?.kind === "send-unsure";
+}
+
+/** A message the person took back while its answer was out. Said by the error's own field. */
+export function takenBackSend(error: unknown): boolean {
+  return (error as { kind?: unknown } | null | undefined)?.kind === "send-taken-back";
+}
+
+/**
  * New work refused because its bot has used its tokens for the week: whose limit, how many, until
  * when, and whether this person may change it. Said by the error's own field, never by its words;
  * null for any other error, and for one whose fields don't say all of it.
@@ -2847,7 +2860,9 @@ export type RefusedKind =
   | "undo-blocked"
   | "undo-unfinished"
   | "undo-unknown"
-  | "own-skill";
+  | "own-skill"
+  | "send-unsure"
+  | "send-taken-back";
 
 /**
  * A message the engine-client sent and never had an answer for: it is in its task, or still on its
@@ -2935,7 +2950,11 @@ export function refusalFields(error: unknown): {
           ? "undo-unfinished"
           : refusedOwnSkill(error)
             ? "own-skill"
-            : null;
+            : unsureSend(error)
+              ? "send-unsure"
+              : takenBackSend(error)
+                ? "send-taken-back"
+                : null;
   const files = refusedFiles(error);
   const weekLimit = refusedWeekLimit(error);
   const others = {
