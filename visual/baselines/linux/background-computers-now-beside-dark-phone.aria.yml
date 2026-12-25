@@ -1,6 +1,6 @@
 - status
 - region "Computers":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Computers" [level=3]
   - button "Add computer"
   - text: Clawtrate also runs in the background on this Mac You're let in. Those bots are now beside yours.

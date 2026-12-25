@@ -1,6 +1,6 @@
 - status
 - region "Computers":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Computers" [level=3]
   - button "Add computer"
   - text: Clawtrate also runs in the background on this Mac Sharing is off there. Connecting turns it on, so phones and other apps can connect with a setup code.

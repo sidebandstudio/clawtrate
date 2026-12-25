@@ -3,7 +3,7 @@
   - text: Clawtrate on homelab isn't the one this Mac knew, so its bots and chats may be different.
   - button "Dismiss notice"
 - region "homelab Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "homelab Your bots" [level=3]
   - text: Connected · over SSH
   - button "What your bots run on"

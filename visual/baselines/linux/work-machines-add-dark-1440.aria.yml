@@ -27,7 +27,7 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "Add a computer":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "Add a computer" [level=3]
   - text: Run your bots on another computer Good once, until 5:45 PM.
   - code: PICTURESONLYABCDEFGH
