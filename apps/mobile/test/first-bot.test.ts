@@ -14,6 +14,7 @@ import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createAttached } from "../src/attached.ts";
+import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
 import { FirstBot } from "../src/screens/FirstBot.tsx";
 import { StarterCard } from "../src/components/StarterCard.tsx";
 import { createDrafts } from "../src/drafts.ts";
@@ -72,7 +73,7 @@ const account = (provider: string): GatewayAccount => ({
   logoutSupported: false,
 });
 
-async function phone(providers = ["codex"], gatewayId = "garden") {
+async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarScreenValue) {
   const stamp = { gatewayId, target: 1, connectedAt: 3 };
   let state: ClawtrateState = {
     ...initialState,
@@ -171,7 +172,8 @@ async function phone(providers = ["codex"], gatewayId = "garden") {
   }
   let view!: ReactTestRenderer;
   await act(async () => {
-    view = create(createElement(Screens, { layout: "phone" }));
+    const screens = createElement(Screens, { layout: "phone" });
+    view = create(bar ? createElement(NavBarScreen.Provider, { value: bar }, screens) : screens);
   });
   onTestFinished(async () => {
     await act(async () => view.unmount());
@@ -214,6 +216,19 @@ it("F-005: only a current empty engine roster with manage access offers a first 
   await p.revise({ connection, bots: [plainBot("ada", "ada")] });
   expect(p.flow.first).toBeNull();
   expect(p.flow.starters).toBeNull();
+});
+
+it("#5795: under Home's navigation bar, the first bot's message box measures its room for the keyboard in the window", async () => {
+  const keyboardRoom = (p: Awaited<ReturnType<typeof phone>>) => {
+    let node = p.host("composer-field");
+    while (node.type !== ("KeyboardAvoidingView" as never)) node = node.parent!;
+    return node.props.automaticOffset;
+  };
+  // Home's content starts below the bar: measured from there, the keyboard covered the box.
+  expect(
+    keyboardRoom(await phone(["codex"], "garden", { setOptions: vi.fn(), holdBack: vi.fn() })),
+  ).toBe(true);
+  expect(keyboardRoom(await phone())).toBe(false);
 });
 
 it("F-005: Runs on offers two radio pills only when both agents are ready and names the chosen plan", async () => {
