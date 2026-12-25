@@ -3,8 +3,10 @@
 // window has said it, and "A new device joined as you: ‹name›." for each that joined as this person,
 // until they close it or that device is gone.
 // One from while this device was away can be told again by its engine, and is said once a launch.
+// And of a computer just added, how many devices are marked there already (`markedAlready`).
 
 import type { DeviceJoined, DeviceMarked, EngineClient } from "@clawtrate/engine-client";
+import { connectionOf, sameConnection } from "./paired-devices.ts";
 
 /** The most that wait to be said, and that are kept after; the oldest go first. */
 const MAX_WAITING = 8;
@@ -94,6 +96,64 @@ function deviceNews<T extends { deviceId: string; missed: boolean }>(
     find: (id) => [...waiting, ...lately].find((each) => each.id === id) ?? null,
     stop() {
       for (const homeId of [...followed.keys()]) unfollow(homeId);
+    },
+  };
+}
+
+export interface MarkedAlready {
+  /** This computer was added just now: its other marked devices are counted, once it is connected. */
+  look(homeId: string, client: EngineClient): void;
+  /** What there is to say on that computer: `count` is never 0. */
+  on(homeId: string): { id: string; count: number; client: EngineClient } | null;
+  /** It was said. */
+  said(id: string): void;
+  stop(): void;
+}
+
+/** `changed`: there is something to say on a computer, or no more. An older engine says nothing. */
+export function markedAlready(changed: () => void): MarkedAlready {
+  const looking = new Map<string, () => void>();
+  const waiting = new Map<string, { id: string; count: number; client: EngineClient }>();
+  let made = 0;
+  const end = (homeId: string) => {
+    looking.get(homeId)?.();
+    looking.delete(homeId);
+  };
+  return {
+    look(homeId, client) {
+      end(homeId);
+      let over = false;
+      let asked: ReturnType<typeof connectionOf> = null;
+      const check = async () => {
+        const at = connectionOf(client);
+        // One read for each connection: one that broke off is read again on the next.
+        if (over || at === null || (asked !== null && sameConnection(asked, at))) return;
+        asked = at;
+        const devices = await client.read("devices.list", {}).catch(() => null);
+        if (over || !Array.isArray(devices)) return;
+        end(homeId);
+        const count = devices.filter((each) => each?.mayUnmark === true).length;
+        if (count === 0) return;
+        waiting.set(homeId, { id: `already-${++made}`, count, client });
+        changed();
+      };
+      const unfollow = client.store.subscribe(() => void check());
+      looking.set(homeId, () => {
+        over = true;
+        unfollow();
+      });
+      void check();
+    },
+    on: (homeId) => waiting.get(homeId) ?? null,
+    said(id) {
+      for (const [homeId, each] of waiting)
+        if (each.id === id) {
+          waiting.delete(homeId);
+          changed();
+        }
+    },
+    stop() {
+      for (const homeId of [...looking.keys()]) end(homeId);
     },
   };
 }

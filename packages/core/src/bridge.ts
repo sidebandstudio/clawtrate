@@ -443,7 +443,7 @@ export type BridgeCommand =
   | { type: "ownMarkEnd"; id: string }
   | { type: "ownMarkTerminal"; homeId: string }
   | { type: "ownMarkDrop" }
-  /** The notice of another device marked as the owner's own was said (`deviceMarked`). */
+  /** The notice of a device marked as the owner's own was said (`deviceMarked`, `markedAlready`). */
   | { type: "dismissDeviceMarked"; id: string }
   /** The notice of a computer whose engine is another one now was said (`newEngine`). */
   | { type: "dismissNewEngine"; id: string }

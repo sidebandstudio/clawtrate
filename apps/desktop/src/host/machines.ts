@@ -78,7 +78,7 @@ import {
   type Transport,
 } from "@clawtrate/machines";
 import { windowSession } from "./engine-runtime.ts";
-import { deviceJoins, deviceMarks } from "./device-marks.ts";
+import { deviceJoins, deviceMarks, markedAlready } from "./device-marks.ts";
 import type { JoinedDevice } from "./paired-devices.ts";
 import { keyedSocket, keyUrl, showsKey } from "./key-way.ts";
 import { throughSocket } from "./machine-socket.ts";
@@ -1006,6 +1006,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   >();
   const marks = deviceMarks(() => refresh());
   const joins = deviceJoins(() => refresh());
+  const already = markedAlready(() => refresh());
   let previous: BotHome[] | undefined;
   let work: ClawtrateState["workMachines"];
   /** The computers that run the bots, by their shown names; the same list while none changed. */
@@ -1054,6 +1055,18 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       sayingEngine = { id: newEngine.id, name };
     return { ...state, newEngine: sayingEngine };
   };
+  /** On a computer added just now, with how many devices are marked there already. */
+  let sayingAlready: ClawtrateState["markedAlready"];
+  const withAlready = (state: ClawtrateState): ClawtrateState => {
+    const homeId = focusedId();
+    const told = already.on(homeId);
+    if (told === null) return state;
+    const { id, count, client } = told;
+    const computer = toldOn(state, { homeId, client });
+    if (sayingAlready?.id !== id || sayingAlready.computer !== computer)
+      sayingAlready = { id, computer, count };
+    return { ...state, markedAlready: sayingAlready };
+  };
   /** With the next device that joined as this person to say. */
   let sayingJoined: ClawtrateState["deviceJoined"];
   const withJoined = (state: ClawtrateState): ClawtrateState => {
@@ -1068,7 +1081,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /** What a bot on another computer asks of the person (`computerAsking`), whichever is shown. */
   let computerAsks: ClawtrateState["computerAsks"];
   const snapshot = (): ClawtrateState => {
-    const state = withNewEngine(withJoined(withMarked(withHomes(withShownWork(shown())))));
+    const state = withAlready(
+      withNewEngine(withJoined(withMarked(withHomes(withShownWork(shown()))))),
+    );
     return computerAsks === undefined ? state : { ...state, computerAsks };
   };
   const withHomes = (state: ClawtrateState): ClawtrateState => {
@@ -2235,6 +2250,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     }
     const added = machine;
     const held = newKey;
+    const first = added.kept === null;
     const end = () => void endRun(added);
     staying?.addEventListener("abort", end, { once: true });
     await setUp(added, () =>
@@ -2283,6 +2299,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             note("connect", failed);
             return false;
           }
+          if (first && added.client) already.look(added.id, added.client);
           if (staying === undefined && !(await openAdded(added.id, signal)) && run !== null)
             run = { ...run, opened: false };
           // Done once the switch's own write has landed too.
@@ -2431,7 +2448,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (page !== null) page.failed = null;
     const connects = async (signal: AbortSignal) => {
       machine.mismatch = null;
+      const first = machine.kept === null;
       failed = await connectOver(machine, signal, "add", Date.now(), given);
+      if (failed === null && first && machine.client) already.look(machine.id, machine.client);
       if (failed !== null) note("connect", failed);
       else if (page === null) opened = await openAdded(machine.id, signal);
       waited = computers.setup.waited;
@@ -2844,6 +2863,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           }
           if (command.type === "dismissDeviceMarked") {
             marks.said(command.id);
+            already.said(command.id);
             return Promise.resolve(undefined as never);
           }
           if (command.type === "dismissNewEngine") {
@@ -2930,6 +2950,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
               page === null ? homeId : undefined,
               waits,
               page === null ? null : engineOf(page),
+              already.look,
             );
           const answer = isOnItself(link)
             ? await addByKey(link, homeId, add, release)
@@ -3163,6 +3184,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       unfollowComputers();
       marks.stop();
       joins.stop();
+      already.stop();
       for (const machine of machines) {
         machine.unfollow();
         machine.update?.stop();
