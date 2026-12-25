@@ -332,6 +332,7 @@ it("#4187: a late message waits for its start, with when it was asked and when i
   const service = await chatService();
   const engine = await chatEngine(service);
   const linkId = await engine.link();
+  service.ahead += 20 * 60_000;
   engine.clock.advance(20 * 60_000);
   await soon(() => expect(service.signedIn).toHaveLength(2));
   await soon(() => expect(engine.links()?.reachable).toBe(true));

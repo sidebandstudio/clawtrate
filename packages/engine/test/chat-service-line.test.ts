@@ -443,8 +443,12 @@ it("#4187: an end that is told again still says why, until its person takes it o
   await soon(() => expect(engine.links()?.links).toMatchObject([{ id: kept }]));
 });
 
-it("#4187: what the person was told won't run is stopped, and nothing of it is posted", async () => {
+it.each([
+  ["#4187: what the person was told won't run is stopped, and nothing of it is posted", 0],
+  ["#5841: the same on a computer whose clock is twelve minutes ahead", -12 * 60_000],
+])("%s", async (_, ahead) => {
   const service = await chatService();
+  service.ahead = ahead;
   const engine = await chatEngine(service, {
     answer: () => [
       { type: "pause", ms: 1_000 },

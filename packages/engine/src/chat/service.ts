@@ -470,7 +470,7 @@ export class ChatServices {
    * press was about waits again, and so does its card there.
    */
   #late(linkId: string, eventId: string): void {
-    const seq = this.chat.late(linkId, eventId);
+    const seq = this.chat.late(linkId, eventId, this.#ahead);
     const sign = seq !== undefined && this.#signs.get(seq);
     if (sign) this.#signs.set(seq, { ...sign, late: true });
   }
