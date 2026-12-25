@@ -797,7 +797,7 @@ describe("OpenCode's prices", () => {
     expect(s.refusal("bot.update", { botId: "otto", model: "opencode/unsaid" })).toBe(HELD);
     expect(await readsAfter(MODELS_EMPTY_KEEP_MS - 1)).toBe(2);
     // The next that come count, and a list with all of them stands for the day.
-    list.now = [model(PAID, true, "Paid")];
+    list.now = [model(PAID, true, "Paid"), model("opencode/other", false)];
     expect(await readsAfter(1)).toBe(3);
     expect(await s.run(s.chat())).toMatchObject({ failureMessage: wontRun("Paid") });
     expect(await readsAfter(MODELS_EMPTY_KEEP_MS)).toBe(3);
@@ -859,6 +859,8 @@ describe("with a team", () => {
   it("#5570: a Manager's app has which choices are closed and nothing of the account, a Member's neither", async () => {
     const s = await setup();
     hasRead(s);
+    addPerson(s.db, "kit", "manager");
+    addPerson(s.db);
     const scopes = ["read", "operate", "manage"] as const;
     const kit = addDevice(s.record, s.db, "kit", [...scopes]);
     const sam = addDevice(s.record, s.db, "sam", [...scopes]);
@@ -869,8 +871,6 @@ describe("with a team", () => {
       return peer;
     };
     const apps = { mine: await owner(server.port), kits: await enter(kit), sams: await enter(sam) };
-    addPerson(s.db, "kit", "manager");
-    addPerson(s.db);
     const google = async (peer: Peer) => {
       peer.send({ t: "follow", stream: "shell" });
       for (;;) {

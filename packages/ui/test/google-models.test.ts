@@ -415,7 +415,8 @@ describe("a bot's access", () => {
     const sends = (bot: Bot, bots = desk.bots) => {
       const account = { ...desk, bots };
       const given = { account, bot, busy: false, send, offer, onToggle: () => {} };
-      return words(createElement(AbilityRows, given)).split("Send email")[1]!;
+      // The note under Save drafts names it too: the last is the row's own.
+      return words(createElement(AbilityRows, given)).split("Send email").at(-1)!;
     };
     const stale = [{ ...desk.bots[0]!, send: "stale" as const }];
     for (const bots of [desk.bots, stale]) {
