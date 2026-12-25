@@ -46,6 +46,7 @@ import { Refusal, type RefusalReason } from "./refusal.ts";
 import { closedLine, defaultServeHome } from "./serve.ts";
 import { shellWord } from "./shell-word.ts";
 import { PORT_TAKEN_EXIT, PortTakenError } from "./start.ts";
+import { updateRunning } from "./update-lock.ts";
 
 export { CARRIED_ENV, SERVICE_LABEL };
 /** The systemd user unit's name. */
@@ -941,6 +942,17 @@ async function install(
   const stateNow = async () => system.stateOf(await starter(system.state));
   const finish = (first: string, retriedAt?: number): Promise<void> =>
     finishInstall(options, system, { home, homeFlag, json }, first, notCarried, retriedAt);
+  /**
+   * An update that goes on, or a going back, starts the engine itself, on the version it ends on.
+   * Started here meanwhile, that could be the version it leaves, or cut the other one's start short.
+   */
+  const leaveToUpdate = () => {
+    if (updateRunning(dirname(dirname(dirname(options.entry)))) === undefined) return;
+    throw new Refusal(
+      `The engine's program is being updated or going back, which starts the engine itself; nothing is changed. To see how it went: ${options.program ?? PROGRAM_NAME} status${homeFlag}`,
+      "busy",
+    );
+  };
   if (found.kind === "ours" && found.text === text) {
     // The same unit: started when the system has not loaded it or it is not running. One whose
     // runs end on a taken port, its engine not answering, is started afresh and watched below.
@@ -953,6 +965,7 @@ async function install(
     // Its service's engine stays closed until a restart, which tries again. Nothing is asked in
     // between, and a start still under way says so instead (`settling`): it is left to finish.
     if (older?.held === true) {
+      leaveToUpdate();
       const logged = statSync(log, { throwIfNoEntry: false })?.size ?? 0;
       await runAll(starter, system, system.restart, options.stopWaitMs);
       return finish(
@@ -1020,6 +1033,8 @@ async function install(
   if (moves !== undefined && !json) {
     options.stdout.write(`The service runs on ${moves}; it moves to ${home}.\n`);
   }
+  // Run by a version no longer in use, the unit would name that version's own folder.
+  if (found.kind === "ours" && !current) leaveToUpdate();
   prepareHome(home);
   writeUnit(system.file, text);
   await runAll(
