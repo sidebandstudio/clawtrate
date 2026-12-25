@@ -2,7 +2,7 @@
 // what may be asked and how its answer reads. It loads nothing else of the engine, so the app's
 // main process can ask without loading one.
 import { lstatSync } from "node:fs";
-import { connect } from "node:net";
+import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 
 /** `serve`'s home when none is given: a folder of its own, apart from the app's engine. */
@@ -150,17 +150,33 @@ export function askControlWithin(
   } catch (error) {
     return Promise.reject(error instanceof Error ? error : new Error(String(error)));
   }
+  return askOn(connect(path), "connect", request, waitMs);
+}
+
+/**
+ * Sends `request` on `socket` once it says `ready`, and resolves with the one answer it reads until
+ * the engine ends the connection, waiting `waitMs` for it. `failure` says what an error means.
+ */
+export function askOn(
+  socket: Socket,
+  ready: "connect" | "secureConnect",
+  request: ControlRequest,
+  waitMs: number,
+  failure: (
+    error: NodeJS.ErrnoException,
+    answerRead: boolean,
+  ) => ControlAnswer | Error = controlFailure,
+): Promise<ControlAnswer> {
   return new Promise((resolve, reject) => {
-    const socket = connect(path);
     const chunks: Buffer[] = [];
     const wait = setTimeout(() => socket.destroy(new NoAnswerError()), waitMs);
     socket.once("close", () => clearTimeout(wait));
-    socket.on("connect", () => socket.write(`${JSON.stringify(request)}\n`));
+    socket.on(ready, () => socket.write(`${JSON.stringify(request)}\n`));
     socket.on("data", (chunk: Buffer) => chunks.push(chunk));
     socket.on("error", (error: NodeJS.ErrnoException) => {
-      const failure = controlFailure(error, chunks.length > 0);
-      if (failure instanceof Error) reject(failure);
-      else resolve(failure);
+      const failed = failure(error, chunks.length > 0);
+      if (failed instanceof Error) reject(failed);
+      else resolve(failed);
     });
     socket.on("end", () => {
       try {

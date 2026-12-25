@@ -13,6 +13,7 @@ import type { AgentSetUp } from "./agents/setup.ts";
 import type { GoogleOptions } from "./connections/accounts.ts";
 import { askControl, NoEngineError, type ControlAnswer, type ControlRequest } from "./control.ts";
 import { defaultServeHome, launcherFile } from "./control-client.ts";
+import { checkWindowsHome, type WindowsHomeCheck } from "./home-windows.ts";
 import {
   openCodeSocket,
   openMarkSocket,
@@ -175,6 +176,8 @@ export interface RunServeOptions {
   personHome: string;
   /** This computer's system: the control socket's path is measured for it. */
   platform: NodeJS.Platform;
+  /** On Windows, what checks the home before anything in it is read (`checkWindowsHome`). */
+  checkHome?: WindowsHomeCheck;
   /** What installs an agent's program and starts its sign-in. */
   setUp: AgentSetUp;
   /** What starts the engine's own update outside its service (`update-calls.ts`). */
@@ -306,8 +309,14 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     strict: true,
     allowPositionals: false,
   });
-  const home = homeOf(values.home, options.personHome);
+  const asked = homeOf(values.home, options.personHome);
   const port = parsePort(values.port);
+  // On Windows the home is checked, and made when missing, before anything in it is read; its full
+  // path is the one used from then on.
+  const home =
+    options.platform === "win32"
+      ? (await (options.checkHome ?? checkWindowsHome)(asked, "serve")).home
+      : asked;
   // A settings file that can't be read or understood fails the start before anything else.
   readKept(home);
   rotateServiceLog(home, options.env[SERVICE_ENV] === "1");
@@ -373,13 +382,6 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   return { engine, closed };
 }
 
-/** The line for a command that is not available on `platform`; undefined where it is. */
-export const personCommandUnavailable = (
-  command: string,
-  platform: NodeJS.Platform,
-): string | undefined =>
-  platform === "win32" ? `clawtrate-engine ${command} is not available on Windows yet.` : undefined;
-
 export interface ControlCommandOptions {
   /** The arguments after the command. */
   argv: readonly string[];
@@ -388,6 +390,8 @@ export interface ControlCommandOptions {
   program?: string;
   /** This computer's system: the control socket's path is measured for it. */
   platform: NodeJS.Platform;
+  /** On Windows, what checks the home before its control file is read (`checkWindowsHome`). */
+  checkHome?: WindowsHomeCheck;
   stdout: Writable;
   /** Root, for `pair`: the computer's administrator, whose code never waits for a yes. */
   euid?: number;
@@ -488,7 +492,7 @@ const noMark = (reason: string): Refusal | undefined =>
       ? new Refusal(`${reason} No code was made.`, "mark-not-administrator")
       : undefined;
 
-type ControlPlace = Pick<ControlCommandOptions, "platform" | "program"> & {
+type ControlPlace = Pick<ControlCommandOptions, "platform" | "program" | "checkHome"> & {
   home: string;
   given: string | undefined;
 };
@@ -497,17 +501,23 @@ type ControlPlace = Pick<ControlCommandOptions, "platform" | "program"> & {
 const placeOf = (
   home: string,
   given: string | undefined,
-  { platform, program }: ControlCommandOptions,
-): ControlPlace => ({ home, given, platform, ...(program !== undefined && { program }) });
+  { platform, program, checkHome }: ControlCommandOptions,
+): ControlPlace => ({
+  home,
+  given,
+  platform,
+  ...(program !== undefined && { program }),
+  ...(checkHome && { checkHome }),
+});
 
 async function ask(
-  { home, given, platform, program = PROGRAM_NAME }: ControlPlace,
+  { home, given, platform, program = PROGRAM_NAME, checkHome }: ControlPlace,
   request: ControlRequest,
   refused: (reason: string) => Error | undefined = () => undefined,
 ): Promise<ControlAnswer & { ok: true }> {
   let answer: ControlAnswer;
   try {
-    answer = await askControl(home, request, platform);
+    answer = await askControl(home, request, platform, checkHome);
   } catch (error) {
     if (error instanceof NoEngineError) {
       throw new Refusal(
@@ -1074,9 +1084,12 @@ export async function runStatus(
     return updated === undefined ? said : `${said}\n${lastUpdateLine(updated, command, version)}`;
   };
   // An engine not open to apps answers its status with why (`ClosedControl`), never `ok`.
-  const closed = await askControl(home, { request: "status" }, options.platform).catch(
-    () => undefined,
-  );
+  const closed = await askControl(
+    home,
+    { request: "status" },
+    options.platform,
+    options.checkHome,
+  ).catch(() => undefined);
   if (closed?.ok === false && (closed.reason === "settling" || closed.reason === "held")) {
     options.stdout.write(
       json
@@ -1273,6 +1286,8 @@ export async function runLanOff(options: ControlCommandOptions): Promise<void> {
 export async function runSharingOff(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, false);
   const home = homeOf(values.home, options.personHome);
-  await ask({ home, given: values.home, platform: options.platform }, { request: "sharing-off" });
+  const { platform, checkHome } = options;
+  const where = { home, given: values.home, platform, ...(checkHome && { checkHome }) };
+  await ask(where, { request: "sharing-off" });
   options.stdout.write("Sharing is off. Every device has to pair again.\n");
 }

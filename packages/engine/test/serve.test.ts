@@ -38,7 +38,6 @@ import {
 } from "../src/control.ts";
 import {
   defaultServeHome,
-  personCommandUnavailable,
   pairLink,
   runPair,
   runServe,
@@ -2346,19 +2345,6 @@ describe("--json", () => {
       '{"refused":"no-address"}\n',
     );
     expect(refusalJson(new Error("Anything else."))).toBe('{"refused":"failed"}\n');
-  });
-});
-
-describe("on Windows", () => {
-  it("says in one line that the commands are not available yet", () => {
-    expect(personCommandUnavailable("serve", "win32")).toBe(
-      "clawtrate-engine serve is not available on Windows yet.",
-    );
-    expect(personCommandUnavailable("pair", "win32")).toBe(
-      "clawtrate-engine pair is not available on Windows yet.",
-    );
-    expect(personCommandUnavailable("serve", "darwin")).toBeUndefined();
-    expect(personCommandUnavailable("pair", "linux")).toBeUndefined();
   });
 });
 
