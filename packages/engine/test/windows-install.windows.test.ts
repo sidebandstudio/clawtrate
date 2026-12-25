@@ -5,15 +5,17 @@
 // PowerShell alone (`PSExecutionPolicyPreference`, the process scope). A hosted runner has one set
 // for the machine, so a PC where nobody set any, and one with each other scope set, are stood in for:
 // `scopes` gives that one PowerShell, while it reads its policies, registry hives of the test's own
-// in the place of the machine's and the person's. A PowerShell takes 11 to 14 seconds to start on a
-// hosted runner and the file has minutes in all, so a case starts no more than it needs, some at
-// once. Elsewhere these cases are skipped; the engine's side of the same rules is checked with
-// stand-ins in agents.test.ts.
-import { spawnSync } from "node:child_process";
+// in the place of the machine's and the person's. In a profile that no PowerShell ran in before, one
+// took about 22 seconds here on a hosted runner, two at once 25 and four at once about 40. So the
+// cases run side by side, each with a profile, hives and a lock of its own. The one that counts
+// processes and needs the lock an install really takes runs alone, last. Elsewhere these cases are
+// skipped; the engine's side of the same rules is checked with stand-ins in agents.test.ts.
+import { execFile, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -21,8 +23,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { promisify } from "node:util";
 import { findClaude } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { LOCK_BUSY, prepareAttempt, removeAttempt } from "../src/agents/install.ts";
 import {
@@ -44,16 +47,27 @@ import {
 import { setUpStarter, type SetUpChild } from "../src/agents/setup.ts";
 import { ownEnvironment } from "../src/real.ts";
 
-/** PowerShell can take many seconds to start on a hosted runner. */
-const SLOW = 180_000;
-const until = (check: () => void) => vi.waitFor(check, { timeout: 60_000, interval: 50 });
+/** PowerShell can take many seconds to start on a hosted runner, more with others beside it. */
+const SLOW = 300_000;
+const until = (check: () => void) => vi.waitFor(check, { timeout: 180_000, interval: 50 });
+
+/** The cases run side by side, up to five at once, as Vitest has it. */
+const TOGETHER = { concurrent: true };
+
+/** The file's own folder. The profiles are in it, as a case that ends takes no other's with it. */
+let root = "";
+/** What the cases started, ended with the file. */
+const children: SetUpChild[] = [];
 
 /** `text` as a string in PowerShell's own text, where a typographic quote ends one as well. */
 const ps = (text: string) => `'${text.replaceAll(/['\u2018-\u201b]/gu, "$&$&")}'`;
 
-/** A profile of its own, an apostrophe in its name as in O'Brien's, with the folders Windows gives one, and the engine's environment there. */
+/**
+ * A profile of its own, an apostrophe in its name as in O'Brien's, with the folders Windows gives
+ * one, and the engine's environment there.
+ */
 function profile() {
-  const home = realpathSync.native(tempDir("win-o'install-"));
+  const home = realpathSync.native(mkdtempSync(join(root, "o'brien-")));
   const local = join(home, "AppData", "Local");
   mkdirSync(join(local, "Temp"), { recursive: true });
   const env = {
@@ -103,12 +117,20 @@ function Open-Hive($file) {
   $key=[IntPtr]::Zero
   # A PowerShell that just ended may hold it for a moment more (32).
   for ($try=0; ($code=$hives::RegLoadAppKeyW($file,[ref]$key,0xF003F,0,0)) -eq 32 -and $try -lt 50; $try++) {
-    Start-Sleep -Milliseconds 100
+    [Threading.Thread]::Sleep(100)
   }
   if ($code -ne 0) {throw "no hive: $code"}
   [Microsoft.Win32.RegistryKey]::FromHandle([Microsoft.Win32.SafeHandles.SafeRegistryHandle]::new($key,$true))
 }
 `;
+/**
+ * Runs the PowerShell text in `file`. No command of a module does it (`Invoke-Expression` would):
+ * a profile that no PowerShell ran in before has no list of them, and making it takes long.
+ */
+const saved = (file: string) => `. ([scriptblock]::Create([IO.File]::ReadAllText(${ps(file)})))`;
+/** The holder's two modules by their names, so that it needn't look for them. */
+const MODULES = "Import-Module Microsoft.PowerShell.Management,Microsoft.PowerShell.Security";
+
 /** A registry stood in for: the lines that do it, what PowerShell read there, and its two hives. */
 interface Scopes {
   before: string;
@@ -156,51 +178,58 @@ function Set-ExecutionPolicy {
   const file = own("scopes.ps1.txt");
   writeFileSync(file, text);
   return {
-    before: `Invoke-Expression ([IO.File]::ReadAllText(${ps(file)}))`,
+    before: saved(file),
     said: () => readFileSync(said, "utf8"),
     hives,
   };
 }
 
-/** What Windows PowerShell prints for the lines in `file`. */
-function run({ installer }: ReturnType<typeof profile>, file: string): string {
-  const { stdout, stderr, status } = spawnSync(
+/** What Windows PowerShell prints for the lines in `file`; it throws where they fail. */
+async function run({ installer }: ReturnType<typeof profile>, file: string): Promise<string> {
+  const running = promisify(execFile)(
     installer.powershell,
-    [
-      ...["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"],
-      `Invoke-Expression ([IO.File]::ReadAllText(${ps(file)}))`,
-    ],
+    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", saved(file)],
     { env: { ...installer.env }, encoding: "utf8" },
   );
-  expect(status, stderr).toBe(0);
-  return stdout;
+  running.child.stdin?.end();
+  return (await running).stdout;
 }
 
 /** Every policy each of `given`'s hives holds, once the PowerShell that used them has ended. */
-function kept(place: ReturnType<typeof profile>, given: readonly Scopes[]): string[] {
+async function kept(
+  place: ReturnType<typeof profile>,
+  given: readonly Scopes[],
+): Promise<string[]> {
   const line = `
 ${HIVES}
 foreach ($file in ${given.flatMap(({ hives }) => hives.map(ps)).join(",")}) {
   $hive=Open-Hive $file
   @(foreach ($at in '${GROUP_POLICY}','${OWN_POLICY}') {
     $key=$hive.OpenSubKey($at)
-    if ($key) {$key.GetValueNames() | Sort-Object | ForEach-Object {"$_=$($key.GetValue($_))"}}
+    if ($key) {
+      $names=$key.GetValueNames()
+      [Array]::Sort($names)
+      foreach ($name in $names) {"$name=$($key.GetValue($name))"}
+    }
   }) -join ' '
 }`;
   const file = join(place.home, "kept.ps1.txt");
   writeFileSync(file, line);
-  const rows = run(place, file).trimEnd().split(/\r?\n/u);
+  const rows = (await run(place, file)).trimEnd().split(/\r?\n/u);
   return given.map((_, at) => `${rows[at * 2]}|${rows[at * 2 + 1] ?? ""}`);
 }
 const NOTHING_SET =
   "MachinePolicy=Undefined UserPolicy=Undefined Process=Undefined CurrentUser=Undefined LocalMachine=Undefined";
 
+/** How many locks of their own the holders took. */
+let locks = 0;
 /**
- * The holder for `agent` started on `script`, its text or its very bytes, saved as an install saves it. `extra` goes in its
- * environment and `before` (`scopes`) runs first: stand-ins for the PC's policies, only where a
- * case says so. With administrator rights, as on a hosted runner, it runs without the one line
- * that refuses those, unless `whole`; a case below is of that line. `beside`: its lock is one of
- * its own, so that others run at the same time.
+ * The holder for `agent` started on `script`, its text or its very bytes, saved as an install
+ * saves it. `extra` goes in its environment and `before` (`scopes`) runs first: stand-ins for the
+ * PC's policies, only where a case says so. With administrator rights, as on a hosted runner, it
+ * runs without the one line that refuses those, unless `whole`; a case below is of that line. Its
+ * lock is one of its own, so that others run at the same time, unless `alone`. `cold`: PowerShell
+ * looks for the holder's modules itself, as it does in an install.
  */
 async function holder(
   place: ReturnType<typeof profile>,
@@ -212,7 +241,8 @@ async function holder(
     marked?: boolean;
     sum?: string;
     whole?: true;
-    beside?: number;
+    alone?: true;
+    cold?: true;
   } = {},
 ): Promise<{ child: SetUpChild; path: string }> {
   const bytes = typeof script === "string" ? new TextEncoder().encode(script) : script;
@@ -229,18 +259,19 @@ async function holder(
   let code = launch.args.at(-1)!;
   expect(code).toMatch(NO_ADMINISTRATOR);
   if (options.whole !== true && asAdministrator()) code = code.replace(NO_ADMINISTRATOR, "");
-  if (options.beside !== undefined) {
+  if (!options.alone) {
     const lock = `Clawtrate.install.${agent}.`;
     expect(code).toContain(lock);
-    code = code.replace(lock, `${lock}${options.beside}.`);
+    code = code.replace(lock, `${lock}${++locks}.`);
   }
   if (options.before !== undefined) code = `${options.before}\n${code}`;
+  if (!options.cold) code = `${MODULES}\n${code}`;
   const child = setUpStarter()({
     ...launch,
     args: [...launch.args.slice(0, -1), code],
     env: { ...launch.env, ...options.extra },
   });
-  onTestFinished(() => child.end());
+  children.push(child);
   return { child, path };
 }
 
@@ -273,7 +304,12 @@ const alive = (pid: number): boolean => {
   }
 };
 
-describe.runIf(process.platform === "win32")("an install on a Windows PC", () => {
+describe.runIf(process.platform === "win32")("an install on a Windows PC", TOGETHER, () => {
+  beforeAll(() => {
+    root = tempDir("win-install-");
+  });
+  afterAll(() => Promise.all(children.map((child) => child.end())));
+
   it(
     "#2109: runs the saved script in Windows PowerShell with only its fixed variables, waits for the programs it starts, and one it puts in the profile is found without a restart",
     async () => {
@@ -299,6 +335,7 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
       // case show what the script is given.
       const { child } = await holder(place, "claude", script, {
         extra: { PSExecutionPolicyPreference: "Bypass" },
+        cold: true,
       });
       expect(await child.exited).toMatchObject({ code: 0, started: true });
       const names = readFileSync(join(place.home, "names.txt"), "utf8").toUpperCase().split(",");
@@ -361,7 +398,6 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
         cases.map(async ([scope], at) => {
           const { child } = await holder(place, "claude", leave(`${scope}.txt`), {
             before: given[at]!.before,
-            beside: at,
           });
           return (await child.exited).code;
         }),
@@ -374,7 +410,7 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
         );
         expect(existsSync(join(place.home, `${scope}.txt`)), scope).toBe(false);
       }
-      expect(kept(place, given)).toEqual(
+      expect(await kept(place, given)).toEqual(
         cases.map(([, policy, hive, key]) => {
           const value = `${key === GROUP_POLICY ? "EnableScripts=1 " : ""}ExecutionPolicy=${policy}`;
           return hive === "$machine" ? `${value}|` : `|${value}`;
@@ -394,8 +430,8 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
       const odd = scopes(place, set("$machine", OWN_POLICY, "1"));
       const policy = `[IO.File]::WriteAllText("$env:USERPROFILE\\group.txt", "[$env:PSExecutionPolicyPreference]")`;
       const [runs, refused] = await Promise.all([
-        holder(place, "claude", policy, { before: group.before, beside: 1 }),
-        holder(place, "claude", leave("odd.txt"), { before: odd.before, beside: 2 }),
+        holder(place, "claude", policy, { before: group.before }),
+        holder(place, "claude", leave("odd.txt"), { before: odd.before }),
       ]);
       expect((await runs.child.exited).code).toBe(0);
       expect(group.said()).toBe(
@@ -451,9 +487,9 @@ $trusted=@(foreach ($at in 'CurrentUser','LocalMachine') {
 }) -contains $signature.SignerCertificate.Thumbprint
 [IO.File]::WriteAllText(${ps(signature)},"$($signature.Status), trusted: $trusted")`;
       const [refused, control] = await Promise.all([
-        holder(place, "claude", bytes, { extra, before, beside: 1 }),
+        holder(place, "claude", bytes, { extra, before }),
         // The control: the same bytes without the mark pass everything else the holder asks.
-        holder(place, "claude", bytes, { extra, beside: 2, marked: false }),
+        holder(place, "claude", bytes, { extra, marked: false }),
       ]);
       const [end, ran] = [await refused.child.exited, await control.child.exited];
       expect(
@@ -495,7 +531,7 @@ $trusted=@(foreach ($at in 'CurrentUser','LocalMachine') {
         `"$($_.IdentityReference)=$($_.FileSystemRights)"}) -join ';'}`,
         `[IO.File]::WriteAllLines("$env:USERPROFILE\\rights.txt", [string[]]$rights)`,
         leave("runs.txt"),
-        `while (!(Test-Path "$env:USERPROFILE\\go.txt")) {Start-Sleep -Milliseconds 100}`,
+        `while (!(Test-Path "$env:USERPROFILE\\go.txt")) {[Threading.Thread]::Sleep(100)}`,
       ].join("\n");
       const { child, path } = await holder(place, "claude", script, {
         before: scopes(place).before,
@@ -543,9 +579,9 @@ $trusted=@(foreach ($at in 'CurrentUser','LocalMachine') {
       const place = profile();
       const extra = { PSExecutionPolicyPreference: "RemoteSigned" };
       const [refused, control] = await Promise.all([
-        holder(place, "claude", leave("marked.txt"), { extra, beside: 1 }),
+        holder(place, "claude", leave("marked.txt"), { extra }),
         // The control: RemoteSigned runs a local script, so the mark is what made it refuse.
-        holder(place, "claude", leave("unmarked.txt"), { extra, beside: 2, marked: false }),
+        holder(place, "claude", leave("unmarked.txt"), { extra, marked: false }),
       ]);
       expect((await refused.child.exited).code).toBe(POLICY_REFUSED);
       expect(existsSync(join(place.home, "marked.txt"))).toBe(false);
@@ -564,6 +600,7 @@ $trusted=@(foreach ($at in 'CurrentUser','LocalMachine') {
       const { child } = await holder(place, "claude", leave("limited.txt"), {
         extra: { PSExecutionPolicyPreference: "Bypass" },
         before: "$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'",
+        cold: true,
       });
       expect((await child.exited).code).toBe(POLICY_REFUSED);
       expect(existsSync(join(place.home, "limited.txt"))).toBe(false);
@@ -580,9 +617,9 @@ $trusted=@(foreach ($at in 'CurrentUser','LocalMachine') {
           place,
           "claude",
           "throw [Management.Automation.PSSecurityException]::new('a stand-in')",
-          { extra: { PSExecutionPolicyPreference: "Bypass" }, beside: 1 },
+          { extra: { PSExecutionPolicyPreference: "Bypass" } },
         ),
-        holder(place, "claude", "exit 3", { before: scopes(place).before, beside: 2 }),
+        holder(place, "claude", "exit 3", { before: scopes(place).before }),
       ]);
       expect((await thrown.child.exited).code).toBe(INSTALLER_FAILED);
       expect((await own.child.exited).code).toBe(INSTALLER_FAILED);
@@ -591,53 +628,8 @@ $trusted=@(foreach ($at in 'CurrentUser','LocalMachine') {
   );
 
   it(
-    "#2109: ending the holder ends every process its installer started and nothing else, and a second one is busy, running nothing, while it holds",
-    async () => {
-      const place = profile();
-      const ping = join(process.env.SystemRoot!, "System32", "PING.EXE");
-      const script = [
-        `$p=Start-Process -FilePath ${ps(ping)} -ArgumentList '-n','600','127.0.0.1' -WindowStyle Hidden -PassThru`,
-        `[IO.File]::WriteAllText("$env:USERPROFILE\\child.txt", [string]$p.Id)`,
-        "Start-Sleep -Seconds 600",
-      ].join("\n");
-      const policy = { extra: { PSExecutionPolicyPreference: "Bypass" } };
-      const first = await holder(place, "claude", script, policy);
-      const childFile = join(place.home, "child.txt");
-      await until(() => expect(existsSync(childFile)).toBe(true));
-      const started = Number(readFileSync(childFile, "utf8"));
-      expect(alive(started)).toBe(true);
-      // A program of the test's own, started outside the install: it must outlive it.
-      const own = setUpStarter()({
-        command: ping,
-        args: ["-n", "600", "127.0.0.1"],
-        env: {},
-        cwd: place.home,
-      });
-      onTestFinished(() => own.end());
-      expect(await own.started).toBe(true);
-      // While the first holds the install, another of the same agent runs nothing.
-      const second = await holder(place, "claude", leave("second.txt"), policy);
-      expect((await second.child.exited).code).toBe(LOCK_BUSY);
-      expect(existsSync(join(place.home, "second.txt"))).toBe(false);
-      await first.child.end();
-      await until(() => expect(alive(started)).toBe(false));
-      const ownEnd = await Promise.race([
-        own.exited,
-        new Promise((wake) => setTimeout(wake, 2_000, "running")),
-      ]);
-      expect(ownEnd).toBe("running");
-      // Once it has ended, the next one holds the install and runs.
-      rmSync(childFile);
-      const third = await holder(place, "claude", leave("third.txt"), policy);
-      expect((await third.child.exited).code).toBe(0);
-      expect(existsSync(join(place.home, "third.txt"))).toBe(true);
-    },
-    SLOW,
-  );
-
-  it(
     "#2109: the person's own PATH comes out of Codex's install as it was stored, with Codex's folder in front, and as it was after one that failed; what else changed it meanwhile stays",
-    () => {
+    async () => {
       const place = profile();
       const bin = join(place.env.LOCALAPPDATA, "Programs", "OpenAI", "Codex", "bin");
       // An empty entry, a variable nobody has set, other letters, and a character that sorts as none.
@@ -778,6 +770,7 @@ $trusted=@(foreach ($at in 'CurrentUser','LocalMachine') {
         at("table.ps1.txt"),
         `
 $ErrorActionPreference='Stop'
+Import-Module Microsoft.PowerShell.Management,Microsoft.PowerShell.Utility
 ${HIVES}
 $person=Open-Hive ${ps(at("table.dat"))}
 $code=$hives::RegOverridePredefKey([IntPtr]::new(-2147483647),$person.Handle.DangerousGetHandle())
@@ -817,7 +810,7 @@ ${settle}
 [IO.File]::WriteAllLines(${ps(at("ends.txt"))},[string[]]$all)
 `,
       );
-      run(place, at("table.ps1.txt"));
+      await run(place, at("table.ps1.txt"));
       const ends = readFileSync(at("ends.txt"), "utf8").split(/\r?\n/u);
       expect(Object.fromEntries(Object.keys(cases).map((name, n) => [name, ends[n]]))).toEqual(
         Object.fromEntries(
@@ -848,12 +841,10 @@ ${settle}
         "$case=$null",
         CODEX_PATH,
         leave("stalled.txt"),
-        "Start-Sleep -Seconds 600",
+        "[Threading.Thread]::Sleep(600000)",
       ].join("\n");
-      const first = await holder(place, "codex", script, { before: open.before, beside: 1 });
-      const second = await holder(place, "codex", leave("never.txt"), {
-        ...{ before: refusing.before, beside: 2 },
-      });
+      const first = await holder(place, "codex", script, { before: open.before });
+      const second = await holder(place, "codex", leave("never.txt"), { before: refusing.before });
       expect((await second.child.exited).code).toBe(POLICY_REFUSED);
       expect(existsSync(join(place.home, "never.txt"))).toBe(false);
       expect(existsSync(join(dirname(second.path), WINDOWS_PATH_KEPT))).toBe(false);
@@ -886,11 +877,56 @@ $lines+=Show $person
 [IO.File]::WriteAllLines(${ps(join(place.home, "after.txt"))},[string[]]$lines)
 `,
       );
-      run(place, file);
+      await run(place, file);
       expect(readFileSync(join(place.home, "after.txt"), "utf8").trimEnd().split(/\r?\n/u)).toEqual(
         [`ExpandString ${own}`, `ExpandString ${bin};${own}`, "0", `ExpandString ${own}`],
       );
     },
     SLOW,
+  );
+
+  it(
+    "#2109: ending the holder ends every process its installer started and nothing else, and a second one is busy, running nothing, while it holds",
+    { concurrent: false, timeout: SLOW },
+    async () => {
+      const place = profile();
+      const ping = join(process.env.SystemRoot!, "System32", "PING.EXE");
+      const script = [
+        `$p=Start-Process -FilePath ${ps(ping)} -ArgumentList '-n','600','127.0.0.1' -WindowStyle Hidden -PassThru`,
+        `[IO.File]::WriteAllText("$env:USERPROFILE\\child.txt", [string]$p.Id)`,
+        "[Threading.Thread]::Sleep(600000)",
+      ].join("\n");
+      const policy = { extra: { PSExecutionPolicyPreference: "Bypass" }, alone: true } as const;
+      const first = await holder(place, "claude", script, policy);
+      const childFile = join(place.home, "child.txt");
+      await until(() => expect(existsSync(childFile)).toBe(true));
+      const started = Number(readFileSync(childFile, "utf8"));
+      expect(alive(started)).toBe(true);
+      // A program of the test's own, started outside the install: it must outlive it.
+      const own = setUpStarter()({
+        command: ping,
+        args: ["-n", "600", "127.0.0.1"],
+        env: {},
+        cwd: place.home,
+      });
+      children.push(own);
+      expect(await own.started).toBe(true);
+      // While the first holds the install, another of the same agent runs nothing.
+      const second = await holder(place, "claude", leave("second.txt"), policy);
+      expect((await second.child.exited).code).toBe(LOCK_BUSY);
+      expect(existsSync(join(place.home, "second.txt"))).toBe(false);
+      await first.child.end();
+      await until(() => expect(alive(started)).toBe(false));
+      const ownEnd = await Promise.race([
+        own.exited,
+        new Promise((wake) => setTimeout(wake, 2_000, "running")),
+      ]);
+      expect(ownEnd).toBe("running");
+      // Once it has ended, the next one holds the install and runs.
+      rmSync(childFile);
+      const third = await holder(place, "claude", leave("third.txt"), policy);
+      expect((await third.child.exited).code).toBe(0);
+      expect(existsSync(join(place.home, "third.txt"))).toBe(true);
+    },
   );
 });
