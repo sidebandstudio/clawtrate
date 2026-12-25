@@ -51,7 +51,7 @@ export const POST_MS = 60_000;
 
 /** The engine's own bounds on what a service hands it, so it needn't be trusted to hold back. */
 export const TEXT_MAX_BYTES = 8 * 1024;
-/** At most this many messages of a link, and of all its person's links, that aren't settled. */
+/** At most this many messages of a link, and of all its person's links, that wait, run or ask. */
 export const LINK_OPEN_MAX = 5;
 export const PERSON_OPEN_MAX = 20;
 /** At most this many messages of a link in any hour, however soon each is settled. */
@@ -757,6 +757,19 @@ export class Chat {
   /** Every link, oldest first. */
   links(): ChatLink[] {
     return this.#db.prepare("SELECT * FROM chat_links ORDER BY linked_at, id").all().map(toLink);
+  }
+
+  /**
+   * No link was made or changed later than now. Such a time is from a clock that was ahead and has
+   * been set right, and would turn questions away until then.
+   */
+  setRight(): void {
+    const now = this.#options.clock.now();
+    for (const { id, linkedAt } of this.links()) {
+      if (linkedAt > now)
+        this.#db.prepare("UPDATE chat_links SET linked_at = ? WHERE id = ?").run(now, id);
+      if (Number(readMeta(this.#db, usedAt(id)) ?? 0) > now) writeMeta(this.#db, usedAt(id), now);
+    }
   }
 
   /** The service says the link is over there. */

@@ -409,6 +409,7 @@ export class ChatServices {
 
   #ready({ at, ended, late = [], links, reading = [], reads, stopped }: ChatReadyHeard): void {
     this.#ahead = at - this.#options.clock.now();
+    this.chat.setRight();
     this.#canRead = reads === true;
     // Before anything else, as anything else may send. Nothing goes until all of it is read.
     this.#hushed = true;
@@ -1420,7 +1421,7 @@ export class ChatServices {
 
   #lasts(personId: string, attempt: Attempt, until: number): void {
     const { clock } = this.#options;
-    const ms = Math.min(Math.max(until - clock.now(), 0), 15 * 60_000);
+    const ms = Math.min(Math.max(until - this.#ahead - clock.now(), 0), 15 * 60_000);
     attempt.stop();
     attempt.stop = clock.after(ms, () => this.#give(personId, attempt, "expired"));
   }

@@ -530,8 +530,8 @@ export class EngineRoom implements EnginePort {
       const away = kept.get<Away>("away");
       if (!away) return;
       const runs = change(away.runs);
-      if (runs.length > 0) return kept.put("away", { ...away, runs } satisfies Away);
-      kept.delete("away");
+      if (runs.length > 0) kept.put("away", { ...away, runs } satisfies Away);
+      else kept.delete("away");
       return this.#alarm();
     }
     const { check: before, runs: had = [], ...rest } = socket.state!;
@@ -581,9 +581,14 @@ export class EngineRoom implements EnginePort {
     // Written down first, so that it is said once whatever comes of it.
     const told = runs.map((run): Run => (waits(run) ? { ...run, told: true } : run));
     kept.put("away", { at, runs: told } satisfies Away);
+    // Of one thread the newest alone. One with its answer there says nothing beside others at work.
     const lines = new Map<string, Run>();
-    for (const run of runs)
-      if (waits(run)) lines.set(`${run.linkId} ${run.alone ? run.eventId : run.threadId}`, run);
+    const lineOf = (run: Run) => (run.alone ? named(run) : laneOf(run));
+    for (const run of runs.filter(waits)) {
+      const line = lineOf(run);
+      const works = runs.findLast((one) => !one.whole && lineOf(one) === line);
+      lines.set(line, works ?? run);
+    }
     await Promise.allSettled(
       [...lines.values()].map(async (run) => {
         const link = kept.get<Link>(`link:${run.linkId}`);
@@ -1675,8 +1680,15 @@ export class EngineRoom implements EnginePort {
       .catch((): ChatSendOutcome => ({ outcome: "uncertain" }))
       .then((outcome) => {
         if (keep) this.#settle(sendId, outcome);
+        // Looked at anew, as a line from before may still say that this comes later.
         if (send.last && outcome.outcome === "posted")
-          this.#change((runs) => runs.map((run) => (isIts(run) ? { ...run, whole: true } : run)));
+          this.#change((runs) =>
+            runs.map((run) => {
+              if (!isIts(run)) return run;
+              const { told: _, ...rest } = run;
+              return { ...rest, whole: true };
+            }),
+          );
         this.#sending.delete(sendId);
         return outcome;
       });
