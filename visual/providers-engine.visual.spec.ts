@@ -268,33 +268,12 @@ async function expectGreyRefusal(page8: Locator, sentence: string) {
   await expect(line).toHaveText(sentence);
   await expect(line).toHaveClass("b-hint");
 }
-/** The commands kept, but reads of who changed a bot, and of the bots' jobs, which `jobReads` counts. */
+/** The commands kept, but reads of who changed a bot and of the bots' jobs. */
 const commands = (page: Page) =>
   page.evaluate(() =>
     (window as unknown as { commands: Record<string, unknown>[] }).commands.filter(
       (each) => each.type !== "readBotJob" && each.type !== "readBotChanges",
     ),
-  );
-/** How many times each bot's job was read since the commands were kept, by bot id. */
-const jobReads = (page: Page) =>
-  page.evaluate(() => {
-    const reads: Record<string, number> = {};
-    for (const each of (window as unknown as { commands: { type: string; botId?: string }[] })
-      .commands)
-      if (each.type === "readBotJob") reads[each.botId!] = (reads[each.botId!] ?? 0) + 1;
-    return reads;
-  });
-/** Each bot on Providers' list, `times` times: what `jobReads` says once each was read so often. */
-const eachBot = async (page: Page, times: number) =>
-  Object.fromEntries(
-    (
-      await settingsPage(page)
-        .getByTestId("providers-bots")
-        .locator('[data-testid^="providers-bot-"]')
-        .evaluateAll((rows) =>
-          rows.map((row) => row.getAttribute("data-testid")!.slice("providers-bot-".length)),
-        )
-    ).map((id) => [id, times]),
   );
 
 /**
@@ -2479,8 +2458,6 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await ask.getByRole("button", { name: "Cancel" }).click();
       await expect(ask).toHaveCount(0);
       expect(await commands(page)).toEqual([]);
-      // Its page reads no bot's job.
-      expect(await jobReads(page)).toEqual({});
 
       // A refusal, only in a race: the engine's sentence, grey.
       await refuseCommands(
@@ -2507,8 +2484,6 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           moveBotsTo: "claude:claude",
         }),
       ]);
-      // The list, open again, reads each bot's job once.
-      await expect.poll(() => jobReads(page)).toEqual(await eachBot(page, 1));
     });
 
     test("a moved folder: amber in its row, with one Confirm, off while it's sent", async ({

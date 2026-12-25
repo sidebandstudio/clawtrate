@@ -14,15 +14,15 @@
     - switch "Quiet hours"
   - group "Bots":
     - heading "Bots" [level=4]
-    - text: Juniper
+    - text: Juniper research
     - switch "Juniper" [checked]
-    - text: Marlow
+    - text: Marlow editing
     - switch "Marlow" [checked]
-    - text: Otto
+    - text: Otto home server operations
     - switch "Otto" [checked]
-    - text: Pip
+    - text: Pip planning
     - switch "Pip" [checked]
-    - text: Quartermaster of the Family Calendar and Errands
+    - text: Quartermaster of the Family Calendar and Errands household logistics
     - switch "Quartermaster of the Family Calendar and Errands" [checked]
   - group "Your iPhone":
     - heading "Your iPhone" [level=4]

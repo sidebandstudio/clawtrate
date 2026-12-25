@@ -18,6 +18,8 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { machineName } from "../format.ts";
 import type { FolderWords } from "../live.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
+import { PlusIcon } from "../icons.tsx";
+import { PageAction } from "../settings/parts.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
 import { BotNotes, NotePage } from "./BotNotes.tsx";
 import { ContextPreview } from "./ContextPreview.tsx";
@@ -123,6 +125,17 @@ export function useMemoryItems({
 
   const editing = draft && slotOf(draft);
   useEffect(() => editor.current?.focus(), [editing]);
+  // Saved or cancelled, the form takes the keyboard with it: back to the button at the title, which
+  // couldn't be pressed meanwhile.
+  const titleButton = useRef<HTMLButtonElement>(null);
+  const adding = draft !== null && "scope" in draft;
+  useEffect(
+    () => () => {
+      const button = adding && titleButton.current;
+      if (button && document.activeElement === document.body) button.focus();
+    },
+    [adding],
+  );
   useEffect(() => {
     if (!online || !visible || missingFolder) return;
     let active = true;
@@ -322,28 +335,45 @@ export function useMemoryItems({
     heading: string | null,
     line: string,
     list: MemoryEntry[],
-    scope?: { scope: "personal" | "bot"; label: string },
+    /** `atTitle`: its button stands at the page's title, with `label` as its words. */
+    scope?: { scope: "personal" | "bot"; label: string; atTitle?: boolean },
     rowOf = row,
   ): ReactNode => {
     const adding = scope && draft && "scope" in draft && draft.scope === scope.scope;
     const failed = unread.filter((file) => file.scope === key);
-    const addButton = scope && canEdit && !draft && (
+    const begin = () => {
+      setActionError(null);
+      setDraft({ scope: scope!.scope, text: "" });
+    };
+    const addButton = scope && !scope.atTitle && canEdit && !draft && (
       <button
         type="button"
         className="button"
         data-size="sm"
         aria-label={scope.label}
         disabled={locked}
-        onClick={() => {
-          setActionError(null);
-          setDraft({ scope: scope.scope, text: "" });
-        }}
+        onClick={begin}
       >
         Add
       </button>
     );
     return (
       <section key={key} data-group={key}>
+        {scope?.atTitle && canEdit && failed.length === 0 && (
+          <PageAction>
+            <button
+              ref={titleButton}
+              type="button"
+              className="button"
+              data-variant="primary"
+              disabled={locked || draft !== null}
+              onClick={begin}
+            >
+              <PlusIcon />
+              {scope.label}
+            </button>
+          </PageAction>
+        )}
         {heading !== null && <h4 className="b-group">{heading}</h4>}
         <p className="b-hint">{line}</p>
         {couldnt(failed)}
