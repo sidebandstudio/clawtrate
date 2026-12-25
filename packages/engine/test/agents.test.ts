@@ -1049,6 +1049,54 @@ describe("an install", () => {
     expect(entry("claude").state).toBe("ready");
   });
 
+  it("#5658: goes look, fetch, look, start, look, and a look that began before the installer's end never answers after it", async () => {
+    const steps: string[] = [];
+    const looks = {
+      now: { found: false } as AgentLook,
+      /** When set, a look that begins answers once it settles. */
+      gate: undefined as Promise<void> | undefined,
+    };
+    const adapter: AgentAdapter = {
+      kind: "claude",
+      capabilities: () => new ClaudeAdapter({}).capabilities(),
+      openSession: () => Promise.reject(new Error("no session here")),
+      async look() {
+        const { now, gate } = looks;
+        steps.push("look");
+        await gate;
+        return now;
+      },
+    };
+    const ends = Promise.withResolvers<SetUpEnd>();
+    const { fetcher, call, attempts } = setUpWork({
+      agents: new Map([["claude", adapter]]),
+      start: () => {
+        steps.push("start");
+        return { exited: ends.promise, end: async () => {} };
+      },
+    });
+    fetcher.answer = () => {
+      steps.push("fetch");
+      return answer(200, [SCRIPT]);
+    };
+    const installing = call("agent.install", { agent: "claude" });
+    await until(() => expect(steps).toEqual(["look", "fetch", "look", "start"]));
+    // Someone presses Check again while the installer runs: that look finds nothing yet.
+    const gate = Promise.withResolvers<void>();
+    looks.gate = gate.promise;
+    const before = call("agents.look", { subscription: "claude", fresh: true });
+    await until(() => expect(steps).toHaveLength(5));
+    looks.now = { found: true, signedIn: true };
+    looks.gate = undefined;
+    ends.resolve({ code: 0, signal: null, started: true });
+    // The attempt's folder goes as the end is taken, before the look after it.
+    await until(() => expect(attempts()).toEqual([]));
+    gate.resolve();
+    expect(await before).toMatchObject({ value: { state: "not-found" } });
+    expect(await installing).toEqual({ value: { result: "installed" } });
+    expect(steps).toEqual(["look", "fetch", "look", "start", "look", "look"]);
+  });
+
   it("gives Codex's installer its own address, lock and one variable", async () => {
     const { home, stand, fetcher, call, lockFile } = setUpWork();
     void call("agent.install", { agent: "codex" });
@@ -1958,7 +2006,7 @@ describe("an install", () => {
 
   it("is refused by an engine not started to set agents up", async () => {
     const { stand, call, entry } = setUpWork({ setUp: false });
-    for (const kind of ["agent.install", "agent.sign-in", "agent.sign-in.stop"]) {
+    for (const kind of ["agent.install", "agent.update", "agent.sign-in", "agent.sign-in.stop"]) {
       expect(await call(kind, { agent: "claude" })).toEqual({
         refused: "This engine does not set agents up.",
       });
@@ -2307,6 +2355,7 @@ describe("the calls' scopes", () => {
   it("lets a reader look and only a manager install or sign in", () => {
     expect(callScope("agents.look")).toBe("read");
     expect(callScope("agent.install")).toBe("manage");
+    expect(callScope("agent.update")).toBe("manage");
     // A sign-in opens a browser on the engine's computer: the owner's own app only.
     expect(callScope("agent.sign-in")).toBe("owner");
     expect(callScope("agent.sign-in.stop")).toBe("owner");
@@ -2467,7 +2516,9 @@ describe("an engine nobody follows", () => {
 
 describe("the close", () => {
   const CLOSING = { refused: "The engine is closing." };
-  const KINDS = ["agents.look", "agent.install", "agent.sign-in", "agent.sign-in.stop"];
+  const KINDS = [
+    ...["agents.look", "agent.install", "agent.update", "agent.sign-in", "agent.sign-in.stop"],
+  ];
 
   it("refuses every call from its first moment, starts nothing and leaves no timer", async () => {
     const { work, folder, claude, codex, stand, fetcher, clock, call } = setUpWork();

@@ -1265,6 +1265,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         },
         ...(machines && { machines, machineName: names.machine }),
         computerName: names.own,
+        updated: async (agent, signal) => (await programs?.updated(agent, signal)) ?? 0,
       });
       const turns = runner;
       // Nothing it meets stops a start: what it left, the next one tries again.

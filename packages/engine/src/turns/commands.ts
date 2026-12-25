@@ -2704,14 +2704,13 @@ const RUNNER: Record<string, Decider> = {
 
   /**
    * A turn begun on a machine whose link went before its input was given: queued again, to wait
-   * for the machine. It starts again ahead of what was sent after it, at once should the machine be
-   * linked already, so none of those runs first.
+   * for the machine. So is one whose bot's settings changed while it waited for its program's
+   * update, to begin on what they are now. It starts again ahead of what was sent after it, at once
+   * unless its machine isn't linked, so none of those runs first.
    */
   "turn.requeue"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
-    if (turn?.status !== "running" || turn.worksOn === undefined || turn.stopRequested) {
-      return NOTHING;
-    }
+    if (turn?.status !== "running" || turn.stopRequested) return NOTHING;
     if (state.attempt(turn.id)?.phase !== "claimed") return NOTHING;
     const { events, effects } = woken(
       state,

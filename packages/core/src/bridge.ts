@@ -1048,6 +1048,8 @@ export type BridgeCommand =
    * or start or stop the program's own sign-in there. Nothing the person types goes with them.
    */
   | { type: "installAgent"; agent: EngineAgentKind }
+  /** Its program there, too old for a bot, is updated where it is (`EngineAgent.canUpdate`). */
+  | { type: "updateAgent"; agent: EngineAgentKind }
   /** Its bots may use OpenCode's free models: the person's choice, once told what that means. */
   | { type: "useFreeModels" }
   /**
@@ -2229,6 +2231,7 @@ export type BridgeResultByType = {
   claudeCodeSetUp: ClaudeCodeSetUpState;
   findAccounts: void;
   installAgent: AgentInstallEnd;
+  updateAgent: AgentInstallEnd;
   useFreeModels: void;
   checkEngineUpdate: void;
   updateEngine: void;
@@ -4317,7 +4320,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "recheckSignIn":
     case "useFreeModels":
       return { type: command.type };
-    case "installAgent": {
+    case "installAgent":
+    case "updateAgent": {
       const { agent } = command;
       if (
         agent !== "claude" &&

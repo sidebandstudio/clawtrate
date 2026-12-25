@@ -310,6 +310,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "limits.read": "read",
   // It installs a program on the engine's computer; a paired app may.
   "agent.install": "manage",
+  "agent.update": "manage",
   // They start and stop a program's own sign-in, which opens a browser on the engine's computer:
   // only the owner's own app, never a paired device.
   "agent.sign-in": "owner",
