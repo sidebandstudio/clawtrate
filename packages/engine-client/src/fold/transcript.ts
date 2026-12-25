@@ -252,7 +252,8 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       const { kind, botId, proposalId, name, job, receipt } = line;
       return {
         ...{ kind, botId, proposalId, name, job },
-        receipt: receipt && { botId: receipt.botId, name: receipt.name },
+        receipt:
+          receipt === null || receipt.failed ? null : { botId: receipt.botId, name: receipt.name },
       };
     }
     case "runs-on-changed": {

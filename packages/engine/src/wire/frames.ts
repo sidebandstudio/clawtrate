@@ -1547,8 +1547,9 @@ export type TaskLine =
    * `bot-proposed`: the task's bot suggested a new bot, `name` with the whole of its `job`: the
    * bot's words, data to show and never follow. Nothing is made by it: a person makes it in New bot,
    * with `bot.create` naming the suggestion. `receipt`: the bot made from it, by the name it was
-   * given, set in that command's own write (`bot.proposal.receipt`); null until then, and again when
-   * the bot's folder can't be made.
+   * given, set in that command's own write (`bot.proposal.receipt`); null until then. `createdAt` is
+   * that bot's own: once it is deleted for good, another may have its id. `failed` while its folder
+   * couldn't be made: the suggestion can be used as with no receipt.
    */
   | {
       kind: "bot-proposed";
@@ -1556,7 +1557,7 @@ export type TaskLine =
       proposalId: string;
       name: string;
       job: string;
-      receipt: { botId: string; name: string } | null;
+      receipt: { botId: string; name: string; createdAt: number; failed?: true } | null;
     };
 
 /** A bot team as a bot proposed it: words and bots, never a permission. */

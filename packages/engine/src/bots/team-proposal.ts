@@ -79,8 +79,8 @@ export const isNewest = (state: StateView, { id, taskId, line }: Message): boole
   state.messages(taskId).findLast((each) => each.line?.kind === line?.kind)?.id === id;
 
 /**
- * A receipt on its proposal's line. The command that writes it refuses a proposal that has one; a
- * bot that couldn't be made takes its own back (`botProposalReopened`).
+ * A receipt on its proposal's line. The command that writes it refuses a proposal that has one,
+ * unless its bot couldn't be made (`botProposalSettled`).
  */
 export const receiptProjector: Projector = (db, event) => {
   db.prepare(

@@ -48,7 +48,7 @@ export function botProposalUnfit(state: StateView, payload: Payload): string | u
   if (!("proposal" in payload)) return undefined;
   const found = proposalIn(state, payload, "bot-proposed");
   if (found === undefined) return BOT_PROPOSAL_GONE;
-  if (found.line.receipt !== null) return BOT_PROPOSAL_ANSWERED;
+  if (found.line.receipt !== null && !found.line.receipt.failed) return BOT_PROPOSAL_ANSWERED;
   return isNewest(state, found.message) ? undefined : BOT_PROPOSAL_EARLIER;
 }
 
@@ -56,7 +56,8 @@ export function botProposalUnfit(state: StateView, payload: Payload): string | u
 export function botProposalReceipt(state: StateView, payload: Payload, bot: Bot): NewEvent[] {
   const found = proposalIn(state, payload, "bot-proposed");
   if (found === undefined) return [];
-  const receipt: Proposed["receipt"] = { botId: bot.id, name: bot.name };
+  const { id: botId, name, createdAt } = bot;
+  const receipt: Proposed["receipt"] = { botId, name, createdAt };
   return [
     {
       kind: "bot.proposal.receipt",
@@ -66,10 +67,19 @@ export function botProposalReceipt(state: StateView, payload: Payload, bot: Bot)
   ];
 }
 
-/** The bot a person made from a suggestion has no folder after all: its card can be used again. */
-export function botProposalReopened(state: StateView, botId: string): NewEvent[] {
-  const card = state.suggestionOf(botId);
-  if (card === undefined) return [];
-  const { taskId, ...named } = card;
-  return [{ kind: "bot.proposal.receipt", taskId, payload: { ...named, receipt: null } }];
+/**
+ * Whether the folder of the bot a person made from a suggestion is there (`made`), on its card: while
+ * it isn't, the card can be used again.
+ */
+export function botProposalSettled(
+  state: StateView,
+  bot: Pick<Bot, "id" | "createdAt">,
+  made: boolean,
+): NewEvent[] {
+  const card = state.suggestionOf(bot);
+  if (card === undefined || (card.receipt.failed === true) !== made) return [];
+  const { taskId, messageId, proposalId } = card;
+  const { failed: _, ...bare } = card.receipt;
+  const receipt: Proposed["receipt"] = made ? bare : { ...bare, failed: true };
+  return [{ kind: "bot.proposal.receipt", taskId, payload: { messageId, proposalId, receipt } }];
 }

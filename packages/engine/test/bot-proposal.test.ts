@@ -22,21 +22,24 @@ const MAPLE = { name: "Maple", job: JOB };
 
 /**
  * Ada and Bo, made by a person beside the first bot there is, on a record of their own; with `at`,
- * the same engine opened again. While `disk.full`, no new bot's folder can be made.
+ * the same engine opened again. While `disk.full`, a new bot's folder can't be made, or with
+ * `disk.whole` is made and said not to be.
  */
 async function setUp(at?: { path: string; root: string }) {
   const { path, root } = at ?? { path: recordPath(), root: tempDir("bot-proposal-") };
   const record = testRecord(path, { newId: randomUUID });
-  const disk = { full: false };
+  const disk = { full: false, whole: false };
   const handlers = botEffectHandlers(record, root);
   const made = handlers["bot.create"]!;
-  handlers["bot.create"] = async (effect) =>
-    disk.full
-      ? {
-          kind: "bot.settle",
-          payload: { botId: effect.payload.botId, work: "create", ok: false, failure: "disk-full" },
-        }
-      : made(effect);
+  handlers["bot.create"] = async (effect) => {
+    if (!disk.full) return made(effect);
+    if (disk.whole) await made(effect);
+    const { botId } = effect.payload;
+    return {
+      kind: "bot.settle",
+      payload: { botId, work: "create", ok: false, failure: "disk-full" },
+    };
+  };
   const worker = record.startWorker({ handlers });
   let now = 1_000;
   const tried = (kind: string, payload: Given, id: string = randomUUID()) =>
@@ -168,7 +171,7 @@ describe("a new bot a bot suggests", () => {
       "Another bot is already called Bo.",
     );
     s.ok("bot.create", s.create(card));
-    expect(s.cards()[0]!.line.receipt).toEqual({ botId: "maple", name: "Maple" });
+    expect(s.cards()[0]!.line.receipt).toMatchObject({ botId: "maple", name: "Maple" });
   });
 
   it("#5686: it is an offer: the run ends with nothing asked, and the person just writes on", async () => {
@@ -263,7 +266,8 @@ describe("the bot a person makes from a suggestion", () => {
       "task.created",
       "bot.proposal.receipt",
     ]);
-    const made = { botId: receipt.made[0], name: "Willow" };
+    const createdAt = s.record.view((state) => state.bot("willow"))!.createdAt;
+    const made = { botId: receipt.made[0], name: "Willow", createdAt };
     expect(s.cards()[0]!.line).toEqual({ ...card.line, receipt: made });
     expect(s.refused("bot.create", s.create(card, { name: "Fern" }))).toBe(BOT_PROPOSAL_ANSWERED);
     await s.worker.drain();
@@ -286,14 +290,40 @@ describe("the bot a person makes from a suggestion", () => {
     const card = s.suggested();
     s.disk.full = true;
     s.ok("bot.create", s.create(card));
-    expect(s.cards()[0]!.line.receipt).toEqual({ botId: "maple", name: "Maple" });
+    expect(s.cards()[0]!.line.receipt).toMatchObject({ botId: "maple", name: "Maple" });
     await s.worker.drain();
     expect(s.record.view((state) => state.bot("maple"))?.status).toBe("failed");
-    expect(s.cards()).toEqual([card]);
+    expect(s.cards()[0]!.line.receipt).toMatchObject({ botId: "maple", failed: true });
     s.disk.full = false;
+    // The bot that failed is still listed, and has its name until it is removed.
+    expect(s.refused("bot.create", s.create(card))).toBe("Another bot is already called Maple.");
     s.ok("bot.create", s.create(card, { name: "Willow" }));
     await s.worker.drain();
-    expect(s.cards()[0]!.line.receipt).toMatchObject({ name: "Willow" });
+    expect(s.cards()[0]!.line.receipt).toMatchObject({ botId: "willow", name: "Willow" });
+    expect(s.cards()[0]!.line.receipt).not.toHaveProperty("failed");
+    expect(s.refused("bot.create", s.create(card, { name: "Fern" }))).toBe(BOT_PROPOSAL_ANSWERED);
+  });
+
+  it("#5686: a later bot with the id of one deleted for good changes nothing on that one's card", async () => {
+    const s = await setUp();
+    const first = s.suggested();
+    s.ok("bot.create", s.create(first));
+    await s.worker.drain();
+    const used = s.cards()[0]!.line.receipt;
+    s.ok("bot.remove", { botId: "maple" });
+    await s.worker.drain();
+    s.ok("bot.purge", { botId: "maple" });
+    await s.worker.drain();
+    s.asked();
+    s.ok("bot.make", s.make());
+    s.disk.full = true;
+    s.ok("bot.create", s.create(s.cards()[1]!));
+    await s.worker.drain();
+    expect(s.cards().map(({ line }) => line.receipt)).toMatchObject([
+      used,
+      { botId: "maple", failed: true },
+    ]);
+    expect(s.cards()[0]!.line.receipt).not.toHaveProperty("failed");
   });
 
   it("#5686: so does one whose making was lost with the engine", async () => {
@@ -306,12 +336,26 @@ describe("the bot a person makes from a suggestion", () => {
     db.exec("UPDATE effects SET status = 'failed', payload_json = '{}' WHERE status = 'pending'");
     db.close();
     const s = await setUp(before);
-    expect(s.cards()[0]!.line.receipt).toEqual({ botId: "maple", name: "Maple" });
+    expect(s.cards()[0]!.line.receipt).toMatchObject({ botId: "maple", name: "Maple" });
     checkBots({ record: s.record, botsRoot: s.root });
     expect(s.record.view((state) => state.bot("maple"))).toMatchObject({
       ...{ status: "failed", failure: "interrupted" },
     });
-    expect(s.cards()).toEqual([card]);
+    expect(s.cards()[0]!.line.receipt).toMatchObject({ botId: "maple", failed: true });
+  });
+
+  it("#5686: a bot that failed and is found whole at the next start has its card again", async () => {
+    const s = await setUp();
+    const card = s.suggested();
+    s.disk.full = true;
+    s.disk.whole = true;
+    s.ok("bot.create", s.create(card));
+    await s.worker.drain();
+    expect(s.cards()[0]!.line.receipt).toMatchObject({ failed: true });
+    checkBots({ record: s.record, botsRoot: s.root });
+    expect(s.record.view((state) => state.bot("maple"))?.status).toBe("ready");
+    expect(s.cards()[0]!.line.receipt).not.toHaveProperty("failed");
+    expect(s.refused("bot.create", s.create(card, { name: "Fern" }))).toBe(BOT_PROPOSAL_ANSWERED);
   });
 
   it("#5686: the same Create sent twice makes one bot", async () => {
@@ -354,7 +398,7 @@ describe("the bot a person makes from a suggestion", () => {
     await s.worker.drain();
     await s.close();
     const after = await setUp(before);
-    expect(after.cards()[0]!.line.receipt).toEqual({ botId: "maple", name: "Maple" });
+    expect(after.cards()[0]!.line.receipt).toMatchObject({ botId: "maple", name: "Maple" });
     expect(after.refused("bot.create", after.create(card, { name: "Fern" }))).toBe(
       BOT_PROPOSAL_ANSWERED,
     );

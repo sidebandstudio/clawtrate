@@ -337,7 +337,7 @@ function lineUndone(
   };
 }
 
-/** The proposal of the kind on the event's message, with its receipt: one it has stays. */
+/** The proposal of the kind on the event's message, with the receipt the engine gives it now. */
 function answered(
   record: TaskRecord,
   { payload }: StoredEvent,

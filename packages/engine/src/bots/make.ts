@@ -30,6 +30,7 @@ import { deletedBy } from "./deleted.ts";
 import { BOT_DECIDERS, createBot, stoppingRemoval, type BotRow } from "./record.ts";
 import { ownSkillKey } from "./skill-changes.ts";
 import { receiptProjector } from "./team-proposal.ts";
+import type { TaskLine } from "../wire/frames.ts";
 
 /**
  * A bot a person made is at depth 0, and a bot made by a bot is one deeper than its maker. A bot
@@ -61,14 +62,20 @@ export interface MadeLine {
   line: Payload;
 }
 
+/** A suggestion's card, with the bot made from it. */
+type Suggestion = BotTeamPress & {
+  taskId: string;
+  receipt: NonNullable<Extract<TaskLine, { kind: "bot-proposed" }>["receipt"]>;
+};
+
 export interface MakeView {
   botMake(id: string): BotMake | undefined;
   /** The make of `botId` and the line it has yet to say, until it says it. */
   unsaidMake(botId: string): (BotMake & { said: MadeLine }) | undefined;
   /** Whether a bot was made in the turn, with `make_bot`: a copy isn't one. */
   madeInTurn(turnId: string): boolean;
-  /** The card of the suggestion a person made the bot from (`bot-proposal.ts`). */
-  suggestionOf(botId: string): (BotTeamPress & { taskId: string }) | undefined;
+  /** The card of the suggestion a person made this very bot from (`bot-proposal.ts`). */
+  suggestionOf(bot: Pick<Bot, "id" | "createdAt">): Suggestion | undefined;
   /** How far down a chain of bots made by bots the bot is: 0 for one no bot made. */
   madeDepth(botId: string): number;
   /** The bots `makerId` made that are not removed and that no person has used. */
@@ -111,17 +118,18 @@ export function makeView(db: DatabaseSync): MakeView {
            WHERE turn_id = ? AND json_extract(line_json, '$.line.copyOf') IS NULL`,
         )
         .get(turnId) !== undefined,
-    suggestionOf(botId) {
+    suggestionOf({ id, createdAt }) {
       const row = db
         .prepare(
-          `SELECT id, task_id, json_extract(line_json, '$.proposalId') AS proposal_id FROM messages
+          `SELECT id, task_id, line_json FROM messages
            WHERE json_extract(line_json, '$.kind') = 'bot-proposed'
-             AND json_extract(line_json, '$.receipt.botId') = ?`,
+             AND json_extract(line_json, '$.receipt.botId') = ?
+             AND json_extract(line_json, '$.receipt.createdAt') = ?`,
         )
-        .get(botId);
+        .get(id, createdAt);
       if (row === undefined) return undefined;
-      const [messageId, proposalId] = [String(row.id), String(row.proposal_id)];
-      return { messageId, proposalId, taskId: String(row.task_id) };
+      const { proposalId, receipt } = JSON.parse(String(row.line_json)) as Suggestion;
+      return { messageId: String(row.id), taskId: String(row.task_id), proposalId, receipt };
     },
     madeDepth: (botId) =>
       Number(db.prepare("SELECT depth FROM bot_makes WHERE bot_id = ?").get(botId)?.depth ?? 0),
