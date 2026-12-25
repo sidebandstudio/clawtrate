@@ -693,6 +693,12 @@ const isRulesNotHeld = (failure: Failure | undefined): boolean =>
 const isFolderChanged = (failure: Failure | undefined): boolean =>
   failure?.kind === "other" && failure.folderChanged === true;
 
+/** What the turn's program is too old for, where that ended it; undefined where it isn't that. */
+const tooOldFor = (failure: Failure): "runs" | "asks" | undefined => {
+  if (failure.kind === "process_ended" && failure.tooOld === true) return "runs";
+  return failure.kind === "other" && failure.tooOldToAsk === true ? "asks" : undefined;
+};
+
 /**
  * Name the agent that ran this turn even if the bot later changes subscriptions. `bot`: its name
  * now, for the person who wrote the message. `name`: the same for anyone.
@@ -2537,17 +2543,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         });
         return;
       }
-      case "turn_ended":
+      case "turn_ended": {
         if (event.outcome === "failed" && isTooLong(event.failure)) {
           return tooLong(turn, held, event.failure);
         }
-        if (
-          event.outcome === "failed" &&
-          event.failure.kind === "process_ended" &&
-          event.failure.tooOld === true
-        ) {
+        const old = event.outcome === "failed" ? tooOldFor(event.failure) : undefined;
+        if (old !== undefined) {
           const name = agentNames[held.agent] ?? held.agent;
-          const line = programNeedsLine(name, "runs", computerOf(held.machine));
+          const line = programNeedsLine(name, old, computerOf(held.machine));
           return finish(turn, "failed", { kind: "other" }, line);
         }
         // All it said was the line that asks for more: once, the turn goes on with that.
@@ -2570,6 +2573,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
               )
             : undefined,
         );
+      }
     }
   };
 
