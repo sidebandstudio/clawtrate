@@ -243,6 +243,7 @@ import {
   engineIdOf,
   engineRemoveBots,
   engineRemoveSubscription,
+  engineSettled,
   engineRequests,
   engineSend,
   engineSendFiles,
@@ -5084,6 +5085,61 @@ describe("the iOS app", () => {
         ...backToBots(),
         waitFor({ id: "home" }, 20_000),
       ]);
+    },
+  );
+
+  it(
+    "on the engine: #5574: on iPhone, the Settled list ends with Show 3 more, which puts the three oldest under the newest 50 and leaves the list where it is",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Otto"]));
+      const [otto] = await engineBots(url, credential, ["Otto"]);
+      const keys = await engineSettled(url, credential, otto!, 53);
+      const older = { id: "archived-older" };
+      const row = (n: number) => ({ id: `archived-task-${keys[n]}` });
+      launch({ fresh: true, engine: true });
+      await picturedSteps("engine-settled-older", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${otto}` }),
+        ...openBotTasks(otto!),
+        scrollTo({ id: "archived-toggle" }, "DOWN"),
+        tap({ id: "archived-toggle" }),
+        waitFor(row(0), 20_000),
+        scrollTo({ ...older, text: "Show 3 more" }, "DOWN", 60_000),
+        see(row(49)),
+        notSee({ text: "Showing the 50 most recent." }),
+        still,
+        capture("engine-settled-older"),
+        tap(older),
+        waitFor(row(50), 20_000),
+        // The rows that were there stay where they were.
+        see(row(49)),
+        waitGone(older, 20_000),
+        scrollTo(row(52), "DOWN"),
+        still,
+        capture("engine-settled-older-added"),
+      ]);
+      // At the largest text size the row still ends the list, whole.
+      try {
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ engine: true });
+        await steps("engine-settled-older-ax5", [
+          waitFor({ id: "home" }, 120_000),
+          homeRow({ id: `bot-${otto}` }),
+          ...openBotTasks(otto!),
+          scrollTo({ id: "archived-toggle" }, "DOWN", 120_000),
+          tap({ id: "archived-toggle" }),
+          waitFor(row(0), 20_000),
+          scrollTo({ ...older, text: "Show 3 more" }, "DOWN", 180_000),
+          still,
+        ]);
+        await shoot("engine-settled-older-ax5");
+      } finally {
+        await reset(() => textSize("large"));
+      }
     },
   );
 
