@@ -612,6 +612,12 @@ export interface WorkItemEvent {
    * the item is completed, it read them. A program need not report every read.
    */
   readonly reads?: readonly string[];
+  /**
+   * On a command that ended well: its program says all it did was read, list or search. It decides
+   * only whether a routine's unread runs are mentioned (`checkins/unread.ts` in the engine), never
+   * what a bot may do: a program reads it out of the command's words, which proves nothing.
+   */
+  readonly onlyReads?: true;
   /** On a completed call of the engine's tool that started a task: that task's id. */
   readonly startedTaskId?: string;
   /**

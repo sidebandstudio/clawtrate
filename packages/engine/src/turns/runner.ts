@@ -2322,6 +2322,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...(event.startedTaskId === undefined ? {} : { startedTaskId: event.startedTaskId }),
           ...engineFields(turn.engine.get(itemId)),
           ...(filesRead.length > 0 && { filesRead }),
+          ...(status === "completed" && event.onlyReads === true && { onlyReads: true }),
         };
         if (kind === "tool_call") turn.reported.set(itemId, shown);
         const write = () => {
