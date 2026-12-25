@@ -6,7 +6,7 @@ const REPO = "sidebandstudio/clawtrate";
 export const NATIVE_JOBS = {
   macos: ["macos"],
   "macos-package": ["macos-package"],
-  windows: ["windows"],
+  windows: ["windows", "windows-probe"],
   "windows-package": ["windows-package"],
   engine: ["engine-package (linux-x64)", "engine-package (linux-arm64)"],
 } as const;

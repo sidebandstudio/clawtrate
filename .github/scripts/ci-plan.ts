@@ -30,6 +30,7 @@ export const SWITCHES = {
   "visual-linux": "visual",
   "engine-package": "engine",
   windows: "windows",
+  "windows-probe": "windows",
   "windows-package": "windows-package",
   keychain: "keychain",
 } as const;
