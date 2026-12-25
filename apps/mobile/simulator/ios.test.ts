@@ -8137,10 +8137,18 @@ describe("the iOS app", () => {
           { pressKey: "Enter" },
           tap({ id: "new-bot-next" }),
           waitFor({ id: "new-bot-back" }, 60_000),
-          // The page's own sentence says to choose; the foot's note to choose is left out here.
-          notSee(lit("Choose an account.")),
         ]);
         await shoot("engine-new-bot-account-ax5", "dark");
+        // The page's own sentence says to choose; the foot's note to choose is left out here. The
+        // note comes with the accounts, and would sit under Create, cut off where the foot ends:
+        // the layout has it, as it has the accounts, whether they show or not.
+        const choose = "Choose an account.";
+        const accounts = await waitForLayout(
+          "the accounts and Create",
+          (at) => (at.has("new-bot-account") && at.has("new-bot-create") ? at : null),
+          { accessibleText: choose, ms: 60_000 },
+        );
+        expect(accounts.get(choose), "the foot's note to choose").toBeUndefined();
         // The foot keeps to its share of the sheet, and the accounts scroll into reach above it.
         const picking = await atRest("the accounts", ["new-bot", "new-bot-foot"]);
         const [foot] = picking.get("new-bot-foot")!;
