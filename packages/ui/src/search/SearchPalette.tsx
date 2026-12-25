@@ -308,6 +308,9 @@ const REPLIES_AT: typeof FOUND_AT = [
   ["speed", "voice", "voice-speed"],
 ];
 
+/** General's row of what closing the window does, found where the page has it: in the Windows app. */
+const WINDOW_CLOSE_AT: typeof FOUND_AT = [["keep running when the window closes", "general", null]];
+
 /** Voice's Language row, found where the page has it. */
 const LANGUAGE_AT: typeof FOUND_AT = [["language", "voice", "voice-language"]];
 
@@ -369,6 +372,7 @@ export function settingEntries(
       ...(shown.replies ? REPLIES_AT : []),
       ...(shown.languages ? LANGUAGE_AT : []),
       ...(shown.services ? SERVICES_AT : []),
+      ...(shown.windowClose ? WINDOW_CLOSE_AT : []),
     ]
       .filter(([, at]) => at === section && (engine || at !== "gateway"))
       .filter(([, , row]) => shown.phones !== false || row !== YOUR_PHONE)
@@ -1440,6 +1444,7 @@ export function SearchPalette({
         services: speechServices,
         runsBots: runs,
         phones,
+        windowClose: bridge.windowClose !== undefined,
       },
       aboutYou,
     )
@@ -1809,6 +1814,7 @@ export function SearchPalette({
     aboutYou,
     bridge.notifications,
     bridge.speech?.choice,
+    bridge.windowClose,
     replies,
     languages,
     dictationOff,

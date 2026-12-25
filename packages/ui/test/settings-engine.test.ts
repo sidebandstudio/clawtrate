@@ -27,6 +27,7 @@ import { settingEntries, settingRow } from "../src/search/SearchPalette.tsx";
 import { findIn } from "../src/search/match.ts";
 import { offersLanguage } from "../src/speech-languages.ts";
 import { settingsGroupsOn } from "../src/settings-meta.ts";
+import { KEEP_RUNNING } from "../src/settings/GeneralPage.tsx";
 import { focusAtRow, Settings, type SettingsSection } from "../src/Settings.tsx";
 
 // Drawn once on the server: a store's snapshot is its current one.
@@ -624,6 +625,15 @@ it.each(["about you", "memory about you", "remember"])(
     expect(found(false)).toEqual([]);
   },
 );
+
+it("#5498: search finds General by the row of what closing the window does, only where the app has it", () => {
+  const found = (windowClose: boolean) =>
+    settingEntries(true, { ...ALL_SHOWN, windowClose })
+      .filter(([, , , also = []]) => also.some((word) => findIn(word, KEEP_RUNNING)))
+      .map(([section]) => section);
+  expect(found(true)).toEqual(["general"]);
+  expect(found(false)).toEqual([]);
+});
 
 describe("#4654: what has moved is found by its old words", () => {
   const found = (engine: boolean, query: string) =>
