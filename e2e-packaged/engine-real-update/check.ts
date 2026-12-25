@@ -41,7 +41,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { endedWithout, saidEnd, tornFeed, type EndedWithout } from "./last-update.ts";
+import { endedWithout, saidEnd, type EndedWithout } from "./last-update.ts";
 
 const { values } = parseArgs({
   options: {
@@ -80,11 +80,6 @@ const LABEL = `gui/${process.getuid?.() ?? 0}/dev.clawtrate.engine`;
 const BACK_WITHIN_MS = 10 * 60_000;
 /** How long the feed has to offer the candidate, a release just published reaching it late. */
 const OFFERED_WITHIN_MS = 20 * 60_000;
-/**
- * How long the feed and its signature, two files, may come from two releases once a new one is
- * offered: the site's cache keeps each up to ten minutes.
- */
-const TOGETHER_WITHIN_MS = 12 * 60_000;
 
 type Verdict = "passed" | "failed" | "skipped" | "inconclusive";
 const result: Record<string, unknown> & { steps: string[] } = {
@@ -484,18 +479,10 @@ if (round === "busy") {
     }
   } else log("stand-in: the engine has no engine.update to refuse while a turn runs");
 }
-// As a person who presses again, for as long as the feed and its signature may not go together.
-const pressedUntil = Date.now() + TOGETHER_WITHIN_MS;
-for (;;) {
-  const asked = Date.now();
-  const without = await watch(update(device, round === "busy", called), asked);
-  if (without === undefined) break;
-  log(`the updater ended: ${saidEnd(without)}`);
-  if (!tornFeed(without) || Date.now() > pressedUntil)
-    finish("failed", `the updater ended without v${candidate}: ${saidEnd(without)}`);
-  result.pressedAgain = ((result.pressedAgain as number | undefined) ?? 0) + 1;
-  await sleep(30_000);
-}
+const asked = Date.now();
+const without = await watch(update(device, round === "busy", called), asked);
+if (without !== undefined)
+  finish("failed", `the updater ended without v${candidate}: ${saidEnd(without)}`);
 device.close();
 
 // The same session, on the new engine: the record as it was.

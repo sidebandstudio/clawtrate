@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { endedWithout, saidEnd, tornFeed } from "../e2e-packaged/engine-real-update/last-update.ts";
+import { endedWithout, saidEnd } from "../e2e-packaged/engine-real-update/last-update.ts";
 import { roundVerdict, runVerdict } from "../e2e-packaged/engine-real-update/summary.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -131,17 +131,9 @@ describe("how the updater ended without the new version", () => {
   it("is read from its own note with the reason and the step, so the check stops at once and says why", () => {
     const end = endedWithout(left({ reason: "no-room", step: "download", missing: 5 }), asked)!;
     expect(saidEnd(end)).toBe("failed, no-room, at download");
-    expect(tornFeed(end)).toBe(false);
     expect(saidEnd(endedWithout(left({ result: "rolled-back", to: "0.2.2" }), asked)!)).toBe(
       "rolled-back",
     );
-  });
-
-  it("is a press to repeat only for a feed and a signature that don't go together", () => {
-    const torn = endedWithout(left({ reason: "bad-signature", step: "look" }), asked)!;
-    expect(tornFeed(torn)).toBe(true);
-    expect(tornFeed({ ...torn, step: "check" })).toBe(false);
-    expect(tornFeed({ ...torn, reason: "no-feed" })).toBe(false);
   });
 
   it.each([
