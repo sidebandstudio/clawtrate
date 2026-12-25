@@ -617,26 +617,26 @@ describe("serve on Windows", () => {
     await serveWindows(personHome, home, homeCheck().check);
     const { port, key } = entryIn(home);
     // The engine's own is the only file made here: this client, a process of its own, makes none.
-    let made = 0;
-    proofFiles(() => {
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 700);
-      made = Date.now();
-    });
+    proofFiles(() => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 700));
     const client = `
       const socket = require("node:tls").connect({ ...${JSON.stringify(CONTROL_TLS)},
         host: "127.0.0.1", port: ${port}, checkServerIdentity: () => undefined,
         pskCallback: () => ({ psk: Buffer.from(process.env.TEST_KEY, "hex"), identity: "${IDENTITY}" }) });
-      socket.on("secureConnect", () => { console.log(Date.now()); process.exit(); });`;
+      socket.on("secureConnect", () => {
+        const said = socket.exportKeyingMaterial(32, "EXPERIMENTAL clawtrate-engine", Buffer.from("engine"));
+        const path = require("node:path").join(process.env.TEST_HOME, "control.proof-" + said.toString("hex"));
+        console.log(require("node:fs").existsSync(path));
+        process.exit();
+      });`;
     const child = spawn(process.execPath, ["-e", client], {
-      env: { ...process.env, TEST_KEY: key.toString("hex") },
+      env: { ...process.env, TEST_KEY: key.toString("hex"), TEST_HOME: home },
       stdio: ["ignore", "pipe", "inherit"],
     });
     onTestFinished(() => void child.kill("SIGKILL"));
     let said = "";
     child.stdout.on("data", (chunk: Buffer) => (said += String(chunk)));
     await once(child, "close");
-    expect(made).toBeGreaterThan(0);
-    expect(Number(said)).toBeGreaterThanOrEqual(made);
+    expect(said.trim()).toBe("true");
     // That client ended without a word, as a command killed then does: no file stays.
     await expect.poll(() => proofsIn(home)).toEqual([]);
   }, 20_000);
