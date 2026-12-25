@@ -1185,8 +1185,10 @@ describe("#5740: OpenCode's free models in New bot on iPhone", () => {
   it("#5740: under OpenCode, while it can't be used yet, New bot says what its free models may do with chats above Use free models, and nothing chooses them by itself", async () => {
     const ui = await opened();
     expect(words(ui.host("new-bot-free-models-opencode:opencode"))).toBe(`${LINE}Use free models`);
-    // The only agent there, and still not chosen, nor its free models.
+    // The only agent there, and still not chosen, nor its free models; no sign-in is asked for.
     expect(ui.radio("OpenCode").props.accessibilityState.checked).toBe(false);
+    expect(ui.text()).toContain("OpenCode isn't set up on Garden Mac, so it can't run this bot.");
+    expect(ui.text()).not.toContain("Sign in to OpenCode");
     expect(ui.send.mock.calls.map(([command]) => command.type)).not.toContain("useFreeModels");
     await ui.press("new-bot-free-models-opencode:opencode-use");
     expect(ui.send).toHaveBeenLastCalledWith({ type: "useFreeModels" });

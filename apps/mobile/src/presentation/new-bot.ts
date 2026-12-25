@@ -25,6 +25,7 @@ import {
   setupAskFor,
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import {
+  engineCreateLine,
   engineState,
   defaultRef,
   ENGINE_AGENT_NAMES,
@@ -60,11 +61,20 @@ export const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or c
 export const NO_ACCOUNTS_POINTER =
   "Connect an account in Clawtrate's Settings › Accounts on a computer connected to this gateway.";
 /**
+ * An agent's own free models, offered and not chosen yet: a new bot waits for that choice. Never
+ * on a program too old to run a bot, which the Mac's first run asks to update first.
+ */
+export const offersFreeModels = (account: GatewayAccount) =>
+  account.freeModels === "offered" && account.programNeeds !== "runs";
+
+/**
  * On the engine, where no plan on `on`, its machine, can answer: sign in to the services of the
- * agents found there ("Claude or ChatGPT"), or set one up where none was found.
+ * agents found there ("Claude or ChatGPT"), or set one up where none was found. An agent's free
+ * models need no sign-in: with nothing else found, it isn't set up until they are chosen.
  */
 export function noAccountsOn(on: string, accounts: AccountsState): string {
-  const found = sharedAccounts(accounts).filter((each) => each.status !== "not-found");
+  const shared = sharedAccounts(accounts);
+  const found = shared.filter((each) => each.status !== "not-found" && !offersFreeModels(each));
   const names = [
     ...new Set(
       found.map(
@@ -75,7 +85,11 @@ export function noAccountsOn(on: string, accounts: AccountsState): string {
       ),
     ),
   ];
-  if (names.length === 0) return `Set up an agent on ${on} first, in Clawtrate on your computer.`;
+  const free = shared.find(offersFreeModels);
+  if (names.length === 0)
+    return free
+      ? engineCreateLine(free, false, on)!
+      : `Set up an agent on ${on} first, in Clawtrate on your computer.`;
   const last = names.pop()!;
   const either = names.length === 0 ? last : `${names.join(", ")} or ${last}`;
   return `Sign in to ${either} on ${on} first, in Clawtrate on your computer.`;
@@ -197,13 +211,6 @@ export function botAccounts({ connection, accounts }: ClawtrateState, stamp: Gat
   const answering = shared.filter((a) => on !== undefined && engineState(a, on) === null);
   return { currentRead, failed, ready, shared, on, answering };
 }
-
-/**
- * An agent's own free models, offered and not chosen yet: a new bot waits for that choice. Never
- * on a program too old to run a bot, which the Mac's first run asks to update first.
- */
-export const offersFreeModels = (account: GatewayAccount) =>
-  account.freeModels === "offered" && account.programNeeds !== "runs";
 
 export function accountPlan(
   accounts: AccountsState,
