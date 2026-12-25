@@ -12,9 +12,11 @@ import {
   type MachineRun,
   removalStop,
 } from "@clawtrate/core";
-import { ENGINE_PROGRAM } from "../background-engine.ts";
 import { namesInLine } from "../bots/runs-on-words.ts";
 import { JOIN_WORDS } from "../join-words.ts";
+
+/** The engine's program as an install keeps it: the full path, which every computer finds. */
+export const ENGINE_PROGRAM = "~/.local/bin/clawtrate-engine";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 

@@ -266,6 +266,26 @@ describe("what a turn runs on", () => {
     },
   );
 
+  it("#5080: a run whose program didn't check first says so, and in a routine leaves out what to do", async () => {
+    const failure = { kind: "other" as const, notChecked: true as const, message: "Stopped." };
+    const stopped: ScriptStep[] = [{ type: "end", outcome: "failed", failure }];
+    const e = engine(new ScriptedAgent({ turns: [stopped, stopped] }));
+    const what =
+      "Codex took a step without checking with Clawtrate first, so this run was stopped.";
+    const line = `${what} Send your message again. If it happens again, update Codex.`;
+    expect((await e.turn()).payload).toMatchObject({ status: "failed", failureMessage: line });
+    const made = e.command("checkin.create", {
+      botId: "bot-1",
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "once", at: 1e12 },
+    });
+    const { id } = made.events[0]!.payload.checkIn as { id: string };
+    const ended = until(e.record, (event) => event.kind === "turn.ended");
+    e.command("checkin.run", { checkInId: id });
+    expect((await ended).payload).toMatchObject({ status: "failed", failureMessage: what });
+  });
+
   it("tells a refused model in one plain sentence an app can act on", async () => {
     const refused: ScriptStep[] = [
       { type: "end", outcome: "failed", failure: { kind: "model_refused" } },

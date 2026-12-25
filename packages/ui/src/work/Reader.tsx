@@ -22,6 +22,7 @@ import {
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { selectContents } from "../clipboard.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
+import { runStepKey } from "../cards/raw-reads.ts";
 import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
@@ -718,7 +719,7 @@ export function Reader({
         >
           {current === "changes" && source.kind === "task" ? (
             <ChangesView
-              key={changes.map((change) => change.stepId).join(" ")}
+              key={changeIds(changes)}
               bridge={bridge}
               engine={engine}
               taskKey={source.key}
@@ -1136,6 +1137,10 @@ export function stepChange(source: FileSource, read: StepRead | null, engine: bo
   };
 }
 
+/** A change by its run and step: another run can use the same step id. */
+const changeId = (source: FileSource) => runStepKey(source.runId, source.stepId);
+const changeIds = (changes: FileSource[]) => changes.map(changeId).join("\n");
+
 const actionTitle = (source: FileSource, name: string) =>
   source.action === "write"
     ? `Wrote ${name}`
@@ -1143,7 +1148,7 @@ const actionTitle = (source: FileSource, name: string) =>
       ? `Edited ${name}`
       : `Patched ${name}`;
 
-function ChangesView({
+export function ChangesView({
   bridge,
   engine,
   taskKey,
@@ -1169,7 +1174,7 @@ function ChangesView({
   const [steps, setSteps] = useState<StepChange[]>(() =>
     changes.map((source) => ({ source, hunks: null, state: "loading" })),
   );
-  const ids = changes.map((change) => change.stepId).join("\n");
+  const ids = changeIds(changes);
   useEffect(() => {
     let live = true;
     void (async () => {
@@ -1180,6 +1185,7 @@ function ChangesView({
             type: "readStepRaw",
             key: taskKey,
             stepId: source.stepId,
+            runId: source.runId,
           });
           next = stepChange(source, read, engine);
         } catch (error) {
@@ -1192,7 +1198,7 @@ function ChangesView({
         }
         if (!live) return;
         setSteps((previous) =>
-          previous.map((each) => (each.source.stepId === source.stepId ? next : each)),
+          previous.map((each) => (changeId(each.source) === changeId(source) ? next : each)),
         );
       }
     })();
@@ -1250,7 +1256,7 @@ function ChangesView({
             return (
               <section
                 className="change"
-                key={change.source.stepId}
+                key={changeId(change.source)}
                 data-step={change.source.stepId}
                 aria-label={head}
               >

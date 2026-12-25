@@ -72,6 +72,13 @@ type Page = Pick<Snapshot, "messages" | "turns" | "items" | "requests" | "earlie
 const GIVEN = `AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)
   AND COALESCE(json_extract(line_json, '$.kind'), '') <> 'bot-changed'`;
 
+/**
+ * What was said in the task `?1` here, and what an import wrote after its last line
+ * (`import/record.ts`), if it wrote none yet: never what a line says was brought over.
+ */
+const HERE = `AND (source IS NULL OR ordinal > COALESCE((SELECT max(ordinal) FROM messages
+  WHERE task_id = ?1 AND source LIKE 'import-line:%'), -9007199254740991))`;
+
 export function givenMessage(db: DatabaseSync, taskId: string, id: string): Message | undefined {
   const row = db
     .prepare(`SELECT * FROM messages WHERE task_id = ? AND id = ? ${GIVEN}`)
@@ -86,36 +93,33 @@ export function givenMessage(db: DatabaseSync, taskId: string, id: string): Mess
  * their messages are on.
  */
 /**
- * The task's opening: its first message a bot's agent program was given, never a system line,
- * after the last line that says a conversation was brought over from another app. Read on its own,
- * so it is known however many messages came after it.
+ * The task's opening: its first message a bot's agent program was given, never a system line nor
+ * one that a line says was brought over from another app. Read on its own, so it is known however
+ * many messages came after it.
  */
 export function opening(db: DatabaseSync, taskId: string): Message | undefined {
   const row = db
     .prepare(
-      `SELECT * FROM messages WHERE task_id = ? AND role <> 'system'
-         ${GIVEN}
-         AND ordinal > COALESCE((SELECT max(ordinal) FROM messages WHERE task_id = ?
-           AND json_extract(line_json, '$.kind') = 'fresh-start'), -9007199254740991)
+      `SELECT * FROM messages WHERE task_id = ?1 AND role <> 'system' ${GIVEN} ${HERE}
        ORDER BY ordinal LIMIT 1`,
     )
-    .get(taskId, taskId);
+    .get(taskId);
   return row === undefined ? undefined : toMessages(db, [row])[0];
 }
 
 export function page(
   db: DatabaseSync,
   taskId: string,
-  options: { limit: number; before?: number; atWork?: boolean; given?: boolean },
+  options: { limit: number; before?: number; atWork?: boolean; given?: boolean | "here" },
 ): Page {
   const { limit, before = Number.MAX_SAFE_INTEGER, atWork = false, given = false } = options;
   // With `given`, only what a bot's agent program was given: no message of a person's (sent here,
-  // not imported) that has no handover mark.
-  const ungiven = given ? GIVEN : "";
+  // not imported) that has no handover mark. With `here`, of that only `HERE`.
+  const ungiven = given === "here" ? `${GIVEN} ${HERE}` : given ? GIVEN : "";
   const rows = db
     .prepare(
-      `SELECT * FROM messages WHERE task_id = ? AND ordinal < ? ${ungiven}
-       ORDER BY ordinal DESC LIMIT ?`,
+      `SELECT * FROM messages WHERE task_id = ?1 AND ordinal < ?2 ${ungiven}
+       ORDER BY ordinal DESC LIMIT ?3`,
     )
     .all(taskId, before, limit + 1);
   const messages = toMessages(db, rows.slice(0, limit).reverse());

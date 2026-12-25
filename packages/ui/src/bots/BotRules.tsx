@@ -116,6 +116,7 @@ export function BotRules({
   bot,
   name,
   agent,
+  decides,
   admin,
   changed,
   save,
@@ -127,6 +128,8 @@ export function BotRules({
   name: string;
   /** The bot's agent program (`claude`, `codex`), for its statuses' words. */
   agent: string | null;
+  /** That one, where it decides by itself when it asks. */
+  decides: string | undefined;
   admin: boolean;
   /** Who last changed the rules, and what the bot may do without asking. */
   changed: { rules: string | null; allowed: string | null };
@@ -338,7 +341,7 @@ export function BotRules({
       {bot.allowed !== undefined && (
         <>
           <h4 className="b-group">{ALLOWED_LABEL}</h4>
-          <p className="b-hint">{allowedLead(name, bot.permissions !== "full")}</p>
+          <p className="b-hint">{allowedLead(name, bot.permissions !== "full", decides)}</p>
           <AllowedList
             bot={bot}
             label={ALLOWED_LABEL}

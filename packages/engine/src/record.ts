@@ -279,6 +279,15 @@ export class EngineRecord {
     );
   }
 
+  /**
+   * The same of what was said in the task here, for a new conversation of its agent: without what a
+   * line says was brought over from another app, whenever that came.
+   */
+  saidHere(taskId: string, limit: number): { messages: Message[]; earlier: boolean } {
+    const db = this.#db;
+    return transaction(db, () => log.page(db, taskId, { limit, given: "here" }), "DEFERRED");
+  }
+
   /** `at`, the time now, leaves out a usage limit whose reset has passed. */
   shell(at = Date.now(), computer = false): Shell {
     return transaction(

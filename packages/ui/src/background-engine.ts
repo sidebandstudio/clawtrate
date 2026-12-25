@@ -26,8 +26,7 @@ import {
 import { ENGINE_AGENT_NAMES } from "./bots/words.ts";
 import { JOIN_WORDS, waitingJoin } from "./join-words.ts";
 
-/** The engine's program as an install keeps it: the full path, which every Mac finds. */
-export const ENGINE_PROGRAM = "~/.local/bin/clawtrate-engine";
+const TURN_ON_SHARING = "Turn on sharing and connect";
 
 export const BACKGROUND_WORDS = {
   loading: "Loading your bots",
@@ -62,8 +61,17 @@ export const BACKGROUND_WORDS = {
   },
   openLoginItems: "Open Login Items",
   held: "Your bots on this Mac couldn't finish updating",
-  heldLine: "To see why and how to go back, run this in Terminal:",
-  status: `${ENGINE_PROGRAM} status`,
+  heldWhy: {
+    failing: "The new version didn't start. Your data is as it was before the update.",
+    "no-copy": "Your data couldn't be backed up first, so nothing was changed.",
+  },
+  heldBack: (to: string) => `You can go back to version ${to}.`,
+  /** Its next start tries the update again. */
+  heldRestart: "Restart this Mac, then press Try again.",
+  heldRoomRestart: "Make room on this Mac, restart it, then press Try again.",
+  heldRoom: "To try the update again, make room on this Mac, then restart it.",
+  goBack: (to: string | undefined) => (to === undefined ? "Go back" : `Go back to ${to}`),
+  goingBack: "Going back…",
   tooOld: "Your bots on this Mac need an update",
   tooOldLine: (version: string | undefined) =>
     version === undefined
@@ -100,7 +108,7 @@ export const BACKGROUND_WORDS = {
   nowBeside: "You're let in. Those bots are now beside yours.",
   sharingOff:
     "Sharing is off there. Connecting turns it on, so phones and other apps can connect with a setup code.",
-  turnOnSharing: "Turn on sharing and connect",
+  turnOnSharing: TURN_ON_SHARING,
   noKeychain: "This Mac's keychain isn't available, so the connection can't be saved.",
   connect: "Connect",
   /** Under a plain Connect, with no reason to tell. */
@@ -130,12 +138,22 @@ export const BACKGROUND_WORDS = {
   googleNotYet: "Bots that run in the background can't use Google accounts yet.",
   folderNotYet:
     "Its folder has moved or changed, and bots that run in the background can't confirm it yet. Choose another subscription for the bots on it.",
-  sharingOffLine:
-    "To remove every phone and app at once, including this one, run this in Terminal:",
-  /** Under it, as this app is a device there too. */
-  sharingOffBack:
-    "This also disconnects this app. To connect it again, you then need the administrator's command on this Mac.",
-  sharingOffCommand: `${ENGINE_PROGRAM} sharing off`,
+  removeAll: {
+    press: "Remove all phones and apps",
+    line: "Disconnects every phone and app from your bots on this Mac, this app too.",
+    title: "Remove all phones and apps?",
+    /** `names`: those of the others in line, or nothing where the page hasn't read any. */
+    asks: (names: string) =>
+      `This disconnects ${names || "every phone and app"} from your bots on this Mac, and this app too.`,
+    /** The computers its bots work on, by their names in line: they go as well. */
+    computers: (names: string) => `${names} will stop running bots for this Mac.`,
+    others: "Each phone or app needs a new setup code to connect again.",
+    othersToo: "Each phone, app or computer needs a new setup code to connect again.",
+    thisApp: `To bring this app back, press “${TURN_ON_SHARING}” in it on this Mac.`,
+    all: "Remove all",
+    removing: "Removing…",
+    failed: "Couldn't remove them. They may still be connected. Press Try again.",
+  },
   phonesIn: {
     press: "Let devices in",
     running: "Letting devices in…",
@@ -164,8 +182,9 @@ const W = BACKGROUND_WORDS;
 
 const HERE = "on this Mac";
 const LATER = "Try again later.";
+type Words = (missing: number | undefined) => string;
 /** Why an update there didn't go through, where the engine's own update has words for it in those. */
-const UPDATE_FAILED: Record<BackgroundUpdateWhy, (missing: number | undefined) => string> = {
+const UPDATE_FAILED: Record<Exclude<BackgroundUpdateWhy, "no-previous" | "record-newer">, Words> = {
   "no-feed": () =>
     `${UPDATE_REASONS["no-feed"]} Check your internet connection, then press Try again.`,
   "bad-signature": () => UPDATE_REASONS["bad-signature"],
@@ -186,8 +205,21 @@ const UPDATE_FAILED: Record<BackgroundUpdateWhy, (missing: number | undefined) =
   restart: () => "The new version is installed. To use it, restart this Mac.",
   failed: () => "The update didn't go through. Try again in a minute.",
 };
-export const updateFailedWords = ({ why = "failed", missing }: BackgroundEngineUpdate): string =>
-  UPDATE_FAILED[why](missing);
+/** The same for going back to the version before. */
+const BACK_FAILED: Partial<Record<BackgroundUpdateWhy, Words>> & { failed: Words } = {
+  busy: UPDATE_FAILED.busy,
+  "disk-full": UPDATE_FAILED["disk-full"],
+  "no-previous": () => `The version before isn't on this Mac any more. ${W.heldRestart}`,
+  "record-newer": () => `The version before can't read your data as it is now. ${W.heldRestart}`,
+  "rolled-back": () => `The version before didn't start either. ${W.heldRestart}`,
+  restart: () => "The version before is back in place. To use it, restart this Mac.",
+  failed: () => `They couldn't go back. ${W.heldRestart}`,
+};
+export function updateFailedWords(update: BackgroundEngineUpdate): string {
+  const { why = "failed", missing, back } = update;
+  const words: typeof BACK_FAILED = back ? BACK_FAILED : UPDATE_FAILED;
+  return (words[why] ?? words.failed)(missing);
+}
 
 /** Why a press didn't go through. `loginItems`: with the way to Login Items, which may be why. */
 export type Failed = { words: string; loginItems?: true | undefined };
@@ -203,13 +235,14 @@ export const startFailedWords = ({
     : { words: W.startFailed[why](port) };
 
 /**
- * What a button does: look again, start or update the bots, connect, open Settings › Updates, or
- * open without them.
+ * What a button does: look again, start or update the bots, go back to the version before (`to`,
+ * where it is known), connect, open Settings › Updates, or open without them.
  */
 export type BackgroundPress =
   | { send: "look" }
   | { send: "start" }
   | { send: "update" }
+  | { send: "back"; to: string | null }
   | { send: "connect"; sharing: boolean }
   | { send: "updates" }
   | { send: "without" };
@@ -221,6 +254,7 @@ export type BackgroundButton = BackgroundPress & { label: string; busy?: true };
 export const RUNNING_LABELS: Partial<Record<BackgroundPress["send"], string>> = {
   start: W.startingNow,
   update: W.updating,
+  back: W.goingBack,
 };
 
 /**
@@ -235,7 +269,6 @@ export type BackgroundRow = {
   moving: boolean;
   title: string;
   line: string | null;
-  command: string | null;
   main: BackgroundButton | null;
   without: boolean;
   failed?: string;
@@ -253,36 +286,47 @@ function stateRow(engine: BackgroundEngine, on: boolean, app: string): Backgroun
   const row = (
     title: string,
     line: string | null,
-    command: string | null,
     main: BackgroundButton | null,
-  ): BackgroundRow => ({ kind: "state", moving: false, title, line, command, main, without: on });
-  if (updates(engine))
-    return {
-      ...row(W.tooOld, engine.update!.state === "waiting" ? W.updateWaits : W.updatingLine, null, {
-        send: "update",
-        label: W.updating,
-        busy: true,
-      }),
-      moving: true,
-    };
+  ): BackgroundRow => ({ kind: "state", moving: false, title, line, main, without: on });
+  const { back, update } = engine;
+  if (updates(engine)) {
+    const line = update!.state === "waiting" ? W.updateWaits : W.updatingLine;
+    const running = update!.back
+      ? row(W.held, line, { send: "back", to: back ?? null, label: W.goingBack, busy: true })
+      : row(W.tooOld, line, { send: "update", label: W.updating, busy: true });
+    return { ...running, moving: true };
+  }
   switch (engine.state) {
     case "no-answer":
-      return row(W.noAnswer, on ? W.noAnswerLine : W.noAnswerBeside, null, LOOK_NOW);
+      return row(W.noAnswer, on ? W.noAnswerLine : W.noAnswerBeside, LOOK_NOW);
     case "stopped": {
       const { service = false, launcher = false } = engine;
-      if (launcher) return row(W.stopped, null, null, { send: "start", label: W.start });
-      return row(W.stopped, service ? W.stoppedService : W.stoppedByHand, null, LOOK_AGAIN);
+      if (launcher) return row(W.stopped, null, { send: "start", label: W.start });
+      return row(W.stopped, service ? W.stoppedService : W.stoppedByHand, LOOK_AGAIN);
     }
-    case "held":
-      return row(W.held, W.heldLine, W.status, LOOK_AGAIN);
+    case "held": {
+      const why = engine.why === undefined ? null : W.heldWhy[engine.why];
+      const said = (...next: string[]) => [why, ...next].filter((each) => each !== null).join(" ");
+      const noCopy = engine.why === "no-copy";
+      // With no program here, or no version kept to go back to, its next start is what is left.
+      if (!engine.launcher || (back === undefined && update === undefined))
+        return row(W.held, said(noCopy ? W.heldRoomRestart : W.heldRestart), LOOK_AGAIN);
+      const to = back ?? null;
+      if (update !== undefined)
+        return {
+          ...row(W.held, why, { send: "back", to, label: W.tryAgain }),
+          failed: updateFailedWords(update),
+        };
+      const next = noCopy ? [W.heldBack(back!), W.heldRoom] : [W.heldBack(back!)];
+      return row(W.held, said(...next), { send: "back", to, label: W.goBack(back) });
+    }
     case "too-old": {
-      const { version, launcher = false, update } = engine;
+      const { version, launcher = false } = engine;
       const line = W.tooOldLine(version);
-      if (!launcher) return row(W.tooOld, `${line} ${W.updateByHand}`, null, LOOK_AGAIN);
-      if (update === undefined)
-        return row(W.tooOld, line, null, { send: "update", label: W.update });
+      if (!launcher) return row(W.tooOld, `${line} ${W.updateByHand}`, LOOK_AGAIN);
+      if (update === undefined) return row(W.tooOld, line, { send: "update", label: W.update });
       return {
-        ...row(W.tooOld, line, null, { send: "update", label: W.tryAgain }),
+        ...row(W.tooOld, line, { send: "update", label: W.tryAgain }),
         failed: updateFailedWords(update),
       };
     }
@@ -290,17 +334,16 @@ function stateRow(engine: BackgroundEngine, on: boolean, app: string): Backgroun
       return row(
         W.tooNew,
         engine.version === undefined ? null : W.tooNewLine(engine.version, app),
-        null,
         { send: "updates", label: W.checkUpdates },
       );
     case "gone":
       // Open without them is its one button, filled.
       return {
-        ...row(W.gone, W.goneLine, null, on ? { send: "without", label: W.without } : null),
+        ...row(W.gone, W.goneLine, on ? { send: "without", label: W.without } : null),
         without: false,
       };
     default:
-      return { ...row(W.loading, W.starting, null, null), moving: true, without: false };
+      return { ...row(W.loading, W.starting, null), moving: true, without: false };
   }
 }
 
@@ -337,7 +380,6 @@ function offerRow(engine: BackgroundEngine): BackgroundRow {
     moving: false,
     title: W.offer,
     line,
-    command: null,
     main,
     without: engine.app === "on",
   });
@@ -377,7 +419,6 @@ export function backgroundRow(
       moving: false,
       title: JOIN_WORDS.waiting,
       line: null,
-      command: null,
       main: null,
       without: false,
     };
@@ -398,7 +439,6 @@ export const BESIDE_ROW: BackgroundRow = {
   moving: false,
   title: W.offer,
   line: W.nowBeside,
-  command: null,
   main: null,
   without: false,
 };
@@ -422,8 +462,6 @@ export type NotYet = {
   folder: boolean;
   /** The app is a device of an engine that runs here, where a phone's code is made like any other. */
   phones: boolean;
-  /** The command that turns sharing off. */
-  sharingOff: string | null;
   /** What Let devices in turns on, while no phone can get in. */
   letIn: LetInWay | null;
 };
@@ -444,28 +482,16 @@ export const backgroundShown = (
   ((engine.app === "on" && !otherComputer?.current) ||
     homes?.some((home) => home.current && home.thisMac) === true);
 
-/**
- * The program as a command for the computer of the bots in use names it. By its name alone only on
- * this Mac's background engine without the program's link: it is set up another way.
- */
-export const programThere = (connection: ConnectionState, homes?: readonly BotHome[]): string => {
-  const { backgroundEngine: engine } = connection;
-  const linked = engine?.state === "open" && engine.launcher === true;
-  return linked || !backgroundShown(connection, homes) ? ENGINE_PROGRAM : "clawtrate-engine";
-};
-
 const NOTHING: NotYet = {
   google: false,
   folder: false,
   phones: false,
-  sharingOff: null,
   letIn: null,
 };
 
 /**
  * Each follows what that engine says of itself or of this device, never a version, so it goes once
  * the engine can. Nothing on any other engine, and nothing not known yet: today's words stand then.
- * A command needs the program's link, and names no folder: the app joins only the default one.
  */
 export function notYetOf(connection: ConnectionState, homes?: readonly BotHome[]): NotYet {
   const { backgroundEngine: engine, scopes } = connection;
@@ -478,7 +504,6 @@ export function notYetOf(connection: ConnectionState, homes?: readonly BotHome[]
     google: connection.googleAccounts === false,
     folder: true,
     phones,
-    sharingOff: phones && engine.launcher === true ? W.sharingOffCommand : null,
     letIn: phones && connection.phoneCodes === true ? letInWay(connection) : null,
   };
 }
@@ -522,7 +547,9 @@ export const backgroundUpdating = ({
   otherComputer,
 }: ConnectionState): string | null =>
   engine?.app === "on" && updates(engine) && status !== "connected" && !otherComputer?.current
-    ? W.updating
+    ? engine.update?.back
+      ? W.goingBack
+      : W.updating
     : null;
 /** Its bots are shown and it stopped: a look helps at once, as often as one is asked for, or Start. */
 export const backgroundStopped = (connection: ConnectionState) =>

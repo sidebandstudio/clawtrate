@@ -57,6 +57,10 @@ export function gatewayMachine(host: string, found: readonly FoundMachine[]): Fo
   return null;
 }
 
+/** Whether the look is over and named no computer to use: Add a computer starts with a code then. */
+export const namesNone = (found: readonly FoundMachine[] | null): boolean =>
+  found?.every((each) => each.windows) === true;
+
 /** A name ssh reaches over Tailscale: one of a machine's found there, or a Tailscale address. */
 export const tailscaleName = (name: string, found: readonly FoundMachine[]) =>
   isTailscaleHost(name) ||
@@ -508,6 +512,11 @@ type View =
 /** A setup left while it ran: Add a computer opens on it again, wherever it is opened from. */
 let left: string | null = null;
 
+/** Whether Add a computer opens on `run`: under way, or the one left while it ran, now stopped. */
+export const opensOnRun = (run: MachineRun | null | undefined): boolean =>
+  run?.again !== true &&
+  (run?.status === "running" || (run?.status === "stopped" && run.name === left));
+
 /**
  * Panels 1, 2, 4 and 5, until a run is done. `run` is the connection's; `here` is this computer
  * as the app says it. Use this Mac goes on to the first run here; Skip for now closes it.
@@ -544,8 +553,7 @@ export function WhereBotsLive({
   const [found, setFound] = useState<readonly FoundMachine[] | null>(null);
   // A run under way when the page opens is shown as it goes.
   const [view, setShown] = useState<View>(
-    run?.status === "running" ||
-      (run?.status === "stopped" && run.name === left && ["", left].includes(opensWith))
+    run && opensOnRun(run) && (run.status === "running" || ["", left].includes(opensWith))
       ? { at: "run", name: run.name, seen: true }
       : adding
         ? { at: "add", name: opensWith }
@@ -718,10 +726,7 @@ export function WhereBotsLive({
             here={here}
             inApp={botsInApp(connection)}
             found={found ?? []}
-            alone={
-              found?.every((each) => each.windows) === true &&
-              connection.backgroundEngine === undefined
-            }
+            alone={namesNone(found) && connection.backgroundEngine === undefined}
             before={before}
             onUse={add}
             onAdd={(name) => {
@@ -731,7 +736,11 @@ export function WhereBotsLive({
             onThisMac={onThisMac}
             onAnother={() => {
               clear();
-              setView({ at: "add", name: "" });
+              const overSsh = () => setView({ at: "add", name: "" });
+              // The gateway's own machine is one this computer knows.
+              if (namesNone(found) && before?.at !== "host")
+                openSetupCode("", undefined, undefined, overSsh);
+              else overSsh();
             }}
             onSkip={onClose}
           />

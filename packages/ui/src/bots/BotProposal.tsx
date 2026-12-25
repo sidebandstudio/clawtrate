@@ -3,7 +3,7 @@
 // filled in, and presses Create. That Create names this card, and the engine keeps its receipt on
 // the card's line in the same write: what the card says after is that receipt. Only a chat's newest
 // suggestion can be used, and not from another person's chat.
-import { botMainConversationKey, type EngineLine, type TranscriptItem } from "@clawtrate/core";
+import { botMainConversationKey, type EngineLine } from "@clawtrate/core";
 import { createContext, useContext, useId } from "react";
 import { useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../cards/context.tsx";
@@ -11,29 +11,15 @@ import { suggestedBotWords } from "../engine-lines.ts";
 import { BotIcon, CheckIcon } from "../icons.tsx";
 import { unmarkedChangeWords } from "../others-chat-words.ts";
 import { makesBots } from "../whose.ts";
+import { BOT_PROPOSAL_WORDS as W, isEarlier } from "./bot-proposal-words.ts";
 import type { SuggestedBot } from "./first-request.ts";
 import { OPEN } from "./line-words.ts";
 import "./team-proposal.css";
 
 type Proposed = Extract<EngineLine, { kind: "bot-proposed" }>;
 
-export const BOT_PROPOSAL_WORDS = {
-  title: (name: string) => `New bot: ${name}`,
-  setUp: "Set it up",
-  ready: (name: string) => `${name} is ready`,
-  earlier: (bot: string, name: string) => `${bot} suggested a bot called ${name}.`,
-  notYours: "Only an Owner or a Manager can make a bot.",
-} as const;
-const W = BOT_PROPOSAL_WORDS;
-
 /** Opens New bot filled in with a suggestion. The shell supplies it. */
 export const SetUpSuggested = createContext<((suggested: SuggestedBot) => void) | null>(null);
-
-/** Whether a later suggestion in the chat took this one's place: the engine takes only the newest. */
-const isEarlier = (line: Proposed, items: readonly TranscriptItem[]): boolean => {
-  const newest = items.findLast((item) => item.engineLine?.kind === "bot-proposed")?.engineLine;
-  return newest?.kind === "bot-proposed" && newest.proposalId !== line.proposalId;
-};
 
 export function BotProposal({
   line,

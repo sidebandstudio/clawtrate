@@ -340,7 +340,7 @@ describe("Messaged cards from the engine's state", () => {
   it("F-119 F-122 F-434 F-469: every state of a message to another bot comes from the events that establish it", () => {
     for (const [name, key] of expected) {
       const { selected } = cards(name);
-      const card = selected.botMessages.find((each) => each.id === "tool:call_msg");
+      const card = selected.botMessages.find((each) => each.id === "run_7f3a91c2:tool:call_msg");
       expect(card, name).toBeDefined();
       expect(botMessageKey(card!), name).toBe(key);
     }
@@ -551,8 +551,8 @@ describe("Messaged cards from the engine's state", () => {
     const { transcript, selected } = cards("messaged-replied");
     const placement = placeCards(transcript, selected);
     expect(placement.afterItem.get(transcript.items[0]!.id)).toEqual([
-      { kind: "bot-message", id: "tool:call_msg0" },
-      { kind: "bot-message", id: "tool:call_msg" },
+      { kind: "bot-message", id: "run_7f3a91c2:tool:call_msg0" },
+      { kind: "bot-message", id: "run_7f3a91c2:tool:call_msg" },
     ]);
     const received = scene("received-working").transcript;
     expect(received.sessionKey).toBe(RECEIVING_TASK);
@@ -955,7 +955,7 @@ describe("cards in the order the gateway's events establish", () => {
     expect(placed.byRun.get("run-x")).toEqual([
       { kind: "approval", id: "ap0" },
       { kind: "question", id: "q1" },
-      { kind: "bot-message", id: "tool:m1" },
+      { kind: "bot-message", id: "run-x:tool:m1" },
       { kind: "approval", id: "ap1" },
     ]);
   });

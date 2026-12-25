@@ -71,6 +71,7 @@ describe("parseBridgeCommand", () => {
       "backgroundEngineStart",
       "backgroundEngineUpdate",
       "backgroundEngineNewKey",
+      "backgroundEngineSharingOff",
     ]) {
       const command = { type, drawn: { state: "stopped", app: "on" } };
       const more = { version: "9.9.9", path: "/tmp/x", args: ["--home", "/tmp/x"], port: 1 };
@@ -87,6 +88,12 @@ describe("parseBridgeCommand", () => {
       });
     for (const way of [undefined, "tunnel-on", "", ["wifi"], { port: 1 }])
       expect(() => parseBridgeCommand({ ...letIn, way })).toThrow("invalid way");
+    // Go back names the version on its button, or none.
+    const back = { type: "backgroundEngineBack", drawn: { state: "held", app: "on" } };
+    for (const to of ["1.9.0", null])
+      expect(parseBridgeCommand({ ...back, to, path: "/tmp/x" })).toEqual({ ...back, to });
+    for (const to of [undefined, 1, ["1.9.0"]])
+      expect(() => parseBridgeCommand({ ...back, to })).toThrow("invalid version");
     const press = { type: "backgroundEngineRemove", drawn: { state: "open", app: "on" } };
     expect(parseBridgeCommand(press)).toEqual(press);
     for (const offer of ["toString", "", 1])
@@ -683,6 +690,13 @@ describe("parseBridgeCommand for the live conversation", () => {
       key,
       stepId: "tool:call_1",
     });
+  });
+
+  it("#5760: a step's whole read may name its run, checked as an id", () => {
+    const read = { type: "readStepRaw", key, stepId: "tool:call_1", runId: "run-2" };
+    expect(parseBridgeCommand(read)).toEqual(read);
+    expect(() => parseBridgeCommand({ ...read, runId: 2 })).toThrow("invalid run id");
+    expect(() => parseBridgeCommand({ ...read, runId: "a\u0000b" })).toThrow("invalid run id");
   });
 
   it("rejects malformed conversation commands", () => {

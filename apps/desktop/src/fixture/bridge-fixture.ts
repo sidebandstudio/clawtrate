@@ -1825,6 +1825,7 @@ export function createFixtureBridge(
       case "readStepRaw": {
         const transcript = state.transcripts[command.key];
         const step = transcript?.runs
+          .filter((run) => command.runId === undefined || run.id === command.runId)
           .flatMap((run) => run.steps)
           .find((each) => each.id === command.stepId);
         return (step?.raw ? { status: "available", raw: step.raw } : null) as BridgeResultFor<C>;

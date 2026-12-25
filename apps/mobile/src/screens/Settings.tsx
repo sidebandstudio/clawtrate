@@ -140,6 +140,7 @@ import {
 import { Bar, Usage, USAGE_TITLE } from "./Usage.tsx";
 import { OWNER_UPDATES, runsComputer } from "../../../../packages/ui/src/access.ts";
 import { BOT_SETTINGS_SECTIONS } from "../../../../packages/ui/src/bots/settings-sections.ts";
+import { computersWords } from "../../../../packages/ui/src/settings/computers-words.ts";
 import { NOTIFICATIONS_PAGE_WORDS as N } from "../../../../packages/ui/src/settings/notifications-words.ts";
 import { noPlanLimits, planCard, PLAN_SECTION } from "../../../../packages/ui/src/usage/words.ts";
 import type { Panes } from "../presentation/panes.ts";
@@ -1544,7 +1545,7 @@ export function Settings({
             {onAddMachine && (
               <UIButton
                 testID="add-machine"
-                label="Add machine"
+                label={computersWords.add}
                 onPress={() => {
                   close();
                   onAddMachine();

@@ -62,6 +62,7 @@ import { BotTasks } from "./screens/BotTasks.tsx";
 import { Routines } from "./screens/Routines.tsx";
 import { HISTORY_BACK } from "./presentation/routines.ts";
 import { Chat, NoChat } from "./screens/Chat.tsx";
+import type { SetUpBot } from "./components/BotProposal.tsx";
 import { ConversationList } from "./screens/ConversationList.tsx";
 import {
   EngineConnection,
@@ -365,7 +366,12 @@ function Screens({
   const openSettings = (atMark: boolean) => {
     setSettingsAtMark(atMark);
     if (settingsOnStack) nav.dispatch(StackActions.push("settings"));
-    else setSettingsOpen(true);
+    else {
+      // Settings covers the screens without leaving them, so the field under it would keep the
+      // keyboard over Settings. A push takes the field off screen, and its keyboard with it.
+      Keyboard.dismiss();
+      setSettingsOpen(true);
+    }
   };
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
   // What this phone has read, by gateway: the gateway's unread marks need write to change.
@@ -876,6 +882,11 @@ function Screens({
       },
     );
   };
+  // On this machine alone: the card is on its engine.
+  const setUpBot: SetUpBot = (suggested) => {
+    botDraft.suggest(suggested);
+    nav.dispatch(StackActions.push("newBot"));
+  };
   const addMachine = setupCodes
     ? () => {
         setAdding(true);
@@ -1056,6 +1067,7 @@ function Screens({
           onRules={() => openProfile(bot.id, undefined, route, true)}
           onNewChat={() => newForBot(bot.id)}
           onOwnMark={() => openSettings(true)}
+          onSetUpBot={setUpBot}
           setupAsk={setupAsks.forTask(task, state)}
           sidebar={split ? { hidden: listHidden, toggle: toggleList } : undefined}
           onInfo={
@@ -1312,6 +1324,7 @@ function Screens({
                         covered={!front}
                         onNewChat={() => newForBot(listed.id)}
                         onOwnMark={() => openSettings(true)}
+                        onSetUpBot={setUpBot}
                       />
                     )
                   );
@@ -1714,7 +1727,11 @@ function Screens({
                 )
               }
             </Stack.Screen>
-            <Stack.Screen name="newBot" options={FULL_SCREEN}>
+            <Stack.Screen
+              name="newBot"
+              options={FULL_SCREEN}
+              listeners={{ beforeRemove: botDraft.leave }}
+            >
               {({ navigation }) =>
                 screen(
                   () => (

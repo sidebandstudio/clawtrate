@@ -254,6 +254,7 @@
                 <li><a href="#mark-as-yours">Mark this Mac as yours</a></li>
                 <li><a href="#iphone-beta">Connect an iPhone</a></li>
                 <li><a href="#update-mac">Update Clawtrate</a></li>
+                <li><a href="#update-agents">Update Claude Code or Codex</a></li>
               </ol>
             </div>
           </li>
@@ -1655,6 +1656,83 @@
               why.
             </p>
           </section>
+          <section class="sec" id="update-agents" aria-labelledby="update-agents-title">
+            <h3 id="update-agents-title">
+              Update Claude Code or Codex<a
+                class="mark"
+                href="#update-agents"
+                aria-label="Link to Update Claude Code or Codex"
+                >#</a
+              >
+            </h3>
+            <p>
+              Do this on the computer your bot runs on. On a Mac, press ⌘ Space, type Terminal and
+              press Return. Paste the line that fits, then press Return.
+            </p>
+            <h4>Claude Code</h4>
+            <div class="table">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">How you installed it</th>
+                    <th scope="col">Paste this</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Its own installer, or <b>Set up</b> in Clawtrate</td>
+                    <td><code>claude update</code></td>
+                  </tr>
+                  <tr>
+                    <td>npm</td>
+                    <td><code>npm install -g @anthropic-ai/claude-code@latest</code></td>
+                  </tr>
+                  <tr>
+                    <td>Homebrew</td>
+                    <td><code>brew upgrade claude-code</code></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p>With its own installer, Claude Code also updates by itself.</p>
+            <h4>Codex</h4>
+            <div class="table">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">How you installed it</th>
+                    <th scope="col">Paste this</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Its own installer, or <b>Set up</b> in Clawtrate</td>
+                    <td><code>curl -fsSL https://chatgpt.com/codex/install.sh | sh</code></td>
+                  </tr>
+                  <tr>
+                    <td>npm</td>
+                    <td><code>npm install -g @openai/codex</code></td>
+                  </tr>
+                  <tr>
+                    <td>Homebrew</td>
+                    <td>
+                      <code>brew upgrade <span>--cask</span> codex</code>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p>
+              <b>Not sure how you installed it?</b> Paste <code>brew list --cask</code>. If you see
+              claude-code or codex, it was Homebrew. If not, paste <code>npm -g ls</code>. If you
+              see it there, it was npm. Otherwise it was its own installer. If it answers “command
+              not found”, it wasn’t that way.
+            </p>
+            <p>
+              If the first list says <code>claude-code@latest</code>, paste
+              <code>brew upgrade claude-code@latest</code> instead.
+            </p>
+          </section>
         </article>
         <article
           class="chapter"
@@ -2614,6 +2692,16 @@
               something. <b>Rules</b> offers what works for that bot. If you move the bot to an
               agent that can’t ask first, Clawtrate says so before you do. If something needs an
               update first, <b>Rules</b> says what.
+            </p>
+            <p>With <b>Ask before changes</b> on, a bot on Codex needs Codex 0.173.0 or later.</p>
+            <p>
+              On Codex, a bot with <b>Ask before changes</b> on asks before a connected tool changes
+              something. It reads without asking. To keep it from reading from a service, block that
+              service under <b>Rules</b>.
+            </p>
+            <p>
+              On OpenCode, a bot with <b>Ask before changes</b> on does its work itself, without
+              helpers.
             </p>
             <p>
               <b>Rules</b> marks a rule <b>Bypassable</b> when it doesn’t fully hold yet, and says

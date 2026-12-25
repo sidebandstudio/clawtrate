@@ -377,6 +377,9 @@ export type BridgeCommand =
   | { type: "backgroundEngineLoginItems" }
   | { type: "backgroundEngineLetIn"; drawn: BackgroundEngineDrawn; way: LetInWay }
   | { type: "backgroundEngineNewKey"; drawn: BackgroundEngineDrawn }
+  /** Goes back to the version before; `to`: the one the button named, null for none. */
+  | { type: "backgroundEngineBack"; drawn: BackgroundEngineDrawn; to: string | null }
+  | { type: "backgroundEngineSharingOff"; drawn: BackgroundEngineDrawn }
   /**
    * A phone on the same Wi-Fi (`phone-wifi.ts`), answered by the desktop host for this computer's
    * own engine: turn its listener on the local network on and make a code for it, remove the phone
@@ -734,9 +737,10 @@ export type BridgeCommand =
   /**
    * The exact raw call and result behind a step card, read whole: available,
    * or not available yet when it was too long to keep and history does not
-   * hold it yet.
+   * hold it yet. Two runs of a task can give a step the same id: `runId` names
+   * the run it is read of, and without one the task's first such step is read.
    */
-  | { type: "readStepRaw"; key: string; stepId: string }
+  | { type: "readStepRaw"; key: string; stepId: string; runId?: string }
   | { type: "readRunRaw"; key: string; runId: string }
   /** Files the viewer attached and then removed from its draft: the host lets them go. */
   | { type: "releaseAttachments"; attachmentIds: string[] }
@@ -2066,6 +2070,8 @@ export type BridgeResultByType = {
   backgroundEngineLoginItems: void;
   backgroundEngineLetIn: BackgroundEngineAnswer;
   backgroundEngineNewKey: BackgroundEngineAnswer;
+  backgroundEngineBack: BackgroundEngineAnswer;
+  backgroundEngineSharingOff: BackgroundEngineAnswer;
   phoneWifiCode: PhoneWifiCode;
   phoneWifiOn: WifiOn;
   phoneAddressCode: PhoneAddressCode;
@@ -5171,7 +5177,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "backgroundEngineStart":
     case "backgroundEngineUpdate":
     case "backgroundEngineNewKey":
+    case "backgroundEngineSharingOff":
       return { type: command.type, drawn: drawnOf(command.drawn) };
+    case "backgroundEngineBack":
+      return {
+        type: command.type,
+        drawn: drawnOf(command.drawn),
+        to: command.to === null ? null : shortText(command.to, MAX_ID_CHARS, "version"),
+      };
     case "backgroundEngineLetIn":
       return {
         type: command.type,
@@ -5690,6 +5703,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "readStepRaw",
         key: sessionKey(command.key),
         stepId: id(command.stepId, "step id"),
+        ...(command.runId === undefined ? {} : { runId: id(command.runId, "run id") }),
       };
     case "releaseAttachments": {
       const ids = command.attachmentIds;

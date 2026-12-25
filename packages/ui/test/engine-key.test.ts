@@ -38,11 +38,11 @@ vi.mock("../src/bots/Dialog.tsx", async () => {
 vi.stubGlobal("document", { activeElement: null });
 
 const { BridgeProvider } = await import("../src/bridge.tsx");
-const { KEY_WORDS, keyWordsOf } = await import("../src/EngineKey.tsx");
+const { KEY_WORDS } = await import("../src/EngineKey.tsx");
 const { OtherPhone } = await import("../src/OtherComputer.tsx");
 const { OWN_MARK_WORDS } = await import("../src/setup/own-mark-words.ts");
 const { AddPage } = await import("../src/setup/WorkMachines.tsx");
-const { MachinePhoneRow, refusalOf } = await import("../src/setup/MachinesSection.tsx");
+const { refusalOf } = await import("../src/setup/MachinesSection.tsx");
 const { ThisMacPhoneSheet, ThisMacSharing } = await import("../src/ThisMacPhone.tsx");
 
 /** This Mac's own engine, its owner the desktop app. */
@@ -306,16 +306,8 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
     }
   });
 
-  it("#4124: this Mac's background engine names Terminal alone, on each screen that adds a device, with its command in a box that copies it, and another computer keeps its words", async () => {
-    const program = "~/.local/bin/clawtrate-engine";
-    const command = `${program} pair --new-key`;
-    const copied: string[] = [];
-    vi.stubGlobal("isSecureContext", true);
-    vi.stubGlobal("navigator", {
-      platform: "MacIntel",
-      clipboard: { writeText: async (text: string) => void copied.push(text) },
-    });
-    const backgroundEngine = { state: "open", launcher: true, app: "on" } as const;
+  it("#4124: this Mac's background engine has its key made again on each screen that adds a device, and another computer keeps its words", async () => {
+    const backgroundEngine = { state: "open", app: "on" } as const;
     const background: ConnectionState = { ...theirs, backgroundEngine };
     const other: OtherComputer = {
       name: "studio",
@@ -324,76 +316,51 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
       here: "this Mac",
     };
     const elsewhere: ConnectionState = { ...background, otherComputer: other };
-    /** The sentence, then the command in its box, whose button copies all of it; or no box. */
-    const copies = async (words: string, run: string | null) => {
-      expect(boxes().map((box) => box.command)).toEqual(run === null ? [] : [run]);
-      if (run === null) return;
-      expect(words).not.toContain("clawtrate-engine");
-      expect(text().indexOf(run)).toBeGreaterThan(text().indexOf(words));
-      const { button } = boxes()[0]!;
-      expect(button.props["aria-label"]).toBe("Copy command");
-      copied.length = 0;
-      await act(async () => button.props.onClick!());
-      expect(copied).toEqual([run]);
-    };
-    for (const why of ["gone", "unreadable"] as const) {
-      const said = {
-        gone: "This Mac lost the key your devices check. To add a device, make a new key in Terminal, then make a new code here. Phones and other computers that check the old key must then be connected again.",
-        unreadable:
-          "Clawtrate can't read the key your devices check on this Mac. Restart this Mac first. If that doesn't help, make a new key in Terminal, then make a new code here. Phones and other computers that check the old key must then be connected again.",
-      }[why];
+    const phone = (name: string) =>
+      createElement(OtherPhone, { other: { name }, ask: 0, onAsked() {} });
+    const add = (home: string) => createElement(AddPage, { home, homeAtStart: home, onSsh() {} });
+    const work = { kind: "made", code: "MADEUPCODE", host: null, expiresAt: Date.now() + 60_000 };
+    for (const [why, words] of [
+      ["gone", KEY_GONE],
+      ["unreadable", KEY_UNREADABLE],
+    ] as const) {
       const noKey = { kind: "no-key", why };
-      const phone = (name: string) =>
-        createElement(OtherPhone, { other: { name }, ask: 0, onAsked() {} });
-      const add = (home: string) => createElement(AddPage, { home, homeAtStart: home, onSsh() {} });
-      // With no launcher in its place, the program's name alone, as before.
-      const bare = { ...background, backgroundEngine: { state: "open", app: "on" } as const };
-      for (const [page, answers, connection, words, run] of [
-        [phone("this Mac"), { otherComputerPhoneCode: [noKey] }, background, said, command],
-        [add("This Mac"), { workCode: [noKey] }, background, said, command],
-        [add("This Mac"), { workCode: [noKey] }, bare, said, "clawtrate-engine pair --new-key"],
-        [
-          phone("studio"),
-          { otherComputerPhoneCode: [noKey] },
-          elsewhere,
-          KEY_WORDS.there[why]("studio"),
-          null,
-        ],
-        // One a person called so: its name stays as it is, also at the head of the sentence.
-        [
-          phone("this Mac"),
-          { otherComputerPhoneCode: [noKey] },
-          elsewhere,
-          KEY_WORDS.there[why]("this Mac"),
-          null,
-        ],
-        [add("studio"), { workCode: [noKey] }, elsewhere, KEY_WORDS.there[why]("studio"), null],
+      for (const [page, asks, code] of [
+        [phone("this Mac"), "otherComputerPhoneCode", made],
+        [add("This Mac"), "workCode", work],
       ] as const) {
-        await mount(page, answers as unknown as Parameters<typeof mount>[1], connection);
+        const answers = { [asks]: [noKey, code], backgroundEngineNewKey: [{ kind: "done" }] };
+        await mount(page, answers, background);
         await press("Make a code");
         expect(text()).toContain(words);
-        expect(buttons()).not.toContain("Make a new key");
-        await copies(words, run);
+        expect(boxes()).toEqual([]);
+        // It asks first; the code is then made without another press.
+        await press("Make a new key");
+        expect(text()).toContain("Make a new key?");
+        expect(asked).toEqual([asks]);
+        await press("Make a new key");
+        expect(asked).toEqual([asks, "backgroundEngineNewKey", asks]);
+        expect(text()).not.toContain(words);
+        expect(text()).not.toContain("Terminal");
         await act(() => shown.unmount());
       }
-      const row = (stop: ReturnType<typeof refusalOf>) =>
-        createElement(MachinePhoneRow, {
-          name: "This Mac",
-          stop,
-          asking: false,
-          busy: false,
-          onPress() {},
-        });
-      await mount(row(refusalOf(`key-${why}`, "This Mac", keyWordsOf(background, []))), {});
-      await copies(said, command);
-      await act(() => shown.unmount());
-      await mount(row(refusalOf(`key-${why}`, "studio")), {});
-      await copies(KEY_WORDS.there[why]("studio"), null);
-      expect(refusalOf(`key-${why}`, "studio").line).toEqual([KEY_WORDS.there[why]("studio")]);
+      for (const [page, asks, name] of [
+        [phone("studio"), "otherComputerPhoneCode", "studio"],
+        // One a person called so: its name stays as it is, also at the head of the sentence.
+        [phone("this Mac"), "otherComputerPhoneCode", "this Mac"],
+        [add("studio"), "workCode", "studio"],
+      ] as const) {
+        await mount(page, { [asks]: [noKey] }, elsewhere);
+        await press("Make a code");
+        expect(text()).toContain(KEY_WORDS.there[why](name));
+        expect(buttons()).not.toContain("Make a new key");
+        expect(boxes()).toEqual([]);
+        await act(() => shown.unmount());
+      }
       expect(KEY_WORDS.there[why]("studio")).toContain(
-        `make a new key there, in Clawtrate or with ${program} pair --new-key in Terminal. Then make a new code here.`,
+        "make a new key there, in Clawtrate or with ~/.local/bin/clawtrate-engine pair --new-key in Terminal. Then make a new code here.",
       );
-      if (why === "gone") await act(() => shown.unmount());
     }
+    await mount(phone("studio"), {}, elsewhere);
   });
 });

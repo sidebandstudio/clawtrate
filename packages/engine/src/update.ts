@@ -28,12 +28,11 @@ import {
   renameSync,
   rmdirSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Writable } from "node:stream";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -57,14 +56,22 @@ import {
   readSwitch,
   retireBack,
   retireSwitch,
+  switchedAt,
   writeBack,
   writeSwitch,
   type PendingSwitch,
 } from "./record-switch.ts";
 import { updateNote, type UpdateNote } from "./last-update.ts";
-import { Refusal, type RefusalReason } from "./refusal.ts";
 import {
   CURRENT_LINK,
+  identity,
+  PREVIOUS_LINK,
+  sameFolder,
+  versionInUse,
+  versionKept,
+} from "./program-folder.ts";
+import { Refusal, type RefusalReason } from "./refusal.ts";
+import {
   packagedService,
   PROGRAM_NAME,
   rootRefused,
@@ -90,8 +97,6 @@ export { LOCK_STALE_MS, processStartedAt, UPDATE_LOCK, updateRunning } from "./u
  * holds its signature (`signedFeedAddress`), else with its signature at the same address with `.sig`.
  */
 export const UPDATE_FEED = ENGINE_FEED;
-/** The link beside `current` that names the one version kept from before. */
-export const PREVIOUS_LINK = "previous";
 
 /** `feed.json` is refused past this size. */
 export const MAX_FEED_BYTES = 16 * 1024;
@@ -415,29 +420,6 @@ export function updateRuns(root: string): boolean {
   }
 }
 
-/** A folder's identity, following links; undefined when there is nothing there. */
-function identity(path: string): { dev: number; ino: number } | undefined {
-  try {
-    const { dev, ino } = statSync(path);
-    return { dev, ino };
-  } catch {
-    return undefined;
-  }
-}
-
-export const sameFolder = (a: string, b: string): boolean => {
-  const [x, y] = [identity(a), identity(b)];
-  return x !== undefined && y !== undefined && x.dev === y.dev && x.ino === y.ino;
-};
-
-const isFile = (path: string): boolean => {
-  try {
-    return lstatSync(path).isFile();
-  } catch {
-    return false;
-  }
-};
-
 /**
  * The packaged layout the engine runs from: `<root>/<version>/lib/{node,engine.mjs}`, with
  * `<root>/current` the version's own folder, or `inUse`, another version's beside it, as an update
@@ -461,18 +443,6 @@ function packagedRoot(
   );
   if (inUse === undefined || inUse === version || !packaged) throw refuse("not-packaged");
   return { root, inUse };
-}
-
-/** The version whose folder in `root` the link `current` names; undefined for anything else. */
-export function versionInUse(root: string): string | undefined {
-  const current = join(root, CURRENT_LINK);
-  try {
-    if (!lstatSync(current).isSymbolicLink()) return undefined;
-    const name = basename(readlinkSync(current));
-    return VERSION_PATTERN.test(name) && sameFolder(current, join(root, name)) ? name : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /**
@@ -1700,7 +1670,7 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
   const lock = (): UpdateNote => {
     letGo = takeLock(root);
     const home = () => serviceFor(options, root, values.home)?.home ?? values.home;
-    return (note = updateNote(root, options.version, () => versionInUse(root), home));
+    return (note = updateNote(root, options.version, () => versionInUse(root), home, switchedAt));
   };
   try {
     if (inUse !== undefined) {
@@ -1980,21 +1950,8 @@ async function goBack(
   note: UpdateNote,
 ): Promise<void> {
   const from = options.version;
-  let to: string;
-  try {
-    to = readlinkSync(join(root, PREVIOUS_LINK));
-  } catch {
-    throw refuse("no-previous");
-  }
-  const lib = join(root, to, "lib");
-  if (
-    !VERSION_PATTERN.test(to) ||
-    sameFolder(join(root, CURRENT_LINK), join(root, to)) ||
-    !isFile(join(lib, "node")) ||
-    !isFile(join(lib, "engine.mjs"))
-  ) {
-    throw refuse("no-previous");
-  }
+  const to = versionKept(root);
+  if (to === undefined) throw refuse("no-previous");
   // A version that reads only an older record than this one's can't open it: going back to it
   // would leave no engine running, and putting a copy from before back would lose everything
   // since. Neither is done.

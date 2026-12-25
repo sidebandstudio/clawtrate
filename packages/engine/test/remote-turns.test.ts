@@ -2577,6 +2577,17 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     );
   });
 
+  it("#5080: a run whose program didn't check first there says the same at home", async () => {
+    const failure = { kind: "other" as const, notChecked: true as const };
+    const at = await machineAndHome(scripted([{ type: "end", outcome: "failed", failure }]));
+    await at.send("Hello.");
+    const line =
+      "Codex took a step without checking with Clawtrate first, so this run was stopped. Send your message again. If it happens again, update Codex.";
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([{ status: "failed", failureMessage: line }]),
+    );
+  });
+
   it("#4320: a machine says a rule stopped it beside the same reason, which a home from before reads as it did", async () => {
     const line = notHeldLine("Codex", ["using docs"]);
     const agent: AgentAdapter = {

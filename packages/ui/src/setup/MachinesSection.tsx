@@ -83,7 +83,7 @@ import {
 } from "../OtherComputer.tsx";
 import { unmarkedListWords } from "../others-chat-words.ts";
 import { CommandLine } from "../ConnectScreen.tsx";
-import { KEY_WORDS, keyWordsOf, type KeyWords } from "../EngineKey.tsx";
+import { KEY_WORDS } from "../EngineKey.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
 import { LetPhonesIn } from "./LetPhonesIn.tsx";
 import { OwnMark } from "./OwnMark.tsx";
@@ -94,8 +94,9 @@ import { BACKGROUND_WORDS, botsInApp, notYetOf } from "../background-engine.ts";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { LaptopIcon, ServerIcon } from "./machine-icons.tsx";
 import { AllowMovesRow, MoveBotsRow } from "./MoveBots.tsx";
+import { RemoveAllDevices } from "./RemoveAllDevices.tsx";
 import { KEY_FOUND, MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
-import { tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
+import { namesNone, opensOnRun, tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
 import { engineToForget, forgetComputer } from "../bots/forget-typed.ts";
 import { AddPage, WorkPage, WorkRemoveSheet } from "./WorkMachines.tsx";
 import { AddComputer, botsNamed, botsOf, ComputersList } from "../settings/ComputersPage.tsx";
@@ -601,23 +602,6 @@ function NotYetRow() {
   );
 }
 
-/** What only a command in Terminal does on this Mac's background engine, and that command. */
-function TerminalCard({ line, run, under }: { line: string; run: string; under?: string }) {
-  return (
-    <div className="facts settings-card" data-testid="in-terminal">
-      <div className="settings-card-row">
-        <span className="settings-card-text">
-          <small>{line}</small>
-        </span>
-      </div>
-      <div className="other-code">
-        <CommandLine command={run} label="Copy command" />
-        {under && <p className="other-code-under">{under}</p>}
-      </div>
-    </div>
-  );
-}
-
 /**
  * A code the machine's engine didn't make: the package's `state`, or that its key is missing, or
  * that no device can be marked as the owner's there.
@@ -629,13 +613,9 @@ export type Refused =
 
 /**
  * What a refusal says, and its one button: Try again (`retry` keeps it running first), or Install
- * again. A missing key may also have the command that makes a new one (`KeyWords`).
+ * again.
  */
-export const refusalOf = (
-  state: Refused | "failed",
-  name: string,
-  key: KeyWords = KEY_WORDS.there,
-) => {
+export const refusalOf = (state: Refused | "failed", name: string) => {
   switch (state) {
     case "no-phone":
       return { line: [W.noPhone(name)], button: "retry" } as const;
@@ -647,9 +627,9 @@ export const refusalOf = (
         button: "retry",
       } as const;
     case "key-gone":
-      return { line: [key.gone(name)], button: "again", command: key.command } as const;
+      return { line: [KEY_WORDS.there.gone(name)], button: "again" } as const;
     case "key-unreadable":
-      return { line: [key.unreadable(name)], button: "again", command: key.command } as const;
+      return { line: [KEY_WORDS.there.unreadable(name)], button: "again" } as const;
     case "mark-unconfirmable":
       return { line: [cannotMark("unconfirmable", name)], button: "again" } as const;
     case "mark-not-administrator":
@@ -692,8 +672,6 @@ export function MachinePhoneRow({
   onPress: () => void;
   children?: ReactNode;
 }) {
-  // What makes a new key, where that is this Mac's Terminal.
-  const command = stop !== null && "command" in stop ? stop.command : undefined;
   return (
     <div className="facts settings-card" data-testid="machine-phone">
       <div className="settings-card-row">
@@ -723,11 +701,6 @@ export function MachinePhoneRow({
                 : MACHINE_WORDS.tryAgain}
         </button>
       </div>
-      {command && (
-        <div className="other-code">
-          <CommandLine command={command} label={KEY_WORDS.copy} />
-        </div>
-      )}
       {children}
     </div>
   );
@@ -757,7 +730,7 @@ function MachinePhone({
   onAsked: () => void;
 }) {
   const bridge = useBridge();
-  const { connection, botHomes } = useClawtrateState();
+  const { connection } = useClawtrateState();
   const [code, setCode] = useState<MadeCode | null>(null);
   const [asking, setAsking] = useState(false);
   /** Opened from Settings › Your iPhone, where only a phone is meant. */
@@ -776,7 +749,7 @@ function MachinePhone({
   // Install again is a setup run: the row waits on it.
   const settingUp = run?.name === target && run.status === "running";
   const busy = asking || settingUp;
-  const stop = refused === null ? null : refusalOf(refused, name, keyWordsOf(connection, botHomes));
+  const stop = refused === null ? null : refusalOf(refused, name);
   const make = (retry: boolean) => {
     const mine = ++asked.current;
     const still = stillOwned;
@@ -923,14 +896,25 @@ export function MachinePage({
   onPhoneAsked: () => void;
 }) {
   const bridge = useBridge();
-  const { engineAgents, engineUpdate, botHomeId, botHomes, connections, joining } =
-    useClawtrateState();
+  const {
+    engineAgents,
+    engineUpdate,
+    botHomeId,
+    botHomes,
+    connections,
+    joining,
+    workMachines = [],
+  } = useClawtrateState();
   const live =
     machine.current &&
     (machine.state === "connected" || (machine.kind === "here" && !machine.homeId));
   const asked = { ask: phoneAsk, onAsked: onPhoneAsked };
   // On this Mac's background bots: what only the engine's own computer can do.
-  const { phones, sharingOff, letIn } = notYetOf(connection, botHomes);
+  const { phones, letIn } = notYetOf(connection, botHomes);
+  /** The names of its other devices, as the list on this page has them. */
+  const [paired, setPaired] = useState<readonly string[]>([]);
+  /** Remove all phones and apps is asking. */
+  const [removing, setRemoving] = useState(false);
   const phoneTo =
     machine.kind === "code"
       ? other && otherInside(other, connection.computer)
@@ -1125,11 +1109,7 @@ export function MachinePage({
               onClickCapture={letInHeld}
             />
           ) : phoneRow === "code" && phoneTo ? (
-            <OtherPhone
-              other={phoneTo}
-              {...(sharingOff !== null && { sharingOff: null })}
-              {...asked}
-            />
+            <OtherPhone other={phoneTo} {...(phones && { sharingOff: null })} {...asked} />
           ) : phoneRow === "here" ? (
             // This computer's own engine: a code for the same Wi-Fi or With Tailscale, then
             // Sharing under it.
@@ -1161,14 +1141,15 @@ export function MachinePage({
               <NotYetRow />
             </div>
           )}
-          {sharingOff !== null && (
-            <TerminalCard
-              line={BACKGROUND_WORDS.sharingOffLine}
-              run={sharingOff}
-              under={BACKGROUND_WORDS.sharingOffBack}
-            />
-          )}
         </>
+      )}
+      {((live && lets && phones) || removing) && connection.backgroundEngine && (
+        <RemoveAllDevices
+          engine={connection.backgroundEngine}
+          names={paired}
+          computers={workMachines.map(({ name }) => name)}
+          onOpen={setRemoving}
+        />
       )}
       {live && isMembers(connection) && (
         <>
@@ -1198,6 +1179,7 @@ export function MachinePage({
           joined={connection.joined?.deviceId}
           opened={devices}
           announce={announce}
+          onNames={setPaired}
         />
       )}
       {onDetails && (
@@ -1691,16 +1673,18 @@ export function useEngineMachines({
   // A setup code's add under way here: Add a computer opens it again, as it does a run over SSH.
   const codeAdding = useCodeAddUnderWay();
   const openSetupCode = useOpenOtherComputer();
-  const [found, setFound] = useState<readonly FoundMachine[]>([]);
+  /** Null until the look is over. */
+  const [found, setFound] = useState<readonly FoundMachine[] | null>(null);
   const kept = keptMachines(connection);
   const keptNames = kept.map((each) => each.target).join("\n");
-  // How an SSH machine connects comes from where it was found: listed only, nothing dialled.
+  // How an SSH machine connects comes from where it was found, and how Add a computer starts from
+  // whether any was: listed only, nothing dialled.
   useEffect(() => {
-    if (!active || keptNames === "") return;
+    if (!active) return;
     let current = true;
     bridge.invoke({ type: "machinesFound" }).then(
       (machines) => current && setFound(machines),
-      () => {},
+      () => current && setFound([]),
     );
     return () => {
       current = false;
@@ -1710,7 +1694,7 @@ export function useEngineMachines({
   // The computers that run the bots of the one where they live now, from its engine's shell.
   const { botHomes, workMachines: work = [], botsElsewhere } = useClawtrateState();
   const here = hereIn(connection, platform, botHomes);
-  const machines = machinesOf(connection, found, platform, botHomes);
+  const machines = machinesOf(connection, found ?? [], platform, botHomes);
   // A work code is offered only by an engine that runs its bots on the computer that joins with it,
   // and that can be managed from here.
   const canWork =
@@ -1879,15 +1863,20 @@ export function useEngineMachines({
       )}
     </>
   );
+  const codeFirst = kept.length === 0 && namesNone(found);
+  const openCode = () =>
+    openSetupCode("", undefined, undefined, codeFirst ? () => setAdding("") : undefined);
   const openSetup = () => {
     setRemoved(null);
     clear();
     const run = connection.machine?.run;
     const connecting = run?.again === true && run.status === "running";
     // This window's own setup opens again; anything else that runs is only said.
-    if (codeAdding && !codeAdding.again) openSetupCode();
+    if (codeAdding && !codeAdding.again) openCode();
     else if (codeAdding || elsewhere || connecting || connection.machine?.setup?.removal)
       turnAway();
+    // Nothing names another computer: its code comes first.
+    else if (codeFirst && !opensOnRun(run)) openCode();
     else setAdding("");
   };
   const list: SectionView = {

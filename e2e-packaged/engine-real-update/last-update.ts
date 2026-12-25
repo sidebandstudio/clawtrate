@@ -31,10 +31,3 @@ export function endedWithout(text: string | undefined, since: number): EndedWith
 /** As the check says it: `failed, bad-signature, at look`. */
 export const saidEnd = ({ result, reason, step }: EndedWithout): string =>
   [result, reason, step && `at ${step}`].filter(Boolean).join(", ");
-
-/**
- * Whether the same press may go through a little later: the feed and its signature are two files,
- * and just after a release one can still be the one before for some minutes.
- */
-export const tornFeed = ({ reason, step }: EndedWithout): boolean =>
-  reason === "bad-signature" && step === "look";
