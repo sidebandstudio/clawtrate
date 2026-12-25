@@ -213,6 +213,7 @@ export function openCodeBinding(
   const binding = {
     model,
     small_model: model,
+    share: "disabled",
     enabled_providers: [provider],
     provider: { [provider]: { whitelist: [model.slice(slash + 1)] } },
     ...(asks || permission === undefined ? {} : { permission }),
@@ -292,6 +293,9 @@ export function openCodeRulesInForce(
   );
   return endsWith(rules.slice(0, last + 1), given, homes);
 }
+
+/** The variable that keeps OpenCode from sharing a chat, whatever else says to. */
+export const OPENCODE_NO_SHARING = "OPENCODE_DISABLE_SHARE";
 
 /** The variable that keeps OpenCode from reading any setup from the folder it works in. */
 export const OPENCODE_NO_FOLDER_SETUP = "OPENCODE_DISABLE_PROJECT_CONFIG";
@@ -568,6 +572,9 @@ export const OPENCODE: AcpAgent = {
   // On its first start OpenCode installs a package of its own, and npm's check of it can keep
   // OpenCode from answering for minutes.
   npmSettings: { [NPM_AUDIT]: "false" },
+  // No chat is put on a page of OpenCode's, also when the person's own OpenCode shares every chat.
+  // The binding says so too, for a version from before the variable (1.1.26).
+  everyStart: { [OPENCODE_NO_SHARING]: "1" },
   canResumeAfterRestart: true,
   // The binding and everything else here were proven on OpenCode 1.x; 2.x shares its name.
   majors: [TRIED.opencode],

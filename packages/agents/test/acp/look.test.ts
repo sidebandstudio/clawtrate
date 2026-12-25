@@ -156,7 +156,7 @@ describe("a look at OpenCode", () => {
     const given = { PATH: folder, KEPT: "yes" };
     const cwd = tempDir("engine-cwd-");
     const look = await adapter.look(lookOf({ env: given, cwd }));
-    const env = { ...given, npm_config_audit: "false" };
+    const env = { ...given, npm_config_audit: "false", OPENCODE_DISABLE_SHARE: "1" };
     expect(look).toEqual({
       found: true,
       signedIn: true,
