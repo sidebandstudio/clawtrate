@@ -4,7 +4,6 @@
 // are checked with a made-up computer in agents.test.ts and sign-in-away.test.ts.
 import {
   copyFileSync,
-  existsSync,
   linkSync,
   mkdirSync,
   readFileSync,
@@ -130,14 +129,18 @@ async function engineWith(folder: string, start = spawnSetUpProgram) {
   const entry = (agent: string) => work.list().find((each) => each.agent === agent)!;
   /** What the started stand-in wrote down. */
   const probed = async () => {
-    await until(() => expect(existsSync(out)).toBe(true));
-    const read = JSON.parse(readFileSync(out, "utf8")) as {
+    type Probed = {
       argv: string[];
       program: string;
       terminals: boolean[];
       streams: string[];
       pid: number;
     };
+    // The file exists before its text is in it, so a read that comes too early is tried again.
+    let read!: Probed;
+    await until(() => {
+      read = JSON.parse(readFileSync(out, "utf8")) as Probed;
+    });
     pids.push(read.pid);
     return read;
   };
@@ -230,12 +233,12 @@ describe.runIf(process.platform === "win32")("a sign-in on a Windows disk", () =
     const other = standIn(there, "claude.exe");
     const linked = join(root, "Linked");
     symlinkSync(here, linked, "junction");
-    expect(sameWindowsProgram(program.toUpperCase(), program, THIS_WINDOWS)).toBe(true);
-    expect(sameWindowsProgram(program.toLowerCase(), program, THIS_WINDOWS)).toBe(true);
-    expect(sameWindowsProgram(other, program, THIS_WINDOWS)).toBe(false);
-    expect(sameWindowsProgram(join(linked, "claude.exe"), program, THIS_WINDOWS)).toBe(false);
+    expect(await sameWindowsProgram(program.toUpperCase(), program, THIS_WINDOWS)).toBe(true);
+    expect(await sameWindowsProgram(program.toLowerCase(), program, THIS_WINDOWS)).toBe(true);
+    expect(await sameWindowsProgram(other, program, THIS_WINDOWS)).toBe(false);
+    expect(await sameWindowsProgram(join(linked, "claude.exe"), program, THIS_WINDOWS)).toBe(false);
     expect(
-      sameWindowsProgram(join(here, "missing.exe"), join(here, "missing.exe"), THIS_WINDOWS),
+      await sameWindowsProgram(join(here, "missing.exe"), join(here, "missing.exe"), THIS_WINDOWS),
     ).toBe(false);
   });
 });

@@ -3,11 +3,11 @@
 // which no released build offers yet, with every known agent, through the development switch,
 // turned off again when it closes. Its agents are scripted: Claude Code and Codex are installed and
 // signed in; the agent under check is as the check sets it (not on the computer, there and signed
-// out, or there and signed in), with two models, one its own default; the other ACP agents are not
+// out, there with only its own free models, or there and signed in), with two models, one its own default; the other ACP agents are not
 // on the computer.
 // Its programs are files on the engine's PATH that nothing runs, and nothing is fetched, installed
 // or signed in here: Set up's installer is a stand-in, after which the agent is there, signed out,
-// and a sign-in of Kiro or GitHub Copilot waits until the check says it is done (`set`).
+// OpenCode with only its own free models, and a sign-in of Kiro or GitHub Copilot waits until the check says it is done (`set`).
 // The app's host serves the built renderer on it, as the desktop app on this
 // computer.
 
@@ -72,7 +72,7 @@ const MODELS_OF: Record<AcpKind, AgentModel[]> = {
 /** The page and short code of a sign-in that has them, made up. */
 export const DEVICE = { url: "https://device.example.test/made-up-page", code: "MADE-UPAA" };
 /** How the agent under check is on the engine's computer. */
-export type OpenCodeState = "not-found" | "signed-out" | "ready";
+export type OpenCodeState = "not-found" | "signed-out" | "only-free" | "ready";
 
 export const startOpenCodeEngine = (state: OpenCodeState) => startAcpEngine("opencode", state);
 
@@ -99,6 +99,8 @@ export async function startAcpEngine(agent: AcpKind, state: OpenCodeState) {
   const looks = (kind: string): AgentLook => {
     if (kind === "claude" || kind === "codex") return { found: true, signedIn: true };
     if (kind !== agent || opencode.state === "not-found") return { found: false };
+    if (opencode.state === "only-free")
+      return { found: true, onlyFree: true, models: MODELS_OF[agent] };
     return { found: true, signedIn: opencode.state === "ready", models: MODELS_OF[agent] };
   };
   /** Each session opened: its agent, model and mode. */
@@ -200,7 +202,7 @@ export async function startAcpEngine(agent: AcpKind, state: OpenCodeState) {
             underWay(done);
             return { exited, end: async () => done() };
           }
-          opencode.state = "signed-out";
+          opencode.state = agent === "opencode" ? "only-free" : "signed-out";
           place(program);
           return {
             exited: Promise.resolve({ code: 0, signal: null, started: true }),

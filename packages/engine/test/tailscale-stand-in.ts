@@ -4,9 +4,19 @@
 // documentation of `version`, `status --json`, `serve status --json`, `serve --bg` and
 // `serve ... off`. What it serves is kept in a file beside it, so a restarted engine, or a test
 // playing another program, sees and changes the same. Every answer carries `TAILSCALE_MARKER`.
-import { copyFileSync, linkSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { tailscaleStarter, type TunnelStarter } from "../src/tunnel/tunnel.ts";
 
 /** Printed in every answer of the stand-in: none of it may be found anywhere after. */
 export const TAILSCALE_MARKER = "TS_PRINTED_5e07";
@@ -163,4 +173,17 @@ export function running(pid: number): boolean {
   } catch {
     return false;
   }
+}
+
+/** The stand-in program, and Tailscale's own starter for this system, given only its folder. */
+export function tailscaleHere() {
+  // By its real path: a junction above the temporary folder would make the Windows lookup refuse.
+  const stand = windowsTailscaleStandIn(realpathSync.native(tempDir("tailscale-")));
+  if (process.platform === "win32") return { stand, starter: tailscaleStarter(stand.env, "win32") };
+  // Elsewhere the starter runs `tailscale` from the PATH it is given: this Node by that name, where
+  // it is, as one built on shared libraries finds them only from there.
+  const folder = join(stand.programFiles, "Tailscale");
+  symlinkSync(process.execPath, join(folder, "tailscale"));
+  const starter: TunnelStarter = tailscaleStarter({ ...stand.env, PATH: folder }, process.platform);
+  return { stand, starter };
 }

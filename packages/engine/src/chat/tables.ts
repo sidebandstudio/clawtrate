@@ -109,8 +109,15 @@ export const ENGINE_INSIDE = [
 const INSIDE = [...QUIET_TOOLS].filter((tool) => !WEB_TOOLS.has(tool));
 const inList = (values: Iterable<string>): string =>
   [...values].map((each) => `'${each}'`).join(", ");
-/** Anyone but the original owner is, or was, on this engine. */
-const SHARED = "EXISTS (SELECT 1 FROM people)";
+/** Kept once a bot moved here with files that others may have given it on its own engine. */
+const OTHERS_FILES = "others_files";
+export const keepOthersFiles = (db: DatabaseSync): void => writeMeta(db, OTHERS_FILES, 1);
+/** Anyone but the original owner is, or was, on this engine, or such a bot moved here. */
+const SHARED = `(EXISTS (SELECT 1 FROM people)
+  OR EXISTS (SELECT 1 FROM meta WHERE key = '${OTHERS_FILES}'))`;
+/** Whether a file a bot here was given, or another bot sent it, may be someone else's. */
+export const othersFiles = (db: DatabaseSync): boolean =>
+  db.prepare(`SELECT 1 WHERE ${SHARED}`).get() !== undefined;
 /** The files of an item's bot that came with it as it was imported. */
 const IMPORTED = `SELECT 1 FROM bot_references WHERE imported = 1 AND removed_at IS NULL
   AND bot_id = (SELECT bot_id FROM tasks WHERE id = items.task_id)`;
@@ -123,9 +130,9 @@ const under = (folder: string) =>
 // real work a helper that started without asking brought nothing by itself: each of its own calls
 // counts as the bot's do. In any other run its calls aren't all told of, so its start counts.
 // Reading a file someone else may have given the bot counts too: one that came with an imported bot, or
-// may have, and, once anyone else was on the engine, each it was given or another bot sent it, as
-// nothing keeps whose those were. A search of files says none it read, so with any such file it
-// counts.
+// may have, and, once anyone else was on the engine or on one a bot moved here from, each it was
+// given or another bot sent it, as nothing keeps whose those were. A search of files says none it
+// read, so with any such file it counts.
 const SQL_BROUGHT = `SELECT CASE WHEN kind = 'command' THEN 'command'
     WHEN kind = 'search' OR title IN (${inList(WEB_TOOLS)}) THEN 'page' ELSE 'words' END AS how
   FROM items WHERE turn_id = ?1 AND (?2 IS NULL OR id = ?2)

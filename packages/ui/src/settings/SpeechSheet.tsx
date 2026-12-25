@@ -18,7 +18,7 @@ import {
   DevicesIcon,
   LockIcon,
   MicIcon,
-  MutedIcon,
+  MicOffIcon,
   WalletIcon,
 } from "../icons.tsx";
 import {
@@ -246,7 +246,7 @@ export function SpeechSheet({
             <SettingsGroup foot={now.offered.length > 0 ? W.stops : undefined}>
               <SettingsCard>
                 <SettingsChoiceRow
-                  icon={<MutedIcon />}
+                  icon={<MicOffIcon />}
                   title={W.off}
                   chosen={now.dictation === "off"}
                   testId="speech-with-off"

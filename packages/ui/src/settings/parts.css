@@ -258,6 +258,11 @@ button.sp-row:focus-visible {
   color: var(--text-muted);
 }
 
+/* The half in use of a choice between two is lighter than the bar it stands in. */
+:is(.sp-page, .cx-by) .ap-segments button[aria-checked="true"] {
+  background: var(--button-fill);
+}
+
 /* What a row only sets has a smaller mark than what opens a page, and a tile the largest. A drawing on
    the 24-unit grid fills more of its box than one on the 16, so it takes a smaller box to match. */
 .sp-icon .icon {

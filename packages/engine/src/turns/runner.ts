@@ -2154,10 +2154,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     if (notice.kind === "folder_settings_off") {
       // Again only once something else is missing, whatever session, program or start says it.
-      const { helpers, mark, missing } = notice;
+      const { helpers, mark, missing, skills } = notice;
       commitAs(taskId, `folder-settings-off:${taskId}:${mark}`, "turn.notice", {
         taskId,
-        folderSettingsOff: { helpers, ...(missing && { missing }) },
+        folderSettingsOff: { helpers, ...(missing && { missing }), ...(skills && { skills }) },
       });
       return;
     }

@@ -376,10 +376,12 @@ const openCodeStart: NonNullable<AcpAgent["ownStart"]> = ({
   env,
   file,
 }) => ({
+  // Each value is a word of its own, which every version reads the same way.
   args: [
-    `--hostname=${LOCAL_HOST}`,
+    "--hostname",
+    LOCAL_HOST,
     "--no-mdns",
-    ...(port === undefined ? [] : [`--port=${port}`]),
+    ...(port === undefined ? [] : ["--port", String(port)]),
   ],
   env: {
     ...withShell(env, file),

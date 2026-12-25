@@ -1679,10 +1679,11 @@ const TranscriptView = memo(function TranscriptView({
                     ])}
                     messageId={thread.messageId}
                     onClose={() => {
-                      const from = thread.from;
+                      // While the thread still has the keyboard, never a frame later: a key
+                      // pressed straight after goes on from there (#531). The chat stays where the
+                      // reader left it, even with what opened the thread scrolled away.
+                      thread.from?.focus({ preventScroll: true });
                       setThread(null);
-                      // The chat stays where the reader left it, even with what opened the thread scrolled away.
-                      requestAnimationFrame(() => from?.focus({ preventScroll: true }));
                     }}
                   />
                 </MessageProvider>

@@ -1107,6 +1107,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
   "folder-settings-off": object<Extract<EngineLine, { kind: "folder-settings-off" }>>()({
     kind: ENUM,
     missing: list(4, ENUM),
+    skills: ENUM,
   }),
   // The engine cuts what was blocked and the rule to 200 characters each.
   blocked: object<Extract<EngineLine, { kind: "blocked" }>>()({
@@ -1669,7 +1670,13 @@ const connection = object<ConnectionState>()({
         trying: FLAG,
         failed: json(MAX_MACHINE_RESULTS_CHARS),
         unfinished: FLAG,
-        check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID }),
+        check: object<MachineCheck>()({
+          state: ENUM,
+          name: NAME,
+          key: NUMBER,
+          id: ID,
+          target: NAME,
+        }),
       }),
     ),
     run: object<MachineRun>()({
@@ -1681,7 +1688,7 @@ const connection = object<ConnectionState>()({
       again: FLAG,
       by: ID,
     }),
-    check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID }),
+    check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID, target: NAME }),
     setup: object<NonNullable<MachineState["setup"]>>()({ by: ID, removal: FLAG, join: joinWait }),
   }),
   sendLimits: object<SendLimits>()({
@@ -2114,6 +2121,7 @@ const account = object<GatewayAccount>()({
   ownSignIn: ENUM,
   ownSignedOutBecause: ENUM,
   neverSignedIn: FLAG,
+  freeModels: ENUM,
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
@@ -2470,6 +2478,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       canInstall: FLAG,
       canSignIn: FLAG,
       signsInBy: ENUM,
+      freeModels: ENUM,
       signInAccounts: list(4, ENUM),
       installCommand: text(512),
       signInCommand: text(512),

@@ -157,6 +157,33 @@ describe("accounts' words on the engine", () => {
     expect(ENGINE_AGENT_NAMES).toEqual(AGENT_NAMES);
   });
 
+  it("#5467: OpenCode waits in New bot while nobody chose its free models, also while a look runs", () => {
+    const seen = (row: Parameters<typeof agentRow>[1], from = welcomedOn(MAC)) =>
+      foldAccounts(
+        from,
+        shellOf([subscription("opencode")], [agentRow("opencode", row)]),
+        READ,
+        10,
+      );
+    const waits = (state: ClawtrateState) => {
+      const [account] = state.accounts.accounts;
+      return [account?.freeModels, engineState(account!, "this Mac")];
+    };
+    const offered = seen({ state: "unknown", freeModels: "offered" });
+    expect(waits(offered)).toEqual(["offered", "Not set up"]);
+    expect(firstBotModel(offered.accounts, null)).toBeNull();
+    expect(waits(seen({ state: "looking" }, offered))).toEqual(["offered", "Not set up"]);
+    for (const row of [
+      { state: "unknown", freeModels: "chosen" },
+      { state: "unknown" },
+      { state: "ready" },
+    ] as const) {
+      const now = seen(row, offered);
+      expect(waits(now)).toEqual([undefined, null]);
+      expect(firstBotModel(now.accounts, null)?.account.id).toBe("opencode:opencode");
+    }
+  });
+
   it("places a program on the computer only once a look has found it there", () => {
     const defaults = [subscription("codex"), subscription("claude")];
     const lines = (state: ClawtrateState) =>

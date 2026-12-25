@@ -88,6 +88,26 @@ it.each([
     },
     { kind: "folder-settings-off", missing: ["helpers", "commands", "tools", "plugins"] },
   ],
+  [
+    { folderSettingsOff: { helpers: false, missing: [], skills: "some" } },
+    { kind: "folder-settings-off", missing: [], skills: "some" },
+  ],
+  [
+    { folderSettingsOff: { helpers: false, missing: [], skills: "all" } },
+    { kind: "folder-settings-off", missing: [], skills: "all" },
+  ],
+  [
+    { folderSettingsOff: { helpers: false, missing: ["tools"], skills: "some" } },
+    { kind: "folder-settings-off", missing: ["tools"], skills: "some" },
+  ],
+  [
+    { folderSettingsOff: { helpers: false, missing: ["tools"], skills: "all" } },
+    { kind: "folder-settings-off", missing: ["tools"], skills: "all" },
+  ],
+  [
+    { folderSettingsOff: { helpers: false, missing: [], skills: "a word" } },
+    { kind: "folder-settings-off", missing: [] },
+  ],
 ])(
   "#5080: a line about a bot's folder is drawn in the words the engine wrote, %#",
   (notice, line) => {

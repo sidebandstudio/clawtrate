@@ -6720,6 +6720,75 @@ describe("the iOS app", () => {
   );
 
   it(
+    "#1753: on the engine: on iPhone at the largest text size, Edit order keeps each bot's handle on screen, a drag on a handle moves its bot up, and Done keeps that order on Home",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const names = ["Agrimony", "Alkanet"];
+      onTestFinished(() => engineRemoveBots(url, credential, names));
+      const ids = await engineBots(url, credential, names);
+      const form = process.env.CLAWTRATE_IOS_FORM === "duo" ? "duo-folded" : "iphone";
+      /** The boxes of two ids once the first is above the second. */
+      const inOrder = (what: string, top: string, below: string) =>
+        waitForLayout(
+          what,
+          (at) => {
+            const [a, b] = [at.get(top)?.[0], at.get(below)?.[0]];
+            return a && b && a.y2 <= b.y1 ? { top: a, below: b } : null;
+          },
+          { describe: (at) => whereAre(at, top, below) },
+        );
+      const middle = ({ x1, y1, x2, y2 }: { x1: number; y1: number; x2: number; y2: number }) =>
+        `${Math.round((x1 + x2) / 2)}, ${Math.round((y1 + y2) / 2)}`;
+      const handle = (id: string) => `order-handle-${id}`;
+      try {
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ fresh: true, engine: true });
+        await steps("1753-open", [
+          waitFor({ id: "home" }, 120_000),
+          ...ids.map((id) => homeRow({ id: `bot-${id}` }, LARGEST_TEXT_SCROLL_MS)),
+          scrollTo({ id: "home-sort" }, "UP", LARGEST_TEXT_SCROLL_MS),
+          tap({ id: "home-sort" }),
+          waitFor("Edit order", 20_000),
+          tap("Edit order"),
+          ...ids.map((id) => waitFor({ id: handle(id) }, 20_000)),
+          still,
+        ]);
+        // The editor opens in Home's order: whichever bot it shows second is dragged above the other.
+        const shown = await layout();
+        const [upper, lower] = [...ids].sort(
+          (a, b) => shown.get(handle(a))![0]!.y1 - shown.get(handle(b))![0]!.y1,
+        ) as [string, string];
+        const before = await inOrder("Edit order's handles", handle(upper), handle(lower));
+        const editor = shown.get("order-editor")![0]!;
+        for (const box of [before.top, before.below]) {
+          expect(box.x1).toBeGreaterThanOrEqual(editor.x1);
+          expect(box.x2).toBeLessThanOrEqual(editor.x2);
+          expect(box.x2 - box.x1).toBeGreaterThanOrEqual(TOUCH.roundButton - 1);
+        }
+        await shoot(`1753-order-ax5-${form}`);
+        await steps("1753-drag", [
+          { swipe: { start: middle(before.below), end: middle(before.top), duration: 650 } },
+          still,
+        ]);
+        await inOrder("the handles after the drag", handle(lower), handle(upper));
+        await shoot(`1753-order-dragged-ax5-${form}`);
+        await steps("1753-done", [
+          tap({ id: "order-done" }),
+          waitGone({ id: "order-editor" }, 20_000),
+          homeRow({ id: `bot-${upper}` }, LARGEST_TEXT_SCROLL_MS),
+        ]);
+        await inOrder("Home's rows after Done", `bot-${lower}`, `bot-${upper}`);
+        await shoot(`1753-home-after-ax5-${form}`);
+      } finally {
+        await reset(() => textSize("large"));
+      }
+    },
+  );
+
+  it(
     "on the engine: F-048 F-049 F-265: on iPhone, a held bot's Duplicate… keeps a refused name with its reason and opens the copy, Share… opens the share sheet with the bot's file, and New bot's Import a bot file… opens the import sheet",
     { tags: ["engine"] },
     async () => {
@@ -7627,6 +7696,76 @@ describe("the iOS app", () => {
         ]);
         expect(name).toBeGreaterThan(1.8 * (await heightOf(`bot-name-${jo}`, "Jo")));
         await shoot("engine-home-long-largest");
+      } finally {
+        await reset(() => textSize("large"));
+      }
+    },
+  );
+
+  it(
+    "#1985: on the engine: on iPhone at the largest text size, a one-word bot name and task title longer than a line take one line on Home's rows, Recent and Tasks, never breaking inside the word",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      // The accessible names hold whole words, wherever the lines broke. A word longer than its
+      // line is where a break inside a word shows: broken only at a space, the word is one line
+      // ending in "…"; broken inside it, the word takes two lines or more.
+      const WORD_BOT = "Mediaboxbackupsandcertificates";
+      const WORD_TITLE = "Mediaboxbackupdrivefillinguptoo";
+      onTestFinished(() => engineRemoveBots(url, credential, [WORD_BOT, "Jo"]));
+      // Short names in the same places, one line at any size: the controls.
+      const [word, jo] = await engineBots(url, credential, [WORD_BOT, "Jo"]);
+      // Made one after another, so Recent lists them newest first: long, short, Jo's.
+      const joLog = await engineNewTask(url, credential, jo!, "Log");
+      const short = await engineNewTask(url, credential, word!, "Log");
+      const long = await engineNewTask(url, credential, word!, WORD_TITLE);
+      /** Each element's height, and that its accessible name starts with the whole words. */
+      const heightOf = async (id: string, whole: string) => {
+        const view = (await layout()).get(id)?.[0];
+        expect(view?.text.startsWith(whole)).toBe(true);
+        return view!.y2 - view!.y1;
+      };
+      const recent = (key: string) => ({ id: `recent-${lit(key)}` });
+      launch({ fresh: true, engine: true });
+      try {
+        await steps("1985-word-home", [waitFor({ id: "home" }, 120_000), waitFor(recent(joLog))]);
+        await shoot("1985-word-home");
+        textSize("accessibility-extra-extra-extra-large");
+        // Recent's rows differ only in their title or their bot's name.
+        await steps("1985-word-recent-long", [
+          scrollTo(recent(long), "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        await shoot("1985-word-recent-largest");
+        const longRow = await heightOf(`recent-${long}`, `${WORD_TITLE}, ${WORD_BOT}, `);
+        await steps("1985-word-recent-short", [
+          scrollTo(recent(short), "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        const shortRow = await heightOf(`recent-${short}`, `Log, ${WORD_BOT}, `);
+        await steps("1985-word-recent-jo", [
+          scrollTo(recent(joLog), "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        const joRow = await heightOf(`recent-${joLog}`, "Log, Jo, ");
+        await steps("1985-word-home-largest", [homeRow({ id: `bot-name-${word}` })]);
+        const name = await heightOf(`bot-name-${word}`, WORD_BOT);
+        await shoot("1985-word-home-largest");
+        await steps("1985-word-home-control", [homeRow({ id: `bot-name-${jo}` })]);
+        const line = await heightOf(`bot-name-${jo}`, "Jo");
+        expect(name).toBeLessThan(1.5 * line);
+        expect(Math.abs(longRow - shortRow), "Recent's title").toBeLessThan(0.5 * line);
+        expect(Math.abs(shortRow - joRow), "Recent's bot name").toBeLessThan(0.5 * line);
+        await steps("1985-word-tasks", [
+          scrollTo({ id: `bot-${word}` }, "UP", LARGEST_TEXT_SCROLL_MS),
+          ...openBotTasks(word!),
+          scrollTo({ id: `task-title-${lit(long)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        const title = await heightOf(`task-title-${long}`, WORD_TITLE);
+        await shoot("1985-word-tasks-largest");
+        await steps("1985-word-tasks-control", [
+          scrollTo({ id: `task-title-${lit(short)}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        ]);
+        expect(title).toBeLessThan(1.5 * (await heightOf(`task-title-${short}`, "Log")));
       } finally {
         await reset(() => textSize("large"));
       }

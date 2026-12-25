@@ -1479,14 +1479,15 @@ export type TaskLine =
   | { kind: "folder-asks-each" }
   /**
    * `folder-settings-off`: the bot asks before changes and works without settings in its folder that
-   * don't go with it, and without what `missing` names of the folder. A line from before `missing`
-   * has `helpers` alone: without helpers and commands. Once a task, and again when something else is
-   * missing. The sentence is `folderSettingsOffText`.
+   * don't go with it, and without what `missing` names of the folder, and some or all of its
+   * `skills`. A line from before `missing` has `helpers` alone: without helpers and commands. Once a
+   * task, and again when something else is missing. The sentence is `folderSettingsOffText`.
    */
   | {
       kind: "folder-settings-off";
       helpers: boolean;
       missing?: readonly ("helpers" | "commands" | "tools" | "plugins")[];
+      skills?: "some" | "all";
     }
   /**
    * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,
@@ -2539,13 +2540,16 @@ export function folderSettingsOffText(
   {
     helpers,
     missing = helpers ? ["helpers", "commands"] : [],
+    skills,
   }: Extract<TaskLine, { kind: "folder-settings-off" }>,
 ): string {
-  const parts = missing.map((part) => (part === "tools" ? "connected tools" : part));
+  const parts: string[] = missing.map((part) => (part === "tools" ? "connected tools" : part));
+  const some = skills === "some" && parts.length === 0 ? "some of " : "";
+  if (skills) parts.push(skills === "all" || some ? "skills" : "some of its skills");
   const all = parts.join(", ").replace(/, (?=[^,]*$)/u, " and ");
   return (
     `${bot}'s folder has Claude Code settings that don't go with Ask before changes. ${bot} works ` +
-    `without them${all && `, and without the folder's ${all}`}.`
+    `without them${all && `, and without ${some}the folder's ${all}`}.`
   );
 }
 
@@ -3300,6 +3304,11 @@ export interface ShellAgent {
    */
   signedOutBecause?: "unreachable";
   /**
+   * With `unknown` only: the program isn't signed in, and all it can run are its own free models.
+   * `chosen` once the person said to use them (`settings.freeModels`); until then `offered`.
+   */
+  freeModels?: "offered" | "chosen";
+  /**
    * The program's version as the last finished look learned it (Claude Code's `--version`), one
    * line; not there when the look learns none, as Codex's does not.
    */
@@ -3388,6 +3397,11 @@ export interface EngineSettings {
    * off, as it starts.
    */
   t3Code?: true;
+  /**
+   * The person said to use OpenCode's free models on this computer, once told what may happen to
+   * their chats there. Absent until then.
+   */
+  freeModels?: true;
 }
 
 /** What `t3code.look` answers: nothing else about T3 Code, such as where it is. */

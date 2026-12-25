@@ -69,6 +69,7 @@ import {
   phoneCode,
   reach,
   remove,
+  saysStopped,
   update,
   UPDATE_TIMEOUT_MS,
   UPDATE_WAITING_TIMEOUT_MS,
@@ -781,7 +782,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           state: machine.check!.link === null ? "ended" : "waiting",
           name: shownName(machine),
           key: machine.check!.key,
-          ...(machine.id === "" ? {} : { id: machine.id }),
+          ...(machine.id === "" ? { target: machine.name } : { id: machine.id }),
         }
       : null;
 
@@ -2023,6 +2024,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       watching.end();
     }
   };
+  /**
+   * A look nobody pressed for: a sign-in it is asked for is shown to nobody, and ends it. It waits
+   * for the app's own try, whose sign-in the person may be answering.
+   */
+  const stoppedThere = async (machine: Machine, signal: AbortSignal): Promise<boolean | "asks"> => {
+    while (machine.busy) await machine.running;
+    const asked = new AbortController();
+    const none = await saysStopped(transport, machine.name, {
+      signal: AbortSignal.any([signal, asked.signal]),
+      onCheck: (page) => void (page !== null && asked.abort()),
+    }).catch(() => false);
+    return asked.signal.aborted ? "asks" : none;
+  };
   /** The version of the machine's engine while this app is connected to it. */
   const runningOn = ({ client, revoked }: Machine): string | null =>
     !revoked && client?.state.connection.status === "connected"
@@ -2043,6 +2057,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    * can't change that, or after Tailscale's check held a try unanswered. Try now starts a new wait.
    */
   function reconnect(machine: Machine, now = false, quiet = false) {
+    if (now) machine.update?.pressed();
     // Try now after it gave up: a new wait, from the press; a quiet try under way is its first.
     if (now && machine.gaveUp !== null && machine.kept && !machine.revoked && !closed) {
       machine.gaveUp = null;
@@ -2379,6 +2394,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const before = machine.failed?.state;
     const held = newKey;
     machine.failed = null;
+    machine.update?.pressed();
     const done = await setUp(machine, () =>
       start(
         machine,
@@ -3090,6 +3106,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         from: from ?? "",
         ...{ stopsBots, down },
         running: () => runningOn(machine),
+        stopped: (signal) => stoppedThere(machine, signal),
         command: async (signal, begins) =>
           from === null || engineId === null
             ? { state: { ...NOT_CONNECTED, ssh: "ran" } }

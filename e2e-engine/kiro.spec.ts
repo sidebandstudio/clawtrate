@@ -70,7 +70,7 @@ async function makeBot(
   await expect(page.getByTestId("composer-input")).toBeVisible();
 }
 
-const LEAD = "Your bots run on an agent you already have, on your own plan.";
+const LEAD = "Your bots run on an agent on your computer, with your own plan or free models.";
 const NOT_YET = "Not on this Mac.";
 
 test("F-757: not on the computer, Kiro is folded under More agents on the welcome, and opens with Set up", async ({

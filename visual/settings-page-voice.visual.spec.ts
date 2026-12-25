@@ -638,6 +638,27 @@ test.describe("Settings › Voice", () => {
     await expect(row).toBeFocused();
   });
 
+  test("#5506: in a very short window Where speech goes scrolls to its Done", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 260 });
+    const settings = await openVoice(page, "off", "dark", CALLS);
+    await settings.getByRole("button", { name: "Where speech goes" }).click();
+    const done = page
+      .getByRole("dialog", { name: "Where speech goes" })
+      .getByRole("button", { name: "Done", exact: true });
+    await done.scrollIntoViewIfNeeded();
+    await expect(done).toBeInViewport({ ratio: 1 });
+  });
+
+  test("#5506: Done closes Where speech goes too, and gives focus back", async ({ page }) => {
+    const settings = await openVoice(page, "off", "dark", CALLS);
+    const row = settings.getByRole("button", { name: "Where speech goes" });
+    await row.click();
+    const sheet = page.getByRole("dialog", { name: "Where speech goes" });
+    await sheet.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(row).toBeFocused();
+  });
+
   test("#4658: where the engine offers no calls the page is about dictation alone, also on a Mac that could hold one", async ({
     page,
   }) => {

@@ -106,6 +106,7 @@ import {
   type PhoneTailscaleCode,
   type PhoneWifiCode,
   type SharingOff,
+  type TailscaleLook,
   type TailscaleOff,
   type WifiOn,
 } from "./phone-wifi.ts";
@@ -398,6 +399,11 @@ export type BridgeCommand =
    */
   | { type: "phoneTailscaleCode"; engineId: string }
   | { type: "phoneTailscaleOff"; engineId: string }
+  /**
+   * The same engine made to look at Tailscale as the Sharing card or the phone's sheet opens, unless
+   * it just did. It turns nothing on or off; what it saw comes in the state.
+   */
+  | { type: "phoneTailscaleLook"; engineId: string }
   /**
    * Bots on a machine reached over SSH (`ssh-machines.ts`), answered by the desktop host on its
    * engine: list the person's machines, add one by its SSH name (its progress is in
@@ -1038,6 +1044,8 @@ export type BridgeCommand =
    * or start or stop the program's own sign-in there. Nothing the person types goes with them.
    */
   | { type: "installAgent"; agent: EngineAgentKind }
+  /** Its bots may use OpenCode's free models: the person's choice, once told what that means. */
+  | { type: "useFreeModels" }
   /**
    * On the engine, its own update from its signed feed, as `engineUpdate` in the state shows it:
    * check for a newer version; update, at once with `now`, which stops the bots' running turns, or
@@ -2064,6 +2072,7 @@ export type BridgeResultByType = {
   sharingOff: SharingOff;
   phoneTailscaleCode: PhoneTailscaleCode;
   phoneTailscaleOff: TailscaleOff;
+  phoneTailscaleLook: TailscaleLook;
   machinesFound: FoundMachine[];
   machineAdd: MachineResult;
   machineConnectAgain: MachineResult;
@@ -2212,6 +2221,7 @@ export type BridgeResultByType = {
   claudeCodeSetUp: ClaudeCodeSetUpState;
   findAccounts: void;
   installAgent: AgentInstallEnd;
+  useFreeModels: void;
   checkEngineUpdate: void;
   updateEngine: void;
   dismissEngineUpdate: void;
@@ -4305,10 +4315,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "findAccounts":
     case "recheckSignIn":
+    case "useFreeModels":
       return { type: command.type };
     case "installAgent": {
       const { agent } = command;
-      if (agent !== "claude" && agent !== "codex" && agent !== "kiro" && agent !== "copilot")
+      if (
+        agent !== "claude" &&
+        agent !== "codex" &&
+        agent !== "opencode" &&
+        agent !== "kiro" &&
+        agent !== "copilot"
+      )
         throw new Error("invalid agent");
       return { type: command.type, agent };
     }
@@ -5180,6 +5197,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: "phoneRemove", deviceId: command.deviceId };
     case "phoneTailscaleCode":
     case "phoneTailscaleOff":
+    case "phoneTailscaleLook":
       if (typeof command.engineId !== "string" || command.engineId.length > MAX_ID_CHARS)
         throw new Error("Invalid engine.");
       return { type: command.type, engineId: command.engineId };

@@ -14,6 +14,7 @@ import {
   ENGINE_TICKET,
   FOLDER_PARTS,
   FolderSettingsError,
+  isAboutOffers,
   settingsRefusalOf,
   ENGINE_TICKET_ARGUMENT,
   TOOLS_MAX,
@@ -493,7 +494,8 @@ function fitsEvent(event: Members): boolean {
                 Array.isArray(missing) &&
                 missing.length <= FOLDER_PARTS.length &&
                 missing.every((part) => FOLDER_PARTS.includes(part)),
-            )) ||
+            ) &&
+            maybe(notice.skills, (skills) => skills === "some" || skills === "all")) ||
           notice.kind === "engine_tools_ready")
       );
     }
@@ -537,7 +539,8 @@ function actionOf(value: unknown): RequestAction | undefined {
     ...(paths !== undefined && { paths: [...(paths as string[])] }),
     ...(tool !== undefined && { tool: tool as string }),
     ...(reason !== undefined && { reason: shortened(reason as string) }),
-    ...(exact === true && { exact: true }),
+    // Reading what a tool server offers is never exact: its tool's name says nothing of the server.
+    ...(exact === true && !(isText(tool) && isAboutOffers(tool)) && { exact: true }),
   };
 }
 
@@ -597,7 +600,7 @@ function namedFields(event: Members, rules: BotRules | undefined): Members {
       const said = {
         warning: ["text"],
         tool_server_failed: ["name"],
-        folder_settings_off: ["helpers", "mark", "missing"],
+        folder_settings_off: ["helpers", "mark", "missing", "skills"],
       }[kind as string];
       return { ...named, notice: only(event.notice, ["kind", ...(said ?? [])]) };
     }

@@ -64,6 +64,8 @@ On a Mac, run `pnpm test apps/mobile/test/swift.test.ts` to check PDF forms, pic
 
 On pull requests, in the merge queue and on pushes to `main`, [the plan](../../.github/scripts/ci-plan.ts) selects the Mac and Windows tests separately from each platform's installer. For example, a change to the iPhone Swift tests runs them on a Mac without packaging the Mac app. Changes to the desktop build or bundled engine still run both tests and installers. The [Mac](../../test/ci-macos-gate.test.ts) and [Windows](../../test/ci-windows-gate.test.ts) checks follow each job's imports and require every step to list its inputs. A manual run includes both Mac jobs when its `macos` input is on and the Linux screenshot tests unless its `visual` input is off.
 
+A test that can run only on Windows goes in a file named `<what>.windows.test.ts`, with its cases under `describe.runIf(process.platform === "win32")` so they skip on Linux and macOS. The `windows` job runs every such file whole and fails unless each of its cases runs and passes there, so a case that skips on Windows belongs in another file. [The Windows check](../../test/ci-windows-gate.test.ts) fails when a case that runs only on Windows is in a file that no step of the job runs.
+
 The `check` job is the single required status check on `main`. It waits for every planned job and passes when each job succeeded or was skipped because `.github/scripts/ci-plan.ts` said it was not needed. It fails if `changes` failed or if any planned job failed, timed out or was cancelled.
 
 A draft runs only the quick checks: format, lint, types and unit tests. Mark it ready, or add the `full checks` label, to run everything.
