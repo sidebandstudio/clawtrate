@@ -4,7 +4,7 @@
   - heading "Slack" [level=3]
   - text: Ask a bot from your Slack direct messages. Slack will ask to let Clawtrate view your direct messages with it. Clawtrate gets each new one as you send it, and never looks back at older ones. Not linked. Your Slack admin has to approve Clawtrate first.
   - button "Add to Slack"
-  - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
+  - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.
   - dialog "Your Slack admin has to approve Clawtrate first":
     - heading "Your Slack admin has to approve Clawtrate first" [level=2]
     - paragraph: No link was made. Once they approve it, press Add to Slack again.

@@ -22,7 +22,7 @@ import {
 } from "./fixture.ts";
 
 const TRANSIT =
-  "Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.";
+  "Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.";
 
 const title = (page: Page) => page.locator("#b-section-title");
 
@@ -98,7 +98,7 @@ const ASK_MEANS = [
 const READER = "Quartermaster of the Family Calendar and Errands";
 const READ_MEANS = [
   `Slack will ask to let Clawtrate view the messages in every public channel it was added to, and the names of public channels. ${READER} reads only #desk: its last messages, and only when you ask something that needs them.`,
-  "Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.",
+  "Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.",
 ];
 /** Behind the "i" as well. */
 const READ_MORE = `Once ${READER} has read #desk in a chat, it can't use your accounts there. Turning this off stops the reading at once. Slack keeps the permission until Clawtrate is removed there.`;

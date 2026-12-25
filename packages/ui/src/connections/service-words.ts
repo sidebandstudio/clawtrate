@@ -37,7 +37,7 @@ export const SERVICE_WORDS = {
     discord: "Ask a bot in another Discord channel.",
   },
   transit:
-    "Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.",
+    "Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.",
   add: (service: ChatServiceName) => `Add to ${SERVICE_NAMES[service]}`,
   more: (service: ChatServiceName) => `Manage ${SERVICE_NAMES[service]}`,
   workspace: "Slack workspace",
@@ -87,7 +87,7 @@ export const SERVICE_WORDS = {
   /** What Slack will ask, and what the switch means: in the question, and behind the "i". */
   readMeans: (bot: string, place: string) => [
     `Slack will ask to let Clawtrate view the messages in every public channel it was added to, and the names of public channels. ${bot} reads only ${place}: its last messages, and only when you ask something that needs them.`,
-    "Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.",
+    "Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.",
   ],
   /** Behind the "i" alone, after those. */
   readMore: (bot: string, place: string) =>
