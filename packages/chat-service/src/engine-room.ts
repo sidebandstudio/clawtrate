@@ -853,8 +853,9 @@ export class EngineRoom implements EnginePort {
   async #channel(linkId: unknown): Promise<ChatBegun> {
     const { kept } = this.#host;
     const link = token(linkId) ? kept.get<Link>(`link:${linkId}`) : undefined;
-    if (!token(linkId) || !link?.installationId.startsWith("slack:")) throw new Refused("refused");
+    if (!token(linkId) || !link) throw new Refused("refused");
     const { installationId } = link;
+    const service = installationId.startsWith("slack:") ? "slack" : "discord";
     // The one before it was given up, and its hold goes with the new one.
     const before = kept
       .list<Request>("request:")
@@ -863,7 +864,7 @@ export class EngineRoom implements EnginePort {
     const through = { linkId, installationId };
     let begun: ChatBegun;
     try {
-      begun = this.#begin({ service: "slack", stage: "finished", through });
+      begun = this.#begin({ service, stage: "finished", through });
     } catch (refused) {
       // With no new one, that hold has to go by itself.
       for (const [name, request] of before)
@@ -877,7 +878,7 @@ export class EngineRoom implements EnginePort {
     if (held) return begun;
     await this.#drop(this.#secret(begun.request), {
       ...begun,
-      service: "slack",
+      service,
       stage: "finished",
       through,
     }).catch(() => {});
