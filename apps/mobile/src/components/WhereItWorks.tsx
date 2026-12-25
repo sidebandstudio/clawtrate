@@ -406,6 +406,7 @@ export function MoveSheet({
  */
 export function NeedsSubscriptionLine({ bot, state }: { bot: Bot; state: ClawtrateState }) {
   const { redact } = useRuntime();
+  const { c } = useTheme();
   const { connection } = state;
   const [choosing, setChoosing] = useState(false);
   if (bot.needsSubscription !== true) return null;
@@ -419,6 +420,8 @@ export function NeedsSubscriptionLine({ bot, state }: { bot: Bot; state: Clawtra
         gap: S["space-3"],
         paddingHorizontal: S["space-4"],
         paddingVertical: S["space-2"],
+        // The chat passes under the message box it stands on.
+        backgroundColor: c.bg,
       }}
     >
       <Txt size={S["text-sm"]} color="text-muted" style={{ flex: 1 }}>
