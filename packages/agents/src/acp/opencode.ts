@@ -13,8 +13,8 @@ import { OWN_TOOLS, TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { pathOf } from "../find.ts";
 import { cleanText, NOT_ONE_LINE } from "../text.ts";
 import { ASK_LABEL_MAX_CHARS, type FormQuestion, type QuestionForm } from "./asks.ts";
-import { setsForNpm, type AcpAgent } from "./launch.ts";
-import { LOCAL_HOST } from "./local-access.ts";
+import { setsForNpm, type AcpAgent, type FreeLimit } from "./launch.ts";
+import { LOCAL_HOST, LOCAL_USER } from "./local-access.ts";
 import { isRecord, text } from "./protocol.ts";
 
 const QUESTION_ID = /^q\d+$/;
@@ -385,9 +385,36 @@ const openCodeStart: NonNullable<AcpAgent["ownStart"]> = ({
     ...withShell(env, file),
     ...(password === undefined
       ? {}
-      : { OPENCODE_SERVER_USERNAME: "opencode", OPENCODE_SERVER_PASSWORD: password }),
+      : { OPENCODE_SERVER_USERNAME: LOCAL_USER, OPENCODE_SERVER_PASSWORD: password }),
   },
 });
+
+/** A wait shorter than this is no time to tell a person: OpenCode goes on by itself. */
+const SHORT_WAIT_MS = 60_000;
+/** The longest OpenCode waits; a time past it is none. */
+const LONGEST_WAIT_MS = 2 ** 31;
+/** From this try on, a limit OpenCode was given no time for stands. */
+const TRIES_WITH_NO_TIME = 3;
+
+/**
+ * `/session/status`, read: each conversation in the folder by its id, with what it is doing.
+ * OpenCode's free models are used up when the conversation `id` is there and it, or one it
+ * started, waits to try again for that very reason. Any other wait is an ordinary one. `next` is
+ * when it would try again: the reset, or, when it was given none, its own short waits.
+ */
+export function openCodeFreeLimit(answer: unknown, id: string, now: number): FreeLimit | undefined {
+  if (!isRecord(answer) || !Object.hasOwn(answer, id)) return undefined;
+  for (const status of Object.values(answer)) {
+    if (!isRecord(status) || status.type !== "retry") continue;
+    if (!isRecord(status.action) || status.action.reason !== "free_tier_limit") continue;
+    const { next, attempt } = status;
+    const wait = typeof next === "number" ? next - now : 0;
+    if (wait > LONGEST_WAIT_MS) return {};
+    if (wait >= SHORT_WAIT_MS) return { until: now + wait };
+    if (typeof attempt === "number" && attempt >= TRIES_WITH_NO_TIME) return {};
+  }
+  return undefined;
+}
 
 /** A terminal's escape sequence, taken out whole. */
 // eslint-disable-next-line no-control-regex
@@ -427,6 +454,11 @@ export const OPENCODE: AcpAgent = {
   permissionKinds: ["allow_once", "reject_once"],
   bindingOverride: openCodeOverride,
   questionForm: openCodeQuestions,
+  freeLimit: {
+    of: (model) => model.startsWith(`${OWN_PROVIDER}/`),
+    path: (cwd) => `/session/status?directory=${encodeURIComponent(cwd)}`,
+    read: openCodeFreeLimit,
+  },
   ownStart: openCodeStart,
   from: { runs: "1.0.216", asks: "1.14.34" },
   ownFile: openCodeShell,

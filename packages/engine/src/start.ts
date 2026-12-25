@@ -1195,6 +1195,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       runner = createTurnRunner({
         record,
         limitReads,
+        hasOnlyFree: (agent) => programs?.foundOnlyFree(agent) === true,
         agents,
         resolveBot,
         live,

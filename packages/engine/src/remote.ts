@@ -448,6 +448,7 @@ function fitsEvent(event: Members): boolean {
         maybe(failure.tooLong, (flag) => flag === true) &&
         maybe(failure.acted, (flag) => flag === true) &&
         maybe(failure.rulesNotHeld, (flag) => flag === true) &&
+        maybe(failure.free, (flag) => flag === true) &&
         (failure.kind !== "no_answer" || isText(failure.step))
       );
     }

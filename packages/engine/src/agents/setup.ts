@@ -509,6 +509,8 @@ export interface AgentWork {
    * `signInOf` can't be called.
    */
   foundSignedIn(subscription: Subscription): boolean;
+  /** Whether the last finished look at the agent's own program found only its own free models. */
+  foundOnlyFree(agent: unknown): boolean;
   /**
    * Whether an install of it is under way, from its call on, or one it follows; `installing` is
    * only of an installer.
@@ -579,6 +581,8 @@ interface Looked {
   state: Exclude<AgentState, "looking">;
   plan?: string;
   signedOutBecause?: "unreachable";
+  /** With `unknown`: not signed in, and all it can run are its own free models. */
+  onlyFree?: true;
   /** The program's version, cleaned, when the look learned it. */
   version?: string;
   /** Why the look did not finish; never on a finished one. */
@@ -694,7 +698,7 @@ const stateOf = (look: Exclude<AgentLook, { couldNotLook: true }>): Looked =>
               ? {}
               : { signedOutBecause: look.signedOutBecause }),
           }
-        : { state: "unknown" };
+        : { state: "unknown", ...(look.onlyFree === true ? { onlyFree: true } : {}) };
 
 /**
  * Whether a finished look says another account may be signed in than at the look before (`was`, or
@@ -1287,6 +1291,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         state: kept.state,
         ...(kept.plan === undefined ? {} : { plan: kept.plan }),
         ...(kept.signedOutBecause === undefined ? {} : { signedOutBecause: kept.signedOutBecause }),
+        ...(kept.onlyFree === undefined ? {} : { onlyFree: kept.onlyFree }),
         ...(kept.version === undefined ? {} : { version: kept.version }),
         checkFailed,
         finished: false,
@@ -1415,6 +1420,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       showing.delete(target.agent);
       // A look that did not finish keeps the last finished one's state, and changes nothing else.
       const before = defaults.get(target.agent);
+      // It has more than its free models now: their limit is no longer all of it.
+      if (finished && before?.onlyFree === true && looked.onlyFree !== true)
+        limitReads.forget(target.id);
       const installUnfinished = finished ? cutOff === true : (before?.installUnfinished ?? false);
       defaults.set(target.agent, { ...looked, lookedAt, installUnfinished, finished });
       changed();
@@ -2078,7 +2086,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   const subscriptionLook = (
     target: Target,
-    { version: _version, ...looked }: Looked,
+    { version: _version, onlyFree: _onlyFree, ...looked }: Looked,
   ): SubscriptionLook => ({
     subscription: target.id,
     agent: target.agent,
@@ -2156,6 +2164,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       const seen = named.get(id);
       return seen?.state === "ready" && !homeChanged && seen.identity === homeIdentity;
     },
+    foundOnlyFree: (agent) => defaults.get(agent as BotAgent)?.onlyFree === true,
     async endSignInOf(id) {
       const going = signIns.get(id);
       if (going !== undefined) endSignIn(going.target, going, "not-finished", true, "stopped");

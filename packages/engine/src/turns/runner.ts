@@ -105,6 +105,7 @@ import {
   LINE_TOOL_SERVER_CHARS,
   LINE_WARNING_CHARS,
   MODEL_TEXT_MAX_CHARS,
+  FREE_MODELS_CHOICE,
   RULES_CHOICE,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
@@ -351,6 +352,8 @@ export interface TurnRunnerOptions {
   record: EngineRecord;
   /** When a turn's end asks its program for its plan's limits; without it none does. */
   limitReads?: LimitReads;
+  /** Whether `agent` was last found with only its own free models to run; none has with it unset. */
+  hasOnlyFree?: (agent: unknown) => boolean;
   agents: ReadonlyMap<string, AgentAdapter>;
   /**
    * Undefined when the bot is gone; for a turn, given its task. With `current`, the engine's own
@@ -1088,6 +1091,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     changes,
     machines,
     limitReads,
+    hasOnlyFree = () => false,
   } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
@@ -1412,7 +1416,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             ? (line ?? failureText(failure?.message))
             : null;
     // The model choice an authentication is asked for, or the one refused, one line; for a rule
-    // its agent can't be held to, the bot's rules.
+    // its agent can't be held to, the bot's rules; for its agent's free models used up, those.
     const choice =
       failure?.kind === "auth_required"
         ? failureText(failure.choice, MODEL_TEXT_MAX_CHARS)
@@ -1420,7 +1424,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? failureText(turn.model, MODEL_TEXT_MAX_CHARS)
           : isRulesNotHeld(failure)
             ? RULES_CHOICE
-            : null;
+            : failure?.kind === "usage_limit" && failure.free
+              ? FREE_MODELS_CHOICE
+              : null;
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
@@ -1455,9 +1461,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     keepChanged(turn);
     if (status === "finished") markAnswered(turn);
     // A usage limit is the subscription's: a bot on another one goes on. One of the account before
-    // says nothing of the one signed in since.
+    // says nothing of the one signed in since. Its agent's free models used up are all of it only
+    // while it has no other: a bot on another provider's model goes on.
     const sameAccount = session?.account === limitReads?.account(session?.subscription ?? "");
-    if (failure?.kind === "usage_limit" && here && sameAccount) {
+    const all = failure?.kind === "usage_limit" && (!failure.free || hasOnlyFree(session?.agent));
+    if (all && here && sameAccount) {
       commitAs(turn.taskId, `${turn.prefix}:out`, "subscription.out", {
         subscriptionId: session.subscription,
         until: failed?.resetsAt ?? null,

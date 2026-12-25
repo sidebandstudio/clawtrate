@@ -1671,6 +1671,8 @@ export const REFERENCE_THERE = "A file of that name is there already.";
 export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
 /** A turn's `failureChoice` when a rule of its bot's that its agent can't be held to stopped it. */
 export const RULES_CHOICE = "rules";
+/** A turn's `failureChoice` when what is used up is its agent's own free models, not the agent. */
+export const FREE_MODELS_CHOICE = "free-models";
 /** `not-found`: the bot's agent program is not on the engine's computer. */
 /** `model-refused`: the agent's program would not run the turn's model, effort or speed. */
 /**
@@ -1808,7 +1810,9 @@ export interface Turn {
    * For `auth-required`, the model choice the agent said needs signing in, as the turn named it
    * (an agent's own model id, which may name its provider). For `model-refused`, the model the turn
    * asked for, when it named one. For `other`, `RULES_CHOICE` when a rule of the bot's its agent
-   * can't be held to stopped it: what to change is the bot's rules. Not there for any other failure.
+   * can't be held to stopped it: what to change is the bot's rules. For `usage-limit`,
+   * `FREE_MODELS_CHOICE` when it is the limit of the agent's own free models. Not there for any
+   * other failure.
    */
   failureChoice?: string;
   /** When a usage limit resets, in milliseconds since the epoch. */
