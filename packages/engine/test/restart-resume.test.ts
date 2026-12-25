@@ -152,7 +152,10 @@ function queued(home: string, taskId: string, texts: string[], at = Date.now()):
 }
 
 /** An engine of its own process, killed by its handle at `cut` (`resume-child.ts`). */
-async function cutAt(home: string, cut: "taken" | "opening" | "giving" | "afresh"): Promise<void> {
+async function cutAt(
+  home: string,
+  cut: "taken" | "opening" | "giving" | "answering" | "afresh",
+): Promise<void> {
   const child = spawn(process.execPath, [CHILD, home, cut], {
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -390,6 +393,30 @@ describe("a restart after the engine was killed", () => {
       ["finished", null],
     ]);
     expect(after.people.map((each) => each.text)).toEqual(["First", "Second"]);
+  }, 30_000);
+
+  it("#5498: in the middle of its answer, as a Windows sign-out ends the engine: stops it, never giving it again, and runs the next", async () => {
+    const { home, taskId } = await seeded();
+    queued(home, taskId, ["First", "Second"]);
+    await cutAt(home, "answering");
+    // As the kill left it: the agent had the message and was answering.
+    const left = kept(home);
+    expect(left.turns[0]!.status).toBe("running");
+    expect(left.attempts.map((each) => each.phase)).toEqual(["accepted"]);
+    expect(left.bots.map((each) => each.text)).toEqual(["Halfway"]);
+
+    const again = scripted([say("Second back")]);
+    const engine = await start(home, again.agents);
+    await allEnded(engine, taskId, 2);
+    await engine.close();
+    const after = kept(home);
+    expect(again.agent.started.map((turn) => turn.text)).toEqual(["Second"]);
+    expect(after.turns.map((turn) => [turn.status, turn.failure_kind])).toEqual([
+      ["stopped", "engine-restarted"],
+      ["finished", null],
+    ]);
+    expect(after.people.map((each) => each.text)).toEqual(["First", "Second"]);
+    expect(after.bots.map((each) => each.text)).toEqual(["Halfway", "Second back"]);
   }, 30_000);
 
   // Its input not given yet, so the turn goes on; and given, so it ends stopped.
