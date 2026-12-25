@@ -2,19 +2,13 @@
 // (`help.check`, put into words by `@clawtrate/engine-client/help`) in a system list, each check its
 // line with its reason and where it came from under it, since a phone has no "i" to hover. Check
 // again asks the engine again, and so does the connection coming or going. A check's repair is the
-// one the phone can make itself: Reconnect, its program's install, its sign-in by code, the bot's
-// Runs on, or the model the run went by (#5230); a moved folder is confirmed on the computer. Where
-// this person can't make the repair, the engine client's sentence for who can, or where, stands in
-// its place. Under the checks, a bot that can answer may be asked to fix the problem
-// (`help-ask.ts`): its new chat opens in the sheet's place. Closing drops what it found, as the
-// Mac's does.
-import type {
-  ClawtrateState,
-  EngineAgentKind,
-  HelpCheck,
-  HelpFix,
-  HelpSubject,
-} from "@clawtrate/core";
+// one the phone can make itself: Reconnect, its program's install, its sign-in by code
+// (`agent-sign-in.ts`), the bot's Runs on, or the model the run went by (#5230); a moved folder is
+// confirmed on the computer. Where this person can't make the repair, the engine client's sentence
+// for who can, or where, stands in its place. Under the checks, a bot that can answer may be asked
+// to fix the problem (`help-ask.ts`): its new chat opens in the sheet's place. Closing drops what it
+// found, as the Mac's does.
+import type { HelpCheck, HelpFix, HelpSubject } from "@clawtrate/core";
 import {
   Button,
   HStack,
@@ -48,16 +42,13 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { AccessibilityInfo, Linking, Modal } from "react-native";
+import { signInOf, useAgentSignIn, type Doing } from "../agent-sign-in.ts";
 import { ENGINE_AGENT_NAMES } from "../../../../packages/ui/src/bots/words.ts";
 import { machineName } from "../../../../packages/ui/src/format.ts";
 import { helpAsk, HELP_ASK_WORDS } from "../../../../packages/ui/src/help-ask.ts";
+import { fixLabel, HELP_WORDS, OUTCOME_WORDS } from "../../../../packages/ui/src/help-prompt.ts";
 import {
-  agentOf,
-  fixLabel,
-  HELP_WORDS,
-  OUTCOME_WORDS,
-} from "../../../../packages/ui/src/help-prompt.ts";
-import {
+  DEVICE_LINE,
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
 } from "../../../../packages/ui/src/setup/first-run-words.ts";
@@ -86,47 +77,6 @@ const MARKS: Record<
 const MARK_WIDTH = 24;
 const MARK_GAP = 12;
 
-/**
- * An install or sign-in pressed on the check for subscription `key`: its answer awaited, with what
- * it is doing; a sign-in's page and code, held by this sheet alone; or how it ended.
- */
-type Doing =
-  | { key: string; step: "busy" | "said"; words: string | null }
-  | ({ key: string; step: "device"; url: string; code: string; expiresAt: number } & Mark)
-  | ({ key: string; step: "paste"; url: string; expiresAt: number; sent: boolean } & Mark);
-/** A sign-in's own mark (`id`); from an engine that gives none, whether it was seen running. */
-type Mark = { id?: string; running?: boolean };
-
-/** Whose sign-in a subscription's is: the agent's own, or a named subscription's. */
-const signInOf = (account: string) => {
-  const agent = agentOf(account) as EngineAgentKind;
-  return account === `${agent}:${agent}` ? { agent } : { agent, profileId: account };
-};
-
-/** Why a sign-in didn't finish, where the engine says no more, as first run says it. */
-const didntLine = (account: string) => {
-  const { agent, profileId } = signInOf(account);
-  const name = ENGINE_AGENT_NAMES[agent] ?? agent;
-  return profileId === undefined ? W.signInDidntLine(name) : W.signInDidntNamedLine;
-};
-
-/**
- * The engine's record of a subscription's sign-in: the agent's row, or a named subscription's own
- * marks on its account, as first run reads them.
- */
-const signInRecord = (state: ClawtrateState, account: string) => {
-  const { agent, profileId } = signInOf(account);
-  if (profileId === undefined) return state.engineAgents?.find((each) => each.agent === agent);
-  const own = state.accounts.accounts.find((each) => each.id === profileId);
-  return own === undefined
-    ? undefined
-    : {
-        signingIn: own.ownSigningIn === true,
-        lastSignIn: own.ownLastSignIn ?? null,
-        lastSignInId: own.ownLastSignInId,
-      };
-};
-
 export function HelpSheet({
   subject,
   onClose,
@@ -147,12 +97,9 @@ export function HelpSheet({
   const help = state.help ?? null;
   const busy = !help || help.status !== "ready";
   const bot = state.bots.find((each) => each.id === subject.botId);
-  const [doing, setDoing] = useState<Doing | null>(null);
   const [choosing, setChoosing] = useState(false);
   const field = useNativeState("");
   const [typed, setTyped] = useState("");
-  /** Set the moment a code goes: a second press sends nothing. */
-  const codeSent = useRef(false);
   const closing = useRef(false);
   // Gone without Close too: what is answered after opens nothing.
   useEffect(() => {
@@ -164,12 +111,8 @@ export function HelpSheet({
   const [asking, setAsking] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const checkAgain = () => void send({ type: "helpCheck" }).catch(() => {});
-  const stop = (key: string) =>
-    void send({ type: "stopAgentSignIn", ...signInOf(key), away: true }).catch(() => {});
-  const said = (key: string, words: string) => {
-    setDoing({ key, step: "said", words });
-    AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
-  };
+  const signIn = useAgentSignIn(state, checkAgain);
+  const { doing, setDoing, said } = signIn;
   // Checks as the sheet opens, and again once the connection comes or goes, or its checks are gone,
   // so what it says stays true of the connection there is (the Mac's GetHelp).
   const connected = state.connection.status === "connected";
@@ -187,49 +130,9 @@ export function HelpSheet({
     // The subject is the one the sheet opened with: another opens another sheet.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [send, connected, target, gone]);
-  // Past its time the code is gone: the engine's sign-in is ended too.
-  useEffect(() => {
-    if (doing === null || !("expiresAt" in doing)) return;
-    const timer = setTimeout(() => {
-      said(doing.key, W.expired);
-      stop(doing.key);
-    }, doing.expiresAt - Date.now());
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doing]);
-  // The engine's record says how the sign-in ended, as first run reads it: by its own mark; from an
-  // engine that gives none, once it was seen running and is no longer. Signed in, the steps go and
-  // the engine looks again; otherwise the sheet says why, and Sign in is offered again.
-  const record =
-    doing !== null && "expiresAt" in doing ? signInRecord(state, doing.key) : undefined;
-  useEffect(() => {
-    if (doing === null || !("expiresAt" in doing) || record === undefined) return;
-    if (doing.id === undefined && !doing.running && record.signingIn)
-      return setDoing({ ...doing, running: true });
-    const ended =
-      doing.id === undefined
-        ? doing.running && !record.signingIn
-        : record.lastSignInId === doing.id;
-    if (!ended) return;
-    const end = record.lastSignIn;
-    if (end === "finished") {
-      setDoing(null);
-      return checkAgain();
-    }
-    said(
-      doing.key,
-      end === "code-refused"
-        ? W.codeRefused
-        : end === "expired"
-          ? W.expired
-          : `${W.signInDidnt} ${didntLine(doing.key)}`,
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doing, record?.signingIn, record?.lastSignIn, record?.lastSignInId]);
   const close = () => {
     closing.current = true;
-    // Closing leaves no sign-in waiting for a code that can't come.
-    if (doing?.step === "device" || doing?.step === "paste") stop(doing.key);
+    signIn.leave();
     void send({ type: "helpClose" }).catch(() => {});
     onClose();
   };
@@ -258,41 +161,12 @@ export function HelpSheet({
       }, refused);
       return;
     }
-    setDoing({ key, step: "busy", words: null });
-    codeSent.current = false;
-    void send({ type: "signInAgent", ...signInOf(key), away: true }).then((answer) => {
-      // Answered once the sheet has gone: its page is never opened.
-      if (closing.current) return answer.result === "started" ? stop(key) : undefined;
-      if (answer.result === "failed")
-        return said(key, `${W.signInDidnt} ${answer.line ?? didntLine(key)}`);
-      if (!("way" in answer)) {
-        setDoing(null);
-        return checkAgain();
-      }
-      // Only an https page is opened.
-      if (!answer.url.startsWith("https://")) {
-        stop(key);
-        return said(key, W.signInDidnt);
-      }
-      const { url, expiresAt } = answer;
-      const mark = answer.id === undefined ? {} : { id: answer.id };
-      if (answer.way === "device")
-        return setDoing({ key, step: "device", url, code: answer.code, expiresAt, ...mark });
-      setDoing({ key, step: "paste", url, expiresAt, sent: false, ...mark });
-      void Linking.openURL(url).catch(() => {});
-    }, refused);
+    signIn.start(key);
   };
   const sendCode = (held: Extract<Doing, { step: "paste" }>) => {
-    const code = typed.trim();
-    if (codeSent.current || code === "") return;
-    codeSent.current = true;
+    if (!signIn.sendCode(held, typed.trim())) return;
     field.set("");
     setTyped("");
-    setDoing({ ...held, sent: true });
-    void send({ type: "sendAgentSignInCode", ...signInOf(held.key), code }).catch(() => {
-      said(held.key, W.codeRefused);
-      stop(held.key);
-    });
   };
   // A moved folder is confirmed only on the computer, in Settings.
   const offeredFix = ({ fix }: HelpCheck) =>
@@ -347,11 +221,13 @@ export function HelpSheet({
     />
   );
   /** What a check's repair shows under it, while this sheet makes it. */
-  const steps = (held: Doing, name: string) => {
+  const steps = (held: Doing) => {
+    const { agent } = signInOf(held.key);
+    const name = ENGINE_AGENT_NAMES[agent] ?? agent;
     if (held.step === "device")
       return (
         <>
-          {note(W.deviceLine)}
+          {note(DEVICE_LINE[agent] ?? W.deviceLine)}
           <UIText
             testID="help-sign-in-code"
             modifiers={[font({ textStyle: "title2", design: "monospaced" }), textSelection(true)]}
@@ -453,7 +329,6 @@ export function HelpSheet({
                 const { account } = check;
                 const held = doing !== null && doing.key === account ? doing : null;
                 const offered = offeredFix(check);
-                const agent = account === undefined ? "" : agentOf(account);
                 const spoken = [check.line, check.instead, check.reason, from].filter(Boolean);
                 return (
                   // The engine checks each of its programs under one id.
@@ -495,7 +370,7 @@ export function HelpSheet({
                               () => repair(offered, account),
                               busy || held?.step === "busy",
                             )}
-                        {held ? steps(held, ENGINE_AGENT_NAMES[agent] ?? agent) : null}
+                        {held ? steps(held) : null}
                       </VStack>
                     ) : null}
                   </VStack>
