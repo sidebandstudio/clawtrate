@@ -37,7 +37,7 @@ import {
   samePlan,
   serversIn,
 } from "./ask-plan.ts";
-import type { Asking, HookAsk } from "./asking.ts";
+import type { Asking, HookAnswer, HookAsk } from "./asking.ts";
 import { OpenAsks } from "./asks.ts";
 import type {
   ThreadBackgroundTerminal,
@@ -99,7 +99,7 @@ import {
   toolOn,
   TOOLS_MAX,
 } from "../rules.ts";
-import { OwnSettings } from "../settings-files.ts";
+import { OWN_SETTINGS_RULE, OwnSettings, WORK_SETTINGS_REFUSAL } from "../settings-files.ts";
 import { notificationEffect, type ConversationUsed } from "./notifications.ts";
 import { childEnded, type CodexProcess } from "./transport.ts";
 import { newTurn, type Ending, type Turn } from "./turn.ts";
@@ -881,8 +881,8 @@ export class CodexSession implements AgentSession {
     answer(result);
   }
 
-  /** Puts a question of our own hook as Codex would put it, for this one call; whether it's a yes. */
-  async #askFromHook({ method, params, paths }: HookAsk, gone: AbortSignal): Promise<boolean> {
+  /** Puts a question of our own hook as Codex would put it, for this one call. */
+  async #askFromHook({ method, params, paths }: HookAsk, gone: AbortSignal): Promise<HookAnswer> {
     const id = `hook-${(this.#hookAsked += 1)}`;
     // The item it is about, which Codex hasn't named yet.
     if (paths !== undefined) this.#turn?.changes.set(String(params.itemId), paths);
@@ -894,11 +894,13 @@ export class CodexSession implements AgentSession {
       answered.resolve(undefined);
     });
     this.#onRequest(id, method, params);
-    const { decision, action, permissions } = ((await answered.promise) ?? {}) as Record<
+    const { decision, action, permissions, why } = ((await answered.promise) ?? {}) as Record<
       string,
       unknown
     >;
-    return [decision, action].includes("accept") || Object.keys(permissions ?? {}).length > 0;
+    if ([decision, action].includes("accept") || Object.keys(permissions ?? {}).length > 0)
+      return { yes: true };
+    return { yes: false, ...(typeof why === "string" && { why }) };
   }
 
   #onRequest(rpcId: RpcId, method: string, said: unknown) {
@@ -917,10 +919,14 @@ export class CodexSession implements AgentSession {
     if (!turn || turn.stopping || elsewhere || helper)
       return this.#reply(rpcId, ask.reply(ask.parts.map(() => null)));
     // The machine's settings and, in ask, the bot's own files are protected before a card appears.
-    const refusal = () =>
-      own === undefined
-        ? undefined
-        : ownSettingsRefusal(method, params, own, this.#input.cwd, (id) => turn.changes.get(id));
+    const refusal = () => {
+      if (own === undefined) return undefined;
+      const { cwd } = this.#input;
+      const no = ownSettingsRefusal(method, params, own, cwd, (id) => turn.changes.get(id));
+      if (no === undefined || !this.#hookAsks.has(rpcId)) return no;
+      // Our hook can say why.
+      return { why: own.working ? WORK_SETTINGS_REFUSAL : OWN_SETTINGS_RULE };
+    };
     const refused = refusal();
     if (refused !== undefined) return this.#reply(rpcId, refused);
     // Its yes was given where our hook asked.

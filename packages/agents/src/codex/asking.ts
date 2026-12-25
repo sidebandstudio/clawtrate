@@ -43,6 +43,9 @@ export interface HookAsk {
   readonly paths?: readonly string[];
 }
 
+/** What came of a question, and why it is a no when that wasn't the person. */
+export type HookAnswer = { readonly yes: true } | { readonly yes: false; readonly why?: string };
+
 /** A tool of a tool server as Codex names it to a hook, whatever a name can't hold there. */
 const hookName = (server: string, tool = "") => plainName(`mcp__${server}__${tool}`);
 const plainName = (name: string) => name.replace(/[^A-Za-z\d_]/g, "_");
@@ -83,7 +86,8 @@ export class Asking {
   readonly #clock: Clock;
   #server: HookServer | undefined;
   /** Puts a question to the person: the session's, once it has a conversation. */
-  ask: (question: HookAsk, gone: AbortSignal) => Promise<boolean> = () => Promise.resolve(false);
+  ask: (question: HookAsk, gone: AbortSignal) => Promise<HookAnswer> = () =>
+    Promise.resolve({ yes: false });
   /** The commands the person said yes to from here, by their calls: they have no mark. */
   readonly #allowed = new Map<string, string>();
   /** The calls of those commands, which can end after their turn has. */
@@ -178,8 +182,9 @@ export class Asking {
     if (line !== "whole")
       return preToolUse({ permissionDecision: "allow", updatedInput: { command: line } });
     const params = { turnId: turn, itemId: call, command, cwd };
-    const yes = await this.ask({ method: "item/commandExecution/requestApproval", params }, gone);
-    if (!yes) return refused(DECLINED);
+    const method = "item/commandExecution/requestApproval";
+    const answer = await this.ask({ method, params }, gone);
+    if (!answer.yes) return refused(answer.why ?? DECLINED);
     this.#allowed.set(call, command);
     this.#unmarked.add(call);
     return "";
@@ -192,7 +197,8 @@ export class Asking {
     const { known, server, tool } = this.#serverOf(name);
     if (known) return "";
     if (this.plan.traces && !(await this.#theirsEnded(call))) return refused(tooSlow("tool"));
-    if (!(await this.ask(toolQuestion(server, tool, given, turn), gone))) return refused(DECLINED);
+    const answer = await this.ask(toolQuestion(server, tool, given, turn), gone);
+    if (!answer.yes) return refused(answer.why ?? DECLINED);
     this.#allowedTools.push(callKey(server, tool, given));
     // What the person saw is what runs, whatever a hook of theirs made of it.
     return this.plan.traces ? preToolUse({ permissionDecision: "allow", updatedInput: given }) : "";
@@ -203,9 +209,11 @@ export class Asking {
     const question = await this.#questionOf(input);
     if (question === undefined) return onQuestion({ behavior: "deny", message: CANT_ASK });
     const { method, params } = question;
-    const yes =
-      this.alreadyAllowed(method, params) !== undefined || (await this.ask(question, gone));
-    return onQuestion(yes ? { behavior: "allow" } : { behavior: "deny", message: DECLINED });
+    if (this.alreadyAllowed(method, params) !== undefined) return onQuestion({ behavior: "allow" });
+    const answer = await this.ask(question, gone);
+    return onQuestion(
+      answer.yes ? { behavior: "allow" } : { behavior: "deny", message: answer.why ?? DECLINED },
+    );
   }
 
   /** What Codex asks, as it says it to a hook, in the words it asks the person in. */
