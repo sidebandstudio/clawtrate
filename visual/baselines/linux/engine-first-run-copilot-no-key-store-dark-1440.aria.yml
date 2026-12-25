@@ -1,0 +1,44 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - strong: No bots
+  - status
+  - button "Routines"
+  - button "Studio, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots run on an agent you already have, on your own plan.
+  - heading "What your bots run on" [level=3]
+  - list:
+    - listitem:
+      - paragraph: GitHub Copilot
+      - paragraph: Step 2 of 2
+      - list:
+        - listitem:
+          - paragraph: Installed
+        - listitem:
+          - paragraph: Sign in on Studio
+          - paragraph: GitHub Copilot can't save its sign-in on Studio by itself. Other ways has its command.
+          - button "Check again"
+          - group:
+            - text: Other ways
+            - paragraph: Run GitHub's command in Terminal, then press Check again.
+            - code: copilot login
+            - button "Copy"
+  - button "Skip for now"
+  - button "Start" [disabled]
+- status
