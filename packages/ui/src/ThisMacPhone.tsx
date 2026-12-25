@@ -77,7 +77,7 @@ export const TAILSCALE_WORDS = {
   row: "With Tailscale",
   rowLine: "Connects from anywhere when it uses Tailscale too.",
   rowOn: "It's on, so your devices can connect from anywhere with Tailscale.",
-  rowOnNoKey: "It's on, but Clawtrate can't make a code without a new key.",
+  rowOnNoKey: "It's on, but Clawtrate can't make a code without its key.",
   rowInfo: (here: string) =>
     `Turn on adds one secure address for ${here} to Tailscale. Only devices on your Tailscale network can reach it, and each still needs a setup code. The address stays in Tailscale after you quit Clawtrate, until you turn it off.`,
   turnOn: "Turn on",

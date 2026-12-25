@@ -21,7 +21,7 @@ import {
   PHONE_SHEET_WORDS,
   type ShownPhoneCode,
 } from "../src/PhoneCodeSheet.tsx";
-import { keyLine } from "../src/EngineKey.tsx";
+import { KEY_WORDS, keyLine } from "../src/EngineKey.tsx";
 import {
   computerName,
   joinedWith,
@@ -715,12 +715,14 @@ describe("#2112: a phone With Tailscale, on This PC and This Mac", () => {
     );
   });
 
-  it("#2112: says on, and that no code can be made, while the engine's key is missing", () => {
-    const html = withTailscale(
-      { kind: "no-key", answer: { kind: "no-key", why: "gone" } },
-      tunnelOn,
-    );
-    expect(html).toContain("It's on, but Clawtrate can't make a code without a new key.");
-    expect(html).not.toContain("so your devices can connect from anywhere");
-  });
+  it.each(["gone", "unreadable"] as const)(
+    "#2112: says on, and that no code can be made, while the engine's key is %s, with why under it",
+    (why) => {
+      const html = withTailscale({ kind: "no-key", answer: { kind: "no-key", why } }, tunnelOn);
+      const line = html.indexOf("It's on, but Clawtrate can't make a code without its key.");
+      expect(line).toBeGreaterThan(-1);
+      expect(html.indexOf(KEY_WORDS.here[why])).toBeGreaterThan(line);
+      expect(html).not.toContain("so your devices can connect from anywhere");
+    },
+  );
 });
