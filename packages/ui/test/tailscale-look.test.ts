@@ -142,7 +142,7 @@ const held = () => {
 };
 const looks = () => sent.filter((command) => command.type === "phoneTailscaleLook");
 const SCREENS: Screen[] = ["sharing", "sheet"];
-const OFF_LINE = "Your phone connects from anywhere when it uses Tailscale too.";
+const OFF_LINE = TAILSCALE_WORDS.rowLine;
 const SHEET_FAILED = "Clawtrate couldn't reach Tailscale. Press Try again.";
 /** The sheet's alert under its card, if any. */
 const alertLine = () => {
@@ -370,7 +370,7 @@ describe("#5138: Sharing and the phone's sheet look at Tailscale as they open", 
         expect(all()).toContain("Reachable with Tailscale");
         expect(all()).toContain("Turn off Tailscale…");
       } else {
-        expect(all()).toContain("It's on, so your phone can connect from anywhere with Tailscale.");
+        expect(all()).toContain(TAILSCALE_WORDS.rowOn);
         expect(all()).toContain("Make a code");
       }
       // Opening it turned nothing on or off.

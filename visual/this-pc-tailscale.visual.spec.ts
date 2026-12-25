@@ -572,7 +572,7 @@ for (const size of WIDTHS)
       const shown = await sheet(page, "look-slow", "dark");
       await expect(shown.getByTestId("tailscale-look")).toHaveText(CHECKING);
       await expect(
-        shown.getByText("Your phone connects from anywhere when it uses Tailscale too."),
+        shown.getByText("Connects from anywhere when it uses Tailscale too."),
       ).toBeVisible();
       await picture(page, `this-pc-tailscale-sheet-look-checking-dark-${size.name}.png`);
     });
@@ -593,7 +593,7 @@ for (const size of WIDTHS)
       await expect(shown).toBeHidden();
       const card = settings.getByTestId("this-mac-sharing");
       await expect(card.getByText("Reachable with Tailscale")).toBeVisible();
-      await expect(card.getByText("Phones on your Tailscale network.")).toBeVisible();
+      await expect(card.getByText("Devices on your Tailscale network.")).toBeVisible();
       await expect(card.getByText(FAILED)).toHaveCount(0);
       await expect(settings.getByTestId("tailscale-look")).toHaveCount(0);
     });
@@ -646,7 +646,7 @@ for (const size of WIDTHS)
         await expect(shown.getByRole("button", { name: "Try again" })).toHaveCount(0);
         await release(page);
         await expect(
-          shown.getByText("It's on, so your phone can connect from anywhere with Tailscale."),
+          shown.getByText("It's on, so your devices can connect from anywhere with Tailscale."),
         ).toBeVisible();
         await expect(
           shown.getByTestId("tailscale-row").getByRole("button", { name: "Make a code" }),
