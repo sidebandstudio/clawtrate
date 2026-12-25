@@ -455,7 +455,7 @@ export function EngineUpdate({
   const placed = useCallback(
     (node: HTMLDivElement | null) => {
       row.current = node;
-      return offered ? focusTitleOnRemoval(node) : undefined;
+      return offered && node === null ? focusTitleOnRemoval(node) : undefined;
     },
     [offered],
   );
