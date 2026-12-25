@@ -1436,6 +1436,9 @@ export type AnsweredQuestion = {
  */
 export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro" | "copilot";
 
+/** A kind of account an agent's sign-in can be for. */
+export type SignInAccount = "google" | "github" | "builder-id";
+
 /**
  * An agent's program on the engine's computer, as the engine last looked at it: `looking` until a
  * look ends, `unchecked` when none finished, `unknown` when it is there and nothing says whether it
@@ -1453,11 +1456,19 @@ export type EngineAgent = {
   canAskFirst?: boolean;
   canInstall: boolean;
   canSignIn: boolean;
+  /**
+   * How the engine starts the sign-in of an agent whose `canSignIn` stays false (Kiro, GitHub
+   * Copilot): `page` as `canSignIn` means it; `code` by a code alone, on the engine's own computer
+   * too. Absent for the others, and from an engine that can't start it.
+   */
+  signsInBy?: "page" | "code";
+  /** The kinds of account the person chooses one of before that code (`signInAgent`'s `account`). */
+  signInAccounts?: SignInAccount[];
   /** The one line an install runs, as text to show. */
   installCommand: string | null;
   /**
-   * The command a person runs to sign in, as text to show, only where the engine starts no
-   * sign-in for it: the person runs it in a terminal of their own.
+   * The command a person runs to sign in, as text to show, only where `canSignIn` is false: the
+   * person can run it in a terminal of their own.
    */
   signInCommand?: string;
   installing: boolean;

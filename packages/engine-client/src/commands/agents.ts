@@ -23,9 +23,12 @@ export const AGENT_COMMANDS = {
     return (await client.call("agent.install", { agent })) as AgentInstallEnd;
   },
   // Away, for a person at another computer: what the answer holds goes to the screen alone.
-  async signInAgent({ agent, away, profileId }, { client }) {
+  async signInAgent({ agent, away, profileId, account }, { client }) {
     const kind = away === true ? "agent.sign-in.away" : "agent.sign-in";
-    return (await client.call(kind, signInOf(client, agent, profileId))) as AgentSignInStart;
+    return (await client.call(kind, {
+      ...signInOf(client, agent, profileId),
+      ...(account === undefined ? {} : { account }),
+    })) as AgentSignInStart;
   },
   async stopAgentSignIn({ agent, away, profileId }, { client }) {
     await client.call(

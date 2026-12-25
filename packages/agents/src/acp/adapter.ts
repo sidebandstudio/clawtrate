@@ -11,8 +11,12 @@ import {
   type AgentCapabilities,
   type AgentLook,
   type AgentSession,
+  type DeviceSignInInput,
+  type DeviceSignInStart,
   type LookInput,
   type OpenSessionInput,
+  type SignInAccount,
+  type SignInInput,
 } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
@@ -31,6 +35,8 @@ import {
   RulesNotHeldError,
   unenforced,
 } from "../rules.ts";
+import { startPrintedSignIn } from "./device-sign-in.ts";
+import { lacksKeyStore } from "./key-store.ts";
 import { acpLaunch, findAcpProgram, type AcpAgent } from "./launch.ts";
 import { newLocalAccess } from "./local-access.ts";
 import { ACP_ERRORS, isFrom } from "./protocol.ts";
@@ -104,12 +110,46 @@ export class AcpAdapter implements AgentAdapter {
    * none for any other, which is then never asked.
    */
   readonly askOnce?: (input: AskOnceInput) => Promise<AskOnceAnswer>;
+  /** Its own sign-in that opens its page here (`AcpAgent.signIn`); none for an agent without one. */
+  readonly signInLaunch?: (input: SignInInput) => Promise<ProgramLaunch | undefined>;
+  /** Its sign-in by a page and a short code (`AcpAgent.deviceSignIn`); none without one. */
+  readonly deviceSignIn?: (input: DeviceSignInInput) => Promise<DeviceSignInStart>;
+  /** The kinds of account that sign-in has to be told one of (`PrintedSignIn.accounts`). */
+  readonly signInAccounts?: readonly SignInAccount[];
+  /** For an agent that keeps its sign-in in the system's key store (`AcpAgent.keepsInKeyStore`). */
+  readonly lacksKeyStore?: (input: LookInput) => Promise<boolean>;
 
   constructor(options: AcpAdapterOptions) {
     this.kind = options.agent.kind;
     this.reportsFirstOutput = options.agent.ask !== undefined;
     this.#options = options;
     if (options.agent.ask !== undefined) this.askOnce = (input) => this.#askOnce(input);
+    const { signIn, deviceSignIn } = options.agent;
+    if (signIn !== undefined)
+      // By a code it is `deviceSignIn`, never this.
+      this.signInLaunch = async (input) =>
+        input.away === true ? undefined : this.#signInLaunch(signIn, input);
+    if (deviceSignIn?.accounts !== undefined)
+      this.signInAccounts = Object.keys(deviceSignIn.accounts) as SignInAccount[];
+    if (options.agent.keepsInKeyStore === true)
+      this.lacksKeyStore = (input) =>
+        lacksKeyStore(
+          options.startProgram ?? spawnProgram,
+          input,
+          (options.host ?? THIS_HOST).platform,
+        );
+    if (deviceSignIn !== undefined)
+      this.deviceSignIn = async (input) => {
+        const { args, accounts } = deviceSignIn;
+        const account = input.account === undefined ? undefined : accounts?.[input.account];
+        // Never started on an account nobody chose.
+        if (accounts !== undefined && account === undefined) return { failed: "could-not-start" };
+        const launch = await this.#signInLaunch([...args, ...(account ?? [])], input);
+        if (launch === undefined) return { failed: "not-found" };
+        const start = options.startProgram ?? spawnProgram;
+        const { name } = options.agent;
+        return startPrintedSignIn(start, launch, name, deviceSignIn.host, input.signal);
+      };
   }
 
   /**
@@ -367,6 +407,16 @@ export class AcpAdapter implements AgentAdapter {
         .finally(() => void opened.close());
       return answered;
     });
+  }
+
+  /** The program a session would start, with a sign-in's `args`; undefined when it isn't there. */
+  async #signInLaunch(
+    args: readonly string[],
+    input: LookInput,
+  ): Promise<ProgramLaunch | undefined> {
+    const { agent, programPath, host = THIS_HOST } = this.#options;
+    const program = await findAcpProgram(agent, input.env, programPath, host);
+    return program === undefined ? undefined : acpLaunch({ ...agent, args }, program, input, host);
   }
 
   /**

@@ -318,7 +318,25 @@ export interface AgentAdapter {
    * The sign-in for a person at another computer by the device way, in the program a session
    * would start: a short code and a page's address to hand over, and nothing comes back.
    */
-  deviceSignIn?(input: LookInput): Promise<DeviceSignInStart>;
+  deviceSignIn?(input: DeviceSignInInput): Promise<DeviceSignInStart>;
+  /**
+   * The kinds of account its `deviceSignIn` has to be told one of, as it can't be seen that its
+   * page lets the person choose; none for any other.
+   */
+  readonly signInAccounts?: readonly SignInAccount[];
+  /**
+   * Whether the program has nowhere of this computer's to keep a sign-in, so that none can end
+   * well here without a question it asks in a terminal. Not given: nothing is known of it.
+   */
+  lacksKeyStore?(input: LookInput): Promise<boolean>;
+}
+
+/** A kind of account a program can be told to sign in with. */
+export type SignInAccount = "google" | "github" | "builder-id";
+
+export interface DeviceSignInInput extends LookInput {
+  /** One of the adapter's `signInAccounts`, for one that has them. */
+  readonly account?: SignInAccount;
 }
 
 export interface SignInInput extends LookInput {

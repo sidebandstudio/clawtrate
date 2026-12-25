@@ -104,7 +104,6 @@ import {
   LINE_WARNING_CHARS,
   MODEL_TEXT_MAX_CHARS,
   RULES_CHOICE,
-  signInNeededLine,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
   type BotAgent,
@@ -114,7 +113,7 @@ import {
   type MemoryScope,
 } from "../wire/frames.ts";
 import type { LimitReads } from "../subscriptions/limit-reads.ts";
-import { signedInBy } from "../agents/installers.ts";
+import { signInNeededLine } from "../agents/installers.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../agents/setup.ts";
 import { CANT_ASK_REFUSED } from "../devices/roles.ts";
@@ -632,8 +631,9 @@ function failureLine(agent: string, failure: Failure | undefined): string | unde
   // Only of one opened for an answer alone.
   if (failure?.kind === "other" && failure.notLimited === true) return CANT_ONLY_ANSWER;
   if (failure?.kind === "busy") return `${agentNames[agent] ?? "The agent"} is busy right now`;
-  if (failure?.kind !== "auth_required" || !isKnown(agent) || signedInBy(agent) !== "person")
-    return undefined;
+  if (failure?.kind !== "auth_required" || !isKnown(agent)) return undefined;
+  // Theirs is of the model choice alone: their own words stand.
+  if (agent === "claude" || agent === "codex") return undefined;
   return signInNeededLine(agent);
 }
 

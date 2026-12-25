@@ -106,7 +106,7 @@ export { ASK_LABEL_MAX_CHARS, ASK_PROMPT_MAX_CHARS } from "./acp/asks.ts";
 export { OPENCODE } from "./acp/opencode.ts";
 export { freeModelLine, freePickLine } from "./acp/opencode-free.ts";
 export { KIRO } from "./acp/kiro.ts";
-export { COPILOT } from "./acp/copilot.ts";
+export { COPILOT, COPILOT_SIGN_IN } from "./acp/copilot.ts";
 export { ownCommandIn } from "./acp/session.ts";
 export { ACP_ASK } from "./acp/asks.ts";
 export {

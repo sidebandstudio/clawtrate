@@ -375,6 +375,49 @@ for (const away of [true, false]) {
   });
 }
 
+describe("a sign-in by a code that is cancelled", () => {
+  const kiro: Partial<EngineAgent> = {
+    agent: "kiro",
+    canSignIn: false,
+    signsInBy: "code",
+    signInAccounts: ["google", "github", "builder-id"],
+  };
+  const copilot: Partial<EngineAgent> = { agent: "copilot", canSignIn: false, signsInBy: "page" };
+  for (const [name, change, again] of [
+    ["Kiro", kiro, "GitHub"],
+    ["GitHub Copilot", copilot, W.signIn],
+  ] as const)
+    it(`#5467: ${name}'s goes back to its start once it is stopped; the next has its own code, whatever comes of the first`, async () => {
+      const page = mount(true, row(change));
+      pages.push(page);
+      page.holdStops();
+      await page.open();
+      await page.press(W.signIn);
+      if (name === "Kiro") await page.press("Google");
+      await page.answer(0, started(true, "attempt-1", "FIRST-CODE"));
+      await page.give(row({ ...change, signingIn: true }));
+      expect(page.codeShown()).toBe("FIRST-CODE");
+
+      await page.press(W.cancel);
+      expect(page.seen()).toMatchObject({ code: false, waiting: false, failed: false });
+      expect(count(page.calls, "stopAgentSignIn")).toBe(1);
+      // No other starts before the first is stopped.
+      expect(page.disabled(again)).toBe(true);
+      await page.releaseStop(0);
+      expect(page.disabled(again)).toBe(false);
+
+      await page.press(again);
+      await page.answer(1, started(true, "attempt-2", "SECOND-CODE"));
+      expect(page.codeShown()).toBe("SECOND-CODE");
+      for (const lastSignIn of ["not-finished", "finished"] as const)
+        await page.give(row({ ...change, signingIn: true, lastSignIn, lastSignInId: "attempt-1" }));
+      expect(page.codeShown()).toBe("SECOND-CODE");
+      expect(page.seen().failed).toBe(false);
+      expect(count(page.calls, "signInAgent")).toBe(2);
+      expect(count(page.calls, "stopAgentSignIn")).toBe(1);
+    });
+});
+
 describe("a sign-in on another computer, around its answer", () => {
   it("finishes with nothing seen running: the code goes, no failure", async () => {
     const page = mount(true, row());

@@ -1,9 +1,9 @@
 // GitHub Copilot in the app, on an engine of its own (opencode-engine.ts) with scripted agents,
 // offered there through the development switch as no released build offers it yet. Not on the
 // computer, it is folded under More agents with the other agents that aren't there, both on the
-// welcome and on What your bots run on; opened, its row shows its install line to copy, and once
-// Check again finds it, it moves up into the list. Signed out, its row is listed, shows its sign-in
-// to copy, and turns Ready at once on Check again. A bot made on it in New bot starts on Copilot's
+// welcome and on What your bots run on; opened, its row has Set up, and once
+// installed it moves up into the list. Signed out, its row is listed, opens its sign-in page and
+// turns Ready by itself. A bot made on it in New bot starts on Copilot's
 // own model and answers; it shows no Ask before changes, which waits until Copilot's asking is
 // checked on the real program; it shows GitHub Copilot where the other agents show: its Runs on row and sheet, Subscriptions, and Your plan, where one
 // line says it reports no limits. A message whose first word is a slash command is refused by the
@@ -111,7 +111,7 @@ test("not on the computer, GitHub Copilot is folded under More agents on the wel
   }
 });
 
-test("signed out, GitHub Copilot's row shows its own sign-in to run, and Check again finds it signed in at once", async ({
+test("signed out, GitHub Copilot's row opens its sign-in page, and turns Ready by itself", async ({
   page,
 }) => {
   const engine = await startAcpEngine("copilot", "signed-out");
@@ -119,15 +119,15 @@ test("signed out, GitHub Copilot's row shows its own sign-in to run, and Check a
     await engine.open(page);
     const row = page.getByTestId("first-run").locator('[data-agent="copilot"]');
     await expect(row).toHaveAttribute("data-state", "not-signed-in");
-    await expect(
-      row.getByText("Not signed in yet. Sign in with this command, then press Check again."),
-    ).toBeVisible();
-    await expect(row.locator("code")).toHaveText("copilot login");
-    await expect(row.getByRole("button", { name: "Copy" })).toBeVisible();
+    await expect(row.getByText("Not signed in", { exact: true })).toBeVisible();
+    await expect(row.locator("code")).toHaveCount(0);
     await picture(page, "first-run-signed-out");
-    // Signed in a moment later: a press looks afresh, never answered from the look just made.
+    await row.getByRole("button", { name: "Sign in" }).click();
+    await expect(row.getByText("GitHub Copilot is signing you in")).toBeVisible();
+    await expect(row.getByRole("button", { name: "Cancel" })).toBeVisible();
+    await picture(page, "first-run-signing-in");
+    // Done in the browser: the row turns by itself.
     engine.set("ready");
-    await row.getByRole("button", { name: "Check again" }).click();
     await expect(row).toHaveAttribute("data-state", "ready");
     await expect(row.getByText("Your Copilot plan")).toBeVisible();
     await expect(row.locator("code")).toHaveCount(0);
@@ -137,7 +137,7 @@ test("signed out, GitHub Copilot's row shows its own sign-in to run, and Check a
   }
 });
 
-test("not on the computer, GitHub Copilot's row in What your bots run on is under More agents, and moves up once Set up has installed it, with its sign-in to run", async ({
+test("not on the computer, GitHub Copilot's row in What your bots run on is under More agents, and moves up once Set up has installed it, with its sign-in next", async ({
   page,
 }) => {
   const engine = await startAcpEngine("copilot", "not-found");
@@ -162,10 +162,14 @@ test("not on the computer, GitHub Copilot's row in What your bots run on is unde
     await row.getByRole("button", { name: "Set up" }).click();
     // Installed: it moves up into the list, before More agents, which keeps OpenCode and Kiro.
     await expect(row).toHaveAttribute("data-state", "not-signed-in");
-    await expect(row.locator("code")).toHaveText("copilot login");
+    // Its next step is there, still open.
+    await expect(
+      row.getByText("GitHub Copilot opens its sign-in page in your browser."),
+    ).toBeVisible();
+    await expect(row.locator("code")).toHaveCount(0);
     await picture(page, "agents-installed");
+    await row.getByRole("button", { name: "Sign in" }).click();
     engine.set("ready");
-    await row.getByRole("button", { name: "Check again" }).click();
     await expect(row).toHaveAttribute("data-state", "ready");
     await expect(row).not.toHaveAttribute("data-fold");
     const rows = agentsPage.locator("[data-agent]");

@@ -11,6 +11,7 @@ import {
   type EngineAgent,
   type EngineAgentKind,
   type GatewayAccount,
+  type SignInAccount,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
@@ -25,7 +26,15 @@ import { ChevronIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { CommandText } from "../CommandText.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
-import { AGENT_FACTS, BY_HAND, FIRST_RUN_WORDS as W, INSTALL_ENDS } from "./first-run-words.ts";
+import {
+  AGENT_FACTS,
+  BY_HAND,
+  DEVICE_LINE,
+  DEVICE_START,
+  FIRST_RUN_WORDS as W,
+  INSTALL_ENDS,
+  SIGN_IN_ACCOUNTS,
+} from "./first-run-words.ts";
 import { ServerIcon } from "./machine-icons.tsx";
 import { MACHINE_WORDS } from "./machine-words.ts";
 import { Welcome } from "./Welcome.tsx";
@@ -43,7 +52,7 @@ interface Done {
   install?: "pending" | Failure | undefined;
   /** The engine showed this install's installer running while it was pending. */
   installerRan?: true | undefined;
-  signIn?: "pending" | "started" | "running" | "failed" | undefined;
+  signIn?: "pending" | "started" | "running" | "failed" | "no-key-store" | undefined;
   /** Why it couldn't start, in the engine's words, where it gives them. */
   signInLine?: string | undefined;
   /** The sign-in's own mark, from its start's answer, where the engine gives one. */
@@ -126,9 +135,18 @@ function Step({
 }
 
 /** What the page doesn't lead with: closed until it is asked for. */
-function OtherWays({ line, children }: { line: string; children: ReactNode }) {
+function OtherWays({
+  line,
+  open = false,
+  children,
+}: {
+  line: string;
+  /** The way the page itself points to: open from the start. */
+  open?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <details className="b-disclosure fr-other">
+    <details className="b-disclosure fr-other" open={open}>
       <summary>
         <ChevronIcon aria-hidden="true" />
         {W.otherWays}
@@ -224,10 +242,64 @@ type Held =
   | { way: "paste"; url: string; expiresAt: number; hello: number; opened: boolean; sent: boolean }
   | { way: "device"; url: string; code: string; expiresAt: number; hello: number };
 
+/** Whether the engine can start the sign-in of `row`'s agent, in any way. */
+const startsSignIn = (row: EngineAgent | undefined): boolean =>
+  row !== undefined && (row.canSignIn || row.signsInBy !== undefined);
+
+/** The agent's own sign-in command, behind Other ways, for a sign-in that didn't finish. */
+function SignInCommand({
+  row,
+  shell = "Terminal",
+  open = false,
+}: {
+  row: EngineAgent;
+  shell?: string;
+  open?: boolean;
+}) {
+  if (row.signsInBy === undefined || !row.signInCommand) return null;
+  return (
+    <OtherWays line={W.runCommand(AGENT_FACTS[row.agent].maker, shell)} open={open}>
+      <Code line={row.signInCommand} />
+    </OtherWays>
+  );
+}
+
+/** The sign-in of a program with nowhere on `where` to keep one: none was started, so its command. */
+function NoKeyStore({
+  row,
+  where,
+  n,
+  primary,
+  checkAgain,
+}: {
+  row: EngineAgent;
+  where: string;
+  n: number | undefined;
+  primary: boolean;
+  checkAgain: () => void;
+}) {
+  return (
+    <Step
+      n={n}
+      at="now"
+      title={W.signInOn(where)}
+      line={W.noKeyStore(AGENT_FACTS[row.agent].name, where)}
+    >
+      <div className="fr-acts">
+        <Button primary={primary} onClick={checkAgain}>
+          {W.checkAgain}
+        </Button>
+      </div>
+      <SignInCommand row={row} open />
+    </Step>
+  );
+}
+
 /**
- * Sign in on another computer (a paired app's), by code: the agent's sign-in runs there and opens
- * nothing; its address, and the device way's code, come in the answer to this step alone. Claude
- * Code's page opens here and its code is pasted back; Codex's code is entered on OpenAI's page.
+ * Sign in by code, on another computer (a paired app's) or where the agent has no other way: the
+ * agent's sign-in runs there; its address, and the device way's code, come in the answer to this
+ * step alone. Claude Code's page opens here and its code is pasted back; the others' code is entered
+ * on the page it is for (`DEVICE_LINE`).
  * The code goes to that sign-in and nowhere else. After a reconnect the sign-in is stopped and
  * another started; leaving the step stops it.
  */
@@ -259,7 +331,7 @@ export function AwaySignIn({
   const n = step ?? undefined;
   const facts = AGENT_FACTS[agent];
   const [held, setHeld] = useState<(Held & { running?: boolean; id?: string }) | null>(null);
-  const [end, setEnd] = useState<"refused" | "expired" | "failed" | null>(null);
+  const [end, setEnd] = useState<"refused" | "expired" | "failed" | "no-key-store" | null>(null);
   /** Why the last start failed, in the engine's words, where it gives them. */
   const [why, setWhy] = useState<string | undefined>();
   const [code, setCode] = useState("");
@@ -267,6 +339,8 @@ export function AwaySignIn({
   const live = useRef(false);
   /** Set the moment a code goes: a second submit in the same frame sends nothing. */
   const sending = useRef(false);
+  /** The kind of account chosen, for an agent that has to be told: a start again keeps it. */
+  const account = useRef<SignInAccount | undefined>(undefined);
   /**
    * Each start's count: an answer to one started before the last, or to one the step has left or a
    * new connection has replaced, does nothing.
@@ -315,7 +389,8 @@ export function AwaySignIn({
       setStarting(false);
       return true;
     };
-    bridge.invoke({ type: "signInAgent", agent, away: true, ...named }).then(
+    const chosen = account.current === undefined ? {} : { account: account.current };
+    bridge.invoke({ type: "signInAgent", agent, away: true, ...named, ...chosen }).then(
       (answer) => {
         if (!own()) return;
         if (answer.result === "started" && "way" in answer) {
@@ -347,7 +422,7 @@ export function AwaySignIn({
         }
         live.current = false;
         if (answer.result === "failed") {
-          setEnd("failed");
+          setEnd(answer.reason === "no-key-store" ? answer.reason : "failed");
           setWhy(failedLine(bridge, agent, answer));
         }
       },
@@ -359,12 +434,22 @@ export function AwaySignIn({
       },
     );
   };
+  /** Ends the sign-in whose code shows, and goes back: another starts once that one is stopped. */
+  const cancel = () => {
+    const mine = ++tries.current;
+    drop();
+    setStarting(true);
+    void stop().then(() => {
+      if (tries.current === mine) setStarting(false);
+    });
+  };
   // Each press starts it once, an effect run again for the same press included.
   const taken = useRef(0);
   useEffect(() => {
     if (pressed <= taken.current) return;
     taken.current = pressed;
-    start(true);
+    // One that has to be told an account starts once it is chosen, below.
+    if (row.signInAccounts === undefined) start(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on a press only
   }, [pressed]);
   // A reconnect: the sign-in held, asked and not answered, or being replaced, on the connection
@@ -452,7 +537,10 @@ export function AwaySignIn({
     </span>
   );
   const title = W.signInOn(where);
-  if (end === "failed")
+  if (end === "no-key-store")
+    return <NoKeyStore row={row} where={where} n={n} primary={primary} checkAgain={checkAgain} />;
+  // Whose sign-in only its program's own answer ends: with none in time, it didn't finish.
+  if (end === "failed" || (end === "expired" && row.signsInBy !== undefined))
     return (
       <Step
         n={n}
@@ -463,13 +551,17 @@ export function AwaySignIn({
         }
       >
         <div className="fr-acts">
-          <Button primary={primary} onClick={() => start(true)}>
+          <Button
+            primary={primary}
+            onClick={() => (row.signInAccounts === undefined ? start(true) : setEnd(null))}
+          >
             {W.tryAgain}
           </Button>
           <Button primary={false} onClick={checkAgain}>
             {W.checkAgain}
           </Button>
         </div>
+        <SignInCommand row={row} />
       </Step>
     );
   if (end === "expired")
@@ -484,7 +576,7 @@ export function AwaySignIn({
     );
   if (held?.way === "device")
     return (
-      <Step n={n} at="now" title={title} line={W.deviceLine}>
+      <Step n={n} at="now" title={title} line={DEVICE_LINE[agent]}>
         <Code line={held.code} face="code" />
         <div className="fr-acts">
           <a
@@ -497,18 +589,43 @@ export function AwaySignIn({
           >
             {W.openThePage}
           </a>
+          {row.signsInBy !== undefined && (
+            <Button primary={false} onClick={cancel}>
+              {W.cancel}
+            </Button>
+          )}
           <span className="fr-sp" />
           {waiting(W.waitingForEntry)}
         </div>
       </Step>
     );
-  if (agent === "codex")
+  if (row.signInAccounts !== undefined)
+    return (
+      <Step n={n} at="now" title={W.signInHow(facts.name)} line={DEVICE_START[agent]}>
+        <div className="fr-acts">
+          {row.signInAccounts.map((each) => (
+            <Button
+              key={each}
+              primary={false}
+              disabled={starting}
+              onClick={() => {
+                account.current = each;
+                start(true);
+              }}
+            >
+              {SIGN_IN_ACCOUNTS[each]}
+            </Button>
+          ))}
+        </div>
+      </Step>
+    );
+  if (DEVICE_START[agent] !== undefined)
     return (
       <Step
         n={n}
         at="now"
         title={title}
-        line={W.deviceStart}
+        line={DEVICE_START[agent]}
         action={
           <Button primary={primary} disabled={starting} onClick={() => start(true)}>
             {W.signIn}
@@ -911,13 +1028,13 @@ export function FirstRun({
       () => mark(agent, { install: "cannot-start", installerRan: undefined }),
     );
   };
-  /** Its sign-in goes by code: on another computer, or where this one can't reach it. */
+  /** Its sign-in goes by code: on another computer, where this one can't reach it, or always. */
   const byCode = (agent: EngineAgentKind) =>
-    away || find(agent)?.signedOutBecause === "unreachable";
+    away || find(agent)?.signedOutBecause === "unreachable" || find(agent)?.signsInBy === "code";
   const signIn = (agent: EngineAgentKind) => {
     setOpen(agent);
     // Where the engine starts no sign-in, the open row says to sign in inside the program.
-    if (!find(agent)?.canSignIn) return;
+    if (!startsSignIn(find(agent))) return;
     if (byCode(agent)) return mark(agent, { awayPress: (done[agent]?.awayPress ?? 0) + 1 });
     mark(agent, { signIn: "pending", attempt: undefined });
     const press = (signIns.current[agent] = (signIns.current[agent] ?? 0) + 1);
@@ -934,7 +1051,9 @@ export function FirstRun({
             start.result === "already"
               ? undefined
               : start.result === "failed"
-                ? "failed"
+                ? start.reason === "no-key-store"
+                  ? start.reason
+                  : "failed"
                 : "started",
           signInLine: start.result === "failed" ? failedLine(bridge, agent, start) : undefined,
           attempt: id,
@@ -1151,7 +1270,7 @@ export function FirstRun({
             n={2}
             at="later"
             title={W.signIn}
-            line={installing && row.canSignIn ? W.signInLater(facts.account) : undefined}
+            line={installing && startsSignIn(row) ? W.signInLater(facts.account) : undefined}
           />
         </>
       );
@@ -1162,7 +1281,7 @@ export function FirstRun({
       mine.signIn === "started" ||
       mine.signIn === "running";
     let second: ReactNode;
-    if (!row.canSignIn)
+    if (!startsSignIn(row))
       second = (
         <Step n={2} at="now" title={W.signIn} line={W.signInThere(facts.name)}>
           <div className="fr-acts">
@@ -1198,6 +1317,16 @@ export function FirstRun({
           </div>
         </Step>
       );
+    else if (mine.signIn === "no-key-store")
+      second = (
+        <NoKeyStore
+          row={row}
+          where={computer}
+          n={2}
+          primary={primary}
+          checkAgain={() => checkAgain(agent)}
+        />
+      );
     // Stopped, out of time or failed to start: the engine's record says so, whoever pressed.
     else if (mine.signIn === "failed" || (row.lastSignIn !== null && row.lastSignIn !== "finished"))
       second = (
@@ -1209,12 +1338,13 @@ export function FirstRun({
         >
           <div className="fr-acts">
             <Button primary={primary} onClick={() => signIn(agent)}>
-              {W.signIn}
+              {row.signsInBy === undefined ? W.signIn : W.tryAgain}
             </Button>
             <Button primary={false} onClick={() => checkAgain(agent)}>
               {W.checkAgain}
             </Button>
           </div>
+          <SignInCommand row={row} shell={shell} />
         </Step>
       );
     else
@@ -1245,8 +1375,8 @@ export function FirstRun({
   };
 
   /**
-   * An agent set up by hand: not on the computer, or signed out, its row says what to run and
-   * shows that command, with Check again; there and usable, it is ready.
+   * An agent set up by hand where the engine can't: not on the computer, or signed out, its row
+   * says what to run and shows that command, with Check again; there and usable, it is ready.
    */
   const byHandRow = (row: EngineAgent, fold?: Fold) => {
     const { agent, state } = row;
@@ -1301,9 +1431,10 @@ export function FirstRun({
   /** A row; `fold` marks one under More agents, coming in or going. */
   const rowOf = (row: EngineAgent, fold?: Fold) => {
     const { agent, state } = row;
-    // One the engine can install is set up like any other until it is there.
-    if (BY_HAND.includes(agent) && !(state === "not-found" && row.canInstall))
-      return byHandRow(row, fold);
+    // One the engine can install, or sign in to, is set up like any other for that step.
+    const byEngine =
+      (state === "not-found" && row.canInstall) || (state === "not-signed-in" && startsSignIn(row));
+    if (BY_HAND.includes(agent) && !byEngine) return byHandRow(row, fold);
     const facts = AGENT_FACTS[agent];
     const mine = done[agent] ?? {};
     // A row with nothing under way and nothing to say shows its Set up again.

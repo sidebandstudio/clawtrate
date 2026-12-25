@@ -2472,13 +2472,6 @@ export const CHOICE_REQUIRED: Readonly<Record<KnownAgent, boolean>> = {
   copilot: true,
 };
 
-/**
- * A turn's line when its agent, one the person signs in to in a terminal of their own, refused it
- * for want of a sign-in: what to run there. The command is the agent's own (`signInCommand`).
- */
-export const signInNeededLine = (agent: KnownAgent): string =>
-  `${AGENT_NAMES[agent]} isn't signed in for this model. Run ${SIGN_IN_COMMANDS[agent]} in Terminal, then try again.`;
-
 /** Each known kind's own sign-in, as a person runs it on the engine's computer. */
 export const SIGN_IN_COMMANDS: Readonly<Record<KnownAgent, string>> = {
   claude: "claude auth login",
@@ -3267,6 +3260,18 @@ export interface ShellAgent {
   /** Whether this engine may run `installCommand` and start the sign-in here. */
   canInstall: boolean;
   canSignIn: boolean;
+  /**
+   * How this engine starts the sign-in of an agent for which `canSignIn` stays false, so that an app
+   * that doesn't know this field goes on showing `signInCommand`: `page` with `agent.sign-in`, whose
+   * page opens on this computer, or by a code from another one; `code` with `agent.sign-in.away`
+   * alone, on this computer too. Not there for Claude Code and Codex, or where it can't start one.
+   */
+  signsInBy?: "page" | "code";
+  /**
+   * The kinds of account the person chooses one of first, which `agent.sign-in.away` then has to
+   * name as `account`; not there for an agent that isn't told.
+   */
+  signInAccounts?: ("google" | "github" | "builder-id")[];
   /** The one line an install runs on this computer, as text to show; null with none for it. */
   installCommand: string | null;
   /** The one command a person runs to sign in on this computer, as text to show. */

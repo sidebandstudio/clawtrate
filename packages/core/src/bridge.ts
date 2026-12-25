@@ -183,6 +183,7 @@ import type {
   AgentSignInStart,
   AllowedAction,
   EngineAgentKind,
+  SignInAccount,
   ImportHome,
   ImportPreview,
   ImportResult,
@@ -1029,8 +1030,15 @@ export type BridgeCommand =
    * `away`: for a person at another computer, the sign-in that opens nothing there: its address,
    * and the device way's code, come in the answer alone, for the screen that asked. `profileId`:
    * the named subscription of `agent` to sign in, as its account; absent, the agent's own.
+   * `account`: the kind of account chosen, for an agent whose row has `signInAccounts`.
    */
-  | { type: "signInAgent"; agent: EngineAgentKind; away?: true; profileId?: string }
+  | {
+      type: "signInAgent";
+      agent: EngineAgentKind;
+      away?: true;
+      profileId?: string;
+      account?: SignInAccount;
+    }
   | { type: "stopAgentSignIn"; agent: EngineAgentKind; away?: true; profileId?: string }
   /** The code an away sign-in's page showed, for that sign-in alone: kept nowhere. */
   | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string; profileId?: string }
@@ -4247,8 +4255,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "signInAgent":
     case "stopAgentSignIn":
     case "sendAgentSignInCode": {
-      if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
       const { agent } = command;
+      if (agent !== "claude" && agent !== "codex" && agent !== "kiro" && agent !== "copilot")
+        throw new Error("invalid agent");
       // A named subscription of that agent only.
       const account = command.profileId === undefined ? undefined : profileId(command.profileId);
       if (account !== undefined && !account.startsWith(`${agent}:`))
@@ -4257,6 +4266,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (command.type === "sendAgentSignInCode")
         return { type: command.type, agent, code: secretText(command.code), ...named };
       if (command.away !== true) return { type: command.type, agent, ...named };
+      if (command.type === "signInAgent" && command.account !== undefined) {
+        const kind = command.account;
+        if (kind !== "google" && kind !== "github" && kind !== "builder-id")
+          throw new Error("invalid sign-in account");
+        return { type: command.type, agent, away: true, ...named, account: kind };
+      }
       return { type: command.type, agent, away: true, ...named };
     }
     case "checkEngineUpdate":

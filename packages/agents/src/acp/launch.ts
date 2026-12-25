@@ -6,6 +6,7 @@ import { isProgram, programOnPath } from "../find.ts";
 import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "../codex/launch.ts";
 import type { QuestionForm } from "./asks.ts";
 import type { SettingName } from "./config.ts";
+import type { PrintedSignIn } from "./device-sign-in.ts";
 import type { LocalAccess } from "./local-access.ts";
 
 /** One agent that speaks ACP: its program and what it does differently. */
@@ -94,6 +95,15 @@ export interface AcpAgent {
     /** Whether it lists any sign-in; undefined when its output can't be read as such a list. */
     readonly read: (stdout: string) => boolean | undefined;
   };
+  /**
+   * The arguments of its own sign-in that opens its page in the browser of this computer and ends
+   * by itself, with nothing asked in a terminal. Not given: it has none such.
+   */
+  readonly signIn?: readonly string[];
+  /** Its sign-in that prints a page and a short code. Not given: it has none such. */
+  readonly deviceSignIn?: PrintedSignIn;
+  /** It keeps its sign-in in the system's key store, and asks in a terminal where there is none. */
+  readonly keepsInKeyStore?: true;
   /**
    * How a look lists the models the program can run: the arguments of one short run of it, and
    * what its standard output says, read; undefined when it says nothing usable. Not given: a look
