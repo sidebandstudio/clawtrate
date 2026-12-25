@@ -6,11 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import { expect, it } from "vitest";
-import {
-  findCodex,
-  resolveOnWindows,
-  type LaunchHost,
-} from "../packages/agents/src/codex/launch.ts";
+import { findCodex, type CodexHost } from "../packages/agents/src/codex/launch.ts";
 import { withInstallerFolders } from "../packages/engine/src/agents/installers.ts";
 import { launchPlace } from "../e2e-packaged/global-setup.ts";
 import { standInEnvironment } from "../e2e-packaged/stand-in-codex.ts";
@@ -19,7 +15,7 @@ const SYSTEM = "C:\\Windows";
 const RUN = "C:\\Temp\\clawtrate console-1";
 const BIN = `${RUN}\\bin`;
 const CODEX_HOME = `${RUN}\\codex-home`;
-const STAND_IN = `${BIN}\\codex.cmd`;
+const STAND_IN = `${BIN}\\codex.exe`;
 
 /** A parent that names a person's programs, Codex home and settings, in each case Windows reads. */
 const PARENT = {
@@ -52,7 +48,7 @@ const PLACE = {
 };
 
 /** A `codex` of every kind Windows runs, in every folder a PATH could name, and the stand-in. */
-function decoys(env: Record<string, string>): LaunchHost {
+function decoys(env: Record<string, string>): CodexHost {
   const folders = [
     ...PARENT.Path.split(";"),
     PARENT.path,
@@ -71,7 +67,12 @@ function decoys(env: Record<string, string>): LaunchHost {
       ),
     ),
   ]);
-  return { platform: "win32", exists: (path) => files.has(path.toLowerCase()) };
+  const real = (path: string) => (files.has(path.toLowerCase()) ? path : undefined);
+  return {
+    platform: "win32",
+    arch: "x64",
+    files: { isFile: (path) => real(path) !== undefined, real, head: () => undefined },
+  };
 }
 
 it("#312: a console launch keeps the run's folders, Windows' own and the stand-in, and nothing of its parent", () => {
@@ -125,13 +126,13 @@ it("#312: the engine finds the stand-in, never a codex its parent's PATH or Wind
   const env = standInEnvironment(PLACE, { systemRoot: SYSTEM, bin: BIN, codexHome: CODEX_HOME });
   // As the engine gives it to Codex: its PATH, then the installers' folders (`ownEnvironment`).
   const engine = withInstallerFolders(env, "win32", PARENT.USERPROFILE);
-  const host = decoys(engine);
-  expect(resolveOnWindows("codex", engine, host).toLowerCase()).toBe(STAND_IN.toLowerCase());
-  expect((await findCodex(engine, undefined, host))?.toLowerCase()).toBe(STAND_IN.toLowerCase());
+  expect((await findCodex(engine, undefined, decoys(engine)))?.toLowerCase()).toBe(
+    STAND_IN.toLowerCase(),
+  );
 
-  // The parent's own PATH after the stand-in, with its extensions, finds a person's codex.exe.
-  const inherited = { ...PARENT, ...PLACE, Path: `${BIN};${PARENT.Path}` };
-  expect(resolveOnWindows("codex", inherited, decoys(inherited)).toLowerCase()).toBe(
+  // The parent's own PATH finds a person's codex.exe.
+  const inherited = { ...PARENT, ...PLACE };
+  expect((await findCodex(inherited, undefined, decoys(inherited)))?.toLowerCase()).toBe(
     "c:\\users\\someone\\appdata\\roaming\\npm\\codex.exe",
   );
 });
