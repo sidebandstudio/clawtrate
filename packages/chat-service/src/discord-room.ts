@@ -499,11 +499,14 @@ export class DiscordRoom extends InstallationRoom {
   }
 }
 
+/** Signs that don't show, and those that begin a new line. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu;
 /** A channel's name as Discord shows it: only one for text or announcements has the "#". */
 function channelName(given: unknown): string {
   const { name, type } = record(given) ?? {};
-  if (typeof name !== "string" || name.trim() === "") return "";
-  return `${type === 0 || type === 5 ? "#" : ""}${name.slice(0, 100)}`;
+  // First, as a name of nothing but signs that don't show would leave a "#" alone.
+  const said = typeof name === "string" ? name.replace(UNSEEN, " ").trim().slice(0, 100) : "";
+  return said && `${type === 0 || type === 5 ? "#" : ""}${said}`;
 }
 const buttons = (card: string, presses: ChatPress[]) => ({
   type: 1,

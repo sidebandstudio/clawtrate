@@ -180,6 +180,8 @@ describe("Discord", () => {
       [{ id, type: 11, name: "canary thread" }, "canary thread"],
       [{ id, type: 0, name: "x".repeat(300) }, `#${"x".repeat(100)}`],
       [{ id, type: 0, name: " " }, ""],
+      [{ id, type: 0, name: "\u200B\u2028" }, ""],
+      [{ id, type: 0, name: "\u200Bcanary-dock" }, "#canary-dock"],
       [{ id, type: 0, name: { text: "canary" } }, ""],
       [undefined, ""],
     ] as const) {

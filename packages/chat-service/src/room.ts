@@ -110,8 +110,10 @@ export interface EnginePort {
   unrevoked(service: ChatServiceName, workspaceId: string): Promise<void>;
   /** It has, or the sign-in is someone else's now, after `end` said that it hadn't yet. */
   revoked(service: ChatServiceName, workspaceId: string): Promise<void>;
-  /** The first place of a request. `later`: the person has mentioned the app in another one since. */
-  /** `name` is passed on and kept nowhere here. */
+  /**
+   * The first place of a request. `later`: the person has mentioned the app in another one since.
+   * `name` is passed on and kept nowhere here.
+   */
   placeSeen(
     request: string,
     place: ChatServicePlace,
