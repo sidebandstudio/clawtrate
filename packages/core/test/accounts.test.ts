@@ -154,6 +154,18 @@ describe("the bounds", () => {
   });
 });
 
+describe("an agent's install", () => {
+  it("#5467: is asked for each agent the engine installs, and for no other", () => {
+    for (const agent of ["claude", "codex", "kiro", "copilot"])
+      expect(parseBridgeCommand({ type: "installAgent", agent })).toEqual({
+        type: "installAgent",
+        agent,
+      });
+    for (const agent of ["opencode", "", 4])
+      expect(() => parseBridgeCommand({ type: "installAgent", agent })).toThrow("invalid agent");
+  });
+});
+
 describe("a named subscription's sign-in", () => {
   it("#4119: a sign-in, its Stop and its code name a subscription of that agent only", () => {
     expect(

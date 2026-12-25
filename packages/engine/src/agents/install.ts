@@ -5,9 +5,9 @@
 // built command through. When each happens is `setup.ts`.
 //
 // - The fetch is exactly the agent's `url`. Redirects are followed by hand, only to the agent's
-//   own hosts, over HTTPS on the default port, with no credentials; one deadline runs across every
-//   redirect and every byte, and the body is capped at `INSTALLER_MAX_BYTES`. Only a complete 200
-//   is written, to a file created by this attempt alone in a new 0700 folder.
+//   own addresses, over HTTPS on the default port, with no credentials; one deadline runs across
+//   every redirect and every byte, and the body is capped at `INSTALLER_MAX_BYTES`. Only a complete
+//   200 is written, to a file created by this attempt alone in a new 0700 folder.
 // - The start is the system's own lock tool (`INSTALL_LOCKS`), which runs `/bin/bash <this
 //   attempt's script>`: `/usr/bin/lockf -k -s -t 0 <lock file>` on macOS, `/usr/bin/flock -n -E 75
 //   <lock file>` on Linux. It gets only `HOME`, `LANG`, a fixed `PATH` (the system's folders, then
@@ -39,13 +39,19 @@ import { request as httpsRequest } from "node:https";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { ProgramLaunch } from "@clawtrate/agents";
 import type { BotAgent } from "../wire/frames.ts";
+import { COPILOT_VERSION, KIRO_VERSION } from "./installers.ts";
 
-/** Where an agent's installer is fetched from, the only hosts a redirect may lead to, and the
- *  variables its script needs besides the fixed ones. */
+/** Where an agent's installer is fetched from, and the variables and arguments its script needs
+ *  besides the fixed ones. */
 export interface InstallerSpec {
   readonly url: string;
+  /**
+   * The only addresses it is taken from, `url`'s own and each a redirect may lead to: a host, or a
+   * host and the path everything taken from it begins with, a `/` at its end.
+   */
   readonly hosts: readonly string[];
   readonly env: Readonly<Record<string, string>>;
+  readonly args?: readonly string[];
   /** The lock file's and the start records' names, in the folder every copy of the app shares. */
   readonly lock: string;
   readonly starts: string;
@@ -69,6 +75,23 @@ export const INSTALLERS: Readonly<Partial<Record<BotAgent, InstallerSpec>>> = {
     env: { CODEX_NON_INTERACTIVE: "1" },
     lock: "codex-install.lock",
     starts: "codex-install-starts",
+  },
+  kiro: {
+    url: "https://cli.kiro.dev/install",
+    hosts: ["cli.kiro.dev"],
+    env: {},
+    args: ["--version", KIRO_VERSION, "--no-modify-path"],
+    lock: "kiro-install.lock",
+    starts: "kiro-install-starts",
+  },
+  copilot: {
+    url: "https://gh.io/copilot-install",
+    // The short address's own host, and the branches of GitHub's own repository for Copilot, one
+    // of which serves the script.
+    hosts: ["gh.io", "raw.githubusercontent.com/github/copilot-cli/refs/heads/"],
+    env: { VERSION: COPILOT_VERSION },
+    lock: "copilot-install.lock",
+    starts: "copilot-install-starts",
   },
 };
 
@@ -182,14 +205,23 @@ export class InstallerFetchError extends Error {
   override readonly name = "InstallerFetchError";
 }
 
-/** Only HTTPS, on the default port, to one of the installer's hosts, with no credentials. */
+/**
+ * Whether the parsed `url` is at `host`, an entry of `hosts`. One with a path takes only paths
+ * that begin with it, letter for letter, and hold no `%` or `\`.
+ */
+const isAt = (url: URL, host: string): boolean =>
+  host.includes("/")
+    ? `${url.hostname}${url.pathname}`.startsWith(host) && !/[%\\]/u.test(url.pathname)
+    : url.hostname === host;
+
+/** Only HTTPS, on the default port, to one of the installer's addresses, with no credentials. */
 function allowed(url: URL, spec: InstallerSpec): void {
   if (
     url.protocol !== "https:" ||
     url.port !== "" ||
     url.username !== "" ||
     url.password !== "" ||
-    !spec.hosts.includes(url.hostname)
+    !spec.hosts.some((host) => isAt(url, host))
   )
     throw new InstallerFetchError(`refusing to fetch the installer from ${url.origin}`);
 }
@@ -589,7 +621,7 @@ export const installLaunch = (
   lang: string,
 ): ProgramLaunch => ({
   command: lock.tool,
-  args: [...lock.flags, lockFile, BASH, script],
+  args: [...lock.flags, lockFile, BASH, script, ...(spec.args ?? [])],
   env: { HOME: home, LANG: lang, PATH: installPath(home), ...spec.env },
   cwd: dirname(script),
 });
@@ -611,9 +643,10 @@ export const lockTry = (
 });
 
 /**
- * The check of an install's start: exactly `<lock tool> <its flags> <lockFile> /bin/bash <script>`,
- * the script an attempt's own in `root`, run in its folder, with only its variables, `HOME` the
- * person's `home` and `PATH` the one `installPath` makes of it. It throws before anything starts.
+ * The check of an install's start: exactly `<lock tool> <its flags> <lockFile> /bin/bash <script>`
+ * and the installer's own arguments, the script an attempt's own in `root`, run in its folder,
+ * with only its variables, `HOME` the person's `home` and `PATH` the one `installPath` makes of it.
+ * It throws before anything starts.
  */
 export const installCheck =
   (lock: InstallLock, spec: InstallerSpec, lockFile: string, root: string, home: string) =>
@@ -622,7 +655,7 @@ export const installCheck =
     const script = launch.args[fixed.length];
     const fine =
       launch.command === lock.tool &&
-      launch.args.length === fixed.length + 1 &&
+      same(launch.args.slice(fixed.length + 1), spec.args ?? []) &&
       same(launch.args.slice(0, fixed.length), fixed) &&
       script !== undefined &&
       isAbsolute(script) &&

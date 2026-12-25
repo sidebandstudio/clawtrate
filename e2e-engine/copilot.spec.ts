@@ -74,11 +74,10 @@ async function makeBot(
 }
 
 const LEAD = "Your bots run on an agent you already have, on your own plan.";
-const NOT_YET = "Not on this Mac yet. Install it with this command, then press Check again.";
-const INSTALL = "npm install -g @github/copilot@1";
+const NOT_YET = "Not on this Mac.";
 const SLASH = "Copilot bots don't take slash commands. Start your message with a word.";
 
-test("not on the computer, GitHub Copilot is folded under More agents on the welcome, and opens with its install line", async ({
+test("not on the computer, GitHub Copilot is folded under More agents on the welcome, and opens with Set up", async ({
   page,
 }) => {
   const engine = await startAcpEngine("copilot", "not-found");
@@ -102,7 +101,8 @@ test("not on the computer, GitHub Copilot is folded under More agents on the wel
     const row = first.locator('[data-agent="copilot"]');
     await expect(row.getByText("GitHub Copilot")).toBeVisible();
     await expect(row.getByText(NOT_YET)).toBeVisible();
-    await expect(row.locator("code")).toHaveText(INSTALL);
+    await expect(row.getByRole("button", { name: "Set up" })).toBeVisible();
+    await expect(row.locator("code")).toHaveCount(0);
     await picture(page, "more-agents-open");
     await more.click();
     await expect(first.locator('[data-agent="copilot"]')).toHaveCount(0);
@@ -137,7 +137,7 @@ test("signed out, GitHub Copilot's row shows its own sign-in to run, and Check a
   }
 });
 
-test("not on the computer, GitHub Copilot's row in What your bots run on is under More agents, shows its install line, and moves up once Check again finds it", async ({
+test("not on the computer, GitHub Copilot's row in What your bots run on is under More agents, and moves up once Set up has installed it, with its sign-in to run", async ({
   page,
 }) => {
   const engine = await startAcpEngine("copilot", "not-found");
@@ -157,13 +157,15 @@ test("not on the computer, GitHub Copilot's row in What your bots run on is unde
     await expect(row).toHaveAttribute("data-fold", "in");
     await expect(row).toHaveAttribute("data-state", "not-found");
     await expect(row.getByText(NOT_YET)).toBeVisible();
-    await expect(row.locator("code")).toHaveText(INSTALL);
-    // The engine never runs it: there is no Set up.
-    await expect(row.getByRole("button", { name: "Set up" })).toHaveCount(0);
+    await expect(row.locator("code")).toHaveCount(0);
     await picture(page, "agents-not-installed");
+    await row.getByRole("button", { name: "Set up" }).click();
+    // Installed: it moves up into the list, before More agents, which keeps OpenCode and Kiro.
+    await expect(row).toHaveAttribute("data-state", "not-signed-in");
+    await expect(row.locator("code")).toHaveText("copilot login");
+    await picture(page, "agents-installed");
     engine.set("ready");
     await row.getByRole("button", { name: "Check again" }).click();
-    // Found: it moves up into the list, before More agents, which keeps OpenCode and Kiro.
     await expect(row).toHaveAttribute("data-state", "ready");
     await expect(row).not.toHaveAttribute("data-fold");
     const rows = agentsPage.locator("[data-agent]");
