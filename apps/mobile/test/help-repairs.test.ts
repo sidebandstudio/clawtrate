@@ -367,19 +367,17 @@ describe("#1649: Get help's repairs, on iPhone", () => {
     expect(textOf(view!.root)).not.toContain(says);
   });
 
-  it("#2109: on iPhone, an install after which the PATH isn't as Clawtrate left it says so, installed or not", async () => {
+  it("#2109: on iPhone, an install after which the PATH isn't as Clawtrate left it says so, installed or not, whatever the checks find next", async () => {
     const checks = engineHelpChecks(
       answer({ agents: [{ agent: "codex", state: "not-found", signInCommand: null }] }),
       PHONE,
     );
     const path =
       "Codex's installer or another program changed your PATH. Clawtrate left it as it is.";
+    const why = `${W.didntInstall("Codex")} ${INSTALL_ENDS["installer-failed"]!("Codex", COMPUTER)}`;
     for (const [end, words] of [
-      [{ result: "installed" }, path],
-      [
-        { result: "failed", reason: "installer-failed" },
-        `${W.didntInstall("Codex")} ${INSTALL_ENDS["installer-failed"]!("Codex", COMPUTER)} ${path}`,
-      ],
+      [{ result: "installed" }, [path]],
+      [{ result: "failed", reason: "installer-failed" }, [why, path]],
     ] as const) {
       native.announced.length = 0;
       send.mockImplementation(async (command) =>
@@ -387,8 +385,14 @@ describe("#1649: Get help's repairs, on iPhone", () => {
       );
       await open(checks);
       await press("help-program-fix");
-      expect(textOf(view!.root)).toContain(words);
-      expect(native.announced).toEqual([words]);
+      for (const each of words) expect(textOf(view!.root)).toContain(each);
+      expect(native.announced).toEqual(words);
+      // Ready, the program has no repair to press, and the line about the PATH is still there.
+      await act(async () =>
+        store.update((state) => ({ ...state, help: ready(engineHelpChecks(answer(), PHONE)) })),
+      );
+      expect(all("help-program-fix")).toHaveLength(0);
+      expect(textOf(view!.root)).toContain(path);
       await act(async () => view!.unmount());
     }
   });

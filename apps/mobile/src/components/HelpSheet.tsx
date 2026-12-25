@@ -98,6 +98,11 @@ export function HelpSheet({
   const help = state.help ?? null;
   const busy = !help || help.status !== "ready";
   const bot = state.bots.find((each) => each.id === subject.botId);
+  /**
+   * What an install said of the person's PATH. Kept until the sheet closes, whatever the checks say
+   * next: one that finds the program ready has no repair to say it under.
+   */
+  const [pathChanged, setPathChanged] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
   const field = useNativeState("");
   const [typed, setTyped] = useState("");
@@ -152,15 +157,17 @@ export function HelpSheet({
     if (fix === "install") {
       setDoing({ key, step: "busy", words: W.installing(name) });
       void send({ type: "installAgent", agent }).then((end) => {
-        const path = end.pathChanged ? W.pathChanged(name) : undefined;
-        if (end.result !== "failed") {
-          if (path === undefined) setDoing(null);
-          else said(key, path);
-          return checkAgain();
+        if (end.result === "failed") {
+          const title = end.reason === "busy" ? W.beingInstalled(name) : W.didntInstall(name);
+          const why = INSTALL_ENDS[end.reason]?.(name, machineName(state.connection));
+          said(key, why ? `${title} ${why}` : title);
+        } else setDoing(null);
+        if (end.pathChanged) {
+          const words = W.pathChanged(name);
+          setPathChanged(words);
+          AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
         }
-        const title = end.reason === "busy" ? W.beingInstalled(name) : W.didntInstall(name);
-        const why = INSTALL_ENDS[end.reason]?.(name, machineName(state.connection));
-        said(key, [title, why, path].filter(Boolean).join(" "));
+        if (end.result !== "failed") checkAgain();
       }, refused);
       return;
     }
@@ -385,6 +392,9 @@ export function HelpSheet({
                   </VStack>
                 );
               })}
+              {pathChanged === null ? null : (
+                <UIText modifiers={[foregroundStyle(c.text)]}>{pathChanged}</UIText>
+              )}
             </Section>
             {taker === null ? null : (
               <Section modifiers={[listRowBackground(c["bg-bubble"])]}>
