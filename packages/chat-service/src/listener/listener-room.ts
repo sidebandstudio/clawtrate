@@ -42,7 +42,7 @@ export class ListenerRoom implements ListenerPort {
   /** Each file on its way, by its call: tells it that another piece may go. */
   readonly #more = new Map<string, () => void>();
   /** What closes each socket that doesn't sign in. */
-  readonly #late = new Map<string, ReturnType<typeof setTimeout>>();
+  readonly #late = new Map<string, () => void>();
   readonly #files = new Set<{ installationId: string; engineId: string; done: Promise<void> }>();
 
   constructor(parts: Parts, host: RoomHost & { sockets(): RoomSocket[] }) {
@@ -66,10 +66,10 @@ export class ListenerRoom implements ListenerPort {
     this.#frame(socket, { t: "hello", protocol: CHAT_PROTOCOL, origin, nonce });
     // In memory: nothing is written for a socket that may be anyone's.
     const { id } = socket.state;
-    const late = setTimeout(() => {
+    const late = this.#host.after(SIGN_IN_MS, () => {
       this.#late.delete(id);
       if (!socket.state?.signed) socket.close(CLOSED.refused, "no sign-in");
-    }, SIGN_IN_MS);
+    });
     this.#late.set(id, late);
   }
 
@@ -133,7 +133,7 @@ export class ListenerRoom implements ListenerPort {
       }
     socket.state = { id: state.id, nonce: "", signed: true, at: this.#parts.now() };
     // Left alone it would keep the room awake for the rest of its time, after each connection.
-    clearTimeout(this.#late.get(state.id));
+    this.#late.get(state.id)?.();
     this.#late.delete(state.id);
     this.#frame(socket, { t: "ready" });
   }

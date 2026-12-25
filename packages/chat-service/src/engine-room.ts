@@ -86,7 +86,14 @@ const IDLE_STEP = 50;
 /** What one engine may ask for in a day that costs written rows, and the links it may begin. */
 export const CALLS_A_DAY = 2_000;
 export const STARTS_A_DAY = 40;
-const A_DAY = { calls: CALLS_A_DAY, starts: STARTS_A_DAY, idle: IDLE_FRAMES_A_DAY };
+/** Questions that waited, each with the room awake for up to two minutes: a fifth of everybody's day. */
+export const HELD_A_DAY = 150;
+const A_DAY = {
+  calls: CALLS_A_DAY,
+  starts: STARTS_A_DAY,
+  idle: IDLE_FRAMES_A_DAY,
+  held: HELD_A_DAY,
+};
 /** The last calls of a day are for what already runs: from here on no question is taken. */
 export const CALLS_KEPT = 50;
 /** What only ends something goes on so far past the day's calls. */
@@ -175,6 +182,8 @@ interface Today {
   starts: number;
   /** Frames while nothing was linked. */
   idle: number;
+  /** Questions that waited for their computer. */
+  held: number;
 }
 /** The files of one delivery, in one row however many they are. */
 interface Named {
@@ -319,7 +328,7 @@ export class EngineRoom implements EnginePort {
   /** Their ids as they are in the store, once read: every question looks at them. */
   #ids: Run[] | undefined;
   /** Keeps the room awake while any does: one for all of them. */
-  #awake: ReturnType<typeof setTimeout> | undefined;
+  #rest: (() => void) | undefined;
   /** What each thread is being told of its questions. The engine's own sends there come after it. */
   readonly #tells = new Map<string, Promise<void>>();
   readonly #calls: () => boolean;
@@ -329,7 +338,7 @@ export class EngineRoom implements EnginePort {
   /** Called with every frame, while an engine is asked whether it is there. */
   #heard = (): void => {};
   /** What closes each socket that doesn't sign in. */
-  readonly #late = new Map<string, ReturnType<typeof setTimeout>>();
+  readonly #late = new Map<string, () => void>();
 
   constructor(id: string, parts: Parts, host: RoomHost & { sockets(): RoomSocket[] }) {
     this.#id = id;
@@ -361,10 +370,10 @@ export class EngineRoom implements EnginePort {
     });
     // In memory: nothing is written for a socket that may be anyone's.
     const { id } = socket.state;
-    const late = setTimeout(() => {
+    const late = this.#host.after(SIGN_IN_MS, () => {
       this.#late.delete(id);
       if (!socket.state?.signed) socket.close(CLOSED.refused, "no sign-in");
-    }, SIGN_IN_MS);
+    });
     this.#late.set(id, late);
   }
 
@@ -450,7 +459,7 @@ export class EngineRoom implements EnginePort {
     socket.state = { id: state.id, nonce: "", signed: true, at: this.#parts.now(), ...stops };
     if (runs.length > 0) this.#change(() => runs);
     // Left alone it would keep the room awake for the rest of its time, after each connection.
-    clearTimeout(this.#late.get(state.id));
+    this.#late.get(state.id)?.();
     this.#late.delete(state.id);
     this.#tidy();
     const ended = kept.list<{ why: ChatEnded }>("ended:");
@@ -628,8 +637,8 @@ export class EngineRoom implements EnginePort {
     else kept.delete("held");
     this.#ids = runs;
     if (runs.length > 0) return;
-    clearTimeout(this.#awake);
-    this.#awake = undefined;
+    this.#rest?.();
+    this.#rest = undefined;
   }
   /** When its person is told that it waits, and then that it won't run. */
   #dueHeld(run: Run): number {
@@ -645,6 +654,7 @@ export class EngineRoom implements EnginePort {
     const theirs = all.filter((one) => one.senderId === senderId).length;
     const running = this.#runs().filter((run) => run.linkId === linkId).length;
     if (all.length >= MAX_HELD.room || theirs + running >= MAX_HELD.person) return false;
+    if (!this.#count("held")) return false;
     const name = named(delivery);
     this.#held.set(name, { delivery, handed });
     const alone = delivery.reply !== undefined && { alone: true as const };
@@ -661,13 +671,10 @@ export class EngineRoom implements EnginePort {
    */
   #stay(): void {
     const last = Math.max(...this.#waiting().map(({ at }) => at)) + HOLD_MS + CHAT_GOT_MS;
-    this.#awake ??= setTimeout(
-      () => {
-        this.#awake = undefined;
-        if (this.#held.size > 0) this.#stay();
-      },
-      Math.max(last - this.#parts.now(), 1_000),
-    );
+    this.#rest ??= this.#host.after(Math.max(last - this.#parts.now(), 1_000), () => {
+      this.#rest = undefined;
+      if (this.#held.size > 0) this.#stay();
+    });
   }
   /** Hands it to the engine that is there now, as any other delivery. */
   #pass(name: string): void {
@@ -810,7 +817,7 @@ export class EngineRoom implements EnginePort {
    * Counts one call that writes. In the store, since a room that rests forgets. Ending something is
    * never counted, so it is never refused.
    */
-  #count(what: "calls" | "starts" | "idle", most = A_DAY[what], n = 1): boolean {
+  #count(what: "calls" | "starts" | "idle" | "held", most = A_DAY[what], n = 1): boolean {
     const today = this.#today();
     if (today[what] >= most) return false;
     this.#host.kept.put("today", { ...today, [what]: today[what] + n } satisfies Today);
@@ -822,7 +829,7 @@ export class EngineRoom implements EnginePort {
     const before = this.#host.kept.get<Today>("today");
     return before && now - before.since < DAY
       ? before
-      : { since: now, calls: 0, starts: 0, idle: 0 };
+      : { since: now, calls: 0, starts: 0, idle: 0, held: 0 };
   }
   /**
    * Whether an engine that nobody has linked has said all it may today, with `more` that it said

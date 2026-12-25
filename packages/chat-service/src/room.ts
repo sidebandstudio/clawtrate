@@ -66,6 +66,8 @@ export interface RoomHost {
   kept: Kept;
   /** Work that goes on after the call that began it was answered. */
   background(work: Promise<unknown>): void;
+  /** A timer, which keeps the room awake. Gives what stops it. */
+  after(ms: number, then: () => void): () => void;
 }
 
 /**
