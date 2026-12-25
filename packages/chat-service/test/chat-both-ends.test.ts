@@ -875,7 +875,8 @@ describe.each(WAYS)("$name", (way) => {
           else await soon(() => expect(ends.stuck()).toContain('"stop"'));
           arrives();
         }
-        await goes([...lines, ...way.stopped]);
+        lines.push(...way.stopped);
+        await goes();
       },
     );
 
