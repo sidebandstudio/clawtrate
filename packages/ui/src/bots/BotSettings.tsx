@@ -847,6 +847,7 @@ export function BotSettings({
               admin={admin}
               // What is known of its program is of the one on this computer.
               cant={bot.worksOn == null ? cantAskLine(account, computer) : null}
+              without={bot.asksWithout ?? null}
               changed={changes.by("asking")}
               save={async (permissions) => {
                 await bridge.invoke({

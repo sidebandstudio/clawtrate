@@ -5,9 +5,9 @@ import { spawn } from "node:child_process";
 import { chmodSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
-import type { PermissionMode, TurnEndedEvent } from "../../src/index.ts";
+import type { PermissionMode, RequestEvent, TurnEndedEvent } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
 import type { LocalAccess } from "../../src/acp/local-access.ts";
 import {
@@ -20,10 +20,11 @@ import {
 import { RULES_TRIES } from "../../src/acp/session.ts";
 import { spawnCodex } from "../../src/codex/transport.ts";
 import { configSent } from "./opencode-answers.ts";
-import { CONFIG, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
+import { flush, CONFIG, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
 
 type Rules = Record<string, string | Record<string, string>>;
 interface Settings {
+  plugin?: string[];
   permission?: Rules | string;
   default_agent?: string;
   agent?: Record<string, { permission?: Rules; mode?: string; disable?: boolean }>;
@@ -60,6 +61,7 @@ const configOf = (...given: Parameters<typeof readOf>) => {
   return configSent({
     permission: Object.assign({}, ...read.map((each) => written(each.permission ?? {}))) as Rules,
     default_agent: read.findLast((each) => each.default_agent)?.default_agent,
+    plugin: read.flatMap((each) => each.plugin ?? []),
     agent: Object.fromEntries(
       [...names].map((name) => [
         name,
@@ -114,10 +116,20 @@ const PEOPLE: [string, Settings][] = [
   ["one word for everything", { permission: "allow" }],
   ["rules for one command", { permission: { bash: { "*": "ask", "git *": "allow" } } }],
 ];
+/** The tools OpenCode has of its own, as it lists them. */
+const TOOLS = ["invalid", "bash", "read", "glob", "grep", "edit", "write", "task"].concat([
+  "webfetch",
+  "todowrite",
+  "websearch",
+  "skill",
+  "apply_patch",
+]);
+/** By its rules, with nothing of the person's left out. */
+const TAKEN = { without: ["helpers"] };
 /** A conversation as OpenCode gives it, with rules of its own or none. */
 const CHAT = { id: SESSION, title: "hi", directory: "/work" };
 const inForce = (agents: unknown, env: Readonly<Record<string, string>>, chat: unknown = CHAT) =>
-  openCodeRulesInForce([agents, chat, configOf({}, env)], { cwd: "/work", env });
+  openCodeRulesInForce([agents, chat, configOf({}, env), TOOLS], { cwd: "/work", env });
 
 describe("the agent of a bot that asks first on OpenCode", () => {
   it.each(PEOPLE)("#5080: is Clawtrate's own, by its rules, with %s", (_, theirs) => {
@@ -138,9 +150,10 @@ describe("the agent of a bot that asks first on OpenCode", () => {
     // It starts no helper, which would run as an agent of its own, and doesn't become another.
     for (const call of ["task", "plan_enter", "plan_exit"])
       expect(decided(first!.permission, call, "mine"), call).toBe("deny");
-    expect(openCodeRulesInForce([agents, CHAT, configOf(theirs, env)], { cwd: "/work", env })).toBe(
-      true,
-    );
+    const answers = [agents, CHAT, configOf(theirs, env), TOOLS];
+    expect(openCodeRulesInForce(answers, { cwd: "/work", env })).toMatchObject({
+      without: ["helpers", ...(theirs.default_agent ? ["agent"] : [])],
+    });
   });
 
   it("#5080: what OpenCode runs for itself beside a chat has no tools", () => {
@@ -175,7 +188,7 @@ describe("the agent of a bot that asks first on OpenCode", () => {
     for (const permission of [[rule], { bash: "allow" }, "allow"])
       expect(inForce(agents, env, { ...CHAT, permission })).toBe(false);
     for (const permission of [undefined, null, []])
-      expect(inForce(agents, env, { ...CHAT, permission })).toBe(true);
+      expect(inForce(agents, env, { ...CHAT, permission })).toEqual(TAKEN);
     for (const chat of [null, [], "no", {}]) expect(inForce(agents, env, chat)).toBeUndefined();
   });
 
@@ -186,10 +199,13 @@ describe("the agent of a bot that asks first on OpenCode", () => {
     mkdirSync(join(folder, "work"));
     symlinkSync(join(folder, "work"), join(folder, "same"));
     const isFor = (cwd: string, directory?: string) =>
-      openCodeRulesInForce([agents, { ...CHAT, directory }, configOf({}, env)], { cwd, env });
+      openCodeRulesInForce([agents, { ...CHAT, directory }, configOf({}, env), TOOLS], {
+        cwd,
+        env,
+      });
     expect(isFor("/work", "/other")).toBe(false);
     expect(isFor("/work")).toBe(false);
-    expect(isFor(join(folder, "same"), realpathSync(join(folder, "work")))).toBe(true);
+    expect(isFor(join(folder, "same"), realpathSync(join(folder, "work")))).toEqual(TAKEN);
     expect(isFor(join(folder, "work"), folder)).toBe(false);
   });
 
@@ -212,7 +228,7 @@ describe("the agent of a bot that asks first on OpenCode", () => {
     const allow = { permission: "bash", pattern: "*", action: "allow" };
     const [, ...rest] = own.permission.toReversed();
     expect(inForce(withRules([...own.permission, allow]), env)).toBe(false);
-    expect(inForce(withRules([allow, ...own.permission]), env)).toBe(true);
+    expect(inForce(withRules([allow, ...own.permission]), env)).toEqual(TAKEN);
     expect(inForce(withRules(rest), env)).toBe(false);
     expect(inForce(withRules(own.permission.slice(-4)), env)).toBe(false);
     expect(inForce(withRules([]), env)).toBe(false);
@@ -245,20 +261,26 @@ async function open({
   chat = CHAT,
   theirs = () => ({}),
   config = (answer) => answer,
+  tools = () => TOOLS,
   says,
+  port = () => undefined,
 }: {
   current?: string;
   names?: string[];
   permissionMode?: PermissionMode;
   resume?: boolean;
-  /** What it answers of the conversation. */
-  chat?: unknown;
+  /** What it answers of the conversation; `began`: once a new one was begun. */
+  chat?: unknown | ((began: boolean) => unknown);
   /** The person's own settings, as its `nth` start reads them, once. */
   theirs?: (nth: number) => Settings;
   /** What it answers of its settings. */
   config?: (answer: unknown) => unknown;
+  /** What it answers of its tools, on its `nth` start. */
+  tools?: (nth: number) => unknown;
   /** What it answers of its agents the `nth` time. */
   says?: (nth: number, agents: unknown) => unknown;
+  /** What it answers of its open questions and its folder, and to an answer of `body`. */
+  port?: (path: string, body?: object) => unknown;
 } = {}) {
   /** One for each start. */
   const started = (): ScriptedAcp => {
@@ -290,9 +312,14 @@ async function open({
       read = theirs(acps.length);
       return acp.process;
     },
-    askLocal: async (_: LocalAccess, path: string) => {
-      if (path === `/session/${SESSION}?directory=%2Fwork`) return chat;
+    askLocal: async (_: LocalAccess, path: string, body?: object) => {
+      if (/^\/(permission|path)\b/u.test(path)) return port(path, body);
+      if (path === `/session/${SESSION}?directory=%2Fwork`)
+        return typeof chat === "function"
+          ? chat(acps.at(-1)!.sentOf("session/new").length > 0)
+          : chat;
       if (path === "/config?directory=%2Fwork") return config(configOf(read, env));
+      if (path === "/experimental/tool/ids?directory=%2Fwork") return tools(acps.length);
       asked.push(path);
       const agents = agentsOf(read, env);
       return says ? says(asked.length, agents) : agents;
@@ -422,6 +449,108 @@ describe("a person's no in their own OpenCode, for a bot that asks first", () =>
   });
 });
 
+describe("a conversation taken up again on OpenCode", () => {
+  it.each<PermissionMode>(["ask", "full-access"])(
+    "#5080: goes on in a new one when it is of another folder than the bot's: %s",
+    async (permissionMode) => {
+      const chat = (began: boolean) => ({ ...CHAT, directory: began ? "/work" : "/other" });
+      const { acp, session, heard } = await open({ chat, resume: true, permissionMode });
+      expect(heard.events).toContainEqual(
+        expect.objectContaining({ type: "session", status: "ready", conversationGone: true }),
+      );
+      await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+      await acp.next("session/prompt");
+      expect(acp.sentOf("session/load")).toHaveLength(1);
+      expect(acp.sentOf("session/new")).toHaveLength(1);
+    },
+  );
+
+  it("#5080: stays when it is of the bot's folder, or OpenCode doesn't say", async () => {
+    const { directory: _, ...unsaid } = CHAT;
+    for (const chat of [CHAT, unsaid, null]) {
+      const { acp, heard } = await open({ chat, resume: true });
+      expect(acp.sentOf("session/new")).toEqual([]);
+      expect(JSON.stringify(heard.events)).not.toContain("conversationGone");
+    }
+  });
+});
+
+describe("the tools of a bot that asks first on OpenCode", () => {
+  const sent = async (tools: unknown, theirs: Settings = {}) => {
+    const it = await open({ tools: () => tools, theirs: () => theirs });
+    await it.session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    (await it.acps.at(-1)!.next("session/prompt")).answer({ stopReason: "end_turn" });
+    await it.heard.ended("t1");
+    const { events } = it.heard;
+    const said = events.flatMap((each) => (each.type === "notice" ? [each.notice] : []));
+    const rules = rulesOf(it.bindings().agent![OPENCODE_ASKING_AGENT]!.permission);
+    return { ...it, rules, said };
+  };
+
+  it("#5080: are OpenCode's own; one a person added is left out", async () => {
+    const { acps, rules, said } = await sent([...TOOLS, "weather", "notes_send"]);
+    expect(acps).toHaveLength(2);
+    expect(acps[0]!.sentOf("session/prompt")).toEqual([]);
+    for (const name of ["weather", "notes_send"]) expect(decided(rules, name, "*")).toBe("deny");
+    expect(decided(rules, "bash", "ls")).toBe("ask");
+    expect(decided(rules, "read", "a.txt")).toBe("allow");
+    expect(said).toEqual([{ kind: "asks_without", parts: ["helpers", "tools"] }]);
+  });
+
+  it.each(["lsp", "question"])(
+    "#5080: %s, which OpenCode has only sometimes, is left out too, and isn't said to be the person's",
+    async (name) => {
+      const { rules, said } = await sent([...TOOLS, name]);
+      expect(decided(rules, name, "*")).toBe("deny");
+      expect(said).toEqual([{ kind: "asks_without", parts: ["helpers"] }]);
+    },
+  );
+
+  it("#5080: what is left out is said by its kind, and only what is there", async () => {
+    const theirs = { default_agent: "mine", agent: { mine: {} }, plugin: ["one"] };
+    const { said } = await sent([...TOOLS, "weather"], theirs);
+    expect(said).toEqual([
+      { kind: "asks_without", parts: ["helpers", "agent", "tools", "plugins"] },
+    ]);
+  });
+
+  it.each<[string, unknown]>([
+    ["can't be left out alone", [...TOOLS, "read_mcp_resource"]],
+    ["isn't known, as OpenCode doesn't say", undefined],
+    ["isn't known, as the answer isn't a list of names", [...TOOLS, 1]],
+  ])("#5080: nothing is sent when one %s", async (_, tools) => {
+    const { acps, failureOf } = await open({ tools: () => tools });
+    expect(await failureOf("t1")).toEqual(NOT_TAKEN);
+    for (const acp of acps) expect(acp.sentOf("session/prompt")).toEqual([]);
+  });
+
+  it("#5080: nothing is sent when one stands under a name of OpenCode's own, and it says which", async () => {
+    const tools = [...TOOLS, "weather", "weather", "grep", "bash"];
+    const { acps, failureOf } = await open({ tools: () => tools });
+    expect(await failureOf("t1")).toEqual({ ...NOT_TAKEN, toolTwice: "grep" });
+    for (const acp of acps) expect(acp.sentOf("session/prompt")).toEqual([]);
+  });
+
+  it.each([
+    ["says so when the person has plugins", ["one"], { withoutPlugins: true }],
+    ["says nothing of plugins when there are none", [], {}],
+  ])("#5080: a turn that needs a sign-in %s", async (_, plugin, more) => {
+    const { acps, session, heard } = await open({ theirs: () => ({ plugin }) });
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    (await acps.at(-1)!.next("session/prompt")).fail(-32000, "Authentication required");
+    const { failure } = (await heard.ended("t1")) as { failure: unknown };
+    expect(failure).toEqual({
+      ...{ kind: "auth_required", choice: expect.any(String) },
+      ...{ message: "Authentication required", ...more },
+    });
+  });
+
+  it("#5080: the person's plugins aren't loaded, and stay with full access", () => {
+    expect(ENV("ask")).toMatchObject({ OPENCODE_PURE: "1" });
+    expect(ENV("full-access")).not.toHaveProperty("OPENCODE_PURE");
+  });
+});
+
 describe("each message of a bot that asks first on OpenCode", () => {
   it.each(["build", "mine"])(
     "#5080: goes to Clawtrate's own agent in a chat taken up on %s, once OpenCode says it is on it",
@@ -508,9 +637,10 @@ describe("each message of a bot that asks first on OpenCode", () => {
     expect(acp.sentOf("session/prompt")).toHaveLength(1);
   });
 
-  it("#5080: isn't sent in a conversation with rules of its own, or that OpenCode doesn't show", async () => {
+  it("#5080: isn't sent in a conversation with rules of its own, of another folder, or that OpenCode doesn't show", async () => {
     const rule = { permission: "webfetch", pattern: "*", action: "allow" };
-    for (const chat of [{ ...CHAT, permission: [rule] }, null]) {
+    const elsewhere = { ...CHAT, directory: "/other" };
+    for (const chat of [{ ...CHAT, permission: [rule] }, elsewhere, null]) {
       const { acp, failureOf } = await open({ chat, resume: true });
       expect(await failureOf("t1")).toEqual(NOT_TAKEN);
       expect(acp.sentOf("session/prompt")).toEqual([]);
@@ -548,7 +678,9 @@ describe("each message of a bot that asks first on OpenCode", () => {
 
   it("#5080: asks OpenCode for the chat's own folder", () => {
     for (const path of OPENCODE.rulesInForce!.paths("/my work", "s/1"))
-      expect(path).toMatch(/^\/(?:agent|config|session\/s%2F1)\?directory=%2Fmy%20work$/u);
+      expect(path).toMatch(
+        /^\/(?:agent|config|experimental\/tool\/ids|session\/s%2F1)\?directory=%2Fmy%20work$/u,
+      );
   });
 
   it("#5080: waits for OpenCode to say its rules, and isn't sent when it never does", async () => {
@@ -601,12 +733,150 @@ describe("each message of a bot that asks first on OpenCode", () => {
   });
 });
 
+describe("a question about reading a file, for a bot that asks first on OpenCode", () => {
+  const options = [
+    { optionId: "once", name: "Allow once", kind: "allow_once" },
+    { optionId: "reject", name: "Reject", kind: "reject_once" },
+  ];
+  const question = (toolCallId: string) => ({
+    sessionId: SESSION,
+    toolCall: { toolCallId, title: "read", kind: "read", status: "pending", rawInput: {} },
+    options,
+  });
+  /** One of the questions OpenCode lists as open. */
+  const listed = (callID: string, pattern: string, more: object = {}) => ({
+    ...{ id: `per_${callID}`, sessionID: SESSION, permission: "read", patterns: [pattern] },
+    ...{ metadata: {}, tool: { messageID: "m", callID }, ...more },
+  });
+  const begin = async (
+    list: unknown,
+    {
+      permissionMode = "ask",
+      place = { worktree: "/" },
+      wait,
+    }: { permissionMode?: PermissionMode; place?: unknown; wait?: Promise<void> } = {},
+  ) => {
+    const port: string[] = [];
+    const it = await open({
+      permissionMode,
+      port: async (path, body) => {
+        port.push(body ? `${path} ${JSON.stringify(body)}` : path);
+        await wait;
+        if (path === "/permission?directory=%2Fwork") return list;
+        return path === "/path?directory=%2Fwork" ? place : true;
+      },
+    });
+    await it.session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    const prompt = await it.acp.next("session/prompt");
+    const asks = (params: object, id = 1) => it.acp.ask("session/request_permission", params, id);
+    const cards = () => it.heard.of("request").map((each) => each.prompt);
+    const unsaid = () =>
+      it.heard.of("notice").filter(({ notice }) => notice.kind === "file_unsaid").length;
+    const refused = () => port.filter((each) => each.includes("reply"));
+    return { ...it, prompt, asks, cards, unsaid, refused, port };
+  };
+  const REFUSED = { result: { outcome: { outcome: "cancelled" } } };
+
+  it.each([
+    ["the root", "/", "work/.env", "/work/.env"],
+    ["the project's folder", "/work", "b/.env", "/work/b/.env"],
+    ["a folder beside it", "/work", "../else/.env", "/else/.env"],
+  ])("#5080: says the file OpenCode has for it, from %s", async (_, worktree, pattern, file) => {
+    const others = [listed("c2", "x.env"), listed("c1", "x.env", { sessionID: "ses_other" })];
+    const it = await begin([...others, listed("c1", pattern)], { place: { worktree } });
+    void it.asks(question("c1"));
+    await flush();
+    expect(it.cards()).toEqual([`Read ${file}`]);
+    expect(it.acp.answered(1)).toBe(false);
+    expect(it.refused()).toEqual([]);
+    await it.session.respond({ requestId: "acp:1", answer: { optionId: "once" } });
+    expect(it.acp.answered(1)).toBe(true);
+  });
+
+  it("#5080: two at once each say their own", async () => {
+    const it = await begin([listed("c1", "work/.env"), listed("c2", "work/b/.env")]);
+    void it.asks(question("c2"), 1);
+    void it.asks(question("c1"), 2);
+    await flush();
+    expect(it.cards()).toEqual(["Read /work/b/.env", "Read /work/.env"]);
+  });
+
+  it("#5080: says what it reads of a tool server as it stands", async () => {
+    const more = { metadata: { server: "shelf", uri: "note://a.env" } };
+    const it = await begin([listed("c1", "mcp:shelf:note://a.env", more)]);
+    void it.asks(question("c1"));
+    await flush();
+    expect(it.cards()).toEqual(["Read mcp:shelf:note://a.env"]);
+  });
+
+  const once = [listed("c1", "work/.env")];
+  it.each<[string, unknown, { place?: unknown; asks?: object; told?: boolean }?]>([
+    ["isn't in its list", [listed("c2", "work/.env")]],
+    ["is of another chat", [listed("c1", "work/.env", { sessionID: "ses_other" })]],
+    ["is there twice", [...once, listed("c1", "work/b.env")], { told: true }],
+    ["is of several files", [listed("c1", "", { patterns: ["a.env", "b.env"] })], { told: true }],
+    ["is of no file", [listed("c1", "", { patterns: [] })], { told: true }],
+    ["isn't of a read", [listed("c1", "work/.env", { permission: "edit" })], { told: true }],
+    ["is of a file that can't be shown", [listed("c1", "work/\u202E.env")], { told: true }],
+    ["is of one too long to show", [listed("c1", `${"a".repeat(1100)}.env`)], { told: true }],
+    ["comes with no root", once, { place: null, told: true }],
+    ["doesn't come", undefined],
+    ["is asked with no chat", once, { asks: { sessionId: undefined } }],
+    ["can't be answered", [], { asks: { options: [] } }],
+  ])("#5080: is refused when the one OpenCode has %s", async (_, list, more = {}) => {
+    const it = await begin(list, "place" in more ? { place: more.place } : {});
+    expect(await it.asks({ ...question("c1"), ...more.asks })).toMatchObject(REFUSED);
+    expect(it.cards()).toEqual([]);
+    expect(it.unsaid()).toBe(1);
+    const told = `/permission/per_c1/reply?directory=%2Fwork ${JSON.stringify({
+      reply: "reject",
+      message:
+        "It couldn't be told which file this is, so it wasn't read. Tell the person which file you need: they can name it in the chat or attach it.",
+    })}`;
+    expect(it.refused()).toEqual(more.told ? [told] : []);
+  });
+
+  it.each(["is stopped", "ends", "goes on with the read"])(
+    "#5080: is no card when the run %s while OpenCode is asked",
+    async (how) => {
+      let answer = () => {};
+      const wait = new Promise<void>((resolve) => (answer = resolve));
+      const it = await begin(once, { wait });
+      const asked = it.asks(question("c1"));
+      await flush();
+      if (how === "is stopped") void it.session.interruptTurn();
+      else if (how === "ends") it.prompt.answer({ stopReason: "end_turn" });
+      else
+        it.acp.update({
+          ...{ sessionUpdate: "tool_call_update", toolCallId: "c1" },
+          status: "completed",
+        });
+      if (how === "goes on with the read")
+        expect(await it.heard.ended("t1")).toMatchObject({
+          failure: {
+            message: "OpenCode's question could no longer be answered, so its run ended.",
+          },
+        });
+      answer();
+      if (how !== "goes on with the read") expect(await asked).toMatchObject(REFUSED);
+      await flush();
+      expect(it.cards()).toEqual([]);
+      expect(it.unsaid()).toBe(0);
+    },
+  );
+
+  it("#5080: a bot with full access is asked as before", async () => {
+    const it = await begin(once, { permissionMode: "full-access" });
+    void it.asks(question("c1"));
+    await flush();
+    expect(it.cards()).toEqual(["read"]);
+    expect(it.port).toEqual([]);
+  });
+});
+
 const FAKE = fileURLToPath(new URL("./fake-opencode.mjs", import.meta.url));
 
-it.each([
-  ["runs by the rules it was given", {}, { outcome: "finished" }],
-  ["says other rules", { FAKE_RULE_AFTER: "bash" }, { outcome: "failed", failure: NOT_TAKEN }],
-])("#5080: a program that %s, over its own port", async (_, env, end) => {
+const overPort = async (env: Record<string, string>) => {
   chmodSync(FAKE, 0o755);
   const ends: Promise<unknown>[] = [];
   onTestFinished(async () => void (await Promise.all(ends)));
@@ -629,7 +899,33 @@ it.each([
     permissionMode: "ask",
   });
   onTestFinished(() => session.close());
-  const heard = new Heard(session);
+  return { session, heard: new Heard(session) };
+};
+
+it.each([
+  ["runs by the rules it was given", {}, { outcome: "finished" }],
+  ["says other rules", { FAKE_RULE_AFTER: "bash" }, { outcome: "failed", failure: NOT_TAKEN }],
+])("#5080: a program that %s, over its own port", async (_, env, end) => {
+  const { session, heard } = await overPort(env);
   await session.startTurn({ turnId: "t1", text: "hi", files: [] });
   expect(await heard.ended("t1")).toMatchObject(end);
+});
+
+it("#5080: a question about a file says which over the program's own port", async () => {
+  const { session, heard } = await overPort({ FAKE_ROOT: "/", FAKE_PATTERN: "work/.env" });
+  await session.startTurn({ turnId: "t1", text: "reads a file", files: [] });
+  await vi.waitFor(() => expect(heard.of("request")).toHaveLength(1));
+  const [{ id, prompt }] = heard.of("request") as [RequestEvent];
+  expect(prompt).toBe("Read /work/.env");
+  await session.respond({ requestId: id, answer: { optionId: "reject" } });
+  expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+});
+
+it("#5080: the bot is told of a refused question over the program's own port", async () => {
+  const { session, heard } = await overPort({});
+  await session.startTurn({ turnId: "t1", text: "reads a file", files: [] });
+  expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+  expect(heard.of("message").at(-1)!.text).toBe(
+    "reject: It couldn't be told which file this is, so it wasn't read. Tell the person which file you need: they can name it in the chat or attach it.",
+  );
 });

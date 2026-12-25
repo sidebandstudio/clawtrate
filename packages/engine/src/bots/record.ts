@@ -37,7 +37,7 @@ import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { settingKey, settingWritten } from "../setting-written.ts";
 import { asksFirstWritten } from "./ask-first.ts";
-import { writeMeta } from "../schema.ts";
+import { readMeta, writeMeta } from "../schema.ts";
 import { stmt } from "../statements.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
 import type {
@@ -116,7 +116,13 @@ import { botProposalReceipt, botProposalSettled, botProposalUnfit } from "./bot-
 import { madeLine, nameInLine } from "./make.ts";
 import type { GivenReference } from "./references.ts";
 import type { FolderGone } from "./trash.ts";
-import { goneHandoffs, needsSubscription, STILL_ARRIVING, stopTurn } from "../turns/commands.ts";
+import {
+  asksWithoutText,
+  goneHandoffs,
+  needsSubscription,
+  STILL_ARRIVING,
+  stopTurn,
+} from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
 import { isRunsADay } from "../turns/run-limit.ts";
 import {
@@ -398,6 +404,18 @@ export function toolsReported(
   };
   if (JSON.stringify(bot.tools) === JSON.stringify(kept)) return undefined;
   return { botId: bot.id, tools: kept };
+}
+
+/**
+ * Each bot with what it works without while it asks first (`ShellBot.asksWithout`): as its chat said
+ * last, and before any did what each bot on its agent does without.
+ */
+export function withAsksWithout(db: DatabaseSync, bots: ShellBot[]): ShellBot[] {
+  return bots.map((bot) => {
+    if (bot.agent !== "opencode" || bot.permissions !== "ask") return bot;
+    const parts = readMeta(db, saidWithoutOf(bot.id)) ?? "helpers";
+    return { ...bot, asksWithout: asksWithoutText(bot.name, AGENT_NAMES[bot.agent], parts) };
+  });
 }
 
 /** Every bot, oldest first. */

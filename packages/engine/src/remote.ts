@@ -459,10 +459,12 @@ function fitsEvent(event: Members): boolean {
         maybe(failure.rulesNotHeld, (flag) => flag === true) &&
         maybe(failure.folderChanged, (flag) => flag === true) &&
         maybe(failure.rulesNotTaken, (flag) => flag === true) &&
+        maybe(failure.toolTwice, isName) &&
         maybe(failure.rulesLeft, (flag) => flag === true) &&
         maybe(failure.rulesOverruled, (flag) => flag === true) &&
         maybe(failure.notChecked, (flag) => flag === true) &&
         maybe(failure.free, (flag) => flag === true) &&
+        maybe(failure.withoutPlugins, (flag) => flag === true) &&
         (failure.kind !== "no_answer" || isText(failure.step))
       );
     }
@@ -497,6 +499,7 @@ function fitsEvent(event: Members): boolean {
           (notice.kind === "tool_server_failed" && isName(notice.name)) ||
           notice.kind === "folder_tools_off" ||
           notice.kind === "folder_asks_each" ||
+          notice.kind === "file_unsaid" ||
           (notice.kind === "folder_settings_off" &&
             typeof notice.helpers === "boolean" &&
             isName(notice.mark) &&
@@ -569,7 +572,7 @@ const FIELDS: Record<string, readonly string[]> = {
   work_item: ["id", "kind", "status", "within", "input", "startedTaskId", "engineReceipt"],
   request: ["id", "kind", "status", "itemId", "within", "text"],
   turn_ended: ["outcome"],
-  failure: ["kind", "message", "resetsAt", "choice", "step"],
+  failure: ["kind", "message", "resetsAt", "choice", "step", "toolTwice"],
   tools: ["tools", "unheld", "unheldTools"],
 };
 const FLAGS: Record<string, readonly string[]> = {
@@ -585,6 +588,7 @@ const FLAGS: Record<string, readonly string[]> = {
     "rulesLeft",
     "rulesOverruled",
     "notChecked",
+    "withoutPlugins",
   ],
 };
 /** Those of `keys` that `from` has and those of `flags` true in it, and nothing else of it. */

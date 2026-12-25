@@ -123,7 +123,7 @@ import {
   type MemoryScope,
 } from "../wire/frames.ts";
 import type { LimitReads } from "../subscriptions/limit-reads.ts";
-import { signInNeededLine } from "../agents/installers.ts";
+import { signInNeededLine, signInWithoutPluginsLine } from "../agents/installers.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../agents/setup.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
@@ -265,6 +265,12 @@ const notCheckedLine = (agent: string, person: boolean): string => {
   const what = `${name} took a step without checking with Clawtrate first, so this run was stopped.`;
   return person ? `${what} Send your message again. If it happens again, update ${name}.` : what;
 };
+
+/** The same, where a tool the person added, `tool`, has the name of one of the program's own. */
+const toolTwiceLine = (agent: string, tool: string, name: string, again: boolean): string =>
+  `You added a tool named ${tool} to ${AGENT_NAMES[agent as BotAgent] ?? agent}, in place of its own. ` +
+  `${name} can't leave it out while it asks before changes, so nothing was sent.` +
+  (again ? ` Rename that tool, or let ${name} run on something else.` : "");
 
 /** The same on the computer `there`, whose Clawtrate is too old to hold them. */
 export const updateThereLine = (there: string | undefined, cannot: readonly string[]): string =>
@@ -617,8 +623,7 @@ export interface TurnRunner {
  */
 type Failure =
   | TurnFailure
-  | { readonly kind: "home_changed" | "choice_needed" | "machine_away"; readonly message?: string }
-  | { readonly kind: "auth_required"; readonly choice?: string; readonly message?: string };
+  | { readonly kind: "home_changed" | "choice_needed" | "machine_away"; readonly message?: string };
 
 const FAILURE_KINDS: Record<Failure["kind"], FailureKind> = {
   home_changed: "home-changed",
@@ -681,15 +686,20 @@ const isFolderChanged = (failure: Failure | undefined): boolean =>
 
 /**
  * Name the agent that ran this turn even if the bot later changes subscriptions. `bot`: its name
- * now, for the person who wrote the message.
+ * now, for the person who wrote the message. `name`: the same for anyone.
  */
 function failureLine(
   agent: string,
   failure: Failure | undefined,
   bot?: string,
+  name = "this bot",
 ): string | undefined {
-  if (failure?.kind === "other" && (failure.rulesNotTaken === true || failure.rulesLeft === true))
-    return rulesNotTakenLine(agent, failure.rulesLeft === true, bot);
+  if (failure?.kind === "other" && (failure.rulesNotTaken === true || failure.rulesLeft === true)) {
+    const tool = cleanText(failure.toolTwice ?? "", LINE_TOOL_SERVER_CHARS);
+    return tool === "" || failure.rulesLeft === true
+      ? rulesNotTakenLine(agent, failure.rulesLeft === true, bot)
+      : toolTwiceLine(agent, tool, name, bot !== undefined);
+  }
   if (failure?.kind === "other" && failure.rulesOverruled === true)
     return rulesOverruledLine(agent, bot);
   if (failure?.kind === "other" && failure.notChecked === true)
@@ -702,7 +712,9 @@ function failureLine(
   if (failure?.kind !== "auth_required" || !isKnown(agent)) return undefined;
   // Theirs is of the model choice alone: their own words stand.
   if (agent === "claude" || agent === "codex") return undefined;
-  return signInNeededLine(agent);
+  return failure.withoutPlugins === true
+    ? signInWithoutPluginsLine(agent, name)
+    : signInNeededLine(agent);
 }
 
 /** A choice that drops a model or effort the session has in force needs a session opened anew. */
@@ -2264,6 +2276,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     const turn = active.get(taskId);
     if (turn === undefined || turn.ended || (turn.session ?? held) !== held) return;
+    if (notice.kind === "file_unsaid") {
+      // Once a turn: it names no file.
+      commitAs(taskId, `${turn.prefix}:file-unsaid`, "turn.notice", {
+        ...{ taskId, agent: held.agent, fileUnsaid: true },
+      });
+      return;
+    }
     turn.warnings.agent = held.agent;
     // One past the turn's lines is only counted: its words are never cleaned, however long.
     if (turn.warnings.said >= WARNING_LINES_A_TURN) {
@@ -2506,6 +2525,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
                 held.agent,
                 event.failure,
                 canSendAgain(turn) ? botName(held.botId) : undefined,
+                botName(held.botId),
               )
             : undefined,
         );

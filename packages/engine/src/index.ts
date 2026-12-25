@@ -238,6 +238,7 @@ export {
   installLine,
   signInCommand,
   signInNeededLine,
+  signInWithoutPluginsLine,
   withInstallerFolders,
 } from "./agents/installers.ts";
 export { INSTALLER_FETCH_MS, INSTALLER_MAX_BYTES, type InstallerGet } from "./agents/install.ts";

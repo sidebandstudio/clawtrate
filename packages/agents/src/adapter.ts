@@ -796,7 +796,8 @@ export type TurnFailure =
    * `rulesNotHeld`: the program can't be held to a rule of the bot's, or couldn't be asked, and
    * `message` is the line for the person (`RulesNotHeldError`). A mark for the same reason.
    * `rulesNotTaken`: the program doesn't say it runs by the rules of the bot's permission mode, so
-   * nothing was sent. The next turn starts it anew. `rulesLeft`: it left them in the turn.
+   * nothing was sent. The next turn starts it anew. `toolTwice`, beside it: the person's own tool
+   * under this name of the program's own can't be left out. `rulesLeft`: it left them in the turn.
    * `rulesOverruled`: an administrator's settings are stronger than those rules. `notChecked`: it did
    * something for a bot that asks before changes that was never put to the engine.
    * `notKept`: the program didn't say it started with no tool but those an `ownFolderOnly` session has.
@@ -813,6 +814,7 @@ export type TurnFailure =
       readonly acted?: true;
       readonly rulesNotHeld?: true;
       readonly rulesNotTaken?: true;
+      readonly toolTwice?: string;
       readonly rulesLeft?: true;
       readonly rulesOverruled?: true;
       readonly notChecked?: true;
@@ -823,8 +825,14 @@ export type TurnFailure =
   /**
    * The program said this attempt needs a sign-in for the model it was made on, `choice`, the
    * exact one confirmed when the prompt was sent: that attempt's, not a sign-out of the program.
+   * `withoutPlugins`: the bot works without the person's plugins, which can bring a sign-in.
    */
-  | { readonly kind: "auth_required"; readonly choice?: string; readonly message?: string }
+  | {
+      readonly kind: "auth_required";
+      readonly choice?: string;
+      readonly message?: string;
+      readonly withoutPlugins?: true;
+    }
   /** The program would not run the turn's model, effort or speed; `message`, its own words. */
   | { readonly kind: "model_refused"; readonly message?: string }
   /** The agent did not answer this step of the protocol in time. */
@@ -887,7 +895,7 @@ export const FOLDER_PARTS = ["helpers", "commands", "tools", "plugins"] as const
 export type FolderPart = (typeof FOLDER_PARTS)[number];
 
 /** What a bot can do without on its program while it asks first, wherever it works. */
-export const ASK_PARTS = ["helpers"] as const;
+export const ASK_PARTS = ["helpers", "agent", "tools", "plugins"] as const;
 export type AskPart = (typeof ASK_PARTS)[number];
 
 /**
@@ -897,7 +905,8 @@ export type AskPart = (typeof ASK_PARTS)[number];
  * own settings (`folder_asks_each`) or works without them (`folder_settings_off`: `missing`, the
  * other parts of it the bot does without, and `skills`, whether some or all of its skills are left
  * out; `mark` is another once those are; `helpers` is for an engine from before `missing`), what it does
- * without in any folder while it asks first (`asks_without`), or, for a session given the engine's `toolServer`,
+ * without in any folder while it asks first (`asks_without`), that a file wasn't read because its
+ * question didn't say which it is (`file_unsaid`), or, for a session given the engine's `toolServer`,
  * that the server it has under that server's name is up (`engine_tools_ready`). Whether that
  * server is the engine's is the engine's to know: it heard from the session, or it did not. One
  * said before anyone listened is given to the first listener, at most `UNHEARD_NOTICES` of them.
@@ -917,6 +926,7 @@ export interface NoticeEvent {
         readonly skills?: "some" | "all";
       }
     | { readonly kind: "asks_without"; readonly parts: readonly AskPart[] }
+    | { readonly kind: "file_unsaid" }
     | { readonly kind: "engine_tools_ready" };
 }
 

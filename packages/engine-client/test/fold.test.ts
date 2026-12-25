@@ -1449,6 +1449,14 @@ describe("the shell and the connection", () => {
     for (const key of ["askFirst", "canAsk"]) expect(folded({})).not.toHaveProperty(key);
   });
 
+  it("#5080: carries what a bot works without while it asks first, in the engine's words", () => {
+    const frame = shell("Garden");
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    expect(folded({ asksWithout: "Without helpers." }).asksWithout).toBe("Without helpers.");
+    expect(folded({})).not.toHaveProperty("asksWithout");
+  });
+
   it("#5570: carries why a bot can't have some models, and nothing for one it isn't about", () => {
     const frame = shell("Garden");
     const folded = (more: object) =>

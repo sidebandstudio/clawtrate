@@ -3,7 +3,7 @@
 // the adapter cannot read is still shown, with one way out, Decline; nothing is answered for the
 // person and nothing is dropped.
 
-import type { RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
+import type { RequestAction, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
 import { cleanText } from "../text.ts";
 import { isRecord, text, type PermissionOption } from "./protocol.ts";
 import type { RpcId } from "./rpc.ts";
@@ -22,7 +22,11 @@ export interface AskPart {
   readonly options: readonly RequestOption[];
   /** It takes words of the person's own. */
   readonly freeText: boolean;
+  readonly action?: RequestAction;
 }
+
+/** What a permission request is for, by its tool call; its card has the title without a `prompt`. */
+export type AskedFor = Partial<Pick<AskPart, "prompt" | "action">>;
 
 export interface AcpAsk {
   readonly parts: readonly AskPart[];
@@ -81,13 +85,14 @@ function unreadable(
 const PERMISSION_CANCELLED = { outcome: { outcome: "cancelled" } };
 
 /**
- * `session/request_permission`: the tool call's title, and the agent's own options; with `kinds`,
- * only its options of those kinds.
+ * `session/request_permission`: what `asked` reads in the tool call, whole, or else its title, and
+ * the agent's own options; with `kinds`, only its options of those kinds.
  */
 export function permissionAsk(
   params: unknown,
   agentName: string,
   kinds?: readonly string[],
+  asked?: (call: Record<string, unknown>) => AskedFor,
 ): AcpAsk {
   const fallback = `${agentName} asks to use a tool`;
   const call = isRecord(params) && isRecord(params.toolCall) ? params.toolCall : {};
@@ -99,11 +104,12 @@ export function permissionAsk(
     if (optionId === undefined || optionId === "") return [];
     return [{ optionId, name: shown(option.name, ASK_LABEL_MAX_CHARS, optionId) }];
   });
+  const { prompt: said, action } = asked?.(call) ?? {};
   const callId = text(call.toolCallId);
   const named = callId ? { toolCallId: callId } : {};
   if (options.length === 0)
     return {
-      ...unreadable(call.title, fallback, PERMISSION_CANCELLED, PERMISSION_CANCELLED),
+      ...unreadable(said ?? call.title, fallback, PERMISSION_CANCELLED, PERMISSION_CANCELLED),
       ...named,
     };
   return {
@@ -111,9 +117,10 @@ export function permissionAsk(
     parts: [
       {
         kind: "approval",
-        prompt: shown(call.title, ASK_PROMPT_MAX_CHARS, fallback),
+        prompt: said ?? shown(call.title, ASK_PROMPT_MAX_CHARS, fallback),
         options: options.map((option) => ({ id: option.optionId, label: option.name })),
         freeText: false,
+        ...(action && { action }),
       },
     ],
     reply: ([answer]) =>
@@ -179,6 +186,7 @@ export class OpenAsks {
       prompt: part.prompt,
       options: part.options,
       status: "open",
+      ...(part.action && { action: part.action }),
       // The tool call's own work item, as the turn's updates show it: it waits, not works.
       ...(ask.toolCallId === undefined ? {} : { itemId: toolItemId(turnId, ask.toolCallId) }),
     }));

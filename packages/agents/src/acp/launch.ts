@@ -10,7 +10,7 @@ import type {
 } from "../adapter.ts";
 import { isProgram, programOnPath } from "../find.ts";
 import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "../codex/launch.ts";
-import type { QuestionForm } from "./asks.ts";
+import type { AskedFor, QuestionForm } from "./asks.ts";
 import type { SettingName } from "./config.ts";
 import type { PrintedSignIn } from "./device-sign-in.ts";
 import type { LocalAccess, OwnFile } from "./local-access.ts";
@@ -91,8 +91,6 @@ export interface AcpAgent {
    * is in, or goes on in the first the program offers once that one is gone.
    */
   readonly sessionModes?: Partial<Record<PermissionMode, string>>;
-  /** What a bot that asks first does without on it, said before each prompt. */
-  readonly asksWithout?: readonly AskPart[];
   /**
    * How such a program says which rules it runs that mode by: what is asked of it before every
    * prompt, and whether the answer says they are the ones the start's own variables, `env`, give.
@@ -101,16 +99,33 @@ export interface AcpAgent {
     /** The paths asked, for the conversation `id` in the folder `cwd`. */
     readonly paths: (cwd: string, id: string) => readonly string[];
     /**
-     * Whether they are, by their answers in that order, for the program as it was started;
-     * undefined where one says nothing of it.
+     * Whether they are, by their answers in that order, for the program as it was started, and
+     * then what the bot does without there, `without`, said before the prompt; undefined where an
+     * answer says nothing of it.
      * `theirs` is what the start was bound with; when the person's settings, as this start read
-     * them, forbid something else, that: the program has to start again with it.
+     * them, forbid something else, that: the program has to start again with it. `toolTwice`: they
+     * can't be, with a tool of the person's under this name of the program's own.
      */
     readonly read: (
       answers: readonly unknown[],
       launch: Pick<ProgramLaunch, "cwd" | "env">,
       theirs: readonly OpenCodeRule[],
-    ) => boolean | { readonly theirs: readonly OpenCodeRule[] } | undefined;
+    ) =>
+      | false
+      | { readonly theirs: readonly OpenCodeRule[] }
+      | { readonly without: readonly AskPart[] }
+      | { readonly toolTwice: string }
+      | undefined;
+  };
+  /**
+   * For a program that goes on with a conversation in the folder it began in, whichever it is opened
+   * for: what is asked of it once it took up the conversation `id`, and whether the answer names
+   * another folder than `cwd`; undefined where it says nothing of one. One of another folder is left
+   * as it is, and a new one takes its place.
+   */
+  readonly otherFolder?: {
+    readonly path: (cwd: string, id: string) => string;
+    readonly read: (answer: unknown, cwd: string) => boolean | undefined;
   };
   /**
    * For an agent held to a permission mode by how it starts rather than by a binding: for each mode
@@ -215,6 +230,34 @@ export interface AcpAgent {
    * are left out, never answered. Not given: every option it gives.
    */
   readonly permissionKinds?: readonly string[];
+  /**
+   * What a permission request's tool call runs, changes or opens, whole, for its card. Not given:
+   * its title is shown.
+   */
+  readonly askedFor?: (call: Record<string, unknown>) => AskedFor;
+  /**
+   * For a program whose question about a file leaves out which, and that says it on its own port:
+   * for a bot that asks before changes, the card says what stands there, and a question that names
+   * no one file there is refused. Not given: such a question is shown by its title.
+   */
+  readonly openQuestion?: {
+    /** Whether the question about `call` leaves out its file. */
+    readonly needed: (call: Record<string, unknown>) => boolean;
+    /** The paths asked, for the folder `cwd`. */
+    readonly paths: (cwd: string) => readonly string[];
+    /**
+     * By their answers in that order, for the question about the call `callId` in the conversation
+     * `id`: what the card `says`, or where the question is refused, if it is there at all.
+     */
+    readonly read: (
+      answers: readonly unknown[],
+      cwd: string,
+      id: string,
+      callId: string,
+    ) => { readonly says?: string; readonly refuse?: string };
+    /** What is sent there: a no, with what the bot is told. */
+    readonly refusal: object;
+  };
   /**
    * For a program that says when its own free models are used up outside the protocol: what is
    * asked of it while a turn on one of those models is quiet. Not given: nothing is asked.

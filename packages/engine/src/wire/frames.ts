@@ -2897,6 +2897,11 @@ export interface ShellBot {
   /** Its turns run in the agent's faster, costlier mode only when true. */
   fast: boolean;
   permissions: BotPermissions;
+  /**
+   * What it works without while it asks before changes, as a sentence for its settings; there only
+   * where its agent's program leaves something out for that.
+   */
+  asksWithout?: string;
   /** The other bots it takes no new task from; there only when set (see `BotClosedTo`). */
   closedTo?: BotClosedTo;
   /**

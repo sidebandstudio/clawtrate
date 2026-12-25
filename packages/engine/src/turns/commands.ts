@@ -261,9 +261,24 @@ export function noticeLineText(line: NoticeLine, bot: string): string {
   }
 }
 
-/** A `turn.asks-without` line's sentence. */
-const asksWithoutText = (bot: string, agent: string, parts: string): string =>
-  `While ${bot} asks before changes, it works without ${parts} on ${agent}.`;
+/**
+ * A `turn.asks-without` line's sentence, and the one in the bot's settings (`ShellBot.asksWithout`):
+ * `parts` as `ASK_PARTS` names them, with commas between.
+ */
+export function asksWithoutText(bot: string, agent: string, parts: string): string {
+  const named = parts.split(",");
+  const added = named.filter((part) => part !== "helpers").map((part) => `the ${part}`);
+  const [last, ...before] = added.toReversed();
+  const start = `While ${bot} asks before changes, it works without`;
+  if (last === undefined) return `${start} helpers on ${agent}.`;
+  const list = before.length === 0 ? last : `${before.toReversed().join(", ")} and ${last}`;
+  const helpers = named.includes("helpers") ? " helpers, and without" : "";
+  return `${start}${helpers} ${list} you added to ${agent}.`;
+}
+
+/** What a chat says of a file that wasn't read because `agent` didn't say which it is. */
+const fileUnsaidText = (bot: string, agent: string): string =>
+  `${agent} didn't say which file ${bot} wanted to read, so it wasn't read. If ${bot} needs it, name the file or attach it.`;
 
 /** The option id the agents take as declining a request. */
 export const DECLINE = "decline";
@@ -2526,21 +2541,23 @@ const RUNNER: Record<string, Decider> = {
    * `more` warnings than a turn names, a `toolServer` that did not start, or what the bot's folder
    * means while it asks first: the connected tools it brings stay off (`folderToolsOff`), every
    * command asks (`folderAsksEach`), or its settings are left out (`folderSettingsOff`). The runner
-   * has taken the paths out; each is cut again here.
+   * has taken the paths out; each is cut again here. That a file wasn't read (`fileUnsaid`) is one
+   * of words, so an app of any version shows it.
    */
   "turn.notice"(state, command, newId) {
     const taskId = text(command, "taskId");
     if (taskId === undefined || !state.task(taskId)) return NOTHING;
-    const line = noticeLine(command.payload);
-    if (line === undefined) return NOTHING;
+    const { fileUnsaid, agent } = command.payload;
+    const line = fileUnsaid === true ? undefined : noticeLine(command.payload);
+    if (line === undefined && fileUnsaid !== true) return NOTHING;
     const bot = state.bot(state.task(taskId)!.botId)?.name ?? "The bot";
     const payload = {
       messageId: newId(),
       role: "system",
-      text: noticeLineText(line, bot),
+      text: line ? noticeLineText(line, bot) : fileUnsaidText(bot, AGENT_NAMES[agent as BotAgent]),
       status: "whole",
       ordinal: nextOrdinal(state, taskId),
-      line,
+      ...(line && { line }),
     };
     return { events: [{ kind: "message.sent", taskId, payload }], effects: [] };
   },

@@ -3534,39 +3534,45 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
 
   it.each<[string, Partial<TurnFailure>, string, string]>([
     [
+      "has a tool of the person's under a name of its own",
+      { rulesNotTaken: true, toolTwice: "ba\nsh" },
+      "You added a tool named ba sh to PROGRAM, in place of its own. Pip can't leave it out while it asks before changes, so nothing was sent.",
+      " Rename that tool, or let Pip run on something else.",
+    ],
+    [
       "didn't take the rules of asking first",
       { rulesNotTaken: true },
-      "didn't take the rules for Ask before changes, so nothing was sent.",
+      "PROGRAM didn't take the rules for Ask before changes, so nothing was sent.",
       " Its hooks may be switched off. Try again, or let Pip run on something else.",
     ],
     [
       "stopped following the rules of asking first",
       { rulesLeft: true },
-      "stopped following the rules for Ask before changes, so this run ended.",
+      "PROGRAM stopped following the rules for Ask before changes, so this run ended.",
       " Send your message again, or let Pip run on something else.",
     ],
     [
       "took a step nobody was asked about",
       { notChecked: true },
-      "took a step without checking with Clawtrate first, so this run was stopped.",
+      "PROGRAM took a step without checking with Clawtrate first, so this run was stopped.",
       " Send your message again. If it happens again, update Codex.",
     ],
   ])(
     "#5080: a program there that %s is told home, and the chat says what to do, a routine's run only what was",
-    async (_, mark, what, next) => {
+    async (_, mark, said, next) => {
       const failure = { kind: "other", ...mark, message: "Try again." } as TurnFailure;
       const fails: ScriptStep[] = [{ type: "end", outcome: "failed", failure }];
       const at = await machineAndHome(scripted(fails, fails));
       await at.send("Hello.");
       await settle(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
       const [turn] = (await at.turns()) as Frame[];
-      const name = String(turn!.failureMessage).split(" ")[0]!;
-      expect(turn!.failureMessage).toBe(`${name} ${what}${next}`);
+      const what = said.replace("PROGRAM", "Codex");
+      expect(turn!.failureMessage).toBe(`${what}${next}`);
       const routine = await routineOn(at, EVERY_HOUR);
       expect(await routine.now()).toMatchObject({ ok: true });
       await settle(async () =>
         expect(await routine.runs()).toMatchObject([
-          { turn: { state: "failed", failureMessage: `${name} ${what}` } },
+          { turn: { state: "failed", failureMessage: what } },
         ]),
       );
     },
@@ -4105,6 +4111,8 @@ describe("the home's remote adapter", () => {
       { kind: "folder_settings_off", helpers: false, mark: "a", missing: ["commands", "tools"] },
       { kind: "folder_settings_off", helpers: false, mark: "s", missing: [], skills: "some" },
       { kind: "asks_without", parts: ["helpers"] },
+      { kind: "asks_without", parts: ["helpers", "agent", "tools", "plugins"] },
+      { kind: "file_unsaid" },
     ];
     for (const notice of [
       ...known,
@@ -4114,13 +4122,29 @@ describe("the home's remote adapter", () => {
       { kind: "folder_settings_off", helpers: true, mark: "a1", missing: ["tools", "a word"] },
       { kind: "folder_settings_off", helpers: true, mark: "a1", missing: Array(5).fill("tools") },
       { kind: "folder_settings_off", helpers: true, mark: "a1", missing: [], skills: "a word" },
-      ...["helpers", [], ["a word"], ["helpers", "helpers"], undefined].map((parts) => ({
+      ...["helpers", [], ["a word"], Array(5).fill("helpers"), undefined].map((parts) => ({
         kind: "asks_without",
         parts,
       })),
     ])
       link.receive({ kind: "event", sid: open.sid, event: { type: "notice", notice } });
     expect(seen.flatMap((each) => (each.type === "notice" ? [each.notice] : []))).toEqual(known);
+  });
+
+  it("#5080: hears from a machine that a run which needs a sign-in had no plugins", async () => {
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const open = sent[0]!;
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    const seen: AgentEvent[] = [];
+    (await opening).subscribe((event) => seen.push(event));
+    const ended = (turnId: string, withoutPlugins: unknown) => ({
+      ...{ type: "turn_ended", turnId, outcome: "failed" },
+      failure: { kind: "auth_required", withoutPlugins },
+    });
+    for (const event of [ended("t1", true), ended("t2", "yes")])
+      link.receive({ kind: "event", sid: open.sid, event });
+    expect(seen.filter(({ type }) => type === "turn_ended")).toEqual([ended("t1", true)]);
   });
 
   it("#2531: a machine that disconnects closes its sessions, and opens none until it is back", async () => {
