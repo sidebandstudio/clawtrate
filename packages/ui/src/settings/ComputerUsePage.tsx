@@ -37,8 +37,10 @@ import { allowedOn, availableMac, availableScreen, machineName } from "../format
 import { ALLOWED_LABEL } from "../bots/rule-words.ts";
 import { DOCS_URL } from "../help-prompt.ts";
 import {
+  BotIcon,
   CheckIcon,
   CloseIcon,
+  GearIcon,
   HelpIcon,
   LockIcon,
   PointerIcon,
@@ -50,6 +52,7 @@ import { railTaskTitle } from "../rail-task-title.ts";
 import { CoveredBot } from "../settings-close.ts";
 import { botListStamp, screenStamp, shownStamp } from "../stamp.ts";
 import mark from "../assets/logo-mark.png";
+import { InfoSheet } from "./InfoSheet.tsx";
 import {
   RowState,
   SettingsCard,
@@ -111,6 +114,23 @@ export const computerUseWords = {
     `A bot asks before it uses ${mac}, unless ${mayChange ? "you turn it on here" : "it’s on below"}. You stay in control of each session.`,
   guide: "How it works",
   permissionsGuide: "How Mac permissions work",
+  section: "Computer use",
+  // What "How it works" says, a step each.
+  steps: [
+    [
+      "1. Choose what a bot may do",
+      "Let it only see the screen, or use the pointer and keyboard too.",
+    ],
+    [
+      "2. Set up the Mac",
+      "Screen Recording lets a bot see the screen. Accessibility lets it click and type.",
+    ],
+    [
+      "3. Approve a task",
+      "A bot asks before each session, unless you let it go ahead. You can watch, take control or stop.",
+    ],
+  ],
+  readGuide: "Read the guide",
   bots: (mac: string) => `Bots on ${mac}`,
   noBots: "No bots yet.",
   // Every bot works on another computer.
@@ -229,28 +249,29 @@ const PERMISSIONS: [MacPermission, string, string, typeof ScreenIcon][] = [
   ["accessibility", W.accessibility, W.accessibilityLine, PointerIcon],
 ];
 
+const STEP_ICONS = [BotIcon, GearIcon, PointerIcon];
+
 /**
  * Each permission: a press opens its page in System Settings. They stand there from the start and say
  * On or Off once macOS answers, so nothing under them moves. One the app can't tell is said to be so
  * to a screen reader.
  */
-function MacPermissionRows({ read }: { read: MacPermissions | null }) {
+function MacPermissionRows({ read, onHelp }: { read: MacPermissions | null; onHelp: () => void }) {
   const permissions = useBridge().macPermissions!;
   return (
     <SettingsGroup
       heading={W.macPermissions}
       action={
-        <a
+        <button
+          type="button"
           className="icon-button cu-help"
           data-variant="quiet"
           aria-label={W.permissionsGuide}
           title={W.permissionsGuide}
-          href={COMPUTER_USE_GUIDE}
-          target="_blank"
-          rel="noopener noreferrer"
+          onClick={onHelp}
         >
           <HelpIcon />
-        </a>
+        </button>
       }
       foot={
         <span className="cu-lock">
@@ -766,7 +787,8 @@ export function ComputerUsePage({
   const [settingUp, setSettingUp] = useState<string | null>(null);
   if (settingUp !== null && (settingUp !== connection.gatewayId || !reads)) setSettingUp(null);
   // The button that opened it goes once both permissions are on: the keyboard then lands beside it.
-  const guide = useRef<HTMLAnchorElement>(null);
+  const guide = useRef<HTMLButtonElement>(null);
+  const [explaining, setExplaining] = useState(false);
   return (
     <div className="cu-page" data-testid="computer-use">
       <SettingsPage>
@@ -779,7 +801,7 @@ export function ComputerUsePage({
                 <p data-reads={rows ? "" : undefined}>
                   {offer ? W.setUpLine : W.lead(shown, mac !== undefined)}
                 </p>
-                {/* The guide stays the same link in both, so the keyboard can land on it. */}
+                {/* The same button in both, so the keyboard can land on it. */}
                 <div className="cu-hero-actions" data-offer={offer ? "" : undefined}>
                   {offer && (
                     <button
@@ -792,24 +814,23 @@ export function ComputerUsePage({
                       {offer.button}
                     </button>
                   )}
-                  <a
+                  <button
                     ref={guide}
+                    type="button"
                     className="button cu-guide"
                     data-variant="quiet"
                     data-size="sm"
-                    href={COMPUTER_USE_GUIDE}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    onClick={() => setExplaining(true)}
                   >
                     {W.guide}
-                  </a>
+                  </button>
                 </div>
               </div>
             </div>
           </section>
         </div>
         {rows ? (
-          <MacPermissionRows read={read} />
+          <MacPermissionRows read={read} onHelp={() => setExplaining(true)} />
         ) : (
           <div className="sp-group">
             <p className="sp-group-foot cu-lock">
@@ -852,6 +873,25 @@ export function ComputerUsePage({
           </SettingsCard>
         </SettingsGroup>
       </SettingsPage>
+      {explaining && (
+        <InfoSheet
+          title={W.section}
+          testId="computer-use-guide"
+          onClose={() => setExplaining(false)}
+        >
+          <SettingsCard>
+            {W.steps.map(([title, line], at) => {
+              const Mark = STEP_ICONS[at]!;
+              return <SettingsRow key={title} icon={<Mark />} title={title} line={line} />;
+            })}
+          </SettingsCard>
+          <p className="cu-read-guide">
+            <a href={COMPUTER_USE_GUIDE} target="_blank" rel="noopener noreferrer">
+              {W.readGuide}
+            </a>
+          </p>
+        </InfoSheet>
+      )}
       {settingUp !== null && (
         <SetUpMac
           bots={listed}
