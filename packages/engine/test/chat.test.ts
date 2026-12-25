@@ -1436,6 +1436,46 @@ it("#4187: it goes on in no session, no later run goes on in its, and each is to
   expect(f.posts.length).toBe(2);
 });
 
+it("#5494: each run counts all its program says it used, as nothing went before it in its conversation", async () => {
+  const f = await open();
+  const link = f.link();
+  const used = (written: number): ScriptStep => ({
+    type: "usage",
+    of: "conversation",
+    count: {
+      tokens: { read: 900, reread: 100, written },
+      cost: { amount: written / 100, unit: "USD" },
+    },
+    atLeast: { read: 900, reread: 100, written },
+    covers: "whole",
+  });
+  for (const written of [40, 7]) {
+    // The last thing said of the same conversation is what counts.
+    f.steps = [used(1), { type: "say", pieces: [f.answer] }, used(written)];
+    await f.take(f.message(link));
+  }
+  f.steps = [used(20), HOLD];
+  await f.take(f.message(link));
+  f.commit("turn.stop", { turnId: f.record.snapshot(f.taskOf(link)).turns.at(-1)!.id });
+  await f.idle();
+  expect(f.turns(f.taskOf(link))).toEqual(["finished", "finished", "stopped"]);
+  expect(
+    f.db
+      .prepare(
+        "SELECT part, tokens_read, tokens_reread, tokens_written, cost FROM turn_usage ORDER BY rowid",
+      )
+      .all(),
+  ).toEqual(
+    [40, 7, 20].map((written) => ({
+      part: 0,
+      tokens_read: 900,
+      tokens_reread: 100,
+      tokens_written: written,
+      cost: written / 100,
+    })),
+  );
+});
+
 it("#4187: a message that waits for Start is told to no other run in its chat until it is started", async () => {
   const f = await open();
   const link = f.link();

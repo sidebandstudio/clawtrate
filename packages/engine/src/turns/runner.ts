@@ -2192,8 +2192,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Kept as the turn ends, in that commit, whatever ends it.
     if (event.type === "usage") {
       const { type: _type, turnId: _turnId, ...said } = event;
-      // Each session that only answers is one of its own, whose conversation the record has no id of.
-      turn.usage.set(held.ownFolder ?? held.sessionId, { ...said, conversation: held.sessionId });
+      if (held.ownFolder === undefined)
+        turn.usage.set(held.sessionId, { ...said, conversation: held.sessionId });
+      // A session that only answers is opened for this turn: its conversation's total is the turn's.
+      else turn.usage.set(held.ownFolder, { ...said, of: "turn", conversation: null });
       return;
     }
     if (
