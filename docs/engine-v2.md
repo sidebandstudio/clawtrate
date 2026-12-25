@@ -1737,7 +1737,7 @@ The app shows a card whose "Set it up" opens New bot with the name and the job. 
 
 New bot keeps what the person has there. The next press makes an ordinary bot of it.
 
-An app from before the line leaves it out and shows the bot's words. The iPhone app shows the message's text.
+An app from before the line leaves it out and shows the bot's words.
 
 ### A bot team's chat
 

@@ -1,4 +1,10 @@
-import { cleanJob, NEEDS_A_JOB, sameStamp, type ClawtrateState } from "@clawtrate/core";
+import {
+  cleanJob,
+  isProposalRefused,
+  NEEDS_A_JOB,
+  sameStamp,
+  type ClawtrateState,
+} from "@clawtrate/core";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import {
   AccessibilityInfo,
@@ -330,7 +336,15 @@ function NewBot({
         !finish && engine && plan?.account
           ? engineCreate(
               draft.tried,
-              { ...plan, account: plan.account, name: draft.name.trim(), job, avatar, permissions },
+              {
+                ...plan,
+                account: plan.account,
+                name: draft.name.trim(),
+                job,
+                avatar,
+                permissions,
+                ...(draft.suggested && { proposal: draft.suggested }),
+              },
               picture,
               stamp,
             )
@@ -362,6 +376,10 @@ function NewBot({
     } catch (error) {
       // Refused: the next press is a new Create.
       if (createOutcome(error) === "refused") setDraft({ tried: null });
+      // Its card can't be used any more: what is filled in stays, as the person's own, and the next
+      // press makes an ordinary bot of it.
+      const said = error instanceof Error ? error.message : String(error);
+      if (draft.suggested && isProposalRefused(said)) setDraft({ suggested: undefined });
       if (live()) {
         setProblem(engine ? createFailedWords(name, error, redact) : COULD_NOT_CREATE);
         announce("Could not create the bot");
