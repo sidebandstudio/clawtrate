@@ -4,7 +4,7 @@
 // These checks are the cards themselves, Raw included: they open with "Show commands" on
 // (docs/design/conversation.md, 7.11); visual/quiet.visual.spec.ts checks the cards without it.
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, openFixture, settle, SIZES } from "./fixture.ts";
+import { contextFor, NOW, openFixture, settle, SIZES } from "./fixture.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 
 /** The gateway's id for the fixture's question: run `run_7f3a91c2`, call `call_ask` (`askUserQuestionId`). */
@@ -1531,6 +1531,7 @@ test.describe("Messaged cards", () => {
   test("F-125: with reduced motion a Message from line keeps its words and nothing on it moves", async ({
     page,
   }) => {
+    await page.clock.setFixedTime(NOW);
     await page.goto("/?scene=received-working&theme=light&motion=reduce");
     await page.locator(".app").waitFor();
     const line = page.getByTestId("received-card").locator(":scope > summary");

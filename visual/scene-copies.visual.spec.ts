@@ -51,6 +51,7 @@ test.describe("light and weather", () => {
    */
   const useMode = async (page: Page, mode: "Light" | "Dark") => {
     if (new URL(page.url()).searchParams.has("theme")) {
+      // The page's clock: set where the test first opened it.
       await page.goto(`/?${scene}`);
       await page.locator(".app").waitFor();
       await framesUntilDrawn(page);
