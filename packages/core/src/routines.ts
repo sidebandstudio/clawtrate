@@ -681,6 +681,16 @@ export function savedAs(routine: Routine, text: string, sent: SentRoutine): Rout
   return { status: "changed", routine };
 }
 
+/** A routine whose last `runs` runs nobody opened, and its last change then (`Routine.change`). */
+export type UnreadRoutine = { id: string; change?: string; runs: number };
+
+/** How keeping one on ended (`keepRoutine`). */
+export type RoutineKeep =
+  | { status: "kept" }
+  | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
+  | { status: "refused"; error: string }
+  | { status: "unknown"; error: string };
+
 export type RoutineRunNow =
   | { status: "started"; runId: string | null }
   | { status: "already-running" }

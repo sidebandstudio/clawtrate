@@ -13,6 +13,7 @@
 //   routinefail=<id>   a routine's read, runs and conversations fail
 //   olderruns=fail     a routine's first read of older runs fails; reading it again answers
 //   botomitted=<n>     a bot's own routine read counts n more it did not list
+//   unreadruns=<n>     nobody opened Morning digest's last n runs, until it is kept
 //   old=<n>            each routine's old runs left n chats, which can be settled at once
 //   calendar=fail|partial   the calendar's read fails, or says it is partial
 // With `access=admin` (accounts.ts) the routines can be changed, and:
@@ -71,6 +72,8 @@ export type RoutineParams = {
   botOmitted?: number;
   /** How many chats each routine's old runs left, on an engine that can settle them at once. */
   old?: number;
+  /** How many of Morning digest's last runs nobody opened, on an engine that can tell. */
+  unreadRuns?: number;
 };
 
 const oneOf = <T extends string>(value: string | null, options: readonly T[]): T | null =>
@@ -104,6 +107,7 @@ export function routineParams(params: URLSearchParams): RoutineParams {
     restore: oneOf(params.get("restore"), ["gone", "unknown"] as const),
     botOmitted: Number(params.get("botomitted")) || 0,
     old: Number(params.get("old")) || 0,
+    unreadRuns: Number(params.get("unreadruns")) || 0,
   };
 }
 
@@ -539,6 +543,7 @@ export function routineCommands(
   const transcripts = new Map<RoutineRun["runId"], string>();
   /** Of the chats old runs left, those settled here. */
   const settled = new Set<string>();
+  let unreadRuns = params.unreadRuns ?? 0;
   let olderFail = params.olderFail === true;
   /** Manual runs started here: the `<n>` of the gateway's `manual:<id>:<ms>:<n>`. */
   let manualRuns = 0;
@@ -897,6 +902,11 @@ export function routineCommands(
           };
         });
       }
+      case "readUnreadRoutines":
+        return Promise.resolve(unreadRuns > 0 ? [{ id: DIGEST, runs: unreadRuns }] : []);
+      case "keepRoutine":
+        unreadRuns = 0;
+        return Promise.resolve({ status: "kept" });
       case "readOldRuns":
         return answer(command.id, () =>
           Array.from({ length: params.old ?? 0 }, (_, n) => `${command.id}:old-${n}`).filter(

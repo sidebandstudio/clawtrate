@@ -3,7 +3,7 @@
 // from. A row opens the routine's page; with admin access it has its switch and its menu.
 
 import type { Bot, Routine, WorkMachine } from "@clawtrate/core";
-import type { MouseEvent } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { ChevronIcon, ClockIcon, MoreIcon, PlusIcon } from "../icons.tsx";
 import { RUN_LIMIT_DIDNT_RUN } from "../bots/run-limit-words.ts";
@@ -267,6 +267,7 @@ export function ScheduleList({
   onOpen,
   onOpenTask,
   onOpenBot,
+  unreadLine,
   onMenu,
   announce,
 }: {
@@ -283,6 +284,8 @@ export function ScheduleList({
   onOpenTask: (botId: string, key: string) => void;
   /** The bot's main chat. */
   onOpenBot: (botId: string) => void;
+  /** Under a row: that nobody opened its last runs (`UnreadRunsLine`). */
+  unreadLine?: (routine: Routine) => ReactNode;
   /** The row's menu, at a point or under its More button. */
   onMenu: (routine: Routine, at: { x: number; y: number }, trigger?: HTMLElement) => void;
   announce: (text: string) => void;
@@ -413,6 +416,7 @@ export function ScheduleList({
                     </div>
                   )}
                   <RowRun routine={routine} admin={admin} actions={actions} />
+                  {unreadLine?.(routine)}
                   {actions.notes[routine.id] && (
                     <p className="r-row-note" role="alert" data-testid="row-note">
                       {actions.notes[routine.id]}
