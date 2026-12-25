@@ -53,6 +53,7 @@ import {
   type SetUpChild,
   type SetUpEnd,
 } from "../src/agents/setup.ts";
+import type { WindowsPrograms } from "../src/agents/windows-sign-in.ts";
 import { runEngine } from "../src/bin.ts";
 import {
   FOLLOW_LOOK_MS,
@@ -325,6 +326,8 @@ function setUpWork(
     start?: StartSetUpProgram;
     /** Stand-in adapters in place of the two over stand-in programs. */
     agents?: ReadonlyMap<string, AgentAdapter>;
+    /** On Windows, the computer's programs, made up. */
+    windows?: WindowsPrograms;
   } = {},
 ) {
   const folder = tempDir("agents-path-");
@@ -345,6 +348,7 @@ function setUpWork(
     home,
     fetch: fetcher.get,
     canRun: (program: string) => !(options.without ?? []).includes(program),
+    ...(options.windows === undefined ? {} : { windows: options.windows }),
   };
   const work = createAgentWork({
     record,
@@ -1807,7 +1811,7 @@ describe("a sign-in", () => {
 });
 
 describe("the set-up starter", () => {
-  it("starts a plain child with every stream ignored", () => {
+  it("starts a plain child with every stream ignored, and on Windows no console window", () => {
     const calls: unknown[][] = [];
     const child = Object.assign(new EventEmitter(), { pid: 1, kill: () => true });
     const spawn = ((...args: unknown[]) => {
@@ -1826,6 +1830,7 @@ describe("the set-up starter", () => {
           stdio: ["ignore", "ignore", "ignore"],
           detached: false,
           shell: false,
+          windowsHide: true,
         },
       ],
     ]);
@@ -2478,14 +2483,188 @@ describe("a sign-in's command", () => {
     for (const call of claude.state.calls) expect(call.env).toEqual(env);
     expect((codex.state.launches[0] as ProgramLaunch).env).toEqual(env);
   });
+});
 
-  it("is not started on Windows", async () => {
-    const { folder, stand, call } = setUpWork({ platform: "win32" });
-    placeProgram(folder, "claude");
-    expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
-      value: { result: "failed", reason: "not-supported" },
-    });
-    expect(stand.launches).toEqual([]);
+/** Where each agent's program is on a made-up Windows computer, under a profile of many scripts. */
+const PROFILE = "C:\\Users\\Zoë Ünal & 100%\\";
+const CLAUDE_EXE = `${PROFILE}.local\\bin\\claude.exe`;
+const CODEX_EXE = `${PROFILE}AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe`;
+
+/**
+ * A made-up Windows computer: the program a session of each agent starts, and each file's real
+ * path, a path in another letter case naming the same file unless a file has that very path, as
+ * in a folder that tells case apart.
+ */
+function windowsComputer(
+  found: Partial<Record<"claude" | "codex", string>>,
+  real: Readonly<Record<string, string>> = Object.fromEntries(
+    Object.values(found).map((path) => [path, path]),
+  ),
+): WindowsPrograms {
+  return {
+    find: async (agent) => found[agent as "claude" | "codex"],
+    realpath: (path) => {
+      const file = Object.hasOwn(real, path)
+        ? path
+        : Object.keys(real).find((each) => each.toUpperCase() === path.toUpperCase());
+      if (file === undefined) throw new Error("no such file");
+      return real[file]!;
+    },
+  };
+}
+
+/**
+ * An agent on that computer: its look finds it signed out, and its sign-in starts what `launch`
+ * gives, by default its program found as a session finds it, with a session's environment.
+ */
+function windowsAgent(
+  kind: "claude" | "codex",
+  windows: WindowsPrograms,
+  change: (launch: ProgramLaunch) => ProgramLaunch = (launch) => launch,
+): AgentAdapter {
+  const real = kind === "claude" ? new ClaudeAdapter() : new CodexAdapter({ version: "0.0.0" });
+  const home = kind === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
+  return {
+    kind,
+    capabilities: () => real.capabilities(),
+    openSession: (input) => real.openSession(input),
+    look: async () => ({ found: true, signedIn: false }),
+    async signInLaunch(input) {
+      const command = await windows.find(kind, input.env);
+      if (command === undefined) return undefined;
+      const env =
+        input.home === undefined ? { ...input.env } : { ...input.env, [home]: input.home };
+      const args = kind === "claude" ? ["auth", "login"] : ["login"];
+      return change({ command, args, cwd: input.cwd, env });
+    },
+  };
+}
+
+/** Both agents on a made-up Windows computer, an engine there, and its look done. */
+async function windowsWork(
+  windows: WindowsPrograms,
+  change?: (launch: ProgramLaunch) => ProgramLaunch,
+) {
+  const agents = new Map<string, AgentAdapter>([
+    ["claude", windowsAgent("claude", windows, change)],
+    ["codex", windowsAgent("codex", windows, change)],
+  ]);
+  const set = setUpWork({ platform: "win32", windows, agents });
+  await set.work.lookAll();
+  return set;
+}
+
+describe("a sign-in on Windows", () => {
+  it("#2108: starts the .exe a session would start, directly, for each agent and a named subscription", async () => {
+    const windows = windowsComputer({ claude: CLAUDE_EXE, codex: CODEX_EXE });
+    const { cwd, env, stand, call, entry, addSubscription } = await windowsWork(windows);
+    expect(entry("claude")).toMatchObject({ state: "not-signed-in", canSignIn: true });
+    expect(entry("codex")).toMatchObject({ state: "not-signed-in", canSignIn: true });
+    const started = { value: { result: "started", id: expect.any(String) } };
+    expect(await call("agent.sign-in", { agent: "claude" })).toEqual(started);
+    expect(await call("agent.sign-in", { agent: "codex" })).toEqual(started);
+    await call("agent.sign-in.stop", { agent: "claude" });
+    const named = addSubscription("claude");
+    expect(await call("agent.sign-in", { subscription: named.id })).toEqual(started);
+    // Each exactly as given: no shell, and no arguments quoted for one.
+    expect(stand.launches).toStrictEqual([
+      { command: CLAUDE_EXE, args: ["auth", "login"], cwd, env },
+      { command: CODEX_EXE, args: ["login"], cwd, env },
+      {
+        command: CLAUDE_EXE,
+        args: ["auth", "login"],
+        cwd,
+        env: { ...env, CLAUDE_CONFIG_DIR: named.home },
+      },
+    ]);
+  });
+
+  it("#2108: starts only the program a session would, the same path in any case, never another program or another spelling of it", async () => {
+    const OTHER = `${PROFILE}Downloads\\claude.exe`;
+    const LINKED = "C:\\Tools\\claude.exe";
+    const windows = windowsComputer(
+      { claude: CLAUDE_EXE },
+      { [CLAUDE_EXE]: CLAUDE_EXE, [OTHER]: OTHER, [LINKED]: CLAUDE_EXE },
+    );
+    const cases: [(launch: ProgramLaunch) => ProgramLaunch, boolean, WindowsPrograms?][] = [
+      [(launch) => launch, true],
+      [(launch) => ({ ...launch, command: CLAUDE_EXE.toLowerCase() }), true],
+      [(launch) => ({ ...launch, command: CLAUDE_EXE.toUpperCase() }), true],
+      // In a folder that tells case apart, the same path in another case is another file.
+      [
+        (launch) => ({ ...launch, command: CLAUDE_EXE.toUpperCase() }),
+        false,
+        windowsComputer(
+          { claude: CLAUDE_EXE },
+          { [CLAUDE_EXE]: CLAUDE_EXE, [CLAUDE_EXE.toUpperCase()]: CLAUDE_EXE.toUpperCase() },
+        ),
+      ],
+      // Another program, the same one by another path, and one that isn't there.
+      [(launch) => ({ ...launch, command: OTHER }), false],
+      [(launch) => ({ ...launch, command: LINKED }), false],
+      [(launch) => ({ ...launch, command: `${PROFILE}.local\\bin\\claude.exe.exe` }), false],
+      // Through a shell.
+      [
+        (launch) => ({
+          ...launch,
+          command: "C:\\Windows\\System32\\cmd.exe",
+          args: ["/d", "/s", "/c", `"${launch.command} auth login"`],
+          windowsVerbatimArguments: true,
+        }),
+        false,
+      ],
+      [(launch) => ({ ...launch, windowsVerbatimArguments: true }), false],
+    ];
+    for (const [change, starts, computer = windows] of cases) {
+      const { stand, call } = await windowsWork(computer, change);
+      expect(await call("agent.sign-in", { agent: "claude" })).toEqual(
+        starts
+          ? { value: { result: "started", id: expect.any(String) } }
+          : { value: { result: "failed", reason: "could-not-start" } },
+      );
+      expect(stand.launches).toHaveLength(starts ? 1 : 0);
+    }
+  });
+
+  it("#2108: is neither offered nor started where a session would start a launcher, or a program from no drive or share", async () => {
+    const TOOLS = "C:\\Tools\\codex.exe";
+    const refused: [string | undefined, Record<string, string>?][] = [
+      ["C:\\npm\\codex.cmd"],
+      ["C:\\npm\\codex.bat"],
+      ["C:\\npm\\codex.ps1"],
+      ["C:\\npm\\codex"],
+      // The current folder, the current drive, a drive's current folder, and device paths.
+      ["codex.exe"],
+      [".\\codex.exe"],
+      ["\\Tools\\codex.exe"],
+      ["C:codex.exe"],
+      ["C:/Tools/codex.exe"],
+      ["\\\\?\\C:\\Tools\\codex.exe"],
+      ["\\\\.\\C:\\Tools\\codex.exe"],
+      // A link to a launcher, a launcher's name on a link to a program, and a file that isn't there.
+      [TOOLS, { [TOOLS]: "C:\\npm\\codex.cmd" }],
+      ["C:\\npm\\codex.cmd", { "C:\\npm\\codex.cmd": TOOLS }],
+      [TOOLS, {}],
+      [undefined],
+    ];
+    for (const [found, real] of refused) {
+      const windows = windowsComputer(found === undefined ? {} : { codex: found }, real);
+      const { stand, call, entry } = await windowsWork(windows);
+      expect(entry("codex").canSignIn, found).toBe(false);
+      expect(await call("agent.sign-in", { agent: "codex" }), found).toEqual({
+        value: { result: "failed", reason: "not-supported" },
+      });
+      expect(stand.launches).toEqual([]);
+    }
+    // A drive's folder and a share's are taken.
+    for (const found of [TOOLS, "\\\\server\\share\\Codex\\codex.EXE"]) {
+      const { stand, call, entry } = await windowsWork(windowsComputer({ codex: found }));
+      expect(entry("codex").canSignIn, found).toBe(true);
+      expect(await call("agent.sign-in", { agent: "codex" })).toMatchObject({
+        value: { result: "started" },
+      });
+      expect(stand.launches).toHaveLength(1);
+    }
   });
 });
 
