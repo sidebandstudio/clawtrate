@@ -4,6 +4,7 @@ import {
   MAX_SIDEBAR_BOTS,
   MAX_SIDEBAR_SECTIONS,
   parseSidebar,
+  type SidebarOrderGroup,
 } from "../src/sidebar.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
 import { MAX_BOTS } from "../src/state-bounds.ts";
@@ -153,6 +154,46 @@ describe("the rail's arrangement on the gateway", () => {
       [{ ...group, to: ["a", "a"] }],
     ])
       expect(() => parseBridgeCommand(command(groups))).toThrow();
+  });
+
+  it(`#1753: the bridge refuses an order edit that shows more than ${MAX_SIDEBAR_BOTS} bots`, () => {
+    const command = (shown: string[]) => ({
+      type: "changeSidebar",
+      base: null,
+      change: {
+        op: "edit-order",
+        shown,
+        groups: [{ section: null, from: ["a", "b"], to: ["b", "a"] }],
+      },
+    });
+    const full = Array.from({ length: MAX_SIDEBAR_BOTS }, (_, i) => `bot-${i}`);
+    expect(parseBridgeCommand(command(full))).toEqual(command(full));
+    expect(() => parseBridgeCommand(command([...full, "one-more"]))).toThrow("invalid order");
+  });
+
+  it("#1753: an order edit is refused once a bot in it was pinned, hidden, moved, reordered or removed meanwhile", () => {
+    const held = {
+      pins: ["pip", "quill"],
+      sections: [{ name: "Work", bots: ["wren"] }],
+      order: ["atlas", "bree", "cato"],
+    };
+    const shown = ["atlas", "bree", "cato", "wren"];
+    const listed = new Set([...shown, "pip", "quill"]);
+    const list = { section: null, from: ["atlas", "bree"], to: ["bree", "atlas"] };
+    const pinned = { from: ["pip", "quill"], to: ["quill", "pip"] };
+    const edit = (now: object, group: SidebarOrderGroup, roster = listed) =>
+      applySidebarChange(parseSidebar(now), { op: "edit-order", shown, groups: [group] }, roster);
+    expect(edit(held, list).order).toEqual(["bree", "atlas", "cato", "wren"]);
+    expect(edit(held, pinned).pins).toEqual(["quill", "pip"]);
+    for (const [now, group, roster] of [
+      [{ ...held, pins: ["pip", "quill", "atlas"] }, list],
+      [{ ...held, hidden: ["bree"] }, list],
+      [{ ...held, sections: [{ name: "Work", bots: ["wren", "atlas"] }] }, list],
+      [{ ...held, order: ["bree", "atlas", "cato"] }, list],
+      [held, list, new Set([...listed].filter((id) => id !== "bree"))],
+      [{ ...held, pins: ["pip"] }, pinned],
+    ] as const)
+      expect(() => edit(now, group, roster)).toThrow("The bots changed while you were editing.");
   });
 
   it("F-624: a pinned bot moves among the pinned bots, in their own order, and leaves the list's order alone", () => {
