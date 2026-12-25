@@ -102,6 +102,12 @@ import { asMessage, BotError, isDeviceName } from "./files.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { shownList } from "../agents/models.ts";
+import {
+  forgetGoogleRead,
+  googleChoiceRefused,
+  googleReads,
+  markGoogleRead,
+} from "../connections/google-models.ts";
 import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { madeLine, nameInLine } from "./make.ts";
 import type { GivenReference } from "./references.ts";
@@ -967,6 +973,8 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     };
   /** A copy's files the person gave its source, which it has, with when it was given them. */
   const { references } = command.payload as { references?: GivenReference[] };
+  /** The bot whose files a new one started with. */
+  const { filesFrom } = command.payload as { filesFrom?: string };
   /** Why a copy of a bot failed. */
   const { copy } = command.payload as { copy?: BotPurged["copy"] };
   const row = state.bot(botId);
@@ -990,6 +998,7 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
           bot,
           ...pictured(row, bot),
           ...(Array.isArray(references) && references.length > 0 && { references }),
+          ...(filesFrom !== undefined && { filesFrom }),
         }
       : { botId, status: "failed", failure: failed };
     return {
@@ -1212,7 +1221,14 @@ export function createBot(
     };
     return {
       events: [
-        { kind: "bot.reserved", payload: { bot, subscription } },
+        {
+          kind: "bot.reserved",
+          payload: {
+            bot,
+            subscription,
+            ...("instructionsFrom" in instructions && { filesFrom: instructions.instructionsFrom }),
+          },
+        },
         mainTaskCreated(bot.id, newId()),
       ],
       effects: [{ kind: "bot.create", payload: work }],
@@ -1347,6 +1363,7 @@ export const duplicateBot = (
           // Its model counts where the source's does: its choice is the source's, not a new one.
           payload: {
             bot,
+            filesFrom: source.id,
             subscription: source.subscription,
             modelSubscription: source.modelSubscription,
             ...(source.rules === null ? {} : { rules: source.rules }),
@@ -1551,6 +1568,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         const starting = startingModel(state, subscription);
         if (starting !== null || agent !== row.agent) change.model = starting;
       }
+      const model = "model" in change ? (change.model as string | null) : row.model;
+      // Only a move names where it is to work.
+      const worksOn =
+        command.kind === "bot.relocate" ? (payload.worksOn as string | null) : row.worksOn;
+      const on = { agent, subscription: subscription ?? row.subscription, model, worksOn };
+      const held = googleChoiceRefused(state, command, row, on);
+      if (held !== undefined) return { refused: held };
       // Rules and the limit live in the record alone: nothing of the bot's files changes with them.
       if (
         Object.keys(change).length === 0 &&
@@ -1672,7 +1696,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const other = found.agent === row.agent ? {} : { agent: found.agent, effort: null };
       const model =
         found.agent === row.agent || CHOICE_REQUIRED[found.agent] ? {} : { model: null };
-      const payload = { botId: row.id, subscription: found.id, ...other, ...model };
+      const payload = { botId: row.id, subscription: found.id, worksOn, ...other, ...model };
       const update = BOT_DECIDERS["bot.update"]!(state, { ...command, payload }, newId);
       if ("refused" in update) return update;
       const moved = { kind: "bot.relocated", payload: { botId: row.id, worksOn } };
@@ -1802,7 +1826,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         const taken = (id: string) => idTaken(state, id) || present.has(id) || reserved.has(id);
         const id = freeId(taken, row.id);
         reserved.add(id);
-        events.push({ kind: "bot.reserved", payload: { bot: { ...bot, id } } });
+        events.push({
+          kind: "bot.reserved",
+          payload: { bot: { ...bot, id }, filesFrom: row.id },
+        });
         events.push(mainTaskCreated(id, newId()));
         effects.push({ kind: "bot.move", payload: { botId: id, from: row.id } });
         continue;
@@ -2047,11 +2074,20 @@ const keepAskFirst = (db: DatabaseSync, botId: string, askFirst: readonly string
   db.prepare("UPDATE bots SET ask_first_json = ? WHERE id = ?").run(json, botId);
 };
 
+/** A bot that starts with files another wrote has read of a Google account what that one had. */
+const markFilesFrom = (db: DatabaseSync, botId: string, filesFrom: unknown): void => {
+  if (typeof filesFrom === "string") markGoogleRead(db, botId, googleReads(db, filesFrom));
+};
+
 export const BOT_PROJECTORS: Record<string, Projector> = {
+  /** What a bot moved here had read of a Google account before. */
+  "bot.google-read": (db, { payload }) =>
+    markGoogleRead(db, String(payload.botId), payload.read as string[]),
   /**
    * With `modelSubscription`, a copy's: its model's choice is its source's as kept. With `rules`,
    * `askFirst`, `runsADay` or `macViewOnly`, a copy's or a made bot's: its source's or its maker's. With
-   * `usesProfile` false, a made bot's whose maker has the profile off.
+   * `usesProfile` false, a made bot's whose maker has the profile off. `filesFrom`: the bot whose
+   * files, or instructions, it starts with.
    */
   "bot.reserved": (db, event) => {
     const {
@@ -2072,6 +2108,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       event.sequence,
       typeof subscription === "string" ? subscription : undefined,
     );
+    markFilesFrom(db, bot.id, event.payload.filesFrom);
     if (rules != null) {
       db.prepare("UPDATE bots SET rules_json = ? WHERE id = ?").run(JSON.stringify(rules), bot.id);
     }
@@ -2225,6 +2262,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const { payload } = event;
     const id = String(payload.botId);
     const was = db.prepare("SELECT status FROM bots WHERE id = ?").get(id)?.status;
+    // Once more: its source may have read an account before its files were taken.
+    markFilesFrom(db, id, payload.filesFrom);
     // Only a change queued before settings were set by their command: never one read from a file.
     if (payload.set !== undefined) setColumns(db, id, payload.set as Payload, event.sequence);
     if (typeof payload.name === "string") {
@@ -2344,6 +2383,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare("DELETE FROM bot_references WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM bot_changes WHERE bot_id = ?").run(id);
     forgetLastLook(db, id);
+    forgetGoogleRead(db, id);
     // Its makes go with it, made or making: their lines went with its tasks.
     db.prepare("DELETE FROM bot_makes WHERE bot_id = ? OR maker_id = ?").run(id, id);
     // A bot made later under its id gets none of its shared skills' switches, copies or credit.

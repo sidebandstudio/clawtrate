@@ -33,10 +33,46 @@ function nameOf(value: unknown, fallback: string): string {
  * its program takes for that mode, which a turn sends and the shell does not show. What its program
  * said of its price is kept, and the shell shows the line made of it then (`note`).
  */
-export type KeptModel = Omit<ShellModel, "note" | "pickNote"> & {
+export type KeptModel = Omit<ShellModel, "note" | "pickNote" | "noGoogle"> & {
   fastTier?: string;
   free?: boolean;
 };
+
+/**
+ * Whether a bot on `agent` and `model` may use a Google account, `models` being the list it runs by.
+ * It names who may: an agent added later may not until it is named here. OpenCode's own provider
+ * may only with a model the list says costs something.
+ */
+export function mayUseGoogle(
+  agent: string,
+  model: string | null | undefined,
+  models: readonly KeptModel[] | null | undefined,
+): boolean {
+  if (agent === "claude" || agent === "codex") return true;
+  return (
+    agent === "opencode" &&
+    model?.startsWith("opencode/") === true &&
+    models?.find((each) => each.id === model)?.free === false
+  );
+}
+
+/** Whether OpenCode's list says nothing of what a model of its own costs: its prices didn't come. */
+export const lacksPrices = (models: readonly KeptModel[] | null): boolean =>
+  models?.some(({ id, free }) => free === undefined && id.startsWith("opencode/")) === true;
+
+/** The list just read, each price that didn't come as `before` had it; none it didn't have. */
+export const withKnownPrices = (
+  models: readonly KeptModel[],
+  before: readonly KeptModel[] | undefined,
+): KeptModel[] =>
+  models.map((model) => {
+    const free = model.free ?? before?.find(({ id }) => id === model.id)?.free;
+    return free === undefined ? model : { ...model, free };
+  });
+
+/** Whether no model of the agent's ever may: what is said of one is then said of the agent itself. */
+export const closedToGoogle = (agent: string): boolean =>
+  agent !== "opencode" && !mayUseGoogle(agent, null, null);
 
 /** The program's list as the record keeps it; null when the program gave none. */
 export function shellModels(given: readonly AgentModel[] | undefined): KeptModel[] | null {
@@ -91,9 +127,22 @@ export function effortOn(
   return efforts[Math.floor((efforts.length - 1) / 2)]!;
 }
 
-/** The list as the shell shows it: without what only a turn sends, and with each one's `note`. */
-export const shownModels = (models: readonly KeptModel[]): ShellModel[] =>
-  models.map(({ fastTier: _fastTier, free, ...shown }) => {
+/**
+ * Whether none of the agent's models may be used with a Google account, `models` being its list.
+ * One that may on every model may with none listed.
+ */
+export const noModelMayUseGoogle = (agent: string, models: readonly KeptModel[] | null): boolean =>
+  !mayUseGoogle(agent, null, null) &&
+  models?.some(({ id }) => mayUseGoogle(agent, id, models)) !== true;
+
+/**
+ * The list as the shell shows it: without what only a turn sends, and with each one's `note`. Of
+ * `agent`, those a bot that may use a Google account can't run on say so.
+ */
+export const shownModels = (models: readonly KeptModel[], agent?: string): ShellModel[] =>
+  models.map(({ fastTier: _fastTier, free, ...kept }) => {
+    const held = agent !== undefined && !mayUseGoogle(agent, kept.id, models);
+    const shown: ShellModel = held ? { ...kept, noGoogle: true } : kept;
     const model = { id: shown.id, ...(free === undefined ? {} : { free }) };
     const note = freeModelLine(model);
     return note === undefined ? shown : { ...shown, note, pickNote: freePickLine(model)! };
@@ -103,10 +152,14 @@ export const shownModels = (models: readonly KeptModel[]): ShellModel[] =>
  * A subscription's kept list, as JSON, and when it was read, as a row shows them: no time while it
  * has no list. A named subscription's list a bot on it runs on is then its agent's.
  */
-export function shownList(models: string | null | undefined, at: number | null | undefined) {
+export function shownList(
+  models: string | null | undefined,
+  at: number | null | undefined,
+  agent?: string,
+) {
   const listed = models == null ? null : (JSON.parse(models) as KeptModel[]);
   return {
-    models: shownModels(listed ?? []),
+    models: shownModels(listed ?? [], agent),
     modelsListed: listed !== null,
     modelsAt: listed === null ? null : (at ?? null),
   };
@@ -121,7 +174,10 @@ export const entryFor = (models: readonly KeptModel[] | null, model: string | un
 
 /** How long a list that was read is kept before a look reads it again. */
 export const MODELS_KEEP_MS = 24 * 60 * 60_000;
-/** How long a read that gave no list, or failed, counts as kept: so it is not tried at each look. */
+/**
+ * How long a read that gave no list, or one without its prices, or failed, counts as kept: so it is
+ * not tried at each look.
+ */
 export const MODELS_EMPTY_KEEP_MS = 60 * 60_000;
 
 /** What a look found of the program, as the record keeps it with the list it read. */
@@ -130,11 +186,15 @@ export interface ReadFacts {
   /** Null when the look said nothing of the sign-in, which is no evidence either way. */
   signedIn: boolean | null;
   plan: string | null;
+  /** Its list came without prices (`lacksPrices`). */
+  unpriced?: true;
 }
 
 /** What is kept of the last read: the list, what the program was then, and when. */
 export interface KeptRead {
   listed: boolean;
+  /** It came without its prices, so it is read again as soon as none is. */
+  unpriced: boolean;
   seen: ReadFacts | null;
   readAt: number | null;
 }
@@ -145,8 +205,8 @@ export type ReadReason = "nothing-kept" | "program-changed" | "asked-again" | "k
 /**
  * Whether a look reads the models: only when the list could have changed. Nothing is kept yet; the
  * program's version or sign-in differs from what was kept with the list; a person asked to look
- * again; or the list is older than `MODELS_KEEP_MS` (`MODELS_EMPTY_KEEP_MS` for none). Undefined:
- * the kept list stands.
+ * again; or the list is older than `MODELS_KEEP_MS` (`MODELS_EMPTY_KEEP_MS` for none, or one
+ * without its prices). Undefined: the kept list stands.
  */
 export function whyReadModels(
   kept: KeptRead | undefined,
@@ -164,7 +224,7 @@ export function whyReadModels(
     return "program-changed";
   }
   if (options.askedAgain) return "asked-again";
-  const keep = kept.listed ? MODELS_KEEP_MS : MODELS_EMPTY_KEEP_MS;
+  const keep = kept.listed && !kept.unpriced ? MODELS_KEEP_MS : MODELS_EMPTY_KEEP_MS;
   return options.now - kept.readAt >= keep ? "kept-too-long" : undefined;
 }
 

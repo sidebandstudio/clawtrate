@@ -14,7 +14,7 @@ import {
   SettingsPage,
   SettingsRow,
 } from "../settings/parts.tsx";
-import { AbilityRows, AccessEnd, useLanding, type SendChoice } from "./AccountPage.tsx";
+import { AbilityRows, AccessEnd, ModelLine, useLanding, type SendChoice } from "./AccountPage.tsx";
 import { BY_WORDS, heldAccounts } from "./bot-words.ts";
 import { GoogleMark } from "./parts.tsx";
 import { PlaceName, type ServicePlace } from "./ServiceLinks.tsx";
@@ -64,6 +64,9 @@ export function BotPage({
           <p className="cx-line cx-changers" data-testid="access-changers">
             {whoElse}
           </p>
+        )}
+        {accounts?.some((account) => accountState(account, offer) === null) && (
+          <ModelLine bot={bot} />
         )}
         {accounts?.map((account) => (
           <BotOnAccount

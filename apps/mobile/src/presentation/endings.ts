@@ -40,6 +40,7 @@ import {
   type RunEnding,
   type TurnErrorEnding,
 } from "../../../../packages/ui/src/live.ts";
+import { RUNS_ON_WORDS, untilWords } from "../../../../packages/ui/src/bots/runs-on-words.ts";
 import { ranOnComputer } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { isElses } from "../../../../packages/ui/src/whose.ts";
 import { createKept } from "./kept.ts";
@@ -278,7 +279,7 @@ function turnError(
   writes: boolean,
   on: string | undefined,
   machines: readonly WorkMachine[] | undefined,
-): TurnErrorRow | null {
+): TurnErrorRow | StopNoteRow | null {
   if (
     ending.kind === "stopped" ||
     ending.kind === "stop-unknown" ||
@@ -289,6 +290,18 @@ function turnError(
   if (run.error?.kind === "not-started") return null;
   const said = turnErrorPlan(run, ending, transcript, bot, on, machines);
   if (said.resentAway) return null;
+  // Its message went again at the plan's reset: the Mac's note, in the card's place, the clock alone
+  // on the day it failed.
+  if (run.atReset?.state === "sent")
+    return {
+      kind: "ending",
+      id: `ending:${run.id}`,
+      runId: run.id,
+      mark: "stopped",
+      lead: "",
+      text: RUNS_ON_WORDS.triedAt(untilWords(run.atReset.at, run.endedAt ?? run.atReset.at)),
+      lines: "",
+    };
   const W = ENDING_WORDS;
   const retry = said.retry;
   const notes = [

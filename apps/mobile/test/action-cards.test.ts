@@ -1076,6 +1076,28 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     expect(raw).not.toContain("gateway");
   });
 
+  it("#2318: a thought's Raw, on its way, says it is loading what the machine sent", async () => {
+    const { client, task } = opened(thoughtOnly("Check the date first."));
+    const drawn = await draw(client, { task }, (command) => command.type === "readStepRaw");
+    await press(one(drawn, "thought-line"));
+    await press(one(drawn, "thought-raw-toggle"));
+    expect(textOf(one(drawn, "action-raw"))).toBe(`Loading what ${MACHINE} sent…`);
+    await drawn.held[0]!.release();
+    await settle(() => all(drawn, "action-raw-block").length === 1);
+  });
+
+  it("#2318: an action's Raw names its region for VoiceOver after the machine, not the gateway", async () => {
+    const { client, task } = opened();
+    const drawn = await draw(client, { task });
+    const ran = card(drawn, "Ran cat");
+    await press(ran);
+    await press(one(drawn, "action-tab-raw", shell(ran)));
+    await settle(() => textOf(one(drawn, "action-raw", shell(ran))).includes("Arguments"));
+    expect(one(drawn, "action-raw", shell(ran)).props.accessibilityLabel).toBe(
+      `What ${MACHINE} sent`,
+    );
+  });
+
   it("#1755: Raw opens and closes with its thought where it was on screen, also when the Raw arrives late", async () => {
     const { client, task } = opened(thoughtOnly("Check the date first."));
     const drawn = await draw(client, { task });

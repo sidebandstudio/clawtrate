@@ -126,12 +126,19 @@ describe("the words of the engine's lines", () => {
     expect(said({ kind: "folder-asks-each" })).toBe(
       "Ada asks about every command, because its folder has Claude Code settings of its own.",
     );
-    expect(said({ kind: "folder-settings-off", helpers: false })).toBe(
-      "Ada's folder has Claude Code settings that don't go with Ask before changes. Ada works without them.",
-    );
-    expect(said({ kind: "folder-settings-off", helpers: true })).toBe(
-      "Ada's folder has Claude Code settings that don't go with Ask before changes. Ada works without them, and without the folder's helpers and commands.",
-    );
+    const words =
+      "Ada's folder has Claude Code settings that don't go with Ask before changes. Ada works without them";
+    for (const [missing, then] of [
+      [[], "."],
+      [["helpers"], ", and without the folder's helpers."],
+      [["tools"], ", and without the folder's connected tools."],
+      [["helpers", "commands"], ", and without the folder's helpers and commands."],
+      [
+        ["helpers", "commands", "tools", "plugins"],
+        ", and without the folder's helpers, commands, connected tools and plugins.",
+      ],
+    ] as const)
+      expect(said({ kind: "folder-settings-off", missing })).toBe(`${words}${then}`);
   });
 
   it("#4093: says a bot's move to another model, its Undo, and a subscription it checked", () => {
