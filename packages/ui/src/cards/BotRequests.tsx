@@ -4,7 +4,7 @@
 // question. An email and access to a Mac open that task. The card opens by itself while that bot
 // waits and folds once it is answered, unless the person opened or folded it.
 import { takesAnswer, waitsForWords, type ApprovalCard, type Bot } from "@clawtrate/core";
-import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { useView } from "../actions/view-state.ts";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { useHeldTask } from "../brief/BriefReply.tsx";
@@ -48,8 +48,8 @@ export function useOpenWhile(
   }, [open]);
   // Only a state that isn't the one drawn is the person's. Read as it changes, not on `toggle`,
   // which comes a task later: a change the engine sent in between can draw the card their way, and
-  // their fold would be lost (#4324).
-  useEffect(() => {
+  // their fold would be lost (#4324). Watched before the card can be clicked.
+  useLayoutEffect(() => {
     const card = ref.current;
     if (!card) return;
     const seen = new MutationObserver(() => {

@@ -138,7 +138,10 @@ export function setUpOpenWatch() {
   });
 }
 
-/** A `<details>` opened or folded as the browser does it, by the person or as React drew it. */
+/**
+ * A `<details>` opened or folded, by the person or as React drew it. The card hears it at once, where
+ * a browser waits for the running task to end. hand-to-engine's #4324 checks cover that order.
+ */
 export function setOpen(node: object, open: boolean) {
   Object.assign(node, { open });
   watching.get(node)?.();
