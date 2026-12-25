@@ -20,6 +20,8 @@ import type { Transcript, TranscriptBlock } from "./types.ts";
 /** One reasoning segment, as the engine keeps it. */
 export type ThoughtSegment = {
   id: string;
+  /** The run its step is of, when known: another run can use the same id. */
+  runId?: string;
   text: string;
   startedAt: number | null;
   endedAt: number | null;
@@ -380,10 +382,11 @@ export function callFromBlock(
   };
 }
 
-/** A reasoning step as a segment. */
-export function segmentFromStep(step: Step): ThoughtSegment {
+/** A reasoning step as a segment, of its run when named. */
+export function segmentFromStep(step: Step, runId?: string): ThoughtSegment {
   return {
     id: step.id,
+    ...(runId === undefined ? {} : { runId }),
     text: step.output?.text ?? "",
     startedAt: step.rowTimes ? null : step.startedAt,
     endedAt: step.status === "running" || step.rowTimes ? null : step.endedAt,
