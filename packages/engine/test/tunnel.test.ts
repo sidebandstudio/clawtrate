@@ -829,6 +829,23 @@ describe("#2112: Turn off while the add may still show", () => {
     expect(await call("tunnel.off")).toEqual({ result: "off", removed: false, entry: "none" });
   });
 
+  it.each(["taken away", "pointed elsewhere"])(
+    "#2112: never calls its own entry someone else's while Turn off finds it %s by hand",
+    async (how) => {
+      const state = stand();
+      const { call, tunnel } = tunnelWith(state);
+      expect(await call("tunnel.on")).toMatchObject({ result: "on" });
+      const told: ShellTunnel[] = [];
+      tunnel.subscribe(() => told.push(tunnel.shell()));
+      delete state.web[`${NAME}:443`];
+      delete state.tcp["443"];
+      if (how === "pointed elsewhere") Object.assign(state, other(443));
+      expect(await call("tunnel.off")).toMatchObject({ result: "off", removed: false });
+      expect(told.at(-1)).toMatchObject({ on: false });
+      expect(told.filter((each) => "ours" in each && each.ours === false)).toEqual([]);
+    },
+  );
+
   it("#2112: tells that it is no longer pending whichever moment of the last look its wait ends in", async () => {
     // Every reading of the clock in that look takes a millisecond, and the wait ends at each in turn.
     for (let left = 2; left <= 12; left++) {

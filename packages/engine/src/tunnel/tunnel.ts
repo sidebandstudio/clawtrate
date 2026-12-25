@@ -625,7 +625,7 @@ export function createTunnel(options: TunnelOptions): Tunnel {
         const others = read().filter((each) => !ours(each));
         write(waiting ? [...others, { ...own, off: true }] : others);
       }
-      followOff();
+      if (waiting) followOff();
       const removedBefore = withdrawn;
       const looked = await look();
       if (stopped()) return { result: "failed", reason: "failed" };
