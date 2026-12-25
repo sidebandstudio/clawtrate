@@ -16,6 +16,8 @@ import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { APP_ID } from "../src/main/identity.ts";
+import type { DesktopNotifier } from "../src/main/notifications.ts";
+import { STILL_RUNNING } from "../src/main/window-close.ts";
 import type { windowFrame } from "../src/main/window-frame.ts";
 import type * as Sandbox from "../src/setup/sandbox.ts";
 import { enginePackageText } from "./fixtures/engine-stand-in.ts";
@@ -63,6 +65,9 @@ const recorded = vi.hoisted(() => ({
   trayCreated: 0,
   trayUpdates: 0,
   failTray: false,
+  /** The Windows tray's tooltip and what a press on its icon does, while it is there. */
+  trayTip: null as string | null,
+  trayClick: null as (() => void) | null,
   dockVisible: true,
   popup: vi.fn(),
   showMenuBar: vi.fn(),
@@ -296,6 +301,7 @@ vi.mock("electron", () => {
     app,
     BrowserWindow,
     screen: {
+      getPrimaryDisplay: () => ({ scaleFactor: 1.5 }),
       getAllDisplays: () => [
         { workArea: { x: 0, y: 24, width: 1440, height: 840 } },
         { workArea: { x: -1280, y: 30, width: 1280, height: 720 } },
@@ -323,6 +329,9 @@ vi.mock("electron", () => {
     },
     nativeImage: {
       createFromBitmap: () => ({}),
+      createFromPath: (path: string) => ({
+        resize: ({ width }: { width: number }) => ({ path, width }),
+      }),
       createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
     },
     Menu: {
@@ -350,8 +359,21 @@ vi.mock("electron", () => {
         recorded.tray = items;
         recorded.trayUpdates++;
       }
+      setToolTip(tip: string) {
+        recorded.trayTip = tip;
+      }
+      on(name: string, listener: () => void) {
+        if (name === "click") recorded.trayClick = listener;
+      }
+      gone = false;
+      isDestroyed() {
+        return this.gone;
+      }
       destroy() {
+        this.gone = true;
         recorded.tray = null;
+        recorded.trayTip = null;
+        recorded.trayClick = null;
       }
     },
     nativeTheme: {
@@ -470,6 +492,8 @@ beforeEach(() => {
   recorded.trayCreated = 0;
   recorded.trayUpdates = 0;
   recorded.failTray = false;
+  recorded.trayTip = null;
+  recorded.trayClick = null;
   recorded.dockVisible = true;
   recorded.popup.mockClear();
   recorded.showMenuBar.mockClear();
@@ -2449,7 +2473,7 @@ describe("#4755: the Dock icon once the last window has closed", () => {
     expect(window.visible).toBe(true);
   });
 
-  it.each(["win32", "linux"] as const)("#4760: on %s closing the last window quits", async (os) => {
+  it.each(["linux"] as const)("#4760: on %s closing the last window quits", async (os) => {
     const window = await startWith(os, []);
     close(window);
     emit("window-all-closed");
@@ -2637,7 +2661,7 @@ describe("#4760: the window the person closes on a Mac is put away", () => {
     expect(recorded.quits).toBe(0);
   });
 
-  it.each(["win32", "linux"] as const)(
+  it.each(["linux"] as const)(
     "#4760: on %s closing the window closes it, and the app quits",
     async (os) => {
       const window = await startWith(os, []);
@@ -2646,6 +2670,248 @@ describe("#4760: the window the person closes on a Mac is put away", () => {
       expect(recorded.quits).toBe(1);
     },
   );
+});
+
+describe("#5498: on Windows the window the person closes is put away, and Clawtrate keeps running", () => {
+  /** The Windows app started, its window shown, and what its notifications were made with. */
+  async function shown() {
+    const start = vi.spyOn(await import("../src/main/notifications.ts"), "startNotifications");
+    onTestFinished(() => start.mockRestore());
+    const window = await startWith("win32", []);
+    await window.listeners.get("ready-to-show")!();
+    const notifier = start.mock.results[0]!.value as DesktopNotifier;
+    return { window, options: start.mock.calls[0]![0], notifier };
+  }
+  /** As if the app had quit: the next start is a new process, on the same data folder. */
+  function afresh() {
+    recorded.events.clear();
+    recorded.windows.length = 0;
+    recorded.quits = 0;
+    recorded.tray = null;
+    vi.resetModules();
+  }
+  const line = (label: string) => recorded.tray!.find((item) => item.label === label)!;
+  const press = (label: string) => (line(label).click as () => void)();
+  const own = (window: FakeWindow) => ({
+    sender: window.webContents,
+    senderFrame: window.webContents.mainFrame,
+  });
+  const keepRunning = (window: FakeWindow, on: boolean) =>
+    recorded.handlers.get("clawtrate:window-close:set")!(own(window), on);
+
+  it("#5498: closing the window hides it with its page, and Clawtrate stays by the clock with Open Clawtrate and Exit", async () => {
+    const { window } = await shown();
+    expect(window.visible).toBe(true);
+    expect(recorded.trayTip).toBe("Clawtrate");
+    expect(recorded.tray!.map(({ label, type }) => label ?? type)).toEqual([
+      "Open Clawtrate",
+      "separator",
+      "Exit",
+    ]);
+    recorded.calls.length = 0;
+    window.close();
+    expect(window.closed).toBe(false);
+    expect(window.visible).toBe(false);
+    expect(recorded.calls).toEqual(["hide"]);
+    expect(recorded.quits).toBe(0);
+    expect(recorded.tray).not.toBeNull();
+    expect(recorded.loads).toHaveLength(1);
+  });
+
+  it("#5498: Open, a press on the icon, a second start, a link and a notification bring back the same window", async () => {
+    const { window, options } = await shown();
+    for (const back of [
+      () => press("Open Clawtrate"),
+      () => recorded.trayClick!(),
+      () => emit("second-instance", {}, ["C:/app/Clawtrate.exe"], "C:/"),
+      () => emit("second-instance", {}, ["C:/app/Clawtrate.exe", "--", link("Back")], "C:/"),
+      () => options.chosen(),
+    ]) {
+      window.close();
+      expect(window.visible).toBe(false);
+      back();
+      expect(window.visible).toBe(true);
+    }
+    expect(recorded.windows).toHaveLength(1);
+    expect(recorded.loads).toHaveLength(1);
+    expect(fromPage(window)).toEqual(valid(1, "Back"));
+    expect(recorded.quits).toBe(0);
+  });
+
+  it("#5498: nobody reads a window put away, so a reply notifies", async () => {
+    const { window, options } = await shown();
+    const { focused } = options;
+    window.focused = true;
+    expect(focused()).toBe(true);
+    window.close();
+    expect(focused()).toBe(false);
+    press("Open Clawtrate");
+    expect(focused()).toBe(true);
+  });
+
+  it("#5498: the first close says once that Clawtrate still runs, and one it couldn't say waits for the next close", async () => {
+    const { window, notifier } = await shown();
+    // Off or quiet the first time: nothing shown. Then shown.
+    const said = vi
+      .spyOn(notifier, "showOwn")
+      .mockReturnValueOnce(null)
+      .mockReturnValue(() => {});
+    window.close();
+    press("Open Clawtrate");
+    window.close();
+    press("Open Clawtrate");
+    window.close();
+    expect(said).toHaveBeenCalledTimes(2);
+    expect(said).toHaveBeenNthCalledWith(1, STILL_RUNNING, expect.any(Function));
+    expect(said).toHaveBeenNthCalledWith(2, STILL_RUNNING, expect.any(Function));
+    expect(JSON.parse(readFileSync(join(dataDir, "window-close.json"), "utf8"))).toEqual({
+      keepRunning: true,
+      told: true,
+    });
+    // Chosen, it brings the window back.
+    (said.mock.calls[1]![1] as () => void)();
+    expect(window.visible).toBe(true);
+    // A later start says nothing.
+    afresh();
+    const next = await shown();
+    const again = vi.spyOn(next.notifier, "showOwn");
+    next.window.close();
+    expect(again).not.toHaveBeenCalled();
+  });
+
+  it("#5498: with Keep running off, closing the window quits as before, and turned on again it is put away", async () => {
+    const { window } = await shown();
+    expect(await recorded.handlers.get("clawtrate:window-close:get")!(own(window))).toBe(true);
+    expect(await keepRunning(window, false)).toBe(false);
+    expect(await recorded.handlers.get("clawtrate:window-close:get")!(own(window))).toBe(false);
+    // Kept for the next start.
+    expect(JSON.parse(readFileSync(join(dataDir, "window-close.json"), "utf8"))).toMatchObject({
+      keepRunning: false,
+    });
+    window.close();
+    expect(window.closed).toBe(true);
+    expect(recorded.quits).toBe(1);
+  });
+
+  it("#5498: the setting is the app page's alone, and takes only a switch", async () => {
+    const { window } = await shown();
+    const set = recorded.handlers.get("clawtrate:window-close:set")!;
+    expect(set({ sender: {}, senderFrame: window.webContents.mainFrame }, false)).toBeNull();
+    expect(set(own(window), "false")).toBeNull();
+    window.close();
+    expect(window.closed).toBe(false);
+    expect(existsSync(join(dataDir, "window-close.json"))).toBe(false);
+  });
+
+  it("#5498: Exit with the window put away quits, stops the engine, takes the icon away and closes the window", async () => {
+    const { window } = await shown();
+    window.close();
+    press("Exit");
+    expect(recorded.quits).toBe(1);
+    // Electron's quit, as app.quit() begins it.
+    expect(quit()).toBe(true);
+    await vi.waitFor(() => expect(recorded.quits).toBe(2));
+    expect(recorded.runtimeUse).toContain("engine.stop");
+    expect(recorded.tray).toBeNull();
+    expect(quit()).toBe(false);
+    window.close();
+    expect(window.closed).toBe(true);
+  });
+
+  it("#5498: an update's Restart quits for real with the window put away", async () => {
+    const updates = vi.spyOn(
+      await import("../src/main/update/build-info.ts"),
+      "startDesktopUpdates",
+    );
+    onTestFinished(() => updates.mockRestore());
+    const { window } = await shown();
+    window.close();
+    const { quitAfterLaunch } = updates.mock.calls[0]![0];
+    quitAfterLaunch!();
+    expect(recorded.quits).toBe(1);
+    expect(quit()).toBe(true);
+    await vi.waitFor(() => expect(recorded.runtimeUse).toContain("engine.stop"));
+    window.close();
+    expect(window.closed).toBe(true);
+  });
+
+  it("#5498: Windows signing out holds the session while the engine stops, then Clawtrate quits and its window closes", async () => {
+    let end!: () => void;
+    recorded.engineStop = new Promise<void>((resolve) => (end = resolve));
+    const { window } = await shown();
+    window.close();
+    const asked = { reasons: ["logoff"], preventDefault: vi.fn() };
+    window.listeners.get("query-session-end")!(asked);
+    expect(asked.preventDefault).toHaveBeenCalledOnce();
+    expect(recorded.quits).toBe(1);
+    expect(quit()).toBe(true);
+    await vi.waitFor(() => expect(recorded.runtimeUse).toContain("engine.stop"));
+    expect(recorded.quits).toBe(1);
+    end();
+    await vi.waitFor(() => expect(recorded.quits).toBe(2));
+    expect(quit()).toBe(false);
+    window.close();
+    expect(window.closed).toBe(true);
+  });
+
+  it("#5498: a session that ends without asking first quits, and a quit already under way is left to go on", async () => {
+    const first = await shown();
+    first.window.listeners.get("session-end")!({ reasons: ["critical"] });
+    expect(recorded.quits).toBe(1);
+    // Closing now closes: nothing is put away while the session ends.
+    first.window.close();
+    expect(first.window.closed).toBe(true);
+    afresh();
+    recorded.engineStop = new Promise<void>(() => {});
+    const second = await shown();
+    expect(quit()).toBe(true);
+    const asked = { reasons: ["shutdown"], preventDefault: vi.fn() };
+    second.window.listeners.get("query-session-end")!(asked);
+    second.window.listeners.get("session-end")!({ reasons: ["shutdown"] });
+    expect(asked.preventDefault).not.toHaveBeenCalled();
+    expect(recorded.quits).toBe(0);
+  });
+
+  it("#5498: a page that goes while the window is away leaves Clawtrate by the clock, and Open makes a new window", async () => {
+    const { window } = await shown();
+    window.close();
+    window.webContents.crashed = true;
+    window.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+    expect(window.closed).toBe(true);
+    expect(recorded.quits).toBe(0);
+    expect(recorded.tray).not.toBeNull();
+    press("Open Clawtrate");
+    expect(recorded.windows).toHaveLength(2);
+  });
+
+  it("#5498: with no icon by the clock, closing the window quits as before", async () => {
+    recorded.failTray = true;
+    const { window } = await shown();
+    // Windows was asked for it, and refused its menu: nothing is left there.
+    expect(recorded.trayCreated).toBe(1);
+    expect(recorded.tray).toBeNull();
+    expect(recorded.trayTip).toBeNull();
+    window.close();
+    expect(window.closed).toBe(true);
+    expect(recorded.quits).toBe(1);
+  });
+
+  it("#5498: a Mac has no Windows icon or setting, and Linux still quits on close", async () => {
+    await shown();
+    expect(recorded.trayTip).toBe("Clawtrate");
+    expect(recorded.handlers.has("clawtrate:window-close:get")).toBe(true);
+    afresh();
+    recorded.trayTip = null;
+    await startWith("darwin", []);
+    expect(recorded.trayTip).toBeNull();
+    expect(recorded.handlers.has("clawtrate:window-close:get")).toBe(false);
+    afresh();
+    const window = await startWith("linux", []);
+    expect(recorded.tray).toBeNull();
+    window.close();
+    expect(window.closed).toBe(true);
+    expect(recorded.quits).toBe(1);
+  });
 });
 
 describe("Clawtrate links and the window once the app quits", () => {

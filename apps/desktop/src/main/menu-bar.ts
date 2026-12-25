@@ -2,7 +2,7 @@
 // engine, Clawtrate is in the macOS menu bar, with the bots waiting and working, also once its last
 // window has closed. An active session using this Mac can also keep it there until the person stops
 // it. On a Mac the app stays in the Dock after its last window closes, with bots here or without.
-// Windows and Linux quit when their last window closes.
+// Windows keeps it in the notification area (windows-tray.ts), and Linux quits.
 
 import {
   noticeName,
