@@ -523,7 +523,10 @@ export function sentThreadLinks(text: string): Inline[] | null {
   return result;
 }
 
-/** A table column's width bounds, in points: a narrow column still reads, a wide one wraps. */
+/**
+ * A table column's width bounds, in points at the default text size: a narrow column still reads,
+ * a wide one wraps.
+ */
 export const COLUMN_WIDTH = { min: 72, max: 240 } as const;
 
 /**
@@ -531,14 +534,24 @@ export const COLUMN_WIDTH = { min: 72, max: 240 } as const;
  * average glyph width of the font size's 0.55, plus the cell's 16 points of
  * padding, within COLUMN_WIDTH. Every cell of a column gets that width, so
  * the columns line up and nothing is measured against an unbounded width.
+ * The text and the bounds grow with the person's text size (`fontScale`): a
+ * column holds the same words at every size, and the table scrolls sideways.
+ * No column is wider than `visible`, the reply's width on screen, so a cell's
+ * line reads without scrolling.
  */
-export function columnWidths(table: Extract<Block, { t: "table" }>, fontSize: number): number[] {
+export function columnWidths(
+  table: Extract<Block, { t: "table" }>,
+  fontSize: number,
+  fontScale: number,
+  visible: number,
+): number[] {
   const rows = [table.header, ...table.rows];
   const columns = Math.max(0, ...rows.map((row) => row.length));
+  const max = Math.min(COLUMN_WIDTH.max * fontScale, visible);
   return Array.from({ length: columns }, (_, k) => {
     const longest = Math.max(0, ...rows.map((row) => inlineText(row[k] ?? []).length));
-    const width = Math.ceil(longest * fontSize * 0.55) + 16;
-    return Math.min(COLUMN_WIDTH.max, Math.max(COLUMN_WIDTH.min, width));
+    const width = Math.ceil(longest * fontSize * fontScale * 0.55) + 16;
+    return Math.min(max, Math.max(COLUMN_WIDTH.min * fontScale, width));
   });
 }
 

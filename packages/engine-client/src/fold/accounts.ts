@@ -165,6 +165,7 @@ function accountOf(
       : {}),
     subscription: subscription.id,
     ...(models === null ? {} : { models }),
+    ...(subscription.noGoogle === true && { noGoogle: true as const }),
   };
 }
 
@@ -184,6 +185,7 @@ const catalogOf = (agent: BotAgent, model: ShellModel): CatalogModel => ({
   defaultLevel: model.defaultEffort,
   supportsFast: model.fast,
   ...(model.note === undefined ? {} : { note: model.note }),
+  ...(model.noGoogle === true && { noGoogle: true as const }),
 });
 
 /**
@@ -235,6 +237,7 @@ function listModels(agent: BotAgent, listed: readonly ShellModel[]): CatalogMode
         defaultEffort: own?.defaultEffort ?? null,
         fast: own?.fast === true,
         ...(starts?.pickNote === undefined ? {} : { note: starts.pickNote }),
+        ...(starts?.noGoogle === true && { noGoogle: true as const }),
       }),
       ...(own ? { today: own.name } : {}),
     },

@@ -42,6 +42,7 @@ import {
   routineEntries,
   RunAtLimit,
   RunNoteLine,
+  SwitchNoteLine,
   useRoutineActions,
   type RoutineActions,
 } from "./Actions.tsx";
@@ -76,6 +77,7 @@ import { runTask, useRunRefresh } from "./runHistory.ts";
 import { OldRuns } from "./OldRuns.tsx";
 import { useKeyedRead, type Read } from "./read.ts";
 import { useReadRun, type Reading } from "./readRun.ts";
+import { UnreadRunsLine, useUnreadRuns } from "./UnreadRuns.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import {
   lastCutOff,
@@ -302,6 +304,7 @@ function Page({
   on,
   oneTask,
   folderWait,
+  unread,
   oldRuns,
   runsRef,
 }: {
@@ -318,6 +321,8 @@ function Page({
   oneTask: ReactNode;
   /** While it waits for its bot's folder: what that says, with the way to the bot's chat. */
   folderWait: ReactNode;
+  /** That nobody opened its last runs, with what to do about it (`UnreadRunsLine`). */
+  unread: ReactNode;
   /** What settles the chats of its old runs, and the heading it hands focus to (`OldRuns`). */
   oldRuns: ReactNode;
   runsRef: RefObject<HTMLHeadingElement | null>;
@@ -391,6 +396,7 @@ function Page({
           )}
         </p>
       )}
+      {unread}
       <section className="r-section">
         <h3>Instruction</h3>
         <p className="r-instruction">{routine.text}</p>
@@ -921,6 +927,7 @@ export function RoutinesView({
     shownStamp(state.connection),
     notices.tell,
   );
+  const unread = useUnreadRuns(state.connection, admin, store.listedOn, notices.tell);
   // What is on screen now, for a reply that lands after the person moved on or reconnected.
   const latest = useRef({ nav, listedOn: store.listedOn, connection: state.connection });
   latest.current = { nav, listedOn: store.listedOn, connection: state.connection };
@@ -1298,7 +1305,13 @@ export function RoutinesView({
                 workLinks={workLinks}
                 on={on}
                 connected={state.connection.status === "connected"}
-                reading={reading}
+                reading={{
+                  ...reading,
+                  read: (key) => {
+                    reading.read(key);
+                    unread.opened(run.jobId);
+                  },
+                }}
               />
             ) : running ? (
               <p className="r-hint" role="status" data-testid="run-starting">
@@ -1315,6 +1328,7 @@ export function RoutinesView({
             )
           ) : (
             <>
+              {live && <SwitchNoteLine note={actions.notes[live.id]} />}
               {live && <RunNoteLine note={actions.runs[live.id]} paused={!live.enabled} />}
               {live && <RunAtLimit key={live.id} routine={live} actions={actions} />}
               <Page
@@ -1327,6 +1341,19 @@ export function RoutinesView({
                 onRun={(each) => onNav({ ...nav, run: each })}
                 on={on}
                 runsRef={runsRef}
+                unread={
+                  live && (
+                    <UnreadRunsLine
+                      key={live.id}
+                      routine={live}
+                      unread={unread}
+                      actions={actions}
+                      named={false}
+                      onEdit={() => edit({ mode: "edit", routine: live })}
+                      onLeft={() => headingRef.current?.focus()}
+                    />
+                  )
+                }
                 oldRuns={
                   live && (
                     <OldRuns
@@ -1470,6 +1497,22 @@ export function RoutinesView({
                     onOpen={openRoutine}
                     onOpenTask={onOpenTask}
                     onOpenBot={openMain}
+                    unreadLine={(routine) => (
+                      <UnreadRunsLine
+                        routine={routine}
+                        unread={unread}
+                        actions={actions}
+                        named
+                        onEdit={() => {
+                          pressed.current = routine.id;
+                          edit({ mode: "edit", routine });
+                        }}
+                        onLeft={() => {
+                          pressed.current = routine.id;
+                          backToRow();
+                        }}
+                      />
+                    )}
                     onMenu={(routine, at, trigger) =>
                       setMenu({ routine, ...at, ...(trigger ? { trigger } : {}) })
                     }

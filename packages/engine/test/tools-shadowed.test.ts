@@ -10,6 +10,7 @@ import {
   FolderSettingsError,
   ScriptedAgent,
   type AgentAdapter,
+  type FolderPart,
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
@@ -226,21 +227,25 @@ describe("a bot that asks before changes", () => {
   });
 
   it("#5080: says that it works without settings in its folder, and again only once something else is missing", async () => {
-    const off = (helpers: boolean, mark: string): ScriptStep => ({
+    const off = (helpers: boolean, mark: string, missing?: readonly FolderPart[]): ScriptStep => ({
       type: "notice",
-      notice: { kind: "folder_settings_off", helpers, mark },
+      notice: { kind: "folder_settings_off", helpers, mark, ...(missing && { missing }) },
     });
     const { peer, botId } = await engineWith("claude", true, [
       [off(false, "a"), say, off(false, "a")],
       [off(false, "a"), say],
       [off(true, "b"), say],
       [off(true, "b"), say],
+      [off(false, "c", ["plugins", "tools", "helpers"]), say],
+      [off(false, "d", ["tools"]), say],
     ]);
     const words =
       "Ada's folder has Claude Code settings that don't go with Ask before changes. Ada works without them";
-    expect(lines(await run(peer, botId, 4), "folder-settings-off")).toEqual([
+    expect(lines(await run(peer, botId, 6), "folder-settings-off")).toEqual([
       `${words}.`,
       `${words}, and without the folder's helpers and commands.`,
+      `${words}, and without the folder's helpers, connected tools and plugins.`,
+      `${words}, and without the folder's connected tools.`,
     ]);
   });
 

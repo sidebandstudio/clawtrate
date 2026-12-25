@@ -924,6 +924,105 @@ it("F-020: after Disconnect, the Settings top level says Disconnected in the gat
   act(() => renderer.unmount());
 });
 
+/**
+ * Each state a computer's or a gateway's row can be in: its words, its dot, and whether Reconnect
+ * is offered. Between tries the app is still trying by itself, so it is grey (rule 13).
+ */
+const LINK_STATES = [
+  [{ status: "reconnecting", retryAt: 6_000 }, "Offline, trying again", DARK["text-faint"], true],
+  [{ status: "connecting", retryAt: null }, "Connecting", DARK["text-faint"], false],
+  [
+    {
+      status: "error",
+      retryAt: null,
+      error: { code: "UNREACHABLE", message: "Connection refused.", hint: null },
+    },
+    "Offline",
+    DARK.danger,
+    true,
+  ],
+  [{ status: "pairing", retryAt: null }, "Pairing pending", DARK.warn, false],
+  [{ status: "disconnected", retryAt: null }, "Disconnected", DARK["text-faint"], true],
+] as const;
+
+/** The words in front with this test ID, and the colour of the dot drawn beside them. */
+function stateShown(renderer: ReactTestRenderer, id: string) {
+  const words = renderer.root.find(
+    (node) => typeof node.type === "string" && node.props.testID === id && !hidden(node),
+  );
+  let row = words.parent;
+  while (row && String(row.type) !== "HStack") row = row.parent;
+  const dot = row!.find(
+    (node) => String(node.type) === "Image" && node.props.systemName === "circle.fill",
+  );
+  return { words: textOf(words), color: dot.props.color as string };
+}
+
+it("#1435: on a gateway, Settings' gateway row and its State say what the app does while it tries again by itself, grey, with Reconnect while it is offline", () => {
+  for (const [change, words, color, reconnect] of LINK_STATES) {
+    const { renderer } = settings(vi.fn(), {
+      ...initialState.connection,
+      gatewayUrl: "wss://gateway.example:9443/route",
+      ...change,
+    });
+    expect(stateShown(renderer, "settings-gateway-state"), change.status).toEqual({ words, color });
+    expect(byRole(renderer, "button", `gateway.example, ${words}`), change.status).toHaveLength(1);
+    press(renderer, "gateway-details-open");
+    expect(stateShown(renderer, "gateway-state-text"), change.status).toEqual({ words, color });
+    expect(byRole(renderer, "button", "Reconnect"), change.status).toHaveLength(reconnect ? 1 : 0);
+    act(() => renderer.unmount());
+  }
+});
+
+it("#1435: on the engine, the computer's page says what the app does while it tries again by itself, grey, with Reconnect while it is offline", () => {
+  for (const [change, words, color, reconnect] of LINK_STATES) {
+    const { renderer } = settings(
+      vi.fn(async () => {}),
+      {
+        ...initialState.connection,
+        gatewayId: "first",
+        computer: "Garden Mac",
+        gatewayUrl: "wss://garden.example:4410/ws",
+        ...change,
+      },
+      null,
+      () => {},
+      undefined,
+      true,
+    );
+    press(renderer, "gateway-details-open");
+    press(renderer, "machine-open");
+    expect(titles(renderer)).toEqual(["Garden Mac"]);
+    expect(stateShown(renderer, "gateway-state-text"), change.status).toEqual({ words, color });
+    expect(byRole(renderer, "button", "Reconnect"), change.status).toHaveLength(reconnect ? 1 : 0);
+    act(() => renderer.unmount());
+  }
+});
+
+it("#1435: with two computers, each one's row in Settings says what the app does while it tries again by itself, grey, and so does its page, with Reconnect while it is offline", () => {
+  for (const [change, words, color, reconnect] of LINK_STATES) {
+    const { renderer, second } = pairedSettings(true);
+    act(() =>
+      second.update((state) => ({ ...state, connection: { ...state.connection, ...change } })),
+    );
+    press(renderer, "gateway-details-open");
+    const [row] = byRole(
+      renderer,
+      "button",
+      `Garden Mac 2, Clawtrate 1.2.0 · On your Wi-Fi, ${words}`,
+    );
+    expect(row, change.status).toBeDefined();
+    const dot = row!.find(
+      (node) => String(node.type) === "Image" && node.props.systemName === "circle.fill",
+    );
+    expect(dot.props.color, change.status).toBe(color);
+    press(renderer, "machine-open-2");
+    expect(stateShown(renderer, "gateway-state-text"), change.status).toEqual({ words, color });
+    expect(byRole(renderer, "button", "Reconnect"), change.status).toHaveLength(reconnect ? 1 : 0);
+    act(() => renderer.unmount());
+  }
+});
+
 it("F-664: iPhone clears the two former conversation preferences without touching other settings", () => {
   native.settings.get.mockImplementation((key) =>
     key === "clawtrate.thinking" ? "hide" : key === "clawtrate.commands" ? "show" : "kept",

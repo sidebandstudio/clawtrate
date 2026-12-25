@@ -1484,7 +1484,8 @@ export function Composer({
           <View
             style={
               stacked(fontScale) && {
-                height: oneLine,
+                // A one-line field is often shorter than the estimate: then its own height.
+                height: fieldHeight > 0 ? Math.min(oneLine, fieldHeight) : oneLine,
                 justifyContent: "center",
               }
             }

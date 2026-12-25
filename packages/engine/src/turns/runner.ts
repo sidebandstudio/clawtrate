@@ -88,6 +88,7 @@ import { briefRunText, freezeBrief, handedBrief, type RunIds } from "../briefs/s
 import { worksElsewhere } from "../bots/bot.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
+import { googleRunRefused } from "../connections/google-models.ts";
 import type { lookAt } from "../bots/changes.ts";
 import {
   learnedSkills,
@@ -105,6 +106,7 @@ import {
   LINE_TOOL_SERVER_CHARS,
   LINE_WARNING_CHARS,
   MODEL_TEXT_MAX_CHARS,
+  FREE_MODELS_CHOICE,
   RULES_CHOICE,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
@@ -351,6 +353,8 @@ export interface TurnRunnerOptions {
   record: EngineRecord;
   /** When a turn's end asks its program for its plan's limits; without it none does. */
   limitReads?: LimitReads;
+  /** Whether `agent` was last found with only its own free models to run; none has with it unset. */
+  hasOnlyFree?: (agent: unknown) => boolean;
   agents: ReadonlyMap<string, AgentAdapter>;
   /**
    * Undefined when the bot is gone; for a turn, given its task. With `current`, the engine's own
@@ -1088,6 +1092,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     changes,
     machines,
     limitReads,
+    hasOnlyFree = () => false,
   } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
@@ -1390,6 +1395,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     status: "finished" | "stopped" | "failed",
     failure?: Failure,
     line?: string,
+    /** `line` says what to do instead of sending the same again (`Turn.failureDetail`). */
+    saysWhatToDo = false,
   ): void => {
     if (turn.ended) return;
     turn.ended = true;
@@ -1410,9 +1417,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? (failureText(failure?.message) ?? line ?? null)
           : isRulesNotHeld(failure)
             ? (line ?? failureText(failure?.message))
-            : null;
+            : saysWhatToDo
+              ? (line ?? null)
+              : null;
     // The model choice an authentication is asked for, or the one refused, one line; for a rule
-    // its agent can't be held to, the bot's rules.
+    // its agent can't be held to, the bot's rules; for its agent's free models used up, those.
     const choice =
       failure?.kind === "auth_required"
         ? failureText(failure.choice, MODEL_TEXT_MAX_CHARS)
@@ -1420,7 +1429,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? failureText(turn.model, MODEL_TEXT_MAX_CHARS)
           : isRulesNotHeld(failure)
             ? RULES_CHOICE
-            : null;
+            : failure?.kind === "usage_limit" && failure.free
+              ? FREE_MODELS_CHOICE
+              : null;
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
@@ -1455,9 +1466,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     keepChanged(turn);
     if (status === "finished") markAnswered(turn);
     // A usage limit is the subscription's: a bot on another one goes on. One of the account before
-    // says nothing of the one signed in since.
+    // says nothing of the one signed in since. Its agent's free models used up are all of it only
+    // while it has no other: a bot on another provider's model goes on.
     const sameAccount = session?.account === limitReads?.account(session?.subscription ?? "");
-    if (failure?.kind === "usage_limit" && here && sameAccount) {
+    const all = failure?.kind === "usage_limit" && (!failure.free || hasOnlyFree(session?.agent));
+    if (all && here && sameAccount) {
       commitAs(turn.taskId, `${turn.prefix}:out`, "subscription.out", {
         subscriptionId: session.subscription,
         until: failed?.resetsAt ?? null,
@@ -2141,10 +2154,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     if (notice.kind === "folder_settings_off") {
       // Again only once something else is missing, whatever session, program or start says it.
-      const { helpers, mark } = notice;
+      const { helpers, mark, missing } = notice;
       commitAs(taskId, `folder-settings-off:${taskId}:${mark}`, "turn.notice", {
         taskId,
-        folderSettingsOff: { helpers },
+        folderSettingsOff: { helpers, ...(missing && { missing }) },
       });
       return;
     }
@@ -2322,6 +2335,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...(event.startedTaskId === undefined ? {} : { startedTaskId: event.startedTaskId }),
           ...engineFields(turn.engine.get(itemId)),
           ...(filesRead.length > 0 && { filesRead }),
+          ...(status === "completed" && event.onlyReads === true && { onlyReads: true }),
         };
         if (kind === "tool_call") turn.reported.set(itemId, shown);
         const write = () => {
@@ -2901,14 +2915,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     const canSteer = adapter.capabilities().canSteer && message.via === undefined;
     const subscription = bot.subscription ?? bot.agent;
-    const { choice, fastUnavailable } =
-      machine === undefined
-        ? choiceFor(task, bot, modelsOf(bot))
-        : choiceFor(
-            ...([task, bot, machines?.models(machine, bot.agent) ?? null] as const),
-            adapter.capabilities(),
-          );
+    const models =
+      machine === undefined ? modelsOf(bot) : (machines?.models(machine, bot.agent) ?? null);
+    const { choice, fastUnavailable } = choiceFor(
+      ...([task, bot, models] as const),
+      machine === undefined ? undefined : adapter.capabilities(),
+    );
     turn.model = choice.model;
+    // What a bot read of a Google account goes with its every message, whatever started this run.
+    const notGoogles = record.view((state) =>
+      googleRunRefused(state, task.botId, bot.agent, choice.model, models),
+    );
+    if (notGoogles !== undefined)
+      return finish(turn, "failed", { kind: "other" }, notGoogles, true);
     // The subscription is kept on the turn as it begins: what it reports, and how it ends, are
     // that subscription's, whatever the bot runs on later. So are its model and folder, which a
     // restart's attempt must still be on: the folder by a digest of its path, as no path goes in

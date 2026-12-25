@@ -190,8 +190,8 @@ jobs:
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/older-clients.json"
           node -e '
             const ran = require(process.argv[1]);
-            if (ran.numTotalTests !== 200 || ran.numPassedTests !== 200) {
-              console.error("Expected 200 connected cases to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
+            if (ran.numTotalTests !== 201 || ran.numPassedTests !== 201) {
+              console.error("Expected 201 connected cases to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
               process.exit(1);
             }
           ' "$RUNNER_TEMP/older-clients.json"
@@ -430,6 +430,8 @@ jobs:
       - name: The packaged engine runs on a plain Ubuntu 24.04 server
         run: |
           home="$RUNNER_TEMP/engine"
+          # Fetched first, in three tries: Docker's server sometimes answers with an error of its own.
+          for wait in 10 30 0; do docker pull --quiet ubuntu:24.04 && break; sleep "$wait"; done
           libraries=$(docker run --rm ubuntu:24.04 ldconfig -p)
           if grep -F libatomic.so.1 <<< "$libraries"; then
             echo "ubuntu:24.04 has a libatomic of its own, so this run proves nothing." >&2
