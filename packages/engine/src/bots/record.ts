@@ -104,6 +104,7 @@ import { REPORT_ID_PREFIX } from "../worker.ts";
 import { shownList } from "../agents/models.ts";
 import {
   forgetGoogleRead,
+  forgetGoogleReadIn,
   googleChoiceRefused,
   googleReads,
   markGoogleRead,
@@ -2368,6 +2369,9 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     // What its tasks' tools started goes with them, as a deleted task's does.
     db.prepare(`DELETE FROM handoffs WHERE source_task_id IN (${TASKS})`).run(id);
     db.prepare(`DELETE FROM retries WHERE task_id IN (${TASKS})`).run(id);
+    for (const task of db.prepare("SELECT id FROM tasks WHERE bot_id = ?").all(id)) {
+      forgetGoogleReadIn(db, String(task.id));
+    }
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM deleted_runs WHERE bot_id = ?").run(id);
     // What its runs used stays, with nothing left of it.

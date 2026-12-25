@@ -1,5 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
 import { hashText } from "../bots/files.ts";
+import {
+  forgetGoogleReadIn,
+  passGoogleRead,
+  passNamedReads,
+} from "../connections/google-models.ts";
 import type { Payload, Projector, StoredEvent } from "../types.ts";
 import type { BotCheckIns, PersonShown } from "../wire/frames.ts";
 import { nextRun, type Schedule } from "./schedule.ts";
@@ -444,6 +449,9 @@ export function botChanged(
     db.prepare(
       "DELETE FROM check_in_runs WHERE check_in_id IN (SELECT id FROM check_ins WHERE bot_id = ?)",
     ).run(botId);
+    for (const { id } of db.prepare("SELECT id FROM check_ins WHERE bot_id = ?").all(botId)) {
+      forgetGoogleReadIn(db, String(id));
+    }
     db.prepare("DELETE FROM check_ins WHERE bot_id = ?").run(botId);
   }
 }
@@ -539,9 +547,11 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       made.askedFor === false ? 0 : 1,
       keptFor(event.payload.speaker),
     );
+    passGoogleRead(db, made.startedByTask, made.id);
   },
   "checkin.changed"(db, event) {
     setFields(db, idOf(event), event.payload.fields as Payload);
+    passNamedReads(db, event, idOf(event));
     // Only a change of its words says who they are from now (`SENDER` in `turns/speaker.ts`).
     if (event.payload.speaker !== undefined) {
       const { rest, named } = event.payload.speaker as Payload;
@@ -607,6 +617,7 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     const id = idOf(event);
     db.prepare("DELETE FROM check_in_runs WHERE check_in_id = ?").run(id);
     db.prepare("DELETE FROM check_ins WHERE id = ? AND removed_at IS NOT NULL").run(id);
+    forgetGoogleReadIn(db, id);
   },
   "checkin.ran"(db, event) {
     const run = event.payload.run as Omit<CheckInRun, "firedAt">;

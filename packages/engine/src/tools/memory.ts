@@ -8,6 +8,7 @@ import {
   replace,
   type MemoryPlace,
 } from "../memory/index.ts";
+import { NOT_IN_PROFILE } from "../connections/google-models.ts";
 import { readIn, wordsCount, wordsMayManage, wordsMayUseProfile } from "../turns/speaker.ts";
 import type { MemoryScope, MemorySource } from "../wire/frames.ts";
 import { defineTool, refuse, type Tool, type ToolContext } from "./tool.ts";
@@ -38,10 +39,11 @@ const NO_TURN = "This task has no turn running, so you may not change what is re
 /**
  * Why a turn may not change the scope's memory; undefined when it may. A turn with a word said with
  * only `operate`, or that read one in another chat, changes no more than the task's own notes, and
- * one that read anyone else's leaves the profile as it is. Where it counts who wrote what
+ * one that read anyone else's leaves the profile as it is. `adds`: it would put new words there, which
+ * a chat that read a Google account doesn't in the profile. Where it counts who wrote what
  * (`wordsCount`), a call with no turn running changes nothing: there are no words to go by.
  */
-function whyNot(context: ToolContext, scope: MemoryScope): string | undefined {
+function whyNot(context: ToolContext, scope: MemoryScope, adds: boolean): string | undefined {
   const { record, botId, turnId } = context;
   if (turnId === undefined && record.view(wordsCount)) return NO_TURN;
   const read = record.view((state) => readIn(state, turnId));
@@ -50,6 +52,9 @@ function whyNot(context: ToolContext, scope: MemoryScope): string | undefined {
     if (!record.view((state) => state.bot(botId)?.usesProfile === true))
       return "You don't use the person's profile: the person turned it off for you.";
     if (!mayUseProfile(context)) return NOT_THEIR_PROFILE;
+    // Every bot is given the profile, whatever it runs on.
+    if (adds && record.view((state) => state.googleReadIn(context.taskId)).length > 0)
+      return NOT_IN_PROFILE;
   }
   const manages = read !== "operate" && record.view((state) => wordsMayManage(state, turnId));
   return scope === "task" || manages ? undefined : NOT_THEIR_MEMORY;
@@ -60,9 +65,9 @@ const mayUseProfile = ({ record, turnId }: ToolContext): boolean =>
   record.view((state) => readIn(state, turnId) === undefined && wordsMayUseProfile(state, turnId));
 
 /** Where the bot's memory is; the profile only for a bot that uses it, in a turn whose words may. */
-function placeFor(context: ToolContext, scope: MemoryScope): MemoryPlace {
+function placeFor(context: ToolContext, scope: MemoryScope, adds = true): MemoryPlace {
   const { record, botsRoot, profile, saving } = context;
-  const why = whyNot(context, scope);
+  const why = whyNot(context, scope, adds);
   if (why !== undefined) refuse(why);
   const theirs = !context.elsewhere && mayUseProfile(context);
   return { record, botsRoot, ...(theirs && { profile }), ...(saving && { saving }) };
@@ -80,7 +85,7 @@ function leftOut(context: ToolContext, scope: MemoryScope, text: string): string
   const then =
     scope === "personal"
       ? "Tell the person that it's too long, and suggest what to shorten."
-      : whyNot(context, "bot") !== undefined
+      : whyNot(context, "bot", true) !== undefined
         ? "Tell the person that it's too long."
         : "Shorten your memory now: put notes that belong together into one with replace_memory, " +
           "and forget what is no longer true. Forgotten notes go to the archive, and the person " +
@@ -154,7 +159,7 @@ export const forgetTool = defineTool({
   },
   run({ scope, item }, context) {
     const { botId, taskId } = context;
-    const place = placeFor(context, scope);
+    const place = placeFor(context, scope, false);
     const gone = forget(place, botId, taskId, scope, item, sourceOf(context), Date.now());
     if (gone === undefined) return refuse(`Nothing like that is in ${WHERE[scope]}.`);
     return { text: `Forgot from ${WHERE[scope]}: ${gone}`, title: gone };

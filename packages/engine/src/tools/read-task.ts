@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { guardMarks } from "@clawtrate/agents";
+import { cantBeGiven, keptFromCall } from "../connections/google-models.ts";
 import { writerTold } from "../moved-writer.ts";
 import { withQuotes } from "../turns/quotes.ts";
 import { chatNoteText } from "../turns/chat-note.ts";
@@ -129,7 +130,10 @@ export const readTask = defineTool({
         checkInId !== null && fromBot === task.botId && state.checkIn(checkInId) ? [checkInId] : [],
       ),
     );
+    const held = keptFromCall(context, [id]);
+    if (held !== undefined) return refuse(cantBeGiven(held));
     context.turnReads?.read(context, { chats: [id], routines });
+    context.record.passGoogleRead([id], taskId);
     const { earlier } = read;
     const bots = context.record.view((state) => state.bots());
     const whose = (message: Message) => {
