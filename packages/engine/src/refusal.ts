@@ -16,7 +16,7 @@ export type RefusalReason =
   | "no-address"
   /** `pair --tailscale`: Tailscale can't serve the engine. */
   | "tunnel"
-  /** `lan on` or `lan off`: the engine can't listen on the local network, or refused to. */
+  /** `lan on`, `lan off`, `pair --lan`: the engine can't listen on the local network, or refused. */
   | "lan"
   /** `pair` run as root, and the engine couldn't confirm it was the computer's administrator. */
   | "not-administrator"
@@ -30,6 +30,8 @@ export type RefusalReason =
   | "mark-not-administrator"
   /** The tunnel took too long to answer; no code was made. */
   | "slow"
+  /** On Windows: the engine's home is refused or couldn't be checked, or this can't write in it. */
+  | "home"
   /** The home's settings file can't be read or understood. */
   | "settings"
   /** A link, a folder or a file the engine did not write is at the service's unit's path. */

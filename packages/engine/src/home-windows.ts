@@ -11,10 +11,11 @@
 // inherited by what is made in it, and checks it again. A command that reaches the engine never
 // makes one. What is checked is the home's full path, and that is the one used from then on.
 import { execFile } from "node:child_process";
-import { lstatSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { win32 } from "node:path";
 import { promisify } from "node:util";
 import { CONTROL_FILE, CONTROL_FILE_NEW } from "./control-windows.ts";
+import { Refusal } from "./refusal.ts";
 
 /** A folder above the home, the home, a folder in it, or a file in it. */
 export type HomePlace = "above" | "home" | "folder" | "file";
@@ -104,6 +105,18 @@ const CHANGE_RIGHTS = DELETE | 0x40000 | 0x80000 | 0x10000000 | 0x40;
 /** What lets an account add a file, a folder or a link to a folder. */
 const ADD_RIGHTS = 0x2 | 0x4 | 0x40000000;
 
+/** What to do about a home, or a folder above it, that can't be used as it is. */
+const ANOTHER =
+  "Name a folder that isn't there yet with --home, and the engine makes it private to you.";
+/** The same, below a folder that others can change: only a place outside it helps. */
+const outside = (path: string): string => {
+  const { root } = win32.parse(path);
+  return path === root
+    ? "Give the engine a home on another disk with --home."
+    : `Give the engine a new home outside it with --home, such as ${win32.join(root, "clawtrate-engine")}.`;
+};
+const MOVE_OUT = "Move it out of the engine's home, then try again.";
+
 const notLocal = (home: string) =>
   `${home} is not a folder on this computer's own disk; give the engine a home there.`;
 
@@ -132,6 +145,7 @@ export function judgeWindowsHome(
   let addable: string | undefined;
   for (const [index, [path, place]] of paths.entries()) {
     const item = facts.items[index];
+    const inHome = place === "folder" || place === "file";
     if (item === "missing") {
       // A folder missing above the home is made with it, and the home is made inside it: only
       // where no other account could first put a link in its place, for the home to go through.
@@ -145,22 +159,34 @@ export function judgeWindowsHome(
       continue;
     }
     if (item === undefined || item === "error" || item === "unread") {
-      return refused(`The engine could not check who can open ${path}.`);
+      return refused(
+        `The engine could not check who can open ${path}. ${inHome ? "Try again in a moment. If this stays, move it out of the engine's home." : place === "home" ? ANOTHER : outside(path)}`,
+      );
     }
     if ((item.attributes & REPARSE_POINT) !== 0) {
-      return refused(`${path} is a link or a junction; the engine reads nothing through one.`);
+      return refused(
+        `${path} is a link or a junction; the engine reads nothing through one. ${inHome ? "Put what it leads to in its place, then try again." : "Give --home the full path it leads to."}`,
+      );
     }
     const folder = (item.attributes & DIRECTORY) !== 0;
     if (place === "file" ? folder : !folder) {
       return refused(
         place === "file"
-          ? `${path} is not a file the engine made; it is left as it is.`
-          : `${path} is not a folder.`,
+          ? `${path} is not a file the engine made; it is left as it is. ${MOVE_OUT}`
+          : `${path} is not a folder. ${inHome ? MOVE_OUT : place === "home" ? ANOTHER : "Give --home a path that goes through folders only."}`,
       );
     }
     const owners = place === "above" ? [...ours, TRUSTED_INSTALLER] : ours;
     if (item.owner === undefined || !owners.includes(item.owner)) {
-      return refused(`${path} belongs to another account; the engine leaves it as it is.`);
+      return refused(
+        `${path} belongs to another account; the engine leaves it as it is. ${
+          place === "above"
+            ? outside(path)
+            : place === "home"
+              ? ANOTHER
+              : "Make yourself its owner in its advanced security settings, then try again."
+        }`,
+      );
     }
     const grants = (item.aces ?? []).filter((ace) => !DENY_TYPES.includes(ace.type));
     if (place === "above") {
@@ -173,7 +199,7 @@ export function judgeWindowsHome(
       const rights = win32.dirname(path) === path ? CHANGE_RIGHTS & ~DELETE : CHANGE_RIGHTS;
       if (item.aces === null || may(rights)) {
         return refused(
-          `Another account on this computer can move or change ${path}; give the engine a home only you can change.`,
+          `Another account on this computer can move or change ${path}. ${outside(path)}`,
         );
       }
       addable = may(ADD_RIGHTS) ? path : undefined;
@@ -202,7 +228,7 @@ export function judgeWindowsHome(
     );
     if (place !== "file" && !passes) {
       return refused(
-        `${path} does not pass its access list on to what is made in it; the engine leaves it as it is.`,
+        `${path} does not pass its access list on to what is made in it; the engine leaves it as it is. In its advanced security settings, have your own entry apply to this folder, subfolders and files, then try again.`,
       );
     }
   }
@@ -407,10 +433,7 @@ const whyNoFacts = (error: unknown): string =>
   // Node ends a run that is over its time (`POWERSHELL_MS`), and says so.
   (error as { killed?: boolean } | undefined)?.killed === true
     ? "Windows PowerShell took too long. Try again in a moment."
-    : "Windows PowerShell couldn't run its check. A security program or a rule on this computer may be blocking it.";
-
-/** The control files, which the channel itself judges and replaces (`control-windows.ts`). */
-const CONTROL_NAMES = new Set<string>([CONTROL_FILE, CONTROL_FILE_NEW]);
+    : "Windows PowerShell couldn't run its check. A security program or a rule on this computer may be blocking it. Allow it there, then try again.";
 
 /** Checks a home as `checkWindowsHome` does; tests stand in for it on other systems. */
 export type WindowsHomeCheck = (
@@ -420,8 +443,8 @@ export type WindowsHomeCheck = (
 
 /**
  * Checks the home at `home` for `serve` (which makes it when missing) or for a command that reaches
- * it (`reach`, which finds it `missing`); throws a line when it is refused. Gives the full path it
- * checked, the one to use for everything in the home from then on.
+ * it (`reach`, which finds it `missing`); throws a `home` refusal when it is refused. Gives the full
+ * path it checked, the one to use for everything in the home from then on.
  */
 export async function checkWindowsHome(
   home: string,
@@ -430,9 +453,9 @@ export async function checkWindowsHome(
 ): Promise<{ home: string; found: "missing" | "ready" }> {
   // Two separators first, in any mix, name another computer or a device. `resolve` reads one that
   // is not complete, as `\\server` is, as a folder on this disk, while Windows would not.
-  if (/^[\\/]{2}/.test(home)) throw new Error(notLocal(home));
+  if (/^[\\/]{2}/.test(home)) throw new Refusal(notLocal(home), "home");
   const full = win32.resolve(home);
-  if (!plainPath(full)) throw new Error(notLocal(home));
+  if (!plainPath(full)) throw new Refusal(notLocal(home), "home");
   const { root } = win32.parse(full);
   const above: [string, HomePlace][] = [];
   for (let at = win32.dirname(full); ; at = win32.dirname(at)) {
@@ -459,10 +482,10 @@ export async function checkWindowsHome(
         make,
       );
     } catch (error) {
-      throw new Error(`${could}: ${whyNoFacts(error)}`, { cause: error });
+      throw new Refusal(`${could}: ${whyNoFacts(error)}`, "home", { cause: error });
     }
     const facts = parseHomeFacts(stdout, paths.length);
-    if (facts === undefined) throw new Error(`${could}: ${whyNoFacts(undefined)}`);
+    if (facts === undefined) throw new Refusal(`${could}: ${whyNoFacts(undefined)}`, "home");
     // A command opens none of the record's copies, so it judges none.
     const copies = use === "serve" ? facts.copies : [];
     const found = copies.map((name) => [win32.join(full, name), "file"] as const);
@@ -471,22 +494,12 @@ export async function checkWindowsHome(
   let verdict = await judged(false);
   // Made, then judged again as it now is: one that was there all along is judged as it is.
   if (verdict === "make") verdict = await judged(true);
-  if (verdict === "make") throw new Error(`The engine could not make its home ${home}.`);
-  if (typeof verdict === "object") throw new Error(verdict.refused);
-  if (verdict === "missing") return { home: full, found: verdict };
-  // A file with another name could be read or changed through it.
-  for (const [path, place] of paths) {
-    if (place !== "file" || CONTROL_NAMES.has(win32.basename(path))) continue;
-    let found;
-    try {
-      found = lstatSync(path);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-      throw error;
-    }
-    if (!found.isFile() || found.nlink !== 1) {
-      throw new Error(`${path} has more than one name; the engine leaves it as it is.`);
-    }
+  if (verdict === "make") {
+    throw new Refusal(
+      `The engine could not make its home ${home}. Name another folder with --home.`,
+      "home",
+    );
   }
-  return { home: full, found: "ready" };
+  if (typeof verdict === "object") throw new Refusal(verdict.refused, "home");
+  return { home: full, found: verdict };
 }

@@ -16,6 +16,7 @@ import {
   type HomePlace,
 } from "../src/home-windows.ts";
 import { LAN_FOLDER } from "../src/lan/key.ts";
+import { refusalJson } from "../src/refusal.ts";
 import { PROFILE_FOLDER } from "../src/memory/index.ts";
 import { asideName, copyName, RECORD } from "../src/record-copy.ts";
 import { defaultServeHome, sharingOffCommand } from "../src/serve.ts";
@@ -107,7 +108,7 @@ describe("the Windows home check", () => {
     );
     const movable = usual({ 1: `16|${ADMINS}|${ABOVE};${ace(USERS, 0x10000, 0)}` });
     await expect(checkWindowsHome(HOME, "serve", factsFor(movable))).rejects.toThrow(
-      "Another account on this computer can move or change C:\\Users;",
+      "Another account on this computer can move or change C:\\Users. Give the engine a new home outside it with --home, such as C:\\clawtrate-engine.",
     );
   });
 
@@ -233,12 +234,14 @@ describe("the Windows home check", () => {
     for (const more of [0x40, 0x40000, 0x80000]) {
       await expect(
         checkWindowsHome("D:\\engine", "serve", on(root(MODIFY | more))),
-      ).rejects.toThrow("can move or change D:\\;");
+      ).rejects.toThrow(
+        "can move or change D:\\. Give the engine a home on another disk with --home.",
+      );
     }
     // A folder below the root can be deleted, so there the same entry is refused.
     const below = factsFor([root(READ), root(MODIFY), `16|${ME}|${ace(ME)}`, "missing"]);
     await expect(checkWindowsHome("D:\\bots\\engine", "serve", below)).rejects.toThrow(
-      "can move or change D:\\bots;",
+      "can move or change D:\\bots. Give the engine a new home outside it with --home, such as D:\\clawtrate-engine.",
     );
   });
 
@@ -294,7 +297,7 @@ describe("the Windows home check", () => {
     const failing = (error: object): HomeFactsReader => {
       return () => Promise.reject(Object.assign(new Error("Command failed"), error));
     };
-    const blocked = `Windows PowerShell couldn't run its check. A security program or a rule on this computer may be blocking it.`;
+    const blocked = `Windows PowerShell couldn't run its check. A security program or a rule on this computer may be blocking it. Allow it there, then try again.`;
     for (const [error, why] of [
       [{ code: "ENOENT", killed: false }, blocked],
       [{ code: 1, killed: false }, blocked],
@@ -312,6 +315,91 @@ describe("the Windows home check", () => {
       timeout: 50,
     }).catch((error: object) => error);
     await expect(checkWindowsHome(HOME, "reach", failing(late))).rejects.toThrow("took too long");
+  });
+
+  it("#2107: every refusal says what to do next, and has a reason of its own for --json", async () => {
+    const [root, users, home] = [0, 1, 3];
+    const at = (name: string) => SERVE_PLACES.findIndex(([each]) => each === name) + 4;
+    const fresh =
+      "Name a folder that isn't there yet with --home, and the engine makes it private to you.";
+    const outside =
+      "Give the engine a new home outside it with --home, such as C:\\clawtrate-engine.";
+    const owner = "Make yourself its owner in its advanced security settings, then try again.";
+    const out = "Move it out of the engine's home, then try again.";
+    const theirs = `16|${OTHER}|${ABOVE}`;
+    const cases: [Record<number, string>, string][] = [
+      [{ [users]: "error" }, `could not check who can open C:\\Users. ${outside}`],
+      [{ [home]: "error" }, `could not check who can open ${HOME}. ${fresh}`],
+      [
+        { [at("bots")]: "error" },
+        "Try again in a moment. If this stays, move it out of the engine's home.",
+      ],
+      [{ [users]: "1040" }, "reads nothing through one. Give --home the full path it leads to."],
+      [{ [at("bots")]: "1040" }, "Put what it leads to in its place, then try again."],
+      [
+        { [users]: `32|${ME}|${PRIVATE}` },
+        "C:\\Users is not a folder. Give --home a path that goes through folders only.",
+      ],
+      [{ [home]: `32|${ME}|${PRIVATE}` }, `${HOME} is not a folder. ${fresh}`],
+      [{ [at("bots")]: `32|${ME}|${PRIVATE}` }, `\\bots is not a folder. ${out}`],
+      [
+        { [at("record.sqlite")]: `16|${ME}|${PRIVATE}` },
+        `not a file the engine made; it is left as it is. ${out}`,
+      ],
+      [{ [root]: theirs }, "Give the engine a home on another disk with --home."],
+      [
+        { [users]: theirs },
+        `C:\\Users belongs to another account; the engine leaves it as it is. ${outside}`,
+      ],
+      [
+        { [home]: theirs },
+        `${HOME} belongs to another account; the engine leaves it as it is. ${fresh}`,
+      ],
+      [{ [at("bots")]: theirs }, owner],
+      [
+        { [home]: `16|${ME}|${ace(ME, FULL, 0)}` },
+        "have your own entry apply to this folder, subfolders and files, then try again.",
+      ],
+    ];
+    for (const [changed, says] of cases) {
+      const failed = await checkWindowsHome(HOME, "serve", factsFor(usual(changed))).catch(
+        (error: unknown) => error,
+      );
+      expect((failed as Error).message).toContain(says);
+      expect(refusalJson(failed)).toBe('{"refused":"home"}\n');
+    }
+    for (const failing of [
+      checkWindowsHome("\\\\server\\share", "reach"),
+      checkWindowsHome(HOME, "reach", () => Promise.reject(new Error("no"))),
+      checkWindowsHome(HOME, "reach", () => Promise.resolve("")),
+    ]) {
+      expect(refusalJson(await failing.catch((error: unknown) => error))).toBe(
+        '{"refused":"home"}\n',
+      );
+    }
+  });
+
+  it("#2107: names a home that passes where Codex may change every folder in the profile", async () => {
+    // What a sandboxed Codex adds to each of them when it works in the profile folder itself.
+    const codex = ace("S-1-5-21-1-2-3-1009", 0x1301bf);
+    const opened: HomeFactsReader = (paths, drive, at, make) =>
+      factsFor(
+        paths.map((path, index) => {
+          if (index > at) return "missing";
+          if (index === at) return make ? `16|${ME}|${ace(ME)}` : "missing";
+          return `16|${ME}|${ABOVE}${path.includes("AppData") ? `;${codex}` : ""}`;
+        }),
+      )(paths, drive, at, make);
+    const refused = await checkWindowsHome(
+      defaultServeHome("C:\\Users\\person", "win32"),
+      "serve",
+      opened,
+    ).catch((error: Error) => error.message);
+    expect(refused).toBe(
+      "Another account on this computer can move or change C:\\Users\\person\\AppData. Give the engine a new home outside it with --home, such as C:\\clawtrate-engine.",
+    );
+    const named = / as (\S+)\.$/.exec(String(refused))![1]!;
+    expect(await checkWindowsHome(named, "serve", opened)).toEqual({ home: named, found: "ready" });
   });
 
   it("#2107: refuses what it can't read or understand", async () => {
