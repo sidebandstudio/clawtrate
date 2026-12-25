@@ -99,6 +99,15 @@ const shared = async (engine: StandInEngine, linkId = "link-1") => {
     ok: true,
   });
 };
+/** Bea took the app away in Discord at that time, and Discord says so now. */
+const takenAway = (at: number) => {
+  const event = {
+    type: "APPLICATION_DEAUTHORIZED",
+    timestamp: new Date(at).toISOString(),
+    data: { user: { id: BEA } },
+  };
+  return world.post(world.discord.request("/discord/events", { type: 1, event }, world.now()));
+};
 const send = (engine: StandInEngine, delivery: ChatDelivery, what: object, more: object = {}) =>
   engine.call({
     kind: "send",
@@ -880,17 +889,24 @@ describe("Discord", () => {
     const engine = await world.engine({}, own);
     await link(engine);
     world.pass(2_000);
-    const gone = {
-      type: 1,
-      event: {
-        type: "APPLICATION_DEAUTHORIZED",
-        timestamp: new Date(world.now()).toISOString(),
-        data: { user: { id: BEA } },
-      },
-    };
-    const answer = await world.post(world.discord.request("/discord/events", gone, world.now()));
-    expect(answer.status).toBe(204);
+    expect((await takenAway(world.now())).status).toBe(204);
     expect(await engine.seen("event")).toMatchObject({ kind: "removed", why: "app-removed" });
+  });
+
+  it.each([
+    ["leaves a linking begun since", LINES.chosen()],
+    ["ends one begun before", LINES.notLinked()],
+  ])("#5531: Discord's late word that the app was taken away %s", async (does, line) => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    world.pass(2_000);
+    const earlier = world.now();
+    world.pass(2_000);
+    await signIn(engine);
+    world.pass(2_000);
+    await takenAway(does.startsWith("leaves") ? earlier : world.now());
+    const place = { type: 1, name: "clawtrate", options: [{ type: 1, name: "link" }] };
+    expect((await said(command(place))).value.data.content).toBe(line);
   });
 
   it("#4187: neither a token of a command nor a word or a name is kept or logged", async () => {
