@@ -252,6 +252,27 @@ describe("F-627 on the engine: a new bot's setup ask", () => {
     await until(me.client, () => asks.forTask(ada, me.client.state) === null);
   });
 
+  it("#1604: an ask kept while the bot list is missing is still offered once the list is there", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const first = await bot(me, "Ada");
+    const asks = createSetupAsks(
+      me.client.store.get,
+      vi.fn() as Parameters<typeof createSetupAsks>[1],
+      vi.fn(),
+    );
+    me.client.store.subscribe(asks.reconcile);
+    const at = stamp(me.client);
+    // The connection drops before the made line's Open: the same engine, with no list read yet.
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    asks.created(first, newBotSetup(first, JOB, at, false, true));
+
+    me.clock.advance(RETRY_FIRST_MS);
+    const ada = await listedMain(me.client, first);
+    expect(asks.forTask(ada, me.client.state)?.state).toBe("unasked");
+  });
+
   it.each([true, false])(
     "#1604: a bot deleted and made again under its id while the phone was away gets none of the old ask (automatic: %s)",
     async (automatic) => {

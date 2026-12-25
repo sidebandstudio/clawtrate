@@ -20,8 +20,11 @@ type Pending = PhoneAsk & {
   key: string | null;
   sessionId: string | null;
   messageId: string | null;
-  /** When the engine made the bot: one made again under its id is another (#1604). */
-  createdAt: number | undefined;
+  /**
+   * When the engine made the bot: one made again under its id is another (#1604). Null when kept
+   * before the bot list was read: the list's first one is taken. Undefined from an engine without.
+   */
+  createdAt: number | undefined | null;
 };
 
 /** A cached roster from a different connection cannot confirm either presence or removal. */
@@ -32,6 +35,8 @@ function listed(state: ClawtrateState, botId: string): Bot | false | null {
 
 const botListed = (state: ClawtrateState, ask: Pending) => {
   const bot = listed(state, ask.botId);
+  // In place, so an ask already offered stays the one kept.
+  if (bot && ask.createdAt === null) ask.createdAt = bot.createdAt;
   return bot && bot.createdAt === ask.createdAt;
 };
 
@@ -83,7 +88,7 @@ export function createSetupAsks(
         key: null,
         sessionId: null,
         messageId: null,
-        createdAt: bot ? bot.createdAt : undefined,
+        createdAt: bot ? bot.createdAt : null,
       });
       changed();
     },
