@@ -8,6 +8,7 @@ import { taskInSync, type SyncPhase } from "./live-flags.ts";
 import {
   lineText,
   OTHER_WORDS,
+  LocalNetworkButton,
   unreachedWords,
   waitLine,
   type WaitStage,
@@ -102,6 +103,8 @@ export type Strip = {
   countdown: boolean;
   /** The wait for the engine: its bot at work beside the line, in place of the dot. */
   scene?: true;
+  /** Beside its action, a button opens System Settings (`LocalNetworkButton`). */
+  settings?: true;
   /** The whole line shows, on as many rows as it needs, and the band grows with it. */
   whole?: true;
 };
@@ -142,6 +145,9 @@ export function stripFor(
       more: unreached.code ? OTHER_WORDS.runOnce(unreached.code) : lineText(unreached.line),
       action: "tryAgain",
       countdown: false,
+      // What to check on the local network is more than one row.
+      ...(otherComputer?.lan && { whole: true as const }),
+      ...(unreached.settings && { settings: true as const }),
     };
   // This Mac's background bots, the app on them: their engine stopped.
   if (backgroundStopped(connection))
@@ -364,6 +370,7 @@ export function StatusStrip({
         data-testid="status-strip"
         {...(scene ? { "data-scene": "" } : {})}
         {...(strip.whole ? { "data-whole": "" } : {})}
+        {...(strip.settings ? { "data-settings": "" } : {})}
         title={strip.more ? `${text} · ${strip.more}` : text}
       >
         {scene ? (
@@ -382,7 +389,12 @@ export function StatusStrip({
           ) : (
             <strong {...(scene ? { className: "wait-line" } : {})}>{text}</strong>
           )}
-          {strip.more && <span>· {strip.more}</span>}
+          {strip.more && (
+            <span>
+              <span className="strip-between">· </span>
+              {strip.more}
+            </span>
+          )}
         </span>
         {/* On a phone the button is its chevron alone, so the strip stays one line and its
             state stays whole; its name is the same everywhere. */}
@@ -399,6 +411,7 @@ export function StatusStrip({
             <ChevronIcon className="strip-short" />
           </button>
         )}
+        {strip.settings && <LocalNetworkButton />}
         {strip.action && (
           <button
             type="button"

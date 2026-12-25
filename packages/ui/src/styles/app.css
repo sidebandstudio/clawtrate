@@ -2869,6 +2869,28 @@ button.thread-link:hover {
     display: inline;
   }
 
+  /* A whole line has the strip's width, under its state, and two buttons a row of their own. */
+  .status-strip[data-whole] .status-strip-text {
+    flex-wrap: wrap;
+  }
+
+  .status-strip[data-whole] .status-strip-text > span {
+    flex: 1 0 100%;
+  }
+
+  .status-strip[data-whole] .strip-between {
+    display: none;
+  }
+
+  .status-strip[data-settings] {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .status-strip[data-settings] .status-strip-text {
+    flex: 1 0 calc(100% - 18px);
+  }
+
   /* The phone's disclosure is its chevron alone. */
   .status-strip .strip-detail-toggle {
     padding: 0 7px;

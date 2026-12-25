@@ -24,7 +24,7 @@ import { readdirSync, readFileSync, realpathSync, statSync, symlinkSync } from "
 import { connect as tcpConnect } from "node:net";
 import { join } from "node:path";
 import { connect as tlsConnect, createServer as createTlsServer, type TLSSocket } from "node:tls";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import {
   bot,
@@ -40,8 +40,12 @@ import {
   windowsTailscaleStandIn,
 } from "../../../packages/engine/test/tailscale-stand-in.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { withOtherComputer, type KeptComputer } from "../src/host/other-computer.ts";
 import { phoneWifiHost, type OwnerEngine } from "../src/host/phone-wifi.ts";
+import { startHostRuntime } from "../src/host/runtime.ts";
+import { dialSameComputer } from "../src/host/same-computer.ts";
 import { scriptedAgents } from "../src/engine/scripted-agents.ts";
+import { givenSetupLink } from "../src/main/other-computer-commands.ts";
 
 const NAME = TAILSCALE_NAME;
 const REPLY = "Hello from the scripted bot.";
@@ -298,5 +302,100 @@ describe("#2112: With Tailscale, from the desktop host to a second app", () => {
     ]);
     // Nothing Tailscale printed was kept in the engine's home.
     expect(files(home).filter((path) => readFileSync(path).includes(TAILSCALE_MARKER))).toEqual([]);
+  }, 60_000);
+});
+
+describe("#5423: With Tailscale, from the desktop host to Clawtrate on another Mac", () => {
+  it("#5423: a code made with Tailscale on, pasted into Clawtrate on another Mac, connects it, and it is back after both start again", async () => {
+    const { stand, starter } = tailscaleHere();
+    const serve = await serveStandIn(stand);
+    const home = join(tempDir("tailscale-mac-"), "home");
+    const start = (port?: number) =>
+      startEngine({
+        home,
+        ownerSecret: SECRET,
+        agents: scriptedAgents(),
+        env: {},
+        tunnel: starter,
+        ...(port === undefined ? {} : { port }),
+      });
+    let engine = await start();
+    onTestFinished(() => engine.close());
+    const owner = await peer(`ws://127.0.0.1:${engine.port}/ws`);
+    await connected(owner.client);
+    const botId = await bot(owner, "Ada");
+    const { made } = await owner.client.command("task.create", { botId, title: "Beds" });
+    const taskId = made[0]!;
+    await owner.client.command("message.send", { taskId, text: "Hi" });
+    await replied(owner.client, botId, taskId);
+    const host = phoneWifiHost(owner.client as unknown as OwnerEngine);
+    onTestFinished(() => host.stop());
+    const code = await host.tailscaleCode(owner.client.state.connection.gatewayId!, () => true);
+    const { link } = code as { link: string };
+    // The engine's key goes along, and no pin: the address's own certificate is checked as ever.
+    const { key, pin } = parseEngineLink(link)!;
+    expect(key).toMatch(/^[\w-]{43}$/);
+    expect(pin).toBeUndefined();
+
+    // The app on another Mac: its own host and opener, whose sockets end at the stand-in.
+    let kept: KeptComputer | null = null;
+    const dialledAt: string[] = [];
+    const laptop = async () => {
+      const app = await withOtherComputer({
+        local: await startHostRuntime({
+          kind: "desktop",
+          displayName: "Clawtrate Desktop",
+          version: "0.2.0",
+          engine: {
+            home: join(tempDir("tailscale-laptop-"), "home"),
+            agents: scriptedAgents(),
+            env: {},
+          },
+        }),
+        store: {
+          load: async () => structuredClone(kept),
+          save: async (next) => ((kept = structuredClone(next)), true),
+        },
+        open: dialSameComputer({
+          home: join(tempDir("tailscale-none-"), "home"),
+          open: (url) => {
+            dialledAt.push(url);
+            return new WebSocket(url, { createConnection: serve.dial }) as unknown as EngineSocket;
+          },
+        }),
+        deviceName: "Laptop",
+      });
+      let stopped: Promise<void> | undefined;
+      const stop = () => (stopped ??= app.stop());
+      onTestFinished(stop);
+      return { app, stop };
+    };
+    const itsBots = (app: Awaited<ReturnType<typeof laptop>>["app"]) =>
+      vi.waitFor(
+        () => {
+          const { connection, bots } = app.client.state;
+          expect(connection).toMatchObject({
+            status: "connected",
+            otherComputer: { current: true },
+          });
+          expect(bots.map(({ name }) => name)).toEqual(["Ada"]);
+        },
+        { timeout: 20_000 },
+      );
+    const first = await laptop();
+    expect(await first.app.connect(givenSetupLink(link)!)).toEqual({ kind: "connected" });
+    await itsBots(first.app);
+    await vi.waitFor(() => expect(kept).toMatchObject({ host: NAME, key }));
+    expect(kept).not.toHaveProperty("lan");
+
+    // Both start again: the kept session is let in at the same address, once its engine showed its key.
+    await first.stop();
+    const { port } = engine;
+    await engine.close();
+    engine = await start(port);
+    dialledAt.length = 0;
+    const back = await laptop();
+    await itsBots(back.app);
+    expect(new Set(dialledAt)).toEqual(new Set([`wss://${NAME}/key`]));
   }, 60_000);
 });
