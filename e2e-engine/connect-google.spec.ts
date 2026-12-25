@@ -249,6 +249,50 @@ test("#4249: the owner connects a Google account, disconnects it while Google ca
   }
 });
 
+test("#5827: while Google is being told, the account's page stays as it was, and never says that Google may still list Clawtrate", async ({
+  page,
+}) => {
+  const { errors, remote, opened, owner, close } = await connections(page);
+  try {
+    const { continueGoogle } = await connect(page, ["Calendar"]);
+    await continueGoogle.click();
+    await expect.poll(() => opened.length).toBe(1);
+    await remote.browser.open(opened.at(-1)!);
+    const account = page.getByTestId("connections-account");
+    await expect(account.getByTestId("access-said")).toHaveText(
+      "Connected. All bot access is off.",
+    );
+
+    let answers = () => {};
+    const answered = new Promise<void>((done) => (answers = done));
+    remote.fake.beforeRevoke = () => answered;
+    await page.getByRole("button", { name: "Manage Google" }).click();
+    await page.getByRole("button", { name: /^Disconnect Google/ }).click();
+    // Whatever stands there, however short, on the way to the end.
+    const said = await page.evaluateHandle(() => {
+      const seen = { listed: false };
+      new MutationObserver(() => {
+        seen.listed ||= document.body.innerText.includes("Google may still list Clawtrate");
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
+      return seen;
+    });
+    const ask = page.getByTestId("connections-disconnect");
+    await ask.getByRole("button", { name: "Disconnect", exact: true }).click();
+    // The engine has ended every bot's access, and the page has heard that.
+    await expect
+      .poll(() => owner.state.connections!.accounts.map(({ revokePending }) => revokePending))
+      .toEqual([true]);
+    await expect(ask.getByRole("button", { name: "Disconnecting" })).toBeVisible();
+    await expect(account.getByTestId("access-notice")).toHaveCount(0);
+    answers();
+    await expect(account.getByTestId("access-notice")).toContainText("Account disconnected");
+    expect(await said.evaluate(({ listed }) => listed)).toBe(false);
+    expect(errors).toEqual([]);
+  } finally {
+    await close();
+  }
+});
+
 test("#4249: a permission added while a bot works is said as added, and an engine restarted under a sign-in leaves its card saying so", async ({
   page,
 }) => {
