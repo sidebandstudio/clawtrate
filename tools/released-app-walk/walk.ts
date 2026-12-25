@@ -197,6 +197,17 @@ const focusApp = () => ui(app(), "focus");
 
 // ---------------------------------------------------------------- the download
 
+// Whether Safari draws pages at all here: somebody else's, a plain one of ours, and the first page.
+for (const [name, address] of [
+  ["Safari on another website", "https://example.com/"],
+  ["Safari on the docs", "https://clawtrate.dev/docs/"],
+  ["Safari on the first page", "https://clawtrate.dev/"],
+] as const)
+  await step(name, async () => {
+    execFileSync("/usr/bin/open", ["-a", "Safari", address]);
+    await sleep(9000);
+  });
+
 const zipped = () => readdirSync(DOWNLOADS).filter((name) => /^Clawtrate/.test(name));
 const downloaded = join(DOWNLOADS, "Clawtrate.app");
 
