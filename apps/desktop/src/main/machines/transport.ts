@@ -290,8 +290,8 @@ function spawned(file: string, args: readonly string[], here: Here): ChildProces
       env,
       shell: false,
       windowsHide: true,
-      // Windows' `ssh` reads and writes these beside its connection, which needs overlapped ones.
-      stdio: windows ? "overlapped" : ["pipe", "pipe", "pipe"],
+      // The kind Windows' own `ssh` was tried with, as a connection that goes both ways at once.
+      stdio: windows && file === "ssh" ? "overlapped" : ["pipe", "pipe", "pipe"],
     });
   } catch {
     return null;
