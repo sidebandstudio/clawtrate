@@ -1139,7 +1139,7 @@ function closedStatus(home: string, said: ControlAnswer & { ok: false }): object
 }
 
 /** What `status` says of an engine not open to apps. */
-function closedLine(said: ControlAnswer & { ok: false }, program = PROGRAM_NAME): string {
+export function closedLine(said: ControlAnswer & { ok: false }, program = PROGRAM_NAME): string {
   const { version, failures, detail, service, copyGone } = said as Record<string, unknown>;
   if (said.reason === "settling") {
     return `The engine ${String(version)} is starting. It has changed its record for the new version and opens to apps in a few seconds.\n`;
