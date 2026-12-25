@@ -12,6 +12,7 @@ import {
   CARD_TEXT_MAX_CHARS,
   ENGINE_PROOF_MAX_CHARS,
   ENGINE_TICKET,
+  FOLDER_PARTS,
   FolderSettingsError,
   settingsRefusalOf,
   ENGINE_TICKET_ARGUMENT,
@@ -484,7 +485,14 @@ function fitsEvent(event: Members): boolean {
           notice.kind === "folder_asks_each" ||
           (notice.kind === "folder_settings_off" &&
             typeof notice.helpers === "boolean" &&
-            isName(notice.mark)) ||
+            isName(notice.mark) &&
+            maybe(
+              notice.missing,
+              (missing) =>
+                Array.isArray(missing) &&
+                missing.length <= FOLDER_PARTS.length &&
+                missing.every((part) => FOLDER_PARTS.includes(part)),
+            )) ||
           notice.kind === "engine_tools_ready")
       );
     }
@@ -588,7 +596,7 @@ function namedFields(event: Members, rules: BotRules | undefined): Members {
       const said = {
         warning: ["text"],
         tool_server_failed: ["name"],
-        folder_settings_off: ["helpers", "mark"],
+        folder_settings_off: ["helpers", "mark", "missing"],
       }[kind as string];
       return { ...named, notice: only(event.notice, ["kind", ...(said ?? [])]) };
     }

@@ -3866,11 +3866,15 @@ describe("the home's remote adapter", () => {
     const known = [
       { kind: "folder_asks_each" },
       { kind: "folder_settings_off", helpers: true, mark: "a1" },
+      { kind: "folder_settings_off", helpers: false, mark: "a", missing: ["commands", "tools"] },
     ];
     for (const notice of [
       ...known,
       { kind: "folder_settings_off", helpers: "yes", mark: "a1" },
       { kind: "folder_settings_off", helpers: true, mark: "n".repeat(NAME_CHARS + 1) },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: "tools" },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: ["tools", "a word"] },
+      { kind: "folder_settings_off", helpers: true, mark: "a1", missing: Array(5).fill("tools") },
     ])
       link.receive({ kind: "event", sid: open.sid, event: { type: "notice", notice } });
     expect(seen.flatMap((each) => (each.type === "notice" ? [each.notice] : []))).toEqual(known);

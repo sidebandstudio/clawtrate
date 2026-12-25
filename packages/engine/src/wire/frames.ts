@@ -1479,10 +1479,15 @@ export type TaskLine =
   | { kind: "folder-asks-each" }
   /**
    * `folder-settings-off`: the bot asks before changes and works without settings in its folder that
-   * don't go with it; `helpers`: and without the helpers and commands there. Once a task, and again
-   * when something else is missing. The sentence is `folderSettingsOffText`.
+   * don't go with it, and without what `missing` names of the folder. A line from before `missing`
+   * has `helpers` alone: without helpers and commands. Once a task, and again when something else is
+   * missing. The sentence is `folderSettingsOffText`.
    */
-  | { kind: "folder-settings-off"; helpers: boolean }
+  | {
+      kind: "folder-settings-off";
+      helpers: boolean;
+      missing?: readonly ("helpers" | "commands" | "tools" | "plugins")[];
+    }
   /**
    * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,
    * and the `rule` that refused it, each one line cut to `LINE_BLOCKED_CHARS`. A row in the chat,
@@ -2525,9 +2530,20 @@ export const folderAsksEachText = (bot: string): string =>
   `${bot} asks about every command, because its folder has Claude Code settings of its own.`;
 
 /** A `folder-settings-off` line's sentence, of the task's bot. */
-export const folderSettingsOffText = (bot: string, helpers: boolean): string =>
-  `${bot}'s folder has Claude Code settings that don't go with Ask before changes. ${bot} works ` +
-  `without them${helpers ? ", and without the folder's helpers and commands" : ""}.`;
+export function folderSettingsOffText(
+  bot: string,
+  {
+    helpers,
+    missing = helpers ? ["helpers", "commands"] : [],
+  }: Extract<TaskLine, { kind: "folder-settings-off" }>,
+): string {
+  const parts = missing.map((part) => (part === "tools" ? "connected tools" : part));
+  const all = parts.join(", ").replace(/, (?=[^,]*$)/u, " and ");
+  return (
+    `${bot}'s folder has Claude Code settings that don't go with Ask before changes. ${bot} works ` +
+    `without them${all && `, and without the folder's ${all}`}.`
+  );
+}
 
 /** `full`: the bot never asks. `ask`: it asks before acting. */
 export const PERMISSIONS = ["full", "ask"] as const;
