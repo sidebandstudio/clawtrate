@@ -51,7 +51,7 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "homelab, still connecting to homelab."
+  - button "homelab, connecting."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":

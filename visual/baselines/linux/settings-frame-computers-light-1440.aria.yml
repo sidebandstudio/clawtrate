@@ -27,8 +27,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "Devbox, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Computers":
   - heading "Computers" [level=3]

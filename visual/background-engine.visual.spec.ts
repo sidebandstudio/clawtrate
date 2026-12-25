@@ -208,21 +208,21 @@ const STATES: {
 }[] = [
   {
     name: "starting",
-    foot: "Connecting to this Mac…",
+    foot: "Connecting…",
     title: "Loading your bots",
     line: "They're starting on this Mac.",
     buttons: [],
   },
   {
     name: "loading",
-    foot: "Connecting to this Mac…",
+    foot: "Connecting…",
     title: "Loading your bots",
     line: "They're starting on this Mac.",
     buttons: [],
   },
   {
     name: "no-answer",
-    foot: "Connecting to this Mac…",
+    foot: "Connecting…",
     title: "Your bots on this Mac aren't responding",
     line: "Clawtrate keeps trying. If this goes on, restart this Mac.",
     buttons: ["Try now", "Open without them"],
@@ -620,8 +620,8 @@ const CHAT_STAYS: {
   engine: NonNullable<ClawtrateState["connection"]["backgroundEngine"]>;
   foot: string;
 }[] = [
-  { engine: { state: "starting", app: "on" }, foot: "Connecting to this Mac…" },
-  { engine: { state: "no-answer", app: "on" }, foot: "Connecting to this Mac…" },
+  { engine: { state: "starting", app: "on" }, foot: "Connecting…" },
+  { engine: { state: "no-answer", app: "on" }, foot: "Connecting…" },
   { engine: { state: "stopped", service: true, launcher: true, app: "on" }, foot: "Not running" },
   { engine: { state: "held", why: "failing", app: "on" }, foot: "Not connected" },
   { engine: { state: "too-old", version: "1.4.0", app: "on" }, foot: "Not connected" },
@@ -1161,7 +1161,7 @@ test.describe("When this Mac's background bots count as on screen", () => {
     await expect(page.getByTestId("background-screen")).toHaveCount(0);
     // It connects again, its bots not read yet: neither a cover nor the connection's own screen.
     await drop(page, OPEN, { status: "connecting" });
-    await expect(foot(page)).toContainText("Connecting to this Mac…");
+    await expect(foot(page)).toContainText("Connecting…");
     await expect(page.getByTestId("background-screen")).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Conversation" })).toBeVisible();
   });

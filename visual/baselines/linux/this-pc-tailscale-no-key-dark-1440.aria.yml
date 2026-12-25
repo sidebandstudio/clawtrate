@@ -23,8 +23,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This PC, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "This PC Your bots":
   - button "Back to Computers": Computers

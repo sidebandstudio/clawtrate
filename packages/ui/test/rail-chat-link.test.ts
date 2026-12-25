@@ -614,6 +614,8 @@ describe("A chat link taken while another computer connects", () => {
   it("#103: a link pressed aside, or still unanswered in time, opens nothing and leaves nothing behind", async () => {
     const app = await launch(windowOn("here", "connecting"));
     await app.settle();
+    // The rail's foot waits this long before it says that the computer isn't there.
+    await app.wait(2000);
     const listening = listenersOn();
     const timers = vi.getTimerCount();
     await app.link(1, TASK_LINK);
