@@ -1,7 +1,11 @@
 // Each start of OpenCode's program: what it is given of its own, and that none of it is ever shown.
 // Scripted only: no program and no model runs here.
 
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { tempDir } from "../../../../test/temp-dir.ts";
 import type { PermissionMode, ProgramLaunch } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { COPILOT } from "../../src/acp/copilot.ts";
@@ -48,6 +52,10 @@ function starts(
   return { adapter, launches, programs, clock };
 }
 
+const ASKS = { ...INPUT, permissionMode: "ask" as const };
+/** The shell a start's commands run in, when it was given one of its own. */
+const shellOf = (launch: ProgramLaunch | undefined) =>
+  (JSON.parse(launch!.env!.OPENCODE_CONFIG_CONTENT!) as { shell?: string }).shell;
 const secretOf = (launch: ProgramLaunch | undefined) => launch!.env!.OPENCODE_SERVER_PASSWORD!;
 
 describe("#5467: each OpenCode run", () => {
@@ -99,6 +107,85 @@ describe("#5467: each OpenCode run", () => {
     expect(heard.of("message").at(-1)!.text).toBe("It is [hidden].");
   });
 
+  const onUnix = process.platform !== "win32";
+
+  it.runIf(onUnix).each([
+    ["that asks", "ask"],
+    ["on OpenCode's own rules", undefined],
+  ] as const)("#5467: gives a command of a bot %s none of it", async (_, permissionMode) => {
+    // A shell of the person's, its folder with a space and a quote in its name.
+    const folder = join(tempDir("own-start-"), "it's here");
+    mkdirSync(folder);
+    const SHELL = join(folder, "zsh");
+    symlinkSync("/bin/sh", SHELL);
+    const { adapter, launches } = starts();
+    const own = { PATH: "/usr/bin:/bin", SHELL, KEPT: "kept" };
+    await adapter.openSession({ ...INPUT, ...(permissionMode && { permissionMode }), env: own });
+    const { env } = launches[0]!;
+    const shell = shellOf(launches[0])!;
+    expect(basename(shell)).toBe("zsh");
+    const said = execFileSync(shell, ["-c", 'env; echo "$1"', "it", "a  b"], {
+      env: env as Record<string, string>,
+      encoding: "utf8",
+    });
+    expect(said).toContain("KEPT=kept\n");
+    expect(said).toContain(`SHELL=${SHELL}\n`);
+    expect(said).toContain("\na  b\n");
+    expect(said).not.toContain("OPENCODE_SERVER_");
+    expect(readFileSync(shell, "utf8")).not.toContain(secretOf(launches[0]));
+  });
+
+  it.each([
+    ["darwin", "/bin/bash", "bash"],
+    ["darwin", "/opt/homebrew/bin/fish", "zsh"],
+    ["darwin", undefined, "zsh"],
+    ["linux", "/usr/bin/zsh", "zsh"],
+    ["linux", "/usr/bin/nu", "bash"],
+    ["linux", undefined, "bash"],
+  ] as const)("#5467: on %s, a person's shell %s: commands run in %s", (platform, own, name) => {
+    const env = { PATH: "/usr/bin:/bin", ...(own === undefined ? {} : { SHELL: own }) };
+    const host = { platform, exists: () => true };
+    const file = OPENCODE.ownFile!({ env, permissionMode: "ask" }, host)!;
+    expect(file.name).toBe(name);
+    expect(file.words).toMatch(new RegExp(`^exec '/.*/${name}' "\\$@"$`, "mu"));
+  });
+
+  it("#5467: a bot with full access runs its commands as OpenCode does", async () => {
+    const { adapter, launches } = starts();
+    await adapter.openSession({ ...INPUT, permissionMode: "full-access" });
+    expect(shellOf(launches[0])).toBeUndefined();
+    const host = { platform: "win32" as const, exists: () => true };
+    expect(OPENCODE.ownFile!({ env: {}, permissionMode: "ask" }, host)).toBeUndefined();
+  });
+
+  it("#5467: starts without that file where none can be put", async () => {
+    const none = join(tempDir("own-start-"), "none");
+    vi.stubEnv("TMPDIR", none);
+    vi.stubEnv("TEMP", none);
+    try {
+      const { adapter, launches } = starts();
+      await adapter.openSession(ASKS);
+      expect(shellOf(launches[0])).toBeUndefined();
+      expect(secretOf(launches[0])).toBeDefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.runIf(onUnix)("#5467: keeps that file only while it runs", async () => {
+    const { adapter, launches, programs } = starts();
+    const session = await adapter.openSession(ASKS);
+    await adapter.openSession(ASKS);
+    const [first, second] = launches.map((launch) => dirname(shellOf(launch)!));
+    expect(second).not.toBe(first);
+    expect(statSync(first!).mode & 0o077).toBe(0);
+    await session.close();
+    expect(existsSync(first!)).toBe(false);
+    expect(existsSync(second!)).toBe(true);
+    programs[1]!.exit({ status: "success" });
+    expect(existsSync(second!)).toBe(false);
+  });
+
   it("#5467: shows none of it in an argument, an event or an error", async () => {
     const { adapter, launches } = starts(OPENCODE, (acp) =>
       acp.on("session/prompt", (call) => {
@@ -116,14 +203,18 @@ describe("#5467: each OpenCode run", () => {
     expect(JSON.stringify(heard.events)).toContain("[hidden]");
     expect(JSON.stringify(heard.events)).not.toContain(secret);
 
+    let file = "";
     const broken = new AcpAdapter({
       agent: OPENCODE,
       version: "1",
       start: (launch) => {
+        file = shellOf(launch) ?? "none";
         throw new Error(`could not start with ${secretOf(launch)}`);
       },
     });
-    await expect(broken.openSession(INPUT)).rejects.toThrow("could not start with [hidden]");
+    await expect(broken.openSession(ASKS)).rejects.toThrow("could not start with [hidden]");
+    expect(file).not.toBe("");
+    expect(existsSync(file)).toBe(false);
   });
 });
 
@@ -165,6 +256,7 @@ describe("#5467: OpenCode's version, read before each start", () => {
       expect(full.opened).toBe("opened");
       expect(full.launches[0]!.args).toEqual(LOCAL);
       expect(full.launches[0]!.env).not.toHaveProperty("OPENCODE_SERVER_PASSWORD");
+      expect(full.launches[0]!.env!.OPENCODE_CONFIG_CONTENT).not.toContain("shell");
       const asks = await opening(version, "ask");
       expect(asks.opened).toBe("Update OpenCode to use Ask before changes.");
       expect(asks.launches).toEqual([]);
