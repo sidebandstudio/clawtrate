@@ -1,11 +1,12 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
+import { asideName, copyName, WRITTEN_FILE } from "../src/record-copy.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
@@ -705,3 +706,27 @@ export const taskIdOf = (result: ReturnType<typeof createTask>): string => {
   if (taskId == null) throw new Error("no task was created");
   return taskId;
 };
+
+/**
+ * Another copy of the record in `home`, with its private second name, and a record set aside, both
+ * kept until `until` and on the list of files written, as a copy that couldn't be removed when the
+ * next was made stays there. Returns their names.
+ */
+export function othersKept(home: string, until: number): string[] {
+  const [copy, aside] = [copyName(1, until), asideName(2, until)];
+  const link = `.record-copy-id-${randomBytes(6).toString("hex")}`;
+  for (const name of [copy, aside]) writeFileSync(join(home, name), "kept");
+  linkSync(join(home, copy), join(home, link));
+  const idOf = (name: string): string => {
+    const { dev, ino, mtimeNs, size } = lstatSync(join(home, name), { bigint: true });
+    return `${dev}:${ino}:${mtimeNs}:${size}`;
+  };
+  const list = JSON.parse(readFileSync(join(home, WRITTEN_FILE), "utf8")) as { written: object[] };
+  list.written.push(
+    { name: link, until, kind: "link", id: idOf(link) },
+    { name: copy, until, kind: "copy", link, id: idOf(copy) },
+    { name: aside, until, kind: "aside", id: idOf(aside) },
+  );
+  writeFileSync(join(home, WRITTEN_FILE), JSON.stringify(list));
+  return [copy, aside, link];
+}

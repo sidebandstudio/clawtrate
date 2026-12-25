@@ -47,11 +47,12 @@ import {
   latestAside,
   latestCopy,
   removeCopies,
-  removeExpired,
   roomFor,
   type FreeBytes,
 } from "./record-copy.ts";
 import {
+  cleanUp,
+  isNeeded,
   readBack,
   readSwitch,
   retireBack,
@@ -1738,7 +1739,7 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
       letInstallsIn();
     }
     const home = serviceFor(options, root, undefined)?.home;
-    if (home !== undefined) removeExpired(home, (options.clock ?? SYSTEM_CLOCK).now());
+    if (home !== undefined) cleanUp(home, (options.clock ?? SYSTEM_CLOCK).now());
     if (values.back === true) await goBack(options, root, waits, say, answer, noted);
     else await update(options, root, waits, say, answer, noted, values.home, values.now === true);
   } catch (error) {
@@ -1953,6 +1954,22 @@ function renewLock(root: string): void {
   }
 }
 
+/**
+ * What `update --back` says of the copy kept in `home`, with a space before it. An `open` engine
+ * needs none, whatever is left of a note: the copy goes at its date, and nothing is said once that
+ * has passed. One an update not finished still needs stays until that ends.
+ */
+function copyKept(home: string, open: boolean, now: number): string {
+  const copy = latestCopy(home);
+  if (copy === undefined) return "";
+  const { name, until } = copy;
+  const kept = ` A copy of the record from before the update is kept in ${home} as ${name}`;
+  const date = until > now ? readableDate(until) : undefined;
+  if (open || !isNeeded(home, name)) return date === undefined ? "" : `${kept} until ${date}.`;
+  const least = date === undefined ? "" : `, and at least until ${date}`;
+  return `${kept}. It stays until this update finishes${least}.`;
+}
+
 /** `update --back`: `current` to the version `previous` names, and `previous` to this one. */
 async function goBack(
   options: UpdateOptions,
@@ -1994,11 +2011,10 @@ async function goBack(
       ? (held.schema as number)
       : options.schema;
   if (reads < schema) {
-    const copy = service === undefined ? undefined : latestCopy(service.home);
     const kept =
-      service === undefined || copy === undefined
+      service === undefined
         ? ""
-        : ` A copy of the record from before the update is kept in ${service.home} as ${copy.name} until ${readableDate(copy.until)}.`;
+        : copyKept(service.home, held?.ok === true, (options.clock ?? SYSTEM_CLOCK).now());
     throw refuse(
       "record-newer",
       `Can't go back to ${to}: the update changed the engine's record, and ${to} can't read it now. Nothing is changed; the engine stays on ${from}. To move off ${from}, update when a newer version is out.${kept}`,
