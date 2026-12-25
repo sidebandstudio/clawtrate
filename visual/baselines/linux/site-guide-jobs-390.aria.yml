@@ -4,7 +4,7 @@
     - link "Link to Make your first bot":
       - /url: "#make-a-bot"
       - text: "#"
-  - paragraph: Choose Make a new bot and give it a name. Open the Write my own menu beside What is it for? Choose a job to try. Pick Inbox triage, Meeting prep, Research or Daily brief.
+  - paragraph: Choose Start and give your first bot a name. If Clawtrate found bots to bring over, the button is Make a new bot. Open the Write my own menu beside What is it for? Choose a job to try. Pick Inbox triage, Meeting prep, Research or Daily brief.
   - paragraph: Edit the suggested job to fit your work. Switch between jobs to compare them. Clawtrate keeps your edits to each one while you choose. Select Write my own to return to your own words. You can leave the job blank for your first bot.
   - paragraph: Choose a subscription. You can also type a First request for the bot to start on, or choose Fill in an example and edit it. Create and ask makes the bot and sends that request once. Create bot makes the bot and opens its chat with anything you typed waiting in the message box, unsent. The bot gets only the job you selected. Choosing a job doesn’t connect your email or calendar, and doesn’t schedule a routine.
   - paragraph:
