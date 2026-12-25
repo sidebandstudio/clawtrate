@@ -750,11 +750,22 @@ export async function waitForLayout<T>(
     describe?: (at: LayoutMap) => string;
     accessibleText?: string | RegExp;
     ms?: number;
+    /** How long one read, its second try included, may run before it is stopped (`hierarchy`). */
+    readMs?: number;
     read?: () => Promise<{ boxes: LayoutMap; raw: string }>;
     save?: (name: string, raw: string | null) => { png: string | null; json: string | null };
   } = {},
 ): Promise<T> {
-  const read = options.read ?? (async () => parseLayout(await hierarchy(), options.accessibleText));
+  const { readMs } = options;
+  const read =
+    options.read ??
+    (async () =>
+      parseLayout(
+        await (readMs === undefined
+          ? hierarchy()
+          : hierarchy(AbortSignal.timeout(readMs), performance.now() + readMs)),
+        options.accessibleText,
+      ));
   const save = options.save ?? ((label, raw) => saveScreen(label, raw));
   let lastBoxes: LayoutMap | null = null;
   let lastRaw: string | null = null;
