@@ -1160,6 +1160,24 @@ describe("#5138: a screen's look at Tailscale, on the desktop host", () => {
     expect(calls).toEqual([]);
   });
 
+  it("#5138: makes nothing look from a window that shows another machine", async () => {
+    const { engine, calls, window } = tailscaleEngineOf({
+      "tunnel.look": () => ({ tunnel: { available: true, on: true } }),
+    });
+    window.show("other");
+    expect(await answerPhoneWifiCommand(tailscaleLookCommand, engine, () => true)).toEqual({
+      kind: "failed",
+      reason: "refused",
+    });
+    expect(calls).toEqual([]);
+    // Back on this computer, it looks.
+    window.show("this");
+    expect(await answerPhoneWifiCommand(tailscaleLookCommand, engine, () => true)).toEqual({
+      kind: "looked",
+    });
+    expect(calls).toEqual([["tunnel.look", {}]]);
+  });
+
   it("#5138: looks beside a Turn on under way, and turns nothing on or off itself", async () => {
     let finish: (value: unknown) => void = () => {};
     const { engine, calls } = tailscaleEngineOf({
