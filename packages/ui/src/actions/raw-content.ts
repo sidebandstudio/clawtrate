@@ -147,7 +147,9 @@ export function rawContentOf(
     } else if (!open)
       missing.push({ label: "Result", text: "This app keeps no result for this call." });
   }
-  if (!("args" in parts) && !("result" in parts) && !("error" in parts) && !open)
+  // A connected service's call is named by its row in words, so its own name always stands here.
+  const named = found.step.service !== undefined;
+  if (!("args" in parts) && !("result" in parts) && !("error" in parts) && !open && !named)
     return {
       load: state.load,
       content: {

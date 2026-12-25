@@ -11,9 +11,8 @@
 // The decoder takes only what a client may send: a missing field, an extra field or a wrong type
 // is malformed.
 //
-// This file imports only `NOT_ONE_LINE`, from the agents' text, and the types of a bot's rules, from
-// the agents' rules; neither imports anything: an app can take the frames and what they carry
-// without Node.
+// This file and `service-call.ts` import only from the agents' text and the agents' rules, and
+// neither of those imports anything: an app can take the frames and what they carry without Node.
 
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import type {
@@ -23,7 +22,15 @@ import type {
   NamedAllowed,
   RuleStatuses,
 } from "@clawtrate/agents/rules";
+import type { ServiceCall } from "./service-call.ts";
 import { AGENT_NAMES } from "./subscription-name.ts";
+
+export {
+  MAX_SERVICE_ADDRESS_CHARS,
+  MAX_SERVICE_NAME_CHARS,
+  serviceOfCall,
+  type ServiceCall,
+} from "./service-call.ts";
 
 export type {
   AllowedAction,
@@ -2035,6 +2042,12 @@ export interface WorkItem {
    * leaves it out leaves it as it was.
    */
   engineTool?: string;
+  /**
+   * On a call of a connected service's tool, or of what a service offers: which one, and what of it
+   * (`serviceOfCall`). None on any other item, on one whose program doesn't say where the service's
+   * name ends, or from an engine before it said so.
+   */
+  service?: ServiceCall;
   /**
    * With `engineTool`, once the call did what it was asked: the title of the record it acted on, as
    * the record had it at the call (a task's name, a page's, a file's, a check-in's, a made bot's).

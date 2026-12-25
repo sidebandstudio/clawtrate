@@ -301,6 +301,12 @@ export type Step = {
    */
   engineTool?: string;
   /**
+   * On the engine, what the call used of a connected service, as its record says
+   * (`WorkItem.service`): its `tool`, one thing it offers by its `address`, or with neither the
+   * list of that. No `name` where the program doesn't say it apart, or for every service's list.
+   */
+  service?: { name?: string; tool?: string; address?: string };
+  /**
    * With `engineTool`: the title of the record the call acted on, as a row shows it
    * (`engineRowTitle`): one line, at most `ENGINE_ROW_TITLE_CHARS` long.
    */

@@ -27,6 +27,8 @@ export const VERBS = {
   close: v("Closing", "Closed", "Couldn't close"),
   typeInto: v("Typing into", "Typed into", "Couldn't type into"),
   use: v("Using", "Used", "Couldn't use"),
+  readFrom: v("Reading from", "Read from", "Couldn't read from"),
+  listOffers: v("Listing", "Listed", "Couldn't list"),
   webSearch: v("Searching the web for", "Searched the web for", "Couldn't search the web for"),
   xSearch: v(
     "Searching posts on X for",
@@ -118,11 +120,14 @@ export const OBJECTS = {
   aConversation: "a conversation",
   aPatch: "a patch",
   aFolder: "a folder",
+  whatServicesOffer: "what every connected service offers",
   result: "result",
 } as const;
 
 /** "the next check in 30m". */
 export const nextCheck = (when: string) => (when ? `the next check in ${when}` : "the next check");
+/** "what shelf offers", of a connected service. */
+export const whatOffers = (service: string) => `what ${service} offers`;
 /** "Otto's task". */
 export const someonesTask = (name: string) => `${name}'s task`;
 /** "the goal completed". */
