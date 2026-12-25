@@ -156,9 +156,15 @@ function timed(step: string, started: number) {
   console.log(`${at} ${step}: ${Math.round((performance.now() - started) / 1000)} s`);
 }
 
-/** What Maestro says when its runner on the device did not start, before any step ran. */
+/**
+ * What Maestro says when its runner on the device did not start, before any step ran. A runner
+ * can also answer `/deviceInfo` with 404 (#1709). That is before any step only when the request
+ * came from `initJsEngine` called straight from `runFlow`: Maestro asks there first, and keeps the
+ * answer for the rest of the flow. Maestro 2.12.1 doesn't exit after that error, so the flow is
+ * run again once its bound has stopped it.
+ */
 const DRIVER_DID_NOT_START =
-  /iOS driver not ready in time|operation never finished bootstrapping|IOSDriverTimeoutException/;
+  /iOS driver not ready in time|operation never finished bootstrapping|IOSDriverTimeoutException|\/deviceInfo failed with bad request 404.*(?:\n[ \t]+at .*)*?\n[ \t]+at maestro\.orchestra\.Orchestra\.initJsEngine\(.*\n[ \t]+at maestro\.orchestra\.Orchestra\.runFlow\(/;
 
 /**
  * A server's close, or another end, bounded: a socket that lingers does not hold the checks.
