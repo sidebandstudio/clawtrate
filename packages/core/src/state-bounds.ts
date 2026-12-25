@@ -726,6 +726,8 @@ export const RUN: Bound = flagged<Run>()({
   stopRequestedAt: NUMBER,
   finishedBeforeStop: FLAG,
   stopError: text(MAX_ATTEMPT_ERROR_CHARS),
+  stopErrorAt: NUMBER,
+  stopUnconfirmed: FLAG,
   lastSeq: NUMBER,
   ending: runEnding,
   outcomeKnown: FLAG,
