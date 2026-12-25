@@ -13,6 +13,8 @@
 //   unmarked, with the switch that named it (`SWITCH_FILE`) and the copy that switch's new version
 //   made (`ATTEMPT_FILE`);
 // - a version that keeps failing its own start, before it holds the record closed.
+// A start of another version that finds a migration not committed, the record still as it left
+// it, carries it on as its own, with the copy that migration made: see `openLocked`.
 // A version that finds the record marked by a newer one points `current` at that one and ends, so
 // its service starts the version that reads it.
 import { randomBytes } from "node:crypto";
@@ -105,14 +107,17 @@ export interface Attempt {
   held?: boolean;
 }
 
-/** Writes a small file whole, or not at all: beside it, flushed, renamed over it. */
+/**
+ * Writes a small file whole, or not at all: beside it, flushed, renamed over it. Flushed through
+ * the descriptor it was written with: Windows flushes only a file opened to write, and refuses one
+ * opened to read alone (`EPERM`).
+ */
 function writeWhole(path: string, value: object): void {
   const fresh = `${path}.${randomBytes(6).toString("hex")}`;
   try {
-    writeFileSync(fresh, `${JSON.stringify(value)}\n`, { flag: "wx", mode: 0o600 });
-    // Opened to write: Windows refuses to flush a file opened only to read.
-    const fd = openSync(fresh, "r+");
+    const fd = openSync(fresh, "wx", 0o600);
     try {
+      writeFileSync(fd, `${JSON.stringify(value)}\n`);
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -280,6 +285,24 @@ export class HeldStart extends Error {
     this.why = why;
     this.room = room;
   }
+}
+
+/**
+ * A start that holds the record as it was, for want of a copy it could put back: `error`'s code, or
+ * `otherwise`, and for a disk that was full, how much the copy needed and how much there was,
+ * measured now.
+ */
+function noCopy(error: unknown, home: string, otherwise: string): HeldStart {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  let room: { needed: number; free: number } | undefined;
+  if (isFull(error)) {
+    try {
+      room = roomFor(home);
+    } catch {
+      // Said without the figures.
+    }
+  }
+  return new HeldStart("no-copy", typeof code === "string" ? code : otherwise, room);
 }
 
 /** The version this record was opened by is a newer one: `current` names it again, and this start ends. */
@@ -460,10 +483,26 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
     mine = { ...mine, failures: 0, held: false };
     writeAttempt(home, mine);
   }
-  const peek = peekSchema(recordPath);
-  if (peek !== undefined && peek > reads) {
+  const peek = peekRecord(recordPath);
+  if (peek !== undefined && peek.schema > reads) {
     backFromNewer(home, options, lock);
     return openLocked(home, options, lock);
+  }
+  // Another version's migration that was never committed, the record still as it left it: carried
+  // on as this start's own, from the copy that version made before it migrated, so a failure puts
+  // back the record last opened to apps. Its starts count from none: this version may be the fix.
+  if (
+    mine === undefined &&
+    found !== undefined &&
+    peek !== undefined &&
+    peek.schema === found.to &&
+    peek.opened < peek.schema &&
+    found.from < found.to &&
+    found.to <= reads &&
+    ownCopy(home, found)
+  ) {
+    const { from, copy, copyLink } = found;
+    mine = { version, from, to: reads, failures: 0, copy, ...(copyLink && { copyLink }) };
   }
   const held = (
     why: "failing" | "no-copy",
@@ -498,33 +537,27 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
           copy = made.name;
           copyLink = made.link;
         } catch (error) {
-          const code = (error as { code?: unknown }).code;
-          // A disk that was full: how much the copy needed and how much there was, measured now.
-          let room: { needed: number; free: number } | undefined;
-          if (isFull(error)) {
-            try {
-              room = roomFor(home);
-            } catch {
-              // Said without the figures.
-            }
-          }
-          throw new HeldStart(
-            "no-copy",
-            typeof code === "string" ? code : "the copy could not be written",
-            room,
-          );
+          throw noCopy(error, home, "the copy could not be written");
         }
       }
       attempt = {
         version,
-        from: schema,
+        // From the schema of the copy it keeps: one a migration not committed was made from.
+        from: copy === mine?.copy ? mine.from : schema,
         to: reads,
         failures: (mine?.failures ?? 0) + 1,
         copy,
         ...(copyLink && { copyLink }),
         ...(mine?.reason !== undefined && { reason: mine.reason }),
       };
-      writeAttempt(home, attempt);
+      // Nothing migrates without its note: a start that failed after it could neither count the
+      // failure nor put this copy back. One whose note can't be written holds the record as it is,
+      // as one whose copy can't be, and a restart tries again.
+      try {
+        writeAttempt(home, attempt);
+      } catch (error) {
+        throw noCopy(error, home, "the note of the start could not be written");
+      }
     });
   } catch (error) {
     if (!(error instanceof HeldStart)) throw error;
@@ -540,7 +573,13 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       return held("failing", mine.reason ?? "");
     }
     attempt = { ...mine, failures: mine.failures + 1 };
-    writeAttempt(home, attempt);
+    try {
+      writeAttempt(home, attempt);
+    } catch (error) {
+      // Let go of, so the next start in this process can open it.
+      db.close();
+      throw error;
+    }
     return { mode: "closed", db, attempt };
   }
   if (found !== undefined && (mine === undefined || openedFor(db) >= schema)) clearAttempt(home);
@@ -558,13 +597,16 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   return { mode: "open", db };
 }
 
-/** The schema the record says, read without holding it; undefined for none, or one held. */
-function peekSchema(path: string): number | undefined {
+/**
+ * The schema the record says and the one it was last opened to apps at, read without holding it;
+ * undefined for none, or one held.
+ */
+function peekRecord(path: string): { schema: number; opened: number } | undefined {
   if (!existsSync(path)) return undefined;
   let db: DatabaseSync | undefined;
   try {
     db = holdRaw(path);
-    return schemaOf(db);
+    return { schema: schemaOf(db), opened: openedFor(db) };
   } catch {
     return undefined;
   } finally {
