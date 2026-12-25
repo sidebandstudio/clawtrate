@@ -295,10 +295,9 @@ export function whereWords(links: readonly ServiceLink[], now = Date.now()): str
   const [first] = links;
   if (first?.service === "slack") return first.workspace ?? SERVICE_WORDS.unnamedWorkspace;
   const places = links.filter((each) => !each.direct).map((each) => placeName(each, now));
-  if (links.some((each) => each.direct)) places.unshift("direct messages");
-  return capital(
-    places.length > 2 ? `${places[0]} and ${places.length - 1} more` : places.join(" and "),
-  );
+  if (links.some((each) => each.direct)) places.unshift("Direct messages");
+  else if (first?.place === null) places[0] = capital(places[0]!);
+  return places.length > 2 ? `${places[0]} and ${places.length - 1} more` : places.join(" and ");
 }
 
 /** Why no bot can be linked, or null when one can. */
@@ -359,6 +358,16 @@ export function placeTitle(link: ServiceLink, now = Date.now()): string {
   return capital(unnamed(link, now).replace(/^the /, ""));
 }
 
+/** What tells a place from another of the same name beside it, after that name: when it was linked. */
+export function apart(link: ServiceLink, beside: readonly ServiceLink[], now = Date.now()): string {
+  const title = placeTitle(link, now);
+  const twin = beside.some((each) => each.id !== link.id && placeTitle(each, now) === title);
+  // One the service gave no name for says so already.
+  return twin && (link.direct || link.place !== null)
+    ? `, linked ${linkedWhen(link.linkedAt, now)}`
+    : "";
+}
+
 /**
  * The place's name in a sentence that already says the service: "#rota", "the channel you linked at
  * 10:10 PM".
@@ -389,7 +398,8 @@ export function movedWords(
 ): string {
   if (link.direct)
     return `Your ${SERVICE_NAMES[link.service]} messages now go to ${to}, not ${from}.`;
-  return `${capital(placeWords(link))} now goes to ${to}, not ${from}.`;
+  const where = placeWords(link);
+  return `${link.place === null ? capital(where) : where} now goes to ${to}, not ${from}.`;
 }
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
