@@ -467,6 +467,11 @@ export const ENGINE_FOLDER = "updates/engine";
 /** A beta's engine files, as engine-package.ts names them on its release. */
 export const ENGINE_FEED_NAME = "engine-feed.json";
 export const ENGINE_SIGNATURE_NAME = "engine-feed.json.sig";
+/**
+ * Both in one file, as the site serves them beside `feed.json`: an engine reads this one, as the
+ * site's cache can hold a feed and a signature of two releases for some minutes.
+ */
+export const ENGINE_SIGNED_FEED = "feed.signed";
 export const engineTarball = (version: string, target: string) =>
   `clawtrate-engine-${version}-${target}.tar.gz`;
 const engineNames = (version: string) => [
@@ -491,11 +496,11 @@ export function newestEngine(rows: readonly ReleaseRow[]): ReleaseRow | null {
 
 /**
  * Writes the newest engine-carrying beta's engine-feed.json and its signature, byte for byte, to
- * updates/engine/feed.json and feed.json.sig, and returns that beta's tag; null, writing nothing,
- * when no beta carries them. First it checks, refusing on any difference: GitHub's digest of
- * both files, the signature over the feed's exact bytes by one of `keys` (the engine's own,
- * update-keys.ts), the feed's version against the release's, and each target's address, size and
- * SHA-256 against that release's tarball as GitHub lists it.
+ * updates/engine/feed.json and feed.json.sig, and both in one file to feed.signed, and returns
+ * that beta's tag; null, writing nothing, when no beta carries them. First it checks, refusing on
+ * any difference: GitHub's digest of both files, the signature over the feed's exact bytes by one
+ * of `keys` (the engine's own, update-keys.ts), the feed's version against the release's, and each
+ * target's address, size and SHA-256 against that release's tarball as GitHub lists it.
  */
 export async function writeEngineFeed(
   site: string,
@@ -563,6 +568,11 @@ export async function writeEngineFeed(
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, "feed.json"), feed);
   writeFileSync(join(folder, "feed.json.sig"), signature);
+  // The signature alone, one line break, then the feed: one line break too many would be the feed's.
+  writeFileSync(
+    join(folder, ENGINE_SIGNED_FEED),
+    Buffer.concat([Buffer.from(`${base64}\n`), feed]),
+  );
   return tag;
 }
 

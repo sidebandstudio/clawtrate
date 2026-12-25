@@ -84,7 +84,10 @@ import { lookAtLock, processStartedAt, UPDATE_LOCK } from "./update-lock.ts";
 
 export { LOCK_STALE_MS, processStartedAt, UPDATE_LOCK, updateRunning } from "./update-lock.ts";
 
-/** The feed `update` reads, as the build set it (`ENGINE_FEED`); its signature is at the same address with `.sig`. */
+/**
+ * The feed `update` reads, as the build set it (`ENGINE_FEED`): from the one file beside it that also
+ * holds its signature (`signedFeedAddress`), else with its signature at the same address with `.sig`.
+ */
 export const UPDATE_FEED = ENGINE_FEED;
 /** The link beside `current` that names the one version kept from before. */
 export const PREVIOUS_LINK = "previous";
@@ -106,7 +109,7 @@ export const MAX_REDIRECTS = 5;
 
 /** How long each step may take, in milliseconds. */
 export const UPDATE_WAITS = {
-  /** Each of `feed.json` and its signature, redirects included. */
+  /** Each file read for the feed and its signature, redirects included. */
   feed: 30_000,
   /** The package. */
   download: 10 * 60_000,
@@ -487,6 +490,8 @@ export function swapLink(root: string, name: string, target: string): void {
 }
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+/** The server says there is no such file: 404 and nothing else. */
+class NotThere extends Error {}
 
 /**
  * Fetches `url` over https, following at most `MAX_REDIRECTS` redirects, each to https, and hands
@@ -516,7 +521,7 @@ async function fetchBounded(
       }
       if (response.status !== 200 || response.body === null) {
         await response.body?.cancel();
-        throw new Error("Not found.");
+        throw response.status === 404 ? new NotThere() : new Error("Not found.");
       }
       const length = response.headers.get("content-length");
       if (length !== null && Number(length) > limit) {
@@ -543,19 +548,32 @@ async function fetchBounded(
   }
 }
 
+/** The file at `url`, or undefined when the server has none there. */
+async function fetchIfThere(
+  fetch: UpdateFetch,
+  url: string,
+  limit: number,
+  deadline: number,
+): Promise<Buffer | undefined> {
+  const pieces: Uint8Array[] = [];
+  try {
+    await fetchBounded(fetch, url, limit, deadline, (piece) => pieces.push(piece));
+  } catch (error) {
+    if (error instanceof NotThere) return undefined;
+    throw refuse("no-feed");
+  }
+  return Buffer.concat(pieces);
+}
+
 async function fetchSmall(
   fetch: UpdateFetch,
   url: string,
   limit: number,
   deadline: number,
 ): Promise<Buffer> {
-  const pieces: Uint8Array[] = [];
-  try {
-    await fetchBounded(fetch, url, limit, deadline, (piece) => pieces.push(piece));
-  } catch {
-    throw refuse("no-feed");
-  }
-  return Buffer.concat(pieces);
+  const file = await fetchIfThere(fetch, url, limit, deadline);
+  if (file === undefined) throw refuse("no-feed");
+  return file;
 }
 
 /** Whether `signature`, the signature file's bytes, is a key's in `keys` over exactly `feed`. */
@@ -577,6 +595,44 @@ export function signedBy(
       return false;
     }
   });
+}
+
+/**
+ * The one file that holds a feed and its signature, beside a feed at `…/feed.json`; undefined for a
+ * feed at any other address. Two files can come from two releases for some minutes after one was
+ * published, as the site's cache keeps each for itself; this one can't.
+ */
+const signedFeedAddress = (feed: string): string | undefined =>
+  feed.endsWith("/feed.json") ? `${feed.slice(0, -".json".length)}.signed` : undefined;
+
+/**
+ * The exact bytes of the feed at `address`, signed by one of `keys`. The one file holds the
+ * signature, one line break and the feed. Only where the server has no such file are the feed and
+ * its signature read as two.
+ */
+export async function signedFeed(
+  { fetch, feed: address, keys }: Pick<UpdateOptions, "fetch" | "feed" | "keys">,
+  deadline: number,
+): Promise<Buffer> {
+  const beside = signedFeedAddress(address);
+  const both =
+    beside === undefined
+      ? undefined
+      : await fetchIfThere(fetch, beside, MAX_SIGNATURE_BYTES + MAX_FEED_BYTES, deadline);
+  let feed: Buffer;
+  let signature: Buffer;
+  if (both === undefined) {
+    feed = await fetchSmall(fetch, address, MAX_FEED_BYTES, deadline);
+    signature = await fetchSmall(fetch, `${address}.sig`, MAX_SIGNATURE_BYTES, deadline);
+  } else {
+    const end = both.subarray(0, MAX_SIGNATURE_BYTES).indexOf("\n");
+    if (end === -1) throw refuse("bad-signature");
+    signature = both.subarray(0, end);
+    feed = both.subarray(end + 1);
+    if (feed.length > MAX_FEED_BYTES) throw refuse("no-feed");
+  }
+  if (!signedBy(keys, feed, signature)) throw refuse("bad-signature");
+  return feed;
 }
 
 interface Release {
@@ -1721,14 +1777,12 @@ async function newerRelease(
   say: Say,
   answer: Answer,
 ): Promise<Release | undefined> {
-  const { fetch, version: from } = options;
+  const { version: from } = options;
   // A build given another feed says so first, by its host.
   if (options.feed !== DEFAULT_FEED)
     say(`This engine takes its updates from ${hostOf(options.feed)}.`);
   // 1 and 2: the feed and its signature, checked over the exact bytes before they are read.
-  const feed = await fetchSmall(fetch, options.feed, MAX_FEED_BYTES, waits.feed);
-  const signature = await fetchSmall(fetch, `${options.feed}.sig`, MAX_SIGNATURE_BYTES, waits.feed);
-  if (!signedBy(options.keys, feed, signature)) throw refuse("bad-signature");
+  const feed = await signedFeed(options, waits.feed);
   // 3: the release for this system.
   const release = readFeed(feed, `${options.platform}-${options.arch}`);
   // 4: newer only.
