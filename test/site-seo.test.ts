@@ -4,6 +4,11 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { sitemapXml } from "../apps/desktop/packaging/site-feed.ts";
+import {
+  CHATGPT_SETTINGS,
+  CLAUDE_SETTINGS,
+  GOOGLE_CONNECTIONS,
+} from "../packages/ui/src/connections/connect-words.ts";
 
 const SITE = new URL("../site/", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, SITE), "utf8");
@@ -192,6 +197,26 @@ it("#3718: the iPhone policy names the providers, notification storage, removal 
   expect(section).toContain('href="https://sideband.studio/contact"');
 });
 
+it("#5566: the privacy page says what happens with calendar data, and links to the settings the app names", () => {
+  const section =
+    read("privacy/index.html").match(/<section id="calendar">([\s\S]+?)<\/section>/)?.[1] ?? "";
+  const words = section.replace(/<[^>]*>/g, "").replace(/\s+/g, " ");
+  for (const detail of [
+    "Every bot starts with no access",
+    "No Clawtrate server gets it.",
+    "Anthropic",
+    "OpenAI",
+    "We don’t sell your Google data, use it for ads or train AI with it.",
+    "Clawtrate asks Google to end its own access",
+    // Google asks for this sentence.
+    "use and transfer of information received from Google APIs to any other app will adhere to the",
+    "including the Limited Use requirements.",
+  ])
+    expect(words).toContain(detail);
+  for (const link of [CLAUDE_SETTINGS, CHATGPT_SETTINGS, GOOGLE_CONNECTIONS])
+    expect(section).toContain(`href="${link}"`);
+});
+
 it("#3641: the Mac guide, downloads and waitlist lead to the current privacy page", () => {
   const page = read("privacy/index.html");
   for (const [path, prefix] of [
@@ -289,8 +314,8 @@ describe("#4796: services no released build has yet", () => {
     expect(home).not.toMatch(/http-equiv="refresh"/i);
     expect(home).toContain('<a href="privacy/">Read about privacy</a>');
     const privacy = text(read("privacy/index.html"));
-    expect(privacy).toContain("For Gmail and Calendar, the owner chooses what each bot can read");
-    expect(privacy).toContain("The person who connected the email account reviews each send");
+    expect(privacy).toContain("The owner will choose what each bot can read");
+    expect(privacy).toContain("The person who connected the email account will review each send");
     expect(read("google880fdb09ef1dd331.html").trim()).toBe(
       "google-site-verification: google880fdb09ef1dd331.html",
     );

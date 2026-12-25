@@ -62,6 +62,7 @@ export async function createWorld({
       fetch: slack.fetch,
       now,
       log: (line) => lines.push(line),
+      pressMs: () => world.pressMs,
     });
   };
   await start();
@@ -70,6 +71,8 @@ export async function createWorld({
   let stamp = 1_700_000_000;
 
   const world = {
+    /** How long a press waits for its engine, in place of the real time. */
+    pressMs: undefined as number | undefined,
     slack,
     discord,
     lines,

@@ -1,6 +1,6 @@
 - status
 - region "MacBook Pro":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "MacBook Pro" [level=3]
   - text: Connected
   - heading "Bots that work here" [level=4]

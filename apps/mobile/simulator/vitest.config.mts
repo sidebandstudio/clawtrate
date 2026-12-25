@@ -6,6 +6,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     include: ["*.test.ts"],
+    setupFiles: ["./started.ts"],
     fileParallelism: false,
     tags: [{ name: "engine" }],
     // A pairing request left to expire, or a run, can take long on a loaded machine.

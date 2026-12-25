@@ -22,7 +22,7 @@ import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import { BACKGROUND_WORDS, notYetOf } from "../background-engine.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { BackIcon, CheckIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
+import { CheckIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
 import { requestAgentsPage } from "../setup/agents-page.ts";
 import { SubscriptionSignIn } from "../setup/FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
@@ -33,6 +33,7 @@ import { PROVIDERS_NAME, USAGE_NAME } from "../settings-meta.ts";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
 import { PROVIDERS_WORDS, ProvidersList } from "../settings/ProvidersPage.tsx";
 import {
+  BackTo,
   PAGE_TITLE,
   SettingsCard,
   SettingsGroup,
@@ -539,17 +540,7 @@ export function useProvidersSection({
     );
     return {
       title: W.add,
-      back: (
-        <button
-          type="button"
-          className="icon-button b-back"
-          data-variant="quiet"
-          aria-label={`Back to ${PROVIDERS_NAME}`}
-          onClick={() => go(null)}
-        >
-          <BackIcon />
-        </button>
-      ),
+      back: <BackTo name={PROVIDERS_NAME} onClick={() => go(null)} />,
       body,
       foot: null,
     };
@@ -852,17 +843,11 @@ export function useProvidersSection({
     return {
       title: providerName(account, accounts.accounts),
       back: (
-        <button
-          type="button"
-          className="icon-button b-back"
-          data-variant="quiet"
-          aria-label={`Back to ${returns ? USAGE_NAME : PROVIDERS_NAME}`}
+        <BackTo
+          name={returns ? USAGE_NAME : PROVIDERS_NAME}
           onClick={() => (returns ? onAskedBack?.() : go(null))}
-        >
-          <BackIcon />
-        </button>
+        />
       ),
-      ...(returns && { backTo: USAGE_NAME }),
       body,
       foot: null,
     };

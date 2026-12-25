@@ -17,6 +17,7 @@ import {
   type OutgoingMessage,
   type SendLimits,
   type Store,
+  type Run,
   type Transcript,
 } from "@clawtrate/core";
 import { shownComputer as nameBeside } from "@clawtrate/engine/computer-name";
@@ -161,6 +162,10 @@ export type DeviceJoined = {
 
 /** The most marks, and the most devices joined, kept while nothing listens yet. */
 const MAX_MARKED_UNHEARD = 16;
+/** Do not cache tasks that loaded extra history pages (`loadEarlier`) past a single follow page. */
+const MAX_CACHED_MESSAGES = 100;
+/** How many runs keep why a Stop of theirs didn't go through; past it, the oldest is let go. */
+export const MAX_STOP_ERRORS = 16;
 
 export type EngineClientOptions = {
   /** A socket with the browser's shape, open on `url`. */
@@ -253,6 +258,11 @@ export type EngineClientOptions = {
    * that has to be updated.
    */
   waits?: true;
+  /**
+   * Keep up to this many recently closed tasks in memory so reopening one renders immediately and
+   * catches up with an incremental `after` follow instead of a full snapshot. Off (`0`) by default.
+   */
+  cacheClosedTasks?: number;
 } & (
   | { credential: string }
   /**
@@ -287,6 +297,12 @@ export interface EngineClient extends HostClient {
   disconnect(): void;
   /** `outgoing`, for a `message.send`: the row it sends, which the engine's message replaces. */
   command(kind: string, payload: Payload, outgoing?: Outgoing): Promise<Committed>;
+  /**
+   * A person's Stop of a turn. One that didn't go through is told on its run (`Run.stopError`), in
+   * the refusal's own words, until the next Stop of it is pressed, a Stop takes, or the run ends;
+   * one no answer came to is marked so (`Run.stopUnconfirmed`).
+   */
+  stopTurn(taskId: string, turnId: string): Promise<void>;
   /**
    * Shows a person's message in its task's outbox at once, while `send` sends it with `command`.
    * The engine's own message replaces it; a send that is refused, or never went, takes it away; one
@@ -506,6 +522,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     liveness = false,
     here,
     waits,
+    cacheClosedTasks = 0,
   } = options;
   let credential =
     "credential" in options
@@ -546,6 +563,26 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** The followed tasks this connection told the engine no one reads. */
   const toldUnseen = new Set<string>();
   const records = new Map<string, TaskRecord>();
+  const cachedRecords = new Map<string, TaskRecord>();
+  const cacheRecord = (taskId: string, record: TaskRecord) => {
+    if (cacheClosedTasks <= 0 || record.task === null) return;
+    // Empty chats already render without a loading view (#3220); tasks with extra loaded pages or
+    // thread links (whose archived/deleted state is only refreshed on snapshot) reload fresh.
+    if (
+      record.messages.length === 0 ||
+      record.messages.length > MAX_CACHED_MESSAGES ||
+      record.messages.some((message) => message.links.length > 0)
+    )
+      return;
+    // Live pieces are ephemeral to an active follow; drop them before caching.
+    const kept = Object.keys(record.live).length > 0 ? { ...record, live: {} } : record;
+    cachedRecords.delete(taskId);
+    cachedRecords.set(taskId, kept);
+    if (cachedRecords.size > cacheClosedTasks) {
+      const oldest = cachedRecords.keys().next().value;
+      if (oldest !== undefined) cachedRecords.delete(oldest);
+    }
+  };
   let bots: readonly ShellBot[] = [];
   let subscriptions: readonly ShellSubscription[] | null = null;
   let offered: (value: unknown) => value is BotAgent = isOffered;
@@ -629,10 +666,16 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const sendings = new Map<string, Going>();
   /** `sendingNew`'s commands while their answers are out, kept as `sendings` are. */
   const sendingsNew = new Set<Went>();
+  /** Why the last Stop of a turn didn't go through, by the turn, while it runs on (`stopTurn`). */
+  let stopErrors = new Map<
+    string,
+    { taskId: string } & Pick<Run, "stopError" | "stopErrorAt" | "stopUnconfirmed">
+  >();
   /** Nothing on its way is kept: its engine was left, changed or forgotten. */
   const forgetSendings = () => {
     sendings.clear();
     sendingsNew.clear();
+    stopErrors = new Map();
   };
   /** Set once another session took this one's place (`replacedBy`). */
   let took: Took | null = null;
@@ -713,6 +756,18 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       else transcripts[taskId] = transcript;
       return { ...state, transcripts };
     });
+  /** The task's runs with why a Stop didn't go through; of one that ended or stops, it is over. */
+  const withStopErrors = (taskId: string, runs: Run[]): Run[] => {
+    let told = runs;
+    for (const [turnId, { taskId: of, ...error }] of stopErrors) {
+      if (of !== taskId) continue;
+      const run = runs.find((each) => each.id === turnId);
+      if (run === undefined || run.endedAt !== null || run.stopRequestedAt !== null)
+        stopErrors.delete(turnId);
+      else told = told.map((each) => (each === run ? { ...run, ...error } : each));
+    }
+    return told;
+  };
   /**
    * The task's transcript from its record, with the messages on their way after its outbox; before
    * its record comes, a followed task's loading one with them.
@@ -737,8 +792,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       transcripts[taskId],
     );
     const outbox = [...transcript.outbox, ...going.map((each) => each.row)];
+    const runs = withStopErrors(taskId, transcript.runs);
     setTranscript(taskId, {
       ...transcript,
+      runs,
       ...(going.length > 0 && { outbox }),
       // A command an agent's program ran names no host: it ran on the engine's computer.
       ...(connection.computer && { runsOn: connection.computer }),
@@ -1125,6 +1182,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
       case "bot.purged": {
         const { botId, folder, copy } = frame;
+        for (const [taskId, cached] of cachedRecords) {
+          if (cached.task?.botId === botId) cachedRecords.delete(taskId);
+        }
         const purged = {
           botId,
           ...(folder !== undefined && { folder }),
@@ -1358,6 +1418,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     for (const wait of reaching) wait.fail(new OutcomeUnknownError());
     reaching.clear();
     records.clear();
+    cachedRecords.clear();
     forgetSendings();
     bots = [];
     pictures.forget();
@@ -1439,6 +1500,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const fresh = url !== store.get().connection.gatewayUrl && !same;
       if (fresh) {
         records.clear();
+        cachedRecords.clear();
         // What waits for its answer keeps its row while it may still go to the same engine.
         if (reconnect) forgetSendings();
         bots = [];
@@ -1497,6 +1559,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       verified = false;
       address = null;
       records.clear();
+      cachedRecords.clear();
       forgetSendings();
       bots = [];
       pictures.forget();
@@ -1540,6 +1603,27 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         );
       }
       return tracked(asked.then(reached));
+    },
+    async stopTurn(taskId, turnId) {
+      // Asked again: what the last one was refused with is over.
+      if (stopErrors.delete(turnId)) show(taskId);
+      const kept = stopErrors;
+      try {
+        await client.command("turn.stop", { turnId });
+      } catch (error) {
+        const unknown = error instanceof OutcomeUnknownError;
+        // Once taken it went through, though the shell never caught up to it. And nothing is kept
+        // of one whose engine was left meanwhile.
+        if (!(unknown && error.made !== undefined) && kept === stopErrors) {
+          stopErrors.set(turnId, {
+            ...{ taskId, stopError: (error as Error).message, stopErrorAt: clock.now() },
+            ...(unknown && { stopUnconfirmed: true as const }),
+          });
+          if (stopErrors.size > MAX_STOP_ERRORS) stopErrors.delete(stopErrors.keys().next().value!);
+          show(taskId);
+        }
+        throw error;
+      }
     },
     // The recorded message that replaces the outgoing row keeps this id, for what follows the row.
     sending(taskId, shown, send, id = randomId()) {
@@ -1702,6 +1786,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     async holds(taskId, id, after) {
       const open = follows.has(taskId);
+      // Never satisfy a send confirmation from a stale cached record.
+      cachedRecords.delete(taskId);
       client.follow(taskId, true);
       // One already open may have been read before: it is read again.
       if (open) client.reload(taskId);
@@ -1758,10 +1844,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       follows.set(taskId, openers + 1);
       if (unseen) unseenFollows.set(taskId, (unseenFollows.get(taskId) ?? 0) + 1);
       if (openers > 0) return tellUnseen(taskId);
-      // Loading, with what is still on its way to it shown.
+      const cached = cachedRecords.get(taskId);
+      if (cached !== undefined) {
+        cachedRecords.delete(taskId);
+        records.set(taskId, cached);
+      }
+      if (!ready) {
+        show(taskId);
+        return;
+      }
+      // Increment `unanswered` before `show` so a restored cached record publishes `behind: true`
+      // until the incremental follow answers.
+      const frame = followFrame(taskId);
       show(taskId);
-      if (!ready) return;
-      send(followFrame(taskId));
+      send(frame);
       tellUnseen(taskId);
     },
     unfollow(taskId, unseen = false) {
@@ -1777,6 +1873,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       follows.delete(taskId);
       unseenFollows.delete(taskId);
       toldUnseen.delete(taskId);
+      const kept = records.get(taskId);
+      if (kept !== undefined) cacheRecord(taskId, kept);
       records.delete(taskId);
       // What is on its way stays on its way: a send whose answer is lost after its task is closed
       // is still never given back, or its Try again freed, to be sent twice.
@@ -1789,6 +1887,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     reload(taskId) {
       if (!follows.has(taskId)) return;
+      cachedRecords.delete(taskId);
       records.delete(taskId);
       // Loading again, with what is on its way still shown.
       show(taskId);

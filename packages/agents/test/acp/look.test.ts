@@ -13,6 +13,7 @@ import {
   type ProgramResult,
 } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
+import { spawnProgram } from "../../src/name.ts";
 import {
   OPENCODE,
   openCodeFree,
@@ -50,6 +51,12 @@ const OWN = "bravo/large";
 
 type Answer = ProgramResult | "never" | "throws";
 
+/** Its version, read before each start: not one of a look's own runs. */
+const versionRun = (call: ProgramCall) =>
+  call.args[0] === "--version"
+    ? { ended: Promise.resolve({ code: 0, stdout: "1.19.6\n" }), stop() {} }
+    : undefined;
+
 /**
  * An adapter whose look's runs answer as given, by their first argument, keeping each call; the
  * session it opens for its own model names `OWN`.
@@ -80,6 +87,8 @@ function looking(
       return program.process;
     },
     startProgram: (call) => {
+      const version = versionRun(call);
+      if (version !== undefined) return version;
       calls.push(call);
       const result =
         call.args[0] === "auth"
@@ -124,9 +133,10 @@ describe("a look at OpenCode", () => {
   it("reads its sign-in, its models and its own default, and closes the session it opened", async () => {
     const folder = withProgram();
     const { adapter, calls, programs } = looking();
-    const env = { PATH: folder, KEPT: "yes" };
+    const given = { PATH: folder, KEPT: "yes" };
     const cwd = tempDir("engine-cwd-");
-    const look = await adapter.look(lookOf({ env, cwd }));
+    const look = await adapter.look(lookOf({ env: given, cwd }));
+    const env = { ...given, npm_config_audit: "false" };
     expect(look).toEqual({
       found: true,
       signedIn: true,
@@ -140,7 +150,10 @@ describe("a look at OpenCode", () => {
     expect(calls).toEqual([
       { command: program, args: ["auth", "list"], cwd, env, stdin: "" },
       { command: program, args: ["models"], cwd, env, stdin: "" },
-      { command: program, args: ["models", "opencode", "--verbose"], cwd, env, stdin: "" },
+      {
+        ...{ command: program, args: ["models", "opencode", "--verbose"], cwd, env, stdin: "" },
+        keepChars: 2_000_000,
+      },
       // The session it opened for that is removed, so the person's list doesn't keep it.
       { command: program, args: ["session", "delete", "ses_look"], cwd, env, stdin: "" },
     ]);
@@ -227,7 +240,8 @@ describe("a look at OpenCode", () => {
 
   it("starts no sign-in of its own, takes the two modes it holds, and keeps its model a session", () => {
     const { adapter } = looking();
-    expect("signInLaunch" in adapter).toBe(false);
+    expect(adapter.signInLaunch).toBeUndefined();
+    expect(adapter.deviceSignIn).toBeUndefined();
     expect(adapter.capabilities()).toMatchObject({
       permissionModes: ["ask", "full-access"],
       modelPerSession: true,
@@ -278,6 +292,63 @@ describe("OpenCode's free models", () => {
     }
   });
 
+  it("#5402: one the newer list doesn't name any more isn't offered", async () => {
+    const models = { code: 0, stdout: `opencode/gone-free\n${LISTED}` };
+    const current = [
+      { ...model("opencode/big-pickle"), free: true },
+      model("bravo/large", true),
+      model("bravo/small"),
+    ];
+    expect(await looking({ models }).adapter.look(lookOf())).toEqual({
+      ...{ found: true, signedIn: true, models: current },
+    });
+    // Its price can't be read: still there, with nothing said of it.
+    const prices = { code: 0, stdout: PRICED + told("opencode/gone-free", undefined) };
+    expect(await looking({ models, prices }).adapter.look(lookOf())).toEqual({
+      ...{ found: true, signedIn: true },
+      models: [model("opencode/gone-free"), ...current],
+    });
+    // A list that names none, or is cut short, takes none away.
+    for (const stdout of ["", `${PRICED}opencode/gone-free\n{\n`]) {
+      const look = await looking({ models, prices: { code: 0, stdout } }).adapter.look(lookOf());
+      expect("models" in look && look.models?.map((each) => each.id)).toEqual([
+        "opencode/gone-free",
+        ...current.map((each) => each.id),
+      ]);
+    }
+  });
+
+  it("#5402: a price list that was cut takes no model away and says nothing of any, however whole it looks", async () => {
+    const models = { code: 0, stdout: `opencode/zeta\n${LISTED}` };
+    const prices = { code: 0, stdout: PRICED, stdoutCut: true } as const;
+    const { adapter, calls } = looking({ models, prices });
+    expect(await adapter.look(lookOf())).toMatchObject({
+      models: [
+        model("opencode/zeta"),
+        model("opencode/big-pickle"),
+        model("bravo/large", true),
+        model("bravo/small"),
+      ],
+    });
+    // It has room for far more than a name's answer: a hundred models are about 90,000 characters.
+    const asked = calls.find((call) => call.args.includes("--verbose"));
+    expect(asked?.keepChars).toBeGreaterThanOrEqual(1_000_000);
+  });
+
+  it("#5402: a run keeps as much of a long answer as it is asked to, and says when it was more", async () => {
+    const run = (keepChars?: number) =>
+      spawnProgram({
+        command: process.execPath,
+        args: ["-e", "process.stdout.write('x'.repeat(300_000))"],
+        ...{ cwd: "/", env: {}, stdin: "" },
+        ...(keepChars === undefined ? {} : { keepChars }),
+      }).ended;
+    const whole = await run(1_000_000);
+    expect(whole.stdout).toHaveLength(300_000);
+    expect(whole.stdoutCut).toBeUndefined();
+    expect((await run()).stdoutCut).toBe(true);
+  });
+
   it("#5402: are the ones of its own whose input and output cost nothing", () => {
     const read = openCodeFree(
       [
@@ -294,6 +365,8 @@ describe("OpenCode's free models", () => {
       ["opencode/free", true],
       ["opencode/paid", false],
       ["opencode/paid-answers", false],
+      ["opencode/unsaid", undefined],
+      ["opencode/broken", undefined],
       ["opencode/last", true],
     ]);
     for (const stdout of ["", LISTED, "opencode/cut\n{\n"])
@@ -372,6 +445,8 @@ describe("OpenCode's starts, one at a time", () => {
         return program.process;
       },
       startProgram: (call) => {
+        const version = versionRun(call);
+        if (version !== undefined) return version;
         runs.push(call);
         return { ended: new Promise((resolve) => (endRun = resolve)), stop() {} };
       },
@@ -380,8 +455,7 @@ describe("OpenCode's starts, one at a time", () => {
     const signal = new AbortController().signal;
 
     const first = adapter.openSession(input);
-    await flush();
-    expect(programs).toHaveLength(1);
+    await vi.waitFor(() => expect(programs).toHaveLength(1));
     // Its sign-in alone: the engine keeps the models it has.
     const look = adapter.look({ env: { PATH: folder }, cwd: "/", signal, readModels: () => false });
     const second = adapter.openSession(input);
@@ -401,8 +475,7 @@ describe("OpenCode's starts, one at a time", () => {
     // Each in the order it asked: the second session, then the look.
     await answer(programs[0]!);
     await first;
-    await flush();
-    expect(programs).toHaveLength(2);
+    await vi.waitFor(() => expect(programs).toHaveLength(2));
     expect(runs).toEqual([]);
     await answer(programs[1]!);
     await second;
@@ -420,6 +493,8 @@ describe("OpenCode's starts, one at a time", () => {
       host: { platform: "darwin", exists: () => false },
       start: () => new ScriptedAcp().on("initialize", undefined).process,
       startProgram: (call) => {
+        const version = versionRun(call);
+        if (version !== undefined) return version;
         runs.push(call);
         return { ended: Promise.resolve({ code: 0, stdout: "" }), stop() {} };
       },

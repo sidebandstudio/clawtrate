@@ -1,12 +1,19 @@
 // The engine's own key, which devices check, is gone or can't be read: what a screen that needs it
 // says, and Make a new key, which asks first. Only the person at this computer has one made here;
 // for another computer the sentence names it, and how a new one is made there.
-import type { BotHome, ConnectionState, HostInfo, KeyMissing } from "@clawtrate/core";
+import type {
+  BackgroundEngineAnswer,
+  BotHome,
+  ConnectionState,
+  EngineKeyRenewal,
+  HostInfo,
+  KeyMissing,
+} from "@clawtrate/core";
 import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
-import { useEffect, useRef, useState } from "react";
-import { backgroundShown, ENGINE_PROGRAM } from "./background-engine.ts";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { backgroundShown, drawnOf, ENGINE_PROGRAM, programThere } from "./background-engine.ts";
 import { Dialog } from "./bots/Dialog.tsx";
-import { useBridge } from "./bridge.tsx";
+import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
 
 /** Each page that says these words makes the code itself, once there is a key. */
@@ -37,6 +44,9 @@ export const KEY_WORDS = {
   failed: "Couldn't make a new key. Press Try again.",
   byHand: (here: string) =>
     `Clawtrate can't move the old key. Run this in Terminal on ${here}, then press Try again.`,
+  /** On this Mac's background engine, whose folder is the default one. */
+  oldKey:
+    "Clawtrate isn't allowed to move the old key. An administrator of this Mac has to move the folder “lan” out of the folder “.clawtrate-engine” in your home folder. Then press Try again.",
   copy: "Copy command",
   tryAgain: "Try again",
   cancel: "Cancel",
@@ -54,9 +64,7 @@ export const keyWordsOf = (
   botHomes: readonly BotHome[] | undefined,
 ): KeyWords => {
   if (!backgroundShown(connection, botHomes)) return KEY_WORDS.there;
-  const engine = connection.backgroundEngine;
-  const launcher = engine?.state === "open" && engine.launcher === true;
-  return KEY_WORDS.background(launcher ? ENGINE_PROGRAM : "clawtrate-engine");
+  return KEY_WORDS.background(programThere(connection, botHomes));
 };
 
 /** Whether the bots are on this computer's own engine, with the desktop app as its owner. */
@@ -70,19 +78,33 @@ export const ownsEngine = (
   connection.scopes.includes("owner") &&
   !connection.otherComputer?.current;
 
-type KeyAsk = "asking" | "busy" | "failed" | { command: string };
+type KeyAsk = "asking" | "busy" | "failed" | { command: string } | { line: string };
 
-/** Make a new key's question; `onMade` once there is one, for what needed it to be tried again. */
+/** What an answer that made no key leaves the question at. */
+const notMade = (answer: EngineKeyRenewal | BackgroundEngineAnswer): KeyAsk => {
+  if (answer.kind === "by-hand") return { command: answer.command };
+  if (answer.kind === "old-key") return { line: KEY_WORDS.oldKey };
+  return "message" in answer ? { line: answer.message } : "failed";
+};
+
+/**
+ * Make a new key's question, for the engine whose bots are in use: the app's own, or this Mac's
+ * background engine. `onMade` once there is one, for what needed it to be tried again. `after`: what
+ * has the keyboard once it closes, where the button that opened it goes.
+ */
 export function MakeNewKey({
   here,
   onMade,
   onClose,
+  after,
 }: {
   here: string;
   onMade?: () => void;
   onClose: () => void;
+  after?: RefObject<HTMLElement | null>;
 }) {
   const bridge = useBridge();
+  const { connection, botHomes } = useClawtrateState();
   const [state, setState] = useState<KeyAsk>("asking");
   // Once it was closed, a key made meanwhile goes on with nothing.
   const open = useRef(false);
@@ -93,11 +115,15 @@ export function MakeNewKey({
   const make = () => {
     if (state === "busy") return;
     setState("busy");
-    bridge.invoke({ type: "engineKeyRenew" }).then(
+    const { backgroundEngine: engine } = connection;
+    const asked: Promise<EngineKeyRenewal | BackgroundEngineAnswer> =
+      engine !== undefined && backgroundShown(connection, botHomes)
+        ? bridge.invoke({ type: "backgroundEngineNewKey", drawn: drawnOf(engine) })
+        : bridge.invoke({ type: "engineKeyRenew" });
+    asked.then(
       (answer) => {
         if (!open.current) return;
-        if (answer.kind !== "made")
-          return setState(answer.kind === "by-hand" ? { command: answer.command } : "failed");
+        if (answer.kind !== "made" && answer.kind !== "done") return setState(notMade(answer));
         onClose();
         onMade?.();
       },
@@ -110,6 +136,7 @@ export function MakeNewKey({
       labelledBy="new-key-title"
       describedBy="new-key-line"
       onClose={onClose}
+      fallbackFocus={after}
       testId="new-key"
       role="alertdialog"
     >
@@ -130,16 +157,24 @@ export function MakeNewKeyBody({
   onCancel: () => void;
   onMake: () => void;
 }) {
-  const byHand = typeof state === "object" ? state.command : null;
+  const byHand = typeof state === "object" && "command" in state ? state.command : null;
+  const stop =
+    state === "failed"
+      ? KEY_WORDS.failed
+      : typeof state !== "object"
+        ? null
+        : "line" in state
+          ? state.line
+          : KEY_WORDS.byHand(here);
   return (
     <div className="b-confirm">
       <h2 id="new-key-title" tabIndex={-1}>
         {KEY_WORDS.title}
       </h2>
       <p id="new-key-line">{KEY_WORDS.line}</p>
-      {(state === "failed" || byHand !== null) && (
+      {stop !== null && (
         <p className="phone-stop" role="alert" data-testid="new-key-stop">
-          {byHand === null ? KEY_WORDS.failed : KEY_WORDS.byHand(here)}
+          {stop}
         </p>
       )}
       {byHand !== null && <CommandLine command={byHand} label={KEY_WORDS.copy} />}

@@ -57,16 +57,16 @@ export async function moveTo(
   home: { record: EngineRecord; botsRoot: string; working?: true },
   from: Awaited<ReturnType<typeof otherComputer>>,
   computer: string | null = "MacBook",
-  change: (body: Payload) => void = () => {},
+  change: (body: Payload) => void | Promise<void> = () => {},
 ) {
   if (!home.working) working(home.record, home.botsRoot);
   const land = moveLander({ ...home, machineName: () => computer ?? undefined });
   const yes = () => true;
   const [moved] = await moveOut(
     ownBots({ ...from, closeBot: async () => {} }),
-    (given) => {
+    async (given) => {
       const body = JSON.parse(JSON.stringify(given)) as Payload;
-      change(body);
+      await change(body);
       return land("machine-1", body, ["codex"], yes, yes);
     },
     tempDir("moved-work-"),

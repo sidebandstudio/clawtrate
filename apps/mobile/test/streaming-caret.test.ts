@@ -1,4 +1,4 @@
-// Where the streaming marker sits in a reply that ends in a table or a code block (#1703).
+// Where the streaming marker sits in a reply, and what VoiceOver hears of it (#1703).
 // React Native's components are host elements that keep their props, as in sideways-scroll.test.ts.
 import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -89,6 +89,16 @@ it("#1703: a reply ending in a table marks it in its last cell, so the reply is 
   expect(words(cell)).toBe("not yet");
   await act(async () => streaming.update(drawn(table, false)));
   expect(blocks(streaming)).toHaveLength(shown);
+});
+
+it("#1703: a streaming reply with no words yet tells VoiceOver it streams once, not again as a hint", async () => {
+  const marker = host(await reply(""), { testID: "streaming-reply" });
+  expect(marker.props).toMatchObject({
+    accessible: true,
+    accessibilityLabel: "Reply is streaming",
+    accessibilityState: { busy: true },
+  });
+  expect(marker.props.accessibilityHint).toBeUndefined();
 });
 
 it("#1703: a streaming code block keeps its marker out of the text Copy takes", async () => {

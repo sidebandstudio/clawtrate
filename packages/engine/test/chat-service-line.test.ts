@@ -203,7 +203,9 @@ it("#4187: where the service doesn't take the sign-in the waits grow to ten minu
     socket.on("message", () => {
       if (!taken) return socket.close(4401);
       const { engineId } = key;
-      socket.send(JSON.stringify({ t: "ready", engineId, links: [], ended: [], stopped: [] }));
+      socket.send(
+        JSON.stringify({ t: "ready", engineId, at: Date.now(), links: [], ended: [], stopped: [] }),
+      );
       socket.close();
     });
   });

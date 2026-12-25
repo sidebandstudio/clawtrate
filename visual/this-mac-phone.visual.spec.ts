@@ -40,7 +40,7 @@ async function sheet(page: Page, wifi: string, theme: Theme) {
   const settings = await computer(page, wifi, theme);
   await settings.getByTestId("this-mac-phone").getByRole("button", { name: "Make a code" }).click();
   const shown = page.getByTestId("this-mac-phone-sheet");
-  await expect(shown.getByRole("heading", { name: "Connect a phone" })).toBeVisible();
+  await expect(shown.getByRole("heading", { name: "Connect a phone or computer" })).toBeVisible();
   return shown;
 }
 
@@ -73,8 +73,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await settings.getByRole("button", { name: "Computers", exact: true }).click();
         await settings.getByRole("button", { name: "Your iPhone", exact: true }).click();
         const shown = page.getByTestId("this-mac-phone-sheet");
-        await expect(shown.getByRole("heading", { name: "Connect a phone" })).toBeVisible();
+        // Only a phone is meant here: nothing of another computer.
+        await expect(
+          shown.getByRole("heading", { name: "Connect a phone", exact: true }),
+        ).toBeVisible();
         await expect(shown.getByTestId("phone-leads")).toHaveText(LEADS);
+        await expect(shown.getByTestId("phone-elsewhere")).toHaveCount(0);
         await picture(page, name("your-iphone"));
         await page.keyboard.press("Escape");
         await expect(shown).toBeHidden();
@@ -84,11 +88,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
       test("panel 4: the same Wi-Fi, its line, Turn on and its i", async ({ page }) => {
         const shown = await sheet(page, "off", theme);
-        await expect(shown.getByText("A phone needs a way to reach this Mac.")).toBeVisible();
+        await expect(shown.getByText("It needs a way to reach this Mac.")).toBeVisible();
         const row = shown.getByTestId("wifi-row");
         await expect(row.getByText("On the same Wi-Fi", { exact: true })).toBeVisible();
         await expect(
-          row.getByText("Your phone connects when it's on the same Wi-Fi as this Mac."),
+          row.getByText("Connects when it's on the same Wi-Fi as this Mac."),
         ).toBeVisible();
         await expect(row.getByRole("button", { name: "About On the same Wi-Fi" })).toBeVisible();
         await expect(row.getByRole("button", { name: "Turn on" })).toBeVisible();
@@ -110,8 +114,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await shown.getByRole("button", { name: "Turn on" }).click();
         await expect(shown.getByText("Scan this with Clawtrate on your iPhone")).toBeVisible();
         await expect(shown.getByTestId("phone-leads")).toHaveText(LEADS);
+        await expect(shown.getByTestId("phone-elsewhere")).toHaveText(
+          "For another computer, press Copy code and paste it in Clawtrate there.",
+        );
         await expect(shown.getByRole("button", { name: "Copy code" })).toBeVisible();
         await expect(shown.getByRole("button", { name: "Make a new code" })).toBeVisible();
+        // Under the line that speaks of it, one under the other or side by side.
+        const copy = (await shown.getByRole("button", { name: "Copy code" }).boundingBox())!;
+        const again = (await shown.getByRole("button", { name: "Make a new code" }).boundingBox())!;
+        expect(copy.y < again.y || (copy.y === again.y && copy.x < again.x)).toBe(true);
         // The pin is in the code alone: never in a word on the sheet.
         await expect(shown).not.toContainText("PICTURESONLY");
         await picture(page, name("wifi-code"));
@@ -158,7 +169,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(shown.getByRole("status")).toContainText(
           "Away from this Wi-Fi it can't reach this Mac.",
         );
-        await expect(shown.getByText("If that wasn't your phone, remove it.")).toBeVisible();
+        await expect(shown.getByText("If that wasn't yours, remove it.")).toBeVisible();
         await expect(shown.getByRole("button", { name: "Done" })).toBeVisible();
         // The list reads itself again once the phone has joined.
         await expect(page.getByTestId("paired-device")).toContainText("Connected");
@@ -254,7 +265,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const settings = await computer(page, "on", theme);
         const card = settings.getByTestId("this-mac-sharing");
         await expect(card.getByText("Reachable on your Wi-Fi")).toBeVisible();
-        await expect(card.getByText("Phones on the same Wi-Fi as this Mac.")).toBeVisible();
+        await expect(card.getByText("Devices on the same Wi-Fi as this Mac.")).toBeVisible();
+        // The row's name is read whole beside its button, on as many lines as it takes.
+        const row = settings.locator("#this-mac-phone-title");
+        await expect(row).toHaveText("Connect a phone or computer");
+        expect(await row.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
         await picture(page, name("sharing"));
       });
 
@@ -282,7 +297,7 @@ test.describe("A phone on the same Wi-Fi, when it can't turn on", () => {
   const failures = [
     [
       "port-taken",
-      "Another program on this Mac is using port 4791. Close it, then press Try again.",
+      "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.",
     ],
     [
       "no-network",
@@ -361,7 +376,7 @@ test.describe("A phone on the same Wi-Fi, with the Wi-Fi already on", () => {
       .click();
     const shown = page.getByTestId("this-mac-phone-sheet");
     await expect(shown.getByTestId("wifi-problem")).toHaveText(
-      "Another program on this Mac is using port 4791. Close it, then press Try again.",
+      "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.",
     );
     await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
     await picture(page, "this-mac-phone-wifi-not-listening-dark-1440.png");
@@ -404,7 +419,7 @@ test.describe("A phone on the same Wi-Fi, on and not listening, on the Sharing c
         await expect(card.getByText("Not reachable on your Wi-Fi right now.")).toBeVisible();
         await expect(
           card.getByText(
-            "Another program on this Mac is using port 4791. Close it, then press Try again.",
+            "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.",
           ),
         ).toBeVisible();
         await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();

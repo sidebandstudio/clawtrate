@@ -52,7 +52,9 @@ describe("a shared channel", () => {
     const [first] = world.slack.of("chat.postEphemeral");
     expect(first!.body).toMatchObject({ channel: "C0GENERAL", user: ANA, text: "the answer" });
     expect(first!.body).not.toHaveProperty("thread_ts");
-    expect(JSON.stringify(first!.body.attachments)).toContain(`"value":"link-1 card-1"`);
+    expect(JSON.stringify(first!.body.attachments)).toContain(
+      `"value":"link-1 card-1 ${mention.ts}"`,
+    );
     await send(mention.ts, { as: "post", text: "the answer" });
     await send(mention.ts, { as: "card", card: "card-2", text: "more" });
     expect(world.slack.of("chat.postEphemeral").at(-1)!.body.thread_ts).toBe(mention.ts);
@@ -116,6 +118,18 @@ describe("a shared channel", () => {
     expect(engine.deliveries).toHaveLength(1);
     await sender(engine)("", { as: "card-gone", card: "card-1" });
     expect(world.slack.of("respond").at(-1)!.body).toMatchObject({ delete_original: true });
+  });
+
+  it("#5427: a press names the thread of its card, also where the card stands beside it", async () => {
+    const engine = await world.engine();
+    await inChannel(engine);
+    await world.post(press("link-1 card-1 1700.01", "post"));
+    await world.post(
+      press("link-1 card-2 1700.01", "post", { container: { thread_ts: "1700.02" } }),
+    );
+    await world.post(press("link-1 card-3 no/id", "post"));
+    await world.host.settled();
+    expect(engine.deliveries.map(({ threadId }) => threadId)).toEqual(["1700.01", "1700.02", ""]);
   });
 
   it("#4187: a press on a card settled in Clawtrate puts that in the card's place, and leaves an offer as it is", async () => {

@@ -35,7 +35,7 @@ import {
 } from "@clawtrate/core";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
   Pressable,
@@ -184,19 +184,20 @@ export function useActionCards(
   // Elsewhere, nothing of this chat's gateway is shown, asked or taken.
   const here = !elsewhere(opened, gatewayStamp(connection));
   // The engine's step for each call, by the gateway's tool call id, and what its read is kept under.
-  const index = new Map<string, { step: Step; runId: string; key: string }>();
-  const callSteps = new Map<string, string>();
-  for (const run of transcript?.runs ?? [])
-    for (const step of run.steps) {
-      if (step.kind === "tool" && step.toolCallId) callSteps.set(step.toolCallId, step.id);
-      index.set(step.id, {
-        step,
-        runId: run.id,
-        key: readKey(taskKey, opened, run, step),
-      });
-    }
-  // The keys current now, for an answer that comes later, and the request each awaits.
-  const keys = here ? new Set([...index.values()].map((each) => each.key)) : new Set<string>();
+  const runs = transcript?.runs;
+  const { index, callSteps, keys } = useMemo(() => {
+    const index = new Map<string, { step: Step; runId: string; key: string }>();
+    const callSteps = new Map<string, string>();
+    const keys = new Set<string>();
+    for (const run of runs ?? [])
+      for (const step of run.steps) {
+        if (step.kind === "tool" && step.toolCallId) callSteps.set(step.toolCallId, step.id);
+        const key = readKey(taskKey, opened, run, step);
+        index.set(step.id, { step, runId: run.id, key });
+        if (here) keys.add(key);
+      }
+    return { index, callSteps, keys };
+  }, [runs, taskKey, opened, here]);
   const current = useRef<ReadonlySet<string>>(keys);
   useEffect(() => {
     current.current = keys;
@@ -282,10 +283,11 @@ export function useActionCards(
   };
   const scrub = (raw: StepRaw) =>
     scrubbed(raw, generationOf(redact), [], () => redactRaw(raw, redact));
+  const ctx = useMemo(() => (transcript ? readingContextOf(transcript) : undefined), [transcript]);
   // One object while the chat is open, read as the chat last drew: a card kept from an earlier
   // draw reads and asks as the chat is now, and holds nothing of it as it was.
   const cards = useCurrent<ActionCards>(
-    transcript
+    transcript && ctx
       ? {
           drawn,
           ask: (stepId, panel) => {
@@ -308,7 +310,7 @@ export function useActionCards(
           quick,
           thoughtScope: JSON.stringify([opened.gatewayId, opened.target, taskKey]),
           sessionKey: transcript.sessionKey,
-          ctx: readingContextOf(transcript),
+          ctx,
           stepOf: (callId) => {
             const stepId = callSteps.get(callId);
             const found = stepId === undefined ? undefined : index.get(stepId);

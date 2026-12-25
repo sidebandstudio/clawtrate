@@ -128,6 +128,7 @@ function signInRefusal(
     return SIGN_IN_WORDS.notTheOwner;
   }
   if (signedInBy(agent) === "person") return SIGN_IN_WORDS.inTerminal(name);
+  if (signedInBy(agent) === "code") return SIGN_IN_WORDS.needsCode;
   return undefined;
 }
 
