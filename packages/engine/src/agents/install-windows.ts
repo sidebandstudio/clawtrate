@@ -5,7 +5,7 @@
 //
 // The holder, before it runs a byte of the installer:
 // - refuses a session that isn't in full language mode: a policy limits it (`POLICY_REFUSED`);
-// - refuses to run with administrator rights (`NOT_HELD`): the install is the person's own;
+// - refuses to run with administrator rights (`AS_ADMINISTRATOR`): the install is the person's own;
 // - puts itself in a job that Windows closes when the holder ends, however it ends, ending every
 //   process the installer started with it (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`);
 // - takes a mutex named for the agent and the person, which Windows frees when the holder ends,
@@ -24,7 +24,9 @@
 // ask, in a window nobody sees. `docs/decisions.md` has the reasons.
 //
 // Any refusal, and any answer the holder doesn't expect, ends it with `POLICY_REFUSED`. It writes
-// no policy to a scope that lasts, takes no mark off a file and tries nothing a second way.
+// no policy to a scope that lasts, takes no mark off a file and tries nothing a second way. Once the
+// installer has run, its failure is `INSTALLER_FAILED`, never 1: PowerShell itself ends with 1 where
+// it runs none of the holder, as when an antivirus refuses its code.
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { basename, dirname, win32 } from "node:path";
@@ -57,11 +59,12 @@ export const WINDOWS_SCRIPT = "install.ps1";
 export const INTERNET_ZONE = "[ZoneTransfer]\r\nZoneId=3\r\n";
 /** A setting of the PC refused the installer or limits the session, or couldn't be read. */
 export const POLICY_REFUSED = 77;
-/**
- * The holder could not hold the install (no job, no mutex, administrator rights, or a file that
- * isn't the one fetched): nothing ran.
- */
+/** The holder could not hold the install (no job, no mutex, or not the file fetched): nothing ran. */
 export const NOT_HELD = 78;
+/** The installer ran and ended with an error. */
+export const INSTALLER_FAILED = 79;
+/** The session has administrator rights: nothing ran. */
+export const AS_ADMINISTRATOR = 80;
 
 /** A path on a local drive, plain: no `..`, no stream, nothing PowerShell or a list would split. */
 const plainDrivePath = (path: string): boolean =>
@@ -144,7 +147,7 @@ export const holderCode = (agent: keyof typeof WINDOWS_INSTALLERS): string =>
     "$ErrorActionPreference='Stop'",
     `if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {exit ${POLICY_REFUSED}}`,
     "$me=[Security.Principal.WindowsIdentity]::GetCurrent()",
-    `if ([Security.Principal.WindowsPrincipal]::new($me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {exit ${NOT_HELD}}`,
+    `if ([Security.Principal.WindowsPrincipal]::new($me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {exit ${AS_ADMINISTRATOR}}`,
     "try {",
     "$t=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('ClawtrateInstall'),'Run').DefineDynamicModule('ClawtrateInstall').DefineType('Job','Public, Class')",
     native("kernel32", "CreateJobObjectW", "[IntPtr]", "[IntPtr],[IntPtr]"),
@@ -239,7 +242,7 @@ export const holderCode = (agent: keyof typeof WINDOWS_INSTALLERS): string =>
     // before a line of the installer. The policy is an environment variable, so what the
     // installer starts would get it: it goes first.
     "if ($unset) {& {begin {Remove-Item Env:PSExecutionPolicyPreference}} | & $file} else {& $file}",
-    "if ($LASTEXITCODE -ne 0) {exit 1}",
+    `if ($LASTEXITCODE -ne 0) {exit ${INSTALLER_FAILED}}`,
     "exit 0",
     "} catch {",
     // Windows' refusal comes before the file runs: its record names no script and no command.
@@ -247,7 +250,7 @@ export const holderCode = (agent: keyof typeof WINDOWS_INSTALLERS): string =>
     `if ($_.Exception -is [Management.Automation.PSSecurityException] -and $_.FullyQualifiedErrorId -eq 'UnauthorizedAccess' -and !$_.InvocationInfo.ScriptName -and !$_.InvocationInfo.MyCommand) {exit ${POLICY_REFUSED}}`,
     // The antivirus refused what the file says.
     `if ($_.FullyQualifiedErrorId -like 'ScriptContainedMaliciousContent*') {exit ${POLICY_REFUSED}}`,
-    "exit 1",
+    `exit ${INSTALLER_FAILED}`,
     "}",
   ].join("\n");
 

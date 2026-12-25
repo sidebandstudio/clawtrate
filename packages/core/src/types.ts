@@ -1652,9 +1652,10 @@ export type AgentInstallEnd =
   | { result: "already" | "installed" }
   | {
       result: "failed";
-      /** `blocked-by-policy` and `too-long` come only from an engine on Windows. */
+      /** The first three come only from an engine on Windows. */
       reason:
         | "blocked-by-policy"
+        | "as-administrator"
         | "too-long"
         | "timed-out"
         | "installer-failed"

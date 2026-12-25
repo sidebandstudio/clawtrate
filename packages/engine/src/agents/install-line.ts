@@ -65,6 +65,9 @@ export const INSTALL_WORDS = {
     "blocked-by-policy": (program) =>
       `A security setting on the bot's computer didn't let ${program}'s installer run. ` +
       `${COMPUTERS} shows ${program}'s own command, ${ROW}.`,
+    "as-administrator": (program) =>
+      `Clawtrate has administrator rights on the bot's computer, and it doesn't run ` +
+      `${program}'s installer with them. ${COMPUTERS} shows ${program}'s own command, ${ROW}.`,
   } satisfies Record<Failure, (program: string) => string>,
 } as const;
 

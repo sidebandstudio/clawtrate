@@ -880,6 +880,12 @@ export function followSetUp<T extends SetUpPress>(row: EngineAgent, press: T): T
     : press;
 }
 
+/** Whether the installer can't be run here at all, so the row leads with the maker's command. */
+const byCommandOnly = (
+  install: Done["install"],
+): install is "blocked-by-policy" | "as-administrator" =>
+  install === "blocked-by-policy" || install === "as-administrator";
+
 /** How a press of Set up, or an install before it, came to nothing; undefined when none did. */
 export const installEnd = (row: EngineAgent, install: Done["install"]): Failure | undefined => {
   const noted = row.installUnfinished ? "unfinished" : undefined;
@@ -1088,8 +1094,9 @@ export function FirstRun({
     void bridge.invoke({ type: "stopAgentSignIn", agent }).catch(() => {});
   };
   const checkAgain = (agent: EngineAgentKind) => {
-    // A policy refusal stands until the program is found: the maker's command stays in view.
-    const kept = done[agent]?.install === "blocked-by-policy" ? "blocked-by-policy" : undefined;
+    // Such a refusal stands until the program is found: the maker's command stays in view.
+    const ended = done[agent]?.install;
+    const kept = byCommandOnly(ended) ? ended : undefined;
     void bridge
       .invoke({ type: "refreshAccounts", fresh: true })
       .catch(() => {})
@@ -1217,7 +1224,10 @@ export function FirstRun({
             line={
               underWay.installer && (
                 <>
-                  {W.installingLine(facts.maker)}{" "}
+                  {W.installingLine(
+                    facts.maker,
+                    scriptAddress(row.installCommand) === undefined ? undefined : computer,
+                  )}{" "}
                   <button
                     type="button"
                     className="fr-link"
@@ -1249,12 +1259,12 @@ export function FirstRun({
             {byCommand()}
           </Step>
         );
-      else if (mine.install === "blocked-by-policy")
+      else if (byCommandOnly(mine.install))
         first = (
           <Step
             n={1}
             at="now"
-            title={INSTALL_ENDS["blocked-by-policy"]!(facts.name, computer)}
+            title={INSTALL_ENDS[mine.install]!(facts.name, computer)}
             line={W.runCommand(facts.maker, "PowerShell")}
           >
             {row.installCommand && <Code line={row.installCommand} />}

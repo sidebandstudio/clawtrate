@@ -134,7 +134,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         row("codex", "not-found"),
       ]);
       await expect(claude).toContainText("Installing Claude Code…");
-      await expect(claude).toContainText("With Anthropic's own installer.");
+      await expect(claude).toContainText(
+        "With Anthropic's own installer. It keeps going if you leave this page, but stops if you quit Clawtrate on this PC.",
+      );
       await claude.getByRole("button", { name: "Show command" }).click();
       await expect(claude.locator("code")).toHaveText(COMMANDS.claude);
       await picture(page, "running", size.name);
@@ -214,6 +216,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .toHaveLength(2);
       await agents(page, [row("claude", "not-found"), row("codex", "not-signed-in")]);
       await expect(codex.getByRole("button", { name: "Sign in" })).toBeVisible();
+    });
+
+    test("#2109: with administrator rights the row says why nothing ran, and shows the maker's own line", async ({
+      page,
+    }) => {
+      await welcome(page);
+      await setUp(page, "claude", { result: "failed", reason: "as-administrator" });
+      const claude = agentRow(page, "claude");
+      const says = "Clawtrate doesn't run an installer as administrator.";
+      await expect(claude).toContainText(says);
+      await expect(claude).toContainText(
+        "Run Anthropic's command in PowerShell, then press Check again.",
+      );
+      await expect(claude.locator("code")).toHaveText(COMMANDS.claude);
+      await claude.getByRole("button", { name: "Check again" }).click();
+      await expect.poll(() => calls(page)).toContainEqual({ type: "refreshAccounts", fresh: true });
+      await expect(claude).toContainText(says);
     });
 
     test("#2109: an answer lost with the connection: the page follows the installer the engine still runs, and sends nothing again", async ({

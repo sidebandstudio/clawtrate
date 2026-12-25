@@ -3373,7 +3373,7 @@ describe("an install on Windows", () => {
       // Each refusal whole, in its order: any other answer of Windows' is a refusal too.
       const order = [
         "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {exit 77}",
-        "IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {exit 78}",
+        "IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {exit 80}",
         "try {$open=[IO.File]::Open($file,'Open','Read','Read')} catch {exit 77}",
         "if ($found -ne $sum) {exit 78}",
         "if ('None','Audit' -notcontains [string][Management.Automation.Security.SystemPolicy]::GetLockdownPolicy($file,$null)) {exit 77}",
@@ -3392,6 +3392,10 @@ describe("an install on Windows", () => {
       ].map((step) => code.indexOf(step));
       expect(order).toEqual([...order].toSorted((a, b) => a - b));
       expect(order).not.toContain(-1);
+      // Never 1, which is PowerShell's own end where it runs none of this.
+      expect(code).toContain("if ($LASTEXITCODE -ne 0) {exit 79}");
+      expect(code.trimEnd().endsWith("exit 79\n}")).toBe(true);
+      expect(code).not.toMatch(/exit 1\b/u);
     }
   });
 
@@ -3494,7 +3498,10 @@ describe("an install on Windows", () => {
       [77, "blocked-by-policy"],
       [75, "busy"],
       [78, "cannot-start"],
-      [1, "installer-failed"],
+      [80, "as-administrator"],
+      [79, "installer-failed"],
+      // PowerShell's own, where it ran none of the holder.
+      [1, "cannot-start"],
       [0, "still-not-found"],
       [null, "installer-failed"],
     ] as const) {

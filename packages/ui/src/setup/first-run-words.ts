@@ -57,6 +57,7 @@ export const INSTALL_ENDS: Partial<Record<Failure, (name: string, where: string)
   "too-long": () => "It took too long, so Clawtrate stopped it.",
   // Windows refused the saved installer: a PowerShell policy, application control or an antivirus.
   "blocked-by-policy": (_, where) => `A security setting on ${where} stopped the installer.`,
+  "as-administrator": () => "Clawtrate doesn't run an installer as administrator.",
   unfinished: () => "Its last install was cut off.",
   busy: () => "Try again in a few minutes.",
 };
@@ -100,8 +101,10 @@ export const FIRST_RUN_WORDS = {
   step: (n: number) => `Step ${n} of 2`,
   installing: (name: string) => `Installing ${name}…`,
   checking: (name: string) => `Checking ${name}…`,
-  installingLine: (maker: string) =>
-    `With ${maker}'s own installer. It keeps going if you leave this page.`,
+  /** `endsOn`: the Windows computer where the install ends with Clawtrate; none on the others. */
+  installingLine: (maker: string, endsOn?: string) =>
+    `With ${maker}'s own installer. It keeps going if you leave this page` +
+    (endsOn === undefined ? "." : `, but stops if you quit Clawtrate on ${endsOn}.`),
   installed: "Installed",
   install: (name: string) => `Install ${name}`,
   cantInstall: (where: string, maker: string) =>

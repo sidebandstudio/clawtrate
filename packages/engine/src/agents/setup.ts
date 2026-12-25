@@ -99,6 +99,7 @@ import {
 } from "./install.ts";
 import {
   INTERNET_ZONE,
+  AS_ADMINISTRATOR,
   NOT_HELD,
   POLICY_REFUSED,
   WINDOWS_INSTALLERS,
@@ -390,11 +391,13 @@ export type InstallAnswer =
        * `busy`: an install of it runs, started elsewhere (another copy of the app or another
        * engine) or before this engine was; `unfinished`: one on record that did not finish;
        * `cannot-start`: nothing ran. `startState` says how the two are told apart. On Windows
-       * only: `blocked-by-policy`, a security setting of the PC didn't let the installer run, and
+       * only: `blocked-by-policy`, a security setting of the PC didn't let the installer run;
+       * `as-administrator`, the engine has administrator rights, which an installer isn't given; and
        * `too-long`, the engine ended it at its time limit.
        */
       reason:
         | "blocked-by-policy"
+        | "as-administrator"
         | "too-long"
         | "timed-out"
         | "installer-failed"
@@ -1803,7 +1806,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       }
       installersRunning.delete(agent);
       removeFolder();
-      if (!ended.started || ended.code === NOT_HELD) return failed("cannot-start");
+      // 1 is PowerShell's own end where it ran none of the holder (`INSTALLER_FAILED`).
+      if (!ended.started || ended.code === NOT_HELD || ended.code === 1)
+        return failed("cannot-start");
+      if (ended.code === AS_ADMINISTRATOR) return failed("as-administrator");
       if (ended.code === LOCK_BUSY) return failed("busy");
       if (ended.code === POLICY_REFUSED) return failed("blocked-by-policy");
       const after = await look(defaultTarget(agent));

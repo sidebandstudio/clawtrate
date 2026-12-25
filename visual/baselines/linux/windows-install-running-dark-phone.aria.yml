@@ -16,7 +16,7 @@
         - listitem:
           - paragraph: Installing Claude Code…
           - paragraph:
-            - text: With Anthropic's own installer. It keeps going if you leave this page.
+            - text: With Anthropic's own installer. It keeps going if you leave this page, but stops if you quit Clawtrate on this PC.
             - button "Hide command" [expanded]
           - code: irm https://claude.ai/install.ps1 | iex
           - button "Copy"
