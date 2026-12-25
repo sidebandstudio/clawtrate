@@ -3655,6 +3655,25 @@ describe("the home's remote adapter", () => {
     expect(mark()).toBeUndefined();
   });
 
+  it("#5570: prices missing from that computer's next list are as it last said them", () => {
+    const { hub, link } = linked();
+    const says = (models: object[]) =>
+      link.receive({
+        ...{ kind: "agents", agents: { opencode: CODEX_THERE }, signIns: { opencode: "ready" } },
+        models: { opencode: models },
+      });
+    const prices = () =>
+      hub.models("machine-1", "opencode")?.map(({ id, free }) => [id, free] as const);
+    says([{ id: "opencode/paid", free: false }]);
+    says([{ id: "opencode/paid" }, { id: "opencode/new" }]);
+    expect(prices()).toEqual([
+      ["opencode/paid", false],
+      ["opencode/new", undefined],
+    ]);
+    says([{ id: "opencode/paid", free: true }]);
+    expect(prices()).toEqual([["opencode/paid", true]]);
+  });
+
   /** A session opened there, with each event it heard kept, and its turns and tool requests. */
   const opened = async (more: Partial<OpenSessionInput> = {}, hub?: MachineHub) => {
     const at = linked(hub);

@@ -2,7 +2,7 @@
 // what it runs on, a choice it can't have is greyed out and says why; its access page says it once,
 // over switches that can't be turned on. A bot it isn't about has the same lists with nothing
 // said. Dark, at desktop and phone width. Every name and model is invented.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
 import { onEngine } from "./bots-helpers.ts";
 import {
@@ -102,11 +102,16 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       const kiro = sheet.getByRole("radio", { name: /Kiro/ });
       await expect(kiro).toBeDisabled();
       await expect(kiro).toContainText(KIRO);
-      await expect(sheet.getByRole("radio", { name: /Codex/ })).toBeEnabled();
+      const codex = sheet.getByRole("radio", { name: /Codex/ });
+      await expect(codex).toBeEnabled();
+      // Greyed as in the menu: its words are fainter, and it doesn't light up under the pointer.
+      const colour = (row: Locator) => row.evaluate((each) => getComputedStyle(each).color);
+      expect(await colour(kiro)).not.toBe(await colour(codex));
       await picture(page, `google-models-runs-on-dark-${size.name}.png`);
       // Pressed all the same, it moves nothing.
       await kiro.click({ force: true });
       await expect(sheet).toBeVisible();
+      await expect(kiro).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     });
 
     test(`#5570: a bot it isn't about has every choice, with nothing said, ${size.name}`, async ({

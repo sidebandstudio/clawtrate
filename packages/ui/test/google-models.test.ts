@@ -7,6 +7,7 @@ import {
   type CatalogModel,
   type ClawtrateBridge,
   type ClawtrateState,
+  type EngineLine,
   type GoogleAccount,
   type Task,
   type WorkMachine,
@@ -17,9 +18,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { BotSettings } from "../src/bots/BotSettings.tsx";
 import { RunsOnSheet } from "../src/bots/RunsOnSubscription.tsx";
+import { RunsOnLine } from "../src/bots/SettingLine.tsx";
 import { WhereItWorks } from "../src/bots/WorksOn.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { AbilityRows, ModelLine } from "../src/connections/AccountPage.tsx";
+import { AbilityRows, AccessEnd, ModelLine } from "../src/connections/AccountPage.tsx";
 import { BotPage } from "../src/connections/BotPage.tsx";
 import { TaskModel } from "../src/TaskModel.tsx";
 import { act, create, setUpRailWorld, textOf, type Instance } from "./rail-harness.ts";
@@ -88,20 +90,37 @@ const SHELL = {
 const { accounts } = foldAccounts({ ...initialState, connection }, SHELL, read, 9);
 const binding = accounts.bindings.find((each) => each.botId === "otto")!;
 
-/** `child` drawn over the engine's state with `bot` in it, and each command it sends. */
-async function mounted(bot: Bot, child: ReactElement, workMachines: WorkMachine[] = []) {
-  const state: ClawtrateState = {
+/**
+ * `child` drawn over the engine's state with `bot` in it, and each command it sends. Kiro decides by
+ * itself when it asks, so a bot that asks first is asked about before it goes there. `refuses`: what
+ * the engine answers each change of what the bot runs on.
+ */
+async function mounted(
+  bot: Bot,
+  child: ReactElement,
+  workMachines: WorkMachine[] = [],
+  refuses?: string,
+) {
+  const canAskFirst = ({ agent }: { agent: string }) => agent !== "kiro";
+  let state = {
     ...{ ...initialState, connection, accounts, bots: [bot], workMachines },
+    engineAgents: SHELL.agents!.map((each) => ({ ...each, canAskFirst: canAskFirst(each) })),
     discovery: { ...initialState.discovery, tasksRead: read },
-  };
+  } as unknown as ClawtrateState;
+  const listeners = new Set<() => void>();
   const sent: { type: string }[] = [];
   const bridge = {
     info: { kind: "desktop", version: "1.0.0", readOnly: false },
     getState: () => state,
-    subscribe: () => () => {},
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     send: () => new Promise(() => {}),
     invoke: (command: { type: string }) => {
       sent.push(command);
+      if (refuses !== undefined && command.type !== "listTaskModels")
+        return Promise.reject(new Error(refuses));
       return command.type === "listTaskModels"
         ? Promise.resolve({
             status: "ready",
@@ -116,8 +135,18 @@ async function mounted(bot: Bot, child: ReactElement, workMachines: WorkMachine[
   });
   trees.push(tree);
   const drawn = () => JSON.stringify((tree as unknown as { toJSON(): unknown }).toJSON());
-  return { root: tree.root, sent, drawn };
+  /** The bot as the engine says it is since. */
+  const becomes = (now: Bot) =>
+    act(async () => {
+      state = { ...state, bots: [now] };
+      for (const listener of listeners) listener();
+    });
+  return { root: tree.root, sent, drawn, becomes };
 }
+
+/** The question before a bot that asks first goes to Kiro, by its button; undefined with none. */
+const goOn = (root: Instance) =>
+  root.findAll((node) => node.type === "button" && textOf(node).startsWith("Change to"))[0];
 
 type Choice = { value: string; label: string; disabled?: boolean; note?: string };
 /** The rows of the menu the select `testId` opens. */
@@ -221,6 +250,60 @@ describe("Runs on", () => {
     expect(sent.map((each) => each.type)).toEqual(["changeBotAccount"]);
   });
 
+  it("#5570: one a held bot can't have looks closed, and asks nothing first of a bot that asks before changes", async () => {
+    const asks = { permissions: "ask" as const };
+    const { root, sent } = await sheet({ ...HELD, ...asks });
+    expect(row(root, "kiro").props["data-held"]).toBe("");
+    expect(row(root, "codex").props["data-held"]).toBeUndefined();
+    await press(row(root, "kiro"));
+    expect(goOn(root)).toBeUndefined();
+    expect(sent).toEqual([]);
+    // One that isn't held is asked about, and its yes goes with the change.
+    const free = await sheet({ ...OTTO, ...asks });
+    await press(row(free.root, "kiro"));
+    await press(goOn(free.root)!);
+    expect(free.sent).toEqual([expect.objectContaining({ withoutAsking: "kiro" })]);
+  });
+
+  it("#5570: a bot held while the question stands is not changed, and the question goes", async () => {
+    const asks = { permissions: "ask" as const };
+    const { root, sent, becomes } = await sheet({ ...OTTO, ...asks });
+    await press(row(root, "kiro"));
+    expect(goOn(root)).toBeDefined();
+    await becomes({ ...HELD, ...asks });
+    await press(goOn(root)!);
+    expect(goOn(root)).toBeUndefined();
+    expect(sent).toEqual([]);
+    expect(textOf(row(root, "kiro"))).toContain(KIRO);
+  });
+
+  it("#5570: Undo back to an agent a held bot can't have asks nothing first, and says why it wasn't undone", async () => {
+    const line = {
+      ...{ kind: "runs-on-changed", changeId: "c1", botId: "otto", bot: "Otto", undone: false },
+      from: { agent: "kiro", subscription: "kiro", model: "k-1", effort: null },
+      to: { agent: "opencode", subscription: "opencode", model: "opencode/paid", effort: null },
+    } as unknown as Extract<EngineLine, { kind: "runs-on-changed" }>;
+    const undo = (bot: Bot) =>
+      mounted(
+        bot,
+        createElement(RunsOnLine, { line, bot: { id: "otto", name: "Otto" } }),
+        [],
+        KIRO,
+      );
+    const pressed = async (bot: Bot) => {
+      const at = await undo(bot);
+      await press(at.root.findAll((node) => node.type === "button")[0]!);
+      return at;
+    };
+    const held = await pressed({ ...HELD, permissions: "ask" });
+    expect(goOn(held.root)).toBeUndefined();
+    expect(held.sent.map((each) => each.type)).toEqual(["undoRunsOn"]);
+    expect(held.drawn()).toContain(KIRO);
+    const free = await pressed({ ...OTTO, permissions: "ask" });
+    expect(goOn(free.root)).toBeDefined();
+    expect(free.sent).toEqual([]);
+  });
+
   it("#5570: for every other bot each subscription can be pressed, with not a word more", async () => {
     const { root, sent } = await sheet(OTTO);
     for (const each of ["kiro", "codex", "opencode"]) {
@@ -238,20 +321,21 @@ describe("where it works", () => {
     agents: [{ agent: "kiro", state: "ready" }],
     models: [{ provider: "kiro", id: "k-1", noGoogle: true } as CatalogModel],
   } as unknown as WorkMachine;
-  const sheet = async (bot: Bot) => {
-    const { root } = await mounted(
+  const sheet = async (bot: Bot, machine = GARDEN) => {
+    const { root, drawn } = await mounted(
       bot,
       createElement(WhereItWorks, {
-        ...{ bot, machines: [GARDEN], accounts, connection, announce: () => {} },
+        ...{ bot, machines: [machine], accounts, connection, announce: () => {} },
         ...{ homeRunsOn: null, next: { current: null } },
       }),
-      [GARDEN],
+      [machine],
     );
     const place = root.findAll((node) => node.props.testId === "works-on")[0]!;
     await act(async () => (place.props.onChoose as (id: string) => void)("m1"));
     const one = (test: string, value: string) =>
       root.findAll((node) => node.type === "button" && node.props[test] === value)[0]!;
-    return { choice: one("data-account", "kiro:kiro"), go: one("data-testid", "move-bot-confirm") };
+    const choice = one("data-account", "kiro:kiro");
+    return { choice, go: one("data-testid", "move-bot-confirm"), drawn };
   };
 
   it("#5570: a held bot isn't offered an agent there with no model it can have, and Move waits", async () => {
@@ -259,6 +343,18 @@ describe("where it works", () => {
     expect(choice.props).toMatchObject({ "aria-disabled": true, "aria-checked": false });
     expect(textOf(choice)).toContain(KIRO);
     expect(go.props.disabled).toBe(true);
+  });
+
+  it("#5570: the same before that computer has said its models, and with nothing about asking first", async () => {
+    const { models: _, ...silent } = GARDEN;
+    const { choice, go, drawn } = await sheet(
+      { ...HELD, permissions: "ask" },
+      silent as WorkMachine,
+    );
+    expect(choice.props).toMatchObject({ "aria-disabled": true, "data-held": "" });
+    expect(textOf(choice)).toContain(KIRO);
+    expect(go.props.disabled).toBe(true);
+    expect(drawn()).not.toContain("held to asking first");
   });
 
   it("#5570: every other bot is, as it was", async () => {
@@ -312,6 +408,31 @@ describe("a bot's access", () => {
     expect(shown.filter((each) => !each.on).every((each) => each.stuck && each.told)).toBe(true);
     expect(shown).toHaveLength(3);
     expect(words(createElement(ModelLine, { bot: on }))).toContain(CANT);
+  });
+
+  it("#5570: Send email is off on such a model and says no reason of its own", () => {
+    const send = { canAsk: true, reviewed: 1, onChoose: () => {} };
+    const sends = (bot: Bot, bots = desk.bots) => {
+      const account = { ...desk, bots };
+      const given = { account, bot, busy: false, send, offer, onToggle: () => {} };
+      return words(createElement(AbilityRows, given)).split("Send email")[1]!;
+    };
+    const stale = [{ ...desk.bots[0]!, send: "stale" as const }];
+    for (const bots of [desk.bots, stale]) {
+      expect(sends(on, bots)).toContain("Requires your approval every time.");
+      expect(sends(on, bots)).toMatch(/<span[^>]*aria-describedby="cx-model-line"[^>]*>Off</);
+      expect(sends(on, bots)).not.toContain("<select");
+      expect(sends(HELD, bots)).toContain("<select");
+    }
+    // One that was set to ask before can still go off.
+    expect(sends(on, [{ ...desk.bots[0]!, send: "ask" }])).toContain("<select");
+    const end = (bot: Bot) =>
+      words(
+        createElement(AccessEnd, {
+          ...{ account: desk, bot, busy: false, send, offer, onRemove: () => {} },
+        }),
+      );
+    expect(end(on)).not.toBe(end(HELD));
   });
 
   it("#5570: a bot's page says it once, however many accounts there are", async () => {

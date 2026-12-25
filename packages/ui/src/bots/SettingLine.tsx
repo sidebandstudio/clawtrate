@@ -40,6 +40,8 @@ import {
   UNDO_REFUSED,
   type LineUndo,
 } from "./line-words.ts";
+import { needsYes } from "./decides-itself.ts";
+import { DecidesItselfConfirm } from "./DecidesItself.tsx";
 import { requestProvidersPage } from "./providers-page.ts";
 import { botsOn, programNames } from "./runs-on-words.ts";
 
@@ -65,14 +67,22 @@ export function RunsOnLine({
     pressed?.changeId === line.changeId ? pressed : null,
     canChangeBots(state.connection),
   );
-  const undo = () => {
+  const [asking, setAsking] = useState(false);
+  const to = line.from.agent;
+  const moved = state.bots.find((each) => each.id === line.botId);
+  const undo = (yes = false) => {
     const { changeId } = line;
+    // One it can't have (`Bot.google`) is refused at once, with why: there is nothing to ask first.
+    const held = moved?.google?.agents?.[to] !== undefined;
+    if (!yes && !held && needsYes(state, moved, to)) return setAsking(true);
+    setAsking(false);
     setPressed({ changeId, refused: null });
     bridge
       .invoke({
         type: "undoRunsOn",
         botId: line.botId,
         changeId,
+        ...(yes && { withoutAsking: to }),
         stamp: gatewayStamp(state.connection),
       })
       .then(
@@ -97,10 +107,19 @@ export function RunsOnLine({
       </p>
       {shows.undo && (
         <div className="name-line-actions">
-          <button type="button" className="button" data-size="sm" onClick={undo}>
+          <button type="button" className="button" data-size="sm" onClick={() => undo()}>
             <span>{runsOnUndoWords(line, named)}</span>
           </button>
         </div>
+      )}
+      {asking && (
+        <DecidesItselfConfirm
+          bot={moved?.name ?? line.bot}
+          agent={to}
+          subscription={named(to, line.from.subscription, "inside")}
+          onChange={() => undo(true)}
+          onCancel={() => setAsking(false)}
+        />
       )}
     </section>
   );

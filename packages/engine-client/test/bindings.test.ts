@@ -292,6 +292,50 @@ describe("where new bots start, and a removal that moves its bots", () => {
     expect(kinds(me, "bot.update")).toEqual([]);
   });
 
+  it("#2990: sends the person's yes with a move to Kiro, and passes on the refusal of one without it", async () => {
+    const kiro = new ScriptedAgent({
+      turns: [],
+      capabilities: { ownPermissions: true, permissionModes: [] },
+    });
+    const { address } = await engine([], {
+      agents: new Map([
+        ["codex", new ScriptedAgent({ turns: [] })],
+        ["kiro", kiro],
+      ]),
+    });
+    const me = await peer(address);
+    const botId = await bot(me);
+    const move = (more: { withoutAsking?: string } = {}) =>
+      me.apply({
+        type: "changeBotAccount",
+        ...{ botId, account: "kiro:kiro", provider: "kiro", model: DEFAULT_MODEL, effort: null },
+        ...more,
+        stamp: stamp(me.client),
+      });
+    await expect(move()).rejects.toThrow(
+      "Ada asks before changes, but Kiro decides that by itself.",
+    );
+    await expect(move({ withoutAsking: "codex" })).rejects.toThrow("Nothing was changed.");
+    await move({ withoutAsking: "kiro" });
+    await bindingWhen(me, botId, (binding) => binding.provider === "kiro");
+    expect(kinds(me, "bot.update").at(-1)).toMatchObject({ payload: { withoutAsking: "kiro" } });
+    // The other two carry it too, each to the engine's own refusal of what isn't there.
+    await expect(
+      me.apply({
+        ...{ type: "moveBot", botId, worksOn: "gone", account: "kiro:kiro" },
+        ...{ withoutAsking: "kiro", stamp: stamp(me.client) },
+      }),
+    ).rejects.toThrow();
+    await expect(
+      me.apply({
+        ...{ type: "undoRunsOn", botId, changeId: "none" },
+        ...{ withoutAsking: "kiro", stamp: stamp(me.client) },
+      }),
+    ).rejects.toThrow();
+    for (const kind of ["bot.relocate", "bot.runs-on.undo"])
+      expect(kinds(me, kind)).toMatchObject([{ payload: { withoutAsking: "kiro" } }]);
+  });
+
   it("passes on the engine's refusal", async () => {
     const { address } = await engine([]);
     const me = await peer(address);

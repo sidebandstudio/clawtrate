@@ -1364,14 +1364,16 @@ export type TaskLine =
   | { kind: "asking-turned-off"; botId: string; by: "owner" | "device"; device?: string }
   /**
    * `bot-moved`: the bot arrived here, in its main chat once, from the computer called `from` then,
-   * where it keeps working. The rest is as it arrived: its `permissions`, whether it had `rules` or
-   * an Ask first list, and how many of its `routines` were on.
+   * where it keeps working. The rest is as it arrived: its `permissions`, or the name of its agent
+   * (`decides`) where that decides by itself when it asks; whether it had `rules` or an Ask first
+   * list, and how many of its `routines` were on.
    */
   | {
       kind: "bot-moved";
       botId: string;
       from?: string;
       permissions: BotPermissions;
+      decides?: string;
       rules?: true;
       routines: number;
     }

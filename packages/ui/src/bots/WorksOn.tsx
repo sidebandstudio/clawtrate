@@ -14,10 +14,11 @@ import { useState, type ReactNode, type RefObject } from "react";
 import { runsComputer } from "../access.ts";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { computerLabel, machineName } from "../format.ts";
 import { CheckIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
+import { needsYes, notHeldTo } from "./decides-itself.ts";
 import { Dialog } from "./Dialog.tsx";
 import { Select } from "./parts.tsx";
 import { requestBotSettings } from "./settings-request.ts";
@@ -214,16 +215,23 @@ function MoveSheet({
     nameOf: providerName,
   });
   // Why the bot can't have it: only bots on some models can use a Google account.
-  const held = ({ account, agent }: MoveChoice) => {
+  const whyNot = ({ account, agent }: MoveChoice) => {
     if (account === sheet.current) return undefined;
+    // An agent none of whose models it can have, also where that computer hasn't said its models.
+    const whole = bot.google?.agents?.[agent];
+    if (whole !== undefined) return whole;
     const none =
       to === null
         ? accounts.accounts.find((each) => each.id === account)?.noGoogle
         : modelsThere(machines, to, agent)?.every((each) => each.noGoogle);
-    return none ? (bot.google?.agents?.[agent] ?? bot.google?.choice) : undefined;
+    return none ? bot.google?.choice : undefined;
   };
-  const taken = choices.some((each) => each.account === chosen && held(each) === undefined);
+  const taken = choices.some((each) => each.account === chosen && whyNot(each) === undefined);
   const canMove = sheet.canMove && taken && !busy;
+  const state = useClawtrateState();
+  const agent = choices.find((each) => each.account === chosen)?.agent;
+  // Said above the button: pressing it is the yes.
+  const held = agent !== undefined && canMove && needsYes(state, bot, agent) ? agent : null;
   const move = async () => {
     if (!canMove || chosen === null) return;
     setBusy(true);
@@ -234,6 +242,7 @@ function MoveSheet({
         botId: bot.id,
         worksOn: to,
         account: chosen,
+        ...(held !== null && { withoutAsking: held }),
         stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
       });
       onMoved(name);
@@ -274,7 +283,7 @@ function MoveSheet({
             <ul className="b-choices" role="radiogroup" aria-label={RUNS_ON_WORDS.row}>
               {choices.map((each) => {
                 const logo = engineAgentLogo(each.agent);
-                const why = held(each);
+                const why = whyNot(each);
                 return (
                   <li key={each.account}>
                     <button
@@ -283,6 +292,7 @@ function MoveSheet({
                       role="radio"
                       aria-checked={each.account === chosen && why === undefined}
                       aria-disabled={why !== undefined || undefined}
+                      data-held={why === undefined ? undefined : ""}
                       data-account={each.account}
                       onClick={() => {
                         if (why === undefined) setPicked(each.account);
@@ -308,6 +318,11 @@ function MoveSheet({
               {line}
             </p>
           ))}
+          {held !== null && (
+            <p className="b-hint" role="status" id="b-move-held">
+              {notHeldTo(bot.name, held)}
+            </p>
+          )}
           {away === null && error !== null && (
             <p className="b-field-error" role="alert">
               {error}
@@ -321,6 +336,7 @@ function MoveSheet({
             data-variant="primary"
             data-size="lg"
             disabled={!canMove}
+            aria-describedby={held === null ? undefined : "b-move-held"}
             onClick={() => void move()}
             data-testid="move-bot-confirm"
           >

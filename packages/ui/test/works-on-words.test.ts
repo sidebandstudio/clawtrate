@@ -59,4 +59,6 @@ it("#2531: a bot on its computer's page says whether it asks and how many of its
   expect(botLine("full", 1)).toBe("Works without asking · 1 routine on");
   expect(botLine("ask")).toBe("Asks before changes");
   expect(botLine(undefined)).toBe("");
+  expect(botLine("ask", 2, "Kiro")).toBe("Kiro decides by itself when it asks · 2 routines on");
+  expect(botLine("full", 0, "Kiro")).toBe("Kiro decides by itself when it asks");
 });

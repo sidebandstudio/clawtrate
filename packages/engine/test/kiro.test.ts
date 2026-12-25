@@ -285,6 +285,26 @@ describe("Kiro, offered", () => {
     expect(await made("Kira", "kiro")).toBe("full");
   });
 
+  it("#2990: the engine changes a bot that asks before changes to Kiro only with the yes to it, and turns asking on for none there", async () => {
+    const { adapter } = kiro({ found: true, signedIn: true, models: MODELS }, []);
+    const { peer } = await engineWith(adapter, [["claude", new ScriptedAgent({ turns: [] })]]);
+    await shellWith(peer, settled);
+    const { botId } = await botOn(peer, { agent: "claude" });
+    const update = (payload: Frame) => send(peer, "command", "bot.update", { botId, ...payload });
+    const move = { agent: "kiro", subscription: "kiro", model: null, effort: null };
+    expect(await update(move)).toMatchObject({
+      ok: false,
+      reason:
+        "Kira asks before changes, but Kiro decides that by itself. To use Kiro, turn off Ask before changes first. Nothing was changed.",
+    });
+    expect(await update({ ...move, withoutAsking: "kiro" })).toMatchObject({ ok: true });
+    expect(await update({ permissions: "full" })).toMatchObject({ ok: true });
+    expect(await update({ permissions: "ask" })).toMatchObject({
+      ok: false,
+      reason: "Kiro decides by itself when it asks. Nothing was changed.",
+    });
+  });
+
   it("a new bot starts on Kiro's own model, is given no permission mode and isn't told it asks first", async () => {
     const { adapter, opened, agent } = kiro({ found: true, signedIn: true, models: MODELS }, [
       [{ type: "say", pieces: ["Hello ", "there."] }],

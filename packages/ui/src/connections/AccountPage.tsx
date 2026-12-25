@@ -343,7 +343,7 @@ export function AbilityRows({
           bot={bot}
           busy={busy}
           {...send}
-          canAsk={send.canAsk && onModel}
+          whyNot={onModel ? undefined : MODEL_LINE}
         />
       ) : (
         <SendUnavailable asks={sendOf(account, bot.id) === "ask"} />
@@ -388,7 +388,8 @@ export function AccessEnd({
           <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
         )
       )}
-      {((send && mayAsk(account, send.canAsk)) || sendOf(account, bot.id) === "ask") && (
+      {((send && bot.google?.access === undefined && mayAsk(account, send.canAsk)) ||
+        sendOf(account, bot.id) === "ask") && (
         <p className="cx-line cx-lock">
           <LockIcon />
           {ACCESS_WORDS.approveLine}

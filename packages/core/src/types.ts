@@ -2006,13 +2006,15 @@ export type EngineLine =
   | { kind: "asking-turned-off"; botId: string; by: "owner" | "device"; device?: string }
   /**
    * `bot-moved`: the bot moved here from the computer called `from` then, where it keeps working,
-   * with these `permissions`, `rules` or an Ask first list of its own, and so many `routines` on.
+   * with these `permissions`, or on the agent named `decides`, which decides by itself when it asks;
+   * with `rules` or an Ask first list of its own, and so many `routines` on.
    */
   | {
       kind: "bot-moved";
       botId: string;
       from?: string;
       permissions: "full" | "ask";
+      decides?: string;
       rules?: true;
       routines: number;
     }

@@ -993,6 +993,7 @@ it("#2531: the line of a bot that moved here is drawn from its fields, with no c
     ).items.map((item) => [item.blocks, item.engineLine]);
   const from = { from: "MacBook", rules: true };
   expect(said({ ...from, later: "field" })).toEqual([[[], { ...line, ...from }]]);
+  expect(said({ decides: "Kiro" })).toEqual([[[], { ...line, decides: "Kiro" }]]);
   expect(said({})).toEqual([[[], line]]);
 });
 

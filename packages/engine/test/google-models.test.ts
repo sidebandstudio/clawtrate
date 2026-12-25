@@ -6,25 +6,40 @@ import { DatabaseSync } from "node:sqlite";
 import {
   ScriptedAgent,
   type AgentAdapter,
+  type LookInput,
   type NameTaskInput,
   type ScriptStep,
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { mayUseGoogle, shownModels, type KeptModel } from "../src/agents/models.ts";
+import {
+  mayUseGoogle,
+  MODELS_EMPTY_KEEP_MS,
+  MODELS_KEEP_MS,
+  shownModels,
+  type KeptModel,
+} from "../src/agents/models.ts";
+import { createAgentWork } from "../src/agents/setup.ts";
 import { botEffectHandlers } from "../src/bots/work.ts";
 import { googleAccounts } from "../src/connections/accounts.ts";
-import { createNamer, createTurnRunner, Live, type BotSetup } from "../src/index.ts";
+import {
+  createNamer,
+  createTurnRunner,
+  ENGINE_PROTOCOL,
+  Live,
+  type BotSetup,
+} from "../src/index.ts";
 import { googleTools } from "../src/tools/google.ts";
 import { ToolRefusal, type ToolContext } from "../src/tools/tool.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
+import type { From } from "../src/turns/speaker.ts";
 import type { Payload } from "../src/types.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { googleServer } from "./google-server.ts";
-import { recordPath, testRecord } from "./helpers.ts";
+import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
 import { moveTo, otherComputer } from "./moved.ts";
-import { manualClock, owner, serve, type Frame } from "./socket.ts";
+import { connect, manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 const DESK = "desk@example.com";
 const PAID = "opencode/paid";
@@ -352,6 +367,25 @@ describe("the mark a read leaves", () => {
     expect(reads(later.id)).toEqual(["calendar"]);
   });
 
+  it("#5570: a bot the engine copies, and one it makes with another's instructions, is marked by what that one read meanwhile", async () => {
+    const s = await setup();
+    const make = (kind: string, payload: Payload) => String(s.ok(kind, payload).receipt.made[0]);
+    const source = make("bot.create", { name: "Notes", job: "Keeps notes.", agent: "codex" });
+    await s.drained();
+    const made = [
+      make("bot.duplicate", { botId: source, name: "Twin" }),
+      make("bot.create", {
+        ...{ name: "Heir", job: "Keeps notes.", agent: "codex", instructionsFrom: source },
+      }),
+    ];
+    hasRead(s, source);
+    await s.drained();
+    for (const id of made) {
+      expect(s.row(id)).toMatchObject({ status: "ready" });
+      expect(s.record.view((state) => state.googleReads(id))).toEqual(["calendar"]);
+    }
+  });
+
   it("#5570: a bot deleted for good takes its mark along, and one made later under its id has none", async () => {
     const s = await setup();
     hasRead(s);
@@ -504,6 +538,8 @@ describe("choosing", () => {
 describe("the start of a run of a bot that has read", () => {
   const failed = (on: string, change?: string) => ({
     ...{ status: "failed", failureMessage: wontRun(on, change) },
+    // The line says what to do, so the app shows it and no one is told to ask again.
+    failureDetail: wontRun(on, change),
   });
 
   it("#5570: runs on a model that may", async () => {
@@ -717,5 +753,135 @@ describe("what the app is told", () => {
     expect((await shown(s)).otto.google).toEqual({ choice: HELD, agents });
     s.stands({ model: FREE });
     expect((await shown(s)).otto.google).toEqual({ choice: HELD, agents, access: CANT });
+  });
+});
+
+describe("OpenCode's prices", () => {
+  const unpriced = LIST.map(({ free: _, ...each }) => each);
+
+  /** Its looks here: each reads `list.now` when the engine lets it read the models. */
+  function looks(s: Awaited<ReturnType<typeof setup>>, list: { now: KeptModel[] }) {
+    let reads = 0;
+    const adapter = {
+      kind: "opencode",
+      async look(input: LookInput) {
+        const found = { found: true, signedIn: true };
+        if (input.readModels?.({ signedIn: true }) === false) return found;
+        reads += 1;
+        return { ...found, models: list.now };
+      },
+    } as unknown as AgentAdapter;
+    const work = createAgentWork({
+      ...{ record: s.record, agents: new Map([["opencode", adapter]]), env: {}, clock: s.clock },
+      cwd: tempDir("engine-home-"),
+    });
+    onTestFinished(() => work.close());
+    /** How many looks have read the models, once one more has been made after `ms`. */
+    return async (ms: number) => {
+      s.clock.advance(ms);
+      await work.lookAll();
+      return reads;
+    };
+  }
+
+  it("#5570: that don't come leave those known before, so a bot that has read runs on, and are asked for again within the hour", async () => {
+    const s = await setup();
+    hasRead(s);
+    const list = { now: LIST };
+    const readsAfter = looks(s, list);
+    expect(await readsAfter(0)).toBe(1);
+    list.now = unpriced;
+    expect(await readsAfter(MODELS_KEEP_MS)).toBe(2);
+    expect(await s.run(s.chat())).toMatchObject({ status: "finished" });
+    // One the list never said a price of stays closed.
+    expect(s.refusal("bot.update", { botId: "otto", model: "opencode/unsaid" })).toBe(HELD);
+    expect(await readsAfter(MODELS_EMPTY_KEEP_MS - 1)).toBe(2);
+    // The next that come count, and a list with all of them stands for the day.
+    list.now = [model(PAID, true, "Paid")];
+    expect(await readsAfter(1)).toBe(3);
+    expect(await s.run(s.chat())).toMatchObject({ failureMessage: wontRun("Paid") });
+    expect(await readsAfter(MODELS_EMPTY_KEEP_MS)).toBe(3);
+  });
+
+  it("#5570: missing from a list kept before there were any are asked for within the hour too", async () => {
+    const s = await setup();
+    const seen = { version: null, signedIn: true, plan: null };
+    s.ok(
+      "subscription.models",
+      { subscriptionId: "opencode", models: unpriced, seen },
+      `${REPORT_ID_PREFIX}${randomUUID()}`,
+    );
+    const readsAfter = looks(s, { now: LIST });
+    expect(await readsAfter(MODELS_EMPTY_KEEP_MS - 1)).toBe(0);
+    expect(await readsAfter(1)).toBe(1);
+  });
+});
+
+describe("with a team", () => {
+  const CANT_HAVE = "Otto can't run on this model. The owner can see why.";
+  const KIRO_CANT = "Otto can't run on Kiro. The owner can see why.";
+
+  it("#5570: only the owner is told why a choice is refused, and nobody else learns of the account", async () => {
+    const s = await setup();
+    const taskId = s.chat();
+    addPerson(s.db, "kit", "manager");
+    addPerson(s.db);
+    const chosen = (kind: string, payload: Payload, from?: From) =>
+      s.record.commit({ ...{ id: randomUUID(), kind, payload, at: 1 }, ...(from && { from }) })
+        .receipt.error;
+    const there = { known: true, runs: true, connected: true, reported: true, ready: ["kiro"] };
+    const moved = { botId: "otto", worksOn: "machine-1", subscription: "kiro", there };
+    const mine: From = { allowed: "owner", owner: true };
+    const kits: From = { allowed: "manage", owner: false, person: "kit" };
+    const sams: From = { allowed: "operate", owner: false, person: "sam" };
+    hasRead(s);
+    expect(chosen("task.model.set", { taskId, model: FREE }, mine)).toBe(HELD);
+    expect(chosen("task.model.set", { taskId, model: FREE }, sams)).toBe(CANT_HAVE);
+    expect(chosen("bot.update", { botId: "otto", model: FREE }, kits)).toBe(CANT_HAVE);
+    expect(chosen("bot.relocate", moved, mine)).toBe(heldFrom("Kiro"));
+    expect(chosen("bot.relocate", moved, kits)).toBe(KIRO_CANT);
+    // What the bot chooses for itself is read in its chat.
+    const own = { botId: "otto", model: FREE, effort: null, by: "bot", taskId };
+    expect(chosen("bot.update", own)).toBe(CANT_HAVE);
+  });
+
+  it("#5570: a run that doesn't start says so to everyone in the chat, and nothing of the account", async () => {
+    const s = await setup();
+    const taskId = s.chat();
+    s.ok("task.model.set", { taskId, model: FREE });
+    hasRead(s);
+    addPerson(s.db);
+    const line = "Otto can't run on Free One. Choose another model.";
+    expect(await s.run(taskId)).toMatchObject({ failureMessage: line, failureDetail: line });
+    s.nothingSent();
+  });
+
+  it("#5570: a Manager's app has which choices are closed and nothing of the account, a Member's neither", async () => {
+    const s = await setup();
+    hasRead(s);
+    const scopes = ["read", "operate", "manage"] as const;
+    const kit = addDevice(s.record, s.db, "kit", [...scopes]);
+    const sam = addDevice(s.record, s.db, "sam", [...scopes]);
+    const server = await serve(s.record);
+    const enter = async (credential: string) => {
+      const peer = await connect(server.port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+      return peer;
+    };
+    const apps = { mine: await owner(server.port), kits: await enter(kit), sams: await enter(sam) };
+    addPerson(s.db, "kit", "manager");
+    addPerson(s.db);
+    const google = async (peer: Peer) => {
+      peer.send({ t: "follow", stream: "shell" });
+      for (;;) {
+        const frame = await peer.next();
+        if (frame.t !== "shell") continue;
+        return (frame.bots as (Frame & { id: string })[]).find((each) => each.id === "otto")!
+          .google;
+      }
+    };
+    expect(await google(apps.mine)).toEqual({ choice: HELD, agents: { kiro: heldFrom("Kiro") } });
+    expect(await google(apps.kits)).toEqual({ choice: CANT_HAVE, agents: { kiro: KIRO_CANT } });
+    expect(await google(apps.sams)).toBeUndefined();
   });
 });
