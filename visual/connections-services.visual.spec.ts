@@ -615,6 +615,24 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(more).toBeDisabled();
       });
 
+      test('#5460: "…" links another channel in Discord the same way, with no second sign-in', async ({
+        page,
+      }) => {
+        await connections(page, "answers", theme);
+        await service(page, "discord", "Discord");
+        await page.getByRole("button", { name: "Manage Discord" }).click();
+        const more = page.getByTestId("service-more");
+        await expect(more).toContainText("Ask a bot in another Discord channel.");
+        await expect(more.getByRole("button")).toHaveText(["", "Link a channel"]);
+        await picture(page, name("discord-more"));
+        await more.getByRole("button", { name: "Link a channel" }).click();
+        await expect(more).toHaveCount(0);
+        await expect(page.getByTestId("link-command").getByRole("heading")).toHaveText(
+          "Use /clawtrate link in Discord",
+        );
+        expect(await sentTypes(page)).toEqual(["linkServiceChannel"]);
+      });
+
       test("#4187: when the time runs out a card says that nothing was linked, with one button to start again", async ({
         page,
       }) => {

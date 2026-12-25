@@ -623,21 +623,22 @@ it("#5460: only a server's channel, chosen by the same person in Discord, is tak
       place: { ...DISCORD_CHANNEL, ...place },
     });
   const other = "100000000000000009";
-  for (const place of [
+  // The first place that is taken stays, and a later one is only noted. So any of these would show.
+  for (const [n, place] of [
     { senderId: other },
     { installationId: `discord:${other}` },
     { workspaceId: "@me" },
     { audience: "private" },
     CHANNEL,
-  ]) {
-    told(place);
-    // Each frame comes in order, so with this answer it was read.
-    await engine.call("retry");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(engine.links()?.linking, JSON.stringify(place)).toEqual(COMMAND);
-  }
+  ].entries())
+    told({ placeId: `30000000000000010${n}`, ...place });
   told({});
-  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm" }));
+  await soon(() =>
+    expect(engine.links()?.linking).toMatchObject({
+      ...{ step: "confirm", laterIgnored: false },
+      placeId: DISCORD_CHANNEL.placeId,
+    }),
+  );
 });
 
 it("#5460: a channel's link in Discord proves nobody, nor does another Owner's", async () => {
