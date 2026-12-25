@@ -252,6 +252,8 @@ export function QuoteAction({
             onKeyDown={(event) => {
               if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
               event.preventDefault();
+              // A held key sends nothing, and adds nothing to the draft (#5578).
+              if (event.repeat) return;
               const now = event.metaKey || event.ctrlKey;
               if (!now || empty) add(now);
             }}

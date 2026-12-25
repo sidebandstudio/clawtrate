@@ -72,7 +72,9 @@ export function RunsOnLine({
   const moved = state.bots.find((each) => each.id === line.botId);
   const undo = (yes = false) => {
     const { changeId } = line;
-    if (!yes && needsYes(state, moved, to)) return setAsking(true);
+    // One it can't have (`Bot.google`) is refused at once, with why: there is nothing to ask first.
+    const held = moved?.google?.agents?.[to] !== undefined;
+    if (!yes && !held && needsYes(state, moved, to)) return setAsking(true);
     setAsking(false);
     setPressed({ changeId, refused: null });
     bridge

@@ -230,6 +230,22 @@ it("F-351: Run once now sends one stamped start and waits for the gateway's run 
   expect(switchNode().props.isOn).toBe(false);
 });
 
+it("#1691: a run the engine holds in its turn, with no running time, says it runs once and stays paused", async () => {
+  const state = fixture(true);
+  send.mockResolvedValue(EMPTY);
+  await render(
+    {
+      ...state,
+      routines: {
+        ...state.routines,
+        routines: [{ ...paused, runningAt: null, lastTurn: "running" }],
+      },
+    },
+    paused.id,
+  );
+  expect(tree()).toContain("Running once. It stays paused.");
+});
+
 it("F-351: a queue reply arriving after a fast run leaves the confirmed result visible", async () => {
   const state = fixture(true);
   const pending = deferred<unknown>();

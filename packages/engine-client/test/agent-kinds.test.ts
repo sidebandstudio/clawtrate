@@ -329,6 +329,22 @@ describe("a turn the agent refused for one model choice", () => {
     ).not.toHaveProperty("rules");
   });
 
+  it("#5467: marks a run its agent's own free models stopped, with the time they go on, and no other", () => {
+    const line = "OpenCode's free models are used up for now.";
+    const limit = { failureMessage: line, failureChoice: "free-models", resetsAt: 1_000 };
+    expect(ended({ failureKind: "usage-limit", ...limit })).toEqual({
+      message: line,
+      kind: "usage-limit",
+      resetsAt: 1_000,
+      free: true,
+      subscription: "codex",
+    });
+    expect(ended({ failureKind: "other", ...limit })).not.toHaveProperty("free");
+    expect(
+      ended({ failureKind: "usage-limit", ...limit, failureChoice: "bravo/small" }),
+    ).not.toHaveProperty("free");
+  });
+
   it("keeps an untyped refusal's words, for that turn and subscription, with no choice", () => {
     expect(
       ended({

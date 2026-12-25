@@ -219,7 +219,32 @@ div.other-added p {
   animation: other-in 160ms ease-out;
 }
 
-.other-where code {
+/* The sheet is too narrow for the words and the button side by side. */
+.other-where .other-where-ssh {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+
+.other-where-ssh .settings-card-text {
+  flex: 1 0 100%;
+}
+
+.other-sheet .other-where-ways {
+  margin-top: 8px;
+  animation: other-in 160ms ease-out;
+}
+
+.other-sheet .other-where-ways > summary {
+  font-size: var(--text-sm);
+}
+
+.other-sheet .other-where-ways > p {
+  margin: 2px 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.other-where-ways code {
   font-family: var(--font-mono);
   color: var(--text);
 }
@@ -418,6 +443,7 @@ div.other-added p {
 
 @media (prefers-reduced-motion: reduce) {
   .other-where,
+  .other-sheet .other-where-ways,
   .other-screen-card {
     animation: none;
   }

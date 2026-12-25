@@ -132,7 +132,7 @@ function computerSection(
   );
 }
 
-function sheet(read: OtherComputerRead | null, where = false, text = "") {
+function sheet(read: OtherComputerRead | null, where = false, text = "", onSsh?: () => void) {
   return unescape(
     renderToStaticMarkup(
       createElement(ConnectOtherBody, {
@@ -147,6 +147,7 @@ function sheet(read: OtherComputerRead | null, where = false, text = "") {
         onPaste: () => {},
         onConnect: () => {},
         onWhere: () => {},
+        onSsh,
         onClose: () => {},
       }),
     ),
@@ -213,18 +214,36 @@ describe("Connect to another computer", () => {
     expect(wayIn).not.toMatch(/machine/i);
   });
 
-  it("unfolds Where do I get one? to the two places, in the design's words", () => {
+  it("#5452: unfolds Where do I get one? to the computer's own Clawtrate, then signing in over SSH, which needs no code, with the command closed", () => {
     expect(sheet(null)).toContain("Where do I get one?");
-    const open = sheet(null, true);
+    const open = sheet(null, true, "", () => {});
     expect(open).not.toContain("Where do I get one?");
+    const [there, ssh, ways] = [
+      "Clawtrate is open on that computer",
+      "You can sign in to it over SSH",
+      '<details class="b-disclosure other-where-ways">',
+    ].map((words) => open.indexOf(words));
+    expect(there).toBeGreaterThan(-1);
+    expect(ssh).toBeGreaterThan(there!);
+    expect(ways).toBeGreaterThan(ssh!);
+    expect(open).toContain("No code needed. Clawtrate connects for you.");
+    expect(open).toContain(">Connect over SSH</button>");
     expect(open).toContain("Clawtrate is open on that computer");
     expect(open).toContain(
       "On the other computer: Settings › Computers › This Mac or This PC › Connect a phone or computer, then Copy code.",
     );
-    expect(open).toContain("It runs there with no window");
-    expect(open).toContain(
+    expect(open.slice(0, ways)).not.toContain("clawtrate-engine");
+    expect(open.slice(ways)).toContain("Other ways</summary>");
+    expect(open.slice(ways)).toContain(
       "In a terminal there, run <code>~/.local/bin/clawtrate-engine pair</code> and copy the link it prints.",
     );
+  });
+
+  it("#5452: offers no SSH beside a code that connects a computer again", () => {
+    const again = sheet(null, true);
+    expect(again).not.toContain("SSH");
+    expect(again).toContain("Clawtrate is open on that computer");
+    expect(again).toContain("Other ways</summary>");
   });
 
   it("says an expired code, a used code and an address that doesn't answer in the design's words", () => {

@@ -712,6 +712,16 @@ button.b-choice:hover {
   cursor: default;
 }
 
+/* One this bot can't have, with why under its name. */
+button.b-choice[data-held] {
+  background: transparent;
+  color: var(--text-faint);
+}
+
+.b-choice[data-held] .b-agent-logo {
+  opacity: 0.5;
+}
+
 .b-choice-text {
   display: grid;
   flex: 1;
@@ -1761,6 +1771,25 @@ button.b-open > .icon {
   overflow-y: auto;
 }
 
+/* A line between the list and its page, from under the title bar down. It belongs to the list, so it
+   goes with it when the sidebar folds; one pane has nothing to divide (below). */
+.rail:has(> .rail-settings)::after,
+.b-settings-page::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  /* A border, so forced colours keep it. */
+  border-right: 1px solid var(--border);
+  pointer-events: none;
+}
+
+.b-settings-page::after {
+  right: auto;
+  left: calc(var(--rail-width) - 1px);
+}
+
 .bot-list[hidden] {
   display: none;
 }
@@ -2755,6 +2784,11 @@ button.b-open > .icon {
 
   .b-settings-page {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rail:has(> .rail-settings)::after,
+  .b-settings-page::after {
+    content: none;
   }
 
   .b-settings-page[data-pane="nav"] > .b-section,

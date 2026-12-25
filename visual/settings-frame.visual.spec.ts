@@ -1,7 +1,7 @@
 // Settings' frame on the engine, where every page it lists has something in it: the list with its
 // search and four headed groups beside a page, and the page's title row. Wide, dark and light, and
 // at phone width, where the list stands alone.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
   expect,
@@ -25,8 +25,8 @@ const GROUPS = [
   ["System", ["Computers", "Updates", "Advanced"]],
 ] as const;
 
-async function open(page: Page, theme: "dark" | "light") {
-  await openFixture(page, ENGINE, theme);
+async function open(page: Page, theme: "dark" | "light", more = "") {
+  await openFixture(page, `${ENGINE}${more}`, theme);
   // The bots may be let use the Mac they live on.
   await page.evaluate(() => {
     const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -169,6 +169,62 @@ test.describe("settings frame, the way back to a long name", () => {
     expect(await back.locator("span").evaluate((it) => it.scrollWidth > it.clientWidth)).toBe(true);
   });
 });
+
+for (const size of [WIDE, PHONE])
+  test.describe(`settings frame, its line and its icons ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#5506: a line divides the list from the page beside it, and one pane has none", async ({
+      page,
+    }) => {
+      const settings = await open(page, "dark");
+      const list = page.getByRole("navigation", { name: "Settings" });
+      await list.getByRole("button", { name: "General", exact: true }).click();
+      await expect(settings.locator("#b-section-title")).toHaveText("General");
+      const line = await page.locator(".rail:has(> .rail-settings)").evaluate((rail) => {
+        const { content, borderRight, right } = getComputedStyle(rail, "::after");
+        return content === "none" ? null : { line: borderRight.split(" ", 2), right };
+      });
+      // A border: a background is gone with forced colours.
+      expect(line).toEqual(size.phone ? null : { line: ["1px", "solid"], right: "0px" });
+    });
+
+    test("#5506: the buttons at a page's title are one height, and its icons draw one light line", async ({
+      page,
+    }) => {
+      const settings = await open(page, "dark", "&teams=one&mac-permissions=");
+      const list = page.getByRole("navigation", { name: "Settings" });
+      /** Each icon's line as a share of the grid it is drawn on, 16 units or 24. */
+      const lines = async (icons: Locator) => {
+        await expect(icons.first()).toBeVisible();
+        const all = await icons.evaluateAll((found) =>
+          found.map((icon) => {
+            const grid = (icon as SVGSVGElement).viewBox.baseVal.width;
+            return (Number.parseFloat(getComputedStyle(icon).strokeWidth) / grid).toFixed(3);
+          }),
+        );
+        return [...new Set(all)];
+      };
+      expect(await lines(list.locator(".b-nav-item > .icon:first-child")), "the list").toEqual([
+        "0.074",
+      ]);
+      for (const name of ["Connections", "Bot teams", "Computers"]) {
+        await list.getByRole("button", { name, exact: true }).click();
+        const buttons = settings.locator(".sp-title-action > .button");
+        await expect(buttons.first()).toBeVisible();
+        for (const button of await buttons.all())
+          await expect(button).toHaveCSS("height", size.phone ? "33px" : "36px");
+        expect(await lines(settings.locator(".sp-row .icon")), name).toEqual(["0.074"]);
+        if (size.phone) await page.getByRole("button", { name: "Back to settings" }).click();
+      }
+      // Appearance's own keep the app's line, and the drawn Mac's pointer its thin one.
+      await list.getByRole("button", { name: "Appearance", exact: true }).click();
+      expect(await lines(settings.locator(".ap-modes .icon")), "Appearance").toEqual(["0.100"]);
+      if (size.phone) await page.getByRole("button", { name: "Back to settings" }).click();
+      await list.getByRole("button", { name: "Computer use", exact: true }).click();
+      await expect(settings.locator(".cu-mac-pointer")).toHaveCSS("stroke-width", "0.9px");
+    });
+  });
 
 // The smallest window the app allows, where the list is longer than the space it has.
 test.describe("settings frame, in the smallest window", () => {

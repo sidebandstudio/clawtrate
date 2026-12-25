@@ -207,9 +207,7 @@ export const SETTLED_WORDS = {
   loading: "Loading settled tasks…",
   none: "Use the circle beside a task to settle it.",
   failed: (error: string) => `Couldn't read the settled tasks. ${error}`,
-  /** Under the iPhone's list, which shows no older ones. */
-  more: "Showing the 50 most recent.",
-  /** The Mac's button for the next page. */
+  /** The row at the end of the list that shows the next page. */
   older: (left: number) =>
     left > 0 ? `Show ${Math.min(left, MAX_ARCHIVED_LISTED)} more` : "Show more",
   /** The circle at a task row's left that settles it. */
