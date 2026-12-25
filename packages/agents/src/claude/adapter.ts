@@ -287,7 +287,7 @@ export class ClaudeAdapter implements AgentAdapter {
     // Of the program itself before each start, and never as last known: it updates itself.
     const again = async () => skillCommandsOn(await this.#readVersion(executable, input));
     let skillCommands: SessionDeps["skillCommands"];
-    if (refusesCommands(input) && input.answersOnly !== true) {
+    if ((refusesCommands(input) || input.permissionMode === "ask") && input.answersOnly !== true) {
       input.beforeActing?.();
       skillCommands = { now: await again(), again };
     }

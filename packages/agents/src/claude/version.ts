@@ -11,7 +11,7 @@ export const ANSWERS_ONLY_FROM = "2.1.337";
 export const ASKS_EVERY_TIME_FROM = "2.1.337";
 
 /** The oldest version a bot that asks before changes runs on. */
-export const ASKS_FIRST_FROM = "2.1.299";
+export const ASKS_FIRST_FROM = "2.1.331";
 
 /**
  * The oldest version tried where the hook answers for each command of a skill

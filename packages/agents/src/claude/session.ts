@@ -70,6 +70,8 @@ import {
   startsAlike,
 } from "./plain.ts";
 import { AsyncQueue } from "./queue.ts";
+import { isLookName, mayStartAnother } from "./looks-settings.ts";
+import { TheirHooks } from "./their-hooks.ts";
 import { conversationUsed, loopUsed } from "./usage.ts";
 import type { Clock } from "../clock.ts";
 
@@ -84,6 +86,8 @@ export const CHANGE_DEADLINE_MS = 30_000;
 export const REFUSAL_SETTLE_MS = 200;
 /** How long a look at the bot's folder may take, and then a change that holds the program. */
 export const LOOK_MS = 5000;
+/** How long a call waits for hooks set up in Claude Code of which one may run in the background. */
+export const THEIR_HOOKS_WAIT_MS = 500;
 /** What a turn ends with when its program can't go on as the bot's folder is now. */
 const FOLDER_CHANGED: TurnFailure = {
   kind: "other",
@@ -94,6 +98,13 @@ const FOLDER_CHANGED: TurnFailure = {
 const UPDATE_TO_ASK: TurnFailure = {
   kind: "other",
   message: "Update Claude Code to use Ask before changes.",
+};
+/** Said when a call of a bot that asks ran with no answer that lets it. */
+const NOT_CHECKED: TurnFailure = {
+  kind: "other",
+  message:
+    "Claude Code took a step without checking with Clawtrate first, so this run was stopped. Send your message again. If it happens again, update Claude Code.",
+  notChecked: true,
 };
 /** The model Claude Code names on a message it made itself, such as its own error's. */
 const OWN_MESSAGE_MODEL = "<synthetic>";
@@ -262,6 +273,10 @@ export class ClaudeSession implements AgentSession {
   #fits = false;
   /** The address of the account the program is signed in to, once it has said. */
   #address: string | undefined;
+  /** What the hooks set up in the program say of the calls under way. */
+  readonly #theirs = new TheirHooks();
+  /** The calls the program said it makes, by their `tool_use_id`, until each has its result. */
+  readonly #called = new Set<string>();
   /** The tasks this program said it runs and has not said ended, by Claude Code's own id. */
   readonly #tasks = new Map<string, ProgramTask>();
   /**
@@ -297,6 +312,9 @@ export class ClaudeSession implements AgentSession {
             isOwnSkill: (name) => this.#inTime(isFolderSkill(input.cwd, input.env, name), false),
             hold: () => this.#hold(),
             holds: () => this.#fitsFolder(),
+            answeredElsewhere: () => this.#answeredElsewhere(),
+            startsAnother: (programs, cwd) => this.#startsAnother(programs, cwd),
+            theirs: (signal) => this.#theirs.of(signal, () => this.#waitedForTheirs()),
           }
         : undefined,
       deps.strict !== undefined,
@@ -515,8 +533,86 @@ export class ClaudeSession implements AgentSession {
     return fits === true ? held : fits;
   }
 
+  /**
+   * Whether a hook set up in Claude Code may answer what it asks here. Asked for each call, as a
+   * setting can change while the program runs. Yes when it doesn't say, or not in time.
+   */
+  async #answeredElsewhere(): Promise<boolean> {
+    // None of them runs there (`queryOptions`).
+    if (connectedAsks(this.#input).length > 0) return false;
+    const hooks = await this.#hooksThere();
+    return hooks?.some((hook) => hook?.event === "PermissionRequest") ?? true;
+  }
+
+  /** The hooks set up in the program; undefined when it doesn't list them in time. */
+  async #hooksThere() {
+    const listing = this.#query?.getHooksListing?.().catch(() => undefined);
+    const hooks = listing && (await this.#inTime(listing, undefined))?.hooks;
+    return Array.isArray(hooks) ? hooks : undefined;
+  }
+
+  /**
+   * How long a call waits for the hooks set up in the program: until each has ended, unless one of
+   * them may run in the background, which may never end and which the program doesn't wait for.
+   */
+  async #waitedForTheirs(): Promise<void> {
+    const hooks = await this.#hooksThere();
+    const passing = (hook: NonNullable<typeof hooks>[number]) =>
+      hook?.event === "PreToolUse" && hook.runsInBackground === true;
+    if (hooks !== undefined && !hooks.some(passing)) return new Promise(() => {});
+    await this.#deps.clock.sleep(THEIR_HOOKS_WAIT_MS);
+  }
+
+  /** Whether one of `programs` may start another for a look. Yes when that isn't known in time. */
+  async #startsAnother(programs: ReadonlySet<string>, cwd: string): Promise<boolean> {
+    if (!programs.has("git") && !programs.has("rg")) return false;
+    // A command has what Claude Code's settings add to the environment, as they are now.
+    const asked = this.#query?.getSettings?.().catch(() => undefined);
+    const settings = asked && (await this.#inTime(asked, undefined));
+    if (settings?.effective === undefined) return true;
+    const env = Object.fromEntries(
+      [this.#input.env, settings.effective.env ?? {}]
+        .flatMap((each) => Object.entries(each))
+        .filter(([name]) => isLookName(name)),
+    );
+    return this.#inTime(mayStartAnother(programs, env, cwd), true);
+  }
+
+  /**
+   * Whether every call of a bot that asks which now gave its result had been let through here. The
+   * run ends at the first that hadn't, with whatever else the program does, and says so.
+   */
+  #checked(message: SDKMessage): boolean {
+    if (this.#input.permissionMode !== "ask" || this.#input.answersOnly === true) return true;
+    if (message.type === "assistant") {
+      for (const block of message.message.content)
+        if (block.type === "tool_use") this.#called.add(block.id);
+      return true;
+    }
+    if (message.type !== "user" || !Array.isArray(message.message.content)) return true;
+    return message.message.content.every(
+      (block) =>
+        block.type !== "tool_result" ||
+        this.#gaveResult(block.tool_use_id) ||
+        !this.#called.delete(block.tool_use_id) ||
+        // Refused, called off or failed: what didn't run has no answer to wait for.
+        !(this.#asks.ranUnasked(block.tool_use_id) && block.is_error !== true),
+    );
+  }
+
+  #gaveResult(toolUseId: string): void {
+    this.#theirs.ended(
+      toolUseId,
+      [...this.#called].some((id) => id !== toolUseId),
+    );
+  }
+
   /** Ends the turn and the program: the next turn opens one for the bot's folder as it is then. */
   #folderChanged(turn: Turn | null, failure = FOLDER_CHANGED) {
+    this.#stopRun(turn, failure);
+  }
+
+  #stopRun(turn: Turn | null, failure: TurnFailure) {
     if (turn) this.#endTurn(turn, { outcome: "failed", failure });
     void this.close();
   }
@@ -652,17 +748,24 @@ export class ClaudeSession implements AgentSession {
           ? allowedWithTicket(tickets, turnId, toolName, options.toolUseID, answer, within)
           : answer;
       },
-      beforeTool: (hookInput) =>
-        this.#asks.beforeTool(
-          input.ownFolderOnly === true
-            ? this.#turnOf(hookInput.agent_id)
-            : (this.#turn?.id ?? null),
+      beforeTool: async (hookInput, _id, { signal }) => {
+        const turnId = this.#turnOf(hookInput.agent_id);
+        const within = this.#within(hookInput.agent_id);
+        if (hookInput.hook_event_name === "PreToolUse") this.#theirs.starts(hookInput.tool_use_id);
+        return this.#asks.beforeTool(
+          input.ownFolderOnly === true ? turnId : (this.#turn?.id ?? null),
           hookInput,
-        ),
+          { turnId, within, signal },
+        );
+      },
+      beforeAsking: async (hookInput) => this.#asks.beforeAsking(hookInput),
       // The bot's folder is looked at before the next call, as a call can have changed it.
       ...(asksBeforeChanges(input) && {
-        afterTool: async ({ cwd }: HookInput) => {
-          await this.#asks.held(cwd).catch(() => {});
+        afterTool: async (hookInput: HookInput) => {
+          if ("tool_use_id" in hookInput && hookInput.tool_use_id !== undefined)
+            this.#gaveResult(hookInput.tool_use_id);
+          if (this.#asks.ranOther(hookInput)) this.#stopRun(this.#turn, NOT_CHECKED);
+          await this.#asks.held(hookInput.cwd).catch(() => {});
           return {};
         },
       }),
@@ -694,6 +797,7 @@ export class ClaudeSession implements AgentSession {
     this.#stderr = "";
     // What a program runs ends with it; a new one says what it runs from its start.
     this.#tasks.clear();
+    this.#theirs.clear();
     const waits = input.beforeActing !== undefined || input.answersOnly === true;
     const prompt = waits ? this.#deliver(this.#prompts) : this.#prompts;
     const query = this.#deps.run({ prompt, options });
@@ -784,6 +888,8 @@ export class ClaudeSession implements AgentSession {
       if (turn.stopping) this.#interrupt();
     }
     if (this.#withholds(message)) return;
+    this.#theirs.took(message);
+    if (!this.#checked(message)) return this.#stopRun(this.#turn, NOT_CHECKED);
     if (message.type === "system" && message.subtype === "init") {
       this.#resuming = false;
       const servers = toolServersOf(message.mcp_servers);

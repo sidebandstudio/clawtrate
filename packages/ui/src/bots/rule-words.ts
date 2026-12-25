@@ -352,6 +352,9 @@ export const keptAlwaysLine = (agent: string, name: string): string =>
 /** Over the entries of a bot's settings file that its program kept, which are listed. */
 export const keptRulesLead = (agent: string, name: string): string =>
   `Kept by ${programOf(agent)} in ${name}'s folder, from an older Clawtrate or written there by hand.`;
+/** Under it, for a bot that asks before changes: only what is allowed in Clawtrate counts there. */
+export const keptRulesRest = (name: string): string =>
+  `These no longer count while ${name} asks before changes.`;
 /** Said once one is removed. */
 export const keptRuleRemoved = (name: string): string => `Removed from ${name}'s folder`;
 

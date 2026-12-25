@@ -91,7 +91,11 @@ const SEARCH = { kind: "tool", tool: "WebSearch" } as const;
 const AT = new Date(new Date().getFullYear(), 5, 14, 12).getTime();
 
 /** The page kept open over Scout, whose folder's entries `answer` gives, and moved between engines. */
-function open(answer: (engine: string) => Promise<KeptRules>, remove?: () => Promise<never>) {
+function open(
+  answer: (engine: string) => Promise<KeptRules>,
+  remove?: () => Promise<never>,
+  permissions: Bot["permissions"] = "ask",
+) {
   // The keyboard is on the Remove pressed while its row is there, and then nowhere until it is put.
   let keyboard: { isConnected: boolean } | "heading" | null = null;
   vi.stubGlobal("document", {
@@ -103,7 +107,7 @@ function open(answer: (engine: string) => Promise<KeptRules>, remove?: () => Pro
   });
   const on = (gatewayId: string, target: number): ClawtrateState => ({
     ...initialState,
-    bots: [bot("scout", "Scout", { keptAlways: ["claude"] })],
+    bots: [bot("scout", "Scout", { permissions, keptAlways: ["claude"] })],
     connection: {
       ...initialState.connection,
       status: "connected",
@@ -267,6 +271,19 @@ describe("#4315: Settings › Allowed without asking", () => {
 
   it("#4443: says nothing of what Claude Code kept until its folder was looked in", () => {
     expect(draw([bot("otto", "Otto", { keptAlways: ["claude"] })]).text).toBe("");
+  });
+
+  it("#5080: what Claude Code kept is said not to count while the bot asks, and only then", async () => {
+    const line = "These no longer count while Scout asks before changes.";
+    const kept = () => Promise.resolve({ rules: ["Bash(npm test)"], hash: "a" });
+    const asking = open(kept);
+    await asking.draw();
+    expect(asking.text()).toContain(line);
+    await act(() => tree!.unmount());
+    const free = open(kept, undefined, "full");
+    await free.draw();
+    expect(free.text()).toContain("npm test");
+    expect(free.text()).not.toContain(line);
   });
 
   it("#4443: going to another computer with a bot of the same name shows nothing of the first one's, nor an answer that comes in late", async () => {
