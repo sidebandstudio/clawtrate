@@ -2904,10 +2904,11 @@ export interface ServiceLinksState {
   reachable: boolean;
   links: ServiceLink[];
   /**
-   * The bots that can't be linked now, and why: `codex`, its agent can't be held to only
-   * answering; `other`, it isn't ready or works on another computer. Any other bot can be.
+   * The bots that can't be linked now, and why: the id of its agent, such as `codex`, when that
+   * can't be held to only answering; `other`, it isn't ready or works on another computer. Any
+   * other bot can be.
    */
-  cannotLink: { botId: string; why: "codex" | "other" }[];
+  cannotLink: { botId: string; why: string }[];
   /**
    * The one linking under way that this device started, or how it ended; null for none. The engine
    * sends it to that device alone: no other device of the person can finish it.

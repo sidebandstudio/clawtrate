@@ -285,12 +285,12 @@ it.each([true, false])(
     const f = await linked([say("It is on.")], { on: !on });
     const sentAt = f.engine.clock.now() - 1;
     await f.engine.call("use", { linkId: f.linkId, on });
-    expect(await f.service.got(f.service.deliver(f.linkId, { sentAt }))).toBe("refused");
+    expect(await f.service.got(f.service.deliver(f.linkId, { sentAt }))).toBe("changed");
     const { home } = f.engine;
     await f.engine.close();
     const again = await chatEngine(f.service, { home, answer: () => [say("It is on.")] });
     await soon(() => expect(again.links()?.reachable).toBe(true));
-    expect(await f.service.got(f.service.deliver(f.linkId, { sentAt }))).toBe("refused");
+    expect(await f.service.got(f.service.deliver(f.linkId, { sentAt }))).toBe("changed");
     const now = again.clock.now() + 1;
     expect(await f.service.got(f.service.deliver(f.linkId, { sentAt: now }))).toBe("running");
   },

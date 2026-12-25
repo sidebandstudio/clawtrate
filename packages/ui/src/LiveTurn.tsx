@@ -81,6 +81,23 @@ import { transcriptInSync } from "./live-flags.ts";
 
 const NOT_SENT_AGAIN = "Couldn't send it again.";
 
+/** How long a message goes with nothing said of it. */
+const STILL_SENDING_MS = 5_000;
+
+/** Whether a message on its way to the engine has gone this long without an answer. */
+function useStillSending(goes: boolean): boolean {
+  const [still, setStill] = useState(false);
+  useEffect(() => {
+    if (!goes) return;
+    const timer = setTimeout(() => setStill(true), STILL_SENDING_MS);
+    return () => {
+      clearTimeout(timer);
+      setStill(false);
+    };
+  }, [goes]);
+  return goes && still;
+}
+
 /** Your message while the engine holds it, with what is known about its delivery. */
 export function OutgoingBubble({
   message,
@@ -96,6 +113,20 @@ export function OutgoingBubble({
     void bridge.send({ type: "retryMessage", key: taskKey, messageId: message.id });
   const remove = () =>
     void bridge.send({ type: "deleteMessage", key: taskKey, messageId: message.id });
+  // It goes back to the composer, whatever became of the connection.
+  const takeBack = (
+    <button
+      type="button"
+      className="link-button"
+      onClick={() =>
+        void bridge.send({ type: "cancelQueued", key: taskKey, messageId: message.id })
+      }
+    >
+      Take back
+    </button>
+  );
+  const goes = message.onItsWay === true && message.status === "sending" && !message.unanswered;
+  const still = useStillSending(goes && connected && !message.carried);
   // Only a message the gateway accepted takes your colour.
   const accepted = message.status === "sent" || message.status === "unconfirmed";
   const hasText = message.text.trim() !== "";
@@ -120,8 +151,23 @@ export function OutgoingBubble({
       break;
     case "awaiting-access":
     case "sending":
-      // Only one that waits for the connection: one the engine never answered is not sent again.
-      if (!connected && !message.unanswered) caption = <span>Sends when reconnected</span>;
+      // One the engine took, whose own message is still to come, waits for nothing.
+      if (message.unanswered) break;
+      if (!connected || message.carried === "waiting")
+        caption = (
+          <>
+            <span>Sends when reconnected</span>
+            {goes && takeBack}
+          </>
+        );
+      else if (message.carried === "again") caption = <span>Sending again…</span>;
+      else if (still)
+        caption = (
+          <>
+            <span>Still sending…</span>
+            {takeBack}
+          </>
+        );
       break;
     case "checking":
       caption = <span>No answer from the gateway yet. Checking whether it was sent…</span>;

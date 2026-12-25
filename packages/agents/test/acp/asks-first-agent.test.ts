@@ -20,6 +20,7 @@ import {
   openCodeBinding,
   openCodeRulesInForce,
 } from "../../src/acp/opencode.ts";
+import { ACP_DEADLINES_MS } from "../../src/acp/rpc.ts";
 import { LOADING_MS, LOADING_SAID_MS, RULES_TRIES } from "../../src/acp/session.ts";
 import { spawnCodex } from "../../src/codex/transport.ts";
 import { configSent } from "./opencode-answers.ts";
@@ -262,6 +263,9 @@ async function open({
   permissionMode = "ask",
   resume = false,
   chat = CHAT,
+  loads,
+  missing,
+  clock = new ManualClock(),
   theirs = () => ({}),
   config = (answer) => answer,
   tools = () => TOOLS,
@@ -274,6 +278,11 @@ async function open({
   resume?: boolean;
   /** What it answers of the conversation; `began`: once a new one was begun. */
   chat?: unknown | ((began: boolean) => unknown);
+  /** What it does as it is to take the conversation up; it does so without. */
+  loads?: Parameters<ScriptedAcp["on"]>[1];
+  /** What it answers of the conversation with status 404. */
+  missing?: unknown;
+  clock?: ManualClock;
   /** The person's own settings, as its `nth` start reads them, once. */
   theirs?: (nth: number) => Settings;
   /** What it answers of its settings. */
@@ -291,7 +300,7 @@ async function open({
     const setup = () => ({ sessionId: SESSION, configOptions: settings });
     return new ScriptedAcp()
       .on("session/new", (call) => call.answer(setup()))
-      .on("session/load", (call) => call.answer(setup()))
+      .on("session/load", loads ?? ((call) => call.answer(setup())))
       .on(SET, (call) => {
         const { configId, value } = call.params;
         settings = settings.map((option) =>
@@ -302,7 +311,6 @@ async function open({
   };
   const acps: ScriptedAcp[] = [];
   const asked: string[] = [];
-  const clock = new ManualClock();
   let env: Readonly<Record<string, string>> = {};
   let read: Settings = {};
   const adapter = new AcpAdapter({
@@ -316,7 +324,8 @@ async function open({
       read = theirs(acps.length);
       return acp.process;
     },
-    askLocal: async (_: LocalAccess, path: string, body?: object) => {
+    askLocal: async (_: LocalAccess, path: string, body?: object, __?: boolean, status = 200) => {
+      if (status !== 200) return path === `/session/${SESSION}?directory=%2Fwork` && missing;
       if (/^\/(permission|path)\b/u.test(path)) return port(path, body);
       if (path === `/session/${SESSION}?directory=%2Fwork`)
         return typeof chat === "function"
@@ -476,6 +485,109 @@ describe("a conversation taken up again on OpenCode", () => {
       expect(acp.sentOf("session/new")).toEqual([]);
       expect(JSON.stringify(heard.events)).not.toContain("conversationGone");
     }
+  });
+
+  /** As OpenCode says that it has no such conversation. */
+  const NONE = { name: "NotFoundError", data: { message: `Session not found: ${SESSION}` } };
+  const failed: NonNullable<Parameters<typeof open>[0]>["loads"] = (call) =>
+    call.fail(-32603, "Internal error");
+
+  it.each<PermissionMode>(["ask", "full-access"])(
+    "#5829: goes on in a new one when OpenCode doesn't have it: %s",
+    async (permissionMode) => {
+      const { acp, session, heard } = await open({
+        ...{ resume: true, permissionMode, loads: failed, missing: NONE, current: "build" },
+      });
+      expect(heard.events).toContainEqual(
+        expect.objectContaining({ type: "session", status: "ready", conversationGone: true }),
+      );
+      await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+      await acp.next("session/prompt");
+      expect(acp.sentOf("session/load")).toHaveLength(1);
+      expect(acp.sentOf("session/new")).toHaveLength(1);
+      // The new one has the rules of a bot that asks first, as any other of its chats.
+      expect(acp.sentOf(SET)).toMatchObject(
+        permissionMode === "ask"
+          ? [{ params: { configId: "mode", value: OPENCODE_ASKING_AGENT } }]
+          : [],
+      );
+    },
+  );
+
+  it.each<[string, unknown]>([
+    ["gives no answer that it has none", undefined],
+    ["says something else isn't there", { name: "UnknownError", data: {} }],
+    ["answers with no words of its own", "Not found"],
+  ])("#5829: can't be taken up, and no new one begins, when OpenCode %s", async (_, missing) => {
+    await expect(open({ resume: true, loads: failed, missing })).rejects.toThrow("Internal error");
+  });
+
+  it("#5829: a run is over, and the session with it, when OpenCode doesn't have it any more", async () => {
+    const it = await open({ missing: NONE, permissionMode: "full-access" });
+    const run = async (
+      turnId: string,
+      answer: (call: Awaited<ReturnType<typeof next>>) => void,
+    ) => {
+      await it.session.startTurn({ turnId, text: "hi", files: [] });
+      answer(await next());
+      return it.heard.ended(turnId);
+    };
+    const next = () => it.acp.next("session/prompt");
+    // A sign-in it needs is that, whatever else.
+    expect(await run("t1", (call) => call.fail(-32000, "Sign in"))).toMatchObject({
+      failure: { kind: "auth_required" },
+    });
+    expect(await run("t2", (call) => call.fail(-32603, "Internal error"))).toMatchObject({
+      failure: { kind: "other", message: "Internal error", conversationGone: true },
+    });
+    expect(it.heard.events.at(-1)).toMatchObject({ type: "session", status: "closed" });
+    expect(it.acp.sentOf("session/new")).toHaveLength(1);
+  });
+
+  it("#5829: a run fails as ever, and the session stays, when OpenCode doesn't say so", async () => {
+    const { session, heard, acp } = await open({ permissionMode: "full-access" });
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    (await acp.next("session/prompt")).fail(-32603, "Internal error");
+    const { failure } = (await heard.ended("t1")) as { failure: unknown };
+    expect(failure).toEqual({ kind: "other", message: "Internal error" });
+    await session.startTurn({ turnId: "t2", text: "hi", files: [] });
+    (await acp.next("session/prompt")).answer({ stopReason: "end_turn" });
+    expect(await heard.ended("t2")).toMatchObject({ outcome: "finished" });
+  });
+
+  it("#5829: that takes too long to be taken up isn't taken for one OpenCode doesn't have", async () => {
+    const clock = new ManualClock();
+    const loads = vi.fn();
+    const opening = expect(open({ resume: true, clock, loads, missing: NONE })).rejects.toThrow(
+      "session/load",
+    );
+    await vi.waitFor(() => expect(loads).toHaveBeenCalled());
+    clock.pass(ACP_DEADLINES_MS["session/load"]!);
+    await opening;
+  });
+
+  it("#5829: is one OpenCode doesn't have only by its own whole answer with status 404", async () => {
+    const answers: Record<string, [number, string]> = {
+      "/gone": [404, JSON.stringify(NONE)],
+      "/there": [200, JSON.stringify(CHAT)],
+      "/failed": [500, JSON.stringify(NONE)],
+      "/locked": [401, ""],
+      "/empty": [404, ""],
+      "/page": [404, "<h1>Not found</h1>"],
+    };
+    const server = createServer(({ url }, answer) => {
+      const [status, body] = answers[url!]!;
+      answer.writeHead(status).end(body);
+    });
+    await new Promise<void>((resolve) => server.listen(0, LOCAL_HOST, resolve));
+    const { port } = server.address() as AddressInfo;
+    const said = (path: string) => askLocal({ port }, path, undefined, false, 404);
+    for (const path of Object.keys(answers))
+      expect(OPENCODE.gone!.read(await said(path)), path).toBe(path === "/gone");
+    // Whoever asks for anything else is given no such answer.
+    expect(await askLocal({ port }, "/gone")).toBeUndefined();
+    await new Promise((resolve) => server.close(resolve));
+    expect(OPENCODE.gone!.read(await said("/gone"))).toBe(false);
   });
 });
 

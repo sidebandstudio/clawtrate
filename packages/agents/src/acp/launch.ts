@@ -135,6 +135,15 @@ export interface AcpAgent {
     readonly read: (answer: unknown, cwd: string) => boolean | undefined;
   };
   /**
+   * For a program that answers a conversation it doesn't have as it does any other error: where it
+   * is asked for the conversation `id`, and whether its answer with status 404 says it has none. A
+   * new one takes its place then.
+   */
+  readonly gone?: {
+    readonly path: (cwd: string, id: string) => string;
+    readonly read: (answer: unknown) => boolean;
+  };
+  /**
    * For an agent held to a permission mode by how it starts rather than by a binding: for each mode
    * it offers, the arguments after `args` and the variables over the session's that start it so.
    */

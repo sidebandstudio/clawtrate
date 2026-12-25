@@ -46,7 +46,13 @@ import { JobRow } from "./JobRow.tsx";
 import { useHasUnsaved } from "./Instructions.tsx";
 import { InstructionsTab } from "../work/InstructionsTab.tsx";
 import { forgetSkillEdit } from "./page-drafts.ts";
-import { AddSkillPage, SkillPage, SkillsSection, type RemovedSkill } from "./BotSkills.tsx";
+import {
+  AddSkillPage,
+  SkillPage,
+  SkillsSection,
+  useUnusedSkills,
+  type RemovedSkill,
+} from "./BotSkills.tsx";
 import { KnowledgePage } from "./BotKnowledge.tsx";
 import { KNOWLEDGE } from "./knowledge-words.ts";
 import { useBotChanges } from "./use-changes.ts";
@@ -342,6 +348,20 @@ export function BotSettings({
   const [knowledgeFile, setKnowledgeFile] = useState<{ name: string } | null>(null);
   // The Memory page asked for from outside opens afresh, not on a note or preview open in it.
   const [memoryAsked, setMemoryAsked] = useState(0);
+  const running = (state.tasksByBot[bot.id] ?? [])
+    .filter((task) => task.status === "running")
+    .map((task) => task.key)
+    .sort()
+    .join();
+  // Held here for the list and a skill's page: both say the same, from the first.
+  const [unusedSkills, lookAgain] = useUnusedSkills(
+    bot.id,
+    connection.engine === true && bot.permissions === "ask" && bot.worksOn == null,
+    JSON.stringify([
+      ...[mainProvider, bot.commandsRev, running, removedSkill, view === "skill"],
+      connection.connectedAt,
+    ]),
+  );
   // Another bot: a request still open for the bot left is applied again when its page is back.
   const [requestBot, setRequestBot] = useState(bot.id);
   if (requestBot !== bot.id) {
@@ -457,6 +477,7 @@ export function BotSettings({
           name={name}
           agent={agentName}
           skill={skill}
+          unused={unusedSkills.includes(skill)}
           admin={admin}
           connection={connection}
           announce={announce}
@@ -635,12 +656,9 @@ export function BotSettings({
       botId={bot.id}
       name={name}
       agent={agentName}
+      unused={unusedSkills}
       commandsRev={bot.commandsRev ?? 0}
-      runs={(state.tasksByBot[bot.id] ?? [])
-        .filter((task) => task.status === "running")
-        .map((task) => task.key)
-        .sort()
-        .join()}
+      runs={running}
       admin={admin}
       connection={connection}
       removed={removedSkill}
@@ -652,6 +670,7 @@ export function BotSettings({
       onAdd={() => go("skill-add", null)}
       onUndo={() => (undoneSkill.current = removedSkill)}
       onUndone={() => setRemovedSkill(null)}
+      onReread={lookAgain}
       announce={announce}
     />
   );

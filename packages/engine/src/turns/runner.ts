@@ -1658,7 +1658,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     (turn.before !== undefined && turn.before.ran !== (held.ran?.() ?? 0)) ||
     record.view((state) => state.didAnything(turn.id));
 
-  /** Whether the turn left `held`, whose conversation is too long, to go on in a new one. */
+  /** Whether the turn left `held`, whose conversation can't go on, to go on in a new one. */
   const goesOnAfresh = (turn: Running, held: Held): boolean => {
     const done = commitAs(turn.taskId, afreshId(turn.id), "turn.afresh", { turnId: turn.id });
     const event = done?.committed === true ? done.events[0] : undefined;
@@ -1701,6 +1701,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (!did && !isNew && turn.before?.command !== true && goesOnAfresh(turn, held)) return;
     finish(turn, "failed", failure, tooLongLine(held.agent, did || !isNew));
   };
+
+  /**
+   * Whether the turn goes on by itself in a new conversation, handed the one so far, as its agent
+   * said it doesn't have it any more: when one that got too long would (`tooLong`), and only then.
+   */
+  const goneGoesOn = (turn: Running, held: Held, failure: Failure | undefined): boolean =>
+    failure?.kind === "other" &&
+    failure.conversationGone === true &&
+    !didAnything(turn, held, failure) &&
+    turn.before?.held === true &&
+    turn.before.command !== true &&
+    !wentAfresh(turn.id) &&
+    goesOnAfresh(turn, held);
 
   /** Retire the program as soon as its task takes over, without tying up a worker for the reply. */
   const handedOff = (turn: Running): void => {
@@ -2552,6 +2565,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         if (event.outcome === "failed" && isTooLong(event.failure)) {
           return tooLong(turn, held, event.failure);
         }
+        if (event.outcome === "failed" && goneGoesOn(turn, held, event.failure)) return;
         const old = event.outcome === "failed" ? tooOldFor(event.failure) : undefined;
         if (old !== undefined) {
           const name = agentNames[held.agent] ?? held.agent;
@@ -2934,19 +2948,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   const run = async (turn: Running): Promise<void> => {
-    const { task: queuedTask, messages, turns } = record.snapshot(turn.taskId);
-    const attempt = record.view((state) => state.attempt(turn.id));
+    const { queuedTask, messages, waiting, attempt } = record.view((state) => ({
+      queuedTask: state.task(turn.taskId),
+      messages: state.messages(turn.taskId),
+      waiting: state.turn(turn.id),
+      attempt: state.attempt(turn.id),
+    }));
     // A turn a restart put back while it ran goes again from its begin, once (`turns/recovery.ts`).
-    const resuming = turns.some(
-      (each) =>
-        each.id === turn.id &&
-        each.status === "running" &&
-        attempt?.phase === "queued" &&
-        attempt.recoveredAt !== null,
-    );
-    const queued = turns.find(
-      (each) => each.id === turn.id && (each.status === "queued" || resuming),
-    );
+    const resuming =
+      waiting?.status === "running" && attempt?.phase === "queued" && attempt.recoveredAt !== null;
+    const queued = waiting?.status === "queued" || resuming ? waiting : undefined;
     const message = messages.find((each) => each.id === queued?.messageId);
     // Stopped or cancelled while it waited.
     if (queuedTask === undefined || message === undefined) return;

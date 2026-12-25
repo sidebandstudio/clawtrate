@@ -1,0 +1,493 @@
+// A message whose answer a lost connection cut off: it waits in its task, goes again by itself under
+// its own id once its task was read on the next connection, or comes back to the composer with why.
+import { randomUUID } from "node:crypto";
+import type { ScriptStep } from "@clawtrate/agents";
+import {
+  AttachmentStore,
+  takenBackSend,
+  unansweredSend,
+  unsureSend,
+  validateAttachmentMeta,
+} from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { BACK, SENDS_ITSELF_MS } from "../src/client.ts";
+import { createEngineSession, NOT_CONNECTED, RETRY_FIRST_MS, RETRY_MAX_MS } from "../src/index.ts";
+import { bot, engine, peer, until, type Peer } from "./engine.ts";
+
+type Frame = Record<string, unknown>;
+const HELLO: ScriptStep[] = [{ type: "say", pieces: ["Hello."] }];
+const isSend = (frame: Frame) => frame.kind === "message.send";
+
+/** A task whose first turn has finished, and a line that can be made dead: open, but nothing gets through. */
+async function idle(options: Parameters<typeof peer>[1] = {}, home?: string) {
+  const line = { dead: false };
+  const server = await engine([HELLO, [], [], [], []], home === undefined ? {} : { home });
+  const me = await peer(server.address, {
+    ...options,
+    withhold: (frame) => line.dead || options.withhold?.(frame) === true,
+  });
+  const botId = await bot(me);
+  const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: null });
+  await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+  return { me, key, server, botId, line };
+}
+
+const send = (me: Peer, key: string, text: string) =>
+  me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+
+/** Pressed, and its command out on the socket in use. */
+const press = async (me: Peer, key: string, text: string) => {
+  const sending = send(me, key, text);
+  sending.catch(() => {});
+  const out = () =>
+    sends(me)
+      .at(-1)!
+      .some((frame) => (frame.payload as Frame).text === text);
+  await expect.poll(out, { interval: 5 }).toBe(true);
+  return { ended: endOf(sending) };
+};
+
+/** What a send ends with: its error, or null when it went. */
+const endOf = (sending: Promise<unknown>) =>
+  sending.then(
+    () => null,
+    (error: unknown) => error as Error,
+  );
+
+const said = (me: Peer, key: string) =>
+  me.client.state.transcripts[key]?.items.flatMap((item) =>
+    item.role === "user" && item.blocks[0]?.kind === "text" ? [item.blocks[0].text] : [],
+  );
+const rows = (me: Peer, key: string) => me.client.state.transcripts[key]!.outbox;
+
+/** The host's store of a person's files, a session of its own with it, and one file in it. */
+const withFile = async (me: Peer, key: string) => {
+  const store = new (class extends AttachmentStore {
+    override check(meta: { fileName: unknown; mimeType: unknown }) {
+      return validateAttachmentMeta(meta.fileName, meta.mimeType);
+    }
+  })({ newId: randomUUID, maxTotalBytes: 1024 });
+  const session = createEngineSession(me.client, { attachments: store });
+  await session.apply({ type: "openSession", key });
+  const { id } = store.add({ fileName: "a.txt", mimeType: "text/plain" }, 2, () =>
+    Buffer.from("hi").toString("base64"),
+  );
+  return { store, session, id };
+};
+
+const drop = async (me: Peer) => {
+  me.sockets.at(-1)!.socket.terminate();
+  await until(me.client, (state) => state.connection.status === "reconnecting");
+};
+/** The next dial, however long its wait, and its welcome. */
+const back = async (me: Peer) => {
+  me.clock.advance(RETRY_MAX_MS);
+  await until(me.client, (state) => state.connection.status === "connected");
+};
+const sends = (me: Peer) => me.sockets.map(({ sent }) => sent.filter(isSend));
+
+describe("a message whose connection is lost before its answer", () => {
+  it("#5864: sent into a connection that is open but dead, it stays in the chat and goes by itself on the next", async () => {
+    const { me, key, line } = await idle({ liveness: true });
+    line.dead = true;
+    const { ended } = await press(me, key, "Next");
+    await until(me.client, (state) => state.transcripts[key]!.outbox.length === 1);
+    while (me.client.state.connection.status === "connected") {
+      me.clock.advance(5_000);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(rows(me, key)).toMatchObject([{ text: "Next", onItsWay: true, carried: "waiting" }]);
+    line.dead = false;
+    await back(me);
+    expect(await ended).toBeNull();
+    await until(me.client, () => rows(me, key).length === 0);
+    expect(said(me, key)).toEqual(["Hi", "Next"]);
+    const [first, again] = sends(me);
+    expect(again).toEqual(first!.slice(-1));
+  });
+
+  it("#5864: goes by itself however often the connection ends, always the same command, and is one message", async () => {
+    let lost = true;
+    const { me, key } = await idle({
+      withhold: (frame) => lost && isSend(frame) && (frame.payload as Frame).text === "Next",
+    });
+    const { ended } = await press(me, key, "Next");
+    for (let times = 1; times <= 3; times++) {
+      await drop(me);
+      await until(me.client, () => rows(me, key)[0]?.carried === "waiting");
+      lost = times < 3;
+      await back(me);
+      await expect.poll(() => sends(me).at(-1)!.length, { interval: 5 }).toBe(1);
+    }
+    expect(await ended).toBeNull();
+    await until(me.client, () => rows(me, key).length === 0);
+    expect(said(me, key)).toEqual(["Hi", "Next"]);
+    expect(
+      new Set(
+        sends(me)
+          .flat()
+          .map((frame) => JSON.stringify(frame)),
+      ).size,
+    ).toBe(2);
+  });
+
+  it("#5864: the engine took it and restarted before its answer came: it is in the chat once, and isn't sent again", async () => {
+    const { me, key, server } = await idle();
+    me.hold.when = (frame) => frame.t === "result" || frame.t === "task.events";
+    const { ended } = await press(me, key, "Next");
+    await expect.poll(() => me.hold.frames.some(({ frame }) => frame.t === "result")).toBe(true);
+    me.hold.frames = [];
+    await server.close();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.hold.when = null;
+    me.routeTo(await engine([[], []], { home: server.home }));
+    await back(me);
+    expect(await ended).toBeNull();
+    await until(me.client, () => rows(me, key).length === 0);
+    expect(said(me, key)).toEqual(["Hi", "Next"]);
+    expect(sends(me)[1]).toEqual([]);
+  });
+
+  it("#5864: an engine that can't say which command sent a message is sent nothing again, and the words come back", async () => {
+    const { me, key, line } = await idle({
+      reshape: (frame) => {
+        for (const message of (frame.messages ?? []) as Frame[]) delete message.commandId;
+      },
+    });
+    line.dead = true;
+    const { ended } = await press(me, key, "Next");
+    await drop(me);
+    line.dead = false;
+    // Read whole, so what it holds says that it names no commands.
+    me.client.reload(key);
+    await back(me);
+    const error = await ended;
+    expect(error?.message).toBe(BACK.unsure);
+    expect(unsureSend(error)).toBe(true);
+    expect(unansweredSend(error)).toBe(false);
+    expect(rows(me, key)).toEqual([]);
+    expect(sends(me)[1]).toEqual([]);
+  });
+
+  it("#5864: older than ten minutes by the clock on the wall, a sleep too, it is never sent by itself and comes back", async () => {
+    const { me, key, line } = await idle();
+    line.dead = true;
+    const { ended } = await press(me, key, "Next");
+    await drop(me);
+    line.dead = false;
+    me.clock.step(SENDS_ITSELF_MS);
+    await back(me);
+    const error = await ended;
+    expect(error?.message).toBe(BACK.old);
+    expect(unsureSend(error)).toBe(false);
+    expect(rows(me, key)).toEqual([]);
+    expect(sends(me)[1]).toEqual([]);
+  });
+
+  it("#5864: with no connection for ten minutes it comes back, and says that it may have arrived", async () => {
+    const { me, key, line, server } = await idle();
+    line.dead = true;
+    const { ended } = await press(me, key, "Next");
+    await server.close();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    await until(me.client, () => rows(me, key)[0]?.carried === "waiting");
+    me.clock.advance(SENDS_ITSELF_MS - 1);
+    expect(rows(me, key)).toMatchObject([{ text: "Next", carried: "waiting" }]);
+    me.clock.advance(1);
+    const error = await ended;
+    expect(error?.message).toBe(BACK.unsure);
+    expect(unsureSend(error)).toBe(true);
+    expect(rows(me, key)).toEqual([]);
+  });
+
+  it("#5864: while its chat is still being read it says that it goes again, and comes back when its ten minutes end", async () => {
+    const { me, key, line } = await idle();
+    line.dead = true;
+    const { ended } = await press(me, key, "Next");
+    await drop(me);
+    line.dead = false;
+    me.hold.when = (frame) => frame.t === "task.events" || frame.t === "task.snapshot";
+    await back(me);
+    expect(rows(me, key)).toMatchObject([{ text: "Next", carried: "again" }]);
+    expect(sends(me)[1]).toEqual([]);
+    me.clock.advance(SENDS_ITSELF_MS);
+    expect((await ended)?.message).toBe(BACK.unsure);
+    expect(rows(me, key)).toEqual([]);
+  });
+
+  it("#5864: never goes behind something newer of the person's: it comes back", async () => {
+    const { me, key, line, server } = await idle();
+    line.dead = true;
+    const { ended } = await press(me, key, "Next");
+    await drop(me);
+    const phone = await peer(server.address);
+    await until(phone.client, (state) => state.connection.status === "connected");
+    await phone.apply({ type: "openSession", key });
+    await until(phone.client, (state) => state.transcripts[key]?.status === "ready");
+    await send(phone, key, "Newer");
+    line.dead = false;
+    await back(me);
+    expect((await ended)?.message).toBe(BACK.newer);
+    expect(said(me, key)).toEqual(["Hi", "Newer"]);
+    expect(sends(me)[1]).toEqual([]);
+  });
+
+  it("#5864: several go in the order they were pressed, one pressed while they go again behind them", async () => {
+    const { me, key, line } = await idle();
+    line.dead = true;
+    const first = [await press(me, key, "One"), await press(me, key, "Two")];
+    await drop(me);
+    line.dead = false;
+    const reads = (frame: Frame) => frame.t === "task.events" || frame.t === "task.snapshot";
+    me.hold.when = reads;
+    await back(me);
+    const last = send(me, key, "Three");
+    await until(me.client, () => rows(me, key).length === 3);
+    expect(rows(me, key).map(({ text, carried }) => [text, carried])).toEqual([
+      ["One", "again"],
+      ["Two", "waiting"],
+      ["Three", "again"],
+    ]);
+    me.hold.when = null;
+    for (const { deliver } of me.hold.frames.splice(0)) deliver();
+    expect(await Promise.all([...first.map(({ ended }) => ended), endOf(last)])).toEqual([
+      null,
+      null,
+      null,
+    ]);
+    await until(me.client, () => rows(me, key).length === 0);
+    expect(said(me, key)).toEqual(["Hi", "One", "Two", "Three"]);
+  });
+
+  it("#5864: when the first comes back, those behind it come back too", async () => {
+    const { me, key, line } = await idle();
+    line.dead = true;
+    const { ended } = await press(me, key, "One");
+    await drop(me);
+    line.dead = false;
+    me.clock.step(SENDS_ITSELF_MS);
+    me.hold.when = (frame) => frame.t === "task.events";
+    await back(me);
+    const behind = endOf(send(me, key, "Two"));
+    await until(me.client, () => rows(me, key).length === 2);
+    me.hold.when = null;
+    for (const { deliver } of me.hold.frames.splice(0)) deliver();
+    const errors = await Promise.all([ended, behind]);
+    expect(errors.map((error) => error?.message)).toEqual([BACK.old, BACK.lost]);
+    expect(rows(me, key)).toEqual([]);
+    expect(said(me, key)).toEqual(["Hi"]);
+  });
+
+  it("#5864: pressed with no connection, a message is refused at once and never kept to go later", async () => {
+    const { me, key, line } = await idle();
+    line.dead = true;
+    const { ended } = await press(me, key, "One");
+    await drop(me);
+    expect((await endOf(send(me, key, "Two")))?.message).toBe(NOT_CONNECTED);
+    line.dead = false;
+    await back(me);
+    expect(await ended).toBeNull();
+    await until(me.client, () => rows(me, key).length === 0);
+    expect(said(me, key)).toEqual(["Hi", "One"]);
+  });
+
+  it("#5864: a message never overtakes one whose files are still going up", async () => {
+    const { me, key } = await idle();
+    const { session, id } = await withFile(me, key);
+    me.hold.when = (frame) => frame.t === "answer";
+    const first = session.apply({
+      ...{ type: "sendMessage", key, text: "One", mode: "auto" },
+      attachmentIds: [id],
+    });
+    const puts = () => me.sockets[0]!.sent.some(({ kind }) => String(kind).startsWith("file.put"));
+    await expect.poll(puts, { interval: 5 }).toBe(true);
+    const second = send(me, key, "Two");
+    await until(me.client, () => rows(me, key).length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sends(me)[0]!.map((frame) => (frame.payload as Frame).text)).toEqual(["Hi"]);
+    me.hold.when = null;
+    for (const { deliver } of me.hold.frames.splice(0)) deliver();
+    await Promise.all([first, second]);
+    await until(me.client, () => rows(me, key).length === 0);
+    expect(said(me, key)).toEqual(["Hi", "One", "Two"]);
+  });
+
+  it("#5864: one that can't be written on a connection that still seems up is tried now and then, not over and over", async () => {
+    let tries = 0;
+    let broken = false;
+    const { me, key, line } = await idle({
+      rewrite: (frame) => {
+        if (!broken || !isSend(frame)) return;
+        tries += 1;
+        throw new Error("The socket is closing.");
+      },
+    });
+    line.dead = true;
+    const { ended } = await press(me, key, "Next");
+    await drop(me);
+    line.dead = false;
+    broken = true;
+    await back(me);
+    await expect.poll(() => tries, { interval: 5 }).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(tries).toBe(1);
+    me.clock.advance(RETRY_FIRST_MS);
+    await expect.poll(() => tries, { interval: 5 }).toBe(2);
+    broken = false;
+    me.clock.advance(RETRY_FIRST_MS);
+    expect(await ended).toBeNull();
+  });
+
+  it("#5864: handed to another bot, it is found in the chat it was sent from and handed over once", async () => {
+    const { me, key } = await idle();
+    const other = await bot(me, "Bea");
+    me.hold.when = (frame) => frame.t === "result" || frame.t === "task.events";
+    const handing = me.apply({
+      ...{ type: "sendMessage", key, text: "For Bea", mode: "auto", attachmentIds: [] },
+      handTo: other,
+    });
+    await expect.poll(() => me.hold.frames.some(({ frame }) => frame.t === "result")).toBe(true);
+    me.hold.frames = [];
+    await drop(me);
+    me.hold.when = null;
+    await back(me);
+    const { messageId } = await handing;
+    await until(me.client, () => rows(me, key).length === 0);
+    expect(me.client.record(key)!.messages.map(({ id }) => id)).toContain(messageId);
+    expect(me.sockets[1]!.sent.some((frame) => frame.kind === "task.handTo")).toBe(false);
+    expect(me.client.state.tasksByBot[other]!.filter(({ isMain }) => !isMain)).toHaveLength(1);
+  });
+
+  it("#5864: Try again whose answer can't be known is pressed once more and still sends once", async () => {
+    let lost = false;
+    const { me, key } = await idle({ withhold: (frame) => lost && isSend(frame) });
+    const messageId = me.client.record(key)!.messages[0]!.id;
+    lost = true;
+    const again = () => endOf(me.apply({ type: "sendAgain", key, messageId }));
+    const first = again();
+    await expect.poll(() => sends(me)[0]!.length, { interval: 5 }).toBe(2);
+    await drop(me);
+    await until(me.client, () => rows(me, key)[0]?.carried === "waiting");
+    me.routeTo({ address: "ws://127.0.0.1:9/ws" });
+    me.clock.advance(SENDS_ITSELF_MS);
+    expect((await first)?.message).toBe(BACK.unsure);
+    expect((await again())?.message).toBe(BACK.unsure);
+    expect(sends(me).flat()).toHaveLength(2);
+  });
+
+  it("#5864: while it waits the person takes it back, and it never goes", async () => {
+    const { me, key, line } = await idle();
+    line.dead = true;
+    const { ended } = await press(me, key, "Next");
+    await drop(me);
+    await me.apply({ type: "cancelQueued", key, messageId: rows(me, key)[0]!.id });
+    const error = await ended;
+    expect(error?.message).toBe(BACK.taken);
+    expect(takenBackSend(error)).toBe(true);
+    expect(rows(me, key)).toEqual([]);
+    line.dead = false;
+    await back(me);
+    await send(me, key, "After");
+    expect(sends(me)[1]!.map((frame) => (frame.payload as Frame).text)).toEqual(["After"]);
+  });
+
+  it("#5864: goes only to the engine it was written for", async () => {
+    const { me, key, line, server } = await idle();
+    line.dead = true;
+    const { ended } = await press(me, key, "Next");
+    await server.close();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    line.dead = false;
+    me.routeTo(await engine([]));
+    await back(me);
+    // It may have been taken there, and that engine can't be asked any more.
+    expect(unsureSend(await ended)).toBe(true);
+    expect(sends(me)[1]).toEqual([]);
+  });
+
+  it("#5864: its chat or its bot deleted meanwhile, it says which and goes nowhere", async () => {
+    for (const whole of [false, true]) {
+      const { me, key, line, server, botId } = await idle();
+      line.dead = true;
+      const { ended } = await press(me, key, "Next");
+      await drop(me);
+      const other = await peer(server.address);
+      await until(other.client, (state) => state.connection.status === "connected");
+      if (whole) {
+        await other.client.command("bot.remove", { botId });
+        await other.client.command("bot.purge", { botId });
+      } else await other.client.command("task.delete", { taskId: key });
+      line.dead = false;
+      await back(me);
+      expect((await ended)?.message).toBe(whole ? BACK.botGone : BACK.chatGone);
+      expect(sends(me)[1]).toEqual([]);
+    }
+  });
+
+  it("#5864: refused when it goes again, it is given back only once its chat says the first wasn't taken", async () => {
+    let refuse = false;
+    let lost = false;
+    const { me, key } = await idle({
+      reshape: (frame) => {
+        if (refuse && frame.t === "result") Object.assign(frame, { ok: false, reason: "Not now." });
+      },
+      withhold: (frame) => isSend(frame) && lost,
+    });
+    lost = true;
+    const { ended } = await press(me, key, "Next");
+    await drop(me);
+    lost = false;
+    refuse = true;
+    await back(me);
+    expect(await ended).toBeNull();
+    await until(me.client, () => rows(me, key).length === 0);
+    expect(said(me, key)).toEqual(["Hi", "Next"]);
+  });
+
+  it("#5864: with files, goes again with the same files, uploaded once", async () => {
+    const { me, key, line } = await idle();
+    const { store, session, id } = await withFile(me, key);
+    me.cut.after = (frame) => {
+      if (!isSend(frame)) return false;
+      line.dead = false;
+      return true;
+    };
+    const sending = session.apply({
+      type: "sendMessage",
+      key,
+      text: "Next",
+      mode: "auto",
+      attachmentIds: [id],
+    });
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    await back(me);
+    expect(await endOf(sending)).toBeNull();
+    await until(me.client, () => rows(me, key).length === 0);
+    const files = me.client.record(key)!.messages.map((message) => message.files.length);
+    expect(files.filter((count) => count > 0)).toEqual([1]);
+    expect(store.available()).toBe(1024);
+  });
+
+  it("#5864: a new chat made with its first message goes again, and is one chat", async () => {
+    const { me, key, botId, line } = await idle();
+    const chats = me.client.state.tasksByBot[botId]!.length;
+    line.dead = true;
+    const making = me.apply({
+      type: "createTask",
+      botId,
+      text: "First",
+      label: null,
+      linkKeys: [key],
+    });
+    await expect
+      .poll(() => me.sockets[0]!.sent.filter((frame) => frame.kind === "task.create").length)
+      .toBe(2);
+    await drop(me);
+    line.dead = false;
+    await back(me);
+    const made = await making;
+    await until(me.client, () => said(me, made.key)?.length === 1);
+    expect(me.client.state.tasksByBot[botId]).toHaveLength(chats + 1);
+    expect(me.sockets[1]!.sent.filter((frame) => frame.kind === "task.create")).toHaveLength(1);
+  });
+});

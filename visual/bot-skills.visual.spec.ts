@@ -4,7 +4,7 @@
 // Save and Remove; and Remove's Undo. The fixture's engine keeps the skills in memory
 // (apps/desktop/src/fixture/skills.ts); its agent program's skills are added here, as reported.
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import { holdFrames, onEngine, releaseFrames } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
@@ -24,6 +24,55 @@ async function agentReports(page: Page, agent: { name: string; description: stri
       return command.type === "listBotSkills" ? { ...(answer as object), agent } : answer;
     };
   }, agent);
+}
+
+/** Otto asks before changes, or doesn't, and its list of skills is read again. */
+async function asksFirst(page: Page, asks: boolean) {
+  await page.evaluate((asks) => {
+    const { clawtrateFixture: fixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    fixture.setState((state) => ({
+      ...state,
+      bots: state.bots.map((bot) =>
+        bot.id === "otto"
+          ? { ...bot, permissions: asks ? "ask" : "full", commandsRev: (bot.commandsRev ?? 0) + 1 }
+          : bot,
+      ),
+    }));
+  }, asks);
+}
+
+/**
+ * Otto asks before changes, and its engine looks for the skills it works without until the answer
+ * given here: names, or null for a look that fails. Each answer is of a look of its own.
+ */
+async function unusedSkills(page: Page) {
+  await page.evaluate(() => {
+    const shown = window as unknown as {
+      clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+      looked?: (names: string[] | null) => void;
+    };
+    const invoke = shown.clawtrateFixture.invoke.bind(shown.clawtrateFixture);
+    shown.clawtrateFixture.invoke = (command) =>
+      command.type !== "listUnusedSkills"
+        ? invoke(command)
+        : new Promise((done, fail) => {
+            shown.looked = (names) => (names ? done({ names }) : fail(new Error("No answer.")));
+          });
+  });
+  let first = true;
+  await asksFirst(page, true);
+  return async (names: string[] | null) => {
+    if (!first) await asksFirst(page, true);
+    first = false;
+    await page.waitForFunction(() => "looked" in window);
+    await page.evaluate((names) => {
+      const shown = window as unknown as { looked?: (names: string[] | null) => void };
+      shown.looked!(names);
+      delete shown.looked;
+    }, names);
+  };
 }
 
 const skillsOf = (page: Page) => page.getByTestId("bot-skills");
@@ -71,6 +120,61 @@ for (const size of skillSizes)
         await expect(skill.getByRole("heading", { name: "Ada's notes" })).toBeVisible();
         await skill.getByRole("button", { name: "Back to settings" }).click();
         await expect(row).toBeFocused();
+      });
+
+      test("#5080: a skill the bot works without while it asks first says so in its row and on its page, once the engine has looked", async ({
+        page,
+      }) => {
+        await openFixture(page, `${PANE}&skills=own`, theme);
+        await onEngine(page);
+        const answer = await unusedSkills(page);
+        const row = skillsOf(page).getByRole("button", { name: /^disk-report/ });
+        const line = skillsOf(page).getByText("Not used while Otto asks first.");
+        // The list stands before the look has ended.
+        await expect(row).toBeVisible();
+        await expect(line).toHaveCount(0);
+        await answer(["disk-report", "gone"]);
+        await expect(row).toContainText("Not used while Otto asks first.");
+        await expect(line).toHaveCount(1);
+        await skillsOf(page).scrollIntoViewIfNeeded();
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(skillsOf(page)).toHaveScreenshot(
+          `bot-skills-unused-${theme}-${size.name}.png`,
+        );
+        // As far from the row's lower edge as the line of "Messages from other bots".
+        const below = (row: Locator, line: Locator) =>
+          Promise.all(
+            [row, line].map((each) => each.evaluate((at) => at.getBoundingClientRect().bottom)),
+          ).then(([edge, text]) => edge! - text!);
+        const messages = page.getByTestId("bot-messages");
+        expect(await below(row, line)).toBeCloseTo(
+          await below(messages, messages.getByTestId("bot-messages-line")),
+          0,
+        );
+        // Its page says the same, at the top; another skill's doesn't.
+        const skill = page.getByTestId("skill-page");
+        await row.click();
+        await expect(skill.getByText("Not used while Otto asks first.")).toBeVisible();
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(skill).toHaveScreenshot(`bot-skills-unused-page-${theme}-${size.name}.png`);
+        await skill.getByRole("button", { name: "Back to settings" }).click();
+        await skillsOf(page)
+          .getByRole("button", { name: /^backup-check/ })
+          .click();
+        await expect(skill.getByRole("textbox", { name: "Instructions" })).toBeVisible();
+        await expect(skill.getByText("Not used while")).toHaveCount(0);
+        await skill.getByRole("button", { name: "Back to settings" }).click();
+        // A look that fails says nothing.
+        await answer(null);
+        await expect(line).toHaveCount(0);
+        await expect(row).toBeVisible();
+        await expect(skillsOf(page).getByRole("alert")).toHaveCount(0);
+        await answer(["disk-report"]);
+        await expect(line).toHaveCount(1);
+        await asksFirst(page, false);
+        await expect(line).toHaveCount(0);
       });
 
       test("#3651: Skills sits after More and before Manage, the bot's own skills and its agent's each saying whose, and a new skill opens on its page", async ({

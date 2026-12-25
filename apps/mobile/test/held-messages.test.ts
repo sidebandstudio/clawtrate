@@ -28,6 +28,7 @@ import { createDrafts, type Drafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext } from "../src/runtime.ts";
 import { ReplyBar } from "../src/components/MessageActions.tsx";
+import { replyWords } from "../src/reply-quotes.ts";
 import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import { Chat } from "../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -662,12 +663,14 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
       [scrollers[0]!, "61%"],
       [scrollers[1]!, "df -h /"],
     ] as const) {
-      // A hold on a word in it opens the bubble's own menu.
       const at = scroller.find(
         (node) => (node.type as unknown) === "Text" && textOf(node) === word,
       );
-      expect(heldMenu(at)?.titles, word).toEqual(["Reply", "React", "Copy", "Select Text"]);
+      expect(at).toBeDefined();
     }
+    // The bubble's whole-message menu sits on its footer (`message-actions`), leaving text free to
+    // select while horizontal scrollers still scroll sideways.
+    expect(heldMenu(bubble)?.titles).toEqual(["Reply", "React", "Copy", "Select Text"]);
     // The link in the table keeps its own presses, below the hold.
     const link = bubble.find(
       (node) => typeof node.type === "string" && node.props.accessibilityRole === "link",
@@ -1176,6 +1179,96 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     await press(one(drawn, "draft-bring-back"));
     await settle(() => all(drawn, "draft-discard").length === 1);
     expect(all(drawn, "draft-folded")).toHaveLength(0);
+  });
+
+  it("#5845: selecting a passage in a bot reply highlights it in place, offers an inline comment bar, and preserves any existing draft", async () => {
+    const reply =
+      "Check the cache first.\n\nThen check the cache again before deploying to staging.";
+    const chat = await onEngine({ reply });
+    const drawn = await drawEngine(chat);
+
+    // User bubble keeps its long-press held-menu; finished bot reply stays unwrapped for word
+    // selection and puts Copy and the system menu on its quiet footer.
+    expect(all(drawn, "held-menu")).toHaveLength(1);
+    expect(all(drawn, "message-copy")).toHaveLength(1);
+    expect(all(drawn, "message-actions")).toHaveLength(1);
+
+    await press(one(drawn, "message-copy"));
+    await settle(() => native.copied.length === 1);
+    expect(native.copied).toEqual([reply]);
+
+    // Trigger native Quote on the second occurrence of "check the cache" (paragraphs join with \n).
+    const selectable = one(drawn, "selectable-reply");
+    expect(selectable.props.canQuote).toBe(true);
+    const plain = "Check the cache first.\nThen check the cache again before deploying to staging.";
+    const secondStart = plain.indexOf("check the cache");
+    const secondEnd = secondStart + "check the cache".length;
+    await act(async () => {
+      selectable.props.onQuote({ nativeEvent: { start: secondStart, end: secondEnd } });
+    });
+
+    // Passage stays highlighted in the reply while the inline bar opens with Send (empty composer).
+    expect(all(drawn, "turn-bot-quoted")).toHaveLength(1);
+    expect(all(drawn, "inline-quote-bar")).toHaveLength(1);
+    expect(textOf(one(drawn, "quote-excerpt"))).toContain("check the cache");
+    expect(all(drawn, "quote-send")).toHaveLength(1);
+
+    // Cancel clears the inline bar and the highlight without touching the conversation.
+    await press(one(drawn, "quote-cancel"));
+    expect(all(drawn, "inline-quote-bar")).toHaveLength(0);
+    expect(all(drawn, "turn-bot-quoted")).toHaveLength(0);
+
+    // With an existing draft in the composer, Send is hidden and Add to draft keeps the draft.
+    await type(drawn, "Existing note");
+    await act(async () => {
+      one(drawn, "selectable-reply").props.onQuote({
+        nativeEvent: { start: secondStart, end: secondEnd },
+      });
+    });
+    expect(all(drawn, "inline-quote-bar")).toHaveLength(1);
+    expect(all(drawn, "quote-send")).toHaveLength(0);
+    await act(async () => {
+      one(drawn, "quote-comment").props.onChangeText("Is this right?");
+    });
+    await press(one(drawn, "quote-add"));
+    expect(all(drawn, "inline-quote-bar")).toHaveLength(0);
+    expect(one(drawn, "composer-field").props.value).toBe("Existing note");
+    expect(all(drawn, "composer-quote")).toHaveLength(1);
+    expect(textOf(one(drawn, "composer-quote"))).toContain("check the cache");
+    expect(textOf(one(drawn, "composer-quote-note"))).toBe("Is this right?");
+
+    // Removing the draft and quote lets Send send just the quoted passage directly to the engine.
+    await press(one(drawn, "composer-quote-remove"));
+    await type(drawn, "");
+    await act(async () => {
+      one(drawn, "selectable-reply").props.onQuote({
+        nativeEvent: { start: secondStart, end: secondEnd },
+      });
+    });
+    expect(all(drawn, "quote-send")).toHaveLength(1);
+    await act(async () => {
+      one(drawn, "quote-comment").props.onChangeText("Check this line");
+    });
+    await press(one(drawn, "quote-send"));
+    await settle(() => all(drawn, "inline-quote-bar").length === 0);
+    await settle(() => all(drawn, "quoted-passage").length === 1);
+    expect(textOf(one(drawn, "quoted-passage"))).toContain("check the cache");
+    expect(textOf(one(drawn, "quoted-passage-comment"))).toBe("Check this line");
+
+    // Confirm the engine stored the second occurrence's exact `at` offset.
+    const sentWithQuote = chat.me.client.state.transcripts[chat.key]?.items.find(
+      (item) => item.role === "user" && item.quotes?.length,
+    );
+    expect(sentWithQuote?.quotes?.[0]).toMatchObject({
+      text: "check the cache",
+      at: replyWords(reply).words.lastIndexOf("check the cache"),
+      comment: "Check this line",
+    });
+
+    // Whole-message Select Text stays reachable from the message-actions menu.
+    await hold(drawn, all(drawn, "turn-bot")[0]!);
+    await choose("Select Text");
+    expect(all(drawn, "select-text")).toHaveLength(1);
   });
 });
 

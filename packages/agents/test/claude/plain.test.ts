@@ -15,6 +15,7 @@ import {
   settingsRefusalText,
   headerNamesOnly,
   isFolderSkill,
+  unusedSkills,
 } from "../../src/claude/plain.ts";
 import {
   HELPER_ELSEWHERE,
@@ -539,6 +540,10 @@ describe("what a bot that asks first works with", () => {
     const { folder, env } = bot(files);
     const { missing, skillsOut } = await heldFolder(folder, env);
     expect(skillsOut).toBe(out);
+    const names = [...(not.length > 0 ? ["packed"] : []), ...(out ? ["paths"] : [])];
+    expect((await unusedSkills(folder, env)).toSorted()).toEqual(
+      names.filter((name) => files[`.claude/skills/${name}/SKILL.md`] !== undefined),
+    );
     expect(missing ?? []).toEqual(not);
   });
 
@@ -546,9 +551,25 @@ describe("what a bot that asks first works with", () => {
     const { folder, env } = bot({ ...OFF, [`${PATHS}/SKILL.md`]: skill("") });
     put(dirname(folder), alone);
     expect((await heldFolder(folder, env)).skillsOut).toBeUndefined();
+    expect(await unusedSkills(folder, env)).toEqual([]);
     put(folder, { [`${PATHS}/bin/a`]: "" });
     expect((await heldFolder(folder, env)).skillsOut).toBe("all");
     expect((await heldFolder(folder, env, true)).skillsOut).toBe("all");
+  });
+
+  it("#5080: of the skills left out, only the bot's own are named", async () => {
+    const { folder, env } = bot(OFF);
+    put(dirname(folder), alone);
+    expect((await heldFolder(folder, env)).skillsOut).toBe("all");
+    expect(await unusedSkills(folder, env)).toEqual([]);
+  });
+
+  it("#5080: a skill's name is read from the start of a long text", async () => {
+    const text = `---\nname: called\ndescription: d\n---\n${"x".repeat(200_000)}`;
+    const { folder, env } = bot({ ...OFF, [SKILL]: text });
+    expect((await heldFolder(folder, env)).skills[0]?.names).toContainEqual(
+      expect.stringMatching(/:called$/u),
+    );
   });
 
   it.each([

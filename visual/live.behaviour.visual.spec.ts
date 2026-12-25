@@ -148,7 +148,7 @@ test.describe("sending", () => {
     await expect(field(page)).toHaveValue("The next thought");
   });
 
-  test("F-106: Enter while the prior send is still being taken leaves the draft with an explicit notice", async ({
+  test("F-106: Enter while the prior send is still being taken sends the next message behind it", async ({
     page,
   }) => {
     await open(page, "composer");
@@ -180,18 +180,13 @@ test.describe("sending", () => {
     await expect(field(page)).toHaveValue("");
     await page.keyboard.type("Second words");
     await page.keyboard.press("Enter");
-    await expect(page.locator(".composer-shelf [role=alert]")).toContainText(
-      "This message is still in the composer.",
-    );
-    await expect(field(page)).toHaveValue("Second words");
-    expect(await sent()).toEqual(["First words"]);
-    await page.evaluate(() => (window as unknown as { releaseFirst: () => void }).releaseFirst());
-    await expect(page.getByTestId("outgoing")).toHaveCount(1);
-    await field(page).focus();
-    await page.keyboard.press("Enter");
+    // Its words are out, each once and in the order they were pressed, and the box is free.
     await expect.poll(sent).toEqual(["First words", "Second words"]);
     await expect(field(page)).toHaveValue("");
-    // The draft went: the notice that it was still in the composer goes with it.
+    await page.evaluate(() => (window as unknown as { releaseFirst: () => void }).releaseFirst());
+    await expect(page.getByTestId("outgoing")).toHaveCount(2);
+    expect(await sent()).toEqual(["First words", "Second words"]);
+    await expect(field(page)).toHaveValue("");
     await expect(page.locator(".composer-shelf [role=alert]")).toHaveCount(0);
   });
 

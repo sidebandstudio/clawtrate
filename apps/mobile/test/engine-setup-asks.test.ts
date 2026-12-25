@@ -170,30 +170,26 @@ describe("F-627 on the engine: a new bot's setup ask", () => {
         me.hold.onHeld = () => answers() > 0 && resolve();
       });
 
-    // The engine takes it, and its answer and the message's events are lost on two connections.
+    // The engine takes it, and its answer and the message's events are lost with the connection.
     me.hold.when = (frame) => frame.t === "result" || frame.t === "task.events";
-    let held = answered();
+    const held = answered();
     const pressed = offered.ask();
     await held;
     me.hold.frames = [];
-    held = answered();
     me.sockets.at(-1)!.socket.terminate();
     await until(me.client, (state) => state.connection.status === "reconnecting");
-    me.clock.advance(RETRY_FIRST_MS);
-    await held;
-    me.hold.frames = [];
-    me.sockets.at(-1)!.socket.terminate();
-    await pressed;
+    // Still on its way: there is nothing to press.
     expect(asks.forTask(ada, me.client.state)).toBeNull();
 
     me.hold.when = null;
-    me.clock.advance(2 * RETRY_FIRST_MS);
+    me.clock.advance(RETRY_FIRST_MS);
+    await pressed;
     await until(me.client, () => persons().length === 1);
     asks.reconcile();
     expect(asks.forTask(ada, me.client.state)).toBeNull();
     await offered.ask();
-    // One message: sent again only under its own request, which the engine knows.
-    expect(new Set(sends().map((frame) => frame.id)).size).toBe(1);
+    // One message: the engine had taken it, so it is found in the chat and not sent again.
+    expect(sends()).toHaveLength(1);
     expect(persons().map((message) => message.text)).toEqual([MADE_SETUP_ASK]);
   });
 

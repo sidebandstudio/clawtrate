@@ -3,7 +3,8 @@
 // what the client sends, and nothing it sends back arrives. The client asks with a ping after
 // `PING_AFTER_MS` of silence and every as long again, and lets the socket go after `SILENT_MS` with
 // no frame. A command or call that went is then never sent again, under any id; a socket that
-// closed still sends it again once under its own id, as ever. An ordinary read may go once more to
+// closed still sends it again once under its own id, as ever. A person's message is looked for in
+// its task after either (`lost-sends.test.ts`). An ordinary read may go once more to
 // the same engine; a one-shot read never; another engine is sent nothing meant for the old one.
 // A dial after the first welcome is bounded the same way. Every name is made up.
 import { WebSocket } from "ws";
@@ -161,7 +162,7 @@ describe("an engine that stops answering on an open connection", () => {
 });
 
 describe("what waits, by the kind of drop", () => {
-  it("side by side: a closed socket sends a message.send again under its id; a silent one never, under any id, though the engine took it", async () => {
+  it("side by side: a message the engine took before its socket closed or went silent is in the chat once, and not sent again", async () => {
     const { address } = await engine([
       [{ type: "say", pieces: ["One."] }],
       [{ type: "say", pieces: ["Two."] }],
@@ -169,7 +170,7 @@ describe("what waits, by the kind of drop", () => {
       [{ type: "say", pieces: ["Four."] }],
     ]);
 
-    // A socket that closes after the message went: today's drop, unchanged.
+    // A socket that closes after the message went.
     const closed = await peer(address, { liveness: true });
     const one = await taskOf(closed);
     closed.cut.after = sends("Second");
@@ -177,26 +178,22 @@ describe("what waits, by the kind of drop", () => {
     await until(closed.client, (state) => state.connection.status === "reconnecting");
     closed.clock.advance(RETRY_FIRST_MS);
     await sentClosed;
-    const closedIds = sentBy(closed, sends("Second"))
-      .slice(-2)
-      .map((frames) => frames.map((frame) => frame.id));
-    expect(closedIds[0]).toHaveLength(1);
-    expect(closedIds[1]).toEqual(closedIds[0]);
+    expect(sentBy(closed, sends("Second")).map((frames) => frames.length)).toEqual([1, 0]);
+    expect(saying(closed, one.key, "Second")).toHaveLength(1);
 
     // The engine takes the message, then nothing it says arrives: let go as silent.
     const silent = await peer(address, { liveness: true });
     const two = await taskOf(silent, "Bea");
     freeze(silent);
-    const sentSilent = send(silent, two.key, "Third").catch((error: unknown) => error);
+    const sentSilent = send(silent, two.key, "Third");
     await heldFrame(silent, (frame) => frame.t === "result");
     await pass(silent, SILENT_MS);
     expect(silent.client.state.connection.status).toBe("reconnecting");
-    // Its answer is unknown: it is never given back to be sent again.
-    expect(await sentSilent).toBeInstanceOf(OutcomeUnknownError);
     // The engine answers again; its late answer on the old socket changes nothing.
     thaw(silent);
     silent.clock.advance(RETRY_FIRST_MS);
     await connected(silent.client);
+    await sentSilent;
     await until(silent.client, () => saying(silent, two.key, "Third").length > 0);
     await settle();
     const silentFrames = sentBy(silent, sends("Third"));
@@ -297,7 +294,7 @@ describe("dials after the first welcome", () => {
     const me = await peer(address, { liveness: true });
     const { key } = await taskOf(me);
     freeze(me);
-    const sending = send(me, key, "Second").catch((error: unknown) => error);
+    const sending = send(me, key, "Second");
     await heldFrame(me, (frame) => frame.t === "result");
     await pass(me, SILENT_MS);
     expect(me.client.state.connection.status).toBe("reconnecting");
@@ -316,11 +313,11 @@ describe("dials after the first welcome", () => {
       await pass(me, 5_000);
       expect(me.client.state.connection.status).toBe("reconnecting");
     }
-    expect(await sending).toBeInstanceOf(OutcomeUnknownError);
     // It answers again: the third re-dial is welcomed.
     thaw(me);
     me.clock.advance(4 * RETRY_FIRST_MS);
     await connected(me.client);
+    await sending;
     await until(me.client, () => saying(me, key, "Second").length > 0);
     expect(me.sockets).toHaveLength(4);
     // No ping before a welcome; the message went once, on the socket it was sent on.
@@ -474,7 +471,7 @@ describe("silence is counted by the watch, and only a welcome starts the count o
   });
 });
 
-describe("the one resend a closed socket leaves a command, across dials never welcomed (#2578)", () => {
+describe("a message the engine took, across dials never welcomed (#2578)", () => {
   /**
    * A message sent on a socket that then closes; `gaps` dials that are never welcomed, each ended
    * by an early close or by 45 s of silence; then the same engine welcomes the next dial.
@@ -525,34 +522,34 @@ describe("the one resend a closed socket leaves a command, across dials never we
     return { me, key, answer, counts, ids };
   }
 
-  it("an unwelcomed dial that closes early: sent again once under its id, one message (control)", async () => {
+  it("an unwelcomed dial that closes early: one message, not sent again", async () => {
     const { counts, ids, answer, me, key } = await across(["close"]);
-    expect(counts).toEqual([1, 0, 1]);
+    expect(counts).toEqual([1, 0, 0]);
     expect(ids.size).toBe(1);
     expect(answer).not.toBeInstanceOf(Error);
     expect(saying(me, key, "Second")).toHaveLength(1);
   });
 
-  it("an unwelcomed dial that stays silent 45 s: still sent again once under its id, one message", async () => {
+  it("an unwelcomed dial that stays silent 45 s: one message, not sent again", async () => {
     const { counts, ids, answer, me, key } = await across(["silence"]);
-    expect(counts).toEqual([1, 0, 1]);
+    expect(counts).toEqual([1, 0, 0]);
     expect(ids.size).toBe(1);
     expect(answer).not.toBeInstanceOf(Error);
     expect(saying(me, key, "Second")).toHaveLength(1);
   });
 
-  it("two unwelcomed dials, one closing early and one silent: sent again once, one message", async () => {
+  it("two unwelcomed dials, one closing early and one silent: one message, not sent again", async () => {
     const { counts, ids, answer, me, key } = await across(["close", "silence"]);
-    expect(counts).toEqual([1, 0, 0, 1]);
+    expect(counts).toEqual([1, 0, 0, 0]);
     expect(ids.size).toBe(1);
     expect(answer).not.toBeInstanceOf(Error);
     expect(saying(me, key, "Second")).toHaveLength(1);
   });
 
-  it("a welcomed socket lost to silence, then an unwelcomed dial: never sent again, unknown", async () => {
+  it("a welcomed socket lost to silence, then an unwelcomed dial: one message, not sent again", async () => {
     const { counts, answer, me, key } = await across(["silence"], "silent");
     expect(counts).toEqual([1, 0, 0]);
-    expect(answer).toBeInstanceOf(OutcomeUnknownError);
+    expect(answer).not.toBeInstanceOf(Error);
     expect(saying(me, key, "Second")).toHaveLength(1);
   });
 });

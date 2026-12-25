@@ -388,6 +388,7 @@ type TurnView = Pick<
   | "tasksAtWork"
   | "turnsAt"
   | "turnOfMessage"
+  | "sentElsewhere"
   | "lastTurn"
   | "turnsOfMessage"
   | "callCount"
@@ -480,6 +481,13 @@ export function turnView(db: DatabaseSync): TurnView {
            SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id) ORDER BY rowid LIMIT 1`,
         messageId,
       ),
+    // Asked once for the task, never once a message: a long chat has thousands.
+    sentElsewhere: (taskId) =>
+      stmt(
+        db,
+        `SELECT 1 FROM turns WHERE task_id = ? AND works_on IS NOT NULL AND NOT EXISTS (
+           SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id) LIMIT 1`,
+      ).get(taskId) !== undefined,
     lastTurn: (taskId) => turn(`${TURNS} WHERE task_id = ? ORDER BY rowid DESC LIMIT 1`, taskId),
     turnsOfMessage: (messageId) =>
       db.prepare(`${TURNS} WHERE message_id = ? ORDER BY rowid`).all(messageId).map(toTurn),
@@ -1135,8 +1143,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
        WHERE turn_id = ? AND status = 'open' AND kind = 'approval'`,
     ).run(event.payload.failureKind === "engine-restarted" ? 1 : null, turnId);
     db.prepare(
-      "UPDATE messages SET status = 'whole' WHERE turn_id = ? AND role = 'bot' AND status = 'streaming'",
-    ).run(turnId);
+      `UPDATE messages SET status = 'whole'
+       WHERE task_id = ? AND turn_id = ? AND role = 'bot' AND status = 'streaming'`,
+    ).run(event.taskId, turnId);
   },
   "turn.cancelled"(db, event) {
     const messageId = value(event, "messageId");

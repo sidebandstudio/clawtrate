@@ -107,6 +107,7 @@ import { movingOptions, showMoving } from "./moving-window.ts";
 import { updateSettings } from "./update/update-settings.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
+import { typedOnDisk } from "./typed-on-disk.ts";
 import { idleInstallHold, idleInstallQuit, restartHeld } from "./update/idle-install.ts";
 import { asksForPassword } from "./mac-install.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
@@ -1385,6 +1386,17 @@ async function main(): Promise<void> {
 /** A background launch starts none of the renderer, updater or local engine. */
 async function startInterface(): Promise<void> {
   lockDownSession();
+  // Every way the app ends by itself or is asked to: Quit, a restart for an update or from another
+  // folder, and this Mac's own shutdown. Each may come more than once.
+  const typed = typedOnDisk(() => session.defaultSession.flushStorageData());
+  app.on("before-quit", typed.now);
+  if (process.platform === "darwin") {
+    autoUpdater.on("before-quit-for-update", typed.now);
+    powerMonitor.on("shutdown", typed.now);
+  }
+  ipcMain.on("clawtrate:storage-written", (event) => {
+    if (fromAppPage(event)) typed.written();
+  });
   const menu = applicationMenu(
     process.platform,
     app.isPackaged,

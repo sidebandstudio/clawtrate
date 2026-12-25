@@ -798,6 +798,8 @@ export type TurnFailure =
    * `tooLong`: the program said its conversation no longer fits its model. A mark on `other`, not a
    * kind of its own, so an engine from before it takes a machine's failure as it always did.
    * `acted`, beside it: the program did something in the turn that none of the turn's events show.
+   * `conversationGone`: it doesn't have the conversation any more, and the session closes. `acted`,
+   * beside it: it had begun with the turn.
    * `rulesNotHeld`: the program can't be held to a rule of the bot's, or couldn't be asked, and
    * `message` is the line for the person (`RulesNotHeldError`). A mark for the same reason.
    * `rulesNotTaken`: the program doesn't say it runs by the rules of the bot's permission mode, so
@@ -819,6 +821,7 @@ export type TurnFailure =
       readonly message?: string;
       readonly requestLimit?: true;
       readonly tooLong?: true;
+      readonly conversationGone?: true;
       readonly acted?: true;
       readonly rulesNotHeld?: true;
       readonly rulesNotTaken?: true;
