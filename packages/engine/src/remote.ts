@@ -455,6 +455,7 @@ function fitsEvent(event: Members): boolean {
         ["message", "resetsAt", "choice", "step"].every((key) => maybe(failure[key], isText)) &&
         maybe(failure.requestLimit, (flag) => flag === true) &&
         maybe(failure.tooLong, (flag) => flag === true) &&
+        maybe(failure.conversationGone, (flag) => flag === true) &&
         maybe(failure.acted, (flag) => flag === true) &&
         maybe(failure.rulesNotHeld, (flag) => flag === true) &&
         maybe(failure.folderChanged, (flag) => flag === true) &&
@@ -587,6 +588,7 @@ const FLAGS: Record<string, readonly string[]> = {
   failure: [
     "requestLimit",
     "tooLong",
+    "conversationGone",
     "acted",
     "rulesNotHeld",
     "folderChanged",

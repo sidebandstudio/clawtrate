@@ -504,11 +504,13 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
   }, 60_000);
 
   // OpenCode 1.19.6 answers a conversation it does not have with a plain internal error, not the
-  // protocol's "not found": the adapter cannot tell it is gone, so the open fails and says why.
-  it("fails to open a conversation it does not have, in its own words", async () => {
-    await expect(start({ resumeSessionId: "ses_missing00000000000000000" })).rejects.toThrow(
-      "Internal error",
-    );
+  // protocol's "not found": the adapter asks for it over the port, and is told there is none.
+  it("#5829: begins a new conversation in place of one it does not have", async () => {
+    const missing = "ses_missing00000000000000000";
+    const { session, heard } = await start({ resumeSessionId: missing });
+    expect(heard.events[0]).toMatchObject({ status: "ready", conversationGone: true });
+    expect(heard.events[0]).not.toMatchObject({ agentSessionId: missing });
+    await session.close();
   }, 60_000);
 
   it("stops a turn, and its late words never land in the next turn", async () => {
