@@ -556,9 +556,13 @@ for (const size of WIDTHS)
         .getByTestId("this-mac-phone")
         .getByRole("button", { name: "Make a code" })
         .click();
+      // The engine recorded that its look couldn't read Tailscale: the sheet opens on it, once.
       const shown = page.getByTestId("this-mac-phone-sheet");
-      await expect(shown.getByTestId("tailscale-look")).toHaveText(FAILED);
-      await expect(shown.getByRole("button", { name: "Turn on" })).toBeVisible();
+      await expect(shown.getByTestId("tailscale-problem")).toHaveText(
+        "Clawtrate couldn't reach Tailscale. Press Try again.",
+      );
+      await expect(shown.getByTestId("tailscale-look")).toHaveCount(0);
+      await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
       await picture(page, `this-pc-tailscale-sheet-look-failed-dark-${size.name}.png`);
     });
 
