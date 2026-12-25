@@ -9,6 +9,7 @@ import {
   type PermissionMode,
 } from "../src/index.ts";
 import { majorOf, untriedMajor } from "../src/tried.ts";
+import { OUR_CHECK, OUR_HOOK } from "./codex/replay.ts";
 
 describe("the first number of a version", () => {
   it.each([
@@ -68,7 +69,12 @@ describe("a Codex later than any tried", () => {
               const { id, method } = frame as { id?: number; method: string };
               sent.push(method);
               if (id === undefined) return;
-              const result = method === "initialize" ? { userAgent } : { thread: { id: "t-1" } };
+              const results: Record<string, object> = {
+                initialize: { userAgent },
+                "config/read": { config: {}, layers: [] },
+                "hooks/list": { data: [{ hooks: [OUR_HOOK, OUR_CHECK] }] },
+              };
+              const result = results[method] ?? { thread: { id: "t-1" } };
               queueMicrotask(() => hear({ id, result }));
             },
             onFrame: (listener) => ((hear = listener), () => {}),

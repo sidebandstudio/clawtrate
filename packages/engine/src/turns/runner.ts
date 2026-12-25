@@ -17,6 +17,7 @@ import {
   isAboutServer,
   ruleKind,
   RulesNotHeldError,
+  RulesNotTakenError,
   CantAnswerOnlyError,
   CantAskEveryTimeError,
   folderChangedLine,
@@ -241,10 +242,28 @@ const rulesNotTakenLine = (agent: string, left: boolean, bot: string | undefined
   const [what, next] = left
     ? ["stopped following the rules for Ask before changes, so this run ended", "Send your message"]
     : ["didn't take the rules for Ask before changes, so nothing was sent", "Try"];
+  // Its rules go by its hooks.
+  const why = agent === "codex" && !left ? " Its hooks may be switched off." : "";
   return (
     `${AGENT_NAMES[agent as BotAgent] ?? agent} ${what}.` +
-    (bot === undefined ? "" : ` ${next} again, or let ${bot} run on something else.`)
+    (bot === undefined ? "" : `${why} ${next} again, or let ${bot} run on something else.`)
   );
+};
+
+/** The same where an administrator's settings are stronger than the rules. */
+const rulesOverruledLine = (agent: string, bot: string | undefined): string =>
+  `An administrator's settings let ${AGENT_NAMES[agent as BotAgent] ?? agent} use a tool without ` +
+  "asking, so Ask before changes doesn't work here." +
+  (bot === undefined ? "" : ` Let ${bot} run on something else.`);
+
+/**
+ * Why a run ended: the program of `agent` did something it hadn't put to the engine. `person`: a
+ * person wrote its message, and can send it again.
+ */
+const notCheckedLine = (agent: string, person: boolean): string => {
+  const name = AGENT_NAMES[agent as BotAgent] ?? agent;
+  const what = `${name} took a step without checking with Clawtrate first, so this run was stopped.`;
+  return person ? `${what} Send your message again. If it happens again, update ${name}.` : what;
 };
 
 /** The same on the computer `there`, whose Clawtrate is too old to hold them. */
@@ -671,6 +690,10 @@ function failureLine(
 ): string | undefined {
   if (failure?.kind === "other" && (failure.rulesNotTaken === true || failure.rulesLeft === true))
     return rulesNotTakenLine(agent, failure.rulesLeft === true, bot);
+  if (failure?.kind === "other" && failure.rulesOverruled === true)
+    return rulesOverruledLine(agent, bot);
+  if (failure?.kind === "other" && failure.notChecked === true)
+    return notCheckedLine(agent, bot !== undefined);
   // Only of a session opened for real work.
   if (failure?.kind === "other" && failure.notKept === true) return CANT_WORK;
   // Only of one opened for an answer alone.
@@ -804,7 +827,9 @@ const failureOf = (error: unknown): Failure =>
         ? { kind: "auth_required" }
         : error instanceof RulesNotHeldError || error instanceof RulesNotHeldThereError
           ? { kind: "other", rulesNotHeld: true, message: error.message }
-          : { kind: "other", message: reason(error) };
+          : error instanceof RulesNotTakenError
+            ? { kind: "other", [error.why]: true, message: error.message }
+            : { kind: "other", message: reason(error) };
 
 /**
  * Whether a task's saved conversation goes on in the folder its subscription is confirmed on now
@@ -1675,11 +1700,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       agent !== undefined
     )
       keepUnheld(turn, agent, error.unheld);
+    const botId = record.view((state) => state.task(turn.taskId)?.botId);
+    const bot = botId !== undefined && canSendAgain(turn) ? botName(botId) : undefined;
     finish(
       turn,
       "failed",
       failureOf(error),
-      error instanceof LineError || error instanceof RulesNotHeldError ? error.message : undefined,
+      error instanceof LineError || error instanceof RulesNotHeldError
+        ? error.message
+        : error instanceof RulesNotTakenError && agent !== undefined
+          ? failureLine(agent, failureOf(error), bot)
+          : undefined,
     );
   };
 

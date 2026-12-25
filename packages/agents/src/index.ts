@@ -66,6 +66,8 @@ export {
 export {
   CantAnswerOnlyError,
   CantAskEveryTimeError,
+  RULES_NOT_TAKEN,
+  RulesNotTakenError,
   isProgram,
   pathOf,
   PROGRAM_NEEDS,
