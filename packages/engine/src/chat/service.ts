@@ -117,7 +117,7 @@ interface Attempt {
   later: boolean;
   workspace: string | null;
   person: string | null;
-  /** The app's own id at Slack, for the card once it is linked. In memory, as that card is. */
+  /** The app's own id at the service, for the card once it is linked. In memory, as that card is. */
   appId?: string;
   /** What ends it when nobody goes on with it. */
   stop: () => void;
@@ -206,7 +206,7 @@ const NOTE_MAX = 500;
 const named = (value: unknown): string | null =>
   (typeof value === "string" &&
     value
-      .replace(/[\p{Cc}\p{Cf}]+/gu, " ")
+      .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
       .trim()
       .slice(0, 200)) ||
   null;
@@ -1716,6 +1716,8 @@ export class ChatServices {
             ...place,
             // Of a private conversation it is that person's own id.
             ...(mine && { placeId }),
+            // Discord names a channel to whoever links it, also one that others there can't see.
+            ...(!mine && at.service === "discord" && { place: null }),
             botId: link?.botId ?? String(row.bot_id),
             by: mine ? null : this.#personName(String(row.person_id)),
             linkedAt: link?.linkedAt ?? Number(row.linked_at),

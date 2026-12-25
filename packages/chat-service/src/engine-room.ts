@@ -1160,6 +1160,7 @@ export class EngineRoom implements EnginePort {
       place && {
         workspace: "",
         person: typeof person === "string" ? person.slice(0, 200) : "",
+        appId: id,
         places: [{ place, name: "" }],
       }
     );
@@ -1170,6 +1171,7 @@ export class EngineRoom implements EnginePort {
     place: ChatServicePlace,
     at: number,
     later: boolean,
+    called: string,
   ): Promise<void> {
     const secret = name.split(".")[1] ?? "";
     const request = this.#host.kept.get<Request>(`request:${secret}`);
@@ -1177,12 +1179,12 @@ export class EngineRoom implements EnginePort {
     if (request.shared && (request.shared.later || !later)) return;
     const shared: NonNullable<Request["shared"]> = { place, at, ...(later && { later }) };
     this.#host.kept.put(`request:${secret}`, { ...request, shared } satisfies Request);
-    this.#sendPlace(secret, shared);
+    this.#sendPlace(secret, shared, called);
   }
-  #sendPlace(secret: string, shared: NonNullable<Request["shared"]>): void {
+  #sendPlace(secret: string, shared: NonNullable<Request["shared"]>, name = ""): void {
     const socket = this.#socket();
     if (socket)
-      this.#frame(socket, { t: "place", request: `${this.#id}.${secret}`, name: "", ...shared });
+      this.#frame(socket, { t: "place", request: `${this.#id}.${secret}`, name, ...shared });
   }
 
   // --- Out -----------------------------------------------------------------------------------

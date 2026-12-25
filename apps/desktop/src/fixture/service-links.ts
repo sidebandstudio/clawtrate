@@ -498,7 +498,9 @@ export function servicesCommand(
           step: "linked",
           service: linking.service,
           linkId: made.id,
-          ...(linking.service === "slack" && linking.direct && { appId: "A0CLAWTRATE" }),
+          ...(linking.direct && {
+            appId: linking.service === "slack" ? "A0CLAWTRATE" : "900000000000000001",
+          }),
         },
       });
       return Promise.resolve();

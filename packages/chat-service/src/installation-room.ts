@@ -323,6 +323,7 @@ export abstract class InstallationRoom implements InstallationPort {
     placeId: string,
     workspaceId: string,
     at: number,
+    name = "",
   ): Promise<boolean> {
     const first = hold.shared ?? { placeId, workspaceId, at };
     const later = first.placeId !== placeId;
@@ -332,7 +333,7 @@ export abstract class InstallationRoom implements InstallationPort {
     const place = this.place(first.workspaceId, first.placeId, hold.senderId, "shared");
     await this.parts
       .engine(hold.engineId)
-      .placeSeen(request, place, first.at, later)
+      .placeSeen(request, place, first.at, later, later ? "" : name)
       .catch(() => {});
     return !later;
   }
