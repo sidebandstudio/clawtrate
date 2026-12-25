@@ -573,10 +573,15 @@ export const MACHINES_WORDS = {
       ? "No bots work here yet"
       : `${namesInLine(names)} ${names.length === 1 ? "works" : "work"} here`,
   botsHere: "Bots that work here",
-  /** Under a bot that works there: whether it asks, and how many of its routines are on, if any. */
-  botLine: (permissions: "full" | "ask" | undefined, routines = 0) =>
+  /**
+   * Under a bot that works there: whether it asks, or that its agent `decides`, and how many of its
+   * routines are on, if any.
+   */
+  botLine: (permissions: "full" | "ask" | undefined, routines = 0, decides?: string) =>
     [
-      permissions && (permissions === "ask" ? "Asks before changes" : "Works without asking"),
+      decides !== undefined
+        ? `${decides} decides by itself when it asks`
+        : permissions && (permissions === "ask" ? "Asks before changes" : "Works without asking"),
       routines > 0 && `${routines} ${routines === 1 ? "routine" : "routines"} on`,
     ]
       .filter(Boolean)

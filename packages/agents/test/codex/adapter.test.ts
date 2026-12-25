@@ -591,6 +591,10 @@ describe("the Codex adapter", () => {
         // Asking: every approval of a tool call comes as an elicitation naming its server.
         "-c",
         "features.tool_call_mcp_elicitation=true",
+        "-c",
+        'projects={"<workspace>"={trust_level="untrusted"}}',
+        "-c",
+        "project_root_markers=[]",
       ],
       cwd: "<workspace>",
       env: { PATH: "/usr/bin", [TOOL_SERVER_TOKEN_VARIABLE]: token },

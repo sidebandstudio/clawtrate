@@ -612,6 +612,55 @@ describe("several computers", () => {
     expect(shown()).toBeUndefined();
   });
 
+  it("#4146: a computer added over SSH or with a code says how many devices are marked there already, once, while it is in use", async () => {
+    const local = await thisMac();
+    const { box, transport } = await twoBoxes();
+    const studio = await codeComputer("studio", "Cy");
+    const markOn = async ({ engine, owner }: Pick<typeof studio, "engine" | "owner">) => {
+      const { code } = (await owner.call("device.code.create", {})) as { code: string };
+      const laptop = createEngineClient({
+        open: (url) => new WebSocket(url) as unknown as EngineSocket,
+        pair: { code, name: "Laptop" },
+        onPaired() {},
+      });
+      onTestFinished(() => laptop.stop());
+      void laptop.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
+      await until(laptop.store, (state) => state.connection.status === "connected");
+      const devices = (await owner.read("devices.list", {})) as { id: string; name: string }[];
+      const { code: mark } = (await laptop.call("device.owner.ask", {})) as { code: string };
+      await owner.call("device.owner.set", {
+        deviceId: devices.find(({ name }) => name === "Laptop")!.id,
+        ownerDevice: true,
+        code: mark,
+      });
+    };
+    await markOn(box);
+    await markOn(studio);
+    const files = keptFiles();
+    const runtime = await app(local, transport, files);
+    const shown = () => runtime.client.state.markedAlready;
+    const say = async () => {
+      const said = await until(runtime.client.store, (state) => state.markedAlready);
+      const session = runtime.session({});
+      await session.apply({ type: "dismissDeviceMarked", id: said.id });
+      session.dispose();
+      expect(shown()).toBeUndefined();
+      return said;
+    };
+    await addMachine(runtime, "box");
+    expect(await say()).toMatchObject({ computer: "box", count: 1 });
+    expect((await runtime.connect(await studio.link())).kind).toBe("connected");
+    const said = await until(runtime.client.store, (state) => state.markedAlready);
+    expect(said).toMatchObject({ computer: "studio", count: 1 });
+    // On another computer it waits, and none is marked on that one.
+    await addMachine(runtime, "mini");
+    expect(shown()).toBeUndefined();
+    expect(runtime.useBotHome(entries(runtime).find(({ name }) => name === "studio")!.id)).toBe(
+      true,
+    );
+    expect((await say()).id).toBe(said.id);
+  });
+
   it("a third that fails to connect leaves the working entries and the one in use", async () => {
     const local = await thisMac();
     const { box, mini, fakes } = await twoBoxes();

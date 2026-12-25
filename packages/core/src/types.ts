@@ -30,7 +30,7 @@ import { initialUsage, type UsageState } from "./usage.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { MachineResult, MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined, TunnelState } from "./phone-wifi.ts";
-import type { JoinedNotice, MarkedNotice } from "./paired-devices.ts";
+import type { AlreadyNotice, JoinedNotice, MarkedNotice } from "./paired-devices.ts";
 import type { EngineWork } from "./move-bots.ts";
 import type { ComputerAsks } from "./computer-asks.ts";
 import type { Joining, JoinWait } from "./joining.ts";
@@ -1436,6 +1436,9 @@ export type AnsweredQuestion = {
  */
 export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro" | "copilot";
 
+/** A kind of account an agent's sign-in can be for. */
+export type SignInAccount = "google" | "github" | "builder-id";
+
 /**
  * An agent's program on the engine's computer, as the engine last looked at it: `looking` until a
  * look ends, `unchecked` when none finished, `unknown` when it is there and nothing says whether it
@@ -1453,11 +1456,19 @@ export type EngineAgent = {
   canAskFirst?: boolean;
   canInstall: boolean;
   canSignIn: boolean;
+  /**
+   * How the engine starts the sign-in of an agent whose `canSignIn` stays false (Kiro, GitHub
+   * Copilot): `page` as `canSignIn` means it; `code` by a code alone, on the engine's own computer
+   * too. Absent for the others, and from an engine that can't start it.
+   */
+  signsInBy?: "page" | "code";
+  /** The kinds of account the person chooses one of before that code (`signInAgent`'s `account`). */
+  signInAccounts?: SignInAccount[];
   /** The one line an install runs, as text to show. */
   installCommand: string | null;
   /**
-   * The command a person runs to sign in, as text to show, only where the engine starts no
-   * sign-in for it: the person runs it in a terminal of their own.
+   * The command a person runs to sign in, as text to show, only where `canSignIn` is false: the
+   * person can run it in a terminal of their own.
    */
   signInCommand?: string;
   installing: boolean;
@@ -1528,6 +1539,14 @@ export type EngineUpdateFailure =
 export type EngineUpdateDetail = "no-room" | "disk-full" | "unfinished" | "unexpected";
 
 /**
+ * On an end of an update that went over SSH (`machineUpdateEngine`), as one tried again does too:
+ * `ran`; `down`, neither version came up; or nothing was run, for `sign-in`, signing in there
+ * failed, `no-answer`, it gave no proper answer, or `other`, another engine answers there than the
+ * one known.
+ */
+export type EngineUpdateSsh = "ran" | "down" | "sign-in" | "no-answer" | "other";
+
+/**
  * The engine's own update from the app (`engine.update`), kept by the engine's client across the
  * restart the update makes; absent until a check or an update, and once dismissed.
  * - `checking`: the check is out; `available` or `current` is its answer.
@@ -1551,10 +1570,11 @@ export type EngineUpdateState =
   | { phase: "available"; current: string; newest: string }
   | { phase: "current"; current: string; asked?: true }
   | { phase: "waiting" }
-  | { phase: "updating"; waitsForBots?: true }
+  // `stopsBots`, over SSH: its restart waits for no bot, not for one that starts meanwhile either.
+  | { phase: "updating"; waitsForBots?: true; stopsBots?: true }
   | { phase: "restarting" }
   | { phase: "updated"; from: string; to: string; atNextStart?: true }
-  | { phase: "rolled-back"; version: string }
+  | { phase: "rolled-back"; version: string; ssh?: EngineUpdateSsh }
   | {
       phase: "failed";
       reason: EngineUpdateFailure;
@@ -1563,6 +1583,7 @@ export type EngineUpdateState =
       detail?: EngineUpdateDetail;
       /** With `no-room`: how many bytes more have to be free, where the engine said it. */
       missing?: number;
+      ssh?: EngineUpdateSsh;
     };
 
 /**
@@ -1832,6 +1853,12 @@ export type EngineLine =
    * tool server's name, so the bot can't use the engine's tools. Once an agent session.
    */
   | { kind: "tools-shadowed"; agent: "claude" | "codex" }
+  /** `folder-tools-off`: the connected tools the bot's folder brings stay off while it asks first. */
+  | { kind: "folder-tools-off" }
+  /** `folder-asks-each`: it asks about every command, for its folder's own settings. */
+  | { kind: "folder-asks-each" }
+  /** `folder-settings-off`: it works without those; `helpers`: and without helpers and commands. */
+  | { kind: "folder-settings-off"; helpers: boolean }
   /**
    * `blocked`: the bot's rules refused one of its calls: `what` it would have done, in plain words,
    * and the `rule` that refused it as the engine names it (`no mcp__mail__send`, `only habits.md`).
@@ -1999,13 +2026,15 @@ export type EngineLine =
   | { kind: "asking-turned-off"; botId: string; by: "owner" | "device"; device?: string }
   /**
    * `bot-moved`: the bot moved here from the computer called `from` then, where it keeps working,
-   * with these `permissions`, `rules` or an Ask first list of its own, and so many `routines` on.
+   * with these `permissions`, or on the agent named `decides`, which decides by itself when it asks;
+   * with `rules` or an Ask first list of its own, and so many `routines` on.
    */
   | {
       kind: "bot-moved";
       botId: string;
       from?: string;
       permissions: "full" | "ask";
+      decides?: string;
       rules?: true;
       routines: number;
     }
@@ -2322,6 +2351,8 @@ export type ClawtrateState = {
   deviceMarked?: MarkedNotice;
   /** A press paired anew with that computer's engine, as its key was another: said once. */
   newEngine?: { id: string; name: string };
+  /** The computer in use was added just now, with devices marked already: said once, then dismissed. */
+  markedAlready?: AlreadyNotice;
   /** Another device joined as this person: said until they close it or the device is gone. */
   deviceJoined?: JoinedNotice;
   computerUseUndo?: ComputerUseUndo;

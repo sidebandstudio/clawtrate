@@ -1,15 +1,15 @@
 // Kiro in the app, on an engine of its own (opencode-engine.ts) with scripted agents. Not on the
 // computer, it is folded under More agents with the other agents that aren't there, both on the
-// welcome and on What your bots run on; opened, its row shows its install line to copy, and once
-// Check again finds it, it moves up into the list. Signed out, its row is listed, shows its sign-in
-// to copy, and turns Ready at once on Check again, which always looks afresh. A bot made on it in New bot starts on Kiro's own
-// model, answers, shows no Ask before changes (Kiro can't be held to it), and shows Kiro where
+// welcome and on What your bots run on; opened, its row has Set up, and once
+// installed it moves up into the list. Signed out, its row is listed, asks for the kind of account,
+// signs in with a code on its page and turns Ready by itself. A bot made on it in New bot starts on Kiro's own
+// model, answers, says that Kiro decides itself about Ask before changes, and shows Kiro where
 // Claude Code and Codex show: its Runs on row and sheet, Subscriptions, and Your plan, where one line says
 // it reports no limits. With CLAWTRATE_KIRO_PICTURES set to a folder, each place is also saved
 // there as pictures: dark at 1440 wide and at phone width, and light.
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { replyOf, startAcpEngine } from "./opencode-engine.ts";
+import { DEVICE, replyOf, startAcpEngine } from "./opencode-engine.ts";
 import { settingsPage } from "./settings-page.ts";
 import { openBotSettings } from "./bot-settings-page.ts";
 
@@ -105,7 +105,7 @@ test("F-757: not on the computer, Kiro is folded under More agents on the welcom
   }
 });
 
-test("F-757: signed out, Kiro's row shows its own sign-in to run, and Check again finds it signed in at once", async ({
+test("F-757: signed out, Kiro's row signs in with a code on its page, and turns Ready by itself", async ({
   page,
 }) => {
   const engine = await startAcpEngine("kiro", "signed-out");
@@ -113,15 +113,25 @@ test("F-757: signed out, Kiro's row shows its own sign-in to run, and Check agai
     await engine.open(page);
     const row = page.getByTestId("first-run").locator('[data-agent="kiro"]');
     await expect(row).toHaveAttribute("data-state", "not-signed-in");
-    await expect(
-      row.getByText("Not signed in yet. Sign in with this command, then press Check again."),
-    ).toBeVisible();
-    await expect(row.locator("code")).toHaveText("kiro-cli login");
-    await expect(row.getByRole("button", { name: "Copy" })).toBeVisible();
+    await expect(row.getByText("Not signed in", { exact: true })).toBeVisible();
+    await expect(row.locator("code")).toHaveCount(0);
     await picture(page, "first-run-signed-out");
-    // Signed in a moment later: a press looks afresh, never answered from the look just made.
+    // On this Mac too it goes by a code, for the kind of account chosen.
+    await row.getByRole("button", { name: "Sign in" }).click();
+    await expect(row.getByText("How do you sign in to Kiro?")).toBeVisible();
+    expect(engine.asked).toEqual([]);
+    await picture(page, "first-run-account");
+    await row.getByRole("button", { name: "Google" }).click();
+    await expect(row.getByText("Enter this code on Amazon's page.")).toBeVisible();
+    await expect(row.locator("code")).toHaveText(DEVICE.code);
+    expect(engine.asked).toEqual(["google"]);
+    await expect(row.getByRole("link", { name: "Open the page" })).toHaveAttribute(
+      "href",
+      DEVICE.url,
+    );
+    await picture(page, "first-run-code");
+    // Done on that page: the row turns by itself.
     engine.set("ready");
-    await row.getByRole("button", { name: "Check again" }).click();
     await expect(row).toHaveAttribute("data-state", "ready");
     await expect(row.getByText("Your Kiro plan")).toBeVisible();
     await expect(row.locator("code")).toHaveCount(0);
@@ -131,7 +141,7 @@ test("F-757: signed out, Kiro's row shows its own sign-in to run, and Check agai
   }
 });
 
-test("F-757: not on the computer, Kiro's row in What your bots run on is under More agents, and moves up once Set up has installed it, with its sign-in to run", async ({
+test("F-757: not on the computer, Kiro's row in What your bots run on is under More agents, and moves up once Set up has installed it, with its sign-in next", async ({
   page,
 }) => {
   const engine = await startAcpEngine("kiro", "not-found");
@@ -156,10 +166,15 @@ test("F-757: not on the computer, Kiro's row in What your bots run on is under M
     await row.getByRole("button", { name: "Set up" }).click();
     // Installed: it moves up into the list, before More agents, which keeps OpenCode.
     await expect(row).toHaveAttribute("data-state", "not-signed-in");
-    await expect(row.locator("code")).toHaveText("kiro-cli login");
+    // Its next step is there, still open: no code before an account is chosen.
+    await expect(
+      row.getByText("Sign in with a code on Amazon's page, which Kiro uses."),
+    ).toBeVisible();
+    await expect(row.locator("code")).toHaveCount(0);
     await picture(page, "agents-installed");
+    await row.getByRole("button", { name: "AWS Builder ID" }).click();
+    await expect(row.locator("code")).toHaveText(DEVICE.code);
     engine.set("ready");
-    await row.getByRole("button", { name: "Check again" }).click();
     await expect(row).toHaveAttribute("data-state", "ready");
     await expect(row).not.toHaveAttribute("data-fold");
     const rows = agentsPage.locator("[data-agent]");
@@ -171,7 +186,7 @@ test("F-757: not on the computer, Kiro's row in What your bots run on is under M
   }
 });
 
-test("F-756: a bot made on Kiro starts on its own model, answers, has no Ask before changes, and shows Kiro in Runs on, Subscriptions and Your plan", async ({
+test("F-756: a bot made on Kiro starts on its own model, answers, says Kiro decides itself when it asks, and shows Kiro in Runs on, Subscriptions and Your plan", async ({
   page,
 }) => {
   const engine = await startAcpEngine("kiro", "ready");
@@ -197,8 +212,11 @@ test("F-756: a bot made on Kiro starts on its own model, answers, has no Ask bef
     const tab = page.getByTestId("bot-settings");
     const runsOn = tab.locator('[data-bs="subscription"]');
     await expect(runsOn).toHaveAccessibleName(/^Runs on, Kiro\b/);
-    // Kiro can't be held to ask first: the setting isn't there.
+    // Kiro can't be held to ask first: a line says so in the setting's place.
     await expect(tab.getByTestId("bot-ask-first")).toHaveCount(0);
+    await expect(tab.getByTestId("bot-decides-itself")).toHaveText(
+      "Ask before changesKiro decides this itself.",
+    );
     await picture(page, "bot-settings");
     await runsOn.click();
     const sheet = page.getByTestId("runs-on");

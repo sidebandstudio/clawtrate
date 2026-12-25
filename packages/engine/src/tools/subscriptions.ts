@@ -93,9 +93,13 @@ export const opensSignIn = (
   context: ToolContext,
   programs: ToolPrograms,
   subscription: Pick<Subscription, "agent" | "id">,
-) =>
-  agentRow(programs, subscription.agent)?.canSignIn === true &&
-  signInOpens(subscription.agent, subscription.id, context);
+) => {
+  const row = agentRow(programs, subscription.agent);
+  return (
+    (row?.canSignIn === true || row?.signsInBy === "page") &&
+    signInOpens(subscription.agent, subscription.id, context)
+  );
+};
 
 /** The models the agent's own subscription's last look listed; null where it listed none. */
 function agentListed(programs: ToolPrograms, agent: BotAgent): readonly ShellModel[] | null {
