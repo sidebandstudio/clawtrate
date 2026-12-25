@@ -151,11 +151,11 @@ describe("a new computer's key", () => {
       "C:\\Users\\%u\\keys",
       "keys\\known",
       // Two files in quotes, or four without them: `ssh -G` prints both so.
-      twoIn("C:/Users/Sam Doe"),
+      twoIn("D:/people/Sam Doe"),
       twoIn("D:/other people"),
     ]) {
       const table = showing("box.example", onWindows(files));
-      const { result, methods } = await reached(table, "box", "C:\\Users\\Sam Doe");
+      const { result, methods } = await reached(table, "box", "D:\\people\\Sam Doe");
       expect(result, files).toEqual({ state: "host-unknown", why: "settings" });
       expect(methods, files).not.toContain("newKey");
     }
