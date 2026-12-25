@@ -33,6 +33,8 @@ import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, ModelsUnknown, rowFor, useModelList } from "./ModelPair.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
+import { decidesItself } from "./decides-itself.ts";
+import { DecidesItselfRow } from "./DecidesItself.tsx";
 import { ManageGroup } from "./DeleteBot.tsx";
 import { BotMemory, MemoryRow } from "../memory/BotMemory.tsx";
 import { EngineMemory } from "../memory/EngineMemory.tsx";
@@ -228,9 +230,8 @@ export function BotSettings({
     ? (accounts.accounts.find((a) => a.id === binding.account) ?? null)
     : null;
   const word = binding ? accountWord(binding) : null;
-  // An agent the engine can't hold to ask first: its bots show no such setting.
-  const asksFirst =
-    engineAgents?.find((each) => each.agent === binding?.provider)?.canAskFirst !== false;
+  // On an agent that decides by itself when it asks, a row says so in the setting's place.
+  const asksFirst = !decidesItself(engineAgents, binding?.provider);
   const computerSwitch = bot.canUseMac === undefined ? undefined : availableMac(connection);
   const name = bot.name;
   const unsavedHow = useHasUnsaved(connection.gatewayId, bot.id, "AGENTS.md");
@@ -834,82 +835,81 @@ export function BotSettings({
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         {instructions}
         {memory}
-        {(asksFirst || computerSwitch || rulesShown || bot.runsADay !== undefined) && (
-          <section className="b-section" aria-label={PERMISSIONS}>
-            <h3 className="b-tabgroup">{PERMISSIONS}</h3>
-            {asksFirst && (
-              <BotAskFirst
-                key={`ask-first-${bot.id}`}
-                name={name}
-                permissions={bot.permissions}
-                admin={admin}
-                changed={changes.by("asking")}
-                save={async (permissions) => {
-                  await bridge.invoke({
-                    type: "setBotPermissions",
-                    botId: bot.id,
-                    permissions,
-                    stamp: await screenStamp(bridge, shownOn),
-                  });
-                  announce(
-                    permissions === "ask" ? "Ask before changes on" : "Ask before changes off",
-                  );
-                }}
-              />
-            )}
-            {bot.canUseMac !== undefined && computerSwitch && (
-              <ComputerSwitch
-                name={computerSwitch}
-                key={bot.id}
-                bot={bot}
-                announce={announce}
-                save={async (on) => {
-                  await bridge.invoke({
-                    type: "setBotComputer",
-                    botId: bot.id,
-                    on,
-                    stamp: await screenStamp(bridge, shownOn),
-                  });
-                  announce(on ? "Mac access on" : "Mac access off");
-                }}
-              />
-            )}
-            {rulesShown && (
-              <RulesRow
-                bot={bot}
-                held={offer?.held}
-                changed={changes.by(["rules", "allowed"])}
-                onOpen={() => go("rules")}
-              />
-            )}
-            {bot.runsADay !== undefined && (
-              <RunLimit
-                key={`run-limit-${bot.id}`}
-                name={name}
-                runsADay={bot.runsADay}
-                admin={admin}
-                ranKey={ranKey}
-                now={now}
-                read={() =>
-                  bridge.invoke({
-                    type: "readBotRuns",
-                    botId: bot.id,
-                    stamp: shownStamp(connection),
-                  })
-                }
-                save={async (runsADay) => {
-                  await bridge.invoke({
-                    type: "setBotRunLimit",
-                    botId: bot.id,
-                    runsADay,
-                    stamp: await screenStamp(bridge, shownOn),
-                  });
-                  announce(runsADay === null ? "Daily run limit off" : "Daily run limit saved");
-                }}
-              />
-            )}
-          </section>
-        )}
+        <section className="b-section" aria-label={PERMISSIONS}>
+          <h3 className="b-tabgroup">{PERMISSIONS}</h3>
+          {!asksFirst && <DecidesItselfRow agent={provider ?? ""} />}
+          {asksFirst && (
+            <BotAskFirst
+              key={`ask-first-${bot.id}`}
+              name={name}
+              permissions={bot.permissions}
+              admin={admin}
+              changed={changes.by("asking")}
+              save={async (permissions) => {
+                await bridge.invoke({
+                  type: "setBotPermissions",
+                  botId: bot.id,
+                  permissions,
+                  stamp: await screenStamp(bridge, shownOn),
+                });
+                announce(
+                  permissions === "ask" ? "Ask before changes on" : "Ask before changes off",
+                );
+              }}
+            />
+          )}
+          {bot.canUseMac !== undefined && computerSwitch && (
+            <ComputerSwitch
+              name={computerSwitch}
+              key={bot.id}
+              bot={bot}
+              announce={announce}
+              save={async (on) => {
+                await bridge.invoke({
+                  type: "setBotComputer",
+                  botId: bot.id,
+                  on,
+                  stamp: await screenStamp(bridge, shownOn),
+                });
+                announce(on ? "Mac access on" : "Mac access off");
+              }}
+            />
+          )}
+          {rulesShown && (
+            <RulesRow
+              bot={bot}
+              held={offer?.held}
+              changed={changes.by(["rules", "allowed"])}
+              onOpen={() => go("rules")}
+            />
+          )}
+          {bot.runsADay !== undefined && (
+            <RunLimit
+              key={`run-limit-${bot.id}`}
+              name={name}
+              runsADay={bot.runsADay}
+              admin={admin}
+              ranKey={ranKey}
+              now={now}
+              read={() =>
+                bridge.invoke({
+                  type: "readBotRuns",
+                  botId: bot.id,
+                  stamp: shownStamp(connection),
+                })
+              }
+              save={async (runsADay) => {
+                await bridge.invoke({
+                  type: "setBotRunLimit",
+                  botId: bot.id,
+                  runsADay,
+                  stamp: await screenStamp(bridge, shownOn),
+                });
+                announce(runsADay === null ? "Daily run limit off" : "Daily run limit saved");
+              }}
+            />
+          )}
+        </section>
         {places.length > 0 && (
           <WhereItWorks
             bot={bot}

@@ -17,7 +17,8 @@ export type MachineCommand = Extract<
       | "machineForget"
       | "machineUse"
       | "machinePhoneRemove"
-      | "machineVerify";
+      | "machineVerify"
+      | "machineUpdateEngine";
   }
 >;
 
@@ -32,6 +33,7 @@ export function isMachineCommand(command: BridgeCommand): command is MachineComm
     case "machineUse":
     case "machinePhoneRemove":
     case "machineVerify":
+    case "machineUpdateEngine":
       return true;
     default:
       return false;
@@ -70,12 +72,12 @@ export async function answerMachineCommand<C extends MachineCommand>(
           from: [...found.from],
         })) as Answer;
       case "machineAdd":
-        return machines.add(command.name, command.by) as Answer;
+        return machines.add(command.name, command.by, command.trust) as Answer;
       case "machineConnectAgain":
         return (
           command.cancel
             ? machines.cancelConnectAgain(command.homeId)
-            : machines.connectAgain(command.homeId, command.by)
+            : machines.connectAgain(command.homeId, command.by, command.trust)
         ) as Answer;
       case "machineRemove":
         return (await machines.remove(command.homeId)) as Answer;
@@ -88,6 +90,8 @@ export async function answerMachineCommand<C extends MachineCommand>(
         if (link !== null && isTailscaleCheckLink(link)) await openExternal(link);
         return undefined as Answer;
       }
+      case "machineUpdateEngine":
+        return machines.updateEngine(command.homeId, command.stops === true) as Answer;
       default:
         return (await machines.useMachine(command.computer, command.homeId)) as Answer;
     }

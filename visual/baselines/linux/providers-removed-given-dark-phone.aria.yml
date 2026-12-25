@@ -1,6 +1,6 @@
 - status
 - region "Providers":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Providers" [level=3]
   - status:
     - text: Subscription removed. Clawtrate left the folder you chose on this Mac untouched. Sign-in data may still be there.

@@ -63,6 +63,7 @@ import {
   SettingsButton,
   settingsButtonLabel,
   settingsButtonValue,
+  settingsDotTone,
   Top,
 } from "../components/Top.tsx";
 import { Button, Dot, dotColor, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
@@ -1177,7 +1178,7 @@ function HomeInner({
     </>
   );
   const { dot, label: status } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
-  const settingsDot = dotColor(c, dot === "disconnected" ? "off" : dot);
+  const settingsDot = dotColor(c, settingsDotTone(state));
   const heading = machine && (
     <View
       style={{

@@ -17,6 +17,7 @@ import {
   type OutgoingMessage,
   type SendLimits,
   type Store,
+  type Run,
   type Transcript,
 } from "@clawtrate/core";
 import { shownComputer as nameBeside } from "@clawtrate/engine/computer-name";
@@ -163,6 +164,8 @@ export type DeviceJoined = {
 const MAX_MARKED_UNHEARD = 16;
 /** Do not cache tasks that loaded extra history pages (`loadEarlier`) past a single follow page. */
 const MAX_CACHED_MESSAGES = 100;
+/** How many runs keep why a Stop of theirs didn't go through; past it, the oldest is let go. */
+export const MAX_STOP_ERRORS = 16;
 
 export type EngineClientOptions = {
   /** A socket with the browser's shape, open on `url`. */
@@ -294,6 +297,12 @@ export interface EngineClient extends HostClient {
   disconnect(): void;
   /** `outgoing`, for a `message.send`: the row it sends, which the engine's message replaces. */
   command(kind: string, payload: Payload, outgoing?: Outgoing): Promise<Committed>;
+  /**
+   * A person's Stop of a turn. One that didn't go through is told on its run (`Run.stopError`), in
+   * the refusal's own words, until the next Stop of it is pressed, a Stop takes, or the run ends;
+   * one no answer came to is marked so (`Run.stopUnconfirmed`).
+   */
+  stopTurn(taskId: string, turnId: string): Promise<void>;
   /**
    * Shows a person's message in its task's outbox at once, while `send` sends it with `command`.
    * The engine's own message replaces it; a send that is refused, or never went, takes it away; one
@@ -657,10 +666,16 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const sendings = new Map<string, Going>();
   /** `sendingNew`'s commands while their answers are out, kept as `sendings` are. */
   const sendingsNew = new Set<Went>();
+  /** Why the last Stop of a turn didn't go through, by the turn, while it runs on (`stopTurn`). */
+  let stopErrors = new Map<
+    string,
+    { taskId: string } & Pick<Run, "stopError" | "stopErrorAt" | "stopUnconfirmed">
+  >();
   /** Nothing on its way is kept: its engine was left, changed or forgotten. */
   const forgetSendings = () => {
     sendings.clear();
     sendingsNew.clear();
+    stopErrors = new Map();
   };
   /** Set once another session took this one's place (`replacedBy`). */
   let took: Took | null = null;
@@ -741,6 +756,18 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       else transcripts[taskId] = transcript;
       return { ...state, transcripts };
     });
+  /** The task's runs with why a Stop didn't go through; of one that ended or stops, it is over. */
+  const withStopErrors = (taskId: string, runs: Run[]): Run[] => {
+    let told = runs;
+    for (const [turnId, { taskId: of, ...error }] of stopErrors) {
+      if (of !== taskId) continue;
+      const run = runs.find((each) => each.id === turnId);
+      if (run === undefined || run.endedAt !== null || run.stopRequestedAt !== null)
+        stopErrors.delete(turnId);
+      else told = told.map((each) => (each === run ? { ...run, ...error } : each));
+    }
+    return told;
+  };
   /**
    * The task's transcript from its record, with the messages on their way after its outbox; before
    * its record comes, a followed task's loading one with them.
@@ -765,8 +792,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       transcripts[taskId],
     );
     const outbox = [...transcript.outbox, ...going.map((each) => each.row)];
+    const runs = withStopErrors(taskId, transcript.runs);
     setTranscript(taskId, {
       ...transcript,
+      runs,
       ...(going.length > 0 && { outbox }),
       // A command an agent's program ran names no host: it ran on the engine's computer.
       ...(connection.computer && { runsOn: connection.computer }),
@@ -1574,6 +1603,27 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         );
       }
       return tracked(asked.then(reached));
+    },
+    async stopTurn(taskId, turnId) {
+      // Asked again: what the last one was refused with is over.
+      if (stopErrors.delete(turnId)) show(taskId);
+      const kept = stopErrors;
+      try {
+        await client.command("turn.stop", { turnId });
+      } catch (error) {
+        const unknown = error instanceof OutcomeUnknownError;
+        // Once taken it went through, though the shell never caught up to it. And nothing is kept
+        // of one whose engine was left meanwhile.
+        if (!(unknown && error.made !== undefined) && kept === stopErrors) {
+          stopErrors.set(turnId, {
+            ...{ taskId, stopError: (error as Error).message, stopErrorAt: clock.now() },
+            ...(unknown && { stopUnconfirmed: true as const }),
+          });
+          if (stopErrors.size > MAX_STOP_ERRORS) stopErrors.delete(stopErrors.keys().next().value!);
+          show(taskId);
+        }
+        throw error;
+      }
     },
     // The recorded message that replaces the outgoing row keeps this id, for what follows the row.
     sending(taskId, shown, send, id = randomId()) {

@@ -40,6 +40,18 @@ export type ArchivedTask = {
   cantDelete?: true;
 };
 
+/** Tasks one command archived, and when by the engine's clock: its Undo knows them by both. */
+export type ArchivedTogether = { keys: string[]; at: number };
+
+/** What came of archiving many tasks at once. */
+export type ArchivedMany = {
+  archived: ArchivedTogether[];
+  /** Some were archived and then it failed: the rest weren't. */
+  failed: boolean;
+  /** Any of the tasks asked for is still in the list. */
+  left: boolean;
+};
+
 export type ArchivedList = { tasks: ArchivedTask[]; more: boolean };
 
 /** The archived task a page starts after: the last one of the page before. */

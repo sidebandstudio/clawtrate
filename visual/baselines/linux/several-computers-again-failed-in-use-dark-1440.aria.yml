@@ -27,7 +27,7 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "box Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "box Your bots" [level=3]
   - text: This Mac is no longer connected to box box runs another version. Update Clawtrate on both computers, then press Try again.
   - button "Try again"

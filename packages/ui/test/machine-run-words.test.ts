@@ -54,15 +54,89 @@ describe("a run's results on the page", () => {
     expect(shown).not.toContain(FREE);
   });
 
-  it("shows the command the package built to run once, and no other text of the result", () => {
-    const shown = page(
-      stopped({
-        reach: { state: "host-unknown", runOnce: "ssh homelab", stderr: FREE } as never,
-      }),
+  it("#5442: says each end of a new computer's key in the app's own words, a step for Terminal only behind Other ways", () => {
+    const drawn = (reach: object) =>
+      page(stopped({ reach: { state: "host-unknown", stderr: FREE, ...reach } as never }));
+    const online = "Make sure it's on and online, then press Try again.";
+    for (const [reach, title, then, way] of [
+      [
+        { key: { type: "ssh-ed25519", fingerprint: FREE } },
+        "homelab isn't connected yet.",
+        "",
+        null,
+      ],
+      [{ why: "unread" }, "Clawtrate couldn't check homelab.", online, null],
+      // Nobody asked for it, as when a bot added it.
+      [{}, "homelab isn't connected yet.", "", null],
+      [
+        { why: "unsaved" },
+        "Clawtrate couldn't save homelab's key on this Mac, so it didn't connect.",
+        "",
+        null,
+      ],
+      [
+        { why: "settings" },
+        "This Mac's own SSH settings don't let Clawtrate add homelab.",
+        "",
+        "Run this once in Terminal and accept homelab's key, then press Try again.",
+      ],
+      [
+        { why: "jump", via: "gate" },
+        "homelab is reached through gate, which this Mac doesn't know yet.",
+        "",
+        "Run this once in Terminal and accept gate's key, then press Try again.",
+      ],
+      [
+        { why: "jump" },
+        "homelab is reached through another computer, which this Mac doesn't know yet.",
+        "",
+        "Run this once in Terminal and accept its key, then press Try again.",
+      ],
+    ] as const) {
+      const [shown = "", behind] = drawn(reach).split(W.otherWays);
+      expect(shown).toContain(title);
+      expect(shown).toContain(then);
+      // Nothing was tried yet where nobody said yes: the way on is Connect.
+      const asked = title === "homelab isn't connected yet.";
+      expect(shown.includes(W.tryAgain)).toBe(!asked);
+      expect(shown.trimEnd().endsWith(` ${W.connect}`)).toBe(asked);
+      expect(shown).not.toMatch(/Terminal|ssh /);
+      if (way === null) expect(behind).toBeUndefined();
+      else {
+        expect(behind).toContain(way);
+        expect(behind).toContain("ssh homelab");
+      }
+      expect(shown + (behind ?? "")).not.toContain(FREE);
+    }
+  });
+
+  it("#5442: is a clear stop for a computer that shows another key than the one known, with Try again alone beside it", () => {
+    const drawn = (reach: object) =>
+      page(stopped({ reach: { state: "ssh-failed", hostKey: true, ...reach } as never }));
+    const [shown, behind] = drawn({ forget: "ssh-keygen -R homelab" }).split(W.otherWays);
+    expect(shown).toContain("This may not be homelab.");
+    expect(shown).toContain(
+      "It shows a different key than the one this Mac knows, so Clawtrate didn't connect. Either homelab was set up again, or another computer answers at its address.",
     );
-    expect(shown).toContain(W.hostUnknown("homelab"));
-    expect(shown).toContain("ssh homelab");
-    expect(shown).not.toContain(FREE);
+    expect(shown).toContain(W.tryAgain);
+    expect(shown).not.toMatch(/Terminal|trust|accept|ssh-keygen/i);
+    expect(behind).toContain("If you set homelab up again, run this in Terminal");
+    expect(behind).toContain("ssh-keygen -R homelab");
+    // With no line the package built, there is nothing behind it; and none for one on the way.
+    expect(drawn({})).not.toContain(W.otherWays);
+    const way = drawn({ why: "jump", via: "gate" });
+    expect(way).toContain("This may not be the computer on the way to homelab.");
+    const line =
+      "It shows a different key than the one this Mac knows, so Clawtrate didn't connect.";
+    expect(way).toContain(line);
+    expect(way).not.toContain("Either");
+    expect(way).not.toContain(W.otherWays);
+    // A key taken back may be the very one it knew: nothing says it is a different one.
+    for (const reach of [{ revoked: true }, { why: "jump", revoked: true }]) {
+      expect(drawn(reach)).toContain("This may not be");
+      expect(drawn(reach)).not.toContain("different key");
+      expect(drawn(reach)).toContain(W.tryAgain);
+    }
   });
 
   it("names the machine and the port another program holds there, with Try again", () => {

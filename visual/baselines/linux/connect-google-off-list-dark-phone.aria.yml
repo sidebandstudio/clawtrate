@@ -1,6 +1,6 @@
 - status
 - region "Connections":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Connections" [level=3]
   - button "Activity"
   - radiogroup "Show connections":

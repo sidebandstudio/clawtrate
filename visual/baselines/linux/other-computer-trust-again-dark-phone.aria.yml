@@ -1,0 +1,23 @@
+- dialog "Connect to studio again?":
+  - heading "Connect to studio again?" [level=2]
+  - paragraph: This Mac doesn't recognize studio at its current address, so it can't tell if it's the same computer. Continue only if it's yours or you trust it.
+  - group: Show its key
+  - button "Cancel"
+  - button "Connect"
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Search"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - status: studio is waiting for your OK. Press Connect to check that it's still the same computer.
+  - button "Connect"
+  - status
+  - button "Routines"
+  - button "studio, not connected."
+  - button "Settings"
+- status

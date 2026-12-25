@@ -90,6 +90,8 @@ const ALLOWED: Record<string, string> = {
     "static, the fields a request must have",
   "apps/desktop/src/host/computer-requests.ts:CARRIED.ask-remove.may":
     "static, the fields a request may have",
+  "apps/desktop/src/main/machines/transport.ts:readShownKey>args":
+    "the arguments of one call, made for it and gone with it",
   "packages/core/src/ssh-machines.ts:AFTER_SERVICE":
     "static, the steps of a removal once the service there is off",
   "apps/desktop/src/host/computer-requests.ts:carryOn>asks":

@@ -1,0 +1,3 @@
+- dialog "Engine update":
+  - group "Engine update":
+    - status: Updating the engine on Devbox… Downloading and checking the new version. Bots that start working now are stopped when the engine restarts.

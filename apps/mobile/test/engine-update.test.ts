@@ -35,7 +35,7 @@ describe("F-791: on iPhone, the engine's restart for its update", () => {
     // Back on the engine, the strip goes; a drop with no update is said as before.
     expect(strip("connected", true)).toBeNull();
     expect(strip("reconnecting", false)).toMatchObject({
-      tone: "warn",
+      tone: "off",
       text: "Reconnecting to Garden Mac",
       action: "retry",
     });

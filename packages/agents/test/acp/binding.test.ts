@@ -86,6 +86,8 @@ describe("the program", () => {
           { model: "local/small" },
         ]),
       ),
+      // The start's own file.
+      shell: expect.stringMatching(/clawtrate-start-.*zsh$/u),
     });
     expect(OPENCODE_AGENTS).toEqual(
       expect.arrayContaining(["build", "plan", "title", "summary", "compaction"]),

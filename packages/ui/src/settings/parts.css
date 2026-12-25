@@ -72,35 +72,63 @@
   vertical-align: middle;
 }
 
-/* A page inside a section: its way back, named by the section, above the title. */
-.b-section-head.sp-title-row[data-backline] {
-  row-gap: 0;
+/* The way back, named by the page it leads to, on a line of its own above the title. */
+.b-section-head.sp-title-row > .b-back {
+  display: inline-flex;
+  order: -2;
+  flex: 0 1 auto;
+  justify-content: flex-start;
+  gap: 5px;
+  width: auto;
+  min-width: 0;
+  height: auto;
+  min-height: 29px;
+  margin: -15px 0 -7px -3px;
+  padding: 0 6px 0 3px;
+  border-radius: 8px;
+  font-size: var(--text-sm);
+  font-weight: 550;
+  color: var(--text-muted);
 }
 
-/* Ends the way back's line, which stays only as wide as its words. */
-.sp-title-row[data-backline]::before {
+.b-section-head.sp-title-row > .b-back:hover {
+  color: var(--text);
+}
+
+.sp-title-row > .b-back > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Ends its line, which stays only as wide as its words: a whole line with a gap on both sides. */
+.sp-title-row:has(> .b-back)::before {
   content: "";
   flex: 0 0 100%;
   order: -1;
 }
 
-.sp-title-row[data-backline] > .b-back {
-  display: inline-flex;
-  order: -2;
-  justify-content: flex-start;
-  gap: 5px;
-  width: auto;
-  height: auto;
-  min-height: 29px;
-  margin: 0 0 18px -3px;
-  padding: 0 6px 0 3px;
-  border-radius: 8px;
-  font-size: var(--text-md);
-  color: var(--text-muted);
+/* Back to the list of sections: only where the list is not beside the page. */
+@media (min-width: 688px) {
+  .b-section-head.sp-title-row > .b-back[data-b="to-nav"],
+  .sp-title-row:has(> .b-back[data-b="to-nav"])::before {
+    display: none;
+  }
 }
 
-.sp-title-row[data-backline] > .b-back:hover {
-  color: var(--text);
+@media (max-width: 687px) {
+  .b-section-head.sp-title-row > .b-back {
+    min-height: 34px;
+    margin-block: -4px -1px;
+    font-size: var(--text-base);
+  }
+}
+
+/* Touch: the same place with a taller target. */
+[data-input="touch"] .b-section-head.sp-title-row > .b-back {
+  width: auto;
+  height: 44px;
+  margin-block: -9px -6px;
 }
 
 /* A group: a small heading, its card, at most one grey sentence under it. */

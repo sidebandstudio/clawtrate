@@ -1,6 +1,6 @@
 - status: Updating engine…
 - region "homelab Your bots":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "homelab Your bots" [level=3]
   - status: Engine restarting…
   - button "Details"

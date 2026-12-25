@@ -5,6 +5,7 @@
 // What each method matches, returns and leaves out is in
 // docs/research/search.md.
 import type { ChatServiceName } from "./chat-service.ts";
+import type { ArchivedTask } from "./task-actions.ts";
 import type { PersonShown } from "./types.ts";
 
 /** The gateway's limit on a query (`sessions.search`); the palette's field stops there. */
@@ -47,6 +48,8 @@ export type MessageHit = {
   snippet: string;
   /** The snippet is the message's words as the chat draws them, with no Markdown to take out. */
   plain?: true;
+  /** On the engine, in a settled chat: opened, it is reopened first (#5364). */
+  settled?: true;
 };
 
 /** On the engine, the last message a search read: it goes on with the ones sent before it. */
@@ -66,6 +69,8 @@ export type MessageSearch = {
   excluded?: string[];
   /** For an app that reads on, how far it read, when there are older messages. */
   searchedTo?: SearchedTo;
+  /** On the engine, the settled chats with the query in their name, for a search that asks. */
+  settled?: ArchivedTask[];
 };
 
 export type RoutineHit = {

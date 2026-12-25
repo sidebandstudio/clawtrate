@@ -1,6 +1,6 @@
 - status
 - region "Providers":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Providers" [level=3]
   - group "Subscriptions":
     - heading "Subscriptions" [level=4]
