@@ -570,7 +570,7 @@ function WorkItem({
   const preview = redactExcerpt(row.draft ?? row.preview);
   const call = row.call === undefined ? null : redactExcerpt(row.call);
   const titleText = (
-    <Txt
+    <Name
       weight={row.settled ? "regular" : "strong"}
       color={row.settled ? "text-muted" : "text"}
       size={S["text-base"]}
@@ -578,7 +578,7 @@ function WorkItem({
       style={{ flexShrink: 1 }}
     >
       {title}
-    </Txt>
+    </Name>
   );
   const status = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
@@ -663,9 +663,9 @@ function WorkItem({
               titleText
             )}
             {name && (
-              <Txt size={S["text-sm"]} color="text-muted" numberOfLines={stack ? undefined : 1}>
+              <Name size={S["text-sm"]} color="text-muted" numberOfLines={stack ? undefined : 1}>
                 {name}
-              </Txt>
+              </Name>
             )}
             {!stack && <View style={{ marginLeft: "auto" }}>{status}</View>}
           </View>
