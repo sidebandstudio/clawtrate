@@ -89,18 +89,23 @@ const shown = (lines: Line[]) =>
     .filter((line, index, all) => line !== all[index - 1])
     .join("\n      ");
 
-/** Every window on the screen that isn't the system's own furniture, by the program that owns it. */
-const onScreen = async () => {
+interface Shown {
+  owner: string;
+  title: string | null;
+  layer: number;
+  bounds: { X: number; Y: number; Width: number; Height: number };
+}
+/** Every window on the screen that isn't the system's own furniture. */
+const windowsShown = async () => {
   const script = join(import.meta.dirname, "../../e2e-packaged/first-run/window-server.js");
   const args = ["-l", "JavaScript", script];
   const { stdout } = await run("/usr/bin/osascript", args, { timeout: 10_000 });
-  const windows = JSON.parse(stdout) as { owner: string; title: string | null; layer: number }[];
-  return [
-    ...new Set(
-      windows.filter(({ layer }) => layer < 25).map((w) => `${w.owner}: ${w.title ?? ""}`),
-    ),
-  ];
+  return (JSON.parse(stdout) as Shown[]).filter(({ layer }) => layer < 25);
 };
+/** The same by name, with the program that owns it. */
+const onScreen = async () => [
+  ...new Set((await windowsShown()).map((w) => `${w.owner}: ${w.title ?? ""}`)),
+];
 
 let pictures = 0;
 const picture = async (name: string) => {
@@ -114,6 +119,16 @@ const picture = async (name: string) => {
 };
 
 const problems: string[] = [];
+/** The walk's end: red when a step failed, with the log and the pictures kept either way. */
+const finish = async (): Promise<never> => {
+  log(problems.length === 0 ? "every step went" : `steps that failed: ${problems.join("; ")}`);
+  watching = false;
+  await watched;
+  spawnSync("/usr/bin/osascript", ["-e", `tell application id "${APP_ID}" to quit`], {
+    timeout: 15_000,
+  });
+  process.exit(problems.length === 0 ? 0 : 1);
+};
 /** One step, timed. A step that fails is said and the walk goes on. */
 const step = async (name: string, action: () => Promise<unknown>): Promise<boolean> => {
   const from = performance.now();
@@ -275,9 +290,23 @@ if (PLACE === "applications")
       log("moved by hand instead");
     }
   });
-log(
-  `its mark: ${spawnSync("/usr/bin/xattr", ["-p", "com.apple.quarantine", place], { encoding: "utf8" }).stdout.trim()}`,
-);
+const mark = () =>
+  spawnSync("/usr/bin/xattr", ["-p", "com.apple.quarantine", place], {
+    encoding: "utf8",
+  }).stdout.trim();
+/** The app's mark with one flag more; the rest of it stays. */
+const marked = (flag: number) => {
+  const [flags = "0083", ...rest] = mark().split(";");
+  const next = (Number.parseInt(flags, 16) | flag).toString(16).padStart(4, "0");
+  const args = ["-w", "com.apple.quarantine", [next, ...rest].join(";"), place];
+  execFileSync("/usr/bin/xattr", args);
+};
+log(`its mark: ${mark()}`);
+if (PLACE === "applications") {
+  // Finder says so of an app a person dragged there; a script's move leaves it out.
+  marked(0x0100);
+  log(`its mark, as after a drag by hand: ${mark()}`);
+}
 
 const openApp = () =>
   spawn("/usr/bin/open", [place, "--args", "--force-renderer-accessibility"], {
@@ -286,40 +315,54 @@ const openApp = () =>
   });
 await step("opened: macOS asks first", async () => {
   openApp();
-  // The system's own question: read where it can be read, answered with a press or the keyboard.
-  const agents = ["name:CoreServicesUIAgent", "name:UserNotificationCenter", "name:Finder"];
-  let pressed = false;
-  for (const end = performance.now() + 60_000; performance.now() < end && !appProcess();) {
-    const windows = await onScreen().catch(() => []);
-    for (const agent of agents) {
-      const lines = await read(agent);
-      if (!lines.some(({ text }) => /Clawtrate/.test(text) && /open|verif/i.test(text))) continue;
-      log(`${agent} says:\n      ${shown(lines)}`);
-      if (pressed || !lines.some(({ role, text }) => role === "AXButton" && text === "Open"))
-        continue;
-      await picture("macos-asks");
-      await press("Open", 1, agent);
-      pressed = true;
+  // The app's process is there at once, and macOS holds it until its question is answered.
+  const asks = async () =>
+    (await windowsShown().catch(() => [])).find(({ owner }) => owner === "CoreServicesUIAgent");
+  await until("macOS's question", 60, asks);
+  await sleep(1500);
+  await picture("macos-asks");
+  const agent = "name:CoreServicesUIAgent";
+  log(`macOS says:\n      ${shown(await read(agent))}`);
+  for (let tries = 1; tries <= 3; tries += 1) {
+    const question = await asks();
+    if (question === undefined) return;
+    if (tries === 1) log(`press "Open": ${await ui(agent, "press", "Open")}`);
+    else {
+      // Where "Open" stands in it, on macOS 15 and 26 alike.
+      const { X, Y, Width, Height } = question.bounds;
+      const [x, y] = [Math.round(X + Width * 0.726), Math.round(Y + Height * 0.888)];
+      const click = join(import.meta.dirname, "click.js");
+      const said = spawnSync("/usr/bin/osascript", ["-l", "JavaScript", click, `${x}`, `${y}`], {
+        encoding: "utf8",
+        timeout: 15_000,
+      });
+      log(`a click at ${x}, ${y}: ${(said.stdout + said.stderr).trim()}`);
     }
-    if (!pressed && windows.some((name) => name.startsWith("CoreServicesUIAgent"))) {
-      log(`the question can be seen but not read: ${windows.join(" | ")}`);
-      await picture("macos-asks");
-    }
-    await sleep(700);
+    await sleep(2500);
   }
-  if (appProcess()) return;
+  if ((await asks()) === undefined) return;
   // As after a yes: the mark says a person agreed. Everything else about a downloaded app stays.
-  const mark = `00c3;${Math.floor(Date.now() / 1000).toString(16)};Safari;`;
-  execFileSync("/usr/bin/xattr", ["-r", "-w", "com.apple.quarantine", mark, place]);
-  await ui("name:CoreServicesUIAgent", "key", "53");
   log("macOS's question couldn't be answered; opened again as after a yes");
+  await ui(agent, "key", "53");
+  const held = appProcess();
+  if (held) process.kill(held.pid, "SIGKILL");
+  await sleep(1500);
+  marked(0x0040);
   openApp();
   await until("the app's process", 60, async () => appProcess());
 });
 log(`it runs from: ${appProcess()?.path ?? "nowhere"}`);
-await step("its first screen", async () => {
+log(
+  `that place: ${spawnSync("/sbin/mount", { encoding: "utf8" })
+    .stdout.split("\n")
+    .filter((line) => line.includes("AppTranslocation"))
+    .join("; ")}`,
+);
+const started = await step("its first screen", async () => {
   await says(/^(Where your bots live|What your bots run on)$/, 60);
 });
+// Nothing after it can go.
+if (!started) await finish();
 await step("Use this Mac", async () => {
   await press("Use this Mac");
   await says(/^What your bots run on$/, 30);
@@ -451,6 +494,16 @@ await step("Have a setup code", async () => {
   log(`the app says:\n      ${shown(await read(app()))}`);
 });
 
+// ---------------------------------------------------------------- updates
+
+await step("Settings, Updates", async () => {
+  await ui(app(), "key", "53");
+  await sleep(1000);
+  await press("Updates*");
+  await sleep(4000);
+  log(`the app says:\n      ${shown(await read(app()))}`);
+});
+
 // ---------------------------------------------------------------- the end
 
 await step("the window closed: the app stays", async () => {
@@ -464,10 +517,4 @@ const sizes = spawnSync("/usr/bin/du", ["-sh", program, join(homedir(), ".local/
   encoding: "utf8",
 });
 log(`Claude Code on the disk: ${sizes.stdout.trim().replaceAll("\n", "; ")}`);
-log(problems.length === 0 ? "every step went" : `steps that failed: ${problems.join("; ")}`);
-watching = false;
-await watched;
-spawnSync("/usr/bin/osascript", ["-e", `tell application id "${APP_ID}" to quit`], {
-  timeout: 15_000,
-});
-process.exit(0);
+await finish();
