@@ -143,7 +143,7 @@ describe("a record taken back to an earlier schema (#3871)", () => {
           SET payload_json = json_remove(payload_json, '$.asked', '$.askedBot', '$.targetEnd')
           WHERE kind = 'item.changed';
         DELETE FROM meta
-          WHERE key IN ('key_pin', 'openclaw_writers', 'import_lines_go_on',
+          WHERE key IN ('key_pin', 'openclaw_writers', 'import_lines_go_on', 'begun_anew',
             'google-read-chats-marked');
       `);
       withoutSpeakers(db);

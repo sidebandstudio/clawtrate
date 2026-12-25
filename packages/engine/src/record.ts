@@ -31,6 +31,7 @@ import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
 import { libraryRows, type LibraryRows } from "./library/rows.ts";
 import { accountsClosedOn, cardsOverAccounts } from "./chat/work.ts";
+import { beginAnew } from "./import/anew.ts";
 import { broughtFrom, markLines, othersIn, shellImport, type Product } from "./import/record.ts";
 import { endedCardFiles } from "./tools/put.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
@@ -785,6 +786,11 @@ export class EngineRecord {
     const failed = keepWriters(this.#db);
     markLines(this.#db);
     return failed;
+  }
+
+  /** Has the chats of an older home that `import/anew.ts` names begin a new conversation. */
+  beginAnew(): void {
+    beginAnew(this.#db);
   }
 
   /** Finish moves before any other file work can mistake a removed folder for a missing one. */

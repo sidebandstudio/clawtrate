@@ -17,6 +17,7 @@ import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView, saidWithoutOf } from "./bots/record.ts";
 import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
 import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
+import { anewFrom } from "./import/anew.ts";
 import { broughtFrom, IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { MOVE_PROJECTORS } from "./move.ts";
 import { broughtMarks, keptWriter, labelShown, ownersOwn } from "./moved-writer.ts";
@@ -789,6 +790,7 @@ export function stateView(
       );
     },
     broughtFrom: (taskId) => broughtFrom(db, taskId),
+    anewFrom: (taskId) => anewFrom(db, taskId),
     membersIn: (taskId) =>
       stmt(db, SQL_MEMBERS_IN)
         .all(taskId)

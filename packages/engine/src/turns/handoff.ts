@@ -68,6 +68,11 @@ export const ATTEMPT_INTRO =
   'What is marked "in an earlier attempt" is from a run that stopped before it was done, of a ' +
   "message you are given again: carry on from there, don't start over.";
 
+/** Said in a chat brought over that began anew (`import/anew.ts`), of what the bot had said in it. */
+const ownNotGiven = (canRead: boolean): string =>
+  "What you said in this task yourself before isn't given to you, nor which files you changed" +
+  (canRead ? `: ${readTask.name} reads it when you need it.` : ".");
+
 /** One message as a handoff gives it. */
 export interface HandoffEntry {
   /** The message's id: where `read_task` reads on from. */
@@ -344,6 +349,11 @@ export function taskHandoff(
     record.view((state) => state.turnsOfMessage(input.before)).map((turn) => turn.id),
   );
   const waiting = record.view((state) => state.waitingMessages(taskId));
+  // Of a chat that began anew, what its bot had said up to there.
+  const anew = record.view((state) => state.anewFrom(taskId));
+  const isOwnBefore = ({ role, ordinal }: Message): boolean =>
+    anew !== undefined && role === "bot" && ordinal <= anew;
+  const ownBefore = here.messages.some(isOwnBefore);
   const isSaid = (message: Message): boolean =>
     message.id !== input.before && !waiting.has(message.id) && !input.without?.has(message.id);
   // A returned result the agent has yet to see goes in its own note, even if this program
@@ -376,7 +386,12 @@ export function taskHandoff(
       message.t3Code === undefined && { asks: true as const }),
   });
   const entries = messages
-    .filter((message) => message.role !== "system" && !notGiven.has(message.id))
+    .filter(
+      (message) =>
+        message.role !== "system" &&
+        !notGiven.has(message.id) &&
+        (over.has(message) || !isOwnBefore(message)),
+    )
     .map(entryOf)
     .filter((entry) => entry.text.trim() !== "" || entry.files.length > 0);
   // Past the messages read, the opening is read on its own, and kept as one among them is.
@@ -399,7 +414,11 @@ export function taskHandoff(
         entries.some((entry) => !entry.brought),
       )
     : HANDOFF_INTRO;
-  const intro = others ? `${told} ${notGivenLine(others.count)}` : told;
+  const intro = [
+    told,
+    ...(others ? [notGivenLine(others.count)] : []),
+    ...(ownBefore ? [ownNotGiven(input.readTask)] : []),
+  ].join(" ");
   // Nothing of it is given: that is said all the same.
   if (entries.length === 0 && others) return [HISTORY_OPEN, intro, HISTORY_CLOSE].join("\n\n");
   return buildHandoff({
@@ -407,8 +426,7 @@ export function taskHandoff(
     entries,
     earlier: here.earlier || brought?.earlier === true,
     ...(opening !== undefined && opens(opening) ? { opening } : {}),
-    files,
-    moreFiles: listed.next !== null,
+    ...(ownBefore ? { files: [], moreFiles: false } : { files, moreFiles: listed.next !== null }),
     timeZone: input.timeZone,
     readTask: input.readTask,
   });

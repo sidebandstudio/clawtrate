@@ -116,7 +116,7 @@ const productOf = (source: unknown): Product | undefined =>
   /^(?:import-line:)?(openclaw|hermes):/.exec(String(source))?.[1] as Product | undefined;
 
 /** Of a messages row brought over: the person is known to have written it (`ownersOwn`). */
-const PERSONS = `role = 'person' AND source IS NOT NULL
+export const PERSONS = `role = 'person' AND source IS NOT NULL
   AND json_extract(line_json, '$.by.who') = 'owner' AND json_extract(line_json, '$.by.owners') = 1`;
 
 /** The messages brought over into the task not known to be the person's: how many, the first at `since`. */
@@ -160,7 +160,8 @@ const LINES_RULE = 2;
 
 /**
  * Marks the lines there are of each chat brought over that nobody has gone on with, once, at the
- * engine's start: its bot goes on from it, or doesn't, as from one brought over now.
+ * engine's start: its bot goes on from it, or doesn't, as from one brought over now. For one that
+ * somebody has gone on with: `anew.ts`.
  */
 export function markLines(db: DatabaseSync): void {
   if (Number(readMeta(db, LINES_MARKED) ?? 0) >= LINES_RULE) return;

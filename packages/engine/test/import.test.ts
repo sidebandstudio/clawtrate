@@ -44,6 +44,7 @@ import {
 } from "../../import/test/make-home.ts";
 import { makeHermesHome } from "../../import/test/hermes/make-hermes-home.ts";
 import {
+  begunAnewLine,
   botEffectHandlers,
   CHAT_BATCH_MESSAGES,
   CHOSEN_LINK,
@@ -2914,27 +2915,38 @@ describe("a bot's main chat", () => {
   async function withTools(turns: ScriptStep[][], whose = "theirs") {
     const made = makeHome();
     if (whose === "theirs") typed(made);
-    const agent = new ScriptedAgent({ turns, sessionId: "conversation-1" });
+    // Each new conversation has an id of its own.
+    const options = {
+      ...{ turns, sessionId: "" },
+      capabilities: { canResumeAfterRestart: true },
+    };
+    const agent = new ScriptedAgent(options);
     const opened: OpenSessionInput[] = [];
     const adapter = new Proxy(agent, {
       get(target, key) {
         if (key === "openSession") {
-          return (input: OpenSessionInput) => (opened.push(input), agent.openSession(input));
+          return (input: OpenSessionInput) => {
+            options.sessionId = `conversation-${opened.push(input)}`;
+            return agent.openSession(input);
+          };
         }
         const value = Reflect.get(target, key) as unknown;
         return typeof value === "function" ? (value as () => unknown).bind(target) : value;
       },
     });
-    const started = await startEngine({
-      home: join(tempDir("engine-main-"), "home"),
-      ownerSecret: SECRET,
-      agents: new Map([
-        ["codex", adapter],
-        ["claude", adapter],
-      ]),
-      env: {},
-      importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
-    });
+    const engineHome = join(tempDir("engine-main-"), "home");
+    const start = () =>
+      startEngine({
+        home: engineHome,
+        ownerSecret: SECRET,
+        agents: new Map([
+          ["codex", adapter],
+          ["claude", adapter],
+        ]),
+        env: {},
+        importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
+      });
+    let started = await start();
     onTestFinished(() => started.close());
     const peer = await owner(started.port);
     const { homes } = (await ask(peer, "read", "import.homes", {})) as { homes: { id: string }[] };
@@ -2963,7 +2975,16 @@ describe("a bot's main chat", () => {
     const main = tasks.find((task) => task.botId === pebble && task.isMain)?.id as string;
     const other = tasks.find((task) => task.botId === pebble && !task.isMain)?.id as string;
     peer.send({ t: "unfollow", stream: "shell" });
-    return { made, agent, opened, peer, bringOver, pebble, main, other };
+    /** The engine again on the home, once closed and changed by `change`. */
+    const again = async (change: string) => {
+      await started.close();
+      const db = new DatabaseSync(join(engineHome, "record.sqlite"));
+      db.exec(change);
+      db.close();
+      started = await start();
+      return owner(started.port);
+    };
+    return { made, agent, opened, peer, bringOver, pebble, main, other, again };
   }
 
   it("#5717: tells the bot that it hasn't seen a chat nobody is known to have written in, and how to read it", async () => {
@@ -2976,6 +2997,69 @@ describe("a bot's main chat", () => {
       `You can read its last messages with read_task, task id ${main}.`,
     );
     expect(instructions).not.toContain("You are given");
+  });
+
+  it("#5717: a chat others may have written in begins a new conversation once it is gone on with, handed what the person wrote; the person's own goes on", async () => {
+    const e = await withTools(Array.from({ length: 9 }, () => say("I wrote it down.")));
+    let { peer } = e;
+    /** Sends a message to the chat; what its conversation was opened with and handed, and its lines. */
+    const send = async (taskId: string, text: string) => {
+      const [turns, sessions] = [e.agent.started.length + 1, e.opened.length];
+      await ask(peer, "command", "message.send", { taskId, text });
+      await vi.waitFor(() => expect(e.agent.started).toHaveLength(turns));
+      const shown = await vi.waitFor(async () => {
+        peer.send({ t: "unfollow", stream: "task", taskId });
+        peer.send({ t: "follow", stream: "task", taskId });
+        const frame = await until(peer, ({ t }) => t === "task.snapshot");
+        expect((frame.turns as Frame[]).every(({ status }) => status === "finished")).toBe(true);
+        return frame.messages as Frame[];
+      });
+      const { history } = e.agent.started.at(-1) as { history?: string };
+      const lines = shown.filter(({ role, line }) => role === "system" && line === null);
+      return {
+        resumes: e.opened[sessions]?.resumeSessionId,
+        history,
+        begun: lines.filter(({ text }) => text === begunAnewLine("Pebble")).length,
+      };
+    };
+    for (const id of [e.main, e.other]) await send(id, "My colour is blue.");
+    // A home from before, with a question still open in the chat.
+    const open = `INSERT INTO requests (task_id, turn_id, id, kind, prompt, options_json, status, created_at)
+      SELECT task_id, id, 'q1', 'question', 'Which one?', '[]', 'open', 1 FROM turns
+      WHERE task_id = '${e.other}' LIMIT 1`;
+    peer = await e.again(`${open}; DELETE FROM meta WHERE key = 'begun_anew'`);
+    expect(await send(e.main, "And now?")).toMatchObject({ resumes: expect.any(String), begun: 0 });
+    const anew = await send(e.other, "And now?");
+    expect(anew.resumes).toBeUndefined();
+    expect(anew.history).toContain("My colour is blue.");
+    for (const not of ["I wrote it down.", "[You", "brought over"])
+      expect(anew.history).not.toContain(not);
+    expect(anew.history).toContain("read_task reads it when you need it.");
+    expect(anew.begun).toBe(1);
+    // The question's answer goes to it, with what was asked.
+    const turns = e.agent.started.length;
+    peer.send({ t: "unfollow", stream: "task", taskId: e.other });
+    peer.send({ t: "follow", stream: "task", taskId: e.other });
+    const { requests } = await until(peer, ({ t }) => t === "task.snapshot");
+    const { turnId, id: requestId } = (requests as Frame[]).find(({ id }) => id === "q1")!;
+    const answer = { text: "The blue one" };
+    await ask(peer, "command", "request.answer", { turnId, requestId, answer });
+    await vi.waitFor(() => expect(e.agent.started).toHaveLength(turns + 1));
+    expect(e.agent.started.at(-1)!.text).toContain('Answer to "Which one?": The blue one');
+    expect(await send(e.other, "And then?")).toMatchObject({ begun: 1 });
+
+    // Once: from here on it goes on with that one, as the person's own always does.
+    peer = await e.again("SELECT 1");
+    for (const id of [e.main, e.other])
+      expect(await send(id, "Thanks!")).toMatchObject({
+        resumes: expect.any(String),
+        begun: id === e.main ? 0 : 1,
+      });
+    // What it said since is handed to another agent.
+    await ask(peer, "command", "bot.update", { botId: e.pebble, agent: "claude" });
+    const { history, begun } = await send(e.other, "And last?");
+    expect(history!.split("I wrote it down.")).toHaveLength(5);
+    expect(begun).toBe(1);
   });
 
   it("tells the bot in the main task that it is given the last of the imported part, and read_task reads it", async () => {

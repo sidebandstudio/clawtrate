@@ -370,6 +370,8 @@ export interface StateView
    * Undefined for any other task.
    */
   broughtFrom(taskId: string): { product: "openclaw" | "hermes"; goesOn: boolean } | undefined;
+  /** The place of the last message before the new conversation a chat brought over began (`import/anew.ts`). */
+  anewFrom(taskId: string): number | undefined;
   /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */
   membersIn(taskId: string): (string | null)[];
   /**
