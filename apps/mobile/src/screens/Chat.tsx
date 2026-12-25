@@ -1709,8 +1709,10 @@ export function Chat({
           )
         : undefined;
     // The loading line can go a render before its page comes: the place pinned then waits for
-    // the page, as a new pin so a settle queued for the line alone passes it by.
-    if (paged && pin.current) pin.current = { ...pin.current };
+    // the page, as a new pin so a settle queued for the line alone passes it by. Or a render
+    // after: the list has moved the rows by the page but not yet the reader, and a place read
+    // now is the page's height below the one the page pinned.
+    if ((paged || loadingGone) && pin.current) pin.current = { ...pin.current };
     else pin.current = row ? { key: row.key, screen: row.y - scrollY.current } : null;
   }
   // After each layout of the page, whatever the list left of the move. Relative, so a fling goes on.
