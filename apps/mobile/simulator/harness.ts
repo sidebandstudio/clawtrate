@@ -252,22 +252,28 @@ export const searchScope = (label: string): Selector => ({
 export const backToBots = (): Step[] => [navBack(), waitFor(chatMore), navBack("Home")];
 
 /**
- * Wait up to `ms` for `selector` to show, then look once more. Maestro stands on its last read of
- * the screen, and on a slow runner one read can take much of the wait: a read that began before
- * the element showed, and ended past the deadline, would fail the wait although it shows (#5528).
- * The last look is the check's: its timeout of 0 makes it one look, with no time of its own.
+ * Wait up to `ms` for `selector` to show (`waitFor`) or go (`waitGone`), then look once more.
+ * Maestro stands on its last read of the screen, and on a slow runner one read can take much of
+ * the wait: a read that began before the element showed or went, and ended past the deadline,
+ * would fail the wait although it had (#5286, #5528). The last look is the check's: its timeout
+ * of 0 makes it one look, with no time of its own.
  */
-export const waitFor = (selector: Selector | string, ms = 60_000): Step => ({
+const waitThenLook = (
+  until: "visible" | "notVisible",
+  selector: Selector | string,
+  ms: number,
+): Step => ({
   runFlow: {
     commands: [
-      { extendedWaitUntil: { visible: selector, timeout: ms, optional: true } },
-      { extendedWaitUntil: { visible: selector, timeout: 0 } },
+      { extendedWaitUntil: { [until]: selector, timeout: ms, optional: true } },
+      { extendedWaitUntil: { [until]: selector, timeout: 0 } },
     ],
   },
 });
-export const waitGone = (selector: Selector | string, ms = 60_000): Step => ({
-  extendedWaitUntil: { notVisible: selector, timeout: ms },
-});
+export const waitFor = (selector: Selector | string, ms = 60_000): Step =>
+  waitThenLook("visible", selector, ms);
+export const waitGone = (selector: Selector | string, ms = 60_000): Step =>
+  waitThenLook("notVisible", selector, ms);
 /**
  * The label of each press a `tapUntilGone`, `tapUntilShown` or `holdUntilShown` makes, in order,
  * as Maestro's output names it, and whether it taps or holds.
@@ -761,11 +767,22 @@ export async function waitForLayout<T>(
     describe?: (at: LayoutMap) => string;
     accessibleText?: string | RegExp;
     ms?: number;
+    /** How long one read, its second try included, may run before it is stopped (`hierarchy`). */
+    readMs?: number;
     read?: () => Promise<{ boxes: LayoutMap; raw: string }>;
     save?: (name: string, raw: string | null) => { png: string | null; json: string | null };
   } = {},
 ): Promise<T> {
-  const read = options.read ?? (async () => parseLayout(await hierarchy(), options.accessibleText));
+  const { readMs } = options;
+  const read =
+    options.read ??
+    (async () =>
+      parseLayout(
+        await (readMs === undefined
+          ? hierarchy()
+          : hierarchy(AbortSignal.timeout(readMs), performance.now() + readMs)),
+        options.accessibleText,
+      ));
   const save = options.save ?? ((label, raw) => saveScreen(label, raw));
   let lastBoxes: LayoutMap | null = null;
   let lastRaw: string | null = null;

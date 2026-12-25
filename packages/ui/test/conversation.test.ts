@@ -61,7 +61,7 @@ describe("the status strip (visual-language.md, section 11)", () => {
   it("counts down while reconnecting, for reconnecting and connecting alike", () => {
     for (const status of ["reconnecting", "connecting"] as const) {
       expect(stripFor(state(status), "dropped", null)).toMatchObject({
-        tone: "warn",
+        tone: "busy",
         countdown: true,
         action: "retry",
       });

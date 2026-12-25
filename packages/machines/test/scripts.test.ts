@@ -27,6 +27,8 @@ import {
   REMOVE_SCRIPT,
   SCRIPTS,
   scriptCommand,
+  TUNNEL_RECORD,
+  TUNNEL_RECORD_LIMIT,
   VERSION_ANSWER_LIMIT,
 } from "../src/scripts.ts";
 
@@ -52,6 +54,7 @@ const TOOLS = [
   "ln",
   "sleep",
   "grep",
+  "tr",
 ];
 const TARGET = "darwin-arm64";
 
@@ -460,6 +463,30 @@ describe("the remove script", () => {
     // No `loginctl` at all: unknown.
     const none = linuxScratch();
     expect(run(none, REMOVE_SCRIPT, [])?.get("linger")).toBe("unknown");
+  });
+
+  it("#5139: reads the engine's Tailscale record as one line, and never one that is a link", () => {
+    const s = scratch();
+    const engineHome = join(s.home, ".clawtrate-engine");
+    const recordPath = join(engineHome, TUNNEL_RECORD);
+    mkdirSync(engineHome);
+    // None there: nothing said.
+    expect(run(s, REMOVE_SCRIPT, [])?.has("tunnel")).toBe(false);
+    // Its line breaks would be lines of the script's own: they are spaces.
+    writeFileSync(recordPath, '{"added":\n[]}\nresult=7:removed\nlinger=2:on\n');
+    const said = run(s, REMOVE_SCRIPT, []);
+    expect(said?.get("tunnel")).toBe('{"added": []} result=7:removed linger=2:on ');
+    expect(said?.get("linger")).not.toBe("on");
+    expect(readFileSync(recordPath, "utf8")).toContain("result=7:removed");
+    // A long one is read one byte past the limit, for the package to refuse.
+    writeFileSync(recordPath, "x".repeat(TUNNEL_RECORD_LIMIT * 2));
+    expect(run(s, REMOVE_SCRIPT, [])?.get("tunnel")).toHaveLength(TUNNEL_RECORD_LIMIT + 1);
+    // A link is not read, as the engine reads none.
+    const elsewhere = join(s.root, "elsewhere.json");
+    writeFileSync(elsewhere, '{"added":[]}');
+    rmSync(recordPath);
+    symlinkSync(elsewhere, recordPath);
+    expect(run(s, REMOVE_SCRIPT, [])?.has("tunnel")).toBe(false);
   });
 
   it("leaves a ~/.local/bin link that points elsewhere", () => {

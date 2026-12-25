@@ -256,6 +256,7 @@ Environment="CLAWTRATE_ENGINE_SERVICE=1"
 ExecStart="${node}" "${ENTRY}" "serve" "--home" "${home}"
 Restart=always
 RestartSec=5
+OOMPolicy=continue
 StandardOutput=append:${home}/service.log
 StandardError=append:${home}/service.log
 

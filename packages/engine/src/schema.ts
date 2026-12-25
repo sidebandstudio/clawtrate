@@ -1996,7 +1996,8 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // to it (`audience`), its link's own when null, and whether its words or files are someone else's
     // (`others`). `chat_files`: the files a message came with, as the service names them, and whether
     // they wait (0), are being fetched (1) or came (2).
-    // `chat_offers`: each line that offered a new chat, or began one, by the id its button names.
+    // `chat_offers`: each line that offered a new chat, or began one, by the id its button names,
+    // and each press on Post or Don't post that settled an answer, by its own (`line`: which).
     sql: `
       ALTER TABLE chat_events ADD COLUMN audience TEXT
         CHECK (audience IN ('private', 'shared'));

@@ -1,6 +1,6 @@
 // What a wait in the Simulator checks says when it runs out (#1218), that a wait for something to
-// show looks once more after it runs out (#5528), and how screen reads parse, retry and keep
-// failure artifacts (#2015).
+// show or go looks once more after it runs out (#5286, #5528), and how screen reads parse, retry
+// and keep failure artifacts (#2015).
 
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,6 +14,7 @@ import {
   until,
   waitFor,
   waitForLayout,
+  waitGone,
   whereAre,
   type MaestroChild,
   type MaestroRun,
@@ -57,51 +58,59 @@ describe("until", () => {
   });
 });
 
-describe("waitFor", () => {
-  const reply = { id: "reply" };
+describe("waitFor and waitGone", () => {
+  const stop = { id: "stop" };
+  const alone: Step = { extendedWaitUntil: { visible: stop, timeout: 60_000 } };
   /**
    * Run `step` as Maestro does on a slow runner, where each read of the screen takes 25 s and
-   * shows it as it was when the read began, against a reply that shows from `shownAt`. A wait
-   * reads until its time is up and stands on its last read, even one that began before the reply
-   * showed (#5528).
+   * shows it as it was when the read began, against Stop, there when `there` says so. A wait reads
+   * until its time is up and stands on its last read, even one that began before Stop showed or
+   * went (#5286, #5528).
    */
-  function run(step: Step, shownAt: number) {
+  function run(step: Step, there: (at: number) => boolean) {
     let now = 0;
     let reads = 0;
-    const shown = () => {
-      reads += 1;
-      const was = now >= shownAt;
-      now += 25_000;
-      return was;
-    };
     const passes = (command: Step): boolean => {
       if (typeof command === "string") throw new Error(`Unexpected command ${command}`);
       const [name, args] = Object.entries(command)[0] as [string, Record<string, unknown>];
       if (name === "runFlow") return (args.commands as Step[]).every(passes);
       if (name !== "extendedWaitUntil") throw new Error(`Unexpected command ${name}`);
-      expect(args.visible).toEqual(reply);
+      const shows = "visible" in args;
+      expect(shows ? args.visible : args.notVisible).toEqual(stop);
       const end = now + (args.timeout as number);
-      let seen: boolean;
+      let met: boolean;
       do {
-        seen = shown();
-      } while (!seen && now < end);
-      return seen || args.optional === true;
+        reads += 1;
+        met = there(now) === shows;
+        now += 25_000;
+      } while (!met && now < end);
+      return met || args.optional === true;
     };
     return { passed: passes(step), reads };
   }
+  const goesAt = (at: number) => (now: number) => now < at;
+  const showsAt = (at: number) => (now: number) => now >= at;
 
-  it("#5528: passes when the reply shows as the wait runs out, where one wait alone failed", () => {
-    const alone: Step = { extendedWaitUntil: { visible: reply, timeout: 60_000 } };
-    expect(run(alone, 55_000)).toEqual({ passed: false, reads: 3 });
-    expect(run(waitFor(reply, 60_000), 55_000)).toEqual({ passed: true, reads: 4 });
+  it("#5286: passes when Stop goes as the wait runs out, by one look after the wait's last read", () => {
+    expect(run(waitGone(stop, 60_000), goesAt(60_000))).toEqual({ passed: true, reads: 4 });
   });
 
-  it("#5528: still fails when the reply never shows", () => {
-    expect(run(waitFor(reply, 60_000), Infinity)).toEqual({ passed: false, reads: 4 });
+  it("#5286: still fails when Stop is there at that last look", () => {
+    expect(run(waitGone(stop, 60_000), goesAt(Infinity))).toEqual({ passed: false, reads: 4 });
   });
 
-  it("#5528: takes one read more than one wait alone when the reply is already there", () => {
-    expect(run(waitFor(reply, 60_000), 0)).toEqual({ passed: true, reads: 2 });
+  it("#5528: passes when Stop shows as the wait runs out, where one wait alone failed", () => {
+    expect(run(alone, showsAt(55_000))).toEqual({ passed: false, reads: 3 });
+    expect(run(waitFor(stop, 60_000), showsAt(55_000))).toEqual({ passed: true, reads: 4 });
+  });
+
+  it("#5528: still fails when Stop never shows", () => {
+    expect(run(waitFor(stop, 60_000), showsAt(Infinity))).toEqual({ passed: false, reads: 4 });
+  });
+
+  it("#5528: takes one read more than one wait alone when Stop is already there", () => {
+    expect(run(alone, showsAt(0))).toEqual({ passed: true, reads: 1 });
+    expect(run(waitFor(stop, 60_000), showsAt(0))).toEqual({ passed: true, reads: 2 });
   });
 });
 

@@ -3668,7 +3668,8 @@ describe("moving this computer's bots from the app, on a link held only while th
       "x".repeat(1024 * 1024 + 1),
     );
     const { move, shown } = kept(at);
-    await move(at.wren, at.otto);
+    // In whatever order they were chosen.
+    await move(at.otto, at.wren);
     await at.allowed(2);
     await settle(() =>
       expect(shown()).toMatchObject({

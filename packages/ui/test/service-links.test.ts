@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ownLinkAt } from "../src/connections/ServiceDialogs.tsx";
 import { groupNeeds, serviceGroups, stepKey } from "../src/connections/ServiceLinks.tsx";
 import {
+  apart,
   askUseMeans,
   endedNote,
   filesWords,
@@ -15,7 +16,7 @@ import {
   placeWords,
   SERVICE_WORDS,
   troubleLine,
-  workspaceTitle,
+  whereWords,
 } from "../src/connections/service-words.ts";
 
 const link = (over: Partial<ServiceLink>): ServiceLink => ({
@@ -75,7 +76,7 @@ describe("#4187: Slack and Discord in Connections", () => {
     expect(placeTitle(link({}))).toBe("Your direct messages with Clawtrate");
     expect(placeTitle(link({ by: "Rae" }))).toBe("Rae's direct messages with Clawtrate");
     expect(placeTitle(link({ service: "discord", place: "#rota", direct: false }))).toBe("#rota");
-    expect(placeTitle(link({ service: "discord" }))).toBe("A direct message");
+    expect(placeTitle(link({ service: "discord" }))).toBe("Your direct messages with Clawtrate");
     expect(placeWords(link({}))).toBe("your Slack messages");
     expect(placeWords(link({}), true)).toBe("your Slack messages in Harbour Press");
     expect(placeWords(link({ workspace: null }), true)).toBe("your Slack messages");
@@ -165,14 +166,59 @@ describe("#4187: Slack and Discord in Connections", () => {
     });
   });
 
-  it("#4187: names the place a page is for, and calls Discord's direct messages no server", () => {
-    expect(workspaceTitle(link({}))).toBe("Harbour Press");
-    expect(workspaceTitle(link({ workspace: null }))).toBe("A Slack workspace");
-    expect(workspaceTitle(link({ service: "discord", workspace: null }))).toBe(
-      "Direct messages in Discord",
+  it("#5454: a row says its Slack workspace, or its places in Discord, which names no server", () => {
+    expect(whereWords([link({})])).toBe("Harbour Press");
+    expect(whereWords([link({ workspace: null })])).toBe("A Slack workspace");
+    const direct = link({ service: "discord", workspace: null });
+    const channel = (place: string) => ({ ...direct, direct: false, place });
+    expect(whereWords([direct])).toBe("Direct messages");
+    expect(whereWords([channel("#rota")])).toBe("#rota");
+    // A thread's name begins as its person wrote it.
+    expect(whereWords([channel("late shift")])).toBe("late shift");
+    expect(movedWords(channel("late shift"), "Pip", "Otto")).toBe(
+      "late shift in Discord now goes to Otto, not Pip.",
     );
-    expect(workspaceTitle(link({ service: "discord", workspace: null, direct: false }))).toBe(
-      "A Discord server",
+    expect(whereWords([{ ...channel("#rota"), place: null }])).toMatch(/^The channel you linked/);
+    expect(whereWords([channel("#rota"), direct])).toBe("Direct messages and #rota");
+    // Another person's are direct messages too.
+    expect(whereWords([direct, { ...direct, by: "Rae" }])).toBe("Direct messages");
+    expect(whereWords([channel("#rota"), channel("#rota"), direct])).toBe(
+      "Direct messages and 2 more",
+    );
+  });
+
+  it("#5454: of two places with one name each says when it was linked, and no other does", () => {
+    const linkedAt = new Date(2026, 11, 22, 22, 10).getTime();
+    const tonight = new Date(2026, 11, 22, 23, 5).getTime();
+    const rota = link({ service: "discord", direct: false, place: "#rota", linkedAt });
+    const other = { ...rota, id: "b" };
+    const direct = link({ service: "discord", id: "c", linkedAt });
+    const said = (one: ServiceLink, all: ServiceLink[]) =>
+      apart(one, all, tonight).replace(/\s/gu, " ");
+    expect(said(rota, [rota, other, direct])).toBe(", linked at 10:10 PM");
+    expect(said(direct, [rota, other, direct])).toBe("");
+    expect(said(rota, [rota, direct, { ...other, place: "#desk" }])).toBe("");
+    // As with two accounts of theirs at Discord.
+    expect(said(direct, [direct, { ...direct, id: "d" }])).toBe(", linked at 10:10 PM");
+    // With no name its title has the time already.
+    const unnamed = { ...rota, place: null };
+    expect(said(unnamed, [unnamed, { ...unnamed, id: "b" }])).toBe("");
+  });
+
+  it("#5454: Discord is one row, whichever server a link is in, and the person's messages are theirs", () => {
+    const direct = link({ service: "discord", workspaceId: "@me", workspace: null });
+    const rota = { ...direct, id: "b", workspaceId: "880000000000000001", direct: false };
+    const other = { ...rota, id: "c", workspaceId: "880000000000000011" };
+    const slack = link({ id: "d", workspaceId: "T0OTHER" });
+    const groups = serviceGroups(state({ links: [direct, link({}), rota, other, slack] }));
+    expect(groups.map(({ service, links }) => [service, links.length])).toEqual([
+      ["discord", 3],
+      ["slack", 1],
+      ["slack", 1],
+    ]);
+    expect(placeWords(direct, true)).toBe("your Discord messages");
+    expect(movedWords(direct, "Otto", "Pip")).toBe(
+      "Your Discord messages now go to Pip, not Otto.",
     );
   });
 

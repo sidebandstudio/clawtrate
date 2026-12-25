@@ -159,6 +159,31 @@ it.each([undefined, "AB".repeat(32)])(
   },
 );
 
+it("#308: a Windows build signed after packaging keeps Restart unavailable pending the installed trial", async () => {
+  const flags = updateDefines({ CLAWTRATE_WINDOWS_SIGNING: "after-packaging" }, new Date());
+  vi.stubGlobal("__CLAWTRATE_SIGNED_WINDOWS__", JSON.parse(flags.__CLAWTRATE_SIGNED_WINDOWS__!));
+  const { startDesktopUpdates } = await import("../../src/main/update/build-info.ts");
+  const dir = tempDir();
+  try {
+    const service = await startDesktopUpdates({
+      version: "1.0.0",
+      packaged: true,
+      platform: "win32",
+      arch: "x64",
+      downloadDir: join(dir.path, "updates"),
+      store: { get: async () => null, set: async () => {} },
+      changed() {},
+      quitAfterLaunch() {},
+    });
+    expect(service.get().install).toEqual({
+      kind: "unavailable-in-this-build",
+      reason: "windows-install-pending-trial",
+    });
+  } finally {
+    dir.remove();
+  }
+});
+
 it("#4005: a packaged unsigned Windows x64 build installs, checking its feed with the release keys", async () => {
   vi.stubGlobal("__CLAWTRATE_NIGHTLY_UPDATE_FEED__", "https://windows.invalid/feed.json");
   const { UPDATE_KEYS } = await import("../../../../packages/engine/src/update-keys.ts");
