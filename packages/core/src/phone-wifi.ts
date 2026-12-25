@@ -143,3 +143,11 @@ export type TailscaleOff =
   | { kind: "off" }
   | { kind: "left"; entry: "changed" | "not-ours" }
   | { kind: "failed"; reason: Exclude<TailscaleProblem, "no-port" | "pending"> };
+
+/**
+ * A screen's look at Tailscale as it opens (`tunnel.look`): `looked`, and the state shows what the
+ * engine saw, now or a moment ago; `failed`, the look couldn't read Tailscale or the call failed, so
+ * nothing is known of the entry; `refused`, the host or the engine can't look, and the state stays
+ * as the engine last recorded it.
+ */
+export type TailscaleLook = { kind: "looked" } | { kind: "failed"; reason: "failed" | "refused" };

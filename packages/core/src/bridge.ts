@@ -106,6 +106,7 @@ import {
   type PhoneTailscaleCode,
   type PhoneWifiCode,
   type SharingOff,
+  type TailscaleLook,
   type TailscaleOff,
   type WifiOn,
 } from "./phone-wifi.ts";
@@ -398,6 +399,11 @@ export type BridgeCommand =
    */
   | { type: "phoneTailscaleCode"; engineId: string }
   | { type: "phoneTailscaleOff"; engineId: string }
+  /**
+   * The same engine made to look at Tailscale as the Sharing card or the phone's sheet opens, unless
+   * it just did. It turns nothing on or off; what it saw comes in the state.
+   */
+  | { type: "phoneTailscaleLook"; engineId: string }
   /**
    * Bots on a machine reached over SSH (`ssh-machines.ts`), answered by the desktop host on its
    * engine: list the person's machines, add one by its SSH name (its progress is in
@@ -2064,6 +2070,7 @@ export type BridgeResultByType = {
   sharingOff: SharingOff;
   phoneTailscaleCode: PhoneTailscaleCode;
   phoneTailscaleOff: TailscaleOff;
+  phoneTailscaleLook: TailscaleLook;
   machinesFound: FoundMachine[];
   machineAdd: MachineResult;
   machineConnectAgain: MachineResult;
@@ -5172,6 +5179,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: "phoneRemove", deviceId: command.deviceId };
     case "phoneTailscaleCode":
     case "phoneTailscaleOff":
+    case "phoneTailscaleLook":
       if (typeof command.engineId !== "string" || command.engineId.length > MAX_ID_CHARS)
         throw new Error("Invalid engine.");
       return { type: command.type, engineId: command.engineId };

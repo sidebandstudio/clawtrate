@@ -570,14 +570,14 @@ describe("#2112: a phone With Tailscale, on This PC and This Mac", () => {
     }
   });
 
-  it("opens on why the engine's last look says it can't, and only when the look has ended", () => {
+  it("opens on why the engine's last look says it can't, also while it looks again", () => {
     expect(knownTailscale({ ...idle, available: false, reason: "not-running" })).toEqual({
       kind: "problem",
       reason: "not-running",
     });
     expect(
       knownTailscale({ ...idle, looking: true, available: false, reason: "not-found" }),
-    ).toEqual({ kind: "idle" });
+    ).toEqual({ kind: "problem", reason: "not-found" });
     expect(knownTailscale({ ...idle, available: false })).toEqual({ kind: "idle" });
     expect(knownTailscale(idle)).toEqual({ kind: "idle" });
     expect(knownTailscale(undefined)).toEqual({ kind: "idle" });

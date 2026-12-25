@@ -9,7 +9,7 @@
 // Turn off Tailscale takes the entry down. Nothing here reaches this computer's own Tailscale, its
 // DNS or its network beyond loopback.
 import type { ClawtrateState } from "@clawtrate/core";
-import { startEngine, tailscaleStarter, type TunnelStarter } from "@clawtrate/engine";
+import { startEngine } from "@clawtrate/engine";
 import {
   createEngineClient,
   DEVICE_SESSION_ENDED,
@@ -20,7 +20,7 @@ import {
   type PairedDevice,
 } from "@clawtrate/engine-client";
 import { createPublicKey, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
-import { readdirSync, readFileSync, realpathSync, statSync, symlinkSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { connect as tcpConnect } from "node:net";
 import { join } from "node:path";
 import { connect as tlsConnect, createServer as createTlsServer, type TLSSocket } from "node:tls";
@@ -36,8 +36,8 @@ import {
 } from "../../../packages/engine-client/test/engine.ts";
 import {
   TAILSCALE_MARKER,
+  tailscaleHere,
   TAILSCALE_NAME,
-  windowsTailscaleStandIn,
 } from "../../../packages/engine/test/tailscale-stand-in.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { withOtherComputer, type KeptComputer } from "../src/host/other-computer.ts";
@@ -96,19 +96,6 @@ function certificateFor(key: KeyObject, name: string): string {
     .match(/.{1,64}/g)!
     .join("\n");
   return `-----BEGIN CERTIFICATE-----\n${lines}\n-----END CERTIFICATE-----\n`;
-}
-
-/** The stand-in program, and Tailscale's own starter for this system, given only its folder. */
-function tailscaleHere() {
-  // By its real path: a junction above the temporary folder would make the Windows lookup refuse.
-  const stand = windowsTailscaleStandIn(realpathSync.native(tempDir("tailscale-")));
-  if (process.platform === "win32") return { stand, starter: tailscaleStarter(stand.env, "win32") };
-  // Elsewhere the starter runs `tailscale` from the PATH it is given: this Node by that name, where
-  // it is, as one built on shared libraries finds them only from there.
-  const folder = join(stand.programFiles, "Tailscale");
-  symlinkSync(process.execPath, join(folder, "tailscale"));
-  const starter: TunnelStarter = tailscaleStarter({ ...stand.env, PATH: folder }, process.platform);
-  return { stand, starter };
 }
 
 /**
