@@ -464,7 +464,7 @@ export interface ChatGot {
   eventId: string;
   /**
    * `running` keeps the working line. Each other one is said in the service's fixed words.
-   * `changed`: it was asked before its person changed the bot there, or what that may do.
+   * `changed`: it was asked before its person linked or changed the bot there, or what that may do.
    */
   result: "running" | "waiting" | "refused" | "changed" | "duplicate" | "full" | "gone";
 }
