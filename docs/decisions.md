@@ -1151,8 +1151,9 @@ Clawtrate puts Codex's folder on the person's `PATH` itself, before Codex's scri
 
 - Only the person's own `PATH`, never the PC's, and only for Codex. Claude Code's script doesn't touch it. The page says so before the press.
 - It is read again right before each write, so another program's change is kept. Windows has no way to compare and write in one step, so a change in the instant between the two can still be lost, as with any program that edits the `PATH`.
-- It is compared again after the installer has ended. If a later script writes it anyway and only filled in the variables, the stored text goes back. If anything else changed, Clawtrate leaves it and says so. It can't tell the installer from another program, so it names both.
+- It is compared again after the installer has ended. If a later script writes it anyway, it leaves exactly the stored text with the variables filled in, as plain text. Then the stored text goes back. Any other text or kind is somebody's edit, also when it comes to the same folders. Clawtrate leaves it and says so. It can't tell the installer from another program, so it names both.
 - After a failed install the folder goes again, but only if this install put it there and Codex isn't in it.
 - The engine does those last two steps, in a PowerShell of their own, because the time limit or quitting Clawtrate ends the one that ran the installer. After a crash nobody does them. One harmless folder stays on the `PATH`, and the next install takes it as already there.
+- Those steps can be cut off or fail, most likely when the person quits on a slow PC. If the script had written the `PATH` by then, it stays filled in and nobody is told. Clawtrate doesn't put a `PATH` back at a later start, because nobody pressed anything then. [The engine guide](engine-v2.md#installs) names the other limits.
 
 The attempt's folder has permissions of its own. The engine's home can be put anywhere, also in a folder that other people of the PC may write to. The person owns the folder and has all rights, and the system may read it so that an antivirus works. An administrator can still take it over, as they can the engine.

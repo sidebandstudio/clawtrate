@@ -247,12 +247,16 @@ async function holder(
  * the write although it is.
  */
 const CODEX_PATH = `
-$folder=$env:LOCALAPPDATA+'\\Programs\\OpenAI\\Codex\\bin'
+$folder=Join-Path $env:LOCALAPPDATA 'Programs\\OpenAI\\Codex\\bin'
 $user=[Environment]::GetEnvironmentVariable('Path','User')
 $on=@("$user".Split(';') | Where-Object {$_.TrimEnd('\\') -ieq $folder}).Count -gt 0
 if ($on -and $case.does.rewrites) {[Environment]::SetEnvironmentVariable('Path',$user,'User')}
 if (!$on) {[Environment]::SetEnvironmentVariable('Path',$(if ($user) {"$folder;$user"} else {$folder}),'User')}
 `;
+
+/** Ends it before anything may write, unless what .NET reads as the person's is a stand-in. */
+const ONLY_STAND_IN =
+  "if ([Environment]::GetEnvironmentVariable('STAND_IN','User') -ne 'yes') {throw 'no stand-in'}";
 
 /** A script line that leaves a file named `name` in the profile: proof that the script ran. */
 const leave = (name: string) => `[IO.File]::WriteAllText("$env:USERPROFILE\\${name}", 'ran')`;
@@ -634,6 +638,11 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
         does?: { program?: true; rewrites?: true; replaces?: string };
         /** What another program adds to the PATH while it runs. */
         other?: string;
+        /** What a person edits meanwhile: a text in place of another, or the value's kind. */
+        edits?: [from: string, to: string];
+        repairs?: true;
+        /** The local application data's folder ends in a backslash. */
+        slash?: true;
         /** Without the engine's two steps: the stand-in alone. */
         alone?: true;
         ends: [text: string, kind: string];
@@ -703,6 +712,34 @@ describe.runIf(process.platform === "win32")("an install on a Windows PC", () =>
           ends: [`${bin};${filled}${other}`, "String"],
           how: "82",
         },
+        // Edits that come to the same folders are edits all the same.
+        ...Object.fromEntries(
+          [true, false].flatMap((good): [string, Case][] => {
+            const does = good ? { does: program } : {};
+            const front = good ? `${bin};` : "";
+            const when = good ? "" : ", failed";
+            return [
+              [
+                `a person's variable for a full path${when}`,
+                {
+                  ...{ was: [`${place.home}\\go\\bin;%NOPE%`, X], ...does },
+                  edits: [`${place.home}\\go\\bin`, "%USERPROFILE%\\go\\bin"],
+                  ...{ ends: [`${front}%USERPROFILE%\\go\\bin;%NOPE%`, X], how: "82" },
+                },
+              ],
+              [
+                `a person's repair of the kind${when}`,
+                {
+                  ...{ was: ["%USERPROFILE%\\go\\bin", "String"], ...does, repairs: true },
+                  ...{ ends: [`${front}%USERPROFILE%\\go\\bin`, X], how: "82" },
+                },
+              ],
+            ];
+          }),
+        ),
+        "a local folder that ends in a backslash": {
+          ...{ was: [own, X], does: program, slash: true, ends: [`${bin};${own}`, X], how: "0" },
+        },
         // The control: the same stand-in, without the engine's steps, spoils it.
         "the installer alone": {
           ...{ was: [own, X], does: program, alone: true },
@@ -728,6 +765,9 @@ $person=Open-Hive '${at("table.dat")}'
 $code=$hives::RegOverridePredefKey([IntPtr]::new(-2147483647),$person.Handle.DangerousGetHandle())
 if ($code -ne 0) {throw "no stand-in: $code"}
 $store=$person.CreateSubKey('Environment')
+$store.SetValue('STAND_IN','yes')
+${ONLY_STAND_IN}
+$local=$env:LOCALAPPDATA
 $program='${join(bin, "codex.exe")}'
 $file='${at(WINDOWS_SCRIPT)}'
 $env:CLAWTRATE_PATH_KEPT='${at("path.txt")}'
@@ -735,6 +775,7 @@ function Get-Raw {[string]$store.GetValue('Path','','DoNotExpandEnvironmentNames
 function Get-RawKind {if ($store.GetValueNames() -contains 'Path') {[string]$store.GetValueKind('Path')} else {''}}
 $cases=[IO.File]::ReadAllText('${at("cases.json")}') | ConvertFrom-Json
 $all=foreach ($case in $cases) {
+  $env:LOCALAPPDATA=$local+$(if ($case.slash) {'\\'})
   $store.DeleteValue('Path',$false)
   if ($case.was[1]) {$store.SetValue('Path',$case.was[0],$case.was[1])}
   if ([IO.File]::Exists($program)) {[IO.File]::Delete($program)}
@@ -744,6 +785,8 @@ ${add}
   }} catch {$how='refused'}}
   if ($how -eq 'ran') {
     if ($case.other) {$store.SetValue('Path',(Get-Raw)+$case.other,(Get-RawKind))}
+    if ($case.edits) {$store.SetValue('Path',(Get-Raw).Replace($case.edits[0],$case.edits[1]),(Get-RawKind))}
+    if ($case.repairs) {$store.SetValue('Path',(Get-Raw),'ExpandString')}
 ${CODEX_PATH}
     if ($case.does.replaces) {[Environment]::SetEnvironmentVariable('Path',$case.does.replaces,'User')}
     if ($case.does.program) {[IO.File]::WriteAllText($program,'')}
@@ -783,8 +826,7 @@ ${settle}
       const refusing = scopes(place, has, set("$person", OWN_POLICY, "'RemoteSigned'"));
       const script = [
         "$ErrorActionPreference='Stop'",
-        // Nothing here may write to the real one.
-        "if ([Environment]::GetEnvironmentVariable('STAND_IN','User') -ne 'yes') {throw 'no stand-in'}",
+        ONLY_STAND_IN,
         "$case=$null",
         CODEX_PATH,
         leave("stalled.txt"),
@@ -813,6 +855,7 @@ $env:CLAWTRATE_PATH_KEPT='${join(dirname(first.path), WINDOWS_PATH_KEPT)}'
 $person=Open-Hive '${open.hives[1]}'
 $other=Open-Hive '${refusing.hives[1]}'
 if ($hives::RegOverridePredefKey([IntPtr]::new(-2147483647),$person.Handle.DangerousGetHandle()) -ne 0) {throw 'no stand-in'}
+${ONLY_STAND_IN}
 function Show($hive) {
   $key=$hive.OpenSubKey('Environment')
   [string]$key.GetValueKind('Path')+' '+$key.GetValue('Path','','DoNotExpandEnvironmentNames')

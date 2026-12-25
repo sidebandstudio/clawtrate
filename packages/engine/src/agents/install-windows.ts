@@ -171,7 +171,8 @@ const PATH_MAX_CHARS = 32_766;
  * there is none. Every read is of the registry, and each write comes right after one.
  */
 const PATH_CODE = [
-  "$bin=$env:LOCALAPPDATA+'\\Programs\\OpenAI\\Codex\\bin'",
+  // One backslash between the two, as the script joins them, also where the first ends in one.
+  "$bin=$env:LOCALAPPDATA.TrimEnd('\\')+'\\Programs\\OpenAI\\Codex\\bin'",
   "$key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true)",
   "function Read-Path {",
   "if ($key.GetValueNames() -notcontains 'Path') {return @{Text='';Kind=''}}",
@@ -226,8 +227,10 @@ const PATH_SETTLE = [
   "$want=if ($out) {$was} else {$ours}",
   "$now=Read-Path",
   "if ((Test-Same $now $was) -or (Test-Same $now $want)) {exit 0}",
-  // As the holder left it, or with its variables filled in and nothing else: put as it should be.
-  "if (Test-Text (Get-Filled $now) (Get-Filled $ours)) {Write-Path $want; exit 0}",
+  // As the holder left it, or exactly what the script writes, that text filled in and stored as
+  // plain text: put as it should be. Any other text or kind is somebody's edit, also one that
+  // comes to the same folders.
+  "if ((Test-Same $now $ours) -or ($now.Kind -eq 'String' -and (Test-Text $now.Text (Get-Filled $ours)))) {Write-Path $want; exit 0}",
   // Something else changed it: that stays. Only the holder's own entry is taken out of it.
   "if ($out) {",
   "$left=[Collections.Generic.List[string]]$now.Text.Split(';')",

@@ -1770,7 +1770,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /**
    * On Windows, the person's PATH put right once Codex's installer has ended, where the holder began
    * to add to it. True when something else changed it meanwhile. One that can't be started or doesn't
-   * end in time leaves it: at worst Codex's folder stays on it, and the next install goes on from it.
+   * end in time leaves it as the installer did, and nobody is told: Codex's folder stays on it, and
+   * the next install goes on from it.
    */
   const settlePath = async (script: string): Promise<boolean> => {
     const kept = join(dirname(script), WINDOWS_PATH_KEPT);

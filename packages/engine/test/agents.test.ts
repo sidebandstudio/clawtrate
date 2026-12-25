@@ -3516,7 +3516,9 @@ describe("an install on Windows", () => {
       "C:\\x\\path.txt",
     );
     for (const each of [code, right.args.at(-1)!]) {
-      expect(each).toContain("$bin=$env:LOCALAPPDATA+'\\Programs\\OpenAI\\Codex\\bin'");
+      expect(each).toContain(
+        "$bin=$env:LOCALAPPDATA.TrimEnd('\\')+'\\Programs\\OpenAI\\Codex\\bin'",
+      );
       expect(each).toContain(
         "[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true)",
       );
@@ -3537,6 +3539,11 @@ describe("an install on Windows", () => {
     expect(order).toEqual([...order].toSorted((a, b) => a - b));
     expect(order).not.toContain(-1);
     expect(right.args.at(-1)).toContain("$now=Read-Path\nif (");
+    // Put back only from what the holder wrote or exactly what the script would: every other text
+    // or kind is an edit, also one that comes to the same folders.
+    expect(right.args.at(-1)).toContain(
+      "if ((Test-Same $now $ours) -or ($now.Kind -eq 'String' -and (Test-Text $now.Text (Get-Filled $ours)))) {Write-Path $want; exit 0}\n",
+    );
   });
 
   it("#2109: however Codex's installer ended, the engine puts the person's PATH right before the attempt's folder goes, and says when something else changed it", async () => {
