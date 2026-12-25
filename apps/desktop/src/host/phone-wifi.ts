@@ -333,7 +333,7 @@ export interface PhoneWifiHost {
    */
   tailscaleCode(engineId: string, caller: () => boolean): Promise<PhoneTailscaleCode>;
   tailscaleOff(engineId: string, caller: () => boolean): Promise<TailscaleOff>;
-  /** A look at Tailscale on that engine, beside either ask: it changes nothing. */
+  /** A look at Tailscale on that engine, beside either ask: it asks for no change. */
   tailscaleLook(engineId: string, caller: () => boolean): Promise<TailscaleLook>;
   renewKey(caller: () => boolean): Promise<EngineKeyRenewal>;
   /** Stops following the engine's word that a code was redeemed. */
