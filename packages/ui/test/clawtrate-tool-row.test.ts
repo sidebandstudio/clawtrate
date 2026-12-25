@@ -343,6 +343,11 @@ describe("a Clawtrate tool row's title", () => {
     });
   });
 
+  it("#5686: says a make_bot that made nothing suggested a bot", () => {
+    expect(row("make_bot")?.done).toBe("Created a bot");
+    expect(row("make_bot", undefined, { existed: true })?.done).toBe("Suggested a bot");
+  });
+
   it.each([
     ["schedule_check_in", "Scheduled a routine", "Already scheduled a routine"],
     ["send_file", "Sent a file", "Already sent a file"],

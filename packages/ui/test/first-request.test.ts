@@ -40,6 +40,7 @@ import {
   choicesUsable,
   CREATE,
   CREATE_AND_ASK,
+  createCommand,
   createOutcome,
   createRefusedWords,
   draftHere,
@@ -49,12 +50,14 @@ import {
   firstDraft,
   firstRequestAsk,
   heldAskFor,
+  isSuggested,
   keptAttempt,
   madeAlready,
   madeAway,
   madeBotNow,
   notMadeStill,
   openFrom,
+  openSuggested,
   type HeldAsk,
   type HeldDraft,
   type Listing,
@@ -604,6 +607,31 @@ describe("New bot's first request", () => {
     expect(recall(firstDraft(ON))).toBe(mine);
     expect(recall(firstDraft("another"))).toBe(theirs);
     expect(openedDraft()).toBeNull();
+  });
+
+  it("#5686: New bot opened from a bot's suggestion has its name and job, and the person's own draft comes back after", () => {
+    const own = { draft: { name: "Ada", request: "Plan my week." }, step: "account" };
+    remember("new-bot", own);
+    const proposal = { messageId: "m1", proposalId: "p1" };
+    openSuggested({ name: "Maple", job: "Plans the week.", proposal, on: ON });
+    expect(isSuggested(own)).toBe(false);
+    expect(isSuggested(recall("new-bot"))).toBe(true);
+    expect(openedDraft()).toEqual({
+      draft: { name: "Maple", job: "Plans the week.", suggested: { proposal, on: ON } },
+      step: "look",
+    });
+    // Another suggestion takes its place, and the card has the first one's words.
+    openSuggested({ name: "Fern", job: "Waters.", proposal, on: ON });
+    remember("new-bot", null);
+    expect(openedDraft()).toBe(own);
+    remember("new-bot", null);
+    expect(openedDraft()).toBeNull();
+  });
+
+  it("#5686: a Create from a suggestion names its card on every try, and any other names none", () => {
+    const proposal = { messageId: "m1", proposalId: "p1" };
+    expect(createCommand({ ...CHOSE, proposal }, STAMP, "c1")).toMatchObject({ proposal });
+    expect(createCommand(CHOSE, STAMP, "c1")).not.toHaveProperty("proposal");
   });
 
   it("#3931: what was said of a Create that couldn't be confirmed is dropped once it goes again or ends", () => {
