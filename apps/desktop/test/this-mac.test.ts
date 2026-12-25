@@ -994,10 +994,13 @@ describe("a wait for a yes", () => {
     const at = mac();
     const there = await background(at.home, { waitForYes: "always" });
     const tablet = await answering(there.owner, there.port);
-    const own = heldWaits(4_001);
+    const own = heldWaits(4_001, 5_001);
     const { told, open } = tellsOfWait(leaving ? closesAfter(dial, () => leaving(tablet)) : dial);
-    const app = await start(at, { open, pairMs: 4_001, startMs: 50 });
+    const opening = start(at, { open, pairMs: 4_001, startMs: 5_001 });
     await told;
+    // Its start is over only once the wait is there, however slow this computer is.
+    own.pass(5_001);
+    const app = await opening;
     own.pass(4_001);
     return { at, there, tablet, app };
   }
