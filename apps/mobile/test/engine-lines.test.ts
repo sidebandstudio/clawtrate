@@ -171,6 +171,27 @@ describe("the engine's lines on iPhone", () => {
     ]);
   });
 
+  it("#5616: the line of a bot that moved here on an agent that decides by itself when it asks says so, in place of whether it asks", () => {
+    const moved: Line = {
+      kind: "bot-moved",
+      botId: "fern",
+      from: "MacBook",
+      permissions: "ask",
+      decides: "Kiro",
+      routines: 1,
+    };
+    expect(rowsFor([moved])).toEqual([
+      {
+        kind: "engine-line",
+        id: "0",
+        before:
+          "Ada moved here from MacBook, and keeps working there. Kiro decides by itself when it asks. One of Ada's routines is on.",
+        path: null,
+        after: "",
+      },
+    ]);
+  });
+
   it("#4322: leaves out the card of a bot team a bot proposed, which only the computer's app draws", () => {
     const line: Line = {
       ...{ kind: "bot-team-proposed", botId: "ada", proposalId: "p", teamId: null, revision: null },

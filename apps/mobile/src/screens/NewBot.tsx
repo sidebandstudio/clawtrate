@@ -14,6 +14,8 @@ import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import type Svg from "react-native-svg";
 import { jobGiven, JOB_PROMPT, type SetupAsk } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import { createOutcome } from "../../../../packages/ui/src/bots/first-request.ts";
+import { DECIDES_WORDS, decidesItself } from "../../../../packages/ui/src/bots/decides-itself.ts";
+import { agentWord } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import {
   accountGroups,
   accountLine,
@@ -222,8 +224,7 @@ function NewBot({
   }, [draft.account, named, onAccount, setDraft]);
   const plan = currentRead ? accountPlan(accounts, draft.account) : null;
   // Only the engine keeps it; an agent it can't hold to ask first keeps working without asking.
-  const canAskFirst =
-    state.engineAgents?.find((each) => each.agent === plan?.provider)?.canAskFirst !== false;
+  const canAskFirst = !decidesItself(state.engineAgents, plan?.provider);
   const permissions = canAskFirst ? (draft.permissions ?? "ask") : "full";
   const creation = same ? accounts.creation : null;
   const partial = creation?.status === "partial" ? creation : null;
@@ -556,6 +557,16 @@ function NewBot({
                     </Txt>
                     <Txt>{levelWord(plan.effort)}</Txt>
                   </View>
+                </View>
+              )}
+              {engine && plan && !canAskFirst && (
+                <View style={{ gap: 4 }}>
+                  <Txt accessibilityRole="header" size={13} color="text-muted">
+                    {ASK_FIRST_LABEL}
+                  </Txt>
+                  <Txt testID="new-bot-decides-itself">
+                    {DECIDES_WORDS.row(agentWord(plan.provider))}
+                  </Txt>
                 </View>
               )}
               {engine && plan && canAskFirst && (

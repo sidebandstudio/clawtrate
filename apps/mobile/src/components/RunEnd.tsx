@@ -43,6 +43,7 @@ import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { endingOf, type TurnErrorEnding } from "../../../../packages/ui/src/live.ts";
 import { failedRunOffer, startedChat } from "../../../../packages/ui/src/routines/runnable.ts";
 import { screenStamp, shownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { useYesToChange } from "../decides-itself.ts";
 import { scrubValue } from "../presentation/action-details.ts";
 import { refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import {
@@ -386,8 +387,9 @@ export function TurnError({
       });
   };
 
+  const yesTo = useYesToChange();
   /** Move: one write, the Mac's (`UsedUp`), the bot's model and effort kept. */
-  const move = async () => {
+  const move = async (withoutAsking?: string) => {
     if (!other || !binding || pressing.current) return;
     pressing.current = true;
     setRefused(null);
@@ -400,6 +402,7 @@ export function TurnError({
         provider: other.provider,
         model: binding.model ?? "",
         effort: binding.effort,
+        ...(withoutAsking === undefined ? {} : { withoutAsking }),
         stamp: await screenStamp(
           { getState: client.store.get, subscribe: client.store.subscribe },
           state.accounts.readOn ?? shownStamp(state.connection),
@@ -539,7 +542,15 @@ export function TurnError({
               variant="primary"
               busy={moving}
               disabled={moving}
-              onPress={() => void move()}
+              onPress={() =>
+                yesTo(
+                  state,
+                  state.bots.find((each) => each.id === env.botId),
+                  other.provider,
+                  subscriptionName(other, accounts, "inside"),
+                  (withoutAsking) => void move(withoutAsking),
+                )
+              }
             />
           )}
           {runsNow && (

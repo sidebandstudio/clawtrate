@@ -171,10 +171,12 @@ async function sheet(
     engine?: true;
     simulator?: true;
     nodes?: (node: ReactElement) => object | null;
+    engineAgents?: ClawtrateState["engineAgents"];
   },
 ) {
   let state: ClawtrateState = {
     ...initialState,
+    ...(options?.engineAgents && { engineAgents: options.engineAgents }),
     connection: {
       ...initialState.connection,
       ...stamp,
@@ -799,6 +801,24 @@ describe("New bot on iPhone", () => {
     await gateway.job();
     await gateway.press("new-bot-next");
     expect(gateway.text()).not.toContain("Ask me first");
+  });
+
+  it("#5616: on an agent that decides by itself when it asks, New bot says so in the place of Ask before changes", async () => {
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [{ ...account, id: "kiro:work", provider: "kiro" }],
+      models: agentModels("kiro", { sequence: 0, bots: [], tasks: [], subscriptions: [] }),
+      engineAgents: [{ agent: "kiro", canAskFirst: false }] as ClawtrateState["engineAgents"],
+    });
+    await ui.job();
+    await ui.press("new-bot-next");
+    expect(ui.host("new-bot-decides-itself").props.children).toBe("Kiro decides this itself.");
+    expect(ui.text()).toContain("Ask before changes");
+    expect(ui.text()).not.toContain("Ask me first");
+    await ui.press("new-bot-create");
+    expect(ui.send).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "createBot", provider: "kiro", permissions: "full" }),
+    );
   });
 
   it("#1430: Create pressed again after a lost answer goes under the same id and opens the bot made", async () => {
