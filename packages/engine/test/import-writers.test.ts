@@ -19,8 +19,8 @@ import {
 import { movedFor, whoseMessages } from "../src/devices/whose.ts";
 import { readTask } from "../src/tools/read-task.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
-import { NOT_GIVEN_TEXT, notGivenLine } from "../src/turns/brought.ts";
-import { broughtIntro, taskHandoff } from "../src/turns/handoff.ts";
+import { NOT_GIVEN_TEXT, notGivenLine, READ_NOTE } from "../src/turns/brought.ts";
+import { taskHandoff } from "../src/turns/handoff.ts";
 import { FRESH_START_TEXT } from "../src/import/record.ts";
 import type { ImportFrom } from "../src/import/work.ts";
 import { WRITERS_LEFT_LINE } from "../src/import/writers.ts";
@@ -45,6 +45,7 @@ const CHATS: [title: string, key: string, ...extras: object[]][] = [
   ["gmail", "hook:gmail:m1", {}],
   ["app", "dashboard:1", TYPED],
   ["old", "dashboard:2", {}],
+  ["both", "dashboard:3", TYPED, TYPED, {}, TYPED, TYPED],
   ["quiet", "telegram:direct:5", {}, {}, {}],
   ["mixed", "telegram:direct:6", {}, {}, sender("Kim"), {}, {}],
   ["nameless", "telegram:group:-8", {}, {}],
@@ -205,7 +206,11 @@ function givenOf(record: EngineRecord, text: string) {
   const context = { botId, taskId, record } as ToolContext;
   const reads = async (input: Record<string, unknown> = {}) => {
     const { text: answer } = (await readTask.run(input, context)) as { text: string };
-    return JSON.parse(answer) as { messages: { text: string; from?: string }[]; earlier: string };
+    return JSON.parse(answer) as {
+      messages: { text: string; from?: string }[];
+      earlier: string;
+      note?: string;
+    };
   };
   const idOf = (said: string) =>
     record.snapshot(taskId).messages.find((each) => each.text === said)!.id;
@@ -213,7 +218,7 @@ function givenOf(record: EngineRecord, text: string) {
   return { handed: taskHandoff(record, input)!, reads, idOf };
 }
 
-it("#5717: a message never answered in a chat brought over is given when the person wrote it, marked as that", async () => {
+it("#5717: of a chat brought over a bot is given what the person wrote and what it said to that", async () => {
   const { record } = await broughtOver([TYPED, {}, sender("Robin"), TYPED]);
   const { handed, reads, idOf } = givenOf(record, "main 0");
   for (const text of ["main 0", "main 3"])
@@ -233,14 +238,28 @@ it("#5717: a message never answered in a chat brought over is given when the per
   expect(await texts({ before: idOf("main 2") })).toEqual(["main 0", NOT_GIVEN_TEXT]);
 });
 
-it("#5717: a message answered in a chat brought over is given, whoever wrote it, wherever its answer is read", async () => {
+it("#5717: a bot goes on from a chat brought over when the person is known to have written in it, and can read any", async () => {
   const { record } = await broughtOver();
-  const { handed, reads, idOf } = givenOf(record, "mixed 3");
-  for (const text of ["mixed", "mixed 2", "mixed 3", "mixed 5"])
-    expect(handed).toContain(`]\n${text}\n`);
-  expect(handed).not.toContain("never answered,");
-  expect(handed).not.toContain("given to you, as");
-  // Its answer comes after the page.
+  const goesOn = (text: string) => {
+    const taskId = chatOf(record, text);
+    return record.view((state) => state.broughtFrom(taskId))!.goesOn;
+  };
+  // Whole, with the bot's answer.
+  const { handed } = givenOf(record, "app");
+  expect(handed).toMatch(/\[The person, brought over, [-:\d ]+\]\napp\n/u);
+  expect(handed).toMatch(/\[You, brought over, [-:\d ]+\]\nDone\./u);
+  expect(handed).not.toContain("given to you");
+  expect(goesOn("app")).toBe(true);
+  // One whose writers aren't the person, or aren't known: nothing of it, nor of what the bot said.
+  for (const text of ["mixed 3", "group", "webhook", "old"]) {
+    expect(givenOf(record, text).handed).toBeUndefined();
+    expect(goesOn(text)).toBe(false);
+  }
+  // It reads it all the same, each message with who wrote it, wherever its answer stands.
+  const { reads, idOf } = givenOf(record, "mixed 3");
+  const whole = await reads();
+  expect(whole.messages.map(({ text }) => text)).toContain("mixed 3");
+  expect(whole.note).toBe(READ_NOTE);
   const page = await reads({ before: record.snapshot(chatOf(record, "mixed 3")).messages[5]!.id });
   expect(page.messages.at(-1)).toMatchObject({ text: "mixed 3", from: "Kim, in OpenClaw" });
   expect((await reads({ message_id: idOf("mixed 3") })).messages).toMatchObject([
@@ -248,12 +267,22 @@ it("#5717: a message answered in a chat brought over is given, whoever wrote it,
   ]);
 });
 
-it("#5717: a bot that is given nothing of a chat brought over is told so", async () => {
-  const { record } = await broughtOver([{}]);
-  const { handed } = givenOf(record, "main 0");
-  expect(handed).toContain(broughtIntro("openclaw", false));
-  expect(handed).toContain(notGivenLine(1));
-  expect(handed).not.toContain("main 0");
+it("#5717: of a chat others may have written in, a bot is given all the person wrote, and what it said before", async () => {
+  const { record } = await broughtOver();
+  const { handed, reads } = givenOf(record, "both");
+  const said = (text: string) =>
+    [...handed.matchAll(/^\[(.+?), brought over, [-:\d ]+\]\n(.+)$/gmu)]
+      .filter(([, , words]) => words === text)
+      .map(([, who]) => who);
+  for (const text of ["both", "both 2", "both 4", "both 5"])
+    expect(said(text)).toEqual(["The person"]);
+  expect(said("Done.")).toEqual(["You", "You"]);
+  expect(handed).not.toContain("both 3");
+  expect(handed.split(notGivenLine(1))).toHaveLength(2);
+  // It can read the rest.
+  const texts = (await reads()).messages.map(({ text }) => text);
+  expect(texts).toContain("both 3");
+  expect(texts.filter((text) => text === "Done.")).toHaveLength(5);
 });
 
 it("the person finds a chat brought over from OpenClaw in search, with who wrote each message", async () => {
@@ -303,12 +332,10 @@ it("a one-to-one chat brought over from OpenClaw says once that it isn't known w
   expect(people.map(({ id }) => whose.get(id)?.from?.name)).toEqual(shown.slice(3));
 });
 
-it("the bot of a one-to-one chat brought over from OpenClaw is told of each message who wrote it", async () => {
+it("the bot of a one-to-one chat brought over from OpenClaw reads of each message who wrote it, or that nobody knows", async () => {
   const { record } = await broughtOver();
   const taskId = chatOf(record, "quiet");
   const task = record.snapshot(taskId).task!;
-  const history = taskHandoff(record, { taskId, before: "none", timeZone: "UTC", readTask: true })!;
-  expect(history.split(NOT_KNOWN)).toHaveLength(4);
   const context = { botId: task.botId, taskId, record } as ToolContext;
   const { text } = (await readTask.run({ task_id: taskId }, context)) as { text: string };
   const told = (JSON.parse(text).messages as { text: string; from?: string }[]).filter(
@@ -316,7 +343,6 @@ it("the bot of a one-to-one chat brought over from OpenClaw is told of each mess
   );
   const someone = `Someone (${NOT_KNOWN})`;
   expect(told.map(({ from }) => from)).toEqual([someone, someone, someone]);
-  expect(history).toContain(`[${someone}, `);
 });
 
 it("every message brought over whose writer isn't known says so, with a label or none", async () => {
@@ -328,8 +354,8 @@ it("every message brought over whose writer isn't known says so, with a label or
     );
   const unknown = people.filter((each) => each.writerUnknown).map(({ text }) => text);
   const nameless = Object.keys(NAMED).filter((text) => NAMED[text] === NOT_KNOWN);
-  // "old" names nobody and has no label.
-  expect(unknown.sort()).toEqual([...nameless, ...SAME, "old"].sort());
+  // "old" and "both 3" name nobody and have no label.
+  expect(unknown.sort()).toEqual([...nameless, ...SAME, "old", "both 3"].sort());
   expect(Object.keys(labels())).not.toContain("quiet 2");
   // Its run's end wasn't kept, whoever wrote it.
   expect(people.every((each) => each.broughtOver)).toBe(true);

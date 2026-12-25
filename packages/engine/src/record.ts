@@ -31,7 +31,7 @@ import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
 import { libraryRows, type LibraryRows } from "./library/rows.ts";
 import { accountsClosedOn, cardsOverAccounts } from "./chat/work.ts";
-import { broughtFrom, markLines, shellImport, type Product } from "./import/record.ts";
+import { broughtFrom, markLines, othersIn, shellImport, type Product } from "./import/record.ts";
 import { endedCardFiles } from "./tools/put.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
@@ -287,8 +287,8 @@ export class EngineRecord {
   /**
    * The same for a new conversation of the task's agent: the newest `limit` messages said in the task
    * here and, past those, the first one. Where its bot goes on from a chat brought over, `brought` has
-   * the newest of that chat, but none while anything said here is left out. Elsewhere what a line
-   * says was brought over is in neither, whenever it came.
+   * the newest of that chat, but none while anything said here is left out. Elsewhere what was brought
+   * over is in neither, whenever it came.
    */
   history(
     taskId: string,
@@ -296,20 +296,25 @@ export class EngineRecord {
   ): {
     here: { messages: Message[]; earlier: boolean };
     opening?: Message | undefined;
-    brought?: { messages: Message[]; earlier: boolean; product: Product };
+    brought?: {
+      messages: Message[];
+      earlier: boolean;
+      product: Product;
+      others?: { count: number; since: number } | undefined;
+    };
   } {
     const db = this.#db;
     const read = () => {
       const from = broughtFrom(db, taskId);
-      const goesOn = from?.goesOn === true;
-      const part = goesOn ? "here" : "untilLine";
-      const here = log.page(db, taskId, { limit, given: part });
+      const part = from && "here";
+      const here = log.page(db, taskId, { limit, given: part ?? true });
       const opening = here.earlier ? log.opening(db, taskId, part) : undefined;
-      if (!goesOn) return { here, opening };
+      if (!from?.goesOn) return { here, opening };
       const brought = here.earlier
         ? { messages: [], earlier: true }
         : log.page(db, taskId, { limit, given: "brought" });
-      return { here, opening, brought: { ...brought, product: from.product } };
+      const others = othersIn(db, taskId);
+      return { here, opening, brought: { ...brought, product: from.product, others } };
     };
     return transaction(db, read, "DEFERRED");
   }

@@ -73,18 +73,10 @@ const GIVEN = `AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL
   AND COALESCE(json_extract(line_json, '$.kind'), '') <> 'bot-changed'`;
 
 /**
- * What was said in the task `?1` here, and what an import wrote after its last line
- * (`import/record.ts`), if it wrote none yet: never what a line says was brought over.
- */
-const HERE = `AND (source IS NULL OR ordinal > COALESCE((SELECT max(ordinal) FROM messages
-  WHERE task_id = ?1 AND source LIKE 'import-line:%'), -9007199254740991))`;
-
-/**
- * The parts of a task whose bot goes on from a chat brought over (`StateView.broughtFrom`): what was
- * said in it here, and what was brought over.
+ * The parts of a task that holds a chat brought over (`StateView.broughtFrom`): what was said in it
+ * here, and what was brought over.
  */
 const PARTS = {
-  untilLine: HERE,
   here: "AND source IS NULL",
   brought: "AND source IS NOT NULL AND source NOT LIKE 'import-line:%'",
 };
@@ -126,11 +118,11 @@ export function broughtSince(
 export function opening(
   db: DatabaseSync,
   taskId: string,
-  part: keyof typeof PARTS,
+  part?: keyof typeof PARTS,
 ): Message | undefined {
   const row = db
     .prepare(
-      `SELECT * FROM messages WHERE task_id = ?1 AND role <> 'system' ${GIVEN} ${PARTS[part]}
+      `SELECT * FROM messages WHERE task_id = ?1 AND role <> 'system' ${GIVEN} ${part ? PARTS[part] : ""}
        ORDER BY ordinal LIMIT 1`,
     )
     .get(taskId);

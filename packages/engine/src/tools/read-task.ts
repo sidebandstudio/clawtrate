@@ -2,7 +2,7 @@ import { z } from "zod";
 import { guardMarks } from "@clawtrate/agents";
 import { cantBeGiven, keptFromCall } from "../connections/google-models.ts";
 import { writerTold } from "../moved-writer.ts";
-import { neverAnswered, NOT_GIVEN_TEXT } from "../turns/brought.ts";
+import { NOT_GIVEN_TEXT, notRead, READ_NOTE } from "../turns/brought.ts";
 import { withQuotes } from "../turns/quotes.ts";
 import { chatNoteText } from "../turns/chat-note.ts";
 import { linkRefusal, replyWords } from "../turns/commands.ts";
@@ -167,8 +167,7 @@ export const readTask = defineTool({
     // Of a chat brought over, what its bot isn't given is not read here either.
     const over = read.messages.find((message) => message.broughtOver);
     const notGiven =
-      over &&
-      neverAnswered(context.record, context.record.broughtSince(id, over.id, ANSWER_WITHIN)).others;
+      over && notRead(context.record, context.record.broughtSince(id, over.id, ANSWER_WITHIN));
     // Only a reply already given to this task can be expanded, and only from its bound first turn.
     const messages = read.messages.map((message) => {
       const { fromTask } = message;
@@ -223,6 +222,7 @@ export const readTask = defineTool({
         title: task.title,
         status: task.status,
         messages: shown.slice(from),
+        ...(over && { note: READ_NOTE }),
         left_out: from,
         earlier: from > 0 || earlier ? (messages[from]?.id ?? null) : null,
       });

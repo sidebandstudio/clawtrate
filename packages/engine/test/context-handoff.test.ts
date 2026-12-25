@@ -862,7 +862,12 @@ describe("a handoff's budget", () => {
     const handed = longTask(HANDOFF_READ_MESSAGES / 2 - 1, (commit, taskId) => {
       const brought = commit("import.messages", {
         taskId,
-        entries: [{ type: "message", source: "s1", role: "bot", text: "Old chat", at: 1000 }],
+        entries: [
+          {
+            ...{ type: "message", source: "s1", role: "person", text: "Old chat", at: 1000 },
+            by: { who: "owner", owners: true, in: "openclaw" },
+          },
+        ],
         line: { importId: "i1", product: "openclaw" },
       });
       expect(brought.receipt.status).toBe("accepted");

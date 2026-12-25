@@ -657,6 +657,7 @@ export function createSituation(options: {
       const facts = told(task, machine, work !== undefined);
       const without = notGiven?.(bot, machine) ?? [];
       const askFirst = (bot.askFirst ?? []).filter((tool) => !without.includes(tool));
+      const brought = record.view((state) => state.broughtFrom(task.id));
       const text = buildSituation({
         ...facts,
         ...(!elsewhere && { folder: bot.folder }),
@@ -675,12 +676,7 @@ export function createSituation(options: {
           ruleRefusal(bot.botRules, bot.folder, "Write", {
             file_path: join(bot.folder, "skills", "new", "SKILL.md"),
           }) === undefined,
-        ...(messages.some((message) => message.line?.kind === "fresh-start") && {
-          imported: {
-            taskId: task.id,
-            goesOn: messages.some(({ line }) => line?.kind === "fresh-start" && line.goesOn),
-          },
-        }),
+        ...(brought && { imported: { taskId: task.id, goesOn: brought.goesOn } }),
       });
       const own =
         bot.parts ??

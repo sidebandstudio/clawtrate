@@ -366,7 +366,8 @@ export interface StateView
   >;
   /**
    * The product a chat was brought over from, and whether its bot goes on from what came over: it
-   * does but where a line says it starts fresh. Undefined for any other task.
+   * does where the person is known to have written in it, but for a line that says otherwise.
+   * Undefined for any other task.
    */
   broughtFrom(taskId: string): { product: "openclaw" | "hermes"; goesOn: boolean } | undefined;
   /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */

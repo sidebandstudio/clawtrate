@@ -9,7 +9,7 @@ import { checkPicture } from "../bots/bot.ts";
 import { botWorkWaitingSql, createBot, pictureInput, WORKING } from "../bots/record.ts";
 import { othersWrote } from "../chat/tables.ts";
 import { localPerson } from "../connections/record.ts";
-import { landedWriter, type KeptWriter, type Writer } from "../moved-writer.ts";
+import { landedWriter, ownersOwn, type KeptWriter, type Writer } from "../moved-writer.ts";
 import { readMeta, transaction, writeMeta } from "../schema.ts";
 import { TASK_DECIDERS } from "../tasks/commands.ts";
 import { SEVERAL } from "../turns/speaker.ts";
@@ -80,8 +80,9 @@ const wantsLine = (state: ImportView, taskId: string, given: LineFor, added: boo
 
 /**
  * The line after an import's part of a task a person talks in, at `ordinal`. Its bot goes on from
- * there (`goesOn`) while nothing was said in the task here: a conversation it has already isn't given
- * what comes over later.
+ * there (`goesOn`) when the person is known to have written in it (`own`, in what this commit adds),
+ * and while nothing was said in the task here: a conversation it has already isn't given what comes
+ * over later.
  */
 const lineEvent = (
   state: ImportView,
@@ -90,6 +91,7 @@ const lineEvent = (
   ordinal: number,
   at: number,
   id: string,
+  own = false,
 ) => ({
   kind: "message.sent",
   taskId,
@@ -104,7 +106,7 @@ const lineEvent = (
       kind: "fresh-start",
       product: given.product,
       at,
-      ...(!state.saidHere(taskId) && { goesOn: true }),
+      ...((own || state.persons(taskId)) && !state.saidHere(taskId) && { goesOn: true }),
     },
   },
 });
@@ -112,6 +114,28 @@ const lineEvent = (
 /** The product a chat came from, by its own source or its line's; undefined for any other. */
 const productOf = (source: unknown): Product | undefined =>
   /^(?:import-line:)?(openclaw|hermes):/.exec(String(source))?.[1] as Product | undefined;
+
+/** Of a messages row brought over: the person is known to have written it (`ownersOwn`). */
+const PERSONS = `role = 'person' AND source IS NOT NULL
+  AND json_extract(line_json, '$.by.who') = 'owner' AND json_extract(line_json, '$.by.owners') = 1`;
+
+/** The messages brought over into the task not known to be the person's: how many, the first at `since`. */
+export function othersIn(
+  db: DatabaseSync,
+  taskId: string,
+): { count: number; since: number } | undefined {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS count, MIN(ordinal) AS since FROM messages
+       WHERE task_id = ? AND role = 'person' AND source IS NOT NULL AND NOT COALESCE(${PERSONS}, 0)`,
+    )
+    .get(taskId);
+  return row?.since == null ? undefined : { count: Number(row.count), since: Number(row.since) };
+}
+
+const personsIn = (db: DatabaseSync, taskId: string): boolean =>
+  db.prepare(`SELECT 1 FROM messages WHERE task_id = ? AND ${PERSONS} LIMIT 1`).get(taskId) !==
+  undefined;
 
 export function broughtFrom(
   db: DatabaseSync,
@@ -126,28 +150,36 @@ export function broughtFrom(
   const task = db.prepare("SELECT source FROM tasks WHERE id = ?").get(taskId);
   const product = productOf(task?.source) ?? productOf(lines[0]?.source);
   if (product === undefined) return undefined;
-  return { product, goesOn: lines.length === 0 || lines.some((line) => line.goes_on === 1) };
+  const goesOn = lines.length === 0 || lines.some((line) => line.goes_on === 1);
+  return { product, goesOn: goesOn && personsIn(db, taskId) };
 }
 
-/** The meta key kept once the lines of the homes from before `goesOn` have it. */
+/** The meta key kept, as `LINES_RULE`, once the lines of an older home are marked by it. */
 const LINES_MARKED = "import_lines_go_on";
+const LINES_RULE = 2;
 
 /**
  * Marks the lines there are of each chat brought over that nobody has gone on with, once, at the
- * engine's start: its bot goes on from it as from one brought over now.
+ * engine's start: its bot goes on from it, or doesn't, as from one brought over now.
  */
 export function markLines(db: DatabaseSync): void {
-  if (readMeta(db, LINES_MARKED) !== undefined) return;
+  if (Number(readMeta(db, LINES_MARKED) ?? 0) >= LINES_RULE) return;
   transaction(db, () => {
     const lines = db.prepare(
-      `SELECT id, role, source, created_at FROM messages WHERE source LIKE 'import-line:%'
+      `SELECT id, task_id, role, source, created_at FROM messages WHERE source LIKE 'import-line:%'
          AND NOT EXISTS (SELECT 1 FROM messages AS here WHERE here.task_id = messages.task_id
            AND here.source IS NULL AND here.role <> 'system')`,
     );
     const mark = db.prepare("UPDATE messages SET line_json = ? WHERE id = ?");
     for (const row of lines.all())
-      mark.run(JSON.stringify({ ...lineOf(row), goesOn: true }), row.id!);
-    writeMeta(db, LINES_MARKED, 1);
+      mark.run(
+        JSON.stringify({
+          ...lineOf(row),
+          ...(personsIn(db, String(row.task_id)) && { goesOn: true }),
+        }),
+        row.id!,
+      );
+    writeMeta(db, LINES_MARKED, LINES_RULE);
   });
 }
 
@@ -236,6 +268,8 @@ export interface ImportView {
   needsLine(taskId: string): boolean;
   /** Each file and skill brought into the bot, by name, with its hash as copied. */
   importedFiles(botId: string): Record<string, string>;
+  /** Whether the person is known to have written any of what was brought over into the task. */
+  persons(taskId: string): boolean;
   /** Whether the person or the bot said anything in the task here, sent or still waiting. */
   saidHere(taskId: string): boolean;
   /** Whether the task holds a message no import wrote, or any past `ordinal`. */
@@ -317,6 +351,7 @@ export function importView(db: DatabaseSync): ImportView {
          FROM messages WHERE task_id = ? AND source IS NOT NULL`,
         taskId,
       )?.needs === 1,
+    persons: (taskId) => personsIn(db, taskId),
     saidHere: (taskId) =>
       one(
         "SELECT 1 FROM messages WHERE task_id = ? AND source IS NULL AND role <> 'system' LIMIT 1",
@@ -726,7 +761,8 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     // The page that ends a main chat carries its line, in the same commit.
     const ends = command.payload.line as LineFor | undefined;
     if (ends !== undefined && wantsLine(state, taskId, ends, messages.length > 0)) {
-      events.push(lineEvent(state, taskId, ends, ordinal + 1, command.at, newId()));
+      const own = messages.some(({ writer }) => writer && ownersOwn(writer as KeptWriter));
+      events.push(lineEvent(state, taskId, ends, ordinal + 1, command.at, newId(), own));
     }
     return { events, effects: [] };
   },
