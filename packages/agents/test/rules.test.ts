@@ -216,7 +216,7 @@ describe("#3548: a call checked against a bot's rules", () => {
     });
   });
 
-  it.each(["ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool"])(
+  it.each(["ListMcpResourcesTool", "McpEvents", "ReadMcpResourceTool", "ReadMcpResourceDirTool"])(
     "#5080: a rule about a tool server covers its resources: %s",
     (tool) => {
       const { folder } = botFolder();
