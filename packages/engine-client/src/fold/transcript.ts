@@ -266,10 +266,11 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       return { kind: line.kind, botId, by, ...(device === undefined ? {} : { device }) };
     }
     case "bot-moved": {
-      const { kind, botId, from, permissions, rules, routines } = line;
+      const { kind, botId, from, permissions, decides, rules, routines } = line;
       return {
         ...{ kind, botId, permissions, routines },
         ...(from !== undefined && { from }),
+        ...(decides !== undefined && { decides }),
         ...(rules && { rules }),
       };
     }

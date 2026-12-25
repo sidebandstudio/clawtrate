@@ -50,6 +50,15 @@ describe("#4320: a bot on Codex with rules runs with the person's own Codex sett
     }
   });
 
+  it("#5080: while a bot asks first, its session runs with the person's own Codex settings too", () => {
+    for (const rules of [undefined, { deny: ["mcp__clawtrate"] }, { deny: ["web"] }]) {
+      const input = { ...base, permissionMode: "ask" as const, ...(rules && { rules }) };
+      expect(folderSettings(codexLaunch(input, "codex").args)).toEqual(setAside("/bots/ada"));
+    }
+    const full = codexLaunch({ ...base, permissionMode: "full-access" }, "codex");
+    expect(folderSettings(full.args)).toEqual([]);
+  });
+
   it("#4320: a folder reached through a link is named by its real path and as it is written", () => {
     const root = realpathSync.native(tempDir("codex-rules-"));
     mkdirSync(join(root, 'a "real" folder'));
@@ -120,7 +129,8 @@ describe("#4320: a bot on Codex with rules runs with the person's own Codex sett
         const text = recordedText(play.recording, "turn/start");
         await session.startTurn({ turnId: "turn-1", text, files: [] });
         await play.events.until(ended);
-        expect(folderSettings(play.launches[0]!.args)).toHaveLength(rules ? 2 : 0);
+        const own = rules !== undefined || permissionMode === "ask";
+        expect(folderSettings(play.launches[0]!.args)).toHaveLength(own ? 2 : 0);
         return play.sent.filter(({ method }) => method === "turn/start").map((each) => each.params);
       };
       const ruled = await started({ deny: ["web"] });

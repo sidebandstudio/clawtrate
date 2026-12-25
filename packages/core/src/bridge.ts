@@ -1267,6 +1267,8 @@ export type BridgeCommand =
       provider: string;
       model: string;
       effort: string | null;
+      /** The person's yes that the bot isn't held to asking first on this agent (`canAskFirst`). */
+      withoutAsking?: string;
       stamp: GatewayStamp;
     }
   | {
@@ -1287,6 +1289,8 @@ export type BridgeCommand =
       botId: string;
       worksOn: string | null;
       account: string;
+      /** As `changeBotAccount`'s. */
+      withoutAsking?: string;
       stamp: GatewayStamp;
     }
   /**
@@ -1403,7 +1407,14 @@ export type BridgeCommand =
    * `runs-on-changed` line's `changeId`. Refused once the bot runs on something else
    * again, or any of it was chosen again.
    */
-  | { type: "undoRunsOn"; botId: string; changeId: string; stamp: GatewayStamp }
+  | {
+      type: "undoRunsOn";
+      botId: string;
+      changeId: string;
+      /** As `changeBotAccount`'s. */
+      withoutAsking?: string;
+      stamp: GatewayStamp;
+    }
   /**
    * On the engine: remove a named subscription a bot added with its Clawtrate tool, its
    * `subscription-added` line's `addId`, with its folder while still empty. Refused once it is
@@ -4563,6 +4574,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "undoRunsOn",
         botId: botId(command.botId),
         changeId: id(command.changeId, "change"),
+        ...(command.withoutAsking === undefined
+          ? {}
+          : { withoutAsking: providerId(command.withoutAsking) }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoSubscriptionAdd":
@@ -4945,6 +4959,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           command.effort === null || command.effort === undefined
             ? null
             : id(command.effort, "effort"),
+        ...(command.withoutAsking === undefined
+          ? {}
+          : { withoutAsking: providerId(command.withoutAsking) }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "moveBot":
@@ -4953,6 +4970,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: botId(command.botId),
         worksOn: command.worksOn === null ? null : id(command.worksOn, "machine"),
         account: profileId(command.account),
+        ...(command.withoutAsking === undefined
+          ? {}
+          : { withoutAsking: providerId(command.withoutAsking) }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotModel":
