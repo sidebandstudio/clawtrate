@@ -2169,6 +2169,8 @@ describe("the iOS app", () => {
       // A skipped run opens no task: its row is not a button, and its id sits on its inner line.
       const skipped = { text: `.*${lit(", Skipped: Its last run has not finished.")}` };
       await steps("engine-routine-run-again", [
+        // The engine holds the run's turn: the page says so, with the routine still paused.
+        scrollTo({ text: lit("Running once. It stays paused.") }, "UP"),
         scrollTo(run, "UP"),
         tap(run),
         scrollTo(skipped, "DOWN", 120_000),
