@@ -511,8 +511,12 @@ for ($i = 0; $i -lt 40 -and $null -eq $menu; $i++) {
   $menu = @([ClawtrateCheck.Desk]::Shown($id, $false)) | Where-Object { $before -notcontains $_ } | Select-Object -First 1
 }
 if ($null -eq $menu) { throw 'no menu opened' }
-Start-Sleep -Milliseconds 500
-$items = @($ae::FromHandle($menu).FindAll([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition($ae::ControlTypeProperty, [Windows.Automation.ControlType]::MenuItem))))
+# The menu tells its items only once it has been asked for them, so it is asked again while it has none.
+$items = @()
+for ($i = 0; $i -lt 20 -and $items.Count -eq 0; $i++) {
+  Start-Sleep -Milliseconds 500
+  $items = @($ae::FromHandle($menu).FindAll([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition($ae::ControlTypeProperty, [Windows.Automation.ControlType]::MenuItem))))
+}
 'items ' + (($items | ForEach-Object { $_.Current.Name }) -join '|')
 $exit = $items | Where-Object { $_.Current.Name -eq 'Exit' } | Select-Object -First 1
 if ($exit) { $box = $exit.Current.BoundingRectangle }

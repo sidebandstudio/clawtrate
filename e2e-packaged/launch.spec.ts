@@ -263,7 +263,8 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
   // `notifications` keeps each bot's switch and hears the notification the person chose.
   // `onAppSetting` hears what a bot asks of the settings this page keeps, and answers it.
-  // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowMenu` asks
+  // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowClose` reads and
+  // changes whether closing the window keeps the app running, `windowMenu` asks
   // for the menu at a point, `onWindowMenuKey` hears F10 or Alt
   // alone and `onFullScreen` hears the window enter and leave full screen.
   // Only on a Mac, `haptic` asks for a tap on the trackpad, `chatOnScreen` says which chat is on
@@ -303,6 +304,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "setBadge",
     ...(process.platform === "darwin" ? ["setUnsent"] : []),
     "undoInPage",
+    ...(WINDOWS ? ["windowClose"] : []),
     "windowMenu",
     "zoomFactor",
   ]);
@@ -924,7 +926,15 @@ test("#5498: on Windows, with Keep running turned off in Settings, closing the w
     dir,
     [],
     () => {},
-    async (shown) => {
+    async (shown, pid) => {
+      // A bot first, as in the run's own app: with none, first setup can open over the window.
+      await expect
+        .poll(async () => (await hello(shown)).state.connection.gatewayId, { timeout: 30_000 })
+        .not.toBeNull();
+      await createBot("Sorrel", shown);
+      const bot = shown.getByTestId("bot-list").getByRole("button", { name: /^Sorrel(,|$)/ });
+      await expect(bot).toBeVisible({ timeout: 20_000 });
+      await bot.click();
       await shown.keyboard.press("Control+,");
       const settings = shown.getByRole("navigation", { name: "Settings" });
       await expect(settings).toBeVisible();
@@ -933,9 +943,11 @@ test("#5498: on Windows, with Keep running turned off in Settings, closing the w
       await expect(keep).toHaveAttribute("aria-checked", "true");
       await keep.click();
       await expect(keep).toHaveAttribute("aria-checked", "false");
+      // Then the caption's close, as a person presses it.
+      expect(closeAsPerson(pid), "the copy's windows closed").toBe(1);
     },
-    // Then the caption's close, as a person presses it: withCopy waits for the copy to quit.
-    (pid) => expect(closeAsPerson(pid), "the copy's windows closed").toBe(1),
+    // The window is closed: withCopy waits for the copy to quit.
+    () => {},
   );
 });
 
@@ -948,7 +960,8 @@ test("#5498: on Windows the icon's menu has Open Clawtrate and Exit, and Exit qu
   await withCopy(
     dir,
     [],
-    () => {},
+    // It has said once that it still runs: the notification could lie over the icon and its menu.
+    (data) => writeFileSync(join(data, "window-close.json"), JSON.stringify({ told: true })),
     async (_shown, pid) => {
       expect(closeAsPerson(pid), "the copy's windows closed").toBe(1);
       await expect.poll(() => windowsShown(pid), { timeout: 15_000 }).toBe(0);
