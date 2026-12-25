@@ -8187,16 +8187,33 @@ describe("the iOS app", () => {
         // The foot keeps to its share of the sheet, and the accounts scroll into reach above it.
         const picking = await atRest("the accounts", ["new-bot", "new-bot-foot"]);
         const [foot] = picking.get("new-bot-foot")!;
-        expect(foot!.y2 - foot!.y1).toBeLessThanOrEqual(picking.get("new-bot")![0]!.y2 * 0.36);
-        const codex = { id: "new-bot-account", text: ".*Codex.*" };
+        const [sheet] = picking.get("new-bot")!;
+        expect(foot!.y2 - foot!.y1).toBeLessThanOrEqual((sheet!.y2 - sheet!.y1) * 0.36);
+        // At the list's end the last account shows whole between the header and the foot, and the
+        // list has room for each account. Maestro counts a row behind the foot as in view, so the
+        // list is swiped to its end instead of scrolled to a row.
+        await steps("engine-new-bot-account-end-ax5", [
+          {
+            repeat: {
+              times: 6,
+              commands: [{ swipe: { start: "50%,50%", end: "50%,15%", duration: 400 } }],
+            },
+          },
+          still,
+        ]);
+        const end = await atRest("the accounts' end", ["new-bot-body", "new-bot-account"]);
+        const [list] = end.get("new-bot-body")!;
+        const rows = end.get("new-bot-account")!;
+        const last = rows.at(-1)!;
+        expect(last.y1).toBeGreaterThanOrEqual(list!.y1);
+        expect(last.y2).toBeLessThanOrEqual(list!.y2);
+        // The last account can be the shortest: its title fits one line with no check mark beside it.
+        for (const row of rows)
+          expect(row.y2 - row.y1, row.text).toBeLessThanOrEqual(list!.y2 - list!.y1);
         await steps("engine-new-bot-account-chosen-ax5", [
-          scrollTo(codex, "DOWN", LARGEST_TEXT_SCROLL_MS),
-          tap(codex),
+          tap({ id: "new-bot-account", text: lit(last.text) }),
         ]);
         await shoot("engine-new-bot-account-chosen-ax5", "dark");
-        const chosen = await atRest("Codex chosen", ["new-bot-account", "new-bot-foot"]);
-        const [row] = chosen.get("new-bot-account")!.filter((box) => /Codex/.test(box.text));
-        expect(row!.y2).toBeLessThanOrEqual(chosen.get("new-bot-foot")![0]!.y1);
         await steps("engine-new-bot-ax5-close", [
           tap({ id: "new-bot-back" }),
           tap({ id: "new-bot-close" }),
@@ -8246,7 +8263,7 @@ describe("the iOS app", () => {
         const composer = await layout();
         const [plus] = composer.get("attach")!;
         const [line] = composer.get("composer-field")!;
-        expect(Math.abs((plus!.y1 + plus!.y2) / 2 - (line!.y1 + line!.y2) / 2)).toBeLessThan(8);
+        expect(Math.abs((plus!.y1 + plus!.y2) / 2 - (line!.y1 + line!.y2) / 2)).toBeLessThan(2);
       } finally {
         await reset(
           () => textSize("large"),
