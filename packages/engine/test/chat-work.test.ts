@@ -1770,10 +1770,12 @@ describe("a file the bot looks at", () => {
       const reads = title === "Read" ? { reads: [detail] } : {};
       const status = refused ? "failed" : "completed";
       const { turnId } = f.ask(linked, [{ ...call, ...reads, status }, calendar()]);
-      await vi.waitFor(() =>
-        expect(f.calls(turnId).length + f.requests(turnId).length).not.toBe(0),
-      );
-      const asked = f.requests(turnId).length > 0;
+      const asked = await vi.waitFor(() => {
+        if (f.requests(turnId).length > 0) return true;
+        // Refused, with no card.
+        if (f.calls(turnId)[0]?.status === "failed") return false;
+        throw new Error("Neither yet.");
+      }, WAIT);
       expect(asked).toBe(closes === "nothing");
       if (asked) await f.press(turnId, "allow_request");
       await f.over(turnId);
