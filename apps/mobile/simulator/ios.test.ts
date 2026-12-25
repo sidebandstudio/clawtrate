@@ -4249,6 +4249,52 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: F-103 #1313: on iPhone, a Stop no answer came to says the bot may still be working, and Try again stops that run",
+    { tags: ["engine"] },
+    async () => {
+      const { engine, link, launchThrough } = await cuttableEngine();
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Otto"]));
+      const [otto] = await engineBots(url, credential, ["Otto"]);
+      const key = await engineWorking(url, credential, otto!);
+      onTestFinished(() => link.release());
+      launchThrough();
+      await steps("stop-unconfirmed-open", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${otto}` }),
+        ...openBotTasks(otto!),
+        waitFor({ id: `task-${lit(key)}` }, 30_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "stop", text: "Stop Otto" }, 60_000),
+      ]);
+      // The Stop never reaches the engine: it is lost with its connection, sent once more on the
+      // next one and lost again, and then the app has had no answer to it.
+      link.holdFrom("turn.stop");
+      await steps("stop-unconfirmed-press", [tap({ id: "stop" })]);
+      for (const time of ["first", "again"] as const) {
+        await until(`the Stop held, ${time}`, async () => link.holding, 60_000);
+        await link.cut();
+        link.release();
+        if (time === "first") link.holdFrom("turn.stop");
+        await link.restore();
+      }
+      await steps("stop-unconfirmed", [
+        waitFor({ text: `.*${lit("Otto may still be working.")}.*` }, 120_000),
+        see({ text: `.*${lit("Clawtrate couldn't confirm that it stopped.")}.*` }),
+        see({ id: "stop-notice-retry" }),
+        see({ id: "stop", text: "Stop Otto" }),
+      ]);
+      await shoot(`stop-unconfirmed-${phonePosture}`);
+      await steps("stop-unconfirmed-again", [
+        tap({ id: "stop-notice-retry" }),
+        waitFor({ text: "Stopped.*Completed actions are not undone\\." }, 120_000),
+        notSee({ id: "stop-notice" }),
+        notSee({ id: "stop" }),
+      ]);
+    },
+  );
+
+  it(
     "on the engine: F-011: on iPhone, the system asks for notifications at the first message sent, not at launch, and a second message asks nothing",
     { tags: ["engine"] },
     async () => {

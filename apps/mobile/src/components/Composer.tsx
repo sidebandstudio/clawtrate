@@ -39,9 +39,10 @@
 // a task under the same bot with the message, and this one stays open with its draft cleared. A
 // choice acts only while the composer is still where the sheet opened. Above it, under
 // "Notifications", are the notices of what didn't go as asked (F-103, F-300), as the desktop's
-// shelf has them: why a send or a Stop didn't go, and a Stop the gateway refused, "Couldn't stop
-// Otto." with Try again, which asks again where the chat was opened, with write held, once per
-// press. Each has Dismiss, and two or more Clear all. Dictation is not here yet.
+// shelf has them: why a send or a Stop didn't go, and a Stop the engine refused, "Couldn't stop
+// Otto.", or never answered, "Otto may still be working.", with Try again, which asks again where
+// the chat was opened, with write held, once per press. Each has Dismiss, and two or more Clear
+// all. Dictation is not here yet.
 
 import {
   atMenuRows,
@@ -608,9 +609,9 @@ export function Composer({
     field.current?.focus();
   };
 
-  // The notices above the composer: a Stop the gateway refused, until dismissed, then the
-  // composer's own. A refusal dismissed is kept by its run, and a Stop asked of that run again
-  // lets it go, so the same refusal once more is said again.
+  // The notices above the composer: a Stop that didn't go through, until dismissed, then the
+  // composer's own. A refusal dismissed is kept by its run and when it came, so the next one is
+  // said again, also in the same words.
   const [dismissedStops, setDismissedStops] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
   );
@@ -635,8 +636,7 @@ export function Composer({
     const stops = shown.filter((each) => each.stop !== undefined);
     if (stops.length > 0)
       setDismissedStops(
-        (was) =>
-          new Map([...was, ...stops.map((each) => [each.stop!, each.reason ?? ""] as const)]),
+        (was) => new Map([...was, ...stops.map((each) => [each.stop!, each.id] as const)]),
       );
   };
 

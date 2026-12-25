@@ -165,6 +165,7 @@ import {
   shelfMessages,
   statusLineFor,
   steersOutside,
+  stopNotice,
   withOpenQuestions,
   folderWords,
   type FolderWords,
@@ -3055,21 +3056,8 @@ export function Conversation({
   const stopNotices: Notice[] =
     transcript && bot
       ? transcript.runs.flatMap((run) => {
-          // Each refusal by when it came: the next one is said, also in the words of one dismissed.
-          const id = `${run.id}:${run.stopErrorAt ?? ""}:${run.stopError}`;
-          return run.stopError && !dismissedStops.has(id)
-            ? [
-                {
-                  id,
-                  ...(run.stopUnconfirmed
-                    ? {
-                        title: `${bot.name} may still be working.`,
-                        reason: "Clawtrate couldn't confirm that it stopped.",
-                      }
-                    : { title: `Couldn't stop ${bot.name}.`, reason: run.stopError }),
-                },
-              ]
-            : [];
+          const notice = stopNotice(run, bot.name);
+          return notice && !dismissedStops.has(notice.id) ? [notice] : [];
         })
       : [];
 
