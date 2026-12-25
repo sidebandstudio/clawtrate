@@ -496,6 +496,42 @@ describe("#1649: Get help's repairs, on iPhone", () => {
     expect(sent("stopAgentSignIn")).toEqual([]);
   });
 
+  it("#5776: on iPhone, the agent's own sign-in the engine records as not finished says Try again opens its page, not to sign in inside the agent", async () => {
+    send.mockImplementation(async (command) =>
+      command.type === "signInAgent"
+        ? {
+            result: "started",
+            id: "s-6",
+            way: "device",
+            url: "https://auth.example.invalid/device",
+            code: "WXYZ-1234",
+            expiresAt: Date.now() + 600_000,
+          }
+        : undefined,
+    );
+    await open(
+      engineHelpChecks(
+        { ...notSignedIn(), bot: { id: "pip", folderMissing: false, subscription: null } },
+        PHONE,
+      ),
+    );
+    await press("help-program-fix");
+    const row = { agent: "codex", signingIn: true, lastSignIn: null } as EngineAgent;
+    await act(async () => store.update((state) => ({ ...state, engineAgents: [row] })));
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        engineAgents: [
+          { ...row, signingIn: false, lastSignIn: "not-finished", lastSignInId: "s-6" },
+        ],
+      })),
+    );
+    const line = `${W.signInDidnt} ${W.signInDidntOpens("ChatGPT account")}`;
+    expect(textOf(view!.root)).toContain(line);
+    expect(native.announced).toEqual([line]);
+    expect(textOf(view!.root)).not.toContain("inside Codex itself");
+  });
+
   it("#1649: on iPhone, a pasted code the engine records as refused is said and spoken, and Sign in is offered again; an earlier sign-in's end is not taken for it", async () => {
     await pasteCode("s-5", Date.now() + 600_000);
     await ownSignIn({ ownLastSignIn: "code-refused", ownLastSignInId: "s-0" });
@@ -775,5 +811,16 @@ describe("#5615: Get help signs in to Kiro on iPhone", () => {
     expect(native.sheet).not.toHaveBeenCalled();
     expect(sent("signInAgent")).toEqual([{ type: "signInAgent", agent: "kiro", away: true }]);
     expect(textOf(byId("help-sign-in-code"))).toBe("KIRO-2468");
+  });
+
+  it("#5776: on iPhone, a Kiro sign-in that didn't start keeps saying to sign in inside Kiro, which it starts by a code", async () => {
+    send.mockImplementation(async (command) =>
+      command.type === "signInAgent" ? { result: "failed", reason: "failed" } : undefined,
+    );
+    await open(kiroChecks());
+    const { signInAccounts: _, ...none } = KIRO;
+    await withKiro(none);
+    await press("help-program-fix");
+    expect(textOf(view!.root)).toContain(`${W.signInDidnt} ${W.signInDidntLine("Kiro")}`);
   });
 });
