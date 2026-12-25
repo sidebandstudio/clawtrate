@@ -318,6 +318,7 @@ function StreamingCaret({ onScreen }: { onScreen: boolean }) {
 
 function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
   const { c } = useTheme();
+  const { fontScale } = useWindowDimensions();
   const held = useHeldText();
   const preview = useContext(FilePreview);
   const { redact } = useRuntime();
@@ -409,7 +410,7 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
           case "rule":
             return <View key={index} style={{ height: 1, backgroundColor: c.border }} />;
           case "table": {
-            const widths = columnWidths(block, S["text-base"]);
+            const widths = columnWidths(block, S["text-base"], fontScale);
             return (
               // A horizontal scroller keeps the base style's flexGrow, which lets it grow
               // down the bubble; it is as tall as its rows.

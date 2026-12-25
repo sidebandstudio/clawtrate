@@ -497,6 +497,23 @@ describe("the bot's markdown on iOS", () => {
     );
     if (table?.t !== "table") throw new Error("not a table");
     // 15-point text: "short" is narrow, "Medium heading" is 14 × 15 × 0.55 + 16, and 200 characters are capped.
-    expect(columnWidths(table, 15)).toEqual([COLUMN_WIDTH.min, 132, COLUMN_WIDTH.max]);
+    expect(columnWidths(table, 15, 1)).toEqual([COLUMN_WIDTH.min, 132, COLUMN_WIDTH.max]);
+  });
+
+  it("#5555: table columns grow with the person's text size, so a cell's words don't break a letter or two per line", () => {
+    const [table] = parseMarkdown(
+      [
+        "| Drive | Used | Status |",
+        "| --- | --- | --- |",
+        `| Transcodes | 41% | ${"wide ".repeat(40)} |`,
+      ].join("\n"),
+    );
+    if (table?.t !== "table") throw new Error("not a table");
+    // AX5 scales 15-point text 3.12 times: "Transcodes" is 10 × 15 × 3.12 × 0.55 + 16, within bounds that grow too.
+    expect(columnWidths(table, 15, 3.12)).toEqual([
+      274,
+      COLUMN_WIDTH.min * 3.12,
+      COLUMN_WIDTH.max * 3.12,
+    ]);
   });
 });
